@@ -99,6 +99,8 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 				ok = !present || !slices.Contains(want, have[0])
 			case "StringLike":
 				ok = present && slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
+			case "ArnLike":
+				ok = present && slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "ArnNotLike": // true when the key is missing
 				ok = !present || !slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "Null":
@@ -236,6 +238,11 @@ const (
 	stackARN  = "arn:aws:cloudformation:us-east-1:111111111111:stack/"
 	oidcARN   = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
 	bucketARN = "arn:aws:s3:::"
+
+	// A profile is in the model's region, and AWS makes up the end of its ARN.
+	profileARN = "arn:aws:bedrock:us-west-2:111111111111:application-inference-profile/abc123def456"
+	modelARN   = "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
+	crossARN   = "arn:aws:bedrock:us-west-2:111111111111:inference-profile/us.example.model-v1:0"
 )
 
 // ownRole is where acme's dev execution roles are, and boundary the policy that
@@ -276,10 +283,10 @@ func (c policyCase) requests() []request {
 
 // atCreation adds what AWS does to a call that creates: the tags in the request
 // are the new resource's tags too, though it does not exist yet. The live test
-// showed it for these three. For the tagging that AWS checks along with them, a
+// showed it for these four. For the tagging that AWS checks along with them, a
 // case gives both (made); tagging what exists already has only the resource's own.
 func atCreation(r request) request {
-	if !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole"}, r.action) {
+	if !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -361,6 +368,34 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"adopt another project's bucket whose tags do not count (a stated limit)", true, "s3:TagResource s3:PutBucketAbac", bucketARN + "acme-dev-x-photos", send},
 		{"and then change it", true, "s3:PutBucketPolicy", bucketARN + "acme-dev-x-photos", own},
 		{"and delete its objects", true, "s3:DeleteObject", bucketARN + "acme-dev-x-photos/a/b", own},
+
+		// A model's profile, which only its tags hold. AWS asks about what it is for too.
+		{"create a profile", true, "bedrock:CreateInferenceProfile bedrock:TagResource", profileARN, made},
+		{"create one for a model", true, "bedrock:CreateInferenceProfile", modelARN, send},
+		{"create one for a cross-region profile", true, "bedrock:CreateInferenceProfile", crossARN, send},
+		{"delete a profile", true, "bedrock:DeleteInferenceProfile", profileARN, own},
+		{"change the description of a profile", true, "bedrock:TagResource", profileARN, merge(own, purpose)},
+		{"remove some other tag of a profile", true, "bedrock:UntagResource", profileARN, merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"create a profile untagged", false, "bedrock:CreateInferenceProfile", profileARN, none},
+		{"create a profile with only one tag", false, "bedrock:CreateInferenceProfile bedrock:TagResource", profileARN, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"create a profile with only the other tag", false, "bedrock:CreateInferenceProfile bedrock:TagResource", profileARN, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}}},
+		{"create a profile for another project", false, "bedrock:CreateInferenceProfile", profileARN, tags("RequestTag", "other", "dev")},
+		{"create a profile for another environment", false, "bedrock:CreateInferenceProfile", profileARN, tags("RequestTag", "acme", "prod")},
+		{"change an untagged profile", false, "bedrock:DeleteInferenceProfile", profileARN, none},
+		{"take an untagged profile", false, "bedrock:TagResource", profileARN, send},
+		{"tag an untagged profile with something else", false, "bedrock:TagResource bedrock:UntagResource", profileARN, purpose},
+		{"change another project's profile", false, "bedrock:DeleteInferenceProfile bedrock:TagResource bedrock:UntagResource", profileARN, merge(other, purpose)},
+		{"take another project's profile", false, "bedrock:TagResource", profileARN, merge(other, send)},
+		{"take another environment's profile", false, "bedrock:TagResource bedrock:DeleteInferenceProfile", profileARN, merge(sibling, send)},
+		{"give its profile to another project", false, "bedrock:TagResource", profileARN, merge(own, tags("RequestTag", "other", "dev"))},
+		{"give its profile to another environment", false, "bedrock:TagResource", profileARN, merge(own, tags("RequestTag", "acme", "prod"))},
+		{"give its profile to another project, spelt otherwise", false, "bedrock:TagResource", profileARN, merge(own, keys{"aws:RequestTag/RDK:Project": {"other"}, "aws:TagKeys": {"RDK:Project"}})},
+		{"take a tag off its profile", false, "bedrock:UntagResource", profileARN, merge(own, keys{"aws:TagKeys": {"rdk:environment"}})},
+		{"take the project tag off its profile", false, "bedrock:UntagResource", profileARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"change AWS's own cross-region profile", false, "bedrock:DeleteInferenceProfile bedrock:TagResource bedrock:UntagResource", crossARN, none},
+		{"call a model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, own},
+		{"call the model behind it", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
+		{"make other things in Bedrock", false, "bedrock:CreateGuardrail bedrock:CreateProvisionedModelThroughput bedrock:PutModelInvocationLoggingConfiguration", profileARN, merge(own, send)},
 
 		// Creating without both tags, or with a wrong one, or elsewhere.
 		{"create untagged", false, "lambda:CreateFunction", fnARN + "acme-dev-api", none},
@@ -703,10 +738,11 @@ func TestTheRoleWildcardsMatchOnlyWhatTheyAreFor(t *testing.T) {
 func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 	t.Parallel()
 	exceptions := map[string]string{
-		"PassOwnRoles": "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
-		"State":        "exact keys in the state bucket, which carries no project's tags",
-		"NoState":      "exact key in the state bucket",
-		"Unlock":       "exact key in the state bucket",
+		"PassOwnRoles":  "AWS does not support tag conditions on iam:PassRole reliably; the path is this environment's alone",
+		"ProfileModels": "AWS's own models have no tags, and ChangeOwn still asks for them on the profile that is made",
+		"State":         "exact keys in the state bucket, which carries no project's tags",
+		"NoState":       "exact key in the state bucket",
+		"Unlock":        "exact key in the state bucket",
 	}
 	seen := map[string]bool{}
 	for _, s := range statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk") {
@@ -789,8 +825,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	t.Logf("apply role %d, plan role %d, read policy %d", total, size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest())), size(t, readStatements(t, rolesDoc(t), longest())))
 	// This is far below the limit so that growth is noticed: a kind should cost an
 	// action and an ARN in ChangeOwn, about 110 characters at the longest. If it did,
-	// raise this. (It was raised for the state that init asks for, NoState.)
-	if total > 5100 {
+	// raise this. (It was raised for the state that init asks for, NoState. ai-model took
+	// it from 5,060 to 5,447, as AWS also asks about the model that a profile is for.)
+	if total > 5500 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
@@ -806,15 +843,15 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 5, "ce2e090c6e5aeece56af6fca48d661bc986b60b1a81d1316ace5becabdcd07db"
+	const version, hash = 6, "78225e09c5f070b888aaea5ac55263227622fe63c5ce9752dce6d38986ab5f0e"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
 	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != hash {
 		t.Errorf("the roles template's hash is %s, want %s", got, hash)
 	}
-	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != "5" {
-		t.Errorf("the RolesVersion output is %v, want 5", got)
+	if got := at(t, rolesDoc(t), "Outputs.RolesVersion.Value"); got != "6" {
+		t.Errorf("the RolesVersion output is %v, want 6", got)
 	}
 }
 
@@ -834,6 +871,19 @@ func boundaryCases() []policyCase {
 		{"use its buckets' objects", true, objects, bucketARN + "acme-dev-photos/a/b", own},
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},
+
+		{"use its models, wherever they are", true, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, own},
+		{"and the model behind the profile", true, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
+
+		{"use another project's model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, other},
+		{"use another environment's model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, sibling},
+		{"use a model by a profile with no tags", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, none},
+		{"use a model by a profile with one tag", false, "bedrock:InvokeModel", profileARN, keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"use a model with no profile", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, none},
+		{"use a model by AWS's own profile", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {crossARN}}},
+		{"use AWS's own profile", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", crossARN, none},
+		{"use a model by another account's profile", false, "bedrock:InvokeModel", modelARN, keys{"bedrock:InferenceProfileArn": {"arn:aws:bedrock:us-west-2:222222222222:application-inference-profile/x"}}},
+		{"change a profile, or do more with a model", false, "bedrock:CreateInferenceProfile bedrock:DeleteInferenceProfile bedrock:TagResource bedrock:GetInferenceProfile bedrock:CreateModelInvocationJob bedrock:InvokeAgent", profileARN, own},
 
 		// Without this, a destroyed function's late logs cannot make its group again.
 		{"create a log group", false, "logs:CreateLogGroup", logARN + "/acme/dev/api", none},
@@ -911,11 +961,10 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
 	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos"}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
-	const profile = "arn:aws:bedrock:us-west-2:111111111111:application-inference-profile/abc123def456"
 	documents := map[string][]request{"ai-model": {
-		{resource: profile, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},
-		{resource: "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0", keys: keys{"bedrock:InferenceProfileArn": {profile}}},
-		{resource: "arn:aws:bedrock:::foundation-model/cohere.rerank-v3-5:0", keys: keys{"bedrock:InferenceProfileArn": {profile}}},
+		{resource: profileARN, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},
+		{resource: modelARN, keys: keys{"bedrock:InferenceProfileArn": {profileARN}}},
+		{resource: "arn:aws:bedrock:::foundation-model/cohere.rerank-v3-5:0", keys: keys{"bedrock:InferenceProfileArn": {profileARN}}},
 	}}
 	granted := 0
 	for _, k := range kind.All() {

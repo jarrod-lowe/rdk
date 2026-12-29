@@ -558,6 +558,8 @@ One roles stack for each environment:
     `rdk:project` = `demo` and `rdk:environment` = the environment's name, and
     only under this project's and environment's names (`demo-<environment>-*`,
     and `/demo/<environment>/*` for log groups);
+  - create Bedrock application inference profiles, each for one model, in any
+    region, only with those tags. AWS gives them no name to hold them to;
   - create IAM roles, only with those tags, with a name like a function's, in
     the environment's IAM path and with its permissions boundary:
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
@@ -572,7 +574,9 @@ One roles stack for each environment:
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log
   groups, buckets and roles, and the names of every log group in the account.
-  What shows another project's or environment's tags is refused.
+  What shows another project's or environment's tags is refused. They can read the
+  settings of a Bedrock application inference profile by its tags alone, so also of
+  one with neither tag. Neither role can call a model.
   They can also make every BatchGet, Describe, Get and List call of the services
   that the definitions ask for, listed under "What this repository's own Terraform
   may do". That is settings, and whatever else those calls return, unless rdk
