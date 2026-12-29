@@ -2633,7 +2633,8 @@ function, as anyone could then make it run.
 
 **Residual risk / still open.**
 
-- **The live test in AWS is still to come.** The design lists what it has to show.
+- **The live test in AWS passed** on 2026-12-30, and the design lists what it showed. For about 15 seconds after a call changes between roles and
+  logins, AWS answers some requests by the old check and some by the new.
 - **A token works until it expires**, up to 15 minutes after a logout or after an administrator takes the person out.
 - **Terraform of a project's own can make a route for tokens without a scope**, or for an issuer of its choosing, and no administrator is asked.
 - **A new name for a scope locks people out** until the apps ask for the new one.
