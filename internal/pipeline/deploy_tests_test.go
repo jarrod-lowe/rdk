@@ -126,6 +126,18 @@ func TestDeployTestsInThePipeline(t *testing.T) {
 	}
 }
 
+func TestTheTestsGetTheirLogins(t *testing.T) {
+	t.Parallel()
+	const login = `{"client_id":"abc","login_url":"https://demo.example.com","pool_id":"ap-southeast-2_a"}`
+	quoted, _ := json.Marshal(login)
+	s := testsRepo(t, "smoke")
+	outputs := strings.Replace(addresses("smoke"), `"RDK_API_CORE_URL"`, `"RDK_API_PEOPLE_TEST_LOGIN_TESTER":`+string(quoted)+`,"RDK_API_PEOPLE_TEST_LOGIN_OTHER":"off","RDK_API_CORE_URL"`, 1)
+	if code, out := s.run("deploy-tests.sh", append([]string{"dev"}, s.inPipeline(outputs)...)...); code != 0 {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	mustContain(t, "the tests' environment", s.file(filepath.Join(s.repo, "fake", "smoke.env")), "RDK_API_PEOPLE_TEST_LOGIN_TESTER="+login+"\n", "RDK_API_PEOPLE_TEST_LOGIN_OTHER=off\n")
+}
+
 func TestWhatFailsTheTestsOfADeployment(t *testing.T) {
 	t.Parallel()
 	skips := event("run", "TestA", "") + event("skip", "TestA", "") + event("pass", "", "")
@@ -179,6 +191,9 @@ func TestDeployTestsNeedWhatWasDeployed(t *testing.T) {
 		"an empty address":   strings.Replace(addresses("smoke"), "https://smoke.example.com", "", 1),
 		"another variable":   strings.Replace(addresses("smoke"), "RDK_API_CORE_URL", "AWS_ENDPOINT_URL", 1),
 		"two lines":          strings.Replace(addresses("smoke"), "smoke.example.com", `x\nPATH=y`, 1),
+		"no address at all":  strings.Replace(addresses("smoke"), "https://smoke.example.com", "smoke.example.com", 1),
+		"a login's secret":   strings.Replace(addresses("smoke"), `"https://smoke.example.com"`, `"{\"client_id\":\"a\",\"client_secret\":\"b\",\"login_url\":\"https://l\",\"pool_id\":\"r_a\"}"`, 1),
+		"half a login":       strings.Replace(addresses("smoke"), `"https://smoke.example.com"`, `"{\"client_id\":\"a\",\"login_url\":\"\",\"pool_id\":\"r_a\"}"`, 1),
 		"another account":    strings.Replace(addresses("smoke"), account, "999999999999", 1),
 		"not JSON":           "Warning: no outputs",
 		"nothing":            "",
