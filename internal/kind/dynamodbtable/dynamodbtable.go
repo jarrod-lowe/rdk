@@ -120,12 +120,15 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 // the name, which the root module fills from the naming policy's answer (kind.Named), and
 // the name of a policy's entry: internal/settings gives the module what that says. The
 // module has rdk's own values for what nobody says.
-func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
+func (k Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
-	for k, v := range attrs {
-		if k != "name" && k != capacityField {
-			inputs[k] = v
+	for name, v := range attrs {
+		if name != "name" && name != capacityField && name != sentAttr {
+			inputs[name] = v
 		}
+	}
+	if sent := k.SentEvents(attrs); len(sent) > 0 {
+		inputs["relay"] = relayInput(attrs, sent)
 	}
 	return inputs, nil
 }
@@ -141,16 +144,21 @@ const (
 )
 
 // NameNeeds is the table's name, which only has to differ from the account's others in the
-// region.
-func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, error) {
+// region, and the names that its events need, if it sends any.
+func (k Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
 	ns, err := naming.AWS("dynamodb-table", env.Account, env.Region)
 	if err != nil {
 		return nil, err
 	}
-	return []naming.Need{{
+	needs := []naming.Need{{
 		Input: "name", Label: "table", Namespace: ns,
 		Shape: naming.NameShape{Style: naming.Flat, MinLength: minTableName, MaxLength: maxTableName},
-	}}, nil
+	}}
+	if !k.sends(attrs) {
+		return needs, nil
+	}
+	relay, err := relayNeeds(env)
+	return append(needs, relay...), err
 }
 
 const (

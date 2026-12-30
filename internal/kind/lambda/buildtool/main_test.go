@@ -659,3 +659,101 @@ func TestArgumentsAreRejected(t *testing.T) {
 		t.Errorf("exit = %d, calls = %d, stderr = %q", code, len(f.calls), stderr)
 	}
 }
+
+// withTables adds the relay's module, with the settings of some tables.
+func withTables(t *testing.T, root string, tables ...string) string {
+	t.Helper()
+	dir := filepath.Join(root, "rdk-managed", "table-relay", "tables")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range append(tables, ".hidden") {
+		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte("settings of "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func unzip(t *testing.T, path string) map[string]string {
+	t.Helper()
+	r, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	out := map[string]string{}
+	for _, f := range r.File {
+		in, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[f.Name] = string(b)
+	}
+	return out
+}
+
+func TestEachTableThatSendsEventsGetsTheRelayAndItsOwnSettings(t *testing.T) {
+	root := withTables(t, repo(t, "alpha"), "orders", "items")
+	f := &fakeRunner{}
+	code, stdout, stderr := runIn(root, f)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr: %s", code, stderr)
+	}
+	builds := 0
+	for i, call := range f.calls {
+		relay := f.dirs[i] == filepath.Join(root, "rdk-managed", "table-relay")
+		if call[0] == "build" && relay {
+			builds++
+		}
+		// The relay can need a newer Go than the project, and nothing else gets one by surprise.
+		if got := lastEnv(f.envs[i], "GOTOOLCHAIN"); relay && got != "auto" {
+			t.Errorf("%v has GOTOOLCHAIN=%s", call, got)
+		}
+	}
+	if builds != 1 {
+		t.Errorf("the relay is built %d times, want once for all tables", builds)
+	}
+	for _, name := range []string{"orders", "items"} {
+		want := map[string]string{"bootstrap": "ELF for .", "settings.json": "settings of " + name}
+		if got := unzip(t, filepath.Join(root, ".rdk", "build", name+".zip")); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s has %v, want %v", name, got, want)
+		}
+		if !strings.Contains(stdout, "built .rdk/build/"+name+".zip") {
+			t.Errorf("stdout: %s", stdout)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rdk", "build", "alpha.zip")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestARepositoryWithNoGoOfItsOwnBuildsTheRelay(t *testing.T) {
+	root := withTables(t, repo(t), "orders")
+	if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	f := &fakeRunner{noModule: true}
+	if code, _, stderr := runIn(root, f); code != 0 {
+		t.Fatalf("exit = %d, stderr: %s", code, stderr)
+	}
+	if len(f.calls) != 2 {
+		t.Errorf("go ran %v, want only the lookup and the build of the relay", f.calls)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rdk", "build", "orders.zip")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestARelayThatDoesNotBuildSaysSo(t *testing.T) {
+	root := withTables(t, repo(t), "orders")
+	code, _, stderr := runIn(root, &fakeRunner{buildErr: map[string]error{".": errors.New("no such toolchain")}})
+	if code != 1 || !strings.Contains(stderr, "relay") || !strings.Contains(stderr, "no such toolchain") {
+		t.Errorf("exit = %d, stderr: %s", code, stderr)
+	}
+}

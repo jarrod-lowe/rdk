@@ -276,7 +276,7 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 			}
 			checked++
 			text := strings.ToLower(string(b))
-			if k.Name() == "queue" || k.Name() == "event-bus" || k.Name() == "cdn" { // a tag of its own, which the apply role deletes one by
+			if k.Name() == "queue" || k.Name() == "event-bus" || k.Name() == "cdn" || k.Name() == "dynamodb-table" { // a tag of its own, which the apply role deletes one by
 				text = strings.ReplaceAll(text, `"rdk:deletable" = "true"`, "")
 			}
 			if k.Name() == "user-pool" { // whose tests may log in too, which the permissions boundary asks

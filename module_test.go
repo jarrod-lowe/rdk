@@ -408,6 +408,81 @@ var tableModuleTests = map[string]string{
     condition     = aws_dynamodb_table.this.tags.Purpose == var.description
     error_message = "a description that AWS takes was changed: ${aws_dynamodb_table.this.tags.Purpose}"
   }`),
+	"silent.tftest.hcl": tableTest(`description = "Rows"`, `
+  assert {
+    condition     = aws_dynamodb_table.this.stream_enabled == false && length(aws_lambda_function.relay) + length(aws_sqs_queue.waiting) + length(aws_iam_role.relay) + length(output.dashboard.alarms) == 0
+    error_message = "a table that sends nothing has a stream or a relay"
+  }`),
+	"relay.zip": "not really a zip",
+	"events.tftest.hcl": applied(relayTest("", `
+  assert {
+    condition     = aws_dynamodb_table.this.stream_enabled && aws_dynamodb_table.this.stream_view_type == "NEW_AND_OLD_IMAGES"
+    error_message = "the table has no stream with both copies"
+  }
+  assert {
+    condition     = aws_iam_role.relay[0].permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev" && aws_iam_role.relay[0].path == "/teams/dev/"
+    error_message = "the role is not one that the apply role can make: ${aws_iam_role.relay[0].permissions_boundary}"
+  }
+  assert {
+    condition     = toset(flatten([for s in data.aws_iam_policy_document.relay[0].statement : s.actions if contains(s.resources, "*")])) == toset(["dynamodb:ListStreams"])
+    error_message = "something other than ListStreams is allowed on everything"
+  }
+  assert {
+    condition     = one([for s in data.aws_iam_policy_document.relay[0].statement : s if contains(s.actions, "events:PutRawEvents")]).resources == toset(values(var.buses))
+    error_message = "the relay cannot send to its two buses, or to more"
+  }
+  assert {
+    condition     = !anytrue([for s in data.aws_iam_policy_document.relay[0].statement : anytrue([for a in s.actions : contains(["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:PutItem"], a)])])
+    error_message = "the relay can use the table"
+  }
+  assert {
+    condition     = aws_lambda_function.relay[0].environment[0].variables == tomap({ BUSES = jsonencode(var.buses), KEEP_TRYING = "{}", WAITING_QUEUE = aws_sqs_queue.waiting[0].url, UNSENT_QUEUE = aws_sqs_queue.unsent[0].url })
+    error_message = "the relay's variables are ${jsonencode(aws_lambda_function.relay[0].environment[0].variables)}"
+  }
+  assert {
+    condition     = toset([for f in one(aws_lambda_event_source_mapping.stream[0].filter_criteria).filter : f.pattern]) == toset(var.relay.filters)
+    error_message = "the filters are not there"
+  }
+  assert {
+    condition     = aws_lambda_event_source_mapping.stream[0].starting_position == "TRIM_HORIZON" && aws_lambda_event_source_mapping.stream[0].maximum_retry_attempts == -1 && aws_lambda_event_source_mapping.stream[0].maximum_record_age_in_seconds == -1 && aws_lambda_event_source_mapping.stream[0].bisect_batch_on_function_error && contains(aws_lambda_event_source_mapping.stream[0].function_response_types, "ReportBatchItemFailures") && contains(aws_lambda_event_source_mapping.waiting[0].function_response_types, "ReportBatchItemFailures")
+    error_message = "a change can be given up"
+  }
+  assert {
+    condition     = alltrue([for q in [aws_sqs_queue.waiting[0], aws_sqs_queue.unsent[0]] : q.message_retention_seconds == 1209600 && q.max_message_size == 1048576 && q.tags["rdk:deletable"] == "true"])
+    error_message = "a queue does not keep each event for 14 days, or cannot be deleted"
+  }
+  assert {
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.waiting[0].redrive_policy).maxReceiveCount > 27
+    error_message = "SQS gives up before the relay does"
+  }
+  assert {
+    condition     = alltrue([for a in [aws_cloudwatch_metric_alarm.unsent[0], aws_cloudwatch_metric_alarm.waiting[0], aws_cloudwatch_metric_alarm.behind[0], aws_cloudwatch_metric_alarm.relay_errors[0]] : a.alarm_actions == toset([var.alarm_topic]) && a.ok_actions == toset([var.alarm_topic]) && a.actions_enabled && length(a.alarm_description) < 1024])
+    error_message = "an alarm tells nobody"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.behind[0].threshold == 900000 && aws_cloudwatch_metric_alarm.waiting[0].evaluation_periods == 15 && length(output.dashboard.alarms) == 4
+    error_message = "the limits are not the default ones, or the dashboard lacks an alarm"
+  }`)),
+	"events-policy.tftest.hcl": applied(relayTest(`
+    retries = { "events/a" = { keep_trying_minutes = 60 }, "other/b" = { keep_trying_minutes = 1440 } }
+    alarm   = { unsent = 3, waiting_minutes = 60, behind_minutes = 1, relay_errors = 5, send = false }`, `
+  assert {
+    condition     = aws_lambda_function.relay[0].environment[0].variables["KEEP_TRYING"] == jsonencode({ "events/a" = 60 })
+    error_message = "the relay does not try for as long as the policy says: ${aws_lambda_function.relay[0].environment[0].variables["KEEP_TRYING"]}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.unsent[0].threshold == 3 && aws_cloudwatch_metric_alarm.waiting[0].evaluation_periods == 60 && aws_cloudwatch_metric_alarm.behind[0].threshold == 60000 && aws_cloudwatch_metric_alarm.relay_errors[0].threshold == 5
+    error_message = "the limits are not the policy's"
+  }
+  assert {
+    condition     = !anytrue([for a in [aws_cloudwatch_metric_alarm.unsent[0], aws_cloudwatch_metric_alarm.waiting[0], aws_cloudwatch_metric_alarm.behind[0], aws_cloudwatch_metric_alarm.relay_errors[0]] : a.actions_enabled])
+    error_message = "an alarm sends messages that nobody wants"
+  }`)),
+	"every-change.tftest.hcl": applied(strings.Replace(relayTest("", `
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.stream[0].filter_criteria) == 0
+    error_message = "there is an empty filter"
+  }`), `filters = ["{\"a\":1}", "{\"b\":2}"]`, "filters = []", 1)),
 	"unlimited.tftest.hcl": tableTest(`
     description = "@,!"
     capacity    = { max_read_units = "unlimited", max_write_units = "500" }`, `
@@ -424,6 +499,55 @@ var tableModuleTests = map[string]string{
     condition     = aws_dynamodb_table.this.tags.Purpose == join("", [for i in range(256) : "é"])
     error_message = "the tag is not cut at 256 characters"
   }`),
+}
+
+// tableRelay is a table that sends two events, to two buses.
+const tableRelay = `
+    description = "Orders"
+    relay_names = ` + relayNamesInput + `
+    relay       = { events = ["events/a", "other/b"], filters = ["{\"a\":1}", "{\"b\":2}"], zip_path = "relay.zip" }
+    buses       = { events = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/1", other = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-other/1" }
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"`
+
+// relayMocks is for command = apply, which also shows that Terraform can order it all, and then
+// delete it.
+const relayMocks = `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_dynamodb_table" {
+    defaults = { stream_arn = "arn:aws-cn:dynamodb:cn-north-1:123456789012:table/demo-dev-main/stream/x" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::123456789012:role/teams/dev/demo-dev-main-relay" }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-main-relay" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/main/relay" }
+  }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws-cn:sqs:cn-north-1:123456789012:queue", url = "https://sqs.example/queue" }
+  }
+}
+`
+
+func relayTest(variables, asserts string) string {
+	return relayMocks + strings.Replace(tableTest(tableRelay+variables, asserts), "mock_provider \"aws\" {}", "", 1)
+}
+
+func applied(test string) string {
+	return strings.Replace(test, "command = plan", "command = apply", 1)
 }
 
 func tableTest(variables, asserts string) string {

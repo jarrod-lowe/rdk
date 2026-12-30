@@ -264,6 +264,7 @@ func TestTargetWithoutAnOfferNamesItsKind(t *testing.T) {
 type choosy struct{ fakeConsumer }
 
 func (choosy) TargetKinds() []string { return []string{"target"} }
+func (choosy) NeedsConnection()      {}
 
 func TestAConsumerOfOneKindOfTarget(t *testing.T) {
 	k := stdKinds()

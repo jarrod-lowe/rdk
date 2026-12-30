@@ -102,7 +102,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"cdn":                 {true, false},
 		"dashboard":           {false, false},
 		"deploy-tests":        {false, true},
-		"dynamodb-table":      {true, false},
+		"dynamodb-table":      {true, true},
 		"http-api":            {true, false},
 		"s3-bucket":           {true, false},
 		"lambda":              {true, true},
@@ -113,7 +113,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-api":        {true, false},
 		"external-user-pool":  {true, false},
 		"queue":               {true, false},
-		"event-bus":           {false, false},
+		"event-bus":           {true, false},
 		"live-updates":        {true, false},
 	} {
 		k, _ := Lookup(name)

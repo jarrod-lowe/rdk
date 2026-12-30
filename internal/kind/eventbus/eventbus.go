@@ -1,6 +1,6 @@
 // Package eventbus is the event-bus resource kind: a Custom Event Bus of Amazon EventBridge,
-// which keeps each event for as long as a policy says (DD-64). What sends to it and what
-// listens to it are connections, which come later. So it offers nothing yet.
+// which keeps each event for as long as a policy says (DD-64). Tables connect to it, and send it
+// events. What listens to it comes later.
 package eventbus
 
 import (
@@ -48,7 +48,10 @@ func New() Kind {
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
-func (Kind) Name() string { return "event-bus" }
+const Name = "event-bus"
+
+// Name is that.
+func (Kind) Name() string { return Name }
 
 // Policies lists the kinds of policy that an event bus accepts.
 func (Kind) Policies() []string { return []string{"policy/event-bus"} }
@@ -58,8 +61,8 @@ func intp(n int) *int { return &n }
 // Schema returns the event-bus kind's field metadata.
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
-		Name:        "event-bus",
-		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. In this version of rdk no other definition can send to it or listen to it yet.",
+		Name:        Name,
+		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. A dynamodb-table connects to it to send events about its rows. In this version of rdk nothing can listen to it yet.",
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the name of the bus in AWS from it.",
@@ -79,16 +82,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "Whether a deployment that would delete the bus is refused. Default true. To delete a bus, set this to false and deploy, and then remove the definition and deploy again. All events that it keeps go with it.",
 				Example:     "false"},
 		},
-		ConnectionFields: []schema.Field{
-			{Name: retryField, Type: schema.IdentifierType, EntriesIn: "retries",
-				Description: "How long to keep trying to deliver an event, by a name that a policy of yours defines. The default is a policy's, or a day.",
-				Example:     "patient",
-				Entry: []schema.Field{
-					{Name: "keep_trying_minutes", Type: schema.IntType, Min: intp(1), Max: intp(maxTryingMinutes), RdkDefault: defaultTryingMinutes,
-						Description: "How long to keep trying, in minutes, at most a day. This is for an event on its way to the bus, and from the bus to a queue.",
-						Example:     "1440"},
-				}},
-		},
+		ConnectionFields: []schema.Field{RetryPolicy(), AlarmPolicy()},
 	}
 }
 
@@ -115,7 +109,7 @@ const maxBusName = 256
 // NameNeeds is the name of the bus, which only has to differ from the account's others in the
 // region.
 func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, error) {
-	ns, err := naming.AWS("event-bus", env.Account, env.Region)
+	ns, err := naming.AWS(Name, env.Account, env.Region)
 	if err != nil {
 		return nil, err
 	}
@@ -126,4 +120,4 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 }
 
 // Outputs lists what other definitions may refer to. Neither gives any access.
-func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
+func (Kind) Outputs(map[string]any) []string { return []string{outputARN, "name"} }

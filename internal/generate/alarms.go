@@ -23,6 +23,9 @@ rdk makes these by itself, in every environment:
   (` + "`alarm.errors`" + ` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (` + "`alarm.errors`" + ` is how many in 5 minutes).
+- A table that sends events has four: for events that no bus took (` + "`alarm.unsent`" + `), for those that wait
+  (` + "`alarm.waiting_minutes`" + `), for a relay that is behind (` + "`alarm.behind_minutes`" + `) and for one that crashes
+  (` + "`alarm.relay_errors`" + `).
 
 An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
