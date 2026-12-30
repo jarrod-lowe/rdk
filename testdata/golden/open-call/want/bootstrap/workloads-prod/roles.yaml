@@ -1049,7 +1049,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "31"
+    Value: "26"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -1061,4 +1061,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "c989b99fcab9cfb9aa2fb2f49c5a44ab274e177ff0f004174edbe5c83796e8a0"
+    Value: "60793f7504bfd7cb6ca01285c9f69745a848c63a8662b1264de746edb084cf1a"

@@ -1352,7 +1352,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 31, "c989b99fcab9cfb9aa2fb2f49c5a44ab274e177ff0f004174edbe5c83796e8a0"
+	const version, hash = 26, "60793f7504bfd7cb6ca01285c9f69745a848c63a8662b1264de746edb084cf1a"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

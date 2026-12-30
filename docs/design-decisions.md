@@ -2048,7 +2048,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, and 31 since DD-63). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, and 26 since DD-63). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3373,7 +3373,7 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 - **What the tests need is published** (DD-43), as one value for each such login: the pool's ID, the app's ID and the address of the login pages, or `off`. None is secret. Other test logins are still not published.
 - **A new kind, `external-user-pool`,** reads it. A missing login stops the plan, unlike a missing address, as the role needs the pool's ARN. The module builds that with this account and Region, whatever the other project says.
 - **A list that nothing publishes is refused,** and not only warned about: both definitions are in one repository, and without the second the first does nothing.
-- **`RolesVersion` is 31,** for every repository, whether or not it uses this, as they share one template. (The numbers between belong to other work of the same days.) The boundary's own part is 412 characters longer.
+- **`RolesVersion` is 26,** for every repository, whether or not it uses this, as they share one template. The boundary's own part is 412 characters longer.
 - **Not for `deploy-tests` yet.** rdk refuses a call with a login token through an `external-api`, and opening that needs more than this.
 
 **Not chosen.** The real login pages, with a person made up for tests: DD-49 says why. A certificate from `openssl`: the one on macOS differs, and a key made outside would have to go in. Go with a driver for browsers: the user chose TypeScript. A network of Docker's that leads only to some hosts: Docker and Podman have none that goes by name. The runner's own Chrome, which changes when GitHub likes.

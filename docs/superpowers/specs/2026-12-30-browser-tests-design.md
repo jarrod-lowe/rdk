@@ -261,7 +261,7 @@ The permissions boundary lets a role add, list and delete the secrets of apps in
 - **Both have to agree.** The boundary needs the tag of the other project, and the role's own policy names that one pool.
 - **The apply role can tag only its own project's pools,** so a project can open its own to others, and never another's to itself.
 - **AWS cannot limit it to one app.** The other project can make a token of every test login of the pool. It cannot get into a person's login, as the apps that people use have no secret, and can get none.
-- **`RolesVersion` is 31.** Every account is bootstrapped again, also where nobody uses this: all repositories have the same template and the same number, so rdk cannot tell them apart. The boundary's own part goes from 3,683 to 4,095 of 6,144 characters.
+- **`RolesVersion` is 26.** Every account is bootstrapped again, also where nobody uses this: all repositories have the same template and the same number, so rdk cannot tell them apart. The boundary's own part goes from 3,683 to 4,095 of 6,144 characters.
 
 ### What can go wrong
 
