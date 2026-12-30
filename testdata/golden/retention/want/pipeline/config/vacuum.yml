@@ -60,7 +60,7 @@ rules:
   # vacuum's owasp-integer-limit is also for replies, and for an integer that has an enum. This
   # one does not look into a schema that contains itself. It looks only where a schema can be, as
   # an example can have a field called type. In OpenAPI 3.0 exclusiveMinimum is true or false, and
-  # no limit.
+  # no limit. The limits can also be in the schema that an allOf adds to.
   rdk-request-integer-limit:
     description: An integer in a request has a least and a greatest value
     message: the integer needs a minimum and a maximum, or an enum
@@ -79,9 +79,18 @@ rules:
           anyOf:
             - required: [enum]
             - required: [const]
+            - { required: [allOf], properties: { allOf: { contains: { required: [enum] } } } }
             - allOf:
-                - anyOf: [{ required: [minimum] }, { required: [exclusiveMinimum], properties: { exclusiveMinimum: { type: number } } }]
-                - anyOf: [{ required: [maximum] }, { required: [exclusiveMaximum], properties: { exclusiveMaximum: { type: number } } }]
+                - anyOf:
+                    - required: [minimum]
+                    - { required: [exclusiveMinimum], properties: { exclusiveMinimum: { type: number } } }
+                    - { required: [allOf], properties: { allOf: { contains: { required: [minimum] } } } }
+                    - { required: [allOf], properties: { allOf: { contains: { required: [exclusiveMinimum], properties: { exclusiveMinimum: { type: number } } } } } }
+                - anyOf:
+                    - required: [maximum]
+                    - { required: [exclusiveMaximum], properties: { exclusiveMaximum: { type: number } } }
+                    - { required: [allOf], properties: { allOf: { contains: { required: [maximum] } } } }
+                    - { required: [allOf], properties: { allOf: { contains: { required: [exclusiveMaximum], properties: { exclusiveMaximum: { type: number } } } } } }
   # Only where a schema can be, as above.
   rdk-array-items:
     description: An array says what is in it

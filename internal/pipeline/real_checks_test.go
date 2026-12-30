@@ -480,6 +480,7 @@ var moreOpenAPIMistakes = []struct {
 	{"rdk-request-integer-limit", openAPIMistake{from: "schema: { type: string, maxLength: 10 }", to: "schema: { type: integer }"}},                 // a path's own parameter
 	{"rdk-request-integer-limit", openAPIMistake{from: ", minimum: 1, maximum: 5", to: ""}},                                                         // in a body, may be null
 	{"rdk-request-integer-limit", openAPIMistake{from: ", maximum: 5", to: ""}},
+	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "allOf: [{ minimum: 1 }]"}},
 	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "exclusiveMaximum: 5"}},
 	{"rdk-request-integer-limit", openAPIMistake{from: "additionalProperties: { type: string, maxLength: 4 }", to: "additionalProperties: { type: integer }"}},
 	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: false, exclusiveMaximum: false", v30: true}}, // no limits in 3.0
@@ -501,6 +502,9 @@ var goodOpenAPI = []openAPIMistake{
 	// What looks like a schema and is only data.
 	{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 }", to: "notes: { type: object, example: { type: array }, default: { type: integer }, x-was: { type: array }, additionalProperties: { type: string, maxLength: 9 }"},
 	{from: "size: { type: integer }", to: "size: { type: integer }\n        any: { type: object, enum: [{ type: array }], example: { type: array } }"},
+	// The limits are in the schema that an allOf adds to.
+	{from: `type: [integer, "null"], minimum: 1, maximum: 5`, to: "type: integer, description: x, allOf: [{ type: integer, minimum: 1, maximum: 5 }]"},
+	{from: `type: [integer, "null"], minimum: 1, maximum: 5 }`, to: `type: integer, description: x, allOf: [{ $ref: "#/components/schemas/Priority" }] }` + "\n        rest: { $ref: \"#/components/schemas/Rest\" }\n    Priority: { type: integer, enum: [1, 2] }\n    Rest:\n      type: object\n      properties:"},
 	{from: "minimum: 1, maximum: 5", to: "minimum: 1, exclusiveMinimum: true, maximum: 5", v30: true},
 	{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: 0, exclusiveMaximum: 6"},
 	{from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array, prefixItems: [{ type: string }] }"},
