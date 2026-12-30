@@ -113,6 +113,9 @@ goes is deleted after the CDN has let go of it. The bucket's policy opens the si
 modules has this order, and a test applies each change with the real provider to an imitation of AWS that refuses any other: from the Free
 plan to pay-as-you-go and back, and deletion.
 
+CloudFront learns that a Free plan has ended some seconds later (between 10 and 13 in the live test), and refuses to let go of the firewall
+until then. So a deployment that leaves the Free plan waits 60 seconds between the two, with a `sleep` on the computer that runs Terraform.
+
 ### A deployment that fails halfway
 
 Terraform makes a part again if AWS made it and a later call for it failed.

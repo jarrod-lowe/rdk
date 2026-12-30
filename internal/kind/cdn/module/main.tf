@@ -159,6 +159,21 @@ resource "aws_cloudfront_distribution" "this" {
   tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" })
 }
 
+# When a Free plan has ended, CloudFront still counts the CDN as on it for a while (about 12 seconds when
+# it was measured), and does not let go of the firewall. Terraform cannot try again, so it waits here:
+# this ends after the plan, and before the CDN changes. When the whole CDN goes, Terraform does not run
+# this, and need not, as CloudFront takes some minutes to turn a CDN off first.
+resource "terraform_data" "plan_ended" {
+  count = local.free ? 1 : 0
+
+  triggers_replace = [aws_cloudfront_distribution.this.arn, aws_wafv2_web_acl.this[0].arn]
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = "sleep 60"
+  }
+}
+
 # What is on the Free plan. While it is, AWS does not let go of the firewall or the CDN, so this is
 # made last, and ends first. With no approval_mode a Free plan starts at once.
 resource "aws_pricingplanmanager_subscription" "this" {
@@ -172,4 +187,6 @@ resource "aws_pricingplanmanager_subscription" "this" {
   lifecycle {
     replace_triggered_by = [aws_cloudfront_distribution.this.arn, aws_wafv2_web_acl.this[0].arn]
   }
+
+  depends_on = [terraform_data.plan_ended]
 }

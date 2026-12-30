@@ -545,7 +545,7 @@ defaults:
 ```
 
 **`pay-as-you-go` has no hard limit**, and no firewall. The first 10 million requests and 1 TB in a month are free. A change of plan keeps the CDN and
-its address.
+its address. Leaving the Free plan takes a minute longer, as rdk waits until CloudFront knows that the plan has ended.
 
 ### Delete a CDN
 
