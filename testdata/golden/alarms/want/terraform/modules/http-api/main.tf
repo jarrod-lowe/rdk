@@ -9,6 +9,14 @@ terraform {
 
 locals {
   document_path = "/openapi.json"
+
+  # What each call that anyone may make takes.
+  open_limits = {
+    for key, limits in var.open_routes : key => {
+      requests_per_second = coalesce(limits.requests_per_second, var.open_requests_per_second)
+      burst               = coalesce(limits.burst, var.open_burst)
+    }
+  }
 }
 
 resource "aws_apigatewayv2_api" "this" {
@@ -21,10 +29,12 @@ resource "aws_apigatewayv2_api" "this" {
   # variables, as Terraform checks those when it destroys, too.
   lifecycle {
     # A role signs the request, or a login token has one scope: AWS would let in an ID token,
-    # which has no scope, if a route asked for none. The one open route is not among these: see
-    # aws_apigatewayv2_route.document.
+    # which has no scope, if a route asked for none. A call is open only if the list of open calls
+    # has it too, and is then one method and one path: a mistake in one of the two opens nothing.
+    # The API's own document is not among these: see aws_apigatewayv2_route.document.
     precondition {
-      condition = alltrue([for r in var.routes : (
+      condition = alltrue([for key, r in var.routes : (
+        contains(keys(var.open_routes), key) ? r.authorization == "NONE" && r.pool == null && r.scope == null && !can(regex("^ANY |\\+}", key)) :
         r.authorization == "AWS_IAM" ? r.pool == null && r.scope == null :
         r.authorization == "JWT" ? try(contains(keys(var.pools), r.pool), false) && can(regex("^\\S+$", r.scope)) :
         false
@@ -33,12 +43,17 @@ resource "aws_apigatewayv2_api" "this" {
     }
 
     precondition {
+      condition     = alltrue([for key in keys(var.open_routes) : contains(keys(var.routes), key)])
+      error_message = "A call is in the list of open calls and is no call of the API. This is a fault in rdk, so please report it."
+    }
+
+    precondition {
       condition     = !anytrue([for key in ["GET", "ANY"] : contains(keys(var.routes), "${key} ${local.document_path}")])
       error_message = "A call has the path where the API answers with its own document. This is a fault in rdk, so please report it."
     }
 
     precondition {
-      condition     = var.requests_per_second >= 1 && var.burst >= 1
+      condition     = var.requests_per_second >= 1 && var.burst >= 1 && alltrue([for l in local.open_limits : l.requests_per_second >= 1 && l.burst >= 1])
       error_message = "The limits on requests must be at least 1."
     }
   }
@@ -97,11 +112,15 @@ resource "aws_apigatewayv2_route" "this" {
   authorization_type   = each.value.authorization
   authorizer_id        = each.value.pool == null ? null : aws_apigatewayv2_authorizer.this[each.value.pool].id
   authorization_scopes = each.value.scope == null ? null : [each.value.scope]
+
+  # An open call is one of these too, so that to open or close one changes its route in place.
+  # There is no create_before_destroy: AWS refuses a route that differs from another only in the
+  # name of a variable, so each try to rename one would fail.
 }
 
-# The one route that anyone can call: the API's own document, which rdk's code in the function
-# answers with before any of the project's. Nothing in it comes from the project's definitions but
-# which function that is, so no input of this module can open another route.
+# The API's own document, which anyone can get, and which rdk's code in the function answers with
+# before any of the project's. Nothing in it comes from the project's definitions but which function
+# that is.
 resource "aws_apigatewayv2_route" "document" {
   api_id             = aws_apigatewayv2_api.this.id
   route_key          = "GET ${local.document_path}"
@@ -187,6 +206,16 @@ resource "aws_apigatewayv2_stage" "this" {
     route_key              = aws_apigatewayv2_route.document.route_key
     throttling_rate_limit  = 1
     throttling_burst_limit = 10
+  }
+
+  # So does each other call that anyone may make.
+  dynamic "route_settings" {
+    for_each = local.open_limits
+    content {
+      route_key              = aws_apigatewayv2_route.this[route_settings.key].route_key
+      throttling_rate_limit  = route_settings.value.requests_per_second
+      throttling_burst_limit = route_settings.value.burst
+    }
   }
 
   # Nothing here holds the path, the query or a header as they were sent, nor the text of an

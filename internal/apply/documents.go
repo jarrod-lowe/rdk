@@ -163,7 +163,11 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 					"give the two APIs a function each; they can share Go packages")
 				continue
 			}
-			if i == 0 { // else it is the same again
+			if i == 0 && c.Anyone && len(f.Limits) > 0 {
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitsNotAccepted, File: f.File, Field: "limits",
+					Summary: fmt.Sprintf("the function answers calls of the %s %q that are open to anyone: nobody has been checked, so no limit could say whose things a request may reach", c.Kind, c.Name),
+					Hint:    "remove limits, and connect the function only to what anyone may see; or let the calls take a login token or a signature"})
+			} else if i == 0 { // else it is the same again
 				ds = append(ds, checkLimitsFrom(f, c)...)
 			}
 			if c.MaxTimeoutSeconds == 0 {

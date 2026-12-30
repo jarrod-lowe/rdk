@@ -946,8 +946,9 @@ Resources:
               #
               # A route may be made, or changed, with AWS's own check of who calls (a role or a
               # login token), or open to anyone, as each API of rdk's has one that is: GET
-              # /openapi.json (DD-48). AWS shows IAM nothing of a route's path, so NONE cannot be
-              # for that one alone: this role can open any route of this environment's APIs, and
+              # /openapi.json (DD-48). So is each call that the API's document opens by name
+              # (DD-56). AWS shows IAM nothing of a route's path, so NONE cannot be
+              # for those alone: this role can open any route of this environment's APIs, and
               # a request that leaves the check out is let through too. Others stay closed by
               # rdk apply, which refuses a document with one, and by rdk's module, which stops
               # the plan. CUSTOM, where a function of the project's own does the check, is refused.

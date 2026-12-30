@@ -68,11 +68,11 @@ type Route struct {
 	Scope string
 
 	// Raw answers a call that takes the rest of the path. If it is set, only Name, Auth
-	// and Scope count beside it, and nothing but the caller is checked.
+	// and Scope count beside it, and nothing but the caller is checked. So it is never Open.
 	Raw func(context.Context, *Input) (events.APIGatewayV2HTTPResponse, error)
 
-	// Document is the answer to everybody: the API's published document, which is the one
-	// call that nobody is checked for. If it is set, only Name counts beside it.
+	// Document is the answer to everybody: the API's published document, for which nobody is
+	// checked. If it is set, only Name counts beside it.
 	Document []byte
 
 	Request    string // the name of the request's schema
@@ -132,9 +132,12 @@ func (d *Dispatcher) Handle(ctx context.Context, request events.APIGatewayV2HTTP
 
 	in := &Input{Event: request, Method: request.RequestContext.HTTP.Method}
 	var err error
-	if route.Auth == Token {
+	switch route.Auth {
+	case Open:
+		err = checkOpen(route, d.limit)
+	case Token:
 		in.Login, err = loginOf(route.Scope, request)
-	} else {
+	default: // which refuses any Auth but IAM
 		in.Caller, err = callerOf(route.Auth, request)
 	}
 	if err == nil && d.limit != nil {

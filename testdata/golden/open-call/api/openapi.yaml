@@ -1,0 +1,69 @@
+openapi: 3.1.0
+info:
+  title: Core
+  version: "1"
+  description: What the app asks for
+  contact: { name: Acme, url: "https://acme.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://core.acme.test" }]
+x-rdk-function: mail
+security: [{ aws: [] }]
+tags: [{ name: app, description: The app itself }]
+paths:
+  /startup:
+    get:
+      operationId: getStartup
+      tags: [app]
+      summary: What the app needs when it starts
+      responses:
+        "200": { description: The names of the labels, content: { application/json: { schema: { type: array, items: { type: string, pattern: "^[a-z]+$" } }, example: [inbox] } } }
+        "403": { description: You may not make this call }
+        "429": { $ref: "#/components/responses/TooMany" }
+  /clients/{name}:
+    get:
+      operationId: getClient
+      x-rdk-function: clients
+      tags: [app]
+      summary: How an app logs people in
+      security: [{ anyone: [] }]
+      parameters: [{ name: name, in: path, required: true, description: The app, schema: { type: string, pattern: "^[a-z]+$", maxLength: 20 }, example: web }]
+      responses:
+        "200": { description: Where people log in, content: { application/json: { schema: { $ref: "#/components/schemas/Client" }, example: { login: "https://login.acme.test" } } } }
+        "404": { description: There is no such app }
+        "429": { $ref: "#/components/responses/TooMany" }
+  /errors:
+    post:
+      operationId: reportError
+      x-rdk-function: clients
+      tags: [app]
+      summary: Say that the app broke
+      security: [{ broken: [] }]
+      responses:
+        "204": { description: Thank you }
+        "429": { $ref: "#/components/responses/TooMany" }
+components:
+  responses:
+    TooMany: { description: Too many calls at once. Try again later, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Too Many Requests } } } }
+  schemas:
+    Client:
+      type: object
+      description: How one app logs people in
+      required: [login]
+      example: { login: "https://login.acme.test" }
+      properties: { login: { type: string, format: uri, example: "https://login.acme.test" } }
+    Message:
+      type: object
+      description: What AWS answers by itself
+      required: [message]
+      example: { message: Too Many Requests }
+      properties: { message: { type: string, pattern: "^.*$", example: Too Many Requests } }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }
+    anyone: { type: http, scheme: none, x-rdk-auth: open, description: An app needs this before anyone can log in }
+    broken:
+      type: http
+      scheme: none
+      x-rdk-auth: open
+      x-rdk-requests-per-second: 1
+      x-rdk-burst: 5
+      description: An app can break before anyone has logged in

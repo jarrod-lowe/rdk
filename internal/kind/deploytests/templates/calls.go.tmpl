@@ -48,9 +48,10 @@ func (c {{.Client}}) LoggedInAs(login deploytest.Login) {{.Client}} {
 }
 
 // Unsigned is a client whose requests are not signed and have no login token, so AWS has to refuse
-// them.
+// them{{if .HasOpen}}, unless anyone may make the call{{end}}.
 {{- else -}}
-// Unsigned is a client whose requests are not signed, so AWS has to refuse them.
+// Unsigned is a client whose requests are not signed, so AWS has to refuse them{{if .HasOpen}}, unless anyone may
+// make the call{{end}}.
 {{- end}}
 func (c {{.Client}}) Unsigned() {{.Client}} { return {{.Client}}{c.client.Unsigned()} }
 
@@ -101,7 +102,7 @@ type {{.Request}} struct {
 {{- end}}
 }
 
-// {{.Method}} sends {{.Route}}.{{if .Login}} The call takes a login token of {{.Pool}} with the scope {{.Scope}}: see LoggedInAs.{{end}}
+// {{.Method}} sends {{.Route}}.{{if .Login}} The call takes a login token of {{.Pool}} with the scope {{.Scope}}: see LoggedInAs.{{end}}{{if .Open}} Anyone may make the call.{{end}}
 {{- if .Description}}
 //
 {{comment .Description}}
@@ -132,6 +133,9 @@ func (c {{$api.Client}}) {{.Method}}(request {{.Request}}) *deploytest.Reply {
 		Header: request.Header,
 {{- if .Login}}
 		Login:  true,
+{{- end}}
+{{- if .Open}}
+		Open:   true,
 {{- end}}
 {{- if .ContentType}}
 		Body:        request.Body,

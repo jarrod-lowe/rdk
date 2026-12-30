@@ -322,6 +322,61 @@ func (h *Handler) GetA(_ context.Context, request api.GetARequest) (api.GetARepl
 	}
 }
 
+// open is a document with one call that anyone may make, in a function of its own.
+const open = `openapi: 3.1.0
+info: {title: t, version: "1"}
+x-rdk-function: jobs
+security: [{aws: []}]
+paths:
+  /a: {get: {operationId: getA, responses: {"204": {description: d}}}}
+  /clients/{caller}:
+    get:
+      operationId: getClient
+      description: What an app needs.
+      x-rdk-function: mail
+      security: [{anyone: []}]
+      parameters: [{name: caller, in: path, required: true, schema: {type: string, maxLength: 5}}]
+      responses: {"204": {description: d}}
+components:
+  securitySchemes:
+    aws: {type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam}
+    anyone: {type: http, scheme: none, x-rdk-auth: open, description: Before a login}
+`
+
+// A call that anyone may make has nobody in its request, so no code can take it for checked.
+func TestACallThatAnyoneMayMake(t *testing.T) {
+	doc := parse(t, open)
+	files := generate(t, doc)
+	dispatch, calls, seed := files["rdk-managed/api/mail/dispatch.go"], files["rdk-managed/api/mail/calls.go"], files["handlers/mail/get_client_call.go"]
+	if !strings.Contains(dispatch, "Auth: httpapi.Open,\n") || strings.Contains(dispatch, "in.Caller") || strings.Contains(dispatch, "in.Login") || strings.Count(dispatch, "httpapi.Open") != 1 {
+		t.Errorf("dispatch.go is\n%s", dispatch)
+	}
+	if strings.Contains(calls, "httpapi.Caller") || strings.Contains(calls, "httpapi.Login") || !strings.Contains(calls, "Anyone may make this call") || !strings.Contains(calls, "\tCaller string") {
+		t.Errorf("calls.go is\n%s", calls)
+	}
+	if !strings.Contains(seed, "Anyone may make this call") {
+		t.Errorf("the seed is\n%s", seed)
+	}
+	jobs := generateFor(t, doc, "jobs")
+	for name, content := range jobs {
+		if strings.HasPrefix(name, "rdk-managed/httpapi/") {
+			continue // it is the same for every function
+		}
+		if strings.Contains(content, "httpapi.Open") || strings.Contains(content, "Anyone may make") {
+			t.Errorf("%s of a function for roles has something of an open call:\n%s", name, content)
+		}
+	}
+	files["handlers/mail/handler.go"] = "package mail\n\ntype Handler struct{}\n"
+	goRun(t, newModule(t, files), "vet", "./...")
+
+	// No code can hold nobody to limits.
+	o := options
+	o.Limits, o.LimitsRuntime = "example.com/m/limits", "example.com/m/lambdalimits"
+	if got, err := Package(doc, "mail", o); err == nil {
+		t.Errorf("a function with limits has an open call: %v", got)
+	}
+}
+
 // One function of an API answers with its document, whoever its callers are, and has the same
 // bytes as the document's reader made.
 func TestOneFunctionHasThePublishedDocument(t *testing.T) {

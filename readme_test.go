@@ -86,7 +86,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	if len(files) != 64 {
 		t.Fatalf("found %d files, want 64: the README's examples are not where this test looks", len(files))
 	}
-	// The calls of ingest and of clients, which the README gives in words.
+	// The calls of ingest, which the README gives in words.
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `
 paths:
   /types/{type}/accounts/{acct}/messages:prepare:
@@ -117,17 +117,6 @@ paths:
       security: [{ aws: [] }]
       responses:
         "204": { description: Found }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "429": { $ref: "#/components/responses/TooMany" }
-  /clients:
-    get:
-      operationId: getClients
-      summary: How an app connects
-      tags: [threads]
-      x-rdk-function: clients
-      security: [{ aws: [] }]
-      responses:
-        "204": { description: Nothing yet }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/TooMany" }
 `, 1)
