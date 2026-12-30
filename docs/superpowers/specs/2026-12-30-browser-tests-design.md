@@ -161,7 +161,7 @@ definition had best have a test login of its own.
 
 - **The app gets** the real access token, a refresh token, and an ID token if it asked for `openid`. `expires_in` is what is left of the real token's time, so a refresh gives no more time.
 - **The ID token** has `iss`, `sub`, `aud` (the app's own ID), `iat`, `exp`, `auth_time` and the app's `nonce`. It has no signature, and no name or email address.
-- **CORS is as Cognito has it:** any site for the token and for revoking, and none for the pages. AWS documents that for the token. For revoking, and for the question that a browser asks first, it is assumed.
+- **CORS is as Cognito has it:** any site for the token and for revoking, with or without cookies, and none for the pages. AWS documents that for the token. The rest was seen in a real pool on 2026-12-31.
 - **The certificate** is made in the container, for each run, in a few lines of code, as Node can sign and has no function for certificates. Chromium trusts it by the hash of its key (`--ignore-certificate-errors-spki-list`), and nothing else
   does. A test's own `request` is not Chromium, so it cannot ask the stand-in.
 - **The log says what it refused,** and why.

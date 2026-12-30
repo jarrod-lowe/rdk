@@ -23,8 +23,8 @@ const login = standIn("https://login.test", token, { now: () => time, say: (text
 const server = net.createServer((socket) => login.answer(socket)).listen(0, "127.0.0.1");
 await new Promise((done) => server.on("listening", done));
 
-const ask = (path, form) => new Promise((done, failed) => {
-  const request = https.request({ port: server.address().port, host: "127.0.0.1", rejectUnauthorized: false, path, method: form ? "POST" : "GET", headers: form ? { "content-type": "application/x-www-form-urlencoded" } : {} }, (answer) => {
+const ask = (path, form, headers) => new Promise((done, failed) => {
+  const request = https.request({ port: server.address().port, host: "127.0.0.1", rejectUnauthorized: false, path, method: form ? "POST" : "GET", headers: { ...(form && { "content-type": "application/x-www-form-urlencoded" }), ...headers } }, (answer) => {
     let body = "";
     answer.on("data", (chunk) => (body += chunk)).on("end", () => done({ status: answer.statusCode, headers: answer.headers, body: body && JSON.parse(body) }));
   });
@@ -77,8 +77,13 @@ for (const path of ["/logout?client_id=web", "/logout?client_id=web&logout_uri=h
 
 // CORS is as Cognito has it: for the calls, and not for the pages.
 const form = { client_id: "web" };
-for (const [path, values, want] of [["/oauth2/token", form, "*"], ["/oauth2/revoke", form, "*"], ["/logout", undefined, undefined], ["/oauth2/authorize", undefined, undefined]]) {
-  assert.equal((await ask(path, values)).headers["access-control-allow-origin"], want);
+for (const [path, values, open] of [["/oauth2/token", form, true], ["/oauth2/revoke", form, true], ["/logout", undefined, false], ["/oauth2/authorize", undefined, false]]) {
+  for (const origin of ["https://app.test", "https://other.test"]) {
+    const { headers } = await ask(path, values, { origin });
+    assert.equal(headers["access-control-allow-origin"], open ? origin : undefined);
+    assert.equal(headers["access-control-allow-credentials"], open ? "true" : undefined);
+  }
+  assert.equal((await ask(path, values)).headers["access-control-allow-origin"], undefined);
 }
 assert.equal(said.join().includes("the-signature"), false);
 assert.throws(() => standIn("https://login.test", "not.a.token"), (error) => !String(error.stack).includes("not.a.token"));
