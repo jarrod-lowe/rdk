@@ -107,13 +107,17 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	output, _ := attrs["output"].(schema.TypeRef)
 
 	d := codeData{ModulePath: ctx.ModulePath, Name: name, Package: strings.ReplaceAll(name, "-", "")}
-	var useEvents bool
+	// The one package that AWS's types of the input and output are in, or "" if they have none.
+	var awsImport string
 	var err error
-	if d.In, useEvents, err = describe(handlerAlias, in, useEvents); err != nil {
+	if d.In, awsImport, err = describe(handlerAlias, in, awsImport); err != nil {
 		return fmt.Errorf("input: %w", err)
 	}
-	if d.Out, useEvents, err = describe(handlerAlias, output, useEvents); err != nil {
+	if d.Out, awsImport, err = describe(handlerAlias, output, awsImport); err != nil {
 		return fmt.Errorf("output: %w", err)
+	}
+	if strings.HasPrefix(awsImport, ManagedImport) {
+		awsImport = path.Join(ctx.ModulePath, awsImport)
 	}
 
 	runtimeImport := `"` + path.Join(ctx.ModulePath, "rdk-managed", runtimeDir) + `"`
@@ -123,8 +127,9 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	// scope, whatever the definition is called.
 	handlerImport := handlerAlias + ` "` + path.Join(ctx.ModulePath, "handlers", name) + `"`
 	base := []string{runtimeImport}
-	if useEvents {
-		base = append(base, `"`+eventsImport+`"`)
+	if awsImport != "" {
+		awsImport = strconv.Quote(awsImport)
+		base = append(base, awsImport)
 	}
 
 	main := d
@@ -142,15 +147,11 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		return err
 	}
 	if len(ctx.Limits) > 0 {
-		events := ""
-		if useEvents {
-			events = strconv.Quote(eventsImport)
-		}
-		if err := generateLimits(d, in, output, events, ctx, out); err != nil {
+		if err := generateLimits(d, in, output, awsImport, ctx, out); err != nil {
 			return err
 		}
 	} else if len(ctx.Callers) > 0 {
-		called := limitedData{codeData: main}
+		called := limitedData{codeData: main, Methods: methodsFor(ctx.Callers)}
 		called.Imports = sorted(append(called.Imports, callerImport(ctx)))
 		if err := generateCalled(called, out); err != nil {
 			return err
@@ -201,6 +202,17 @@ func callerImport(ctx emit.Context) string {
 	return callerAlias + " " + strconv.Quote(path.Join(ctx.ModulePath, "rdk-managed", ctx.Callers[0].Package))
 }
 
+// methodsFor is what the Handler has a method for each of, in words.
+func methodsFor(callers []schema.Caller) string {
+	switch {
+	case len(messagesOf(callers)) > 0:
+		return "queues"
+	case callers[0].Input == ListenRequest:
+		return "channels"
+	}
+	return "calls"
+}
+
 // generateCalled emits the main of a function that another definition calls, and seeds its
 // Handler. That definition's kind makes the rest (schema.FunctionUse.Package).
 func generateCalled(d limitedData, out emit.Emitter) error {
@@ -211,17 +223,21 @@ func generateCalled(d limitedData, out emit.Emitter) error {
 }
 
 // describe resolves a type reference to how generated code writes it, and
-// reports whether the events import is needed (sticky across both calls).
-func describe(pkg string, ref schema.TypeRef, useEvents bool) (typeData, bool, error) {
+// returns the import that AWS's types need, which is imported if this one is a type of the
+// user's. AWS's types of one function are all in one package.
+func describe(pkg string, ref schema.TypeRef, imported string) (typeData, string, error) {
 	if ref.AWS != "" {
 		info, ok := AWSType(ref.AWS)
 		if !ok {
 			// Parse rejects unknown names; this guards a definition built by hand.
-			return typeData{}, useEvents, fmt.Errorf("unknown AWS type %q", ref.AWS)
+			return typeData{}, "", fmt.Errorf("unknown AWS type %q", ref.AWS)
 		}
-		return typeData{info.GoType, info.GoType}, useEvents || info.ImportPath == eventsImport, nil
+		if imported != "" && imported != info.ImportPath {
+			return typeData{}, "", fmt.Errorf("the AWS type %q is not in the package %s", ref.AWS, imported)
+		}
+		return typeData{info.GoType, info.GoType}, info.ImportPath, nil
 	}
-	return typeData{ref.Type, pkg + "." + ref.Type}, useEvents, nil
+	return typeData{ref.Type, pkg + "." + ref.Type}, imported, nil
 }
 
 func sorted(s []string) []string {

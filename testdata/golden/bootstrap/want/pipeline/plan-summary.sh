@@ -42,12 +42,13 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   # that is gone, or now of another kind. So unless the module is a custom one now, one
   # with nothing else is taken for one of these. A log group alone is not, if it is gone.
   def rdks: [
+    "aws_appsync_api.this", "aws_appsync_channel_namespace.this", "aws_appsync_datasource.this",
     "aws_cloudcontrolapi_resource.client_sessions", "aws_cloudcontrolapi_resource.pool", "aws_cloudcontrolapi_resource.sessions",
     "aws_cloudfront_distribution.this", "aws_cloudfront_function.this", "aws_cloudfront_origin_access_control.this",
     "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this",
     "aws_cloudwatch_metric_alarm.errors", "aws_cloudwatch_metric_alarm.set_aside", "aws_cloudwatch_metric_alarm.this", "aws_cloudwatch_metric_alarm.waiting",
     "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
-    "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
+    "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections",
     "aws_iam_role_policy.handle",
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
     "aws_lambda_event_source_mapping.this", "aws_lambda_function.this", "aws_pricingplanmanager_subscription.this",

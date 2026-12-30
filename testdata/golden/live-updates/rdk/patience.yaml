@@ -1,0 +1,5 @@
+kind: policy/live-updates
+name: patience
+description: How many errors of AWS's there may be before anybody is told
+alarms:
+  relaxed: { errors: { default: 20, prod: 10 } }
