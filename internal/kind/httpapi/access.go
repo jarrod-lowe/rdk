@@ -35,8 +35,8 @@ type blocked struct {
 // A call that takes a login token lets no role in, whatever its policy says, and the API's own
 // document is for anyone. So neither needs a denial. Tests may ask for the first, and get no
 // permission for it: they have a token (DD-49). Both still have their part in which call a
-// request goes to. The same goes for an open call of another project's API. One that asks for
-// something else may let a role in, so it is denied.
+// request goes to. The same goes for a call that is open to anyone, here or in another project's API: AWS
+// asks no policy about it. One that asks for something else may let a role in, so it is denied.
 //
 // A variable that where has a value for has that text in the permission. Such a call is two
 // routes here: one with the text, which was asked for, and one with any value, which was not.
@@ -181,7 +181,7 @@ func routesFor(calls []openapi.Call, asked []string, where map[string]string, me
 	for _, c := range calls {
 		any := c.Method == openapi.AnyMethod
 		if c.Method == method || any && !own[c.Path] {
-			signed := c.Auth.Check != openapi.AuthToken && c.Auth.Unknown != openapi.UnknownOpen
+			signed := c.Auth.Check != openapi.AuthToken && c.Auth.Check != openapi.AuthOpen && c.Auth.Unknown != openapi.UnknownOpen
 			path := tokens(c.Path, nil)
 			r := route{id: c.OperationID, path: path, own: path, any: any, signed: signed, asked: signed && slices.Contains(asked, c.OperationID)}
 			if narrow := tokens(c.Path, where); r.asked && !slices.Equal(narrow, path) {

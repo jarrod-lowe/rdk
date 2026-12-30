@@ -543,11 +543,18 @@ var moreOpenAPIMistakes = []struct {
 	{"operation-description", openAPIMistake{from: "      description: What to change\n", to: ""}},                                                                                                                                         // a request's body
 	{"rdk-forbidden-reply", openAPIMistake{from: "\"200\": { $ref: \"#/components/responses/Threads\" }\n        \"403\": { $ref: \"#/components/responses/Problem\" }\n", to: "\"200\": { $ref: \"#/components/responses/Threads\" }\n"}}, // by the document's own security
 	{"rdk-forbidden-reply", openAPIMistake{from: "{ operationId: other }", to: `{ operationId: other, responses: { "204": { description: Fine } } }`}},                                                                                     // a call of any method
-	{"rdk-login-reply", openAPIMistake{from: "security: [{ aws: [] }]", to: "security: [{ login: [api] }]"}},                                                                                                                               // by the document's own security
-	{"rdk-login-reply", openAPIMistake{from: "{ operationId: other }", to: `{ operationId: other, security: [{ login: [api] }], responses: { "204": { description: Fine } } }`}},                                                           // a call of any method
-	{"rdk-used-component", openAPIMistake{from: "  parameters:\n    # Only", to: "  headers: { Lost: { description: Lost, schema: { type: integer } } }\n  parameters:\n    # Only"}},                                                      // a component of another kind
-	{"rdk-used-component", openAPIMistake{from: "    Word: {", to: "    Lost: { type: object, properties: { more: { $ref: \"#/components/schemas/Lost\" } } }\n    Word: {"}},                                                              // used only by itself
-	{"rdk-used-component", openAPIMistake{from: "example: { text: No } } } }", to: "example: { text: No, more: { $ref: \"#/components/responses/Lost\" } } } } }\n    Lost: { description: Lost }"}},                                       // named only by data
+	// A call is open only by a scheme that says so, and by no other beside it.
+	{"rdk-forbidden-reply", openAPIMistake{from: "x-rdk-auth: open, ", to: ""}},
+	{"rdk-forbidden-reply", openAPIMistake{from: "security: [{ anyone: [] }]", to: "security: [{ anyone: [] }, { aws: [] }]"}},
+	{"rdk-forbidden-reply", openAPIMistake{from: "security: [{ anyone: [] }]", to: "security: [{ anyone: [], aws: [] }]"}},
+	{"rdk-forbidden-reply", openAPIMistake{from: "x-rdk-auth: open, x-rdk-requests-per-second: 5, x-rdk-burst: 20, description: An app needs this before anyone can log in }", to: "description: An app needs this before anyone can log in, x-was: { x-rdk-auth: open } }"}},
+	// An open call has a limit of its own, so AWS can answer 429.
+	{"owasp-define-error-responses-429", openAPIMistake{from: "example: { subject: App } } } }\n        \"429\": { $ref: \"#/components/responses/Problem\" }\n", to: "example: { subject: App } } } }\n        \"400\": { $ref: \"#/components/responses/Problem\" }\n"}},
+	{"rdk-login-reply", openAPIMistake{from: "security: [{ aws: [] }]", to: "security: [{ login: [api] }]"}},                                                                                         // by the document's own security
+	{"rdk-login-reply", openAPIMistake{from: "{ operationId: other }", to: `{ operationId: other, security: [{ login: [api] }], responses: { "204": { description: Fine } } }`}},                     // a call of any method
+	{"rdk-used-component", openAPIMistake{from: "  parameters:\n    # Only", to: "  headers: { Lost: { description: Lost, schema: { type: integer } } }\n  parameters:\n    # Only"}},                // a component of another kind
+	{"rdk-used-component", openAPIMistake{from: "    Word: {", to: "    Lost: { type: object, properties: { more: { $ref: \"#/components/schemas/Lost\" } } }\n    Word: {"}},                        // used only by itself
+	{"rdk-used-component", openAPIMistake{from: "example: { text: No } } } }", to: "example: { text: No, more: { $ref: \"#/components/responses/Lost\" } } } } }\n    Lost: { description: Lost }"}}, // named only by data
 	{"rdk-used-component", openAPIMistake{from: "security: [{ login: [api] }]\n      responses:\n", to: "security: []\n      responses:\n        \"200\": { description: Me, content: { application/json: { schema: { $ref: \"#/components/schemas/Problem\" }, example: { text: No, security: [{ login: [] }] } } } }\n"}},
 	{"rdk-used-component", openAPIMistake{from: "security: [{ login: [api] }]", to: "security: []"}}, // a check that no call has
 }

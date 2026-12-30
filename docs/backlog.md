@@ -585,6 +585,36 @@ type from a README, and a mistake deletes another project's state.
 **What it touches.** A generated script, such as `remove.sh`, that looks, asks and then deletes. It could do the other steps
 of the removal too.
 
+## Secrets in Terraform's state
+
+**Why.** Terraform writes what it manages into its state as plain text, secrets included: marking a value as sensitive
+only hides it on the screen. Any branch can read the state of its environments, as the plan of a pull request does.
+The bucket keeps old versions for 90 days, so a secret stays there after it is taken out. rdk deals with this case by case.
+There is no rule for all kinds, and nothing looks for a secret in state.
+
+**Where one can get in today.**
+
+- **A login app with a secret.** The provider reads the secret to manage the app. People's apps have none (DD-42). A test login's
+  first one is in state, and the pipeline replaces it straight after the apply (DD-49).
+- **A function's `variables`.** The README says to put no secrets there, and nothing checks (DD-35).
+- **Raw Terraform.** A module can make or read any secret: a password, an API key, an encrypted parameter. `rdk apply` warns
+  only when its `permissions` name `cognito-idp`.
+
+**What it touches.** A kind for a secret, which is being designed, is to keep its own value out of state, and is work of its own. This
+entry is for the rest: every other kind's module, raw Terraform, the state bucket and who may read it, and the plan, as a saved one can
+hold the same values.
+
+**Open questions.**
+
+- Whether rdk promises that no kind puts a secret that works in state, with a test that holds each new kind to it.
+- Whether to use Terraform's ephemeral values and write-only arguments, which are never stored. Write-only arguments need
+  Terraform 1.11, and rdk's modules ask for 1.10 or later. Only some resources have them.
+- Whether something looks through the plan or the state for secrets, and then warns or stops the deployment. It must not print what it finds.
+- Whether a pull request's plan needs all of the state, or its role could read less.
+- Whether the bucket should use a KMS key of its own. That adds a second permission to read state, but the plan role would need it too.
+  OpenTofu can encrypt state itself, and Terraform cannot.
+- What to do once a secret has been in state: replace it first, as the old versions still hold it, and perhaps delete those.
+
 ## Tests of what was deployed: what is left
 
 **Why.** `kind: deploy-tests` (DD-45) can call an `http-api` with a role. Some things that a project wants to test need more.
@@ -641,4 +671,4 @@ of the removal too.
   only its own pull request shows it.
 - **Different `where` values in one connection.** An `http-api` takes one entry for each target, and so one value for all its calls.
 - **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
-  it to `GET /openapi.json`.
+  it to `GET /openapi.json` and the calls that the API's document opens (DD-56).

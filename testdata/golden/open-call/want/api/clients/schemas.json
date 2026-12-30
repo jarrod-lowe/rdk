@@ -1,0 +1,92 @@
+{
+  "$defs": {
+    "int32": {
+      "maximum": 2147483647,
+      "minimum": -2147483648
+    },
+    "int64": {
+      "maximum": 9223372036854775807,
+      "minimum": -9223372036854775808
+    },
+    "reply.GetClient200": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Client"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetClient404": {
+      "type": "object"
+    },
+    "reply.GetClient429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.ReportError204": {
+      "type": "object"
+    },
+    "reply.ReportError429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "request.GetClient": {
+      "properties": {
+        "Name": {
+          "maxLength": 20,
+          "pattern": "^[a-z]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Name"
+      ],
+      "type": "object"
+    },
+    "request.ReportError": {
+      "type": "object"
+    },
+    "schema.Client": {
+      "properties": {
+        "login": {
+          "format": "uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "login"
+      ],
+      "type": "object"
+    },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -12,11 +12,11 @@ import (
 
 // documentText makes an OpenAPI document of calls, each "<operationId> <method> <path>", with
 // the function fn for each. One with " login" after it takes a login token, and has the
-// function me.
+// function me. One with " open" is for anyone, and has the function pub.
 func documentText(calls ...string) string {
 	paths := map[string][]string{}
 	var order []string
-	login := ""
+	login, anyone := "", ""
 	for _, c := range calls {
 		f := strings.Fields(c)
 		var params []string
@@ -36,7 +36,10 @@ func documentText(calls ...string) string {
 		if len(params) > 0 {
 			text += "      parameters: [" + strings.Join(params, ", ") + "]\n"
 		}
-		if len(f) > 3 {
+		if len(f) > 3 && f[3] == "open" {
+			text += "      x-rdk-function: pub\n      security: [{ anyone: [] }]\n"
+			anyone = ", anyone: { type: http, scheme: none, x-rdk-auth: open, description: Before a login }"
+		} else if len(f) > 3 {
 			text += "      x-rdk-function: me\n      security: [{ login: [api] }]\n"
 			login = ", login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }"
 		}
@@ -46,7 +49,7 @@ func documentText(calls ...string) string {
 info: { title: t, version: "1" }
 x-rdk-function: fn
 security: [{ aws: [] }]
-components: { securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }` + login + ` } }
+components: { securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }` + login + anyone + ` } }
 paths:
 `
 	for _, p := range order {
@@ -171,7 +174,9 @@ func checkAccess(t *testing.T, calls []openapi.Call, asked []string, where map[s
 			best := slices.DeleteFunc(slices.Clone(fits), func(c openapi.Call) bool {
 				return slices.ContainsFunc(fits, func(o openapi.Call) bool { return o.RouteKey() != c.RouteKey() && moreExact(o, c) })
 			})
-			if slices.ContainsFunc(best, func(c openapi.Call) bool { return c.Auth.Check == openapi.AuthToken }) {
+			if slices.ContainsFunc(best, func(c openapi.Call) bool {
+				return c.Auth.Check == openapi.AuthToken || c.Auth.Check == openapi.AuthOpen
+			}) {
 				continue // it may go to a call that lets no role in, whatever the policy says
 			}
 			wanted := 0
@@ -303,6 +308,41 @@ func TestAccessBesideCallsWithLoginTokens(t *testing.T) {
 		t.Errorf("%+v, %+v", may, stopped)
 	}
 	// Even if it is asked for, which CheckConnection refuses.
+	if may, _ := accessTo(calls, []string{"countThreads"}, nil); len(may.allow) > 0 {
+		t.Errorf("a role is allowed %q", may.allow)
+	}
+}
+
+// An open call needs no denial and no leave, as AWS asks no policy about it. It changes nothing of
+// what a role may do besides.
+func TestAccessBesideOpenCalls(t *testing.T) {
+	calls := callsOf(t, "getThread GET /threads/{id}", "countThreads GET /threads/count open", "messages GET /threads/{id}/messages open", "parts GET /threads/{id}/parts", "rest ANY /{path+}")
+	for _, asked := range [][]string{{"getThread"}, {"parts"}, {"rest"}} {
+		may, stopped := accessTo(calls, asked, nil)
+		if asked[0] == "rest" {
+			if stopped == nil {
+				t.Errorf("%v can be told from the calls for roles below it: %+v", asked, may)
+			}
+			continue
+		}
+		if stopped != nil {
+			t.Errorf("%v: %+v", asked, stopped)
+			continue
+		}
+		if checkAccess(t, calls, asked, nil, may) == 0 {
+			t.Errorf("%v: nothing is allowed", asked)
+		}
+		if slices.Contains(may.deny, "GET/threads/count") {
+			t.Errorf("%v: %q is denied", asked, may.deny)
+		}
+	}
+	// A denial of this one would block the call that takes the rest, so none may be asked for.
+	below := callsOf(t, "status GET /{name} open", "rest ANY /{path+}")
+	may, stopped := accessTo(below, []string{"rest"}, nil)
+	if stopped != nil || len(may.deny) > 0 || checkAccess(t, below, []string{"rest"}, nil, may) == 0 {
+		t.Errorf("%+v, %+v", may, stopped)
+	}
+	// Even if it is asked for: a role gets no leave for it.
 	if may, _ := accessTo(calls, []string{"countThreads"}, nil); len(may.allow) > 0 {
 		t.Errorf("a role is allowed %q", may.allow)
 	}

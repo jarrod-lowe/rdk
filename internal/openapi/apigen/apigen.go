@@ -120,6 +120,9 @@ func Package(doc *openapi.Document, function string, o Options) ([]File, error) 
 		if c.Auth.Check == openapi.AuthToken && (o.Scope == nil || o.Scope(c.Auth.Pool, c.Auth.Scope) == "") {
 			return nil, fmt.Errorf("apigen: the scope %q of the call %s is not known", c.Auth.Scope, c.RouteKey())
 		}
+		if c.Auth.Check == openapi.AuthOpen && (c.CatchAll || o.Limits != "") {
+			return nil, fmt.Errorf("apigen: anyone may make the call %s, so it cannot take any path, and its function cannot have limits", c.RouteKey())
+		}
 		g.call(c)
 	}
 	g.checkRecursion()
@@ -183,8 +186,8 @@ func Seeds(doc *openapi.Document, function string, o Options) ([]File, error) {
 			openapi.Call
 			Options
 			Package, Answers string
-			Login            bool
-		}{c, o, o.Handler, orList(answers), c.Auth.Check == openapi.AuthToken}
+			Login, Open      bool
+		}{c, o, o.Handler, orList(answers), c.Auth.Check == openapi.AuthToken, c.Auth.Check == openapi.AuthOpen}
 		if err := add(SeedName(c), "call.go.tmpl", data); err != nil {
 			return nil, err
 		}
@@ -399,6 +402,8 @@ func (g *generator) authOf(c openapi.Call) string {
 		return "Auth: httpapi.IAM,\n"
 	case openapi.AuthToken:
 		return fmt.Sprintf("Auth: httpapi.Token,\nScope: %q,\n", g.options.Scope(c.Auth.Pool, c.Auth.Scope))
+	case openapi.AuthOpen:
+		return "Auth: httpapi.Open,\n"
 	}
 	return "Auth: \"\",\n" // which the dispatcher refuses
 }
@@ -430,16 +435,25 @@ func (m *members) add(at openapi.Place, name, line, description string) {
 	m.lines.WriteString(line + "\n")
 }
 
+// openNote says of a call that is open that its caller can be anyone.
+const openNote = "Anyone may make this call, and nothing says who does: AWS and rdk check nobody."
+
 func (g *generator) request(c openapi.Call, code, route *source) {
 	name := c.GoName + "Request"
 	g.reserve(name, c.At)
 	var checked fieldsSchema
-	fields := g.members("Caller")
-	caller := "Caller"
+	fields := g.members()
+	caller, who, note := "Caller", "", ""
 	if c.Auth.Check == openapi.AuthToken {
 		caller = "Login" // a type of its own, so that code for a role does not compile
 	}
-	fields.lines.WriteString("Caller httpapi." + caller + " `json:\"-\"`\n")
+	if c.Auth.Check == openapi.AuthOpen {
+		note = "//\n// " + openNote + "\n" // and no Caller, for the same reason
+	} else {
+		fields = g.members("Caller")
+		fields.lines.WriteString("Caller httpapi." + caller + " `json:\"-\"`\n")
+		who = "request.Caller = in." + caller + "\n"
+	}
 	if c.Method == openapi.AnyMethod {
 		fields.add(c.At, "Method", "Method string `json:\"-\"`", "Method is the request's method, such as GET.")
 	}
@@ -480,14 +494,13 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 	if c.Method == openapi.AnyMethod {
 		set.WriteString("request.Method = in.Method\n")
 	}
-	code.addf("// %s is a request to %s, checked against the API's document.\ntype %s struct {\n%s}\n\n", name, c.RouteKey(), name, fields.lines.String())
+	code.addf("// %s is a request to %s, checked against the API's document.\n%stype %s struct {\n%s}\n\n", name, c.RouteKey(), note, name, fields.lines.String())
 	route.addf(`Call: func(ctx context.Context, in *httpapi.Input) (httpapi.Reply, error) {
 var request %s
 if err := in.Decode(&request); err != nil {
 return httpapi.Reply{}, err
 }
-request.Caller = in.%s
-%sreply, err := calls.%s(ctx, request%s)
+%s%sreply, err := calls.%s(ctx, request%s)
 if err != nil {
 return httpapi.Reply{}, err
 }
@@ -497,7 +510,7 @@ return httpapi.Reply{}, errors.New("the method returned neither a reply nor an e
 return reply.%s(), nil
 },
 },
-`, name, caller, set.String(), c.GoName, g.options.limitsArgument(), replyMethod(c))
+`, name, who, set.String(), c.GoName, g.options.limitsArgument(), replyMethod(c))
 }
 
 // replyMethod is not exported, so only the replies of the document are a call's reply.

@@ -836,10 +836,10 @@ components:
 
 - **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
   A more exact call wins. AWS answers 404 to what is in no call.
-- **No call of yours can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call, or one with
+- **No call is open to everybody by mistake.** AWS lets in only a request that is signed by a role which may make that call, or one with
   [a login token](#let-people-in-with-a-login-token).
-  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know. The one open call is rdk's own,
-  for [the document itself](#let-others-read-the-document).
+  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know. You can
+  [open a call on purpose](#open-a-route-on-purpose), by name. rdk itself opens one, for [the document](#let-others-read-the-document).
 - **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
   document has them.
 - **Mistakes in the document stop `rdk apply`,** with the file and the line.
@@ -848,7 +848,7 @@ components:
   - The document has a description, a contact, a licence, servers and tags. Each call has a tag and says what it does. Each component has a
     description, and something uses it. There are examples, and they fit their schemas.
   - Each reply 200, 201 or 202 says what is in it. Each call has a reply 403, as AWS gives it to a role that may not make the call, and
-    a reply 429 with a schema. A call with a login token has a reply 401 too.
+    a reply 429 with a schema. A call with a login token has a reply 401 too. A call that is open on purpose needs no 403.
   - Each field has a type, and each text a `pattern`, a `format`, an `enum` or a `const`.
   - In a request, each text has a `maxLength`, also one with a `format`, each list a `maxItems`, and each integer a least and a greatest
     value or an `enum`. Each object has `additionalProperties: false`, or a schema for the fields that it does not name. rdk refuses a
@@ -889,6 +889,9 @@ func (h *Handler) GetThread(ctx context.Context, request api.GetThreadRequest) (
 
 `rdk apply` makes a file for a call that you add. If you rename or remove one, or take a function out of an API, your files stay: `rdk apply`
 says which no longer fit and what to do, and the function does not compile until then. You may keep your methods in any files.
+
+If you change only the name of a variable in a path, such as `/notes/{id}` to `/notes/{note}`, the first deployment may fail with "has a conflicting variable". Deploy again, and
+it works. Until then the call answers 404.
 
 ### Let people in with a login token
 
@@ -934,7 +937,7 @@ it, also without a login or any access to AWS.
 - **It has nothing of rdk's in it.** Every `x-*` key is taken out, so it does not name your functions or user pools. **Descriptions and
   examples stay, so put no secrets in them.**
 - **It is plain OpenAPI.** A call that takes any method is there once for each method, as `otherGet`, `otherPost` and so on. A signed call
-  has the scheme `aws4-hmac-sha256`, and a call for logins `bearer`, with its scope. OpenAPI 3.0
+  has the scheme `aws4-hmac-sha256`, a call for logins `bearer`, with its scope, and [an open call](#open-a-route-on-purpose) `security: []`. OpenAPI 3.0
   has no place for that scope, so there the call's description says it. Only `{path+}` is AWS's own, as OpenAPI has no word for the rest
   of a path.
 - **The same file is in your repository,** as `rdk-managed/openapi/<name of the API>.json`.
@@ -971,8 +974,48 @@ It gets the API's address in `CORE_URL`, and leave to make those calls and no ot
 
 ### Open a route on purpose
 
-No definition of an API can open a call. For a route that is meant to be open, write a Terraform module of your own. This is
-`rdk/status-route.yaml`:
+Some calls have to work before anyone can log in, such as one that tells an app where its login page is. Only the OpenAPI document can open
+a call, by a security scheme that says so. This is what the document then has as well:
+
+```yaml
+paths:
+  /v1/clients/{name}:
+    get:
+      operationId: getClient
+      summary: Where an app logs people in
+      tags: [threads]
+      x-rdk-function: clients
+      security: [{ anyone: [] }]
+      parameters: [{ name: name, in: path, required: true, description: The app, schema: { type: string, pattern: "^[a-z]+$", maxLength: 20 }, example: web }]
+      responses:
+        "200": { description: The address of the login page, content: { application/json: { schema: { type: string, format: uri }, example: "https://login.acme.test" } } }
+        "429": { $ref: "#/components/responses/TooMany" }
+components:
+  securitySchemes:
+    anyone:
+      type: http
+      scheme: none
+      x-rdk-auth: open
+      x-rdk-requests-per-second: 5   # may be left out
+      x-rdk-burst: 20                # may be left out
+      description: An app needs this before anyone can log in
+```
+
+- **Anyone can make the call, as often as its limit lets them.** So answer only what everybody may know. rdk still checks the request against
+  the document, and `request` has no `Caller`, as nobody knows who it is.
+- **The description says why the call is open,** and has to be there. `rdk-managed/README.md` lists each open call with its reason and its limit,
+  so a pull request that opens one shows it.
+- **You open one call at a time.** `rdk apply` refuses an open scheme for the whole document, for a call that takes any method, and for one with
+  `{path+}`. It still refuses a call with `security: []` or none.
+- **Each open call has a limit of its own,** so a flood of it uses up neither the other calls nor the API. If its scheme says none, it is 5 requests a second, and 20 at
+  one moment. `open_requests_per_second` and `open_burst` change that for all open calls of an API, in its definition or
+  [in a policy](#floods-and-the-log).
+- **Give open calls a function of their own,** which can share Go packages with others. It cannot also answer calls for roles or logins, and
+  it cannot have [`limits`](#let-each-caller-reach-only-what-is-theirs), as nobody has been checked. Connect it to nothing that it does not need.
+- **Another function needs no connection to make such a call,** only the address. [Tests of what was deployed](#test-what-was-deployed) can name one.
+- **In the document that the API publishes,** the call has `security: []`, and the open scheme is left out.
+
+**Terraform of your own can open a route too.** Write a module for a route that is not in your document. This is `rdk/status-route.yaml`:
 
 ```yaml
 kind: terraform
@@ -984,11 +1027,11 @@ inputs:
 
 `rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`.
 
-- **Nobody has to approve it but the reviewer of the pull request.** The deploy role may make open routes, as each API has one for
-  `/openapi.json`, and AWS cannot limit that to a path. So with Terraform of your own it can open any route of this project's APIs in that
-  environment. Look in reviews for `NONE`, and for a route without `authorization_type`, which is open too.
-- **What keeps all other routes closed** is that `rdk apply` refuses a document with an open call, and that rdk's module for an API stops
-  the deployment if any route but `/openapi.json` would be open.
+- **Only the review of the pull request guards such a route.** The deploy role may make open routes, and AWS cannot limit that to a path. So with
+  Terraform of your own it can open any route of this project's APIs in that environment. Look in reviews for `NONE`, and for a route
+  without `authorization_type`, which is open too. The route has no limit of its own, and is not in the list in `rdk-managed/README.md`.
+- **What keeps all other routes closed** is that `rdk apply` refuses any other open call in the document, and that rdk's module for an API stops
+  the deployment if a route would be open that the document does not open by name.
 - **A route that checks a token (`JWT`)** needs a scope: without one, AWS also lets in ID tokens.
 - **A route that a function of yours checks (`CUSTOM`)** is refused until the definition asks for it, and an administrator approves that
   by running `bootstrap.sh` again. In `permissions` it is a statement with the actions `apigateway:POST`, `apigateway:PATCH` and
@@ -1008,6 +1051,8 @@ description: How much an API takes, and how long its log is kept
 defaults:
   requests_per_second: { default: 10, prod: 50 }
   burst: { default: 20, prod: 100 }
+  open_requests_per_second: { default: 2, prod: 5 }   # for each call that is open to anyone
+  open_burst: { default: 5, prod: 20 }
   log_retention_days: { default: 7, prod: 30 }
 ```
 
@@ -1177,6 +1222,35 @@ then logs them out of the page.
 
 A module of yours can have the pool's `issuer`, `login_url`, `client_ids`, `scopes`, `logout_addresses` and
 `passkey_addresses`, as it has the outputs of anything else. None of them is secret.
+
+### Give a function what an app needs
+
+A function can tell an app how to log people in, so that nobody copies addresses and IDs into the app. It connects to the pool,
+and names the apps. This is `rdk/clients.yaml`, for the function that answers
+[the open call of an API](#open-a-route-on-purpose):
+
+```yaml
+kind: lambda
+name: clients
+description: Tells an app how to connect
+connections:
+  people: [{ apps: [web, cli] }]
+```
+
+The function gets these variables, with the values of the environment that it is in:
+
+| Variable | What it is |
+| --- | --- |
+| `PEOPLE_ISSUER` | Who the pool's tokens are from |
+| `PEOPLE_LOGIN_URL` | The address of the login pages, with no slash after it |
+| `PEOPLE_WEB_CLIENT_ID`, `PEOPLE_CLI_CLIENT_ID` | The ID of each app that you named |
+| `PEOPLE_WEB_SCOPES`, `PEOPLE_CLI_SCOPES` | The scopes that the app can ask for, as it sends them at a login: `openid notes/api` |
+
+- **None of this is secret,** and the function may do nothing in the pool: it cannot see people, or change anything.
+- **The names begin with the pool's.** A dash in the name of a pool or an app is an underscore.
+- **They count towards the 4 KB** that Lambda allows for all variables of a function.
+- **A function cannot have a test login.** Only [the tests after a deployment](#let-the-tests-log-in) can.
+- **A module of yours can connect in the same way,** and gets the values in `var.people`, such as `var.people.web_client_id`.
 
 ### How long a login lasts
 
@@ -1406,7 +1480,8 @@ func TestCoreGetThreadAnswers(t *testing.T) {
 - **The pipeline runs them after it has deployed each environment.** If they fail in `dev` or `stage`, production is not deployed. In
   production a failure undoes nothing, and marks the run as failed.
 - **The tests that rdk writes** check two things of each call: a signed request reaches the function and does not make it fail, and AWS refuses
-  one that is not signed. A call that is not written yet, and answers 501, passes.
+  one that is not signed. A call that is not written yet, and answers 501, passes. For [an open call](#open-a-route-on-purpose) there is one
+  test: a request that nobody signed gets an answer.
 - **The test of a call that can change something is skipped** until you say what it sends.
 - **To keep a test out of production,** or out of any other type of environment, ask for the type:
   `if deploytest.EnvironmentType(t) == deploytest.Prod { t.Skip("this test writes") }`. The package is

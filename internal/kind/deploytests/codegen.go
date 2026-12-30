@@ -106,6 +106,11 @@ func (a *apiData) TakesLogin() bool {
 	return slices.ContainsFunc(a.Calls, func(c *callData) bool { return c.Login != "" })
 }
 
+// HasOpen reports whether anyone may make one of the calls.
+func (a *apiData) HasOpen() bool {
+	return slices.ContainsFunc(a.Calls, func(c *callData) bool { return c.Open })
+}
+
 // callData is one call that the definition names.
 type callData struct {
 	*apiData
@@ -122,6 +127,7 @@ type callData struct {
 	ContentType string // of the body; "" if the call takes none
 	Pool, Scope string // of the login token that the call takes, if it takes one
 	Login       string // the Func of a test login that may make the call; "" if it takes no token
+	Open        bool   // to anyone
 }
 
 // variable is one of the path's. Fixed is the one value that the connection's where lets it have,
@@ -340,6 +346,7 @@ func describeCall(call openapi.Call, doc *openapi.Document, where map[string]str
 	if call.Auth.Check == openapi.AuthToken {
 		c.Pool, c.Scope = call.Auth.Pool, call.Auth.Scope
 	}
+	c.Open = call.Auth.Check == openapi.AuthOpen
 	c.Reads = call.Method == "GET" || call.Method == "HEAD"
 	if call.Method == openapi.AnyMethod {
 		c.Any, c.Verb = true, aMethodFor(call, doc)

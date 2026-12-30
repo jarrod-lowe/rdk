@@ -47,6 +47,14 @@ func Test{{.Base}}Answers(t *testing.T) {
 	reply := {{.Definition.Package}}.{{.Func}}(t).LoggedInAs({{.Definition.Package}}.{{.Login}}(t)).{{.Method}}({{template "request" .}})
 	reply.Answered()
 }
+{{- else if and .Reads .Open -}}
+// Anyone may make this call, so the request is not signed and has no login token. It gets past AWS, and
+// the function does not fail. Its answer can be any other, such as the 501 of a call that is not written
+// yet: to check more, use reply.Status and reply.JSON.
+func Test{{.Base}}Answers(t *testing.T) {
+	reply := {{.Definition.Package}}.{{.Func}}(t).Unsigned().{{.Method}}({{template "request" .}})
+	reply.Answered()
+}
 {{- else if .Reads -}}
 // The request gets past AWS, and the function does not fail. Its answer can be any other, such as
 // the 501 of a call that is not written yet: to check more, use reply.Status and reply.JSON.
@@ -57,15 +65,19 @@ func Test{{.Base}}Answers(t *testing.T) {
 {{- else -}}
 // The request gets past AWS, and the function does not fail. This call can change something, so
 // the test is off until you say what to send.
+{{- if .Open}} Anyone may make this call, so the request is
+// not signed and has no login token.
+{{- end}}
 func Test{{.Base}}Answers(t *testing.T) {
 	if deploytest.EnvironmentType(t) == deploytest.Prod {
 		t.Skip("this test writes, so it doesn't run in prod")
 	}
 	t.Skip("fill in the request, then delete this line")
-	reply := {{.Definition.Package}}.{{.Func}}(t){{if .Login}}.LoggedInAs({{.Definition.Package}}.{{.Login}}(t)){{end}}.{{.Method}}({{template "request" .}})
+	reply := {{.Definition.Package}}.{{.Func}}(t){{if .Login}}.LoggedInAs({{.Definition.Package}}.{{.Login}}(t)){{else if .Open}}.Unsigned(){{end}}.{{.Method}}({{template "request" .}})
 	reply.Answered()
 }
 {{- end}}
+{{- if not .Open}}
 
 {{if .Login -}}
 // AWS refuses a request that has no login token, and the function never gets it.
@@ -77,3 +89,4 @@ func Test{{.Base}}RefusesUnsigned(
 	reply := {{.Definition.Package}}.{{.Func}}(t).Unsigned().{{.Method}}({{template "request" .}})
 	reply.Refused()
 }
+{{- end}}

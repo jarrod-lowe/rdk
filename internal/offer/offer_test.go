@@ -342,3 +342,37 @@ func TestAPolicyKeepsItsCondition(t *testing.T) {
 		}
 	}
 }
+
+// A value that has the project's name in it is as long as that makes it, once the name is known.
+func TestALengthWithTheProjectsName(t *testing.T) {
+	for name, tt := range map[string]struct {
+		length             Length
+		min, max           int
+		minKnown, maxKnown bool
+	}{
+		"exact":      {Exactly(10).PlusProject(2), 18, 18, true, true},
+		"a range":    {Between(1, 10).PlusProject(1), 5, 14, true, true},
+		"no maximum": {AtLeast(3).PlusProject(1), 7, 0, true, false},
+		"no minimum": {AtMost(3).PlusProject(1), 0, 7, false, true},
+		"none in it": {Exactly(10), 10, 10, true, true},
+	} {
+		r, err := Pair("k", RefTo("o", ""), tt.length).Render(func(output, _ string) string { return output })
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, _ := r.Pair()
+		r = r.WithProject("demo")
+		p, _ := r.Pair()
+		least, minKnown := p.ValueLength.Min()
+		most, maxKnown := p.ValueLength.Max()
+		if least != tt.min || most != tt.max || minKnown != tt.minKnown || maxKnown != tt.maxKnown {
+			t.Errorf("%s: %+v", name, p.ValueLength)
+		}
+		if again, _ := r.WithProject("demo").Pair(); again != p {
+			t.Errorf("%s: the name counts twice: %+v", name, again)
+		}
+		if before.ValueLength != tt.length {
+			t.Errorf("%s: it changed what it was made from", name)
+		}
+	}
+}

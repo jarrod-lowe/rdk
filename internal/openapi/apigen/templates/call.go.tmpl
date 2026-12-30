@@ -41,6 +41,10 @@ func (h *Handler) {{.GoName}}(
 {{- else}}
 // The request has been checked against the API's document. Answer with {{.Answers}}.
 // An error is logged, and the caller gets a 500 that does not show it.
+{{- if .Open}}
+//
+// Anyone may make this call, and nothing says who does. So answer only with what everybody may know.
+{{- end}}
 {{- if .Limits}}
 //
 // caller has a method for each limit in the definition, which gives credentials that can do
