@@ -35,7 +35,7 @@ type hookSpec struct {
 // AccessDenied.
 var applyRole = []string{
 	"the apply role. It is",
-	"for the Lambda functions, log groups, S3 buckets and DynamoDB tables named and tagged for this",
+	"for the Lambda functions, log groups, buckets, vector buckets and tables named and tagged for this",
 	"project and environment, and the IAM roles in its path that have its tags",
 	"and permissions boundary. It can read and change nothing else, but for what",
 	"permissions in a definition allow: a hook that writes, say, an SSM parameter",

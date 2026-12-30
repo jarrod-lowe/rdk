@@ -314,6 +314,7 @@ const (
 	namespaceARN = liveARN + "/channelNamespace/"
 	sourceARN    = liveARN + "/datasources/"
 	tableARN     = "arn:aws:dynamodb:us-east-1:111111111111:table/"
+	vectorARN    = "arn:aws:s3vectors:us-east-1:111111111111:bucket/"
 	queueARN     = "arn:aws:sqs:us-east-1:111111111111:"
 	alarmARN     = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
 	// AWS's ARN of a dashboard has no Region.
@@ -384,13 +385,13 @@ func (c policyCase) requests() []request {
 
 // atCreation adds what AWS does to a call that creates: the tags in the request
 // are the new resource's tags too, though it does not exist yet. Live tests showed it for all of
-// these. For the tagging that AWS checks along with them, a case gives both (made); tagging
+// these but a vector bucket, for which AWS's list of condition keys says it (DD-67). For the tagging that AWS checks along with them, a case gives both (made); tagging
 // what exists already has only the resource's own.
 func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
 	// (measured), whoever's the API is.
 	api := r.action == "apigateway:POST" && (r.resource == apisARN || strings.HasSuffix(r.resource, "/stages"))
-	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter"}, r.action) {
+	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter", "s3vectors:CreateVectorBucket"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -433,6 +434,13 @@ const addressChanges = "ssm:PutParameter ssm:DeleteParameter ssm:AddTagsToResour
 
 // tableChanges is what the apply role may do to a table that is there, but for its tags.
 const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
+
+// indexUses is every action on an index of a vector bucket or on what is in one, and vectorUses those
+// that connections grant.
+const (
+	vectorUses = "s3vectors:CreateIndex s3vectors:DeleteIndex s3vectors:DeleteVectors s3vectors:GetIndex s3vectors:GetVectors s3vectors:ListVectors s3vectors:PutVectors s3vectors:QueryVectors s3vectors:UpdateMetadataConfiguration"
+	indexUses  = vectorUses + " s3vectors:UpdateIndexMode"
+)
 
 // edgeChanges is what the apply role may do to a CDN's function that is there, but for its tags, and
 // wallChanges to its firewall.
@@ -478,6 +486,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
 	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
 	opens := keys{"aws:RequestTag/rdk:test-logins-for": {"/other/"}, "aws:TagKeys": {"rdk:test-logins-for"}}
+	ofBucket := keys{"s3vectors:VectorBucketTag/rdk:project": {"acme"}, "s3vectors:VectorBucketTag/rdk:environment": {"dev"}}
 	deletable := keys{"aws:ResourceTag/rdk:deletable": {"true"}}
 	toOurs, toTheirs := keys{"lambda:FunctionArn": {fnARN + "acme-dev-worker"}}, keys{"lambda:FunctionArn": {fnARN + "acme-prod-worker"}}
 	none := keys{}
@@ -503,6 +512,10 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"say which web pages may use a bucket", true, "s3:PutBucketCORS s3:GetBucketCORS", bucketARN + "acme-dev-photos", own},
 		{"create a table", true, "dynamodb:CreateTable dynamodb:TagResource", tableARN + "acme-dev-main", made},
 		{"change a table", true, "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable", tableARN + "acme-dev-main", own},
+		{"create a vector bucket", true, "s3vectors:CreateVectorBucket s3vectors:TagResource", vectorARN + "acme-dev-search", made},
+		{"delete a vector bucket, which AWS refuses while it has an index", true, "s3vectors:DeleteVectorBucket", vectorARN + "acme-dev-search", own},
+		{"change a vector bucket's description tag", true, "s3vectors:TagResource", vectorARN + "acme-dev-search", merge(own, purpose)},
+		{"take a tag off a vector bucket", true, "s3vectors:UntagResource", vectorARN + "acme-dev-search", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		// AWS counts the tags in the request for a new parameter (measured, in DD-26's spec).
 		{"publish an address", true, "ssm:PutParameter ssm:AddTagsToResource", publishedARN + "dev/acme/api/url", made},
 		{"change an address", true, "ssm:PutParameter ssm:DeleteParameter", publishedARN + "dev/acme/api/url", own},
@@ -800,6 +813,19 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change a table by its tags alone", false, tableChanges, tableARN + "payroll", own},
 		{"change another project's table whose name overlaps", false, tableChanges, tableARN + "acme-dev-x-main", other},
 		{"change another environment's table", false, tableChanges, tableARN + "acme-prod-main", sibling},
+
+		// Vector buckets: never an index, whose ARN the bucket's pattern matches too, whichever tags count.
+		{"use, make or delete an index", false, indexUses, vectorARN + "acme-dev-search/index/notes", merge(own, send, ofBucket)},
+		{"tag an index", false, "s3vectors:TagResource s3vectors:UntagResource", vectorARN + "acme-dev-search/index/notes", merge(ofBucket, purpose)},
+		{"see which indexes there are", false, "s3vectors:ListIndexes", vectorARN + "acme-dev-search", merge(own, ofBucket)},
+		{"let someone into a vector bucket, or change what rdk does not", false, "s3vectors:PutVectorBucketPolicy s3vectors:DeleteVectorBucketPolicy s3vectors:PutVectorBucketLogging s3vectors:PutVectorBucketDefaultIndexMode", vectorARN + "acme-dev-search", merge(own, ofBucket)},
+		{"create a vector bucket untagged", false, "s3vectors:CreateVectorBucket", vectorARN + "acme-dev-search", none},
+		{"create a vector bucket with another name", false, "s3vectors:CreateVectorBucket s3vectors:TagResource", vectorARN + "acme-prod-search", made},
+		{"take an untagged vector bucket", false, "s3vectors:TagResource", vectorARN + "acme-dev-search", send},
+		{"delete an untagged vector bucket", false, "s3vectors:DeleteVectorBucket", vectorARN + "acme-dev-search", none},
+		{"delete a vector bucket by its tags alone", false, "s3vectors:DeleteVectorBucket", vectorARN + "payroll", own},
+		{"delete another project's vector bucket whose name overlaps", false, "s3vectors:DeleteVectorBucket", vectorARN + "acme-dev-x-search", other},
+		{"delete another environment's vector bucket", false, "s3vectors:DeleteVectorBucket", vectorARN + "acme-prod-search", sibling},
 
 		// Queues: the settings and never the messages. One goes only once it says that it may.
 		{"touch the messages of a queue", false, messages, queueARN + "acme-dev-jobs", merge(own, deletable)},
@@ -1141,7 +1167,7 @@ func TestDefaultPolicyNamesMatchTheApplyRole(t *testing.T) {
 		style          naming.Style
 	}{
 		{"lambda:CreateFunction", fnARN, naming.Flat}, {"s3:CreateBucket", bucketARN, naming.Flat},
-		{"dynamodb:CreateTable", tableARN, naming.Flat}, {"iam:CreateRole", strings.TrimSuffix(roleARN, "/") + byDefault(t, "acme", "dev").path, naming.Flat}, {"logs:CreateLogGroup", logARN, naming.Path},
+		{"dynamodb:CreateTable", tableARN, naming.Flat}, {"s3vectors:CreateVectorBucket", vectorARN, naming.Flat}, {"iam:CreateRole", strings.TrimSuffix(roleARN, "/") + byDefault(t, "acme", "dev").path, naming.Flat}, {"logs:CreateLogGroup", logARN, naming.Path},
 	} {
 		name, err := naming.Default{}.NewNamer().Name(naming.NameRequest{
 			Data:  naming.NameData{Project: "acme", Environment: env, Resource: "api"},
@@ -1313,8 +1339,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
-	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.)
-	if total > 7700 {
+	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.
+	// Vector buckets (DD-67) took it to 7,804: an ARN, and four actions written out, as a wildcard would reach indexes.)
+	if total > 7900 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
@@ -1337,9 +1364,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
-	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Logging in to another project's pool (DD-63) took it to 42,494. The rest of the 51,200 is for what the definitions add: their
+	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Logging in to another project's pool (DD-63) took it to 42,494, and vector
+	// buckets (DD-67) to 43,705: they are in the read policy, the apply role and the boundary. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 43000 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 44200 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1352,7 +1380,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 26, "60793f7504bfd7cb6ca01285c9f69745a848c63a8662b1264de746edb084cf1a"
+	const version, hash = 35, "1e7c02bbeeb0838c75e909f9728870cabf49131356fdfbdbb9d38c2ea8424fa0"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1379,6 +1407,12 @@ func boundaryCases() []policyCase {
 	const objects = "s3:GetObject s3:PutObject s3:DeleteObject s3:AbortMultipartUpload"
 	const handle = "sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:GetQueueAttributes sqs:SendMessage"
 	const rows = "dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:ConditionCheckItem dynamodb:DeleteItem dynamodb:GetItem dynamodb:PutItem dynamodb:Query dynamodb:UpdateItem"
+	// ofBucket is the tags of the vector bucket that a call is on or that has the index. A function's
+	// index has none of its own.
+	ofBucket := func(project, environment string) keys {
+		return keys{"s3vectors:VectorBucketTag/rdk:project": {project}, "s3vectors:VectorBucketTag/rdk:environment": {environment}}
+	}
+	const index = vectorARN + "acme-dev-search/index/notes"
 	return []policyCase{
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
@@ -1387,6 +1421,20 @@ func boundaryCases() []policyCase {
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},
 		{"use the rows of its tables", true, rows, tableARN + "acme-dev-main", own},
+
+		{"make, fill, search and delete the indexes of its vector buckets", true, vectorUses, index, ofBucket("acme", "dev")},
+		{"see which indexes there are", true, "s3vectors:ListIndexes", vectorARN + "acme-dev-search", ofBucket("acme", "dev")},
+		{"use an index of a bucket with no tags", false, vectorUses, index, none},
+		{"use an index by tags of its own", false, vectorUses, index, own},
+		{"use an index of a bucket with one of the tags", false, vectorUses, index, keys{"s3vectors:VectorBucketTag/rdk:project": {"acme"}}},
+		{"use an index of a bucket with the other tag", false, vectorUses, index, keys{"s3vectors:VectorBucketTag/rdk:environment": {"dev"}}},
+		{"use an index of another project's bucket whose name overlaps", false, vectorUses, vectorARN + "acme-dev-x-search/index/notes", ofBucket("acme-dev", "x")},
+		{"use an index of another environment's bucket", false, vectorUses, vectorARN + "acme-prod-search/index/notes", ofBucket("acme", "prod")},
+		{"use an index of a bucket with another name, by its tags alone", false, vectorUses, vectorARN + "payroll/index/notes", ofBucket("acme", "dev")},
+		{"see the indexes of another environment's bucket", false, "s3vectors:ListIndexes", vectorARN + "acme-prod-search", ofBucket("acme", "prod")},
+		{"tag an index", false, "s3vectors:TagResource s3vectors:UntagResource s3vectors:UpdateIndexMode", index, ofBucket("acme", "dev")},
+		{"change a vector bucket, or make or delete one", false, "s3vectors:CreateVectorBucket s3vectors:DeleteVectorBucket s3vectors:TagResource s3vectors:PutVectorBucketPolicy s3vectors:PutVectorBucketLogging s3vectors:PutVectorBucketDefaultIndexMode", vectorARN + "acme-dev-search", ofBucket("acme", "dev")},
+		{"see the vector buckets of the account", false, "s3vectors:ListVectorBuckets", noARN, none},
 
 		{"handle its queues' messages, and send some", true, handle, queueARN + "acme-dev-jobs", own},
 		{"use a queue with no tags", false, handle, queueARN + "acme-dev-jobs", none},
@@ -1527,10 +1575,11 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN, "external-user-pool": poolARN}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "vector-bucket": vectorARN + "acme-dev-photos", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN, "external-user-pool": poolARN}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
 	tags := map[string]keys{"dynamodb-table": own, "queue": own, "user-pool": own,
+		"vector-bucket":      {"s3vectors:VectorBucketTag/rdk:project": {"acme"}, "s3vectors:VectorBucketTag/rdk:environment": {"dev"}}, // an index has none
 		"external-user-pool": {"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
 	documents := map[string][]request{"ai-model": {
@@ -1675,7 +1724,9 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 	return out
 }
 
-// IAM takes no more than 6,144 characters, without whitespace, in a managed policy.
+// IAM takes no more than 6,144 characters, without whitespace, in a managed policy. Vector buckets
+// (DD-67) took it from 4,013 to 4,573, with ten actions written out, so that none tags an index or
+// changes a bucket.
 func TestBoundaryFits(t *testing.T) {
 	t.Parallel()
 	b, err := json.Marshal(boundaryStatements(t, longest()))
@@ -1683,7 +1734,7 @@ func TestBoundaryFits(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
-	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 4500 {
+	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 4700 {
 		t.Errorf("the boundary is %d characters, close to IAM's 6,144", n)
 	}
 }

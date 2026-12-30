@@ -116,7 +116,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "dashboard", "dynamodbtable", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "userpool"} {
+	for _, kind := range []string{"alarms", "cdn", "dashboard", "dynamodbtable", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
@@ -462,6 +462,40 @@ func TestPlanSummaryWarnsAboutTables(t *testing.T) {
 				t.Errorf("it warns of lost protection: %v, want %v\n%s", got, c.wantLoss, out)
 			}
 			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one table
+		})
+	}
+}
+
+// AWS keeps no copy of vectors, and refuses to delete a vector bucket that has an index.
+func TestPlanSummaryWarnsAboutVectorBuckets(t *testing.T) {
+	const (
+		deleted = "**Warning:** this deletes or replaces a vector bucket: "
+		bucket  = "`module.search.aws_s3vectors_vector_bucket.this`"
+		custom  = "`module.news.aws_s3vectors_vector_bucket.x`"
+	)
+	for name, c := range map[string]struct {
+		address, actions string
+		want             bool
+	}{
+		"deleted":               {bucket, `"delete"`, true},
+		"replaced":              {bucket, `"delete", "create"`, true},
+		"deleted, a custom one": {custom, `"delete"`, true},
+		"another change":        {bucket, `"update"`, false},
+		"new":                   {bucket, `"create"`, false},
+		"forgotten":             {bucket, `"forget"`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {"news": {"source": "../../terraform/news"}}}`)
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+strings.Trim(c.address, "`")+`", "type": "aws_s3vectors_vector_bucket", "change": {"actions": [`+c.actions+`], "before": {"vector_bucket_name": "hunter2"}}}]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if strings.Contains(out, deleted+c.address+". While it has an index, AWS refuses that") != c.want || strings.Contains(out, deleted) != c.want {
+				t.Errorf("want a warning: %v\n%s", c.want, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one bucket
 		})
 	}
 }

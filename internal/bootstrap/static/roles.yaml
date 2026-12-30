@@ -153,6 +153,8 @@ Resources:
               - logs:List*
               - s3:Get*
               - s3:List*
+              - s3vectors:GetVectorBucket
+              - s3vectors:ListTagsForResource
               - sqs:Get*
               - sqs:List*
             Resource:
@@ -165,6 +167,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
               - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
             Condition:
               StringEqualsIfExists:
@@ -905,6 +908,10 @@ Resources:
               # queue and a new mapping (measured, for DD-23). A queue's policy is one of its
               # settings, and IAM cannot say what may be in it.
               #
+              # Of S3 Vectors', only what makes, tags and deletes a bucket (DD-67). In its ARN, *
+              # matches a slash, and so the indexes in the bucket too: no action on an index may be
+              # here, nor a wildcard that has one. AWS deletes no bucket that still has an index.
+              #
               # Of CloudWatch's, only those for an alarm that is there. PutOwnAlarms makes and
               # changes one. logs:* has the metric filters of the project's own log groups.
               - Sid: ChangeOwn
@@ -927,6 +934,10 @@ Resources:
                   - lambda:*
                   - logs:*
                   - s3:*
+                  - s3vectors:CreateVectorBucket
+                  - s3vectors:DeleteVectorBucket
+                  - s3vectors:TagResource
+                  - s3vectors:UntagResource
                   - iam:TagRole
                   - iam:UntagRole
                   - ssm:AddTagsToResource
@@ -947,6 +958,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   # The buckets and their objects: * matches a slash too.
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
                   - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
@@ -1280,6 +1292,27 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What connections to vector buckets grant (DD-67), on the buckets and, as * matches a
+          # slash, their indexes. An index that a function makes has no tags, so this asks for
+          # the bucket's, with the key that S3 Vectors has for them.
+          - Sid: UseOwnVectors
+            Effect: Allow
+            Action:
+              - s3vectors:CreateIndex
+              - s3vectors:DeleteIndex
+              - s3vectors:DeleteVectors
+              - s3vectors:GetIndex
+              - s3vectors:GetVectors
+              - s3vectors:ListIndexes
+              - s3vectors:ListVectors
+              - s3vectors:PutVectors
+              - s3vectors:QueryVectors
+              - s3vectors:UpdateMetadataConfiguration
+            Resource: !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
+                s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
           # What a function that handles a queue needs, and what connections to queues grant
           # (DD-44). Lambda receives and deletes messages with the function's own role.
           # A queue's tags count from the start.
@@ -1392,7 +1425,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "26"
+    Value: "35"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
