@@ -9,18 +9,66 @@
         "required": true,
         "schema": {
           "maxLength": 64,
+          "pattern": "^[a-z]+$",
           "type": "string"
         }
       }
     },
+    "responses": {
+      "Forbidden": {
+        "description": "You may not make this call"
+      },
+      "TooMany": {
+        "content": {
+          "application/json": {
+            "example": {
+              "message": "Too Many Requests"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Message"
+            }
+          }
+        },
+        "description": "Too many calls at once. Try again later"
+      }
+    },
+    "schemas": {
+      "Message": {
+        "description": "What AWS answers by itself",
+        "example": {
+          "message": "Too Many Requests"
+        },
+        "properties": {
+          "message": {
+            "example": "Too Many Requests",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      }
+    },
     "securitySchemes": {
       "aws": {
+        "description": "Signed by a role of AWS",
         "scheme": "aws4-hmac-sha256",
         "type": "http"
       }
     }
   },
   "info": {
+    "contact": {
+      "name": "Acme",
+      "url": "https://acme.test/help"
+    },
+    "description": "What stores every kind of message",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
     "title": "Core",
     "version": "1"
   },
@@ -41,6 +89,7 @@
             "required": true,
             "schema": {
               "maxLength": 64,
+              "pattern": "^[a-z0-9]+$",
               "type": "string"
             }
           }
@@ -50,10 +99,16 @@
             "description": "Ready"
           },
           "403": {
-            "description": "You may not"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
           }
         },
-        "summary": "Begin to add a message to an account"
+        "summary": "Begin to add a message to an account",
+        "tags": [
+          "accounts"
+        ]
       }
     },
     "/types/{type}/addresses:resolve": {
@@ -69,16 +124,33 @@
             "description": "Found"
           },
           "403": {
-            "description": "You may not"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
           }
         },
-        "summary": "Which account has an address"
+        "summary": "Which account has an address",
+        "tags": [
+          "accounts"
+        ]
       }
     }
   },
   "security": [
     {
       "aws": []
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://core.acme.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Whose messages there are",
+      "name": "accounts"
     }
   ]
 }

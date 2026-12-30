@@ -2844,7 +2844,8 @@ each run: its ID changes, and the API's check with it.
 
 **Decision (the user's, 2026-12-30).** The code check `openapi` (DD-39) also finds what a document leaves out, and what it finds are
 errors. Use of rdk showed that the first rules let too much through: a reply that did not say what is in it, a field with no type, and a text
-of any length in a request. The one thing that they said of a call without a summary was a warning, which nobody saw.
+of any length in a request. The one thing that they said of a call without a summary was a warning, which nobody saw. DD-53 has more
+rules, of the same day. What it changed is marked here.
 
 - **What a reader needs:** a summary or description of each call, and a description of its body and its parameters. What is in each reply 200,
   201 or 202, a type for each field, and what is in an array. A reply for a refused request, which can be `4XX` or `default`. Tags that are
@@ -2854,9 +2855,8 @@ of any length in a request. The one thing that they said of a call without a sum
   makes them itself. A text with a `format` needs a length too: vacuum's rule asks for it, and some formats have no end.
 - **Four rules are rdk's own**, named `rdk-`, where vacuum has none or its own is wrong for this. vacuum's rule for a refused request does not know
   `4XX` or `default`. Its rule for integers is also for replies, and for an integer with an `enum`.
-- **A warning is counted in the check's last line**, which is all that is shown of a check that passes beside others. Only a component that
-  looks unused still warns, as vacuum does not see what `x-amazon-apigateway-any-method` uses. vacuum itself adds a warning
-  for a schema that contains itself.
+- **A warning is counted in the check's last line**, which is all that is shown of a check that passes beside others. No rule of rdk's
+  warns now (DD-53). vacuum itself adds a warning for a schema that contains itself, and a project's own rules can warn.
 - **Each rule has a document that breaks it in a test**, with the real vacuum, and a rule without one fails the test. That showed two
   rules that could find nothing, which are gone: `duplicate-paths`, as a file with one path twice is not read at all, and
   `oas3-no-$ref-siblings`, which is empty in this vacuum. `rdk apply` refuses both mistakes.
@@ -2864,7 +2864,7 @@ of any length in a request. The one thing that they said of a call without a sum
 - **Only the project's own documents are checked.** One that rdk publishes is made from a document that was checked, and is corrected there. A copy of
   another project's document is that project's to correct.
 
-**Not chosen.** Rules about examples, contact, licence, servers and descriptions of every component, which ask for much text and find no
+**Not chosen, and superseded by DD-53,** which chose nearly all of this. Rules about examples, contact, licence, servers and descriptions of every component, which ask for much text and find no
 mistakes. Rules about names, as `camelCase` is taste, and vacuum's rule for paths refuses `/threads:modify`. The other rules of vacuum's
 set for OWASP, which ask for replies such as 429 and 500 in each call, and a pattern for each text. All of them as warnings, which do not change
 what anybody does.
@@ -2874,7 +2874,7 @@ what anybody does.
 - **An integer without limits is not found in the body of a request that contains itself**, as vacuum does not follow it there. Texts and arrays are.
 - **vacuum's two rules for the size of a text and an array do not look into an `allOf`** if the schema around it repeats the `type`. Then they
   ask for a limit that is there. To put it right, leave out the `type` that is repeated. rdk's own rules take the limit from the `allOf`.
-- **vacuum's rules do not look into `x-amazon-apigateway-any-method`.** rdk's own four do, and so does `rdk apply`, for mistakes.
+- **vacuum's rules do not look into `x-amazon-apigateway-any-method`.** rdk's own do, and so does `rdk apply`, for mistakes.
 - **A document that passed can fail** after an upgrade of rdk. The release's notes say so.
 
 ---
@@ -2909,6 +2909,42 @@ whose rows they are.
 
 - **The account in the path can be wrong,** and nothing here notices.
 - **Code that asks for the limit in a call without the variable** is found when it runs, and not by the compiler.
+
+---
+
+## DD-53 — Every rule for OpenAPI documents that can work
+
+**Decision (the user's, 2026-12-30).** The code check `openapi` starts from every rule that vacuum has for OpenAPI 3, each as an error. A rule is
+left out only if it cannot work with what rdk or AWS needs, and the user approves each. This amends DD-50, which chose fewer. A project accepts
+one finding with `x-lint-ignore` and a reason.
+
+- **Left out of vacuum's `oas` set, as approved:**
+  - `path-params` does not know API Gateway's `{path+}`. `rdk apply` checks the same.
+  - `oas3-unused-component` does not see what `x-amazon-apigateway-any-method` uses. `rdk-used-component` is there instead.
+  - `duplicate-paths` and `oas3-no-$ref-siblings` can find nothing in this vacuum. `rdk apply` refuses both mistakes.
+  - `oas2-…` are for Swagger 2, which rdk does not take.
+  - `contact-properties` asks for an email address, and many repositories are public. `info-contact` still asks for a contact, and a name or a link
+    is enough.
+- **From the `owasp` set, what the user asked for:** a limit for each text and array in a request, a pattern for each text, objects in a request that
+  take no unknown fields, and a reply 429. A `format`, an `enum` or a `const` does instead of a pattern, as each says what the text can be. Not
+  `owasp-rate-limit`, as API Gateway sends no headers about a limit.
+- **The replies 401 and 403 are those that AWS sends.** Live tests of rdk showed them. A call that no role signed gets a 403. So does a login token
+  without the scope. A missing, old or changed token gets a 401. So each call with `security` has a 403, and one with a login token has a 401 too. vacuum's
+  own rule asks for a 401 of every call, which would be false for calls that a role signs.
+- **An unknown field in a request gets a 400** from rdk's code, where the document says `additionalProperties: false`. That is why the rule asks for it.
+  `rdk apply` refuses it in an `allOf` of more than one, as each part would refuse the fields of the others. So `rdk-request-closed-allof`
+  finds such an object in a request, and asks for one schema with all the fields.
+- **Two rules are JavaScript**, in `config/vacuum-functions`, which vacuum runs itself. vacuum's JSONPath cannot ask whether the security of a call leads to
+  a scheme with a login token, nor whether anything uses a component. They get no line numbers, so their messages name the call or the
+  component. A project's own `.vacuum.yaml` can use them too.
+- **rdk's own examples keep the rules**: the README, the golden projects and the good document of the test.
+
+**Residual risk / still open.**
+
+- **A path such as `/threads:modify` needs an `x-lint-ignore`** for `paths-kebab-case`, though rdk and AWS take it. The rule finds real mistakes in other paths.
+- **`no-unnecessary-combinator` refuses an `allOf` of one schema.** OpenAPI 3.0 has no other way to put a description beside a `$ref`, and 3.1 has.
+- **A 403 or 401 of AWS's own has a short body that is not in the project's format**, whatever the document says.
+- **A new version of vacuum can have new rules.** They are off until somebody adds them, as the list is written out.
 
 ---
 
@@ -2955,5 +2991,5 @@ whose rows they are.
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
-| — An API that does not say what it takes and gives (new) | DD-50: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
+| — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

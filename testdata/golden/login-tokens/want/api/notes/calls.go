@@ -31,7 +31,7 @@ type ListNotesRequest struct {
 	Caller httpapi.Login `json:"-"`
 }
 
-// ListNotesReply is an answer to GET /v1/notes: ListNotes200 or ListNotes403.
+// ListNotesReply is an answer to GET /v1/notes: ListNotes200, ListNotes401, ListNotes403 or ListNotes429.
 type ListNotesReply interface {
 	replyListNotes() httpapi.Reply
 }
@@ -51,9 +51,22 @@ func (r ListNotes200) replyListNotes() httpapi.Reply {
 	}
 }
 
+// ListNotes401 is the answer 401 to GET /v1/notes.
+//
+// There is no login token or it is too old
+type ListNotes401 struct {
+}
+
+func (r ListNotes401) replyListNotes() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.ListNotes401",
+		Status: 401,
+	}
+}
+
 // ListNotes403 is the answer 403 to GET /v1/notes.
 //
-// You may not
+// You may not make this call
 type ListNotes403 struct {
 }
 
@@ -61,5 +74,20 @@ func (r ListNotes403) replyListNotes() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ListNotes403",
 		Status: 403,
+	}
+}
+
+// ListNotes429 is the answer 429 to GET /v1/notes.
+//
+// Too many calls at once. Try again later
+type ListNotes429 struct {
+	Body Message
+}
+
+func (r ListNotes429) replyListNotes() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.ListNotes429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
 	}
 }
