@@ -8,10 +8,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/openapi"
 )
 
-// methods are what a call with any method takes. IAM has no way to say "any but these", so
-// the permission for such a call names each.
-var methods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}
-
 // access is what a consumer's role has to say so that it can make the calls it asks for, and
 // no other call of the API. Each is METHOD/path, as in the ARN that AWS checks.
 type access struct {
@@ -19,8 +15,13 @@ type access struct {
 }
 
 // blocked is why there is no such access: other cannot be denied without denying a request
-// that is for call.
-type blocked struct{ other, call string }
+// that is for call. If the two are one call, it is the one with other values than where has.
+// Or, if never is set, every request for call goes to other, which is "" for the API's own
+// document.
+type blocked struct {
+	other, call string
+	never       bool
+}
 
 // accessTo works out the access to the calls with the ids in asked.
 //
@@ -31,20 +32,36 @@ type blocked struct{ other, call string }
 // what blocked is for: a permission that does less than it says is an error, and one that
 // does more is not made.
 //
-// A call that takes a login token lets no role in, whatever its policy says. So it needs no
-// denial, and gets no permission if tests ask for it: they have a token (DD-49). It still has its part in which call a request goes to.
+// A call that takes a login token lets no role in, whatever its policy says, and the API's own
+// document is for anyone. So neither needs a denial. Tests may ask for the first, and get no
+// permission for it: they have a token (DD-49). Both still have their part in which call a
+// request goes to.
+//
+// A variable that where has a value for has that text in the permission. Such a call is two
+// routes here: one with the text, which was asked for, and one with any value, which was not.
 //
 // What each request goes to is searched for and not guessed: see search.
-func accessTo(calls []openapi.Call, asked []string) (access, *blocked) {
+func accessTo(calls []openapi.Call, asked []string, where map[string]string) (access, *blocked) {
 	var out access
 	slashes := false
-	for _, method := range methods {
-		routes := routesFor(calls, asked, method)
+	unreached := map[string]*blocked{} // by call: nothing goes to it with those values
+	reached := map[string]bool{}
+	for _, method := range openapi.Methods { // IAM has no way to say "any but these"
+		routes := routesFor(calls, asked, where, method)
 		var allow, deny [][]token
 		for _, r := range routes {
-			if r.asked {
-				allow = append(allow, r.path)
-				out.allow = append(out.allow, arn(method, r.path))
+			if !r.asked {
+				continue
+			}
+			allow = append(allow, r.path)
+			out.allow = append(out.allow, arn(method, r.path))
+			if !r.narrowed {
+				continue
+			}
+			if search(routes, r.path, nil, func(o route) bool { return o.id == r.id }) != nil {
+				reached[r.id] = true
+			} else if o := search(routes, r.path, nil, func(route) bool { return true }); o != nil {
+				unreached[r.id] = &blocked{other: o.id, call: r.id, never: true}
 			}
 		}
 		if len(allow) == 0 {
@@ -85,6 +102,11 @@ func accessTo(calls []openapi.Call, asked []string) (access, *blocked) {
 			out.deny = append(out.deny, arn(method, path))
 		}
 	}
+	for _, c := range calls {
+		if stopped := unreached[c.OperationID]; stopped != nil && !reached[c.OperationID] {
+			return access{}, stopped
+		}
+	}
 	// A slash in a variable's value can also come as an escape. Whether AWS compares the path
 	// as it came or decoded is not documented, so neither gets through.
 	if slashes {
@@ -112,16 +134,18 @@ type token struct {
 
 // route is a call as it looks to a request with one method.
 type route struct {
-	id     string
-	path   []token
-	any    bool // it takes any method
-	signed bool // a role can make it
-	asked  bool // which is only true of one that a role can make
+	id       string
+	path     []token
+	own      []token // the call's path as the API has it, which says which of two calls gets a request
+	any      bool    // it takes any method
+	signed   bool    // a role can make it
+	asked    bool    // which is only true of one that a role can make
+	narrowed bool    // path has the values that were asked for in place of variables of own
 }
 
 // routesFor is the calls that a request with the method can go to. One with any method does
 // not get the requests that another call with the same path takes.
-func routesFor(calls []openapi.Call, asked []string, method string) []route {
+func routesFor(calls []openapi.Call, asked []string, where map[string]string, method string) []route {
 	own := map[string]bool{}
 	for _, c := range calls {
 		if c.Method == method {
@@ -129,24 +153,42 @@ func routesFor(calls []openapi.Call, asked []string, method string) []route {
 		}
 	}
 	var out []route
+	if method == "GET" {
+		path := tokens(openapi.PublishedPath, nil)
+		out = append(out, route{path: path, own: path}) // see aws_apigatewayv2_route.document
+	}
 	for _, c := range calls {
 		any := c.Method == openapi.AnyMethod
 		if c.Method == method || any && !own[c.Path] {
 			signed := c.Auth.Check != openapi.AuthToken
-			out = append(out, route{id: c.OperationID, path: tokens(c.Path), any: any, signed: signed, asked: signed && slices.Contains(asked, c.OperationID)})
+			path := tokens(c.Path, nil)
+			r := route{id: c.OperationID, path: path, own: path, any: any, signed: signed, asked: signed && slices.Contains(asked, c.OperationID)}
+			if narrow := tokens(c.Path, where); r.asked && !slices.Equal(narrow, path) {
+				some := r
+				some.path, some.narrowed = narrow, true
+				out = append(out, some)
+				r.asked = false
+			}
+			out = append(out, r)
 		}
 	}
 	return out
 }
 
-func tokens(path string) []token {
+// tokens is a path's parts, with the text that where has for a variable of one segment in place
+// of it.
+func tokens(path string, where map[string]string) []token {
 	var out []token
 	for part := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
 		switch {
 		case strings.HasSuffix(part, "+}"):
 			out = append(out, token{kind: anySegments})
 		case strings.HasPrefix(part, "{"):
-			out = append(out, token{kind: oneSegment})
+			if text, ok := where[strings.Trim(part, "{}")]; ok {
+				out = append(out, token{text: text})
+			} else {
+				out = append(out, token{kind: oneSegment})
+			}
 		default:
 			out = append(out, token{text: part})
 		}
@@ -278,18 +320,22 @@ func goesTo(routes []route, at []places, wanted func(route) bool) *route {
 	return nil
 }
 
-// within says whether every request that goes to a also fits b.
+// within says whether AWS sends a request that fits both to a, as all that fits a also fits b. Of
+// one call's two routes, the one with the values that were asked for is within the other.
 func within(a, b route) bool {
+	if a.id == b.id {
+		return a.narrowed && !b.narrowed
+	}
 	if a.any && !b.any {
 		return false
 	}
-	for i, t := range b.path {
+	for i, t := range b.own {
 		if t.kind == anySegments {
-			return len(a.path) > i
+			return len(a.own) > i
 		}
-		if i >= len(a.path) || a.path[i].kind == anySegments || t.kind == fixedText && a.path[i] != t {
+		if i >= len(a.own) || a.own[i].kind == anySegments || t.kind == fixedText && a.own[i] != t {
 			return false
 		}
 	}
-	return len(a.path) == len(b.path)
+	return len(a.own) == len(b.own)
 }

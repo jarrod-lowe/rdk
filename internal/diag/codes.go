@@ -90,6 +90,7 @@ const (
 	CodeConnectionCallUnknown       = "connection-call-unknown"
 	CodeConnectionCallsOverlap      = "connection-calls-overlap"
 	CodeConnectionCallToken         = "connection-call-token"
+	CodeConnectionWhereVariable     = "connection-where-variable"
 	CodeConnectionTestLoginUnknown  = "connection-test-login-unknown"
 	CodeConnectionTestLoginMissing  = "connection-test-login-missing"
 	CodeConnectionNoCalls           = "connection-no-calls"
@@ -230,6 +231,7 @@ const (
 	CodeAPICallOpen           = "api-call-open"
 	CodeAPICallToken          = "api-call-token"
 	CodeAPIOperation          = "api-call-operation"
+	CodeAPIPathReserved       = "api-path-reserved"
 	CodeAPIPath               = "api-call-path"
 	CodeAPIUserPoolUnknown    = "api-user-pool-unknown"
 	CodeAPIScopeNoClient      = "api-scope-no-client"
@@ -294,9 +296,9 @@ var all = []string{
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
 	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate,
 	CodeAccessEmpty,
-	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls,
+	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionWhereVariable, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
-	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath,
+	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodeAlarmTooSoon, CodeAlarmLimit,

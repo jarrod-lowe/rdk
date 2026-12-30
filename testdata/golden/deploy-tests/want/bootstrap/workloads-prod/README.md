@@ -504,12 +504,15 @@ stack that it left before you try again: that leaves the topic.
     region, only with those tags. AWS gives them no name to hold them to;
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
     them no name to hold them to either. The stage of an API is made without tags, as AWS
-    would judge one that has them by those alone, on whichever API it is. A route is made
-    only with AWS's own check of who calls, a role (`AWS_IAM`) or a login
-    token (`JWT`), so none is open by accident. AWS does not show what a token has to have:
-    rdk's own always need a scope of the project's user pool, and other Terraform is yours to check.
-    That does not hold for an API that is made together with a route (`target`, in
-    Terraform): AWS makes that route open, and lets the role make it;
+    would judge one that has them by those alone, on whichever API it is. A route can have
+    AWS's check of a role (`AWS_IAM`) or of a login token (`JWT`), or be open to anyone
+    (`NONE`), as `GET /openapi.json` of each API is. **AWS cannot limit that to a path, so this
+    role can open any route of this environment's APIs.** What keeps the others closed is
+    `rdk apply`, which refuses a document with an open call, and rdk's module, which
+    stops the plan. Other Terraform has neither, so look for `NONE` in its pull requests. A
+    route that a function checks (`CUSTOM`) is refused. AWS does not show what a token has to
+    have: rdk's own always need a scope of the project's user pool, and other Terraform is
+    yours to check;
   - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
     login pages and the address. AWS gives them no name to hold them to either. It
     cannot add, change or log in a user. It can add, list and delete the secrets of those

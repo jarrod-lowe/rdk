@@ -1,0 +1,221 @@
+{
+  "components": {
+    "schemas": {
+      "Change": {
+        "properties": {
+          "ids": {
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "Thread": {
+        "properties": {
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Mail",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/labels": {
+      "get": {
+        "operationId": "listLabels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The labels"
+          },
+          "403": {
+            "description": "You may not"
+          }
+        },
+        "summary": "Every label"
+      }
+    },
+    "/v1/messages/{type}": {
+      "post": {
+        "operationId": "prepareMessage",
+        "parameters": [
+          {
+            "description": "What kind of message",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "email",
+                "push"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "404": {
+            "description": "There is no such type"
+          }
+        },
+        "summary": "Write a message of one type"
+      }
+    },
+    "/v1/threads": {
+      "get": {
+        "operationId": "listThreads",
+        "parameters": [
+          {
+            "description": "How many",
+            "example": 20,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Thread"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The threads"
+          },
+          "403": {
+            "description": "You may not"
+          }
+        },
+        "summary": "The newest threads"
+      }
+    },
+    "/v1/threads/count": {
+      "get": {
+        "operationId": "countThreads",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "The number"
+          },
+          "403": {
+            "description": "You may not"
+          }
+        },
+        "summary": "How many threads there are"
+      }
+    },
+    "/v1/threads/{id}": {
+      "get": {
+        "operationId": "getThread",
+        "parameters": [
+          {
+            "description": "The thread",
+            "example": "a1",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thread"
+                }
+              }
+            },
+            "description": "The thread"
+          },
+          "404": {
+            "description": "There is no such thread"
+          }
+        },
+        "summary": "One thread"
+      }
+    },
+    "/v1/threads:modify": {
+      "post": {
+        "operationId": "modifyThreads",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          },
+          "description": "The threads to label",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "403": {
+            "description": "You may not"
+          }
+        },
+        "summary": "Label threads"
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ]
+}

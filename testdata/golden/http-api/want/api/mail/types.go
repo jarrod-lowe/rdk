@@ -9,6 +9,15 @@ type Change struct {
 	Ids []string `json:"ids"`
 }
 
+// PrepareMessageType is paths["/v1/messages/{type}"].post.parameters[0].schema in the API's document.
+type PrepareMessageType string
+
+// The values of PrepareMessageType.
+const (
+	PrepareMessageTypeEmail PrepareMessageType = "email"
+	PrepareMessageTypePush  PrepareMessageType = "push"
+)
+
 // Thread is components.schemas.Thread in the API's document.
 type Thread struct {
 	Subject string `json:"subject"`
