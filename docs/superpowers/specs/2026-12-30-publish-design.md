@@ -98,7 +98,7 @@ again. More than 64 KB is refused, also if the server does not say the size firs
 
 ### The checks
 
-- **The answer is one JSON object.** It is brought into one form (`jq -S -c`), and everything after that looks at this form.
+- **The answer is one JSON object.** It has at most 250 levels, as `jq` can't write much more. It is brought into one form (`jq -S -c`), and everything after that looks at this form.
 - **An address has to be plain.** What is taken for one: a text with `://` in it, or that begins with `//`, or with `javascript:`, `data:`, `vbscript:`, `blob:`, `http:`, `https:`, `ws:` or `wss:`. As in a
   browser, capital letters, spaces before it, line breaks in it, and `\` for `/` make no difference. A plain address is `https://` or `wss://`, a host in small letters, a port if there is one, and a path of letters, digits and
   `. _ ~ @ + = -`. No part of the path is `.` or `..`. `rdk apply` holds the definition to the same rule, and a test compares the two.
