@@ -12,12 +12,15 @@ aws:
   #   workloads-dev: "111111111111"
   #   workloads-prod: "111111111112"
 # EDIT: one entry for each environment defined (its name in rdk/), with the region it deploys to
-# and, for a production environment, who must approve. To use the example, delete the
+# and, for a production environment, who must approve. alarm_topic is the SNS topic that its alarms
+# go to, which you make: the README in rdk-managed/bootstrap/<account name>/ says how. To use the example, delete the
 # empty 'environments' line below, uncomment the example (remove the '# ' of each line) and edit it:
 environments: {}
 # environments:
 #   dev:
 #     region: ap-southeast-2
+#     alarm_topic: arn:aws:sns:ap-southeast-2:111111111111:on-call
 #   prod:
 #     region: ap-southeast-2
+#     alarm_topic: arn:aws:sns:ap-southeast-2:111111111112:on-call
 #     reviewers: [alice, acme-org/platform]

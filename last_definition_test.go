@@ -43,7 +43,7 @@ func TestTheLastDefinitionCanBeRemoved(t *testing.T) {
 		applyNew(t, work)
 		writeFiles(t, dir, map[string]string{
 			"backend_override.tf.json": `{"terraform": {"backend": {"local": {"workspace_dir": "` + states + `"}}}}`,
-			"deployment.tfvars.json":   `{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}`,
+			"deployment.tfvars.json":   `{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call"}}`,
 		})
 		initTerraform(t, tf, dir)
 		run("validate", "-no-color")

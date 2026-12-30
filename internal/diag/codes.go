@@ -181,6 +181,7 @@ const (
 	CodeDeploymentEnvironmentMissing = "deployment-environment-missing"
 	CodeDeploymentEnvironmentUnknown = "deployment-environment-unknown"
 	CodeDeploymentAlarmTopicRegion   = "deployment-alarm-topic-region"
+	CodeDeploymentAlarmTopicMissing  = "deployment-alarm-topic-missing"
 	CodeDeploymentMissingForOrigin   = "deployment-missing-for-origin"
 	CodeDeploymentIDsMissing         = "deployment-ids-missing"
 	CodeFieldMoved                   = "field-moved"
@@ -312,7 +313,7 @@ var all = []string{
 	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryUnused, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodePoolAddress, CodePoolScopeUnknown, CodePoolTestLoginsPolicy, CodeTableAttributeTwice, CodeTableNoCeiling, CodeTableProvisioned, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
-	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown, CodeDeploymentAlarmTopicRegion,
+	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown, CodeDeploymentAlarmTopicRegion, CodeDeploymentAlarmTopicMissing,
 	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown, CodeReferenceKind,

@@ -189,7 +189,7 @@ func TestDeploymentVariableRefusesMalformedValues(t *testing.T) {
 	want := []string{
 		`${can(regex("^[0-9]{12}$", var.deployment.account))}`,
 		`${can(regex("^[a-z0-9-]+$", var.deployment.region))}`,
-		`${can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$", var.deployment.alarm_topic))}`,
+		`${can(regex("^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+)?$", var.deployment.alarm_topic))}`,
 	}
 	if diff := cmp.Diff(want, conds); diff != "" {
 		t.Errorf("validation conditions (-want +got):\n%s", diff)
