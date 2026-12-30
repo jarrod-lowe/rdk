@@ -61,8 +61,8 @@ change nothing outside rdk's kinds.
 ## Managed policies for the apply role: what is left
 
 The first two are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
-names 3,431 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
-policies have 7,577 of 10,240. A test fails as any of them grows.
+names 4,584 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
+policies have 7,761 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -666,3 +666,12 @@ hold the same values.
 - **Different `where` values in one connection.** An `http-api` takes one entry for each target, and so one value for all its calls.
 - **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
   it to `GET /openapi.json` and the calls that the API's document opens (DD-56).
+
+## Warn when a secret is old
+
+**Why.** A `kind: secret` keeps its value until a person sets another (DD-61). Nothing says that one was set years ago, or that a value that was replaced
+was never ended, so functions still accept it.
+
+**What it touches.** The pipeline looks at the settings of each secret after a deployment (`check-secrets.sh`), and those have the dates. What is to be decided: from when
+a secret is old, whether that is a policy by type of environment, and who is told. A deployment can be months away, so the daily run is a better place, but it
+has no login to AWS today.

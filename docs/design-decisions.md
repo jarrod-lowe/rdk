@@ -3157,6 +3157,49 @@ The deploy roles and the pipeline:
 - **An AWS CLI that does not know alarms on logs (`LogAlarm`)** refuses the call, or leaves them out. In the first case the topic stays.
 - **A region that no environment uses any more is not looked at.** The removal steps in the account's README have the commands.
 
+## DD-61 — A secret that only a function reads
+
+**Decision (the user's, 2026-12-30).** `kind: secret` is an empty secret in AWS Secrets Manager. An administrator puts its value in by hand, and only functions that
+connect to it can read it. Its spec is `docs/superpowers/specs/2026-12-30-secret-design.md`. Secrets in SSM Parameter Store are another kind, if one is ever made.
+
+Why: a key has to come from somewhere, and each of the easy ways leaves a copy: in the repository, in Terraform's state, in a plan that any branch can make, or in a
+variable that everyone who can see the function can see.
+
+- **The value never passes rdk, Terraform or the pipeline.** `rdk-managed/pipeline/secret.sh` hands it to the AWS CLI through a pipe, on an administrator's computer: not as an
+  argument, in a file, or on the screen, and also with `bash -x`. The CLI can keep a history of what it sends, so the script points that at `/dev/null`. No command shows a value.
+- **The apply role makes a secret and cannot set one.** It has no `PutSecretValue`, `UpdateSecret`, `UpdateSecretVersionStage` or `PutResourcePolicy`, and reading was denied to both roles
+  already (DD-34). `UpdateSecret` also changes the description, so that is in the tag `Purpose`, and the secret has none of its own. AWS does not show IAM whether a new secret
+  comes with a value, so that much the role could do.
+- **It may delete a secret only with the tag `rdk:deletable`,** as with a queue (DD-44), and only with AWS's 30 days to restore it, which IAM can see.
+- **A function gets the value from rdk's Go code,** in a package of its own with a function for each secret. The value prints as `[secret]` wherever it ends up by mistake.
+- **A read always names the version by its stage,** `AWSCURRENT` or `AWSPREVIOUS`, and the function's policy and the permissions boundary both ask for one of the two. So nothing older can be read,
+  and a read that names no stage is refused.
+- **The current value and the one before it.** A key cannot change everywhere in one moment. The current one is read first: if a value is set between the two reads, the function
+  sees that the two are one version, and reads again. An old value lasts until someone ends it, as only a person knows when nothing uses it.
+- **Five minutes in memory, and an hour if AWS does not answer.** Then a function goes on with what it has. It does not when AWS refuses, or when the secret is gone, as that may be on purpose.
+- **With `limits`,** rdk's code reads the secret with the role's own credentials, as it does for rows, and does not give those to the user's code. A limit cannot name a secret.
+- **A deployment succeeds without a value,** and the pipeline then warns with the command to run. A function has to be there before a person can know that it wants a key.
+- **Only a `lambda` connects.** `deploy-tests` runs with what a pull request says, and a custom module would put the value in the state.
+- **AWS's own key** (`aws/secretsmanager`) encrypts it, which costs nothing and needs no permission.
+- **The permissions of both roles changed, so `RolesVersion` is 24.** At the longest names the apply role's inline policies are at 7,761 of 10,240 characters, `DeployPolicy` at 4,584 of 6,144,
+  and the plan role's at 2,921. The policy for reading is as it was. rdk's own part of the boundary is at 3,560 of 6,144, which leaves a repository's own `access` 381 fewer.
+
+**Not chosen.**
+
+- Terraform's write-only arguments: the value stays out of the state, but the pipeline has to have it.
+- A value in a function's variable: everyone who can see the function sees it.
+- Rotation by AWS: it needs a function for each sort of secret, and none of those that are wanted now can be changed by one.
+- AWS's caching library for Go: it finds versions by their IDs, which the policies do not allow, serves an old value without an end and without a word when AWS refuses, and knows no
+  previous value. AWS's Lambda extension is a second program in each function, with the same questions.
+- `kind: secret` for SSM Parameter Store too: it has no previous value to read by name, and other permissions.
+
+**Residual risk / still open.**
+
+- **Who can merge to `main` can write a function that gives a secret away,** and after `Reveal` the text is the code's to look after.
+- **A custom module can still make secrets,** and with `secretsmanager` in `permissions` give them values. Those are in the state.
+- **Nothing says that a secret is old** (backlog).
+- **For five minutes two functions can differ** about which value is current. The README says to try a failed check again.
+
 ---
 
 ### Fault scorecard (see `alternatives.md`)
@@ -3205,6 +3248,7 @@ The deploy roles and the pipeline:
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
+| — A secret with copies in the repository and the state (new) | DD-61: rdk makes it empty, a person sets it, and only connected functions read it; residual: what the code does with it |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
 
 ---
