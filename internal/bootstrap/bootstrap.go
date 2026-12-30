@@ -86,10 +86,11 @@ func hashOf(b []byte) string {
 // login token (DD-46). Version 12's can neither make an alarm nor read one (DD-47). Versions
 // 13's and 14's can neither replace the first secret of a test login nor let the tests of a
 // deployment make one (DD-49). Version 15's cannot make the open route for an API's document
-// (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Nor did the topics for
+// (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Those of
+// versions 17 to 25 do not let the tests in a browser log in with another project's test login (DD-63). Nor did the topics for
 // alarms that each environment names raise it (DD-58): roles from before cannot read such a
 // topic, which only the pipeline's check of its subscribers does, and that then says so.
-const RolesVersion = 17
+const RolesVersion = 26
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
