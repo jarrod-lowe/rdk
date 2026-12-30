@@ -48,6 +48,14 @@ func (f *fakeCDNs) seen() (calls, problems []string) {
 	return calls, slices.Clone(f.problems)
 }
 
+// refuseNext sets how many more times an action is refused. Requests are answered in goroutines of
+// their own, so a test may not write to the fake without its lock.
+func (f *fakeCDNs) refuseNext(action string, times int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refuse[action] = times
+}
+
 // refused reports whether this call of an action is one to refuse.
 func (f *fakeCDNs) refused(action string) bool {
 	if f.refuse[action] == 0 {
@@ -561,7 +569,7 @@ func TestACDNRecoversFromAPartThatFailed(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
 			p := newCDNProject(t)
-			p.fake.refuse[action] = 1
+			p.fake.refuseNext(action, 1)
 			calls, out, err := p.apply(t)
 			if err == nil || !slices.Contains(calls, "refused "+action) || slices.Contains(calls, "PutBucketPolicy") {
 				t.Fatalf("want a failure, and a closed bucket: %v, %q\n%s", err, calls, out)
@@ -577,20 +585,25 @@ func TestACDNRecoversFromAPartThatFailed(t *testing.T) {
 	}
 }
 
+// OpenTofu says "it must", and Terraform does not.
+var taintedRE = regexp.MustCompile(`is tainted, so (it )?must be replaced`)
+
 // A CDN whose creation failed halfway is the one part that needs a person. The pipeline does not let
 // a deployment delete it (check-deletions.sh), so someone does that in the console. Nobody has its
 // address yet, as the bucket is still closed.
 func TestACDNThatFailedIsDeletedByAPerson(t *testing.T) {
 	t.Parallel()
 	p := newCDNProject(t)
-	p.fake.refuse["GetDistribution"] = 1
+	p.fake.refuseNext("GetDistribution", 1)
 	if calls, out, err := p.apply(t); err == nil || !slices.Contains(calls, "refused GetDistribution") || p.fake.parts["policy"] != "" {
 		t.Fatalf("want a failure, and a closed bucket: %v, %q\n%s", err, calls, out)
 	}
-	if out, err := terraformAt(p.url, p.tf, p.dir, "plan", "-input=false", "-no-color"); err != nil || !strings.Contains(out, "is tainted, so must be replaced") {
+	if out, err := terraformAt(p.url, p.tf, p.dir, "plan", "-input=false", "-no-color"); err != nil || !taintedRE.MatchString(out) {
 		t.Fatalf("want a plan that would replace it: %v\n%s", err, out)
 	}
+	p.fake.mu.Lock()
 	delete(p.fake.parts, "distribution E1")
+	p.fake.mu.Unlock()
 	if calls, out, err := p.apply(t); err != nil || !inOrder(calls, "CreateDistribution", "CreateSubscription", "PutBucketPolicy") {
 		t.Fatalf("the next deployment: %v, %q\n%s", err, calls, out)
 	}
@@ -602,7 +615,7 @@ func TestACDNThatFailedIsDeletedByAPerson(t *testing.T) {
 func TestACDNWithoutItsFreePlanStaysClosed(t *testing.T) {
 	t.Parallel()
 	p := newCDNProject(t)
-	p.fake.refuse["CreateSubscription"] = -1
+	p.fake.refuseNext("CreateSubscription", -1)
 	for _, when := range []string{"at first", "again"} {
 		calls, out, err := p.apply(t)
 		if err == nil || p.fake.parts["distribution E1"] == "" || p.fake.parts["policy"] != "" {
@@ -620,7 +633,7 @@ func TestACDNWithoutItsFreePlanStaysClosed(t *testing.T) {
 	if err == nil || p.fake.parts["policy"] == "" || slices.Contains(calls, "PutBucketPolicy") {
 		t.Fatalf("a move to the Free plan that is refused: %v, %q\n%s", err, calls, out)
 	}
-	p.fake.refuse["CreateSubscription"] = 0
+	p.fake.refuseNext("CreateSubscription", 0)
 	if calls, out, err := p.apply(t); err != nil || len(p.fake.on) != 2 {
 		t.Fatalf("a Free plan is free again: %v, %q\n%s", err, calls, out)
 	}
