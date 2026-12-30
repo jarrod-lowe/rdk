@@ -245,6 +245,9 @@ type Field struct {
 	// It also marks a ScalarType setting of the objects in such a map, such as the limit of an
 	// alarm: one value, or a value for each type. It reaches ModuleCall as text, or a reference.
 	//
+	// It also marks a kind's own StringType field, or its own ListType field of texts, which no
+	// module gets: rdk or its pipeline chooses the one text or list (DD-48, DD-59).
+	//
 	// It is also for a StringType setting of the objects in a kind's own ListType field, whose
 	// value is then one text, or a text for each type of environment. ModuleCall gets such a
 	// list as a map of the objects, by their place in the list ("0", "1"), so that each value has a
@@ -253,6 +256,11 @@ type Field struct {
 	// And it is for a kind's own StringType field that only rdk has a use for, such as where a
 	// document is (DD-48). ModuleCall gets that as the definition has it.
 	ByType bool
+
+	// OnlyForRdk is for a kind's own ListType field that is ByType: no module gets it, as only rdk or
+	// its pipeline has a use for it, such as the addresses that an app's settings may have (DD-59).
+	// A StringType field of a kind's own that is ByType is always so.
+	OnlyForRdk bool
 
 	// Unique, on a ListType field, rejects a value that appears twice.
 	Unique bool

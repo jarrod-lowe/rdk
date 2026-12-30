@@ -242,6 +242,53 @@ func TestRealDevFollowsTheApp(t *testing.T) {
 	mustNotContain(t, "dev", l.out.String(), "error:")
 }
 
+// The sample is what the app gets instead of the settings of an environment, and the only file more
+// that Vite's container sees.
+func TestRealDevShowsTheSample(t *testing.T) {
+	t.Parallel()
+	needBox(t)
+	s := app(t)
+	s.withSample()
+	s.write("typescript/web/other.json", "{\"a\": \"planted\"}")
+	l := s.dev()
+	shows := func(path, want string) {
+		t.Helper()
+		l.until(path+" has "+want, func() bool { _, got, _ := l.get(path); return strings.Contains(got, want) })
+	}
+	shows("/", `<meta name="settings" content="/settings.sample.json"`)
+	shows("/", `<meta name="limit" content="https://api.example.com openid email"`)
+	if code, got, header := l.get("/settings.sample.json"); code != 200 || got != sampleSettings || !strings.HasPrefix(header.Get("Content-Type"), "application/json") {
+		t.Errorf("%d %q %s", code, header, got)
+	}
+	if _, got, _ := l.get("/other.json"); strings.Contains(got, "planted") {
+		t.Error("another file is there")
+	}
+	if got := l.js(l.name, `const fs = require("fs"); console.log(fs.readdirSync("/w/app").sort().join()); try { fs.writeFileSync("/w/app/settings.sample.json", "x") } catch (e) { console.log(e.code) }`); !regexp.MustCompile(`^index\.html,(node_modules,)?package\.json,public,settings\.sample\.json,src\nEROFS\n$`).MatchString(got) {
+		t.Errorf("the container has %s", got)
+	}
+
+	sample := filepath.Join(s.repo, "typescript/web/settings.sample.json")
+	s.write("typescript/web/settings.sample.json", `{"api": "http://localhost:8080/v1", "login": {"scopes": "one"}}`)
+	shows("/", `<meta name="limit" content="http://localhost:8080 one"`)
+	shows("/settings.sample.json", "localhost:8080")
+
+	// What cannot be shown is said once, and the page stays as it was.
+	s.write("typescript/web/settings.sample.json", `{"api": 1`)
+	l.says("typescript/web/settings.sample.json is not one JSON object\nuntil that is right, you see the app as it was\n")
+	if err := os.Remove(sample); err != nil {
+		t.Fatal(err)
+	}
+	l.says("there is no file typescript/web/settings.sample.json")
+	time.Sleep(3 * time.Second)
+	if n := strings.Count(l.out.String(), "until that is right"); n != 2 {
+		t.Errorf("it says %d times that something is wrong:\n%s", n, l.out)
+	}
+	shows("/", `content="http://localhost:8080 one"`)
+	s.write("typescript/web/settings.sample.json", `{"api": "wss://b.example.com", "login": {"scopes": []}}`)
+	shows("/", `<meta name="limit" content="wss://b.example.com "`)
+	l.stop(syscall.SIGINT)
+}
+
 // Another website that is open in the same browser gets nothing.
 func TestRealDevAnswersOnlyThisComputer(t *testing.T) {
 	t.Parallel()

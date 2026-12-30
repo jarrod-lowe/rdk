@@ -55,7 +55,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["rdk/people.yaml"] += text
 			continue
 		}
-		if strings.HasPrefix(text, "bucket:") {
+		if strings.HasPrefix(text, "bucket:") || strings.HasPrefix(text, "settings_source:") {
 			files["rdk/web.yaml"] += text
 			continue
 		}

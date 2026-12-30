@@ -11,7 +11,8 @@
   ],
   "typescript": [
     {
-      "name": "web"
+      "name": "web",
+      "settings": true
     }
   ]
 }

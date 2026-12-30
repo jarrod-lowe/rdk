@@ -3213,6 +3213,15 @@ version that works.
 - **The Content-Types are a list of rdk's own.** A guess differs between computers, and the CDN tells browsers not to guess (`nosniff`).
 - **Going back is a revert in a pull request,** like any other change. No other way to publish has to be kept safe.
 - **No role changes,** and `RolesVersion` stays as it is.
+- **One build, and a settings file for each environment** (the user's, 2026-12-30). `settings_source` is an https address, which can differ by type of environment. The deployment
+  downloads it, checks it and publishes it as `settings.<hash>.json`. What was tested in one environment is then what the next one gets.
+- **`settings_allowed_addresses` is required with it.** The settings say where the app sends what people type, so whoever can change that file could send it to themselves. The list is in
+  the definition, where a pull request shows its changes.
+- **An address in the settings has to be plain,** in one strict form, as programs read odd ones in different ways. `rdk apply` and the pipeline have the same rule.
+- **The user's `settings.sample.json` says what the app needs.** It is seeded with a new app, and `rdk apply` reports it if it is missing later, as it never adds to a directory of the user's.
+- **The download comes before Terraform,** and in the plan of a pull request, so that settings that cannot be used change nothing. What was checked is what is published: there is no second download.
+- **Marks are only in `index.html`,** as that is the file that browsers always ask for again, and the one with the rules for the browser.
+- **Terraform keeps the last settings,** in a `terraform_data` for each app, only so that a plan can say what changed. The roles may not read those in the bucket.
 
 **Not chosen.** `aws s3 sync`, which gives no order, guesses the Content-Type, and deletes at once. A directory for each version, as a service
 worker and links need names that stay. Tags or metadata for the marks, as above. Version rules of S3, as a visitor's page asks for a name and not for a version.
@@ -3224,6 +3233,8 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 - **Nothing is deleted while nobody deploys,** as only a deployment looks.
 - **The marks can be read by everyone** through the CDN, with the names and dates of old files. They hold nothing else.
 - **A Terraform module of a project's own** that gets the bucket's name as an input, and not by a connection, can write there. rdk cannot see that.
+- **A host without a scheme is not seen as an address in the settings,** such as `evil.example`, unless the sample has an address there: then it is refused. It can be filled in for a mark, and an app can put an address together from it.
+- **If Terraform is applied and the publishing then fails,** the next plan shows no change of the settings, although the bucket has the former ones. The next deployment publishes them.
 - The rest is in the [backlog](backlog.md#web-apps-in-typescript-what-is-left).
 
 ---

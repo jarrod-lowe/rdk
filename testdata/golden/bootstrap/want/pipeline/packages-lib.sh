@@ -24,6 +24,7 @@ read_apps() {
   # shellcheck disable=SC2154 # checks_json is in lib.sh
   apps=$(jq -er '(.typescript // []) as $a
     | if ($a | type) == "array" and all($a[]; (.name | type == "string" and test("^[a-z]([a-z0-9-]*[a-z0-9])?\\z"))
+        and (.settings | . == null or type == "boolean")
         and all((.new_packages // [])[]; type == "string" and test("^(@[a-z0-9~._-]+/)?[a-z0-9~._-]+@[0-9A-Za-z.-]+\\z")))
       then $a | map(.name) | join("\n") else error("not a list of apps") end' "$checks_json") ||
     stop "cannot read the list of typescript definitions in rdk-managed/pipeline/checks.json: run rdk apply and commit the result"
@@ -36,6 +37,9 @@ read_apps() {
 new_packages() {
   jq -r --arg a "$1" '.typescript[] | select(.name == $a) | (.new_packages // [])[]' "$checks_json"
 }
+
+# has_settings <app> says whether its definition has a settings_source.
+has_settings() { jq -e --arg a "$1" 'any(.typescript[]; .name == $a and .settings == true)' "$checks_json" >/dev/null; }
 
 # start_work sets work to a new directory, and box_name to a name for containers. Both are gone
 # when the script ends. It is in the home directory on a laptop, as that is all that Colima
@@ -244,6 +248,8 @@ stage_app() {
   if [ -e "$dir/app/public/assets" ]; then
     stop "$from/public/assets would be published among the files with a hash in their names, which browsers keep for a year: give the directory another name, or import the files in src/, which gives them a hash"
   fi
+  odd=$(find "$dir/app/public" -maxdepth 1 -iname 'settings.*.json' -print 2>/dev/null | head -n 1) || odd=
+  [ -z "$odd" ] || stop "$from/public/${odd##*/} has a name that rdk keeps for the settings of an app (settings_source in the definition), which are published beside it: give the file another name"
   [ ! -e "$dir/app/public/.rdk" ] || stop "$from/public/.rdk has the name of rdk's own files in the bucket: give it another name"
   install_packages "$work/lock-$app"
   [ ! -d "$work/lock-$app/node_modules" ] || mv -- "$work/lock-$app/node_modules" "$dir/app/node_modules"
