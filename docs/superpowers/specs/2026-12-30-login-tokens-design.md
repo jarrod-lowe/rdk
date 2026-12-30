@@ -39,7 +39,7 @@ components:
 | A scope that no app of the pool may ask for | Nobody could make the call | `api-scope-no-client` |
 | One function with calls for logins and calls for roles | A function has one kind of caller. Two functions can share code | `function-callers-mixed` |
 | `limits` from `caller.role` where the calls take tokens, or from `token.…` where roles make them | The caller never has the value | `limit-input-mismatch` |
-| A connection that names a call for logins | A function, and the tests of a `deploy-tests` (DD-45), sign with a role, and have no login token | `connection-call-token` |
+| A connection that names a call for logins | A function signs with a role, and has no login token. The tests of a `deploy-tests` can have one since DD-49 | `connection-call-token` |
 
 An `x-rdk-…` key beside a `$ref` in a security scheme is refused as well, as OpenAPI ignores what is beside a `$ref`.
 
@@ -115,4 +115,4 @@ Not tested: the pipeline in GitHub, the real bootstrap, a signed-in person's cal
 
 ## Left for later
 
-Tokens from another repository's pool or from another provider, a separate kind of token for scripts and assistants, the test login (an app more in the pool, which this then accepts by itself), and more than one scope for a call.
+Tokens from another repository's pool or from another provider, a separate kind of token for scripts and assistants, and more than one scope for a call. [The test login](2026-12-30-test-login-design.md) has been built since.

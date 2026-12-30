@@ -1,0 +1,3 @@
+kind: lambda
+name: notes
+description: Answers the calls of whoever is logged in

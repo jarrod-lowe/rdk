@@ -458,7 +458,7 @@ cognito-idp:GetUserPoolClientSessionConfiguration settings
 cognito-idp:GetUserPoolMfaConfig settings
 cognito-idp:GetUserPoolSessionConfiguration settings
 cognito-idp:ListTagsForResource settings
-cognito-idp:ListUserPoolClientSecrets refused
+cognito-idp:ListUserPoolClientSecrets settings
 cognito-idp:ListUserPoolClients settings
 cognito-idp:ListUserPools settings
 cognito-idp:ListUserSessions refused

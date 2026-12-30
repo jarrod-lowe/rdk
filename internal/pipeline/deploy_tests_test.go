@@ -103,7 +103,7 @@ func TestDeployTestsInThePipeline(t *testing.T) {
 		"::add-mask::the.jobs.token\n", "::add-mask::fake-secret\n", "::add-mask::fake-session\n", "::stop-commands::")
 	calls := s.log()
 	mustContain(t, "calls", calls,
-		"go test -json -count=1 -timeout=10m ./deploy-tests/smoke/... in "+s.repo,
+		"go test -json -count=1 -timeout=13m ./deploy-tests/smoke/... in "+s.repo,
 		"--role-arn arn:aws:iam::111111111111:role/rdk/acme/dev/acme-dev-smoke --role-session-name rdk-deploy-tests",
 		"--role-arn arn:aws:iam::111111111111:role/rdk/acme/dev/acme-dev-writes",
 		"https://token.example.com/?v=1&audience=sts.amazonaws.com")
@@ -124,6 +124,18 @@ func TestDeployTestsInThePipeline(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(s.tmp, "rdk-deploy-tests.*")); len(left) > 0 {
 		t.Errorf("it left %v", left)
 	}
+}
+
+func TestTheTestsGetTheirLogins(t *testing.T) {
+	t.Parallel()
+	const login = `{"client_id":"abc","login_url":"https://demo.example.com","pool_id":"ap-southeast-2_a"}`
+	quoted, _ := json.Marshal(login)
+	s := testsRepo(t, "smoke")
+	outputs := strings.Replace(addresses("smoke"), `"RDK_API_CORE_URL"`, `"RDK_API_PEOPLE_TEST_LOGIN_TESTER":`+string(quoted)+`,"RDK_API_PEOPLE_TEST_LOGIN_OTHER":"off","RDK_API_CORE_URL"`, 1)
+	if code, out := s.run("deploy-tests.sh", append([]string{"dev"}, s.inPipeline(outputs)...)...); code != 0 {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	mustContain(t, "the tests' environment", s.file(filepath.Join(s.repo, "fake", "smoke.env")), "RDK_API_PEOPLE_TEST_LOGIN_TESTER="+login+"\n", "RDK_API_PEOPLE_TEST_LOGIN_OTHER=off\n")
 }
 
 func TestWhatFailsTheTestsOfADeployment(t *testing.T) {
@@ -179,6 +191,9 @@ func TestDeployTestsNeedWhatWasDeployed(t *testing.T) {
 		"an empty address":   strings.Replace(addresses("smoke"), "https://smoke.example.com", "", 1),
 		"another variable":   strings.Replace(addresses("smoke"), "RDK_API_CORE_URL", "AWS_ENDPOINT_URL", 1),
 		"two lines":          strings.Replace(addresses("smoke"), "smoke.example.com", `x\nPATH=y`, 1),
+		"no address at all":  strings.Replace(addresses("smoke"), "https://smoke.example.com", "smoke.example.com", 1),
+		"a login's secret":   strings.Replace(addresses("smoke"), `"https://smoke.example.com"`, `"{\"client_id\":\"a\",\"client_secret\":\"b\",\"login_url\":\"https://l\",\"pool_id\":\"r_a\"}"`, 1),
+		"half a login":       strings.Replace(addresses("smoke"), `"https://smoke.example.com"`, `"{\"client_id\":\"a\",\"login_url\":\"\",\"pool_id\":\"r_a\"}"`, 1),
 		"another account":    strings.Replace(addresses("smoke"), account, "999999999999", 1),
 		"not JSON":           "Warning: no outputs",
 		"nothing":            "",

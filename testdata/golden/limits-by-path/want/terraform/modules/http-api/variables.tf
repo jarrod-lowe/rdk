@@ -36,12 +36,13 @@ variable "document_function" {
 
 variable "pools" {
   type = map(object({
-    issuer     = string
-    client_ids = map(string)
+    issuer          = string
+    client_ids      = map(string)
+    test_client_ids = optional(map(string), {})
   }))
   default     = {}
   nullable    = false
-  description = "The user pools whose login tokens calls take, by their names in the definitions: who the tokens are from, and the ID of each client that they can be for."
+  description = "The user pools whose login tokens calls take, by their names in the definitions: who the tokens are from, and the ID of each client that they can be for: the apps that people log in to, and the logins for tests, where the pool has them."
 }
 
 variable "requests_per_second" {

@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -49,6 +50,14 @@ clients:
 	loginScheme = "x-rdk-auth: token, x-rdk-user-pool: people"
 )
 
+// testedPool is poolYAML with a login for tests, whose tokens have the scope api.
+const testedPool = poolYAML + "test_logins: { tester: { scopes: [api], description: Tests } }\n"
+
+// loggedIn is tests with a call and the test login of a pool.
+func loggedIn(pool, call string) string {
+	return "kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { core: [{ calls: [" + call + "] }], " + pool + ": [{ test_login: tester }] }\n"
+}
+
 // loginText is apiText with a call that takes a login token, in line 10, for the function me.
 var loginText = strings.Replace(apiText, "x-rdk-auth: iam }", "x-rdk-auth: iam }, login: { type: http, scheme: bearer, "+loginScheme+" }", 1) +
 	`    put: { operationId: me, x-rdk-function: me, security: [{ login: [api] }], responses: { "200": { description: d } } }
@@ -73,7 +82,7 @@ func TestAnAPIWithLoginTokens(t *testing.T) {
 	if got := fmt.Sprint(in["routes"]); !strings.Contains(got, `PUT /threads:map[authorization:JWT function:me pool:people scope:${module.people.scopes["api"]}]`) {
 		t.Error(got)
 	}
-	if got := fmt.Sprint(in["pools"]); got != "map[people:map[client_ids:${module.people.client_ids} issuer:${module.people.issuer}]]" {
+	if got := fmt.Sprint(in["pools"]); got != "map[people:map[client_ids:${module.people.client_ids} issuer:${module.people.issuer} test_client_ids:${module.people.test_client_ids}]]" {
 		t.Error(got)
 	}
 	// The function's own check has the scope as a token has it, with the project's name.
@@ -118,7 +127,13 @@ func TestMistakesWithLoginTokens(t *testing.T) {
 		"a role's limit":      {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/me.yaml": strings.Replace(limitedMail("caller.role"), "name: mail", "name: me", 1)}, diag.CodeLimitInputMismatch, "me.yaml", 0, "limits.own.values.user.from", "token.sub"},
 		"a role's own limit":  {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("token.sub")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},
 		"a connection":        {map[string]string{"rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections:\n  core:\n    - calls: [me]\n"}, diag.CodeConnectionCallToken, "reader.yaml", 0, "connections.core[0].calls[0]", "addThread, listThreads"},
-		"a deployment's test": {map[string]string{"rdk/smoke.yaml": smoke("me")}, diag.CodeConnectionCallToken, "smoke.yaml", 0, "connections.core[0].calls[0]", "addThread, listThreads"},
+		"a deployment's test": {map[string]string{"rdk/smoke.yaml": smoke("me")}, diag.CodeConnectionTestLoginMissing, "smoke.yaml", 0, "connections.core", "test_login"},
+		"its other pool":      {map[string]string{"rdk/people.yaml": testedPool, "rdk/staff.yaml": strings.Replace(testedPool, "name: people", "name: staff", 1), "rdk/smoke.yaml": loggedIn("staff", "me")}, diag.CodeConnectionTestLoginMissing, "smoke.yaml", 0, "connections.core", "connect to people"},
+		"a login of no name":  {map[string]string{"rdk/smoke.yaml": loggedIn("people", "me")}, diag.CodeConnectionTestLoginUnknown, "smoke.yaml", 0, "connections.people[0].test_login", "test_logins"},
+		"nothing to call":     {map[string]string{"rdk/people.yaml": testedPool, "rdk/smoke.yaml": "kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { people: [{ test_login: tester }] }\n"}, diag.CodeConnectionNoCalls, "smoke.yaml", 0, "connections", "http-api"},
+		"a function's login":  {map[string]string{"rdk/people.yaml": testedPool, "rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections: { people: [{ test_login: tester }] }\n"}, diag.CodeConnectionCapabilityMissing, "reader.yaml", 0, "connections.people", "remove the connection"},
+		"only tests' scope":   {map[string]string{"rdk/people.yaml": strings.Replace(testedPool, "scopes: [api], ", "", 1), "api/openapi.yaml": strings.Replace(loginText, "login: [api]", "login: [spare]", 1)}, diag.CodeAPIScopeNoClient, "api/openapi.yaml", 10, "", "rdk/people.yaml"},
+		"on by definition":    {map[string]string{"rdk/people.yaml": testedPool + "allow_test_logins: true\n"}, diag.CodePoolTestLoginsPolicy, "people.yaml", 0, "allow_test_logins", "policy/user-pool"},
 	} {
 		_, err := Run(repoOf(t, loginFiles(tt.files)), "v")
 		all := everyMistake(err)
@@ -293,6 +308,37 @@ func TestATimeoutFromAPolicy(t *testing.T) {
 func TestADocumentOutsideTheRepository(t *testing.T) {
 	_, err := Run(repoOf(t, apiFiles(map[string]string{"rdk/core.yaml": strings.Replace(apiYAML, "api/openapi.yaml", "../openapi.yaml", 1)})), "v")
 	wantCodes(t, err, diag.CodeFieldBadFormat)
+}
+
+// What the tests get for a call that takes a login token, and what the API and the pool do.
+func TestTestsWithALogin(t *testing.T) {
+	m := repoOf(t, loginFiles(map[string]string{"rdk/people.yaml": testedPool, "rdk/smoke.yaml": loggedIn("people", "me"),
+		"rdk/prod.yaml": "kind: environment\nname: prod\ndescription: d\ntype: prod\naccount: main\n", "rdk/dev.yaml": "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: main\n"}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	var main struct {
+		Module map[string]map[string]any
+	}
+	if err := json.Unmarshal([]byte(fileText(t, m, "rdk-managed/terraform/main.tf.json")), &main); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(main.Module["smoke"]["values"]); got != `map[RDK_API_CORE_URL:${module.core.url} RDK_API_PEOPLE_TEST_LOGIN_TESTER:${module.people.test_logins["tester"]}]` {
+		t.Errorf("the tests get %s", got)
+	}
+	// The only leave is for the secrets: a token is the leave for the call.
+	statements, _ := main.Module["smoke"]["policy_statements"].([]any)
+	if len(statements) != 1 || !strings.Contains(fmt.Sprint(statements), "cognito-idp:AddUserPoolClientSecret") || !strings.Contains(fmt.Sprint(statements), "${module.people.test_logins_arn}") {
+		t.Errorf("the tests may do %v", statements)
+	}
+	if got := main.Module["people"]["allow_test_logins"]; got != `${var.settings["people"]["allow_test_logins"]}` {
+		t.Errorf("whether the pool has test logins is %v", got)
+	}
+	for env, want := range map[string]string{"dev": `"allow_test_logins": true`, "prod": `"allow_test_logins": false`} {
+		if text := fileText(t, m, "rdk-managed/terraform/environments/"+env+".tfvars.json"); !strings.Contains(text, want) {
+			t.Errorf("%s: no %s in\n%s", env, want, text)
+		}
+	}
 }
 
 // pathText is apiText with a call for one thread, and one that takes the rest of its path.
