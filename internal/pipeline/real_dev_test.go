@@ -227,7 +227,7 @@ func TestRealDevFollowsTheApp(t *testing.T) {
 			t.Errorf("%s: %d: %s", path, code, got)
 		}
 	}
-	if got := l.js(l.name, `for (const f of ["/w/app/src/near.txt", "/w/app/src/far.txt", "/w/app/src/env.txt", "/w/app/.env"]) try { console.log(require("fs").readFileSync(f, "utf8")) } catch (e) { console.log(e.code) }`); got != "ENOENT\nENOENT\nENOENT\nENOENT\n" {
+	if got := l.js(l.name, `for (const f of ["/w/app/src/near.txt", "/w/app/src/far.txt", "/w/app/src/env.txt", "/w/app/.env"]) try { console.log(require("fs").readFileSync(f, "utf8")) } catch (e) { console.log(e.code) }`); !regexp.MustCompile(`^ENOENT\n(ENOENT|EACCES)\nENOENT\nENOENT\n$`).MatchString(got) { // EACCES only under /root, as the image has one of its own
 		t.Errorf("the links lead to %s", got)
 	}
 
