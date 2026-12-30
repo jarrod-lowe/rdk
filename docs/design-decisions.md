@@ -3399,27 +3399,34 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 
 **Decision (the user's, 2026-12-31).** A table says which of its rows give events, and what is in them. A queue says which events it wants. An event bus
 of Amazon EventBridge is between them, and keeps each event for some days. The design is
-`docs/superpowers/specs/2026-12-31-events-design.md`. It is built in three parts, and only the first is there: `kind: event-bus`,
-`kind: policy/event-bus`, and the permissions for all three.
+`docs/superpowers/specs/2026-12-31-events-design.md`. It is built in three parts. The first is `kind: event-bus`,
+`kind: policy/event-bus`, and the permissions for all three. The second is the table's connection. The queue's is not there yet.
 
-- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues will connect to it.
-- **A function of rdk's reads the table's stream** (part 2), and not a Pipe. It can compare the old row with the new one, and numbers. It sets aside the
+- **The bus is a definition of its own,** and does not list who sends or listens. Tables connect to it, and queues will.
+- **A function of rdk's reads the table's stream**, the relay, and not a Pipe. It can compare the old row with the new one, and numbers. It sets aside the
   event itself, and not only its place in the stream. The design compares the two.
 - **Nobody writes code to choose or shape an event.** The definition says it, and rdk's function carries it out.
 - **How long a bus keeps events is in a policy** (`retention_policy`, 14 days by default), as for a bucket. How long to try to deliver one is in the
-  same policy (`retries`, a day by default), as it is about the bus. A table or a queue will ask for it by name.
+  same policy (`retries`, a day by default), as it is about the bus. A table asks for it by name, and a queue will.
 - **The apply role can delete a bus only with the tag `rdk:deletable`,** as for a queue (DD-44). EventBridge has no protection of its own.
 - **All the permissions come at once,** so that people bootstrap once. `RolesVersion` is 33. The numbers from 27 to 32 are for changes that were made at
   the same time.
 - **The apply role gets `EventsPolicy`** (DD-22). It makes and changes buses and subscribers with the project's names and tags. The name and the tags
   in the request hold what is new, and the name and its own tags what exists (measured). It can neither send an event nor read one, and cannot let another account in. It may give EventBridge a role in the environment's path.
 - **The plan role reads the settings** of the same buses and subscribers. No setting shows an event.
-- **The boundary lets a role read the streams of the environment's tables, and send to its buses.** Only a policy of the role's own gives it either. No
-  definition can ask for either yet.
+- **The boundary lets a role read the streams of the environment's tables, and send to its buses.** Only a policy of the role's own gives it either, and
+  only the relay's has one.
 - **The boundary has 4,421 characters** at the longest names, where it had 4,095, so a repository's own `access` has 1,723 left. `roles.yaml` has 45,086 of
   51,200 bytes, where it had 42,494. To save room, the actions that have no resource to name share a statement, and so do queues and buses. That allows the same.
 - **Lists in `roles.yaml` are not indented any more** (DD-62 began this). With events and the old indentation, rdk's test project that
   asks for the most permissions no longer fitted in the 51,200 bytes. This changes nothing of what the template says, which a test checks.
+
+- **The relay is one Go module in `rdk-managed/`,** the same in every project, with each table's settings beside it as data. So a project without Go code needs
+  no `go.mod`, and one with some gets no new requirement. The build program makes one zip for each table.
+- **The relay does every test again.** Several filters of one trigger are joined by "or", and AWS does not say which of them let a row in. So AWS's filter
+  only saves calls. One table of cases holds the two to the same answers, and AWS's own matcher agreed with each.
+- **What a bus refuses waits, whatever the reason.** AWS's answer that an event is not valid may be about rdk or a permission too, and to wait loses nothing.
+- **Nothing of a row is in a log, an error or an alarm.** A change that the relay cannot read leaves a note of its place in the stream only.
 
 **Not chosen.** A Pipe with a classic bus and a rule (above). A bus that lists its senders and listeners, as then each new one changes the bus.
 
@@ -3432,6 +3439,9 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **A stream does not have its table's tags,** so only the name holds the reading of it. The stream of a project whose name begins with this
   environment's is open to a role whose own policy allows it.
 - **Merged code could read the events of a bus,** by a subscriber that puts them in a queue of the project, older ones too. Review guards that, as for all other data.
+- **A change that the relay has not read after 24 hours is lost.** AWS keeps it no longer. An alarm goes off after 15 minutes. If AWS cannot call the
+  relay at all, it may give no numbers, and then no alarm goes off.
+- **The table's connection has not been in AWS yet.** The design lists what its live test has to show.
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
 - The rest is in the [backlog](backlog.md#events-what-is-left).
 
