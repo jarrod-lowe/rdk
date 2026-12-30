@@ -130,6 +130,15 @@ class Numbers(unittest.TestCase):
         self.failing({18: (10, 6)})
         self.assertEqual(ask(at(0), at(20), 300), {at(0): 0, at(5): 0, at(10): 0, at(15): 6})
 
+    def test_a_graph_of_a_day_or_more_is_asked_for_in_parts(self):
+        self.failing({m: (10, 1) for m in range(-13, 3 * 1440)})
+        got = ask(at(0), at(3 * 1440), 300)
+        self.assertEqual((len(got), set(got.values())), (3 * 288, {5}))
+        rates = [r for r in fake.asked if r["MetricName"] == "5xxErrorRate"]
+        self.assertEqual(rates[0]["StartTime"].timestamp(), at(-13))
+        self.assertEqual([r["EndTime"] for r in rates[:-1]], [r["StartTime"] for r in rates[1:]])
+        self.assertEqual(rates[-1]["EndTime"].timestamp(), at(3 * 1440))
+
     def test_what_is_wrong_is_never_a_zero(self):
         for bad in (["x"], [], [CDN, CDN], [7], [CDN + "\n"], ["e1abcdefgh2ijk"], ["*"], [""]):
             with self.assertRaises(ValueError) as caught:

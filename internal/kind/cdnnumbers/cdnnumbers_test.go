@@ -84,7 +84,7 @@ func TestTheNumbers(t *testing.T) {
 		t.Fatal("python3 is not installed, and an alarm must not pass without a test of its numbers")
 	}
 	out, err := exec.Command(python, "-B", filepath.Join("testdata", "cdn_numbers_test.py"), filepath.Join("module", packed)).CombinedOutput()
-	if err != nil || !bytes.Contains(out, []byte("Ran 13 tests")) {
+	if err != nil || !bytes.Contains(out, []byte("Ran 14 tests")) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }

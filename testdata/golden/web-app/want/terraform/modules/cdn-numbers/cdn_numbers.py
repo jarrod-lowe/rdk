@@ -23,6 +23,7 @@ from botocore.config import Config
 MINUTE = 60
 TOGETHER = 5  # the alarm is about this many minutes
 LATE = 10  # and looks back over this many ends of them
+MOST = 1440  # minutes that AWS gives in one answer
 
 DISTRIBUTION = re.compile(r"E[A-Z0-9]{7,31}")
 
@@ -77,17 +78,20 @@ def failures(cdn, start, end):
 
 def numbers(cdn, metric, statistic, start, end):
     """One number for each minute that has one. AWS has none for a minute without visits."""
-    # Not GetMetricData, which has no free calls.
-    answer = cloudwatch.get_metric_statistics(
-        Namespace="AWS/CloudFront",
-        MetricName=metric,
-        Dimensions=[{"Name": "DistributionId", "Value": cdn}, {"Name": "Region", "Value": "Global"}],
-        StartTime=datetime.fromtimestamp(start, timezone.utc),
-        EndTime=datetime.fromtimestamp(end, timezone.utc),
-        Period=MINUTE,
-        Statistics=[statistic],
-    )
-    found = {int(point["Timestamp"].timestamp()): float(point[statistic]) for point in answer["Datapoints"]}
+    found = {}
+    # An alarm asks about some minutes. The graph of one can be of days, which takes more than one call.
+    for first in range(start, end, MOST * MINUTE):
+        # Not GetMetricData, which has no free calls.
+        answer = cloudwatch.get_metric_statistics(
+            Namespace="AWS/CloudFront",
+            MetricName=metric,
+            Dimensions=[{"Name": "DistributionId", "Value": cdn}, {"Name": "Region", "Value": "Global"}],
+            StartTime=datetime.fromtimestamp(first, timezone.utc),
+            EndTime=datetime.fromtimestamp(min(first + MOST * MINUTE, end), timezone.utc),
+            Period=MINUTE,
+            Statistics=[statistic],
+        )
+        found.update({int(point["Timestamp"].timestamp()): float(point[statistic]) for point in answer["Datapoints"]})
     if not all(math.isfinite(number) and number >= 0 for number in found.values()):
         raise ValueError("AWS gave something that is no count")
     return found
