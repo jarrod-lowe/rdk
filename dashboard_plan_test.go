@@ -401,6 +401,7 @@ if grep -qx -- "$6" "`+there+`"; then echo '{}'; else echo "An error occurred (R
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	applied := false
 	for _, s := range []struct {
 		name, exists string
 		stops        bool
@@ -411,8 +412,9 @@ if grep -qx -- "$6" "`+there+`"; then echo '{}'; else echo "An error occurred (R
 		{"demo-dev-other", "demo-dev-other", true},
 		{"demo-dev-health", "demo-dev-health", false},
 	} {
-		if s.name == "demo-dev-other" && len(fake.alarms) == 0 {
+		if s.name == "demo-dev-other" && !applied {
 			run("apply", "-input=false", "-no-color", "-auto-approve")
+			applied = true
 		}
 		project(s.name)
 		plan := filepath.Join(t.TempDir(), "plan")
