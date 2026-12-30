@@ -58,6 +58,7 @@
       },
       "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "What the app asks for",
+      "document_function": "api",
       "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "functions": {
         "api": "${module.api.function_arn}"

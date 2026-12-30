@@ -1,0 +1,276 @@
+{
+  "components": {
+    "responses": {
+      "Forbidden": {
+        "description": "You may not make this call"
+      },
+      "NoLogin": {
+        "description": "There is no login token or it is too old"
+      },
+      "TooMany": {
+        "content": {
+          "application/json": {
+            "example": {
+              "message": "Too Many Requests"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Message"
+            }
+          }
+        },
+        "description": "Too many calls at once. Try again later"
+      }
+    },
+    "schemas": {
+      "Message": {
+        "description": "What AWS answers by itself",
+        "example": {
+          "message": "Too Many Requests"
+        },
+        "properties": {
+          "message": {
+            "example": "Too Many Requests",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "description": "Signed by a role of AWS",
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      },
+      "login": {
+        "description": "The login of a person",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Acme",
+      "url": "https://acme.test/help"
+    },
+    "description": "Notes of the people who log in",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
+    "title": "Notes",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/accounts/{id}": {
+      "delete": {
+        "operationId": "closeAccount",
+        "parameters": [
+          {
+            "description": "The account",
+            "example": "a1",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Closed"
+          },
+          "401": {
+            "$ref": "#/components/responses/NoLogin"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "There is no such account"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "security": [
+          {
+            "login": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Close an account",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/v1/files/{path+}": {
+      "delete": {
+        "operationId": "filesDelete",
+        "summary": "Your own files",
+        "tags": [
+          "notes"
+        ]
+      },
+      "get": {
+        "operationId": "filesGet",
+        "summary": "Your own files",
+        "tags": [
+          "notes"
+        ]
+      },
+      "head": {
+        "operationId": "filesHead",
+        "summary": "Your own files",
+        "tags": [
+          "notes"
+        ]
+      },
+      "options": {
+        "operationId": "filesOptions",
+        "summary": "Your own files",
+        "tags": [
+          "notes"
+        ]
+      },
+      "parameters": [
+        {
+          "description": "The file",
+          "example": "a/b.txt",
+          "in": "path",
+          "name": "path",
+          "required": true,
+          "schema": {
+            "maxLength": 500,
+            "pattern": "^.+$",
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "filesPatch",
+        "summary": "Your own files",
+        "tags": [
+          "notes"
+        ]
+      },
+      "post": {
+        "operationId": "filesPost",
+        "summary": "Your own files",
+        "tags": [
+          "notes"
+        ]
+      },
+      "put": {
+        "operationId": "filesPut",
+        "summary": "Your own files",
+        "tags": [
+          "notes"
+        ]
+      }
+    },
+    "/v1/notes": {
+      "get": {
+        "operationId": "listNotes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": [
+                  "Buy milk"
+                ],
+                "schema": {
+                  "items": {
+                    "pattern": "^.*$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The notes"
+          },
+          "401": {
+            "$ref": "#/components/responses/NoLogin"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "Your own notes",
+        "tags": [
+          "notes"
+        ]
+      }
+    },
+    "/v1/notes/count": {
+      "get": {
+        "operationId": "countNotes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": 12,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "The number"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "security": [
+          {
+            "aws": []
+          }
+        ],
+        "summary": "How many notes there are",
+        "tags": [
+          "notes"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "login": [
+        "api"
+      ]
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://notes.acme.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "Who has notes",
+      "name": "accounts"
+    },
+    {
+      "description": "What people wrote",
+      "name": "notes"
+    }
+  ]
+}

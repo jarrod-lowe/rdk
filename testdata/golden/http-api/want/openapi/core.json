@@ -1,0 +1,360 @@
+{
+  "components": {
+    "responses": {
+      "Forbidden": {
+        "description": "You may not make this call"
+      },
+      "TooMany": {
+        "content": {
+          "application/json": {
+            "example": {
+              "message": "Too Many Requests"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Message"
+            }
+          }
+        },
+        "description": "Too many calls at once. Try again later"
+      }
+    },
+    "schemas": {
+      "Change": {
+        "additionalProperties": false,
+        "description": "What to label",
+        "example": {
+          "ids": [
+            "a1"
+          ]
+        },
+        "properties": {
+          "ids": {
+            "example": [
+              "a1"
+            ],
+            "items": {
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "Message": {
+        "description": "What AWS answers by itself",
+        "example": {
+          "message": "Too Many Requests"
+        },
+        "properties": {
+          "message": {
+            "example": "Too Many Requests",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "Thread": {
+        "description": "One conversation",
+        "example": {
+          "subject": "Lunch"
+        },
+        "properties": {
+          "subject": {
+            "example": "Lunch",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "description": "Signed by a role of AWS",
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Acme",
+      "url": "https://acme.test/help"
+    },
+    "description": "Mail for the app",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
+    "title": "Mail",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/labels": {
+      "get": {
+        "operationId": "listLabels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": [
+                  "inbox"
+                ],
+                "schema": {
+                  "items": {
+                    "pattern": "^[a-z]+$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The labels"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "Every label",
+        "tags": [
+          "labels"
+        ]
+      }
+    },
+    "/v1/messages/{type}": {
+      "post": {
+        "operationId": "prepareMessage",
+        "parameters": [
+          {
+            "description": "What kind of message",
+            "example": "email",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "email",
+                "push"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Written"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "There is no such type"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "Write a message of one type",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/v1/threads": {
+      "get": {
+        "operationId": "listThreads",
+        "parameters": [
+          {
+            "description": "How many",
+            "example": 20,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": [
+                  {
+                    "subject": "Lunch"
+                  }
+                ],
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Thread"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The threads"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "The newest threads",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/v1/threads/count": {
+      "get": {
+        "operationId": "countThreads",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": 12,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "The number"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "How many threads there are",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/v1/threads/{id}": {
+      "get": {
+        "operationId": "getThread",
+        "parameters": [
+          {
+            "description": "The thread",
+            "example": "a1",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "subject": "Lunch"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Thread"
+                }
+              }
+            },
+            "description": "That thread"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "There is no such thread"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "One thread",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/v1/threads:modify": {
+      "post": {
+        "operationId": "modifyThreads",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "ids": [
+                  "a1"
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          },
+          "description": "The threads to label",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "Label threads",
+        "tags": [
+          "threads"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://mail.acme.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "What marks a thread",
+      "name": "labels"
+    },
+    {
+      "description": "Conversations",
+      "name": "threads"
+    }
+  ]
+}

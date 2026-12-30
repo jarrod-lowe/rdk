@@ -36,6 +36,10 @@ var templates = template.Must(template.ParseFS(templateFS, "templates/*.tmpl"))
 // PackageName is the name of the package that Package makes.
 const PackageName = "api"
 
+// DocumentName is the name of the API's published document beside the code of the function that
+// answers with it.
+const DocumentName = "openapi.json"
+
 // GoRequires are the modules that the code needs, beside Go's standard library.
 //
 // The third is what the second needs for its messages, which are not used.
@@ -102,8 +106,9 @@ func Runtime() ([]File, error) {
 
 // Package makes the package for the calls of one function. It has the types of the
 // schemas, a request and the replies of each call, the interface Calls that the user's
-// Handler satisfies, New, which makes the dispatcher of a Handler, and the schemas. An error in the
-// document is openapi.Problems.
+// Handler satisfies, New, which makes the dispatcher of a Handler, and the schemas. One function
+// of each API also has the document that the API publishes. An error in the document is
+// openapi.Problems.
 func Package(doc *openapi.Document, function string, o Options) ([]File, error) {
 	calls := callsOf(doc, function)
 	if len(calls) == 0 {
@@ -129,7 +134,7 @@ func Package(doc *openapi.Document, function string, o Options) ([]File, error) 
 	var out []File
 	for _, f := range []struct{ name, body string }{
 		{"calls.go", g.callsFile(function, calls)},
-		{"dispatch.go", g.dispatchFile(calls)},
+		{"dispatch.go", g.dispatchFile(calls, function == doc.PublishedBy)},
 		{"types.go", g.typesFile()},
 	} {
 		if f.body == "" {
@@ -144,6 +149,9 @@ func Package(doc *openapi.Document, function string, o Options) ([]File, error) 
 	raw, err := g.defs.file()
 	if err != nil {
 		return nil, err
+	}
+	if function == doc.PublishedBy {
+		out = append(out, File{DocumentName, doc.Published})
 	}
 	return append(out, File{SchemasName, raw}), nil
 }
@@ -304,7 +312,7 @@ func (g *generator) callsFile(function string, calls []openapi.Call) string {
 	return b.String()
 }
 
-func (g *generator) dispatchFile(calls []openapi.Call) string {
+func (g *generator) dispatchFile(calls []openapi.Call, publishes bool) string {
 	var b source
 	b.WriteString("// New makes the dispatcher that answers the function's requests with the methods of calls.\n")
 	b.WriteString("// An error is a mistake in rdk, as rdk has compiled the same schemas.\n")
@@ -315,6 +323,9 @@ func (g *generator) dispatchFile(calls []openapi.Call) string {
 	b.addf("func New(calls Calls%s) (*httpapi.Dispatcher, error) {\nreturn httpapi.New(calls, schemas, map[string]httpapi.Route{\n", reader)
 	for _, c := range calls {
 		b.WriteString(g.routes[c.GoName])
+	}
+	if publishes {
+		b.addf("// Anyone can read this, before any check and any method.\n%q: {\nName: %q,\nDocument: document,\n},\n", "GET "+openapi.PublishedPath, DocumentName)
 	}
 	b.addf("}, %s)\n}\n\n", limiter)
 	if reader != "" {
@@ -332,6 +343,9 @@ return caller, err
 `)
 	}
 	b.addf("// schemas are what the requests and replies have to fit.\n//\n//go:embed %s\nvar schemas []byte\n", SchemasName)
+	if publishes {
+		b.addf("\n// document is what the API publishes: its calls, and nothing of how rdk makes them.\n//\n//go:embed %s\nvar document []byte\n", DocumentName)
+	}
 	return b.String()
 }
 

@@ -27,6 +27,8 @@ const (
 	objectFields fieldKind = iota // fields of OpenAPI's, and extensions
 	nameFields                    // names that the author chose, such as those of schemas
 	statusFields                  // of responses, or extensions
+	linkNames                     // names of links
+	linkFields                    // fields of a link
 )
 
 // nameMaps are the fields whose keys are names, where one that begins with x- is no
@@ -34,13 +36,46 @@ const (
 var nameMaps = map[string]bool{
 	"properties": true, "patternProperties": true, "$defs": true, "dependentSchemas": true,
 	"schemas": true, "parameters": true, "headers": true, "requestBodies": true, "securitySchemes": true,
-	"links": true, "callbacks": true, "pathItems": true, "webhooks": true, "content": true,
+	"callbacks": true, "pathItems": true, "webhooks": true, "content": true,
 	"encoding": true, "variables": true, "mapping": true, "scopes": true, "examples": true,
+	"dependentRequired": true,
 }
 
 // data are the fields that hold values of the API's, not OpenAPI. So does a list named
 // examples; a mapping of that name has objects of OpenAPI's, with a value in each.
 var data = map[string]bool{"example": true, "value": true, "default": true, "enum": true, "const": true, "security": true}
+
+// part is what one field of a mapping is.
+type part struct {
+	extension bool      // of the author's, or of a tool's
+	data      bool      // a value of the API's
+	kind      fieldKind // otherwise, what the keys in it are
+}
+
+// partOf says what item is, in the mapping n whose keys are of the kind.
+func (r *reader) partOf(n, item *node, kind fieldKind) part {
+	switch {
+	case kind == nameFields:
+		return part{kind: objectFields}
+	case kind == linkNames:
+		return part{kind: linkFields}
+	case strings.HasPrefix(strings.ToLower(item.key), "x-"):
+		return part{extension: true}
+	case kind == statusFields:
+		return part{kind: objectFields}
+	case kind == linkFields && (item.key == "parameters" || item.key == "requestBody"):
+		return part{data: true}
+	case data[item.key] || item.key == "examples" && item.kind == listNode:
+		return part{data: true}
+	case item.key == "responses" && n != r.root.get("components"):
+		return part{kind: statusFields}
+	case item.key == "links":
+		return part{kind: linkNames}
+	case nameMaps[item.key] || item.key == "responses":
+		return part{kind: nameFields}
+	}
+	return part{kind: objectFields}
+}
 
 // walk checks what does not depend on whether a call uses it: extensions and references.
 func (r *reader) walk(n *node, kind fieldKind) {
@@ -53,32 +88,26 @@ func (r *reader) walk(n *node, kind fieldKind) {
 	if !n.is(mapNode) {
 		return
 	}
-	if ref := n.get("$ref"); ref != nil && kind == objectFields {
+	if ref := n.get("$ref"); ref != nil && (kind == objectFields || kind == linkFields) {
 		r.checkRef(n, ref)
 	}
 	for _, item := range n.items {
-		switch {
-		case kind == nameFields:
-			r.walk(item, objectFields)
-		case strings.HasPrefix(strings.ToLower(item.key), "x-"):
+		switch p := r.partOf(n, item, kind); {
+		case p.extension:
 			r.checkExtension(n, item)
 			if item.key == anyMethodKey {
 				r.walk(item, objectFields)
 			}
-		case kind == statusFields:
-			r.walk(item, objectFields)
-		case data[item.key] || item.key == "examples" && item.kind == listNode:
-		case item.key == "responses" && n != r.root.get("components"):
-			r.walk(item, statusFields)
-		case nameMaps[item.key] || item.key == "responses":
-			r.walk(item, nameFields)
-		default:
-			r.walk(item, objectFields)
+		case !p.data:
+			r.walk(item, p.kind)
 		}
 	}
 }
 
 func (r *reader) checkExtension(owner, ext *node) {
+	if r.published {
+		return // it means nothing to rdk there
+	}
 	name := strings.ToLower(ext.key)
 	switch {
 	case strings.HasPrefix(name, "x-rdk"):

@@ -322,6 +322,24 @@ func (h *Handler) GetA(_ context.Context, request api.GetARequest) (api.GetARepl
 	}
 }
 
+// One function of an API answers with its document, whoever its callers are, and has the same
+// bytes as the document's reader made.
+func TestOneFunctionHasThePublishedDocument(t *testing.T) {
+	for name, doc := range map[string]*openapi.Document{"for logins": parse(t, logins), "for roles": parse(t, strings.Replace(logins, "  /a: {get: {", "  /a: {get: {x-rdk-function: jobs, security: [{aws: []}], ", 1))} {
+		for _, function := range []string{"mail", "jobs"} {
+			files := generateFor(t, doc, function)
+			dir := "rdk-managed/api/" + function + "/"
+			has := strings.Contains(files[dir+"dispatch.go"], "\"GET /openapi.json\": {\n\t\t\tName:     \"openapi.json\",\n\t\t\tDocument: document,\n")
+			if want := function == doc.PublishedBy; has != want || (files[dir+"openapi.json"] == string(doc.Published)) != want || strings.Contains(files[dir+"dispatch.go"], "go:embed openapi.json") != want {
+				t.Errorf("%s, %s: %v\n%s", name, function, has, files[dir+"dispatch.go"])
+			}
+		}
+	}
+	if a := parse(t, logins); a.PublishedBy != "mail" {
+		t.Errorf("%q has the document", a.PublishedBy)
+	}
+}
+
 // Without the scope as a token has it, the check would refuse everybody, or nobody.
 func TestAScopeThatIsNotKnownMakesNoCode(t *testing.T) {
 	for name, scope := range map[string]func(string, string) string{"no way to know": nil, "not known": func(string, string) string { return "" }} {
@@ -403,7 +421,7 @@ components:
 			}
 		}
 		for line := range strings.Lines(content) {
-			if directive := strings.TrimSpace(line); strings.HasPrefix(directive, "//go:") && directive != "//go:embed schemas.json" {
+			if directive := strings.TrimSpace(line); strings.HasPrefix(directive, "//go:") && directive != "//go:embed schemas.json" && directive != "//go:embed openapi.json" {
 				t.Errorf("%s has the instruction %q", name, directive)
 			}
 		}

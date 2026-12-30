@@ -57,6 +57,17 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: There is no such thread }
         "429": { $ref: "#/components/responses/TooMany" }
+  /v1/messages/{type}:
+    post:
+      operationId: prepareMessage
+      tags: [threads]
+      summary: Write a message of one type
+      parameters: [{ name: type, in: path, required: true, description: What kind of message, schema: { type: string, enum: [email, push] }, example: email }]
+      responses:
+        "204": { description: Written }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: There is no such type }
+        "429": { $ref: "#/components/responses/TooMany" }
   /v1/labels:
     get:
       operationId: listLabels

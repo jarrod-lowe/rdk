@@ -11,6 +11,11 @@ import (
 // Calls is what the Handler of the function mail has to have: a method for each call that
 // the API's document sends to it, and Problem.
 type Calls interface {
+	// PrepareMessage answers POST /v1/messages/{type}.
+	//
+	// Write a message of one type
+	PrepareMessage(ctx context.Context, request PrepareMessageRequest) (PrepareMessageReply, error)
+
 	// ListThreads answers GET /v1/threads.
 	//
 	// The newest threads
@@ -32,6 +37,72 @@ type Calls interface {
 	ModifyThreads(ctx context.Context, request ModifyThreadsRequest) (ModifyThreadsReply, error)
 
 	httpapi.Problems
+}
+
+// PrepareMessageRequest is a request to POST /v1/messages/{type}, checked against the API's document.
+type PrepareMessageRequest struct {
+	Caller httpapi.Caller `json:"-"`
+	// What kind of message
+	Type PrepareMessageType
+}
+
+// PrepareMessageReply is an answer to POST /v1/messages/{type}: PrepareMessage204, PrepareMessage403, PrepareMessage404 or PrepareMessage429.
+type PrepareMessageReply interface {
+	replyPrepareMessage() httpapi.Reply
+}
+
+// PrepareMessage204 is the answer 204 to POST /v1/messages/{type}.
+//
+// Written
+type PrepareMessage204 struct {
+}
+
+func (r PrepareMessage204) replyPrepareMessage() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.PrepareMessage204",
+		Status: 204,
+	}
+}
+
+// PrepareMessage403 is the answer 403 to POST /v1/messages/{type}.
+//
+// You may not make this call
+type PrepareMessage403 struct {
+}
+
+func (r PrepareMessage403) replyPrepareMessage() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.PrepareMessage403",
+		Status: 403,
+	}
+}
+
+// PrepareMessage404 is the answer 404 to POST /v1/messages/{type}.
+//
+// There is no such type
+type PrepareMessage404 struct {
+}
+
+func (r PrepareMessage404) replyPrepareMessage() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.PrepareMessage404",
+		Status: 404,
+	}
+}
+
+// PrepareMessage429 is the answer 429 to POST /v1/messages/{type}.
+//
+// Too many calls at once. Try again later
+type PrepareMessage429 struct {
+	Body Message
+}
+
+func (r PrepareMessage429) replyPrepareMessage() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.PrepareMessage429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
+	}
 }
 
 // ListThreadsRequest is a request to GET /v1/threads, checked against the API's document.
