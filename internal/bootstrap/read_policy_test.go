@@ -114,6 +114,7 @@ func readCalls() []policyCase {
 			policyCase{"a " + own.name + " with another name, by its tags alone", false, own.actions, own.other, ownTags})
 	}
 	const (
+		live    = "appsync:GetApi appsync:ListTagsForResource"
 		profile = "bedrock:GetInferenceProfile bedrock:ListTagsForResource"
 		pool    = "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:DescribeResourceServer " +
 			"cognito-idp:DescribeManagedLoginBranding cognito-idp:DescribeManagedLoginBrandingByClient cognito-idp:GetUserPoolMfaConfig " +
@@ -151,6 +152,16 @@ func readCalls() []policyCase {
 		policyCase{"how a CDN signs", true, "cloudfront:GetOriginAccessControl", accessARN, nil},
 		policyCase{"how a CDN is paid for", true, "pricingplanmanager:GetSubscription", noARN, nil},
 		policyCase{"what else CloudFront and its firewalls have", false, "cloudfront:ListDistributions cloudfront:GetPublicKey cloudfront:GetRealtimeLogConfig wafv2:ListWebACLs wafv2:GetIPSet wafv2:GetSampledRequests pricingplanmanager:ListSubscriptions", "*", nil},
+		policyCase{"its live updates", true, live, liveARN, ownTags},
+		policyCase{"those with no tags, or that are gone", true, live, liveARN, nil},
+		policyCase{"another project's live updates", false, live, liveARN, otherTags},
+		policyCase{"another environment's live updates", false, live, liveARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"a namespace of its own", true, "appsync:GetChannelNamespace appsync:ListTagsForResource", namespaceARN + "acme-dev-changes", ownTags},
+		policyCase{"another project's namespace", false, "appsync:GetChannelNamespace appsync:ListTagsForResource", namespaceARN + "acme-dev-x-changes", otherTags},
+		// A data source has no tags.
+		policyCase{"what asks its function", true, "appsync:GetDataSource", sourceARN + "acme_dev_changes", nil},
+		policyCase{"what asks another project's function", false, "appsync:GetDataSource", sourceARN + "payroll_dev_changes", nil},
+		policyCase{"what else AppSync has", false, "appsync:ListApiKeys appsync:ListApis appsync:ListChannelNamespaces appsync:ListDataSources appsync:GetGraphqlApi appsync:GetGraphqlApiEnvironmentVariables appsync:GetDomainName", liveARN, ownTags},
 		policyCase{"its API", true, "apigateway:GET", apiARN, ownTags},
 		policyCase{"what is in its API", true, "apigateway:GET", apiARN + "/stages/$default", ownTags},
 		policyCase{"an API that is gone", true, "apigateway:GET", apiARN, nil},
@@ -295,12 +306,37 @@ func TestBothRolesReadTheSameOfWebsites(t *testing.T) {
 	}
 }
 
+// And this, in the plan role and in DeployPolicy.
+func TestBothRolesReadTheSameOfLiveUpdates(t *testing.T) {
+	t.Parallel()
+	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
+	plan := inlinePolicy(t, doc, "PlanRole", "live-updates", f)
+	apply := slices.DeleteFunc(deployStatements(t, doc, f), func(s map[string]any) bool {
+		return !strings.HasSuffix(s["Sid"].(string), "LiveSources") && s["Sid"] != "ReadLiveUpdates"
+	})
+	if len(plan) != 2 || len(apply) != 2 || !reflect.DeepEqual(plan[0], apply[0]) || !reflect.DeepEqual(plan[1]["Resource"], apply[1]["Resource"]) || !slices.Contains(actions(apply[1]), fmt.Sprint(plan[1]["Action"])) {
+		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+	}
+}
+
+// AppSync takes no dash in a data source's name, so the names there have _ for each.
+func TestTheNamesOfDataSourcesFollowTheProject(t *testing.T) {
+	t.Parallel()
+	statements := applyStatements(t, byDefault(t, "my-shop", "pre-prod"))
+	for name, want := range map[string]bool{"my_shop_pre_prod_changes": true, "my_shop_prod_changes": false, "my-shop-pre-prod-changes": false} {
+		if allow, _ := verdict(t, statements, request{action: "appsync:UpdateDataSource", resource: sourceARN + name}); allow != want {
+			t.Errorf("changing the data source %s: allowed %v, want %v", name, allow, want)
+		}
+	}
+}
+
 // Each action is there for a case, so that none is lost by accident.
 func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
 	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "alarms", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "websites", f)...)
+	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "live-updates", f)...)
 	refused, calls := readRefused(), readCalls()
 	everyActionMatters(t, statements, func() bool {
 		return slices.ContainsFunc(refused, func(c policyCase) bool {

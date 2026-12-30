@@ -191,6 +191,10 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 		text = strings.ReplaceAll(text, ","+topic, "")
 	}
 	text = strings.ReplaceAll(text, topic, strconv.Quote(f.topic))
+	// It drops !Sub, !Join and !Split too. AppSync takes no dash in a data source's name.
+	const names = `{"E":["_",["-","Environment"]],"P":["_",["-","Project"]]}`
+	text = regexp.MustCompile(`\[("[^"]*"),`+regexp.QuoteMeta(names)+`\]`).ReplaceAllString(text, "$1")
+	text = strings.NewReplacer("${P}", strings.ReplaceAll(project, "-", "_"), "${E}", strings.ReplaceAll(env, "-", "_")).Replace(text)
 	if i := strings.Index(text, "${"); i >= 0 {
 		t.Fatalf("an unknown substitution: %.60s", text[i:])
 	}
@@ -305,10 +309,14 @@ const (
 	wallARN   = "arn:aws:wafv2:us-east-1:111111111111:global/webacl/"
 	oidcARN   = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
 	bucketARN = "arn:aws:s3:::"
-	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
-	queueARN  = "arn:aws:sqs:us-east-1:111111111111:"
-	alarmARN  = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
-	topicARN  = "arn:aws:sns:us-east-1:111111111111:"
+	// liveARN is an API of AppSync, whose ARN has only an id. What is in it has a name.
+	liveARN      = "arn:aws:appsync:us-east-1:111111111111:apis/abc123def456"
+	namespaceARN = liveARN + "/channelNamespace/"
+	sourceARN    = liveARN + "/datasources/"
+	tableARN     = "arn:aws:dynamodb:us-east-1:111111111111:table/"
+	queueARN     = "arn:aws:sqs:us-east-1:111111111111:"
+	alarmARN     = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
+	topicARN     = "arn:aws:sns:us-east-1:111111111111:"
 	// onCallARN is the topic for alarms that the deployment names, here in another account.
 	onCallARN = "arn:aws:sns:us-east-1:222222222222:on-call"
 	// feedARN is an event source mapping, whose ARN has only an id.
@@ -474,6 +482,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	acting := func(actions ...string) keys { return keys{"cloudwatch:AlarmActions": actions} }
 	toTopic := acting(topicARN+"alarms", onCallARN)
 	checkedBy := func(types ...string) keys { return keys{"apigateway:Request/RouteAuthorizationType": types} }
+	const liveChanges = "appsync:CreateChannelNamespace appsync:UpdateChannelNamespace appsync:DeleteChannelNamespace"
+	const sourceChanges = "appsync:GetDataSource appsync:CreateDataSource appsync:UpdateDataSource appsync:DeleteDataSource"
 	const account = "arn:aws:logs:us-east-1:111111111111:*"
 	const delivery = "logs:CreateLogDelivery logs:DeleteLogDelivery logs:GetLogDelivery logs:ListLogDeliveries logs:UpdateLogDelivery"
 
@@ -822,6 +832,39 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change a parameter that is no address", false, addressChanges, "arn:aws:ssm:us-east-1:111111111111:parameter/acme/dev/x", merge(own, send)},
 		{"write parameters in other ways", false, "ssm:DeleteParameters ssm:LabelParameterVersion ssm:UnlabelParameterVersion ssm:PutResourcePolicy ssm:SendCommand", publishedARN + "dev/acme/api/url", merge(own, send)},
 
+		// Live updates (DD-60). AWS counts the tags in the request for a new namespace (measured). That
+		// it does for TagResource as an API is made (made) is not measured.
+		{"make live updates", true, "appsync:CreateApi", noARN, send},
+		{"tag them as they are made", true, "appsync:TagResource", liveARN, made},
+		{"change live updates", true, "appsync:UpdateApi appsync:DeleteApi", liveARN, own},
+		{"change their description", true, "appsync:TagResource", liveARN, merge(own, purpose)},
+		{"take some other tag off them", true, "appsync:UntagResource", liveARN, merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"make a namespace", true, "appsync:CreateChannelNamespace appsync:TagResource", namespaceARN + "acme-dev-changes", made},
+		{"change a namespace", true, liveChanges, namespaceARN + "acme-dev-changes", own},
+		// A data source has no tags.
+		{"say which function is asked who may listen", true, sourceChanges, sourceARN + "acme_dev_changes", none},
+		{"let AppSync use its role", true, "iam:PassRole", ownRole + "acme-dev-changes", keys{"iam:PassedToService": {"appsync.amazonaws.com"}}},
+		{"make live updates untagged", false, "appsync:CreateApi", noARN, none},
+		{"make live updates with only one tag", false, "appsync:CreateApi", noARN, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"make live updates with only the other tag", false, "appsync:CreateApi", noARN, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}}},
+		{"make live updates for another environment", false, "appsync:CreateApi", noARN, tags("RequestTag", "acme", "prod")},
+		{"change untagged live updates, or take them", false, "appsync:UpdateApi appsync:DeleteApi appsync:TagResource appsync:UntagResource", liveARN, send},
+		{"change live updates with only one of the tags", false, "appsync:UpdateApi appsync:DeleteApi", liveARN, keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"change live updates with only the other tag", false, "appsync:UpdateApi appsync:DeleteApi", liveARN, keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"change another project's live updates", false, "appsync:UpdateApi appsync:DeleteApi appsync:UntagResource", liveARN, other},
+		{"change another environment's live updates", false, "appsync:UpdateApi appsync:DeleteApi appsync:UntagResource", liveARN, sibling},
+		{"make a namespace untagged", false, "appsync:CreateChannelNamespace", namespaceARN + "acme-dev-changes", none},
+		{"make or change a namespace with another name", false, liveChanges, namespaceARN + "payroll", made},
+		{"change another project's namespace whose name overlaps", false, liveChanges, namespaceARN + "acme-dev-x-changes", other},
+		{"change an untagged namespace", false, "appsync:UpdateChannelNamespace appsync:DeleteChannelNamespace", namespaceARN + "acme-dev-changes", none},
+		{"change a namespace with only one of the tags", false, liveChanges, namespaceARN + "acme-dev-changes", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"change a namespace with only the other tag", false, liveChanges, namespaceARN + "acme-dev-changes", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"change what asks another project's function", false, sourceChanges, sourceARN + "payroll_dev_changes", own},
+		{"change what asks another environment's function", false, sourceChanges, sourceARN + "acme_prod_changes", own},
+		// With a key, anyone could listen or send. What is sent is data (DD-34).
+		{"make a key, listen, send, or do more with AppSync", false, "appsync:CreateApiKey appsync:UpdateApiKey appsync:DeleteApiKey appsync:ListApiKeys appsync:EventConnect appsync:EventSubscribe appsync:EventPublish appsync:GraphQL appsync:CreateGraphqlApi appsync:SetWebACL appsync:PutResourcePolicy appsync:CreateResolver appsync:CreateDomainName", liveARN, merge(own, send)},
+		{"listen or send on a channel", false, "appsync:EventSubscribe appsync:EventPublish", namespaceARN + "acme-dev-changes", merge(own, send)},
+
 		// A CDN, which only its tags hold, and what is made with it. That AWS counts the tags in the
 		// request for TagResource as one is made (made) is not measured, and AWS does not say it.
 		{"make a CDN and its function", true, "cloudfront:CreateDistribution cloudfront:CreateFunction", noARN, send},
@@ -980,7 +1023,7 @@ func TestEveryActionIsTested(t *testing.T) {
 	own = append(own, webStatements(t, rolesDoc(t), f)...)
 	own = slices.DeleteFunc(own, func(s map[string]any) bool {
 		sid, _ := s["Sid"].(string)
-		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts"}, sid)
+		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates"}, sid)
 	})
 	statements := append(slices.Clone(own), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
@@ -1142,6 +1185,8 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"Unlock":        "exact key in the state bucket",
 		"CloudControl":  "AWS has no condition for these, and judges what each does to a pool by itself",
 
+		"ChangeOwnLiveSources": "AWS has no tags for a data source of AppSync (measured); its name is this environment's alone",
+
 		"ReadUntaggedParts":   "AWS has no tags for an origin access control or a pricing plan",
 		"ChangeUntaggedParts": "the same, and TestThePlansThatCostMoneyAreNobodys has what is not allowed",
 	}
@@ -1158,7 +1203,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
 		}
 		for _, r := range list(s["Resource"]) {
-			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts"}, sid) {
+			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateLiveUpdates", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts"}, sid) {
 				t.Errorf("%s allows its actions on everything", sid)
 			}
 		}
@@ -1247,17 +1292,18 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
-	// WebPolicy, in KeepRdk, took it to 7,577.)
+	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.)
 	if total > 7700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
 	// it to 3,431: to make one is a statement, and to read them, which is here and not in the read
 	// policy, to leave that one's room to what definitions add. Then the topic became the deployment's own (DD-58),
-	// whose name can have 256 characters: 3,801.
+	// whose name can have 256 characters: 3,801. Live updates (DD-60) took it to 5,368: AWS holds an API, a
+	// namespace and a data source in three ways, and WebPolicy's room is for domain names.
 	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("deploy policy %d", managed)
-	if managed > 4000 {
+	if managed > 5500 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
 	// It began at 2,567. Domain names (W7) are to come here too, with about 2,500.
@@ -1268,9 +1314,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
-	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. The rest of the 51,200 is for what the definitions add: their
+	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 41000 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1283,7 +1329,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 17, "5c744c54a4bb6b78ad9b649748d14e7a692e03b9b043829a1aa20a48e43fbd6f"
+	const version, hash = 23, "151e06dcd8c7677db501c4059637d8371503a97b3657f8b94bb09f4d63be45ff"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1323,6 +1369,19 @@ func boundaryCases() []policyCase {
 		{"use another environment's queue", false, handle, queueARN + "acme-prod-jobs", sibling},
 		{"use a queue with another name, by its tags alone", false, handle, queueARN + "payroll", own},
 		{"change a queue, empty it, or move its messages", false, "sqs:SetQueueAttributes sqs:DeleteQueue sqs:TagQueue sqs:PurgeQueue sqs:StartMessageMoveTask sqs:AddPermission", queueARN + "acme-dev-jobs", own},
+
+		// AWS ignores tags for this one (measured), so the name alone holds it.
+		{"send live updates", true, "appsync:EventPublish", namespaceARN + "acme-dev-changes", none},
+		{"send another environment's live updates", false, "appsync:EventPublish", namespaceARN + "acme-prod-changes", own},
+		{"send with another name", false, "appsync:EventPublish", namespaceARN + "payroll", own},
+		{"listen, or change live updates", false, "appsync:EventConnect appsync:EventSubscribe appsync:UpdateApi appsync:CreateApiKey appsync:ListApiKeys appsync:UpdateChannelNamespace appsync:GraphQL", namespaceARN + "acme-dev-changes", own},
+		{"ask its functions, as AppSync does", true, "lambda:InvokeFunction", fnARN + "acme-dev-may-listen", own},
+		{"ask a function with no tags", false, "lambda:InvokeFunction", fnARN + "acme-dev-may-listen", none},
+		{"ask a function with one of the tags", false, "lambda:InvokeFunction", fnARN + "acme-dev-may-listen", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"ask a function with the other tag", false, "lambda:InvokeFunction", fnARN + "acme-dev-may-listen", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"ask another project's function whose name overlaps", false, "lambda:InvokeFunction", fnARN + "acme-dev-x-may-listen", other},
+		{"ask another environment's function", false, "lambda:InvokeFunction", fnARN + "acme-prod-may-listen", sibling},
+		{"ask a function with another name, by its tags alone", false, "lambda:InvokeFunction", fnARN + "payroll", own},
 
 		{"scan a table, or use PartiQL, which can", false, "dynamodb:Scan dynamodb:PartiQLSelect dynamodb:PartiQLInsert dynamodb:PartiQLUpdate dynamodb:PartiQLDelete", tableARN + "acme-dev-main", own},
 		{"read a table's stream", false, "dynamodb:GetRecords dynamodb:GetShardIterator dynamodb:DescribeStream", tableARN + "acme-dev-main/stream/2026", own},
@@ -1367,7 +1426,7 @@ func boundaryCases() []policyCase {
 		{"read or write any state", false, objects, stateARN + "/acme/dev/terraform.tfstate", none},
 		{"change identities", false, "iam:CreateRole iam:PutRolePolicy iam:AttachRolePolicy iam:PassRole iam:DeleteRolePermissionsBoundary iam:CreatePolicyVersion iam:CreateUser iam:CreateAccessKey", "*", own},
 		{"become another role", false, "sts:AssumeRole sts:TagSession sts:SetSourceIdentity", roleARN + "admin", none},
-		{"change or call functions", false, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:InvokeFunction", "*", own},
+		{"change functions", false, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration", "*", own},
 		{"log in tests with a secret of a test login", true, testSecrets, poolARN, own},
 		{"do that in another project's pool", false, testSecrets, poolARN, other},
 		{"do that in another environment's pool", false, testSecrets, poolARN, sibling},
@@ -1440,7 +1499,7 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 		{resource: profileARN, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},
 		{resource: modelARN, keys: keys{"bedrock:InferenceProfileArn": {profileARN}}},
 		{resource: "arn:aws:bedrock:::foundation-model/cohere.rerank-v3-5:0", keys: keys{"bedrock:InferenceProfileArn": {profileARN}}},
-	}}
+	}, "live-updates": {{resource: namespaceARN + "acme-dev-photos"}}}
 	granted := 0
 	for _, k := range kind.All() {
 		o, ok := k.(kind.Offerer)
