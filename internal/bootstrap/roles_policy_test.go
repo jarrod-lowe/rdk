@@ -308,7 +308,9 @@ const (
 	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
 	queueARN  = "arn:aws:sqs:us-east-1:111111111111:"
 	alarmARN  = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
-	topicARN  = "arn:aws:sns:us-east-1:111111111111:"
+	// AWS's ARN of a dashboard has no Region.
+	dashboardARN = "arn:aws:cloudwatch::111111111111:dashboard/"
+	topicARN     = "arn:aws:sns:us-east-1:111111111111:"
 	// onCallARN is the topic for alarms that the deployment names, here in another account.
 	onCallARN = "arn:aws:sns:us-east-1:222222222222:on-call"
 	// feedARN is an event source mapping, whose ARN has only an id.
@@ -512,6 +514,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change an alarm", true, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", merge(own, toTopic)},
 		{"delete an alarm", true, "cloudwatch:DeleteAlarms", alarmARN + "acme-dev-api-errors", own},
 		{"change an alarm's description tag", true, "cloudwatch:TagResource", alarmARN + "acme-dev-api-errors", merge(own, purpose)},
+		{"make, change and delete a dashboard", true, "cloudwatch:PutDashboard cloudwatch:DeleteDashboards", dashboardARN + "acme-dev-health", none},
+		{"change and delete a dashboard that has rdk's tags", true, "cloudwatch:PutDashboard cloudwatch:DeleteDashboards", dashboardARN + "acme-dev-health", own},
 		{"take a tag off an alarm", true, "cloudwatch:UntagResource", alarmARN + "acme-dev-api-errors", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"count the errors in a log", true, "logs:PutMetricFilter logs:DeleteMetricFilter", logARN + "/acme/dev/api:*", own},
 		{"change a table's description tag", true, "dynamodb:TagResource", tableARN + "acme-dev-main", merge(own, purpose)},
@@ -808,6 +812,11 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change an alarm with only another environment's tag", false, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", keys{"aws:ResourceTag/rdk:environment": {"x"}}},
 		{"change an alarm by its tags alone", false, "cloudwatch:PutMetricAlarm cloudwatch:DeleteAlarms cloudwatch:TagResource", alarmARN + "payroll", own},
 		{"delete or take an untagged alarm", false, "cloudwatch:DeleteAlarms cloudwatch:TagResource", alarmARN + "acme-dev-api-errors", send},
+		{"change another environment's dashboard", false, "cloudwatch:PutDashboard cloudwatch:DeleteDashboards", dashboardARN + "acme-prod-health", none},
+		{"change another project's dashboard", false, "cloudwatch:PutDashboard cloudwatch:DeleteDashboards", dashboardARN + "payroll-dev-health", none},
+		{"change a dashboard by its tags alone", false, "cloudwatch:PutDashboard cloudwatch:DeleteDashboards", dashboardARN + "payroll", own},
+		{"change another project's dashboard whose name overlaps", false, "cloudwatch:PutDashboard cloudwatch:DeleteDashboards", dashboardARN + "acme-dev-x-health", other},
+		{"tag or list dashboards", false, "cloudwatch:ListDashboards cloudwatch:TagResource", dashboardARN + "acme-dev-health", none},
 		{"silence an alarm, or set it off", false, "cloudwatch:DisableAlarmActions cloudwatch:EnableAlarmActions cloudwatch:SetAlarmState cloudwatch:PutCompositeAlarm cloudwatch:PutAlarmMuteRule", alarmARN + "acme-dev-api-errors", own},
 		{"count the errors in another's log", false, "logs:PutMetricFilter logs:DeleteMetricFilter", logARN + "/acme-dev/x/api:*", other},
 		// The topic that every project's alarms go to is bootstrap.sh's to make and change.
@@ -1255,10 +1264,11 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
 	// it to 3,431: to make one is a statement, and to read them, which is here and not in the read
 	// policy, to leave that one's room to what definitions add. Then the topic became the deployment's own (DD-58),
-	// whose name can have 256 characters: 3,801.
+	// whose name can have 256 characters: 3,801. The dashboard (DD-62) took it to 4,257, with a
+	// statement of its own, as its ARN has no Region and it has no tags.
 	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("deploy policy %d", managed)
-	if managed > 4000 {
+	if managed > 4500 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
 	// It began at 2,567. Domain names (W7) are to come here too, with about 2,500.
@@ -1269,9 +1279,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
-	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. The rest of the 51,200 is for what the definitions add: their
+	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. The dashboard (DD-62) took it to 41,477. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 41000 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 42000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1284,7 +1294,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 17, "5c744c54a4bb6b78ad9b649748d14e7a692e03b9b043829a1aa20a48e43fbd6f"
+	const version, hash = 25, "7ec8e6229350a55aca342c7de2009a2f68a3c0454f4260723c8242d25ec6a122"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
