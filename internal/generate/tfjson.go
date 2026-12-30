@@ -260,6 +260,11 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		if _, shows := r.(kind.Dashboard); shows {
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputShown: shownBy(defs)}); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		call, err := newModuleCall(moduleSource(d), inputs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)

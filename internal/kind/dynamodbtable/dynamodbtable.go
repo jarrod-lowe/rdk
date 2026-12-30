@@ -47,6 +47,9 @@ func (Kind) Name() string { return "dynamodb-table" }
 // Policies lists the kinds of policy that a table accepts.
 func (Kind) Policies() []string { return []string{"policy/dynamodb-table"} }
 
+// ShownOnDashboard marks the module as one that says what the dashboard shows of a table.
+func (Kind) ShownOnDashboard() {}
+
 // Schema returns the dynamodb-table kind's field metadata.
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{

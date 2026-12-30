@@ -163,7 +163,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "cdn" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}
@@ -244,7 +244,7 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 			text.Write(b)
 		}
 		alarms := resource.FindAllStringSubmatch(text.String(), -1)
-		if n := strings.Count(text.String(), `resource "aws_cloudwatch_`); n-strings.Count(text.String(), `resource "aws_cloudwatch_log_`) != len(alarms) {
+		if n := strings.Count(text.String(), `resource "aws_cloudwatch_`); n-strings.Count(text.String(), `resource "aws_cloudwatch_log_`)-strings.Count(text.String(), `resource "aws_cloudwatch_dashboard"`) != len(alarms) {
 			t.Errorf("%s has an alarm that this test cannot read", k.Name())
 		}
 		if _, makes := k.(Alarmer); makes != (len(alarms) > 0) {

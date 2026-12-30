@@ -99,6 +99,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"ai-model":            {true, false},
 		"alarms":              {false, false},
 		"cdn":                 {false, false},
+		"dashboard":           {false, false},
 		"deploy-tests":        {false, true},
 		"dynamodb-table":      {true, false},
 		"http-api":            {true, false},

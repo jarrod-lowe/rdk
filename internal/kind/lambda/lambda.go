@@ -123,6 +123,9 @@ func (Kind) NameInputs() []string {
 // MakesAlarms: every function has one, for what AWS counts as an error.
 func (Kind) MakesAlarms(map[string]any) bool { return true }
 
+// ShownOnDashboard marks the module as one that says what the dashboard shows of a function.
+func (Kind) ShownOnDashboard() {}
+
 // NameNeeds is the function, its execution role, its log group and its alarm, in that
 // order. The function and role are Flat names of at most 64 characters (AWS's
 // limit for both); the log group is a path of at most 512. None is global.
