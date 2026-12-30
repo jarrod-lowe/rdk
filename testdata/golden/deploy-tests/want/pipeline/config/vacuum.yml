@@ -58,15 +58,20 @@ rules:
       functionOptions:
         schema: { anyOf: [{ required: [default] }, { not: { propertyNames: { pattern: "^[^4]" } } }] }
   # vacuum's owasp-integer-limit is also for replies, and for an integer that has an enum. This
-  # one does not look into a schema that contains itself.
+  # one does not look into a schema that contains itself. It looks only where a schema can be, as
+  # an example can have a field called type. In OpenAPI 3.0 exclusiveMinimum is true or false, and
+  # no limit.
   rdk-request-integer-limit:
     description: An integer in a request has a least and a greatest value
     message: the integer needs a minimum and a maximum, or an enum
     severity: error
     given:
-      - $.paths[*].parameters[*]..[?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]
-      - $.paths[*][*].parameters[*]..[?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]
-      - $.paths[*][*].requestBody..[?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]
+      - "$.paths[*].parameters[*]..[?((@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
+      - "$.paths[*].parameters[*]..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]"
+      - "$.paths[*][*].parameters[*]..[?((@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
+      - "$.paths[*][*].parameters[*]..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]"
+      - "$.paths[*][*].requestBody..[?((@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
+      - "$.paths[*][*].requestBody..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]"
     then:
       function: schema
       functionOptions:
@@ -75,13 +80,17 @@ rules:
             - required: [enum]
             - required: [const]
             - allOf:
-                - anyOf: [{ required: [minimum] }, { required: [exclusiveMinimum] }]
-                - anyOf: [{ required: [maximum] }, { required: [exclusiveMaximum] }]
+                - anyOf: [{ required: [minimum] }, { required: [exclusiveMinimum], properties: { exclusiveMinimum: { type: number } } }]
+                - anyOf: [{ required: [maximum] }, { required: [exclusiveMaximum], properties: { exclusiveMaximum: { type: number } } }]
+  # Only where a schema can be, as above.
   rdk-array-items:
     description: An array says what is in it
     message: the array does not say what is in it. Add items
     severity: error
-    given: $..[?(@.type == 'array' || @.type[0] == 'array' || @.type[1] == 'array')]
+    given:
+      - "$..[?((@.type == 'array' || @.type[0] == 'array' || @.type[1] == 'array') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
+      - "$..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'array' || @.type[0] == 'array' || @.type[1] == 'array')]"
+      - "$.components.schemas[?(@.type == 'array' || @.type[0] == 'array' || @.type[1] == 'array')]"
     then:
       function: schema
       functionOptions:

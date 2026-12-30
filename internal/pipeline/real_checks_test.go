@@ -482,6 +482,10 @@ var moreOpenAPIMistakes = []struct {
 	{"rdk-request-integer-limit", openAPIMistake{from: ", maximum: 5", to: ""}},
 	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "exclusiveMaximum: 5"}},
 	{"rdk-request-integer-limit", openAPIMistake{from: "additionalProperties: { type: string, maxLength: 4 }", to: "additionalProperties: { type: integer }"}},
+	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: false, exclusiveMaximum: false", v30: true}}, // no limits in 3.0
+	{"rdk-request-integer-limit", openAPIMistake{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 } }", to: "notes: { oneOf: [{ type: integer }, { type: boolean }] }"}},
+	{"rdk-array-items", openAPIMistake{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 } }", to: "example: { type: array, maxItems: 2 }"}}, // a field called example
+	{"rdk-array-items", openAPIMistake{from: "    Word: {", to: "    Lost: { type: array }\n    Word: {"}},
 	{"rdk-reply-content", openAPIMistake{from: `description: Made, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }`, to: "description: Made }"}},
 	{"rdk-reply-content", openAPIMistake{from: `description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }`, to: "description: The threads }"}}, // by a $ref
 	{"oas-missing-type", openAPIMistake{from: `description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }`, to: "description: The thread, content: { application/json: { schema: {} } } }"}},
@@ -494,6 +498,10 @@ var moreOpenAPIMistakes = []struct {
 var goodOpenAPI = []openAPIMistake{
 	{},
 	{v30: true},
+	// What looks like a schema and is only data.
+	{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 }", to: "notes: { type: object, example: { type: array }, default: { type: integer }, x-was: { type: array }, additionalProperties: { type: string, maxLength: 9 }"},
+	{from: "size: { type: integer }", to: "size: { type: integer }\n        any: { type: object, enum: [{ type: array }], example: { type: array } }"},
+	{from: "minimum: 1, maximum: 5", to: "minimum: 1, exclusiveMinimum: true, maximum: 5", v30: true},
 	{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: 0, exclusiveMaximum: 6"},
 	{from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array, prefixItems: [{ type: string }] }"},
 	{from: `"404": { description: There is no such thread }` + "\n  /v1/threads/{id}:", to: "default: { description: A fault }\n  /v1/threads/{id}:"},
