@@ -8,7 +8,8 @@ plans every pull request and deploys when it is merged.
 
 rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS itself:
 it writes files, you review and commit them, and the pipeline deploys them. The
-directory `rdk-managed/` is rdk's, and is written again at every apply. The code in
+directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
+rdk's too: `rdk fetch` keeps copies of other projects' documents there. The code in
 `handlers/`, `typescript/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
@@ -833,7 +834,8 @@ It gets the API's address in `CORE_URL`, and leave to make those calls and no ot
 - **`where` allows one value of a variable**, in calls that a role signs: `core: [{ calls: [prepareMessage], where: { type: email } }]`. If the path is
   `/v1/messages/{type}`, the function may send `/v1/messages/email`, and AWS refuses any other type. Every call that is named must
   have the variable. A value is one part of a path, with letters, digits and `- . _ ~`, and `{path+}` cannot have one.
-- Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
+- **Another project of rdk's** connects to it [with an `external-api`](#call-another-projects-api).
+- Anyone else, such as a person, needs a role whose policy allows `execute-api:Invoke`.
 
 ### Open a route on purpose
 
@@ -1198,6 +1200,7 @@ func TestCoreGetThreadAnswers(t *testing.T) {
   [`where`](#who-may-make-which-calls), the tests send the one value that is allowed.
 - **Another call gets a file of its own,** and your other files stay as they are. If you no longer name a call, `rdk apply` says which
   file to delete. For no tests of a call, leave only the `package` line in its file.
+- **For [an API of another project](#call-another-projects-api)** there is one test more, which compares the API's document with your copy.
 - **They have 15 minutes for each environment.** The job fails if there are no tests, or if all of them were skipped, but for
   production, where that is allowed.
 
@@ -1440,7 +1443,8 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   handle an empty value. A misspelt name looks the same as one that is not published yet.
 - **A new or changed address arrives at the reader's own next deployment.** So keep an old address working until
   every reader has been deployed again. One that is no longer published becomes empty.
-- **It only says where something is.** Whoever is to call it still needs to be allowed to.
+- **It only says where something is.** Whoever is to call it still needs to be allowed to. To call an `http-api`, use
+  [an `external-api`](#call-another-projects-api).
 - **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
@@ -1466,6 +1470,138 @@ resource "aws_ssm_parameter" "raw_email_url" {
   value = aws_lambda_function_url.raw_email.function_url
 }
 ```
+
+## Call another project's API
+
+A function, a module of your own or [the tests after a deployment](#test-what-was-deployed) can call an `http-api` of another
+project in the same AWS account. That project publishes the API's address, as `letters` with `target: letters`:
+[as above](#let-another-project-find-an-address). In yours, `rdk/mailer.yaml` says which API it is:
+
+```yaml
+kind: external-api
+name: mailer
+description: Sends letters
+project: acme-mailer
+address: letters
+openapi: https://github.com/acme/acme-mailer/blob/main/rdk-managed/openapi/letters.json
+```
+
+`openapi` is where the API's document is: the file that rdk writes in the other repository, or the API's own `/openapi.json`, or
+any other `https` address. **Run `rdk fetch`.** It writes a copy to `rdk-fetched/mailer/openapi.json`, which you commit and do not
+edit. `rdk apply` uses that copy, and never the network. Then a function names the calls that it makes, as for
+[an API of your own](#who-may-make-which-calls), in `rdk/invite.yaml`:
+
+```yaml
+kind: lambda
+name: invite
+description: Asks somebody to join
+input: { type: Invitation }
+output: { type: Sent }
+connections:
+  mailer: [{ calls: [sendLetter], where: { type: invitation } }]
+```
+
+It gets the address in `MAILER_URL`, and signs each request with its own role. This is `handler.go`, for a call that is
+`POST /v1/letters/{type}`:
+
+```go
+package invite
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/aws-sdk-go-v2/config"
+
+	"github.com/acme/notes/rdk-managed/lambdaruntime" // your module's path, from go.mod
+)
+
+// The compiler checks this line against the types in the rdk definition.
+var _ lambdaruntime.Handler[Invitation, Sent] = (*Handler)(nil)
+
+// Handler sends invitations.
+type Handler struct {
+	url    string
+	cfg    aws.Config
+	client http.Client
+}
+
+// New runs once per cold start.
+func New(ctx context.Context) (*Handler, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load the AWS configuration: %w", err)
+	}
+	return &Handler{url: os.Getenv("MAILER_URL"), cfg: cfg, client: http.Client{Timeout: 5 * time.Second}}, nil
+}
+
+// Handle sends one invitation.
+func (h *Handler) Handle(ctx context.Context, in Invitation) (Sent, error) {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return Sent{}, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url+"/v1/letters/invitation", bytes.NewReader(body))
+	if err != nil {
+		return Sent{}, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	credentials, err := h.cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return Sent{}, fmt.Errorf("get the role's credentials: %w", err)
+	}
+	hash := sha256.Sum256(body)
+	if err := v4.NewSigner().SignHTTP(ctx, credentials, request, hex.EncodeToString(hash[:]), "execute-api", h.cfg.Region, time.Now()); err != nil {
+		return Sent{}, fmt.Errorf("sign the request: %w", err)
+	}
+	reply, err := h.client.Do(request)
+	if err != nil {
+		return Sent{}, fmt.Errorf("send the letter: %w", err)
+	}
+	defer func() { _ = reply.Body.Close() }()
+	if reply.StatusCode != http.StatusOK {
+		return Sent{}, fmt.Errorf("send the letter: the status is %d", reply.StatusCode)
+	}
+	return Sent{}, nil
+}
+```
+
+- **The API's owner decides who can call what,** with `security` in the document. You can name a call that takes a signed request.
+  `rdk apply` refuses one for a login token, for anybody, or for a check that rdk does not know, and says which it is.
+- **`dev` calls `dev`,** and `prod` calls `prod`. A definition cannot choose another environment.
+- **The API has to be there first, in every environment that you have.** If its project has not published it, the plan fails with the
+  names that it looked for, and changes nothing. It also fails if what is published is not one API in this account and Region. That is
+  not as with `external-addresses`, which goes on with an empty value. If two projects call each other, first deploy one of
+  them without its connection.
+- **The addresses of the document can differ,** by type of environment:
+  `openapi: { default: <address>, prod: <address> }`. A call that you name has to be the same in all of them. If you name a call that only
+  one has, `rdk apply` stops.
+- **A file on github.com is read with `gh`,** if it is installed and has a login, so a private repository works for whoever can read it. The
+  name of the branch in the address cannot have a `/` in it.
+
+### When the other API changes
+
+`rdk fetch` gets every copy again, and `rdk fetch mailer` only one. It checks each document first, writes nothing if one is wrong, says what
+changed, and deletes copies that no definition wants. Then run `rdk apply`, and commit both.
+
+You do not have to remember it. rdk compares the copy with the document as it is now, by what they say and not by their versions:
+
+| When | With what | If a call that you name has changed or gone | If anything else has changed |
+| --- | --- | --- | --- |
+| On each pull request | The address in the definition | The check fails | A warning |
+| After each deployment, if a `deploy-tests` connects to the API | That environment's own `/openapi.json` | A test fails, and after `dev` or `stage` production is not deployed | A line in the test's log |
+
+`rdk fetch --check` is the first of these on your own computer. The pipeline has no login of yours, so it cannot read a file in a
+private repository. It then warns that it did not check. An address that does not answer is a warning too.
 
 ## Approve production
 

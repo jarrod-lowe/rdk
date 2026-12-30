@@ -16,7 +16,7 @@ connections:
   core: [{ calls: [getStartup] }]
 ```
 
-- `connections` can name only an `http-api`, and has to name one. (Since DD-49 also a test login of a `user-pool`.) Anything else stops `rdk apply` (`connection-target-refused`,
+- `connections` can name only an `http-api` (or an `external-api`, since DD-48), and has to name one. (Since DD-49 also a test login of a `user-pool`.) Anything else stops `rdk apply` (`connection-target-refused`,
   `connection-missing`).
 - The name is also a Go package, a directory and part of a role's name, so it is held to the same letters as a function's
   (`bad-deploy-tests-name`).
