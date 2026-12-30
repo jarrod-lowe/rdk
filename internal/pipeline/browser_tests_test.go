@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/testfile"
+	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
 // The logic of browser-tests.sh, with a fake docker and curl, and nothing downloaded.
@@ -335,5 +336,210 @@ func TestTheBrowsersImageIsForTheVersionOfPlaywright(t *testing.T) {
 	}
 	if m := regexp.MustCompile(`(?m)^playwright_version=(.*)$`).FindSubmatch(b); m == nil || string(m[1]) != version {
 		t.Errorf("the image is for %s, and rdk-managed/browser-tests/package.json has %s", m, version)
+	}
+}
+
+// --- tests that log in ---
+
+func init() { testkit.OwnModule() }
+
+const (
+	aSignature = "not-a-real-signature"
+	aToken     = "header.payload." + aSignature
+	loginHost  = "acme-dev-people.auth.ap-southeast-2.amazoncognito.com"
+)
+
+// loginRepo is fakeBrowserRepo with a test login for each definition. The program that gets a token is
+// a fake one, which has to be built first.
+func loginRepo(t *testing.T, definitions ...string) *sandbox {
+	t.Helper()
+	s := fakeBrowserRepo(t, definitions...)
+	const p = "rdk-managed/pipeline/environments.json"
+	s.write(p, strings.NewReplacer(`"app": "web"`, `"app": "web", "login": true`,
+		// An app has to have the login's host among its addresses, for browsers.
+		`"https://api.dev.example.com/v1"`, `"https://api.dev.example.com/v1", "https://`+loginHost+`", "https://`+loginHost+`:8443"`).Replace(s.file(filepath.Join(s.repo, p))))
+	s.write("rdk-managed/browser-login/go.mod", "module x\n")
+	s.write("fake/token", aToken+"\n")
+	docker := filepath.Join(s.bin, "docker")
+	for name, body := range map[string]string{
+		"docker": strings.Replace(s.file(docker), "echo \"docker $1\" >>\"$CALLS\"\n",
+			"echo \"docker $1\" >>\"$CALLS\"\n"+`env | grep -E '^(AWS_[APRS]|ACTIONS_|RDK_LOGIN)[A-Z_]*=.' | sed 's/^/docker has /' >>"$CALLS"
+[ "$1" != run ] || cat "$FAKE/said" 2>/dev/null
+`, 1),
+		"go": `#!/bin/sh
+echo "go $* GOWORK=$GOWORK GOFLAGS=$GOFLAGS" >>"$CALLS"
+env | grep -E '^(AWS_[APRS]|ACTIONS_)[A-Z_]*=.' | sed 's/^/go has /' >>"$CALLS"
+[ -z "$FAKE_NO_BUILD" ] || { echo "does not compile" >&2; exit 1; }
+while [ "$1" != -o ]; do shift; done
+cat >"$2" <<'X'
+#!/bin/sh
+echo "login with $RDK_LOGIN" >>"$CALLS"
+env | grep -E '^(AWS_[APRS]|ACTIONS_)[A-Z_]*=.' | sort | sed 's/^/login has /' >>"$CALLS"
+echo "another run is logging in" >&2
+[ ! -f "$FAKE/refused" ] || { cat "$FAKE/refused" >&2; exit 1; }
+cat "$FAKE/token"
+X
+chmod +x "$2"
+`,
+		"aws": `#!/bin/sh
+echo "aws $*" >>"$CALLS"
+[ -z "$FAKE_REFUSED" ] || { echo "An error occurred (AccessDenied)" >&2; exit 254; }
+echo '{"Credentials": {"AccessKeyId": "ASIAFAKE", "SecretAccessKey": "fake-secret", "SessionToken": "fake-session"}}'
+`,
+		"curl": strings.Replace(s.file(filepath.Join(s.bin, "curl")), "echo \"curl $*\" >>\"$CALLS\"\n", `echo "curl $*" >>"$CALLS"
+env | grep -E '^(AWS_[APRS]|ACTIONS_)[A-Z_]*=.' | sed 's/^/curl has /' >>"$CALLS"
+case "$*" in *audience=*) cat >/dev/null; echo '{"value": "the.jobs.token"}'; exit ;; esac
+`, 1),
+	} {
+		if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.set("AWS_PROFILE=", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_SESSION_TOKEN=")
+	return s
+}
+
+// logins is what terraform says of these definitions, with how each logs in.
+func logins(how string, definitions ...string) string {
+	out := map[string]any{}
+	for _, d := range definitions {
+		out[d] = map[string]any{"role_arn": "arn:aws:iam::" + account + ":role/rdk/acme/dev/acme-dev-" + d,
+			"values": map[string]string{"RDK_SITE_URL": "https://" + d + ".cloudfront.net", "RDK_LOGIN": how}}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+const howToLogIn = `{"client_id":"app","login_url":"https://` + loginHost + `","pool_id":"ap-southeast-2_Fake"}`
+
+// Only the program that gets the token has credentials, and only the box has the token. No list of
+// processes and no output shows it.
+func TestBrowserTestsLogInOutsideTheBox(t *testing.T) {
+	t.Parallel()
+	s := loginRepo(t, "admin", "pages")
+	s.write("fake/said", "the page has "+aToken+" and "+aToken+"\nand cut: hea..."+aSignature+"\n")
+	s.write("fake/log", "refused "+aSignature+".example.com:443\n")
+	s.ended("pages", 0, `{"passed": ["opens.spec.ts: `+aToken+`"], "failed": [], "skipped": ["x: `+strings.Repeat("a", 180)+aSignature+`"], "again": []}`)
+	code, out := s.run("browser-tests.sh", append([]string{"dev"}, s.inPipeline(logins(howToLogIn, "admin", "pages"))...)...)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	log := s.log()
+	mustContain(t, "output", out, "::add-mask::"+aToken+"\n", "::add-mask::fake-secret\n", "::add-mask::fake-session\n", "another run is logging in\n",
+		"the page has (the login token) and (the login token)\nand cut: hea...(the login token)\n", "the tests pages passed in dev: opens.spec.ts: (the login token). Skipped: x: aaa", "refused: (the login token).example.com:443")
+	if rest := strings.ReplaceAll(out, "::add-mask::"+aToken+"\n", ""); strings.Contains(rest, aSignature) || strings.Contains(rest, aSignature[:12]) {
+		t.Errorf("the output has the token:\n%s", out)
+	}
+	if strings.Index(out, "::add-mask::") > strings.Index(out, "the page has") {
+		t.Error("the token is masked too late")
+	}
+	mustNotContain(t, "calls", log, "arg "+aToken, "go has", "curl has", "docker has AWS_", "docker has ACTIONS_", "login has ACTIONS_", "arg AWS_", "arg RDK_LOGIN_TOKEN=")
+	mustContain(t, "calls", log, "arg --env\narg RDK_LOGIN_TOKEN\n", "docker has RDK_LOGIN_TOKEN="+aToken+"\n", "arg RDK_LOGIN_URL=https://"+loginHost+"\n",
+		"login with "+howToLogIn+"\nlogin has AWS_ACCESS_KEY_ID=ASIAFAKE\nlogin has AWS_REGION=ap-southeast-2\nlogin has AWS_SECRET_ACCESS_KEY=fake-secret\nlogin has AWS_SESSION_TOKEN=fake-session\n",
+		"--role-arn arn:aws:iam::"+account+":role/rdk/acme/dev/acme-dev-pages --role-session-name rdk-browser-tests", "GOWORK=off GOFLAGS=-mod=readonly\n",
+		// The relay does not pass the host of the login, whatever the app may use.
+		"arg RDK_ALLOWED=api.dev.example.com:443,live.dev.example.com:8443,pages.cloudfront.net:443\n")
+	if strings.Count(log, "go build") != 1 || strings.Count(log, "login with") != 2 || strings.Count(log, "assume-role") != 2 {
+		t.Errorf("it builds the program more than once, or logs in not once for each definition:\n%s", log)
+	}
+	// Every container gets it that has to, and no other command of docker's.
+	if n := strings.Count(log, "docker has RDK_LOGIN_TOKEN="); n != 2 {
+		t.Errorf("%d commands of docker have the token, want 2:\n%s", n, log)
+	}
+	// It lasts 15 minutes, so all that takes long comes before it.
+	last := log[strings.LastIndex(log, "login with"):]
+	if strings.Contains(last, "curl ") || strings.Count(last, "docker run\n") != 1 || !strings.Contains(last, "arg RDK_TESTS=pages\n") {
+		t.Errorf("the tests do not come right after the login:\n%s", last)
+	}
+	if left, _ := filepath.Glob(filepath.Join(s.tmp, ".cache/rdk/typescript/work.*")); len(left) != 0 {
+		t.Errorf("%v is left", left)
+	}
+}
+
+// On a laptop the person's own login is all there is, and nothing takes a role.
+func TestBrowserTestsLogInOnALaptop(t *testing.T) {
+	t.Parallel()
+	s := loginRepo(t, "pages")
+	s.set("AWS_PROFILE=mine")
+	code, out := s.browser("dev", logins(howToLogIn, "pages"))
+	if code != 0 || strings.Contains(out, aSignature) || strings.Contains(out, "::add-mask::") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	mustContain(t, "calls", s.log(), "login has AWS_PROFILE=mine\n", "arg --env\narg RDK_LOGIN_TOKEN\n")
+	mustNotContain(t, "calls", s.log(), "assume-role")
+}
+
+func TestBrowserTestsWithLoginsOff(t *testing.T) {
+	t.Parallel()
+	s := loginRepo(t, "pages")
+	code, out := s.run("browser-tests.sh", append([]string{"dev"}, s.inPipeline(logins("off", "pages"))...)...)
+	if code != 0 {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	mustContain(t, "calls", s.log(), "arg RDK_LOGIN_URL=off\n")
+	mustNotContain(t, "calls", s.log(), "RDK_LOGIN_TOKEN", "go build", "assume-role", "audience=", "login with")
+}
+
+func TestWhenBrowserTestsCannotLogIn(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		set, file, content, outputs string
+		says                        []string
+	}{
+		"the pool refuses":     {file: "fake/refused", content: "logging in as the test login: AWS answers 400 X\n", says: []string{"AWS answers 400 X\n", "::error::the tests pages could not log in to dev, so nothing was tested: the log above says why\n"}},
+		"no token":             {file: "fake/token", content: "", says: []string{"could not log in"}},
+		"something else":       {file: "fake/token", content: "planted $(x)\n", says: []string{"could not log in"}},
+		"no role":              {set: "FAKE_REFUSED=yes", says: []string{"::error::AWS does not let this job use the role of the tests pages in dev", "could not log in"}},
+		"no permission":        {set: "ACTIONS_ID_TOKEN_REQUEST_URL=", says: []string{"it needs the permission id-token: write", "could not log in"}},
+		"it does not build":    {set: "FAKE_NO_BUILD=yes", says: []string{"does not compile", "::error::the program that gets a token for the tests, rdk-managed/browser-login, could not be built"}},
+		"the site is the pool": {outputs: strings.ReplaceAll(logins(howToLogIn, "pages"), "pages.cloudfront.net", loginHost), says: []string{"cannot read which addresses"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := loginRepo(t, "pages")
+			outputs := tt.outputs
+			if outputs == "" {
+				outputs = logins(howToLogIn, "pages")
+			}
+			args := append([]string{"dev"}, s.inPipeline(outputs)...)
+			if tt.set != "" {
+				s.set(tt.set)
+			}
+			if tt.file != "" {
+				s.write(tt.file, tt.content)
+			}
+			code, out := s.run("browser-tests.sh", args...)
+			if code != 1 {
+				t.Errorf("exit %d", code)
+			}
+			mustContain(t, "output", out, tt.says...)
+			mustNotContain(t, "output", out, "planted", aSignature)
+			mustNotContain(t, "calls", s.log(), "arg RDK_TESTS=")
+		})
+	}
+}
+
+// What Terraform says has to fit the definitions, and nothing in it is a secret.
+func TestWhatBrowserTestsRefuseOfALogin(t *testing.T) {
+	t.Parallel()
+	good := logins(howToLogIn, "pages")
+	for name, outputs := range map[string]string{
+		"no login":            sites("pages"),
+		"no role":             strings.Replace(good, `"role_arn"`, `"role"`, 1),
+		"another account":     strings.Replace(good, account, "222222222222", 1),
+		"a secret":            logins(strings.Replace(howToLogIn, "{", `{"secret":"x",`, 1), "pages"),
+		"http":                logins(strings.Replace(howToLogIn, "https", "http", 1), "pages"),
+		"not an address":      logins(strings.Replace(howToLogIn, loginHost, "a.example.com,b", 1), "pages"),
+		"a word":              logins("on", "pages"),
+		"nothing":             logins("", "pages"),
+		"a login nobody uses": "", // the definition has none, and Terraform gives one
+	} {
+		s := loginRepo(t, "pages")
+		if outputs == "" {
+			s, outputs = fakeBrowserRepo(t, "pages"), good
+		}
+		if code, out := s.browser("dev", outputs); code != 1 || !strings.Contains(out, "or how to log in, for pages") || strings.Contains(s.log(), "docker run") {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
 	}
 }
