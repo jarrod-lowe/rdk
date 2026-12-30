@@ -2868,7 +2868,10 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 - **The live test has not run.** The design lists what only that can show.
 - **AWS cannot hold origin access controls and plans to a project.** The apply role could end another project's Free plan, and that site would then
   be charged by use.
-- **A fourth Free plan in an account fails in the deployment**, and rdk cannot tell before.
+- **A fourth Free plan in an account fails in the deployment**, and rdk cannot tell before. The bucket's policy waits for the plan, so a new site
+  stays closed. The CDN and its firewall exist by then, and are charged by use until the plan is changed or they are deleted. A CDN that was
+  already open on pay-as-you-go stays open if its move to the Free plan is refused.
+- **A CDN whose creation fails halfway needs a person**, who deletes it in the console. The other parts are made again by the next deployment.
 - **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
 
 ---

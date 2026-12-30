@@ -97,17 +97,32 @@ US$9,770 on pay-as-you-go, by our estimate from AWS's prices.
 
 - **S3 still charges for files that CloudFront hasn't cached:** US$0.44 for a million. Made-up file names could cause that, so the firewall
   blocks an address that passes `requests_per_address`. It counts each IPv6 address by itself, and one visitor can have many.
-- **A fourth Free plan in an account fails in AWS.** rdk can't see other projects' plans, so the README says to choose pay-as-you-go for that
-  environment.
+- **A fourth Free plan in an account fails in AWS,** and rdk can't see other projects' plans before. The deployment then stops with a new site still
+  closed, as the bucket opens only once the plan is active. But the CDN and its firewall exist by then, and are charged by use: US$6 or more
+  a month, mostly for the firewall. That lasts until the policy chooses pay-as-you-go for that environment, or the CDN is deleted.
+- **A CDN that is already open on pay-as-you-go stays open** if AWS refuses its move to the Free plan. It is charged by use, as before, and for the
+  firewall too, until the policy says pay-as-you-go again or a later deployment gets the plan.
 - **Changing plan** keeps the CDN and its address.
 - **No visitor logs are kept.** The Free plan has none, and they would hold visitors' addresses. The firewall's samples of requests are off for the
   same reason. Its counts, which have no addresses, are on.
 
 ### The order of a change
 
-AWS lets go of neither the firewall nor the CDN while they are on a plan. So the plan starts last and ends first, and a firewall that goes is
-deleted after the CDN has let go of it. The Terraform in the module has this order, and a test applies each change with the real provider
-to an imitation of AWS that refuses any other: from the Free plan to pay-as-you-go and back, new names, and deletion.
+AWS lets go of neither the firewall nor the CDN while they are on a plan. So the plan starts after both and ends before them, and a firewall that
+goes is deleted after the CDN has let go of it. The bucket's policy opens the site, so it is made last and deleted first. The Terraform in the
+modules has this order, and a test applies each change with the real provider to an imitation of AWS that refuses any other: from the Free
+plan to pay-as-you-go and back, and deletion.
+
+### A deployment that fails halfway
+
+Terraform makes a part again if AWS made it and a later call for it failed.
+
+- **The function, the access to S3, the firewall and the plan recover by themselves** in the next deployment. AWS refuses two functions, or two
+  accesses to S3, with one name, so the failed one is deleted first. The CDN doesn't use it yet. A firewall may be in use, so the new one is made
+  first, and its name ends in characters that differ each time.
+- **A CDN that failed as it was made needs a person.** The next plan would replace it, and the pipeline doesn't let a deployment delete a CDN.
+  An administrator disables and deletes it in the CloudFront console, and deploys again. The site isn't open yet, so no address is lost
+  that anyone could use.
 
 ## Who can read the bucket
 

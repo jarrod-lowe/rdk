@@ -1,6 +1,10 @@
 output "arn" {
   value       = aws_cloudfront_distribution.this.arn
-  description = "ARN of the CloudFront distribution."
+  description = "ARN of the CloudFront distribution. On the Free plan it is here once the plan is."
+
+  # The bucket's policy needs this, and opens the site. Without its plan a CDN is charged by use, so
+  # nobody can use it before that.
+  depends_on = [aws_pricingplanmanager_subscription.this]
 }
 
 output "domain_name" {

@@ -529,7 +529,11 @@ a month. S3 still charges for files that are not in the cache, so a firewall ref
 minutes (`requests_per_address`).
 
 **AWS allows three Free plans in an account**, for all its projects together, and none while the account is on the AWS Free Tier. A deployment that needs one
-more fails. A policy can choose the other way to pay, by type of environment, as in `rdk/cdns.yaml`:
+more fails, and a new site stays closed. **But its CDN and firewall then exist, and are charged by use**, about US$6 a month or more. Choose the other way
+to pay, or delete the CDN. A CDN that was already open on `pay-as-you-go` stays open if AWS refuses its move to the Free plan, and the
+firewall is charged too.
+
+A policy can choose the other way to pay, by type of environment, as in `rdk/cdns.yaml`:
 
 ```yaml
 kind: policy/cdn
@@ -551,6 +555,9 @@ Every CDN has deletion protection, as its address is gone for good with it:
 
 If you start with the second step, the pipeline stops before it changes anything. The check also covers an `aws_cloudfront_distribution` in Terraform of
 your own, which needs the tag `rdk:deletable` with the value `true` first.
+
+**If the first deployment of a CDN fails halfway**, the next may stop because it would delete that CDN. Nobody can reach the site yet, so
+disable that distribution and delete it in the CloudFront console, and deploy again.
 
 ## Keep rows in a table
 

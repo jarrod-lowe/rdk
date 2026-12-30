@@ -1430,6 +1430,10 @@ variable "served" {
   type = bool
 }
 
+variable "plan" {
+  type = string
+}
+
 module "files" {
   source        = "./files"
   name          = "demo-dev-files"
@@ -1446,6 +1450,7 @@ module "site" {
   firewall_name      = "demo-dev-site"
   description        = "d"
   unknown_paths      = "not-found"
+  plan               = var.plan
   bucket_domain_name = module.files.regional_domain_name
 }
 
@@ -1479,11 +1484,12 @@ output "bucket" {
   }
 }
 `
-	run := func(name string, served bool) string {
-		return fmt.Sprintf("run %q {\n  variables {\n    served = %v\n  }\n}\n", name, served)
+	run := func(name string, served bool, plan string) string {
+		return fmt.Sprintf("run %q {\n  variables {\n    served = %v\n    plan   = %q\n  }\n}\n", name, served, plan)
 	}
+	const free, byUse = "free", "pay-as-you-go"
 	testModule(t, root, map[string]string{
-		"both.tftest.hcl":   mock + run("made_together", true) + run("without_the_cdn", false) + run("with_it_again", true),
-		"before.tftest.hcl": mock + run("the_bucket_alone", false) + run("a_cdn_later", true),
+		"both.tftest.hcl":   mock + run("made_together", true, free) + run("charged_by_use", true, byUse) + run("free_again", true, free) + run("without_the_cdn", false, free) + run("with_it_again", true, free),
+		"before.tftest.hcl": mock + run("the_bucket_alone", false, free) + run("a_cdn_later", true, byUse) + run("then_free", true, free),
 	})
 }

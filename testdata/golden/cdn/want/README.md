@@ -594,8 +594,11 @@ A file is kept in the CDN's cache for as long as its `Cache-Control` says, and f
 So upload `index.html`, and whatever else changes under the same name, with `Cache-Control: no-cache`.
 
 AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the
-AWS Free Tier. Beyond that a deployment fails. Then choose `plan: pay-as-you-go` for that environment, in a
-`policy/cdn`. That is charged by use, with no hard limit. A change of plan keeps the address.
+AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its
+firewall are then there, and are charged by use, about US$6 a month or more. So choose `plan: pay-as-you-go`
+for that environment, in a `policy/cdn`, or delete the CDN. That plan is charged by use, with no hard limit. A
+change of plan keeps the address. If AWS refuses the Free plan to a CDN that was on `pay-as-you-go`, its files
+stay open to everyone.
 
 A deployment cannot delete a CDN while it has deletion protection. To delete one, set
 `deletion_protection: false` and deploy, and then remove the definition, and the bucket's `served_by`, and

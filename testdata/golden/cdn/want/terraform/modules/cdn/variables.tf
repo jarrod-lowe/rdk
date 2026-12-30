@@ -10,7 +10,7 @@ variable "access_name" {
 
 variable "firewall_name" {
   type        = string
-  description = "Name of the firewall (AWS WAF). There is one only on the Free plan."
+  description = "Start of the firewall's name (AWS WAF), of up to 101 characters. There is one only on the Free plan."
 }
 
 variable "description" {

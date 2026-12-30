@@ -29,19 +29,18 @@ locals {
 # this CDN has signed.
 #
 # The apply role may make and delete these, and not change one, as AWS cannot hold that to a
-# project. So nothing here may ever change in place: all but the name is fixed, a new name is a new
-# control (the function's name changes with it), and the CDN has the new one before the old one goes.
+# project. So nothing here may ever change in place. All but the name is fixed, and a definition with
+# a new name is another module, with parts of its own.
+#
+# This and the function have fixed names, and AWS refuses a second of the same name. So neither has
+# create_before_destroy: one whose creation failed halfway goes before it is made again. The CDN does
+# not use it yet then, as it waits for both.
 resource "aws_cloudfront_origin_access_control" "this" {
   name                              = var.access_name
   description                       = "Made by rdk"
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
-
-  lifecycle {
-    create_before_destroy = true
-    replace_triggered_by  = [aws_cloudfront_function.this.name]
-  }
 }
 
 resource "aws_cloudfront_function" "this" {
@@ -53,11 +52,6 @@ resource "aws_cloudfront_function" "this" {
   tags = {
     Purpose = local.purpose
   }
-
-  # AWS does not delete one that is in use.
-  lifecycle {
-    create_before_destroy = true
-  }
 }
 
 # The Free plan has to have a firewall, and it costs nothing there. It stops an address that asks
@@ -67,8 +61,9 @@ resource "aws_wafv2_web_acl" "this" {
   count = local.free ? 1 : 0
   # A firewall for CloudFront is always here, whatever the project's Region. It holds settings only.
   region = "us-east-1"
-  name   = var.firewall_name
-  scope  = "CLOUDFRONT"
+  # The provider adds 26 characters, as there are two for a moment when one is made again.
+  name_prefix = "${var.firewall_name}-"
+  scope       = "CLOUDFRONT"
 
   default_action {
     allow {}

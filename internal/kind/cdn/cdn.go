@@ -121,7 +121,8 @@ func (Kind) NameInputs() []string { return []string{"access_name", "firewall_nam
 
 // NameNeeds is the names of the parts, as a distribution has none. Each is of the whole account,
 // in no Region. The firewall's is asked for without the Free plan too, so that a change of plan
-// brings no surprise. AWS's limits:
+// brings no surprise, and is the start of a name: AWS takes 128 characters, and Terraform's
+// provider adds 26 after a dash. AWS's limits:
 // https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateFunction.html
 // https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_OriginAccessControlConfig.html
 // https://docs.aws.amazon.com/waf/latest/APIReference/API_CreateWebACL.html
@@ -133,7 +134,7 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 	}{
 		{"function_name", "CloudFront function", "cloudfront-function", 64},
 		{"access_name", "origin access control", "cloudfront-origin-access-control", 64},
-		{"firewall_name", "firewall", "wafv2-global-web-acl", 128},
+		{"firewall_name", "firewall", "wafv2-global-web-acl", 101},
 	} {
 		ns, err := naming.AWS(n.service, env.Account)
 		if err != nil {
@@ -165,8 +166,11 @@ const catalogueText = "Each CDN serves the files of one bucket to everyone, over
 	"A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.\n" +
 	"So upload `index.html`, and whatever else changes under the same name, with `Cache-Control: no-cache`.\n\n" +
 	"AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the\n" +
-	"AWS Free Tier. Beyond that a deployment fails. Then choose `plan: pay-as-you-go` for that environment, in a\n" +
-	"`policy/cdn`. That is charged by use, with no hard limit. A change of plan keeps the address.\n\n" +
+	"AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its\n" +
+	"firewall are then there, and are charged by use, about US$6 a month or more. So choose `plan: pay-as-you-go`\n" +
+	"for that environment, in a `policy/cdn`, or delete the CDN. That plan is charged by use, with no hard limit. A\n" +
+	"change of plan keeps the address. If AWS refuses the Free plan to a CDN that was on `pay-as-you-go`, its files\n" +
+	"stay open to everyone.\n\n" +
 	"A deployment cannot delete a CDN while it has deletion protection. To delete one, set\n" +
 	"`deletion_protection: false` and deploy, and then remove the definition, and the bucket's `served_by`, and\n" +
 	"deploy again. Its address is then gone for good."

@@ -29,6 +29,7 @@ type fakeCDNs struct {
 	tags     map[string]map[string]string
 	on       []string // the ARNs on the Free plan; none if there is no plan
 	made     int
+	refuse   map[string]int  // how many more times an action is refused; less than none is always
 	used     map[string]bool // each action, which the deploy roles need as well
 	calls    []string        // each change
 	problems []string        // requests it does not know, and what AWS or the role would refuse
@@ -45,6 +46,16 @@ func (f *fakeCDNs) seen() (calls, problems []string) {
 	defer f.mu.Unlock()
 	calls, f.calls = f.calls, nil
 	return calls, slices.Clone(f.problems)
+}
+
+// refused reports whether this call of an action is one to refuse.
+func (f *fakeCDNs) refused(action string) bool {
+	if f.refuse[action] == 0 {
+		return false
+	}
+	f.refuse[action]--
+	f.calls = append(f.calls, "refused "+action)
+	return true
 }
 
 func (f *fakeCDNs) note(action, said string) {
@@ -81,6 +92,8 @@ func (f *fakeCDNs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(out)
 	case strings.HasPrefix(r.URL.Path, "/2020-05-31/"):
 		f.cloudFront(w, r, strings.TrimPrefix(r.URL.Path, "/2020-05-31/"), body)
+	case r.URL.Query().Has("policy"): // of the bucket
+		f.bucketPolicy(w, r.Method, body)
 	case strings.Contains(body, "Action=GetCallerIdentity"):
 		w.Header().Set("Content-Type", "text/xml")
 		_, _ = w.Write([]byte(`<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult>
@@ -95,15 +108,43 @@ func (f *fakeCDNs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// bucketPolicy is what opens the bucket to the CDN, and so the site to everyone.
+func (f *fakeCDNs) bucketPolicy(w http.ResponseWriter, method, body string) {
+	switch method {
+	case http.MethodPut:
+		f.note("s3:PutBucketPolicy", "")
+		f.parts["policy"] = body
+	case http.MethodDelete:
+		f.note("s3:DeleteBucketPolicy", "")
+		delete(f.parts, "policy")
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		if f.parts["policy"] == "" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`<Error><Code>NoSuchBucketPolicy</Code><Message>x</Message></Error>`))
+			return
+		}
+		_, _ = w.Write([]byte(f.parts["policy"]))
+	}
+}
+
 func (f *fakeCDNs) firewall(action string, in jsonMap) (jsonMap, string) {
 	id, _ := in["Id"].(string)
 	arn, _ := in["ResourceARN"].(string)
 	f.note("wafv2:"+action, "")
 	acl, there := f.walls[id]
+	if f.refused(action) {
+		return nil, "AccessDeniedException"
+	}
 	switch action {
 	case "CreateWebACL":
 		if in["Scope"] != "CLOUDFRONT" {
 			f.wrong("the firewall is not CloudFront's: %v", in)
+		}
+		for _, w := range f.walls {
+			if w["Name"] == in["Name"] {
+				return nil, "WAFDuplicateItemException"
+			}
 		}
 		f.made++
 		id = fmt.Sprintf("wall-%d", f.made)
@@ -131,7 +172,7 @@ func (f *fakeCDNs) firewall(action string, in jsonMap) (jsonMap, string) {
 		return jsonMap{"NextLockToken": "t"}, ""
 	case "DeleteWebACL":
 		for part, text := range f.parts {
-			if strings.Contains(text, arn) {
+			if strings.HasPrefix(part, "distribution") && strings.Contains(text, arn) {
 				f.wrong("the firewall is deleted while %s has it", part)
 			}
 		}
@@ -163,6 +204,12 @@ func (f *fakeCDNs) pricingPlan(w http.ResponseWriter, r *http.Request, raw []byt
 	f.note("pricingplanmanager:"+action, "")
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("ETag", "t")
+	if f.refused(action) {
+		w.Header().Set("X-Amzn-Errortype", "ServiceQuotaExceededException")
+		w.WriteHeader(http.StatusPaymentRequired)
+		_, _ = w.Write([]byte(`{"message": "no more Free plans"}`))
+		return true
+	}
 	switch action {
 	case "CreateSubscription":
 		if in["planTier"] != "FREE" || in["planFamily"] != "CloudFront" || in["approvalMode"] != nil {
@@ -233,6 +280,14 @@ func (f *fakeCDNs) cloudFront(w http.ResponseWriter, r *http.Request, path, body
 		refuse(http.StatusNotFound, map[string]string{"distribution": "NoSuchDistribution", "function": "NoSuchFunctionExists", "origin-access-control": "NoSuchOriginAccessControl"}[typ])
 		return
 	}
+	operation := map[string]string{"function publish POST": "PublishFunction", "function describe GET": "DescribeFunction", "origin-access-control  GET": "GetOriginAccessControl", "distribution  GET": "GetDistribution"}[typ+" "+rest+" "+r.Method]
+	if f.refused(operation) {
+		refuse(http.StatusForbidden, "AccessDenied")
+		return
+	}
+	if r.Method == http.MethodDelete && r.Header.Get("If-Match") != "t" {
+		f.wrong("%s %s is deleted without its version", typ, id)
+	}
 	inUse := func(what string) {
 		if d := f.parts["distribution E1"]; what != "" && strings.Contains(d, what) {
 			f.wrong("%s is deleted while the CDN has it", what)
@@ -293,14 +348,23 @@ func (f *fakeCDNs) cloudFront(w http.ResponseWriter, r *http.Request, path, body
 	case "function  POST":
 		name := between(body, "Name")
 		f.note("cloudfront:CreateFunction", name)
+		if f.parts["function "+name] != "" {
+			refuse(http.StatusConflict, "FunctionAlreadyExists")
+			return
+		}
 		f.parts["function "+name] = body
 		remember(fakeCDNARN + "function/" + name)
 		answer(http.StatusCreated, function(name))
 	case "function publish POST":
 		f.note("cloudfront:PublishFunction", id)
+		f.parts["live "+id] = part
 		answer(http.StatusOK, function(id))
 	case "function describe GET":
 		f.note("cloudfront:DescribeFunction", id)
+		if r.URL.Query().Get("Stage") == "LIVE" && f.parts["live "+id] == "" {
+			refuse(http.StatusNotFound, "NoSuchFunctionExists")
+			return
+		}
 		answer(http.StatusOK, function(id))
 	case "function  GET":
 		f.note("cloudfront:GetFunction", id)
@@ -314,12 +378,19 @@ func (f *fakeCDNs) cloudFront(w http.ResponseWriter, r *http.Request, path, body
 		f.note("cloudfront:DeleteFunction", id)
 		inUse("function/" + id + "<")
 		delete(f.parts, "function "+id)
+		delete(f.parts, "live "+id)
 		answer(http.StatusNoContent, "")
 	case "origin-access-control  POST":
-		f.made++
-		id = fmt.Sprintf("A%d", f.made)
 		config := between(body, "OriginAccessControlConfig")
 		f.note("cloudfront:CreateOriginAccessControl", between(config, "Name"))
+		for there, other := range f.parts {
+			if strings.HasPrefix(there, "origin-access-control ") && between(other, "Name") == between(config, "Name") {
+				refuse(http.StatusConflict, "OriginAccessControlAlreadyExists")
+				return
+			}
+		}
+		f.made++
+		id = fmt.Sprintf("A%d", f.made)
 		f.parts["origin-access-control "+id] = config
 		answer(http.StatusCreated, access(id, config))
 	case "origin-access-control  GET":
@@ -369,64 +440,96 @@ func inOrder(calls []string, starts ...string) bool {
 	return true
 }
 
-// A CDN that changes its plan, and back, gets another name, and goes. What only the real provider
-// and the order of its changes can show: AWS does not let go of a firewall or a CDN that is on a
-// plan, and the apply role may not change an origin access control or a plan.
+// cdnProject is a project with a CDN, and the policy that opens its bucket, in place of the bucket's
+// whole module. That the two modules are no cycle is TestACDNAndItsBucketAreNoCycle's to show.
+type cdnProject struct {
+	fake         *fakeCDNs
+	url, tf, dir string
+}
+
+func newCDNProject(t *testing.T) *cdnProject {
+	t.Helper()
+	fake := &fakeCDNs{parts: map[string]string{}, walls: map[string]jsonMap{}, tags: map[string]map[string]string{}, used: map[string]bool{}, refuse: map[string]int{}}
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	p := &cdnProject{fake: fake, url: server.URL, tf: terraformBinary(t), dir: t.TempDir()}
+	if err := os.CopyFS(filepath.Join(p.dir, "cdn"), cdn.New().ModuleFS()); err != nil {
+		t.Fatal(err)
+	}
+	// Terraform waits for half a minute for each change that CloudFront puts into effect.
+	writeFiles(t, p.dir, map[string]string{"cdn/quick_override.tf.json": `{"resource": {"aws_cloudfront_distribution": {"this": {"wait_for_deployment": false}}}}`})
+	p.write(t, "")
+	initTerraform(t, p.tf, p.dir)
+	return p
+}
+
+// write makes the root module, with inputs beside those that the CDN always has.
+func (p *cdnProject) write(t *testing.T, inputs string) {
+	t.Helper()
+	if !strings.Contains(inputs, "unknown_paths") {
+		inputs += `, "unknown_paths": "not-found"`
+	}
+	writeFiles(t, p.dir, map[string]string{"main.tf.json": `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
+"provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
+"resource":{"aws_s3_bucket_policy":{"open":{"bucket":"demo-dev-files","policy":"{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"cloudfront.amazonaws.com\"},\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::demo-dev-files/*\",\"Condition\":{\"StringEquals\":{\"AWS:SourceArn\":\"${module.site.arn}\"}}}]}"}}},
+"module":{"site":{"source": "./cdn", "function_name": "demo-dev-site", "access_name": "demo-dev-site", "firewall_name": "demo-dev-site", "description": "The web app", "bucket_domain_name": "demo-dev-files.s3.ap-southeast-2.amazonaws.com"` + inputs + `}}}`})
+}
+
+// apply is a deployment, and the changes that AWS got.
+func (p *cdnProject) apply(t *testing.T, more ...string) (calls []string, out string, err error) {
+	t.Helper()
+	out, err = terraformAt(p.url, p.tf, p.dir, append([]string{"apply", "-input=false", "-no-color", "-auto-approve"}, more...)...)
+	calls, problems := p.fake.seen()
+	if len(problems) > 0 {
+		t.Fatalf("%v\n%s\n%q\nwrong: %s", err, out, calls, strings.Join(problems, "\n"))
+	}
+	return calls, out, err
+}
+
+func (p *cdnProject) noChangeLeft(t *testing.T) {
+	t.Helper()
+	if out, err := terraformAt(p.url, p.tf, p.dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
+		t.Errorf("there is still something to change: %v\n%s", err, out)
+	}
+}
+
+const byUse = `, "plan": "pay-as-you-go"`
+
+// A CDN that changes its plan, and back, and goes. What only the real provider and the order of its
+// changes can show: AWS does not let go of a firewall or a CDN that is on a plan, and the apply role
+// may not change an origin access control or a plan. And the bucket is opened last, and closed first.
 func TestACDNThroughItsChanges(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("the provider waits for CloudFront")
 	}
-	tf := terraformBinary(t)
-	fake := &fakeCDNs{parts: map[string]string{}, walls: map[string]jsonMap{}, tags: map[string]map[string]string{}, used: map[string]bool{}}
-	server := httptest.NewServer(fake)
-	defer server.Close()
-	dir := t.TempDir()
-	if err := os.CopyFS(filepath.Join(dir, "cdn"), cdn.New().ModuleFS()); err != nil {
-		t.Fatal(err)
-	}
-	const byUse, open = `, "plan": "pay-as-you-go"`, `, "deletion_protection": false`
-	steps := []struct {
-		name, site, inputs string
-		order              []string // of the changes that AWS got
-		never              []string // the start of a change that it did not get
-		summary            string
+	p := newCDNProject(t)
+	for _, s := range []struct {
+		name, inputs string
+		gone         bool
+		order        []string // of the changes that AWS got
+		never        []string // the start of a change that it did not get
+		summary      string
 	}{
-		{"on the Free plan", "site", "", []string{"CreateDistribution", "CreateSubscription"}, []string{"UpdateDistribution"}, "5 added, 0 changed, 0 destroyed"},
-		{"a new rate, and the start page", "site", `, "requests_per_address": 50, "unknown_paths": "start-page"`, []string{"UpdateFunction", "PublishFunction"}, []string{"Cancel", "Create", "Delete", "UpdateDistribution"}, "0 added, 2 changed, 0 destroyed"},
-		{"charged by use", "site", byUse, []string{"CancelSubscription", "UpdateDistribution without", "DeleteWebACL"}, []string{"Create", "DeleteDistribution"}, "0 added, 2 changed, 2 destroyed"},
-		{"back on the Free plan", "site", "", []string{"CreateWebACL", "UpdateDistribution with a", "CreateSubscription"}, []string{"Cancel", "Delete"}, "2 added, 1 changed, 0 destroyed"},
-		{"other names", "web", "", []string{"CancelSubscription", "UpdateDistribution with a", "CreateSubscription"}, []string{"DeleteDistribution", "CreateDistribution", "UpdateFunction"}, "4 added, 1 changed, 4 destroyed"},
-		{"no protection", "web", open, []string{"TagResource"}, []string{"Cancel", "Create", "Delete", "Update"}, "0 added, 1 changed, 0 destroyed"},
-		{"gone", "", "", []string{"CancelSubscription", "DeleteDistribution", "DeleteWebACL"}, []string{"Create"}, "0 added, 0 changed, 5 destroyed"},
-	}
-	// Terraform waits for half a minute for each change that CloudFront puts into effect.
-	writeFiles(t, dir, map[string]string{"cdn/quick_override.tf.json": `{"resource": {"aws_cloudfront_distribution": {"this": {"wait_for_deployment": false}}}}`})
-	for i, s := range steps {
-		module := ""
-		if s.site != "" {
-			name := "demo-dev-" + s.site
-			paths := `, "unknown_paths": "not-found"`
-			if strings.Contains(s.inputs, "unknown_paths") {
-				paths = ""
-			}
-			module = fmt.Sprintf(`,
-"module":{"site":{"source": "./cdn", "function_name": %q, "access_name": %q, "firewall_name": %q, "description": "The web app", "bucket_domain_name": "demo-dev-files.s3.ap-southeast-2.amazonaws.com"%s%s}}`, name, name, name, paths, s.inputs)
-		} else {
+		{"on the Free plan", "", false, []string{"CreateDistribution", "CreateSubscription", "PutBucketPolicy"}, []string{"UpdateDistribution"}, "6 added, 0 changed, 0 destroyed"},
+		{"a new rate, and the start page", `, "requests_per_address": 50, "unknown_paths": "start-page"`, false, []string{"UpdateFunction", "PublishFunction"}, []string{"Cancel", "Create", "Delete", "UpdateDistribution", "Put"}, "0 added, 2 changed, 0 destroyed"},
+		{"charged by use", byUse, false, []string{"CancelSubscription", "UpdateDistribution without", "DeleteWebACL"}, []string{"Create", "DeleteDistribution", "DeleteBucket", "Put"}, "0 added, 2 changed, 2 destroyed"},
+		{"back on the Free plan", "", false, []string{"CreateWebACL", "UpdateDistribution with a", "CreateSubscription"}, []string{"Cancel", "Delete", "Put"}, "2 added, 1 changed, 0 destroyed"},
+		{"no protection", `, "deletion_protection": false`, false, []string{"TagResource"}, []string{"Cancel", "Create", "Delete", "Update", "Put"}, "0 added, 1 changed, 0 destroyed"},
+		{"gone", `, "deletion_protection": false`, true, []string{"DeleteBucketPolicy", "CancelSubscription", "DeleteDistribution", "DeleteWebACL"}, []string{"Create"}, "6 destroyed"},
+	} {
+		p.write(t, s.inputs)
+		var more []string
+		if s.gone {
+			more = []string{"-destroy"}
 			// This is what the provider does first, and would wait for.
-			fake.mu.Lock()
-			fake.parts["distribution E1"] = strings.Replace(fake.parts["distribution E1"], "<Enabled>true</Enabled>", "<Enabled>false</Enabled>", 1)
-			fake.mu.Unlock()
+			p.fake.mu.Lock()
+			p.fake.parts["distribution E1"] = strings.Replace(p.fake.parts["distribution E1"], "<Enabled>true</Enabled>", "<Enabled>false</Enabled>", 1)
+			p.fake.mu.Unlock()
 		}
-		writeFiles(t, dir, map[string]string{"main.tf.json": `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
-"provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}}` + module + `}`})
-		if i == 0 {
-			initTerraform(t, tf, dir)
-		}
-		out, err := terraformAt(server.URL, tf, dir, "apply", "-input=false", "-no-color", "-auto-approve")
-		calls, problems := fake.seen()
-		if err != nil || len(problems) > 0 {
-			t.Fatalf("%s: %v\n%s\n%s\nwrong: %s", s.name, err, out, strings.Join(calls, "\n"), strings.Join(problems, "\n"))
+		calls, out, err := p.apply(t, more...)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", s.name, err, out)
 		}
 		if !inOrder(calls, s.order...) {
 			t.Errorf("%s: want %q in this order in %q", s.name, s.order, calls)
@@ -439,15 +542,89 @@ func TestACDNThroughItsChanges(t *testing.T) {
 		if !strings.Contains(out, s.summary) {
 			t.Errorf("%s: want %s:\n%s", s.name, s.summary, out)
 		}
-		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
-			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
+		if !s.gone {
+			p.noChangeLeft(t)
 		}
 		t.Logf("%s: %q", s.name, calls)
 	}
-	if len(fake.parts)+len(fake.walls)+len(fake.on) != 0 {
-		t.Errorf("left behind: %v, %v, %v", fake.parts, fake.walls, fake.on)
+	if len(p.fake.parts)+len(p.fake.walls)+len(p.fake.on) != 0 {
+		t.Errorf("left behind: %v, %v, %v", p.fake.parts, p.fake.walls, p.fake.on)
 	}
-	t.Logf("the actions that it takes: %v", slices.Sorted(maps.Keys(fake.used)))
+	t.Logf("the actions that it takes: %v", slices.Sorted(maps.Keys(p.fake.used)))
+}
+
+// Terraform makes a part again if a call right after the one that made it failed. AWS refuses two
+// functions, firewalls or origin access controls of one name, and the next deployment must work.
+func TestACDNRecoversFromAPartThatFailed(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"PublishFunction", "DescribeFunction", "GetWebACL", "GetOriginAccessControl"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			p := newCDNProject(t)
+			p.fake.refuse[action] = 1
+			calls, out, err := p.apply(t)
+			if err == nil || !slices.Contains(calls, "refused "+action) || slices.Contains(calls, "PutBucketPolicy") {
+				t.Fatalf("want a failure, and a closed bucket: %v, %q\n%s", err, calls, out)
+			}
+			if calls, out, err = p.apply(t); err != nil || !slices.Contains(calls, "PutBucketPolicy") {
+				t.Fatalf("the next deployment: %v, %q\n%s", err, calls, out)
+			}
+			p.noChangeLeft(t)
+			if len(p.fake.walls) != 1 || len(p.fake.parts) != 5 {
+				t.Errorf("there is one of each, and not %v, %v", p.fake.walls, p.fake.parts)
+			}
+		})
+	}
+}
+
+// A CDN whose creation failed halfway is the one part that needs a person. The pipeline does not let
+// a deployment delete it (check-deletions.sh), so someone does that in the console. Nobody has its
+// address yet, as the bucket is still closed.
+func TestACDNThatFailedIsDeletedByAPerson(t *testing.T) {
+	t.Parallel()
+	p := newCDNProject(t)
+	p.fake.refuse["GetDistribution"] = 1
+	if calls, out, err := p.apply(t); err == nil || !slices.Contains(calls, "refused GetDistribution") || p.fake.parts["policy"] != "" {
+		t.Fatalf("want a failure, and a closed bucket: %v, %q\n%s", err, calls, out)
+	}
+	if out, err := terraformAt(p.url, p.tf, p.dir, "plan", "-input=false", "-no-color"); err != nil || !strings.Contains(out, "is tainted, so must be replaced") {
+		t.Fatalf("want a plan that would replace it: %v\n%s", err, out)
+	}
+	delete(p.fake.parts, "distribution E1")
+	if calls, out, err := p.apply(t); err != nil || !inOrder(calls, "CreateDistribution", "CreateSubscription", "PutBucketPolicy") {
+		t.Fatalf("the next deployment: %v, %q\n%s", err, calls, out)
+	}
+	p.noChangeLeft(t)
+}
+
+// An account has three Free plans. Without one the CDN would be charged by use, so nobody may
+// reach the files until someone has chosen that.
+func TestACDNWithoutItsFreePlanStaysClosed(t *testing.T) {
+	t.Parallel()
+	p := newCDNProject(t)
+	p.fake.refuse["CreateSubscription"] = -1
+	for _, when := range []string{"at first", "again"} {
+		calls, out, err := p.apply(t)
+		if err == nil || p.fake.parts["distribution E1"] == "" || p.fake.parts["policy"] != "" {
+			t.Fatalf("%s: want a CDN, and a closed bucket: %v, %q\n%s", when, err, calls, out)
+		}
+	}
+	p.write(t, byUse)
+	if calls, out, err := p.apply(t); err != nil || !inOrder(calls, "UpdateDistribution without", "PutBucketPolicy") {
+		t.Fatalf("charged by use: %v, %q\n%s", err, calls, out)
+	}
+	p.noChangeLeft(t)
+	// One that is open stays open, whatever becomes of the plan.
+	p.write(t, "")
+	calls, out, err := p.apply(t)
+	if err == nil || p.fake.parts["policy"] == "" || slices.Contains(calls, "PutBucketPolicy") {
+		t.Fatalf("a move to the Free plan that is refused: %v, %q\n%s", err, calls, out)
+	}
+	p.fake.refuse["CreateSubscription"] = 0
+	if calls, out, err := p.apply(t); err != nil || len(p.fake.on) != 2 {
+		t.Fatalf("a Free plan is free again: %v, %q\n%s", err, calls, out)
+	}
+	p.noChangeLeft(t)
 }
 
 func fromBase64(s string) []byte {

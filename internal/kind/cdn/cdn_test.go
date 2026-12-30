@@ -71,7 +71,7 @@ func TestNameNeeds(t *testing.T) {
 	want := []naming.Need{
 		{Input: "function_name", Label: "CloudFront function", Namespace: "aws/cloudfront-function/123456789012", Shape: short},
 		{Input: "access_name", Label: "origin access control", Namespace: "aws/cloudfront-origin-access-control/123456789012", Shape: short},
-		{Input: "firewall_name", Label: "firewall", Namespace: "aws/wafv2-global-web-acl/123456789012", Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
+		{Input: "firewall_name", Label: "firewall", Namespace: "aws/wafv2-global-web-acl/123456789012", Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 101}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
