@@ -188,7 +188,7 @@ func TestTheModuleHasRdksOwnValuesForEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := strings.Join(strings.Fields(string(b)), " ")
-	for _, f := range append(eventbus.RetryPolicy().Entry, eventbus.AlarmPolicy().Entry...) {
+	for _, f := range append(eventbus.RetryPolicy().Entry, eventbus.SenderAlarms().Entry...) {
 		if want := fmt.Sprintf("%s = optional(number, %v)", f.Name, f.RdkDefault); !strings.Contains(module, want) {
 			t.Errorf("the module does not have %s", want)
 		}

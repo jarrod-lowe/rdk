@@ -316,8 +316,10 @@ func TestRegisteredFieldsAreCoherent(t *testing.T) {
 			}
 		}
 		if o, ok := k.(kind.Offerer); ok {
-			for _, p := range fieldProblems(k.Name()+" offer", o.Offer().Settings) {
-				t.Error(p)
+			for _, offers := range kind.OffersOf(o) {
+				for _, p := range fieldProblems(k.Name()+" offer", offers.Settings) {
+					t.Error(p)
+				}
 			}
 		}
 	}

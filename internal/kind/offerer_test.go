@@ -21,8 +21,10 @@ func offerProblems(kinds []Kind) []string {
 		if !ok {
 			continue
 		}
-		if err := o.Offer().Validate(); err != nil {
-			out = append(out, k.Name()+": "+err.Error())
+		for _, offers := range OffersOf(o) {
+			if err := offers.Validate(); err != nil {
+				out = append(out, k.Name()+": "+err.Error())
+			}
 		}
 	}
 	return out
@@ -112,7 +114,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-addresses":  {true, false},
 		"external-api":        {true, false},
 		"external-user-pool":  {true, false},
-		"queue":               {true, false},
+		"queue":               {true, true},
 		"event-bus":           {true, false},
 		"live-updates":        {true, false},
 	} {
