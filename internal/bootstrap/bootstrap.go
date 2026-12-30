@@ -90,7 +90,8 @@ func hashOf(b []byte) string {
 // alarms that each environment names raise it (DD-58): roles from before cannot read such a
 // topic, which only the pipeline's check of its subscribers does, and that then says so. Version 17's
 // can neither make a dashboard nor read one (DD-62). No version of main's is 18 to 24.
-const RolesVersion = 25
+// Version 25's boundary refuses rdk's own function the numbers of CDNs (DD-65).
+const RolesVersion = 32
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

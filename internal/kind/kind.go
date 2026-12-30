@@ -7,11 +7,14 @@ package kind
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -278,6 +281,29 @@ type Alarmer interface {
 func AlarmsOf(k Kind, attrs map[string]any) bool {
 	a, ok := k.(Alarmer)
 	return ok && a.MakesAlarms(attrs)
+}
+
+// InputHelperFunction is the module input of a HelperUser that receives the function's name. The spine fills it.
+const InputHelperFunction = "helper_function"
+
+// HelperUser is an optional capability of a Resource: its module needs a function of rdk's own, which
+// the project has once, for all the definitions that need it (DD-65). The root calls the function's
+// module beside theirs, so it comes with the first of them and goes with the last.
+type HelperUser interface {
+	Resource
+	Helper() helper.Helper
+}
+
+// HelpersOf is the helpers that definitions of these kinds need, each once, sorted by name.
+func HelpersOf(kinds []Kind) []helper.Helper {
+	var out []helper.Helper
+	for _, k := range kinds {
+		if u, ok := k.(HelperUser); ok {
+			out = append(out, u.Helper())
+		}
+	}
+	slices.SortFunc(out, func(a, b helper.Helper) int { return strings.Compare(a.Name, b.Name) })
+	return slices.CompactFunc(out, func(a, b helper.Helper) bool { return a.Name == b.Name })
 }
 
 // OutputDashboard is the output of a Shown's module. It is an object with alarms, a list of the ARNs of

@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
+	"github.com/jarrod-lowe/rdk/internal/kind/cdnnumbers"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -33,6 +36,7 @@ const (
 	defaultPlan       = free
 	defaultRequests   = 2000
 	defaultProtection = true
+	defaultErrors     = 5
 )
 
 // Kind is the cdn resource kind.
@@ -85,9 +89,20 @@ func (Kind) Schema() schema.Kind {
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the CDN is stopped. Default true. To delete a CDN, set this to false and deploy, and then remove the definition and deploy again. Its address is then gone for good.",
 				Example:     "false"},
+			alarm.PolicyField("the CDN", fmt.Sprintf("%d answers in the 500s within 5 minutes", defaultErrors), "",
+				alarm.Count("errors", defaultErrors, "answers in the 500s within 5 minutes")),
 		},
 	}
 }
+
+// MakesAlarms: every CDN has one, for its answers in the 500s.
+func (Kind) MakesAlarms(map[string]any) bool { return true }
+
+// ShownOnDashboard marks the module as one that says what the dashboard shows of a CDN.
+func (Kind) ShownOnDashboard() {}
+
+// Helper is what the alarm asks for its number, as an alarm cannot look in another Region (DD-65).
+func (Kind) Helper() helper.Helper { return cdnnumbers.New() }
 
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
 func (k Kind) ModuleFS() fs.FS { return k.module }
@@ -117,10 +132,12 @@ func (Kind) References(attrs map[string]any) []offer.Reference {
 }
 
 // NameInputs lists the inputs NameNeeds fills.
-func (Kind) NameInputs() []string { return []string{"access_name", "firewall_name", "function_name"} }
+func (Kind) NameInputs() []string {
+	return []string{"access_name", "errors_alarm_name", "firewall_name", "function_name"}
+}
 
 // NameNeeds is the names of the parts, as a distribution has none. Each is of the whole account,
-// in no Region. The firewall's is asked for without the Free plan too, so that a change of plan
+// in no Region, but for the alarm's. The firewall's is asked for without the Free plan too, so that a change of plan
 // brings no surprise, and is the start of a name: AWS takes 128 characters, and Terraform's
 // provider adds 26 after a dash. AWS's limits:
 // https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CreateFunction.html
@@ -143,7 +160,11 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 		out = append(out, naming.Need{Input: n.input, Label: n.label, Namespace: ns,
 			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: n.longest}})
 	}
-	return out, nil
+	errors, err := alarm.Need(env, "errors_alarm_name", "alarm for errors", "errors")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, errors), nil
 }
 
 const outputURL = "url"
@@ -166,6 +187,8 @@ const catalogueText = "Each CDN serves the files of one bucket to everyone, over
 	"A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.\n" +
 	"The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give\n" +
 	"`index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.\n\n" +
+	"Each has an alarm for its answers in the 500s: see \"Alarms\" above. A site that nobody can reach has no visits,\n" +
+	"and so sets nothing off.\n\n" +
 	"AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the\n" +
 	"AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its\n" +
 	"firewall are then there, and are charged by use, about US$6 a month or more. So choose `plan: pay-as-you-go`\n" +

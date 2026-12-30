@@ -246,6 +246,11 @@ rdk makes these by itself, in every environment:
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
+  of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
+  and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
+  function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
+  can reach sets nothing off, as it has no visits.
 
 An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is

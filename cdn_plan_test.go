@@ -29,6 +29,7 @@ type fakeCDNs struct {
 	parts    map[string]string  // what is there, as AWS got it: by its type and its id or name
 	walls    map[string]jsonMap // the firewalls, by id
 	tags     map[string]map[string]string
+	alarms   fakeAlarms
 	on       []string  // the ARNs on the Free plan; none if there is no plan
 	ended    time.Time // when the last plan ended, which CloudFront learns fakeLag later
 	made     int
@@ -93,6 +94,13 @@ func (f *fakeCDNs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	raw, _ := io.ReadAll(r.Body)
 	body := string(raw)
+	if action := cloudWatchAction(r); action != "" {
+		f.note("cloudwatch:"+action, "")
+		if !f.alarms.answer(w, action, raw) {
+			f.wrong("not known here: %s", action)
+		}
+		return
+	}
 	switch target := r.Header.Get("X-Amz-Target"); {
 	case strings.HasPrefix(target, "AWSWAF_"):
 		_, action, _ := strings.Cut(target, ".")
@@ -489,7 +497,7 @@ func quickCDN(t *testing.T, seconds string) fstest.MapFS {
 
 func newCDNProject(t *testing.T) *cdnProject {
 	t.Helper()
-	fake := &fakeCDNs{parts: map[string]string{}, walls: map[string]jsonMap{}, tags: map[string]map[string]string{}, used: map[string]bool{}, refuse: map[string]int{}}
+	fake := &fakeCDNs{parts: map[string]string{}, walls: map[string]jsonMap{}, alarms: fakeAlarms{}, tags: map[string]map[string]string{}, used: map[string]bool{}, refuse: map[string]int{}}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	p := &cdnProject{fake: fake, url: server.URL, tf: terraformBinary(t), dir: t.TempDir()}
@@ -512,7 +520,7 @@ func (p *cdnProject) write(t *testing.T, inputs string) {
 	writeFiles(t, p.dir, map[string]string{"main.tf.json": `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
 "resource":{"aws_s3_bucket_policy":{"open":{"bucket":"demo-dev-files","policy":"{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"cloudfront.amazonaws.com\"},\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::demo-dev-files/*\",\"Condition\":{\"StringEquals\":{\"AWS:SourceArn\":\"${module.site.arn}\"}}}]}"}}},
-"module":{"site":{"source": "./cdn", "function_name": "demo-dev-site", "access_name": "demo-dev-site", "firewall_name": "demo-dev-site", "description": "The web app", "bucket_domain_name": "demo-dev-files.s3.ap-southeast-2.amazonaws.com"` + inputs + `}}}`})
+"module":{"site":{"source": "./cdn", "function_name": "demo-dev-site", "access_name": "demo-dev-site", "firewall_name": "demo-dev-site", "errors_alarm_name": "demo-dev-site-errors", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call", "helper_function": "demo-dev-rdk-cdn-numbers", "description": "The web app", "bucket_domain_name": "demo-dev-files.s3.ap-southeast-2.amazonaws.com"` + inputs + `}}}`})
 }
 
 // apply is a deployment, and the changes that AWS got.
@@ -551,12 +559,14 @@ func TestACDNThroughItsChanges(t *testing.T) {
 		never        []string // the start of a change that it did not get
 		summary      string
 	}{
-		{"on the Free plan", "", false, []string{"CreateDistribution", "CreateSubscription", "PutBucketPolicy"}, []string{"UpdateDistribution"}, "7 added, 0 changed, 0 destroyed"},
+		{"on the Free plan", "", false, []string{"CreateDistribution", "CreateSubscription", "PutBucketPolicy"}, []string{"UpdateDistribution"}, "8 added, 0 changed, 0 destroyed"},
 		{"a new rate, and the start page", `, "requests_per_address": 50, "unknown_paths": "start-page"`, false, []string{"UpdateFunction", "PublishFunction"}, []string{"Cancel", "Create", "Delete", "UpdateDistribution", "Put"}, "0 added, 2 changed, 0 destroyed"},
 		{"charged by use", byUse, false, []string{"CancelSubscription", "UpdateDistribution without", "DeleteWebACL"}, []string{"Create", "DeleteDistribution", "DeleteBucket", "Put"}, "0 added, 2 changed, 3 destroyed"},
 		{"back on the Free plan", "", false, []string{"CreateWebACL", "UpdateDistribution with a", "CreateSubscription"}, []string{"Cancel", "Delete", "Put"}, "3 added, 1 changed, 0 destroyed"},
+		{"a later alarm", `, "alarm": {"errors": 50, "send": false}`, false, []string{"PutMetricAlarm"}, []string{"Cancel", "Create", "Delete", "Update", "PutBucket"}, "0 added, 1 changed, 0 destroyed"},
+		{"the alarm as it was", "", false, []string{"PutMetricAlarm"}, []string{"Cancel", "Create", "Delete", "Update", "PutBucket"}, "0 added, 1 changed, 0 destroyed"},
 		{"no protection", `, "deletion_protection": false`, false, []string{"TagResource"}, []string{"Cancel", "Create", "Delete", "Update", "Put"}, "0 added, 1 changed, 0 destroyed"},
-		{"gone", `, "deletion_protection": false`, true, []string{"DeleteBucketPolicy", "CancelSubscription", "DeleteDistribution", "DeleteWebACL"}, []string{"Create"}, "7 destroyed"},
+		{"gone", `, "deletion_protection": false`, true, []string{"DeleteBucketPolicy", "CancelSubscription", "DeleteDistribution", "DeleteWebACL"}, []string{"Create"}, "8 destroyed"},
 	} {
 		p.write(t, s.inputs)
 		var more []string
@@ -587,8 +597,8 @@ func TestACDNThroughItsChanges(t *testing.T) {
 		}
 		t.Logf("%s: %q", s.name, calls)
 	}
-	if len(p.fake.parts)+len(p.fake.walls)+len(p.fake.on) != 0 {
-		t.Errorf("left behind: %v, %v, %v", p.fake.parts, p.fake.walls, p.fake.on)
+	if len(p.fake.parts)+len(p.fake.walls)+len(p.fake.on)+len(p.fake.alarms) != 0 {
+		t.Errorf("left behind: %v, %v, %v, %v", p.fake.parts, p.fake.walls, p.fake.on, p.fake.alarms)
 	}
 	t.Logf("the actions that it takes: %v", slices.Sorted(maps.Keys(p.fake.used)))
 }

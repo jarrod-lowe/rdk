@@ -1279,7 +1279,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
-	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. The dashboard (DD-62) took it to 41,477. The rest of the 51,200 is for what the definitions add: their
+	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. The dashboard (DD-62) took it to 41,477, and the alarm of a CDN (DD-65) to 41,609. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 42000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
@@ -1294,7 +1294,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 25, "7ec8e6229350a55aca342c7de2009a2f68a3c0454f4260723c8242d25ec6a122"
+	const version, hash = 32, "0fbb4cb92f5a1dd5928aba99b7c852de40caebb62cf213cd2e58e1af9971445d"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1321,6 +1321,9 @@ func boundaryCases() []policyCase {
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
 		{"ask for credentials that can do less", true, "sts:GetScopedCredentials", "*", none},
+		{"read numbers, whose they are being no matter", true, "cloudwatch:GetMetricStatistics", "*", none},
+		{"read them in the way that costs from the first, or find out which there are", false, "cloudwatch:GetMetricData cloudwatch:ListMetrics cloudwatch:GetMetricWidgetImage", "*", own},
+		{"change alarms, dashboards or numbers", false, "cloudwatch:PutMetricAlarm cloudwatch:DeleteAlarms cloudwatch:DisableAlarmActions cloudwatch:SetAlarmState cloudwatch:PutDashboard cloudwatch:PutMetricData", "*", own},
 		{"use its buckets' objects", true, objects, bucketARN + "acme-dev-photos/a/b", own},
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},

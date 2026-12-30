@@ -116,6 +116,7 @@ func TestAlarmsNeedATopic(t *testing.T) {
 		"the one with a topic sends none":   {quiet("{ default: true, dev: false }"), topic, sydney, []string{"prod"}},
 		"none sends":                        {quiet("{ default: false }"), sydney, sydney, nil},
 		"a queue without a function":        {map[string]string{"rdk/spending.yaml": "kind: queue\nname: spending\ndescription: d\n", "rdk/enrich.yaml": noAlarms["rdk/enrich.yaml"]}, sydney, sydney, nil},
+		"a CDN has one":                     {map[string]string{"rdk/spending.yaml": servedYAML("spending", "enrich"), "rdk/enrich.yaml": cdnYAML("enrich", "spending")}, topic, sydney, []string{"prod"}},
 		"nothing has an alarm":              {noAlarms, sydney, sydney, nil},
 		"only alarms that rdk makes itself": {map[string]string{"rdk/spending.yaml": noAlarms["rdk/spending.yaml"]}, sydney, topic, []string{"dev"}},
 	} {

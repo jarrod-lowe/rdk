@@ -27,12 +27,23 @@
     }
   },
   "module": {
+    "rdk_cdn_numbers": {
+      "log_group_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/cdn-numbers"
+    },
     "site": {
       "access_name": "${replace(replace(var.names[\"site\"][\"access_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "bucket_domain_name": "${module.site-files.regional_domain_name}",
       "description": "The web app, for everyone",
+      "errors_alarm_name": "${replace(replace(var.names[\"site\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "helper_function": "${module.rdk_cdn_numbers.function_name}",
       "source": "./modules/cdn",
       "unknown_paths": "start-page"
     },

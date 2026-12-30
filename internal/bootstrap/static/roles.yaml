@@ -1151,6 +1151,14 @@ Resources:
             Effect: Allow
             Action: sts:GetScopedCredentials
             Resource: "*"
+          # What rdk's own function reads for the alarms of CDNs, whose numbers are in another
+          # region (DD-65). AWS has no resource and no tags for it, so it is every number of the
+          # account. It shows numbers only: no log, and nothing of what is stored. No
+          # connection grants it, and a definition's `access` with it still needs approval.
+          - Sid: ReadNumbers
+            Effect: Allow
+            Action: cloudwatch:GetMetricStatistics
+            Resource: "*"
           # What connections to buckets grant. "If exists", because a new bucket's
           # tags do not count until its access control by tag is on. Another
           # project's bucket whose name overlaps is refused by its tags, but only
@@ -1267,7 +1275,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "25"
+    Value: "32"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:

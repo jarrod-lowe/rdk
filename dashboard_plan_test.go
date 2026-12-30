@@ -82,6 +82,24 @@ run "regions" {
   }
 }
 
+# No visits are no errors, so a percentage is 0 then too.
+run "percentages" {
+  variables {
+    shown = { site = { lines = { cdn_errors = [{ namespace = "AWS/CloudFront", metric = "5xxErrorRate", dimensions = { DistributionId = "E1", Region = "Global" }, region = "us-east-1" }] } } }
+  }
+  assert {
+    condition = jsonencode(jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets[1].properties.metrics) == jsonencode([
+      ["AWS/CloudFront", "5xxErrorRate", "DistributionId", "E1", "Region", "Global", { id = "m0", region = "us-east-1", visible = false }],
+      [{ expression = "FILL(m0, 0)", label = "site", region = "us-east-1" }],
+    ]) && jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets[1].properties.stat == "Average"
+    error_message = "the lines are ${jsonencode(jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets[1].properties.metrics)}"
+  }
+  assert {
+    condition     = jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets[1].properties.yAxis.left == { min = 0, label = "% of visits", showUnits = false }
+    error_message = "the graph does not say that these are percentages"
+  }
+}
+
 # AWS takes 100 alarms in one widget.
 run "many_alarms" {
   variables {
@@ -196,6 +214,15 @@ mock_provider "aws" {
   mock_resource "aws_apigatewayv2_api" {
     defaults = { id = "a1b2c3", arn = "arn:aws:apigateway:ap-southeast-2::/apis/a1b2c3", execution_arn = "arn:aws:execute-api:ap-southeast-2:123456789012:a1b2c3", region = "ap-southeast-2" }
   }
+  mock_resource "aws_cloudfront_distribution" {
+    defaults = { id = "E1", arn = "arn:aws:cloudfront::123456789012:distribution/E1", domain_name = "d1.cloudfront.net" }
+  }
+  mock_resource "aws_cloudfront_function" {
+    defaults = { arn = "arn:aws:cloudfront::123456789012:function/x" }
+  }
+  mock_resource "aws_wafv2_web_acl" {
+    defaults = { arn = "arn:aws:wafv2:us-east-1:123456789012:global/webacl/x/0f" }
+  }
   mock_resource "aws_cloudwatch_log_group" {
     defaults = { arn = "arn:aws:logs:ap-southeast-2:123456789012:log-group:x" }
   }
@@ -264,19 +291,22 @@ func TestADashboardOfAWholeProject(t *testing.T) {
 	t.Logf("%s", page)
 	want := []string{
 		"0,0 24x3 text",
-		"0,3 24x4 alarm of 6",
-		"0,7 8x6 metric Sum [Count a1b2c3 core]",
-		"8,7 8x6 metric Sum [5xx a1b2c3 core]",
-		"16,7 8x6 metric p95 [Latency a1b2c3 core]",
-		"0,13 6x6 metric Sum [Invocations demo-dev-api api] [Invocations demo-dev-worker worker]",
-		"6,13 6x6 metric Sum [Errors demo-dev-api api] [Errors demo-dev-worker worker]",
-		"12,13 6x6 metric Sum [Throttles demo-dev-api api] [Throttles demo-dev-worker worker]",
-		"18,13 6x6 metric p95 [Duration demo-dev-api api] [Duration demo-dev-worker worker]",
-		"0,19 8x6 metric Maximum [ApproximateNumberOfMessagesVisible demo-dev-archive archive] [ApproximateNumberOfMessagesVisible demo-dev-jobs jobs]",
-		"8,19 8x6 metric Maximum [ApproximateAgeOfOldestMessage demo-dev-archive archive] [ApproximateAgeOfOldestMessage demo-dev-jobs jobs]",
-		"16,19 8x6 metric Maximum [ApproximateNumberOfMessagesVisible demo-dev-jobs-set-aside jobs]",
-		"0,25 12x6 metric Sum [ConsumedReadCapacityUnits demo-dev-main main reads] [ConsumedWriteCapacityUnits demo-dev-main main writes]",
-		"12,25 12x6 metric Sum [ReadThrottleEvents demo-dev-main main reads] [WriteThrottleEvents demo-dev-main main writes]",
+		"0,3 24x4 alarm of 7",
+		"0,7 8x6 metric Sum [Requests Global site]",
+		"8,7 8x6 metric Average [5xxErrorRate Global site]",
+		"16,7 8x6 metric Average [4xxErrorRate Global site]",
+		"0,13 8x6 metric Sum [Count a1b2c3 core]",
+		"8,13 8x6 metric Sum [5xx a1b2c3 core]",
+		"16,13 8x6 metric p95 [Latency a1b2c3 core]",
+		"0,19 6x6 metric Sum [Invocations demo-dev-api api] [Invocations demo-dev-worker worker]",
+		"6,19 6x6 metric Sum [Errors demo-dev-api api] [Errors demo-dev-worker worker]",
+		"12,19 6x6 metric Sum [Throttles demo-dev-api api] [Throttles demo-dev-worker worker]",
+		"18,19 6x6 metric p95 [Duration demo-dev-api api] [Duration demo-dev-worker worker]",
+		"0,25 8x6 metric Maximum [ApproximateNumberOfMessagesVisible demo-dev-archive archive] [ApproximateNumberOfMessagesVisible demo-dev-jobs jobs]",
+		"8,25 8x6 metric Maximum [ApproximateAgeOfOldestMessage demo-dev-archive archive] [ApproximateAgeOfOldestMessage demo-dev-jobs jobs]",
+		"16,25 8x6 metric Maximum [ApproximateNumberOfMessagesVisible demo-dev-jobs-set-aside jobs]",
+		"0,31 12x6 metric Sum [ConsumedReadCapacityUnits demo-dev-main main reads] [ConsumedWriteCapacityUnits demo-dev-main main writes]",
+		"12,31 12x6 metric Sum [ReadThrottleEvents demo-dev-main main reads] [WriteThrottleEvents demo-dev-main main writes]",
 	}
 	if diff := cmp.Diff(want, pageOf(t, string(page))); diff != "" {
 		t.Error(diff)

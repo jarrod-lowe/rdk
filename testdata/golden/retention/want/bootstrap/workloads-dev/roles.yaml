@@ -862,6 +862,10 @@ Resources:
             Effect: Allow
             Action: sts:GetScopedCredentials
             Resource: "*"
+          - Sid: ReadNumbers
+            Effect: Allow
+            Action: cloudwatch:GetMetricStatistics
+            Resource: "*"
           - Sid: UseOwnBuckets
             Effect: Allow
             Action:
@@ -950,7 +954,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "25"
+    Value: "32"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -962,4 +966,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "7ec8e6229350a55aca342c7de2009a2f68a3c0454f4260723c8242d25ec6a122"
+    Value: "0fbb4cb92f5a1dd5928aba99b7c852de40caebb62cf213cd2e58e1af9971445d"

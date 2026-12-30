@@ -13,13 +13,18 @@ import (
 // moduleBlocks is every block of a kind's module, but for its tests.
 func moduleBlocks(t *testing.T, r Resource) hclsyntax.Blocks {
 	t.Helper()
-	files, err := fs.Glob(r.ModuleFS(), "*.tf")
+	return blocksOf(t, r.ModuleFS())
+}
+
+func blocksOf(t *testing.T, module fs.FS) hclsyntax.Blocks {
+	t.Helper()
+	files, err := fs.Glob(module, "*.tf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out hclsyntax.Blocks
 	for _, name := range files {
-		b, err := fs.ReadFile(r.ModuleFS(), name)
+		b, err := fs.ReadFile(module, name)
 		if err != nil {
 			t.Fatal(err)
 		}

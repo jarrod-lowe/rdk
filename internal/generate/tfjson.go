@@ -9,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -286,6 +287,11 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		if u, ok := r.(kind.HelperUser); ok {
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputHelperFunction: "${module." + u.Helper().Call() + "." + helper.Output + "}"}); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		if _, shows := r.(kind.Dashboard); shows {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputShown: shownBy(defs)}); err != nil {
 				return tfRoot{}, err
@@ -300,6 +306,17 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			tested[d.Name] = "${module." + d.Name + "." + kind.OutputTests + "}"
 		}
 		modules[d.Name] = call
+	}
+	for _, h := range helpersOf(defs) {
+		inputs := roleInputs()
+		for _, in := range helper.NameInputs() {
+			inputs[in] = nameExpression(h.Call(), in)
+		}
+		call, err := newModuleCall(moduleDir(h.Name), inputs)
+		if err != nil {
+			return tfRoot{}, fmt.Errorf("the helper %q: %w", h.Name, err)
+		}
+		modules[h.Call()] = call
 	}
 	if len(tested) > 0 {
 		outputs[pipeline.DeployTestsOutput] = map[string]any{"value": tested,
@@ -566,6 +583,13 @@ func checkNames(defs []parse.Definition, graph connect.Graph, env naming.Environ
 		for _, in := range inputs {
 			if _, have := names.Get(env.Name, d.Name, in); !have {
 				return fmt.Errorf("%s: internal error: no name for input %q of %q in environment %q", d.File, in, d.Name, env.Name)
+			}
+		}
+	}
+	for _, h := range helpersOf(defs) {
+		for _, in := range helper.NameInputs() {
+			if _, have := names.Get(env.Name, h.Call(), in); !have {
+				return fmt.Errorf("internal error: no name for input %q of the helper %q in environment %q", in, h.Name, env.Name)
 			}
 		}
 	}

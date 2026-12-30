@@ -14,6 +14,11 @@ locals {
   # without graphs.
   rows = [
     [
+      { graph = "cdn_visits", stat = "Sum", title = "CDN visits" },
+      { graph = "cdn_errors", stat = "Average", title = "CDN answers in the 500s", unit = "% of visits" },
+      { graph = "cdn_refused", stat = "Average", title = "CDN answers in the 400s", unit = "% of visits" },
+    ],
+    [
       { graph = "api_calls", stat = "Sum", title = "API calls" },
       { graph = "api_errors", stat = "Sum", title = "API answers in the 500s" },
       { graph = "api_time", stat = "p95", title = "API time to answer (95% are faster)" },
@@ -35,6 +40,9 @@ locals {
     ],
   ]
   graphs = [for g in flatten(local.rows) : g.graph]
+
+  # A count, or a part of one in percent.
+  filled = ["Average", "Sum"]
 
   # AWS's sizes: a page is 24 columns wide, and an alarm widget has at most 100 alarms.
   columns         = 24
@@ -106,14 +114,19 @@ locals {
         period = 300
         # AWS wants one for the graph. Each line has its own, as CloudFront's numbers are only in us-east-1.
         region = data.aws_region.current.region
-        yAxis  = { left = { min = 0 } }
+        yAxis = { left = { for k, v in {
+          min       = 0
+          label     = try(g.unit, null)
+          showUnits = can(g.unit) ? false : null
+        } : k => v if v != null } }
         # AWS has no number for a time when nothing happened. In a count that is a 0. Without it, one
         # failure on a quiet day would be a dot that nobody sees (measured), and not a line that goes up.
-        # So a count is a hidden metric, and an expression that fills it.
+        # So a count is a hidden metric, and an expression that fills it. The same
+        # holds for a part in percent: no visits are no errors.
         metrics = concat(
-          [for n, l in local.lines[g.graph] : concat(l.name, [{ label = l.label, region = l.region }]) if g.stat != "Sum"],
-          [for n, l in local.lines[g.graph] : concat(l.name, [{ id = "m${n}", visible = false, region = l.region }]) if g.stat == "Sum"],
-          [for n, l in local.lines[g.graph] : [{ expression = "FILL(m${n}, 0)", label = l.label, region = l.region }] if g.stat == "Sum"],
+          [for n, l in local.lines[g.graph] : concat(l.name, [{ label = l.label, region = l.region }]) if !contains(local.filled, g.stat)],
+          [for n, l in local.lines[g.graph] : concat(l.name, [{ id = "m${n}", visible = false, region = l.region }]) if contains(local.filled, g.stat)],
+          [for n, l in local.lines[g.graph] : [{ expression = "FILL(m${n}, 0)", label = l.label, region = l.region }] if contains(local.filled, g.stat)],
         )
       }
     }]]),

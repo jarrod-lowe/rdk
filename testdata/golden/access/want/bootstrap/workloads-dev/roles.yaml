@@ -903,6 +903,10 @@ Resources:
             Effect: Allow
             Action: sts:GetScopedCredentials
             Resource: "*"
+          - Sid: ReadNumbers
+            Effect: Allow
+            Action: cloudwatch:GetMetricStatistics
+            Resource: "*"
           - Sid: UseOwnBuckets
             Effect: Allow
             Action:
@@ -1012,7 +1016,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "25"
+    Value: "32"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -1024,7 +1028,7 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "944fd389447a45a7df51742695921d79da27312567a683f1606214a180583512"
+    Value: "58b6d53395da55b66e0ab4f29c458372c9cabea92c8f823aec5437f176d86f78"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -1032,6 +1036,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "7ec8e6229350a55aca342c7de2009a2f68a3c0454f4260723c8242d25ec6a122"
+    Value: "0fbb4cb92f5a1dd5928aba99b7c852de40caebb62cf213cd2e58e1af9971445d"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

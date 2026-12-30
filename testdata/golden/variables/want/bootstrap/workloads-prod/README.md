@@ -527,7 +527,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   this environment's buckets, and get, query, write and delete rows in its tables,
   but never scan one, send, receive and delete messages in its queues, call HTTP APIs, and add, list
   and delete the secrets of the apps in its user pools, for the tests of a deployment to log
-  in (a list never shows a secret). It cannot use this environment's state bucket. The
+  in (a list never shows a secret), and read any number that CloudWatch has for the account, which
+  rdk's own function does for the alarms of CDNs. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 
