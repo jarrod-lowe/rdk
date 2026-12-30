@@ -12,9 +12,10 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 )
 
-// AWS has a stage's settings only for routes that are there. So an open call's route comes before
-// the stage has its limit, and goes after. Each change is one apply, which AWS never refuses,
-// and nothing is left to change after it.
+// AWS takes a stage's settings only for routes that are there. So an open call's route comes before
+// the stage has its limit. A route that goes leaves its settings, which the provider then deletes.
+// Each change is one apply, which AWS never refuses, but for a new name for a path's variable.
+// Nothing is left to change after it.
 func TestOpenCallsComeAndGo(t *testing.T) {
 	t.Parallel()
 	fake := &fakeAPIs{parts: map[string]map[string]jsonMap{"apis": {}, "integrations": {}, "authorizers": {}, "routes": {}, "stages": {}}}
@@ -53,11 +54,15 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 		{"one is opened", both, jsonMap{"GET /a": role, "GET /b": open("b")}, jsonMap{"GET /b": jsonMap{}}, []string{"PATCH routes", "PATCH stages"}},
 		{"another is added", both, jsonMap{"GET /a": role, "GET /b": open("b"), "GET /c": open("b")}, jsonMap{"GET /b": jsonMap{}, "GET /c": jsonMap{"requests_per_second": 7, "burst": 9}}, []string{"POST routes", "PATCH stages"}},
 		{"one is closed", both, jsonMap{"GET /a": role, "GET /b": role, "GET /c": open("b")}, jsonMap{"GET /c": jsonMap{}}, []string{"PATCH routes", "PATCH stages"}},
-		{"one is opened, and another removed", both, jsonMap{"GET /a": role, "GET /b": open("b")}, jsonMap{"GET /b": jsonMap{}}, []string{"PATCH routes", "DELETE settings GET /c", "PATCH stages", "DELETE routes"}},
-		{"the last is removed, with its function", arns, jsonMap{"GET /a": role}, nil, []string{"DELETE settings GET /b", "PATCH stages", "DELETE routes", "DELETE integrations"}},
+		{"one is opened, and another removed", both, jsonMap{"GET /a": role, "GET /b": open("b")}, jsonMap{"GET /b": jsonMap{}}, []string{"DELETE routes", "DELETE settings GET /c", "PATCH stages"}},
+		{"the last is removed, with its function", arns, jsonMap{"GET /a": role}, nil, []string{"DELETE routes", "DELETE settings GET /b", "PATCH stages"}},
 		{"one is added with its function", both, jsonMap{"GET /a": role, "GET /c": open("b")}, jsonMap{"GET /c": jsonMap{}}, []string{"POST integrations", "POST routes", "PATCH stages"}},
 		{"the last is closed", both, jsonMap{"GET /a": role, "GET /c": jsonMap{"function": "b", "authorization": "AWS_IAM"}}, nil, []string{"PATCH routes", "DELETE settings GET /c", "PATCH stages"}},
-		{"one is opened again, to be there at the end", both, jsonMap{"GET /a": role, "GET /c": open("b")}, jsonMap{"GET /c": jsonMap{}}, []string{"PATCH routes", "PATCH stages"}},
+		{"a call with a variable is opened", both, jsonMap{"GET /a/{id}": role, "GET /c/{id}": open("b")}, jsonMap{"GET /c/{id}": jsonMap{}}, []string{"POST routes", "PATCH stages"}},
+		// Terraform puts no order in the old route and the new one, so AWS may refuse the first try. The
+		// second has to work.
+		{"the variables get other names", both, jsonMap{"GET /a/{name}": role, "GET /c/{name}": open("b")}, jsonMap{"GET /c/{name}": jsonMap{}}, []string{"DELETE settings GET /c/{id}", "PATCH stages"}},
+		{"one is opened again, to be there at the end", both, jsonMap{"GET /a": role, "GET /c": open("b")}, jsonMap{"GET /c": jsonMap{}}, []string{"POST routes", "PATCH stages"}},
 	} {
 		inputs := jsonMap{"functions": s.functions, "routes": s.routes, "document_function": "a"}
 		if s.open != nil {
@@ -68,6 +73,10 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 			initTerraform(t, tf, dir)
 		}
 		out, err := terraformAt(server.URL, tf, dir, "apply", "-auto-approve", "-input=false", "-no-color")
+		if strings.HasPrefix(s.name, "the variables") && err != nil && strings.Contains(out, "has a conflicting variable") {
+			t.Logf("%s: refused at first", s.name)
+			out, err = terraformAt(server.URL, tf, dir, "apply", "-auto-approve", "-input=false", "-no-color")
+		}
 		calls, other := fake.seen()
 		if err != nil || len(other) > 0 {
 			t.Fatalf("%s: %v\n%s\n%v\nnot known: %v", s.name, err, out, calls, other)
