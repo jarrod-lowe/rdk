@@ -35,6 +35,7 @@ func (d Definition) HasRowLimits() bool {
 var (
 	valueNamePattern  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 	claimPattern      = regexp.MustCompile(`^[!-~]+$`)
+	pathPattern       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`) // as in package openapi
 	inputFieldPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 )
 
@@ -83,20 +84,17 @@ func parseLimits(file string, raw any, yaml []byte) ([]Limit, error) {
 		limit := Limit{Name: name, Line: lines[name]}
 		limit.Description, _ = attrs["description"].(string)
 
-		for _, part := range []struct{ name, is, example string }{
-			{"values", "the values of the caller that the limit uses", "{ user: { from: token.sub } }"},
-			{"allow", "what the caller may do, by connection", "{ uploads: [ { profile: read-only } ] }"},
-		} {
-			if _, there := entry[part.name]; !there {
-				return nil, diag.New(diag.Diagnostic{
-					Code: diag.CodeMissingField, File: file, Field: field + "." + part.name,
-					Summary: fmt.Sprintf("field %q has required field %q — %s", field, field+"."+part.name, part.is),
-					Hint:    "example: " + part.example,
-				})
-			}
+		if _, there := entry["allow"]; !there {
+			return nil, diag.New(diag.Diagnostic{
+				Code: diag.CodeMissingField, File: file, Field: field + ".allow",
+				Summary: fmt.Sprintf("field %q has required field %q — what the caller may do, by connection", field, field+".allow"),
+				Hint:    "example: { uploads: [ { profile: read-only } ] }",
+			})
 		}
-		if limit.Values, err = parseLimitValues(file, field+".values", entry["values"], bad); err != nil {
-			return nil, err
+		if values, there := entry["values"]; there {
+			if limit.Values, err = parseLimitValues(file, field+".values", values, bad); err != nil {
+				return nil, err
+			}
 		}
 		limit.Allow, err = parseEntries(file, field+".allow", entry["allow"], keyLines(yaml, limitsField, name, "allow"), bad, func(target string, entries int) error {
 			if entries == 0 {
@@ -121,7 +119,7 @@ func parseLimitValues(file, field string, raw any, bad func(field, format string
 		return nil, bad(field, "must be a mapping of names to where each comes from, got %s", showValue(raw))
 	}
 	if len(m) == 0 {
-		return nil, bad(field, "has no value, so the limit would be the same for every caller, which a connection already is")
+		return nil, bad(field, "has no value: add one, or leave values out, for a limit that is the same for every caller")
 	}
 	var out []offer.LimitValue
 	for _, name := range slices.Sorted(maps.Keys(m)) {
@@ -210,6 +208,13 @@ func limitRows(file, at, name string, entry map[string]any, bad func(field, form
 		if err != nil {
 			return nil, err
 		}
+		if v.Source == offer.FromPath {
+			return nil, diag.New(diag.Diagnostic{
+				Code: diag.CodeLimitSourceUnknown, File: file, Field: at + ".partition",
+				Summary: fmt.Sprintf("%q cannot have %q: the rows have to be the caller's own, and a path is what the caller types", at+".partition", m[1]),
+				Hint:    "use what says who the caller is, such as ${caller.role}; for the value in the path itself, write from: " + m[1] + " without rows",
+			})
+		}
 		v.Name = m[1]
 		rows.Values = append(rows.Values, v)
 	}
@@ -243,12 +248,19 @@ func limitSource(file, field, from string) (offer.LimitValue, error) {
 		if !inputFieldPattern.MatchString(detail) {
 			return fail("it names no field at the top level of the input", "write input. and one name, as it is in the JSON")
 		}
+	case offer.FromPath:
+		if name, all := strings.CutSuffix(detail, "+"); all && pathPattern.MatchString(name) {
+			return fail("a variable that takes the rest of the path can have several segments, and so reach more than one thing", "name a variable that is one whole segment, as in path.id for {id}")
+		}
+		if !pathPattern.MatchString(detail) {
+			return fail("it names no variable of a path", "write path. and the variable's name, as in path.id for {id}")
+		}
 	case offer.FromRows:
 		return fail("rows takes no second part, and is only for a value itself",
 			"write { from: rows, in: <table>, partition: \"LOGIN#${token.sub}\", sort: \"ACCT#${<the value's name>}\" }")
 	default:
-		return fail("there is no such source"+didYouMean(source, []string{"token", "caller", "input", "rows"}),
-			"write token.<claim>, caller.role or input.<field>, or rows for an id in the caller's rows of a table; a path, a query, a header and a body are what the caller types, so none can say who it is")
+		return fail("there is no such source"+didYouMean(source, []string{"token", "caller", "input", "path", "rows"}),
+			"write token.<claim>, caller.role or input.<field>, path.<variable> for calls that roles sign, or rows for an id in the caller's rows of a table; a query, a header and a body are what the caller types, so none can say who it is")
 	}
 	return v, nil
 }

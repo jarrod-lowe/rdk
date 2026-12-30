@@ -368,7 +368,7 @@ list one folder must list with a `Prefix` that starts with it, such as `settings
 ### Let each caller reach only what is theirs
 
 A function's role has to reach what all of its callers need. With `limits`, the code gets AWS
-credentials that can do only what one call may, by who made it. This is `rdk/my-notes.yaml`, for a
+credentials that can do only what one call may, by who made it, or [by what it is about](#hold-each-call-to-what-its-path-names). This is `rdk/my-notes.yaml`, for a
 function behind an HTTP API that a module of yours makes, which checks the login token. With rdk's own
 [`http-api`](#let-people-in-with-a-login-token), `input` and `output` go, and each call's method has the argument:
 
@@ -437,7 +437,8 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
 - **`connections` is still the most that the function may do**, and `rdk apply` refuses a limit that allows more.
 - **A value comes from** `token.<claim>`, from `caller.role`, the name of the AWS role that signed the request, or from
   `input.<field>`, a field of an input type of your own. The last is only as true as whoever calls the function. What a
-  person types, such as a path or a header, cannot say who they are.
+  person types, such as a path or a header, cannot say who they are. For calls that roles sign, a value can also come
+  from [the path](#hold-each-call-to-what-its-path-names).
 - **A caller whose value is missing or unsafe gets a 403**, and `Handle` does not run. A value cannot have a `/` in it here,
   as that is what ends it in the folder's name.
 - **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
@@ -447,6 +448,47 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
 This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
 with the caller's value.
+
+### Hold each call to what its path names
+
+Sometimes a caller may use everything, and each call is about one thing. Here another service adds mail to any account, and the path
+says which. The calls are in the document of an [`http-api`](#give-functions-an-api), and roles sign them: `POST /types/{type}/accounts/{acct}/messages:prepare`, and
+`POST /types/{type}/addresses:resolve`, which comes before the account is known. This is `rdk/ingest.yaml`:
+
+```yaml
+kind: lambda
+name: ingest
+description: Adds messages to the accounts that its callers name
+connections:
+  originals: [{ profile: add-only, folder: mail }]
+  main:
+    - { profile: read-write, rows: ["A#*"] }
+    - { profile: read-only, rows: ["ADDR#*"] }
+limits:
+  one-account:
+    description: The rows and files of the account that the path names
+    values:
+      account: { from: path.acct }
+    allow:
+      originals: [{ profile: add-only, folder: "mail/${account}" }]
+      main: [{ profile: read-write, rows: ["A#${account}#*"] }]
+  addresses:
+    description: Which account has an address
+    allow:
+      main: [{ profile: read-only, rows: ["ADDR#*"] }]
+```
+
+- **This guards against mistakes in the function, and not against its callers.** If the code mixes up two accounts, AWS refuses it. But a
+  role that may make the call may name any account in the path, and gets that one. If a caller may use only some, take the value from who
+  they are: `caller.role`, `token.<claim>` or [their own rows](#let-each-caller-reach-only-their-own-rows).
+- **`path.acct` is the variable `{acct}`** of the path. It has to be a whole segment, and not `{acct+}`.
+- **Only calls that roles sign can have it** (`x-rdk-auth: iam`). `rdk apply` refuses it for a function whose calls take login tokens, as a
+  person can type any path.
+- **An unsafe value gets a 403**, as any other does, before your code runs.
+- **A call without the variable still works.** Only the method for that limit fails there, with an error that says so, and if
+  your code returns it, the caller gets a 500.
+- **A limit can have no `values`**, as `addresses` has none. It is then the same for every caller, and its credentials can do less than all that
+  the function may.
 
 ## Keep rows in a table
 
@@ -745,7 +787,7 @@ func (h *Handler) GetThread(ctx context.Context, request api.GetThreadRequest) (
 - **`problem.go` has the format of those answers,** which is yours to change. `handler.go` has `New`, for what all calls share.
 - **A call that takes any path,** such as `/v1/{path+}`, gets AWS's request as it came. rdk checks only the caller.
 - **With [`limits`](#let-each-caller-reach-only-what-is-theirs),** each method has one more argument, as `Handle` does there. The values
-  come from `caller.role`, or from the token, as in `token.sub`, if the function's calls take login tokens.
+  come from `caller.role` or [the path](#hold-each-call-to-what-its-path-names), or from the token, as in `token.sub`, if the function's calls take login tokens.
 
 `rdk apply` makes a file for a call that you add. If you rename or remove one, or take a function out of an API, your files stay: `rdk apply`
 says which no longer fit and what to do, and the function does not compile until then. You may keep your methods in any files.
