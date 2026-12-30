@@ -1,6 +1,6 @@
 # A dashboard
 
-**Status:** approved on 30 December 2026 (DD-62), and built. It is not yet tested in AWS. It builds on alarms (`2026-12-29-alarm-design.md`).
+**Status:** approved on 30 December 2026 (DD-62), and built. A live test passed. It builds on alarms (`2026-12-29-alarm-design.md`).
 
 `kind: dashboard` makes one page in the CloudWatch console that says how the project is doing: which alarms are on, and graphs of what it is made of.
 
@@ -78,10 +78,18 @@ Every environment needs a new bootstrap (`RolesVersion` 25). The sizes, at the l
 US$3 a month for each dashboard, by the hour, so for each environment. The first three in an AWS organisation are free if each has at most 50 metrics. About 8
 functions, 4 queues with a function, an API and a table make 51.
 
-## Not tested
+## Tested in AWS
 
-Nothing of this has run in AWS yet. A live test has to show that the deploy roles can make, change, read and delete the page and no other's, that every graph
-has its lines, and that the page looks right with few alarms and with many.
+On 30 December 2026, with two environments in one account, deployed with rdk's own roles:
+
+- **The deploy roles can make, change, read and delete the page.** Each was refused another project's and the other environment's, and may not list the account's.
+- **A dashboard made by hand under the same name stopped the deployment**, and was left as it was.
+- **Failures made on purpose show up.** A crash and an answer in the 500s set off their alarms after 89 seconds, and a message that was set aside after 272. The
+  graphs had the same numbers as AWS gives for each line.
+- **The page followed a queue** that was added and then removed. A second plan was empty each time.
+- **A count with no number was a gap**, and one failure a dot that was hardly visible. So counts are now 0 there.
+
+**Not tested:** GitHub's pipeline, a page with more than 100 alarms, and a line from another Region.
 
 ## Left for later
 

@@ -3241,7 +3241,7 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 
 **Residual risk / still open.**
 
-- **Not tested in AWS yet.**
+- **A live test passed** (30 December 2026). GitHub's pipeline, more than 100 alarms and a line from another Region are not tested.
 - **A dashboard that someone makes between the check and the apply is replaced.** That is seconds, or longer if Terraform has much to make first, as the dashboard comes last.
 - **The check does not look at Terraform of your own.** A dashboard made there replaces one of the same name.
 - **A plan needs the new roles** once a project adds its dashboard, as the check stops if it may not ask.
