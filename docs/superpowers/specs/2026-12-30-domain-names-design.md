@@ -1,6 +1,6 @@
 # W7: domain names (DD-55)
 
-**Status:** approved on 30 December 2026. Part 1 is built. Nothing has been tried in AWS yet.
+**Status:** approved on 30 December 2026. Part 1 is built, and its [live test](#the-live-test) is under way.
 
 `kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs come in part 3, and CDNs later.
 
@@ -111,7 +111,7 @@ These only warn:
 | Apply | `acm:RequestCertificate` | `acm:DomainNames` exactly the names, `acm:ValidationMethod` DNS, and both tags |
 | Both | Read a certificate and its tags | Both tags. Any Region, as a generated bootstrap file names none |
 | Apply | Delete and tag a certificate | Both tags |
-| Apply | `cloudfront:UpdateDistribution` | AWS's guide asks for `*`, for Cognito's sake. Denied on a distribution that has another project's or environment's tag. To be measured |
+| Apply | `cloudfront:UpdateDistribution` | Any distribution, but only when Cognito asks for the role (`aws:CalledVia`), and only if the environment has a name. Cognito changes one of AWS's own, which nobody knows before. The role's own calls aren't allowed by this, also on a distribution without tags. Denied on one that has another project's or environment's tag |
 | Plan | `sts:AssumeRole` | The read roles that the deployment file names |
 | Apply | `sts:AssumeRole` | The write roles that it names |
 
@@ -126,7 +126,7 @@ These only warn:
 
 If the project has a `dns-zone`, `rdk-managed/bootstrap/` gets `dns-roles.yaml`, a CloudFormation template for the two roles, and `dns-roles.sh`. Someone with access to the zone's account runs the script. It finds the zone, shows what it will do, and deploys the template after a yes. The roles get the names in the deployment file.
 
-- The read role trusts the plan roles of the environments that name it, and the write role their apply roles. The trust names the account, with `aws:PrincipalArn` as a condition, so it doesn't matter which is made first.
+- The read role trusts the plan roles of the environments that name it, and the write role their apply roles. The trust names the account, with `aws:PrincipalArn` as a condition, so it doesn't matter which is made first. That has the role's path in it.
 - The write role allows the names of all those environments. Terraform therefore asks for a session limited to the environment's own names, and to its old ones whose records it is to delete. If they don't all fit in the session's policy, the plan of the deployment fails and says to change fewer names at a time. That stops mistakes, and not someone who changes the pipeline's code on purpose. Separate roles stop both.
 - `dns-roles.sh` keeps an old name while it has a record in the zone, and drops it when it is run again after the deployment.
 - The read role may also read the roles' own stack. From there the pipeline takes the zone's ID, and checks the names.
@@ -166,4 +166,35 @@ The roles stack has these parameters. Each is a list, except the last:
 
 ## The live test
 
-Not approved yet, and not run. See the pull request.
+Begun on 30 December 2026, in two accounts, with one environment whose zone is `by-role` and one with `route53`. The deployments used the real roles, the generated
+Terraform and the pipeline's checks, but not GitHub, nor `plan.sh` and `apply.sh` as a whole. What it showed:
+
+### Making a name
+
+- The first deployment of a pool with a name took 332 seconds. Cognito's domain was 3 to 4 minutes of that, and each record half a minute. The login page answered
+  when it was first asked, about two minutes later, with a good certificate.
+- Cognito refuses a name while the name above it has no A record. The pool is then there without its domain, and the same deployment works once there is one.
+- The pool can have the name for its passkeys (`WebAuthnRelyingPartyID`) before it has the domain. A later change of something else in the pool leaves that name as it was.
+- A certificate in `us-east-1` takes its tags in the request, and the condition on them allows it.
+
+### CloudFront's permission
+
+- Without `cloudfront:UpdateDistribution` Cognito refuses to make a domain: `InvalidParameterException`, "Insufficient permissions. CloudFront UpdateDistribution
+  permission is required". So it looks like a wrong value, and not like a refusal by IAM.
+- With the condition `aws:CalledVia` for `cognito-idp.amazonaws.com` it makes the domain, so the role has that condition. `aws:ViaAWSService` works too, but lets every service ask.
+- To delete a domain needs no permission for CloudFront.
+
+### Taking a name out
+
+- The pipeline's check stops it while the pool is protected. After `deletion_protection: false` the deployment deletes the domain, both records and the certificate, in 91 seconds.
+- The pool then has no name for its passkeys.
+- Cognito gave the same name back 390 seconds after the removal, and refused nothing. A shorter wait wasn't tried.
+
+### The roles
+
+- `aws:PrincipalArn` has a role's path in it, so the trust of the `by-role` roles is right for a pipeline role with a path.
+- Dev's roles could take on the two roles of the zone that they should, and no other role that was tried. The write role was refused other names, the names above and below, and MX, TXT, NS
+  and other CNAME records.
+- The check stops the plan and the deployment if there is a record that isn't rdk's, and Route 53 itself refuses to make a second one.
+
+**Not tested:** a pipeline in GitHub, a login with a passkey, `dns-roles.sh` a second time after a name has gone, and CloudTrail in the zone's account.

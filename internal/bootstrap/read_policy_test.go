@@ -318,7 +318,7 @@ func TestBothRolesReadTheSameOfWebsites(t *testing.T) {
 func TestThePlanRoleChangesNoName(t *testing.T) {
 	t.Parallel()
 	statements := roleStatements(t, rolesDoc(t), "PlanRole", byDefault(t, "acme", "dev"))
-	made := merge(tags("RequestTag", "acme", "dev"), ownTags, keys{"acm:DomainNames": {ownName}, "acm:ValidationMethod": {"DNS"}, firstNameTag: {ownName},
+	made := merge(tags("RequestTag", "acme", "dev"), ownTags, keys{"acm:DomainNames": {ownName}, "acm:ValidationMethod": {"DNS"}, firstNameTag: {ownName}, "aws:CalledVia": {"cognito-idp.amazonaws.com"},
 		recordNames: {ownName}, recordTypes: {"A"}})
 	for _, c := range []policyCase{
 		{actions: "route53:ChangeResourceRecordSets", on: zoneID, keys: made},
@@ -355,7 +355,7 @@ func TestWithoutNamesNothingIsAllowed(t *testing.T) {
 			{actions: "route53:ChangeResourceRecordSets", on: zoneID, keys: keys{recordNames: {ownName}, recordTypes: {"A"}}},
 			{actions: "route53:ChangeResourceRecordSets", on: zoneID, keys: keys{recordNames: {"_0f." + ownName}, recordTypes: {"CNAME"}}},
 			{actions: "acm:RequestCertificate", on: noARN, keys: merge(tags("RequestTag", "acme", "dev"), keys{"acm:DomainNames": {ownName}, "acm:ValidationMethod": {"DNS"}})},
-			{actions: "cloudfront:UpdateDistribution", on: cdnARN, keys: keys{firstNameTag: {noName}}},
+			{actions: "cloudfront:UpdateDistribution", on: cdnARN, keys: keys{firstNameTag: {noName}, "aws:CalledVia": {"cognito-idp.amazonaws.com"}}},
 			{actions: "sts:AssumeRole", on: zoneReader}, {actions: "sts:AssumeRole", on: zoneWriter},
 		} {
 			for _, r := range c.requests() {

@@ -519,6 +519,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		return keys{"acm:DomainNames": names, "acm:ValidationMethod": {method}}
 	}
 	named := keys{firstNameTag: {ownName}}
+	serving := merge(named, via("cognito-idp.amazonaws.com"))
 	const delivery = "logs:CreateLogDelivery logs:DeleteLogDelivery logs:GetLogDelivery logs:ListLogDeliveries logs:UpdateLogDelivery"
 
 	applyCases = []policyCase{
@@ -575,15 +576,20 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"take on another role there", false, "sts:AssumeRole", "arn:aws:iam::222222222222:role/dns-write-2", none},
 		{"take on the same role of another account", false, "sts:AssumeRole", "arn:aws:iam::333333333333:role/dns-write", none},
 
-		// Cognito changes a distribution of AWS's own, which has no tags of anyone's.
-		{"let Cognito serve its name", true, "cloudfront:UpdateDistribution", cdnARN, named},
-		{"let Cognito serve its name, whatever the distribution", true, "cloudfront:UpdateDistribution", noARN, named},
-		{"change another project's CDN because it has a name", false, "cloudfront:UpdateDistribution", cdnARN, merge(named, other)},
-		{"change another environment's CDN because it has a name", false, "cloudfront:UpdateDistribution", cdnARN, merge(named, sibling)},
-		{"change a CDN that shows only another project", false, "cloudfront:UpdateDistribution", cdnARN, merge(named, keys{"aws:ResourceTag/rdk:project": {"other"}})},
-		{"change a CDN that shows only another environment", false, "cloudfront:UpdateDistribution", cdnARN, merge(named, keys{"aws:ResourceTag/rdk:environment": {"prod"}})},
-		{"let Cognito serve a name without having one", false, "cloudfront:UpdateDistribution", cdnARN, keys{firstNameTag: {noName}}},
-		{"do more to a CDN because it has a name", false, "cloudfront:DeleteDistribution cloudfront:TagResource cloudfront:AssociateAlias cloudfront:CreateInvalidation", cdnARN, named},
+		// Cognito changes a distribution of AWS's own, which has no tags of anyone's. It asks with
+		// this role's credentials, and only then is it allowed.
+		{"let Cognito serve its name", true, "cloudfront:UpdateDistribution", cdnARN, serving},
+		{"let Cognito serve its name, whatever the distribution", true, "cloudfront:UpdateDistribution", noARN, serving},
+		{"let Cognito serve its name, by way of another service", true, "cloudfront:UpdateDistribution", cdnARN, merge(named, keys{"aws:CalledVia": {"cloudformation.amazonaws.com", "cognito-idp.amazonaws.com"}})},
+		{"change an untagged CDN itself because it has a name", false, "cloudfront:UpdateDistribution", cdnARN, named},
+		{"let another service change an untagged CDN because it has a name", false, "cloudfront:UpdateDistribution", cdnARN, merge(named, via("cloudformation.amazonaws.com"))},
+		{"let Cognito change another project's CDN", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, other)},
+		{"let Cognito change another environment's CDN", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, sibling)},
+		{"let Cognito change a CDN that shows only another project", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{"aws:ResourceTag/rdk:project": {"other"}})},
+		{"let Cognito change a CDN that shows only another environment", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{"aws:ResourceTag/rdk:environment": {"prod"}})},
+		{"let Cognito serve a name without having one", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{firstNameTag: {noName}})},
+		{"let Cognito serve a name without saying whether it has one", false, "cloudfront:UpdateDistribution", cdnARN, via("cognito-idp.amazonaws.com")},
+		{"do more to a CDN because it has a name", false, "cloudfront:DeleteDistribution cloudfront:TagResource cloudfront:AssociateAlias cloudfront:CreateInvalidation", cdnARN, serving},
 
 		// What the generated Terraform does.
 		{"create a function", true, "lambda:CreateFunction lambda:TagResource", fnARN + "acme-dev-api", made},
@@ -1259,7 +1265,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"ReadZones":            "AWS has no conditions on a zone's tags; the zones are the deployment's own",
 		"ChangeOwnNames":       "records have no tags; the exact names hold these",
 		"ProveOwnNames":        "the same",
-		"LetCognitoServeNames": "the distribution is AWS's own, without tags; guard-rdk denies those with another's",
+		"LetCognitoServeNames": "the distribution is AWS's own, without tags, and it works only through Cognito; guard-rdk denies those with another's",
 		"ReachZones":           "the roles that the deployment file names, each of which has to trust this one",
 	}
 	seen := map[string]bool{}
@@ -1379,7 +1385,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	if managed > 4000 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
-	// It began at 2,567. Domain names (DD-55) took it to 4,618, without a name: records and
+	// It began at 2,567. Domain names (DD-55) took it to 4,691, without a name: records and
 	// certificates have no name in their ARN, so each needs its conditions. The rest is for the
 	// names themselves, about four times the length of each: CheckZones counts them.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
@@ -1389,9 +1395,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
-	// to 39,803, with WebPolicy. Domain names (DD-55) took it to 39,147: seven parameters, and what
+	// to 39,803, with WebPolicy. Domain names (DD-55) took it to 39,229: seven parameters, and what
 	// reads them is in each role. (It was 46,309 until indentLess took its indentation away.) A topic
-	// that the environment names (DD-58) took it to 39,385. The rest of the 51,200 is for what the
+	// that the environment names (DD-58) took it to 39,467. The rest of the 51,200 is for what the
 	// definitions add: their permissions, their access, and who asks for each.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 40000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
@@ -1406,7 +1412,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 18, "6a120e556871fefaa3dad5941468c7edad27142f2f8f39d1faf3f1822b275ea0"
+	const version, hash = 18, "3df6c18ec777b969a6289077530bed2ff3486efd5744bcf091127451a12e7e95"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

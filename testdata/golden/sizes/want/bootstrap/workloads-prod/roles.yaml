@@ -681,6 +681,8 @@ Resources:
         aws:PrincipalTag/rdk:domain-name: none.invalid
        "Null":
         aws:PrincipalTag/rdk:domain-name: "false"
+       ForAnyValue:StringEquals:
+        aws:CalledVia: cognito-idp.amazonaws.com
     - Sid: ReachZones
       Effect: Allow
       Action: sts:AssumeRole
@@ -1086,4 +1088,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "6a120e556871fefaa3dad5941468c7edad27142f2f8f39d1faf3f1822b275ea0"
+  Value: "3df6c18ec777b969a6289077530bed2ff3486efd5744bcf091127451a12e7e95"

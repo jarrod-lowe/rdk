@@ -853,8 +853,11 @@ Resources:
                 aws:RequestTag/rdk:project: !Sub ${Project}
                 aws:RequestTag/rdk:environment: !Sub ${Environment}
           # Cognito serves a login name from a distribution of AWS's own, and changes that with this
-          # role's permissions. AWS's guide asks for "*" (to be measured). Only where there is a
-          # name: the role's own tag says so. guard-rdk denies what has others' tags.
+          # role's permissions. Without this it refuses the name (measured), and to delete one it
+          # needs nothing here. The distribution is not known before, so it is "*", as in AWS's guide.
+          # It works only when Cognito asks (aws:CalledVia, measured), so no call of the role's own
+          # is allowed by it, also on a CDN without tags. And only where there is a name: the
+          # role's own tag says so. guard-rdk denies what has others' tags.
           - Sid: LetCognitoServeNames
             Effect: Allow
             Action: cloudfront:UpdateDistribution
@@ -864,6 +867,8 @@ Resources:
                 aws:PrincipalTag/rdk:domain-name: none.invalid
               "Null":
                 aws:PrincipalTag/rdk:domain-name: "false"
+              ForAnyValue:StringEquals:
+                aws:CalledVia: cognito-idp.amazonaws.com
           # The zones that are reached by role. guard-rdk denies every other role.
           - Sid: ReachZones
             Effect: Allow
@@ -1166,8 +1171,8 @@ Resources:
                 Effect: Deny
                 Action: sts:AssumeRole
                 NotResource: !Ref DnsWriteRoles
-              # LetCognitoServeNames has every distribution, so these take out those that another
-              # project or environment made. One without tags is still open to it.
+              # LetCognitoServeNames has every distribution, though only for Cognito. These take out
+              # those that another project or environment made, for Cognito too.
               - Sid: NotOthersCdns
                 Effect: Deny
                 Action: cloudfront:UpdateDistribution

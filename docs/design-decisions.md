@@ -3032,7 +3032,9 @@ wants a name without one. Asking AWS for the zone in `rdk apply` (rule 2).
 
 **Residual risk / still open.**
 
-- **Nothing has been tried in AWS.** Tests use servers that pretend to be Cognito, ACM and Route 53, and they check no permissions.
+- **Tried in AWS on 30 December 2026,** and the design says what it showed. Not tested: GitHub's pipeline, a login with a passkey, and `dns-roles.sh` run again after a name has gone.
+- **Cognito needs `cloudfront:UpdateDistribution` on a distribution of AWS's own**, which nobody knows before. The role has it for every distribution, but only when Cognito asks
+  (`aws:CalledVia`, measured), and never for one with another project's or environment's tags.
 - **A change of a name needs `bootstrap.sh` twice**, and `dns-roles.sh` for `by-role`: before the deployment, and after it to drop the old name. The session with
   a role gets the old names from the scripts (`leaving`), so that Terraform can delete their records.
 - **About 8 names of 30 characters fit in one `by-role` zone**, as AWS takes 2,048 characters for a session's policy. `rdk apply` refuses more, and two
@@ -3296,7 +3298,7 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
-| — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: not tried in AWS |
+| — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: a change of a name needs two bootstraps |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
 | — A web page that may use what it should not (new) | DD-57: each page is listed in full, by type of environment, and none on the developer's own computer in `prod`; residual: CORS holds back browsers only |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |

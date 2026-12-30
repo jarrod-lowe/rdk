@@ -552,7 +552,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
   - for the domain names that the deployment file gives an environment, and no others: change their
     address records (A and AAAA) and the records that prove them to AWS (CNAME, below the name), ask
     for certificates for them, only with those tags, and take on the roles that write in zones
-    elsewhere. No role here can make, change or delete a zone, or change a record for email;
+    elsewhere. No role here can make, change or delete a zone, or change a record for email.
+    Cognito may change CloudFront distributions with its credentials, to serve such a name, but
+    none with another project's or environment's tags;
   - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
