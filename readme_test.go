@@ -43,12 +43,19 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			continue
 		}
 		// What a definition has as well, or in place of what it had.
-		if strings.HasPrefix(text, "test_logins:\n") {
+		if strings.HasPrefix(text, "test_logins:\n") || strings.HasPrefix(text, "connections:\n  public:") {
 			files["rdk/people.yaml"] += text
 			continue
 		}
 		if smoke, _, found := strings.Cut(files["rdk/smoke.yaml"], "connections:\n"); found && strings.HasPrefix(text, "connections:\n") {
 			files["rdk/smoke.yaml"] = smoke + text
+			continue
+		}
+		if strings.HasPrefix(text, "environments:\n") { // of a deployment file, whose environments the README only names
+			files["rdk/deployments/github.com/acme/notes.yaml"] = "github: { repository_id: \"2\", owner_id: \"1\" }\naws: { accounts: { workloads-dev: \"123456789012\", workloads-prod: \"210987654321\" } }\n" + text
+			for env, kind := range map[string]string{"test": "stage", "prod": "prod"} {
+				files["rdk/"+env+".yaml"] = "kind: environment\nname: " + env + "\ndescription: d\ntype: " + kind + "\naccount: workloads-prod\n"
+			}
 			continue
 		}
 		if strings.HasPrefix(text, "openapi:") {
@@ -75,8 +82,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 52 {
-		t.Fatalf("found %d files, want 52: the README's examples are not where this test looks", len(files))
+	if len(files) != 56 {
+		t.Fatalf("found %d files, want 56: the README's examples are not where this test looks", len(files))
 	}
 	// The calls of ingest, which the README gives in words.
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `

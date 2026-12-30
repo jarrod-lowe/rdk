@@ -1071,7 +1071,8 @@ clients:
 - **No app that people use has a secret.** The app logs in with a code and PKCE. The tests after a deployment can have
   [a login of their own](#let-the-tests-log-in).
 - **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
-- **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
+- **Rename nothing once people have passkeys.** A passkey belongs to the login address. Without
+  [a name of your own](#log-in-at-a-name-of-your-own), that has the names of the
   project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
   every passkey is useless.
   - **A new name for the pool** is stopped by the pipeline while the pool has deletion protection.
@@ -1079,8 +1080,68 @@ clients:
   - **A new name for an environment is not stopped.** The new environment starts empty, with a new pool that has no
     people in it. The old environment stays in AWS with its pool, and nothing manages it.
 
-Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
+Every pool has that address, also beside a name of its own. Cognito refuses `aws`, `amazon` and `cognito` anywhere in it, and it has at most 63 characters before `.auth`.
 All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.
+
+### Log in at a name of your own
+
+People can log in at `login.example.com` in place of Cognito's address. A zone holds the domain. This is `rdk/public.yaml`:
+
+```yaml
+kind: dns-zone
+name: public
+description: Where our names live
+```
+
+The pool asks it for a name, in `rdk/people.yaml`:
+
+```yaml
+connections:
+  public: [{ name: login }]
+```
+
+The deployment file says what the zone is in each environment. A new `dns-zone` needs an entry in every one:
+
+```yaml
+environments:
+  dev:
+    region: ap-southeast-2
+    dns_zones:
+      public: { type: none }
+  test:
+    region: ap-southeast-2
+    dns_zones:
+      public: { type: route53, domain: test.example.com }
+  prod:
+    region: ap-southeast-2
+    dns_zones:
+      public:
+        type: by-role
+        domain: example.com
+        read_role: arn:aws:iam::111122223333:role/dns-read
+        write_role: arn:aws:iam::111122223333:role/dns-write
+```
+
+| Type | What it is | What it needs |
+| --- | --- | --- |
+| `route53` | A public zone of Route 53 in the environment's own account | `domain`. `zone_id` too, if the account has several zones of that name |
+| `by-role` | A zone of Route 53 that is reached through two roles, usually in another account | `domain`, `read_role` and `write_role`. `zone_id` too, if you made the roles yourself |
+| `none` | No domain. Cognito's address stays, and `rdk apply` says so each time | Nothing |
+
+- **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
+  does not fit, add `names: { login: signin.example.com }` to the zone's entry.
+- **rdk makes the certificate, the record that proves it, and the address record.** It never makes, changes or deletes the zone.
+- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. Add
+  one yourself.
+- **Choose the name before people have passkeys.** A passkey made at one address does not work at another. Cognito's address goes
+  on working beside the new name, for passwords.
+- **A record that exists already is never taken over.** The deployment stops. Find out whose it is, as another project may use it, and
+  choose another name if so.
+- **The plan uses the `read_role`, and a deployment the `write_role`,** so they cannot be the same role. Terraform asks for a session with
+  the write role that can change only this environment's names.
+- **A name can be used once,** and none can be inside another, such as `a.login.example.com` beside `login.example.com`.
+- **To remove a zone,** first remove the connections to it, and deploy. Then remove its definition, and its entries in the deployment
+  file. The other order fails, as Terraform needs the zone to delete the records in it.
 
 ### What each app has to do
 
@@ -1424,7 +1485,7 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   a table, a function and an AI model belong to their own project.
 - **An API, a queue, a user pool and a CDN need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
-  pool publishes `issuer`, `login-url`, and `<client>-client-id` for each of its clients, such as `web-client-id`. A CDN publishes `url`.
+  pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. A CDN publishes `url`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
   `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.
 
