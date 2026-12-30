@@ -227,6 +227,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
 			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
 			b.WriteString("- SQS queues, and the event source mappings that give their messages to this environment's\n  functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
+			b.WriteString("- CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin\n  access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
 			b.WriteString("- API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a\n  `target`. Without a check of the caller, a call is open to everybody\n")
 			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
