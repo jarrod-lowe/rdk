@@ -82,7 +82,8 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # The go-test check, which builds rdk and tests it with the race detector. The slow
-  # packages' tests are in parts (internal/testkit), and each runs in one of these.
+  # packages' tests are in parts (internal/testkit), and each runs in one of these. Which
+  # tests of the main package are in which part is in terraform_test.go.
   go-test:
     strategy:
       fail-fast: false
@@ -107,8 +108,11 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
+            ~/.cache/golangci-lint
           key: go-test-${{ matrix.part }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: go-test-${{ matrix.part }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+      # golangci-lint's cache is for the test that runs the checks in the golden projects.
+      #
       # The cache has the results of tests too, and Go would not run those again. It cannot
       # tell when a script that a test runs has changed.
       - name: Forget earlier test results
@@ -164,6 +168,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
+            ~/.cache/golangci-lint
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # Every other job has to be in `needs` and in RESULTS. It always runs, as GitHub counts
