@@ -18,6 +18,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -519,7 +520,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 const HandlersDir = "handlers"
 
 // orphanedHandlers warns about directories directly under handlers/ that no
-// kind: lambda definition names (DD-3: user code is never rewritten or
+// kind: lambda definition names, or live-updates, whose messages have their types there (DD-3: user code is never rewritten or
 // deleted, so the user is told rather than the directory removed). Names
 // starting with "." or "_" are skipped, as Go's tooling skips them and editors
 // create them. Entries come back sorted by name, so output is deterministic.
@@ -532,20 +533,20 @@ const HandlersDir = "handlers"
 // through by the Store, but symlinked entries inside handlers/ are not
 // counted as handler directories.
 func orphanedHandlers(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
-	return orphans(store, defs, HandlersDir, "lambda", diag.CodeOrphanedHandler, "handler directories")
+	return orphans(store, defs, HandlersDir, []string{"lambda", liveupdates.Name}, diag.CodeOrphanedHandler, "handler directories")
 }
 
 // orphanedDeployTests is the same for the tests of a deployment.
 func orphanedDeployTests(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
-	return orphans(store, defs, deploytests.Dir, deploytests.Name, diag.CodeOrphanedDeployTest, "directories of tests")
+	return orphans(store, defs, deploytests.Dir, []string{deploytests.Name}, diag.CodeOrphanedDeployTest, "directories of tests")
 }
 
 // orphanedTypeScript is the same for the TypeScript apps.
 func orphanedTypeScript(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
-	return orphans(store, defs, typescript.Dir, typescript.Name, diag.CodeOrphanedTypeScript, "directories of apps")
+	return orphans(store, defs, typescript.Dir, []string{typescript.Name}, diag.CodeOrphanedTypeScript, "directories of apps")
 }
 
-func orphans(store repofs.Store, defs []parse.Definition, top, kind, code, what string) []diag.Diagnostic {
+func orphans(store repofs.Store, defs []parse.Definition, top string, kinds []string, code, what string) []diag.Diagnostic {
 	entries, err := store.ReadDir(top)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -560,7 +561,7 @@ func orphans(store repofs.Store, defs []parse.Definition, top, kind, code, what 
 	}
 	named := map[string]bool{}
 	for _, d := range defs {
-		if d.Kind == kind {
+		if slices.Contains(kinds, d.Kind) {
 			named[d.Name] = true
 		}
 	}
@@ -575,7 +576,7 @@ func orphans(store repofs.Store, defs []parse.Definition, top, kind, code, what 
 		out = append(out, diag.Diagnostic{
 			Code:    code,
 			File:    dir,
-			Summary: fmt.Sprintf("no kind: %s definition is named %q", kind, e.Name),
+			Summary: fmt.Sprintf("no kind: %s definition is named %q", strings.Join(kinds, " or "), e.Name),
 			Hint:    "delete it if you no longer need it; rdk never deletes your code",
 		})
 	}

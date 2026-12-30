@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
+	"github.com/jarrod-lowe/rdk/internal/kind/cors"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
@@ -115,6 +116,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
 				Description: fmt.Sprintf("How many days the log of requests is kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
+			cors.OriginsField("make the API's calls, which opens none: AWS checks who makes each as before"),
 			alarm.PolicyField("the API", fmt.Sprintf("%d answer in the 500s in 5 minutes", defaultErrors), "",
 				alarm.Count("errors", defaultErrors, "answers in the 500s in 5 minutes")),
 		},
@@ -138,7 +140,19 @@ func validate(attrs map[string]any) *schema.FieldError {
 			Summary: fmt.Sprintf("%q is %q, and that directory is for rdk's own files", documentField, file),
 			Hint:    "move the document, for example to api/openapi.yaml"}
 	}
-	return nil
+	return cors.Validate(attrs)
+}
+
+// CheckSettings refuses a web page on the developer's own computer for production.
+func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError {
+	return cors.CheckProd(attrs, in)
+}
+
+// forPages says whether the definition lists web pages that may call the API. An empty list counts,
+// so that an API has the same routes in every environment.
+func forPages(attrs map[string]any) bool {
+	_, ok := attrs[cors.Field]
+	return ok
 }
 
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
@@ -203,6 +217,11 @@ func (k Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []
 		return nil, []diag.Diagnostic{{Code: diag.CodeInternal, File: file, Summary: "making Go types of the document: " + err.Error(), Hint: "this is an rdk bug: report it"}}
 	} else if len(problems) > 0 {
 		return nil, Diagnostics(file, problems)
+	}
+	if forPages(attrs) {
+		if problems := doc.CheckForPages(); len(problems) > 0 {
+			return nil, Diagnostics(file, problems)
+		}
 	}
 	out := make(map[string]any, len(attrs)+1)
 	for name, v := range attrs {
@@ -288,6 +307,22 @@ func openRoute(a openapi.Auth) map[string]any {
 	return out
 }
 
+// routeKeys are the routes of a call. A route for any method would also take the check that a
+// browser sends before a call, and AWS would refuse that, as it has no login (measured). So in an
+// API for web pages elsewhere, such a call has a route for each method but OPTIONS, all with the
+// same check and function (DD-57).
+func routeKeys(doc *openapi.Document, c openapi.Call, attrs map[string]any) []string {
+	if !forPages(attrs) {
+		return []string{c.RouteKey()}
+	}
+	var out []string
+	for _, method := range doc.PageMethods(c) {
+		c.Method = method
+		out = append(out, c.RouteKey())
+	}
+	return out
+}
+
 // ModuleCall maps definition attrs and the document to module inputs. functions are
 // references to the functions' own modules.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
@@ -307,10 +342,12 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, dup := routes[c.RouteKey()]; dup {
-			return nil, fmt.Errorf("http-api: two calls are %s", c.RouteKey())
+		for _, key := range routeKeys(doc, c, attrs) {
+			if _, dup := routes[key]; dup {
+				return nil, fmt.Errorf("http-api: two calls are %s", key)
+			}
+			routes[key] = route
 		}
-		routes[c.RouteKey()] = route
 		if c.Auth.Check == openapi.AuthOpen {
 			open[c.RouteKey()] = openRoute(c.Auth)
 		}
@@ -328,6 +365,16 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	for _, name := range []string{"requests_per_second", "burst", openRequestsField, openBurstField, "log_retention_days"} {
 		if v, ok := attrs[name]; ok { // left to the module if nobody says
 			inputs[name] = v
+		}
+	}
+	if forPages(attrs) {
+		if err := cors.Chosen("http-api", attrs[cors.Field]); err != nil {
+			return nil, err
+		}
+		may := doc.PageAccess()
+		inputs[cors.Field], inputs["cors_methods"], inputs["cors_request_headers"] = attrs[cors.Field], may.Methods, may.RequestHeaders
+		if len(may.ReplyHeaders) > 0 {
+			inputs["cors_reply_headers"] = may.ReplyHeaders
 		}
 	}
 	return inputs, nil
@@ -442,6 +489,9 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	}
 	for _, c := range doc.Calls {
 		value := c.OperationID + ", " + c.RouteKey() + ", to " + c.Function
+		if c.Method == openapi.AnyMethod && forPages(attrs) { // the log has these
+			value += ", as a route for each of " + strings.Join(doc.PageMethods(c), " ")
+		}
 		if c.Auth.Check == openapi.AuthToken {
 			value += ", for a login to " + c.Auth.Pool + " with the scope " + c.Auth.Scope
 		}

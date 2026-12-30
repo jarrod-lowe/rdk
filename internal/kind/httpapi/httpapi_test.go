@@ -9,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/cors"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
@@ -127,8 +130,14 @@ func TestNoCallIsOpen(t *testing.T) {
 			continue
 		}
 		checkRoutes(t, attrs, 2)
+		// With web pages, the call for any method is six routes, each with the same check.
+		attrs[cors.Field] = []string{"https://app.example.com"}
+		checkRoutes(t, attrs, 7)
 	}
 	for _, f := range New().Schema().Fields {
+		if f.Name == cors.Field {
+			continue // which pages a browser lets make the calls (DD-57). It opens none, as is seen above
+		}
 		if regexp.MustCompile(`(?i)auth|secur|open$|public|cors|iam`).MatchString(f.Name) {
 			t.Errorf("a definition has %q: nothing in it may say who gets in", f.Name)
 		}
@@ -176,6 +185,109 @@ func TestAnOpenCall(t *testing.T) {
 		if u.Anyone != (u.Function == "pub") || (len(u.LimitsFrom) == 0) != u.Anyone {
 			t.Errorf("%+v", u)
 		}
+	}
+}
+
+// With web pages, a call for any method is a route for each method but OPTIONS, which would take a
+// browser's check, and nothing else of it differs. What pages may send and read is in the
+// document.
+func TestAnAPIForWebPages(t *testing.T) {
+	text := documentText("list GET /a", "rest ANY /{path+}", "get GET /{path+}", "mine ANY /b login", "one POST /c open")
+	text = strings.Replace(text, "      operationId: list\n      responses: { \"200\": { description: d } }\n",
+		"      operationId: list\n      parameters: [{ name: If-Match, in: header, schema: { type: string } }]\n      responses: { \"200\": { description: d, headers: { ETag: { schema: { type: string } } } } }\n", 1)
+	attrs := read(t, text)
+	before, err := New().ModuleCall(attrs)
+	if err != nil || len(before["routes"].(map[string]any)) != 5 || before["cors_origins"] != nil || before["cors_methods"] != nil {
+		t.Errorf("without web pages: %v, %v", before, err)
+	}
+	iam := map[string]any{"function": "fn", "authorization": "AWS_IAM"}
+	login := map[string]any{"function": "me", "authorization": "JWT", "pool": "people", "scope": `${module.people.scopes["api"]}`}
+	open := map[string]any{"function": "pub", "authorization": "NONE"}
+	routes := map[string]any{"GET /a": iam, "GET /{path+}": iam, "POST /c": open}
+	for _, method := range []string{"DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"} {
+		routes[method+" /b"], routes[method+" /{path+}"] = login, iam
+	}
+	for name, v := range map[string]any{"a list": []string{"https://app.example.com"}, "none in this environment": []string{}, "by type": "${var.x}"} {
+		attrs[cors.Field] = v
+		got, err := New().ModuleCall(attrs)
+		want := map[string]any{"cors_origins": v, "cors_methods": []string{"DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"},
+			"cors_request_headers": []string{"authorization", "content-type", "if-match"}, "cors_reply_headers": []string{"etag"}, "routes": routes}
+		for key, value := range before { // nothing else is another
+			if want[key] == nil {
+				want[key] = value
+			}
+		}
+		if diff := cmp.Diff(want, got); err != nil || diff != "" {
+			t.Errorf("%s: %v\n%s", name, err, diff)
+		}
+	}
+	attrs[cors.Field] = schema.ByType{"default": []string{}}
+	if _, err := New().ModuleCall(attrs); err == nil {
+		t.Error("lists by type of environment got to the module")
+	}
+
+	// An open call for any method is refused as it is, and not made six open routes.
+	d := *attrs[document].(*openapi.Document)
+	d.Calls = slices.Clone(d.Calls)
+	i := slices.IndexFunc(d.Calls, func(c openapi.Call) bool { return c.OperationID == "one" })
+	d.Calls[i].Method = openapi.AnyMethod
+	if in, err := New().ModuleCall(map[string]any{document: &d, cors.Field: []string{}}); err == nil {
+		t.Error(in["routes"])
+	}
+
+	facts := New().CatalogueItem(attrs)
+	if !slices.ContainsFunc(facts, func(f schema.Fact) bool {
+		return f.Value == "rest, ANY /{path+}, to fn, as a route for each of DELETE HEAD PATCH POST PUT"
+	}) {
+		t.Errorf("%+v", facts)
+	}
+}
+
+// The call for a browser's check is a mistake only with web pages, and has its line in the document.
+func TestADocumentThatWebPagesCannotUse(t *testing.T) {
+	text := []byte(documentText("list GET /a", "check OPTIONS /a"))
+	for name, tt := range map[string]struct {
+		pages any
+		wrong bool
+	}{"no field": {nil, false}, "pages": {[]string{"https://app.example.com"}, true}, "none": {[]string{}, true}, "by type": {schema.ByType{"default": []string{}}, true}} {
+		attrs := map[string]any{documentField: file}
+		if tt.pages != nil {
+			attrs[cors.Field] = tt.pages
+		}
+		_, ds := New().WithDocument(attrs, text)
+		if !tt.wrong {
+			if len(ds) > 0 {
+				t.Errorf("%s: %v", name, ds)
+			}
+			continue
+		}
+		if len(ds) != 1 || ds[0].Code != diag.CodeAPIOperation || ds[0].File != file || ds[0].At != 11 || ds[0].Hint == "" {
+			t.Errorf("%s: %+v", name, ds)
+		}
+	}
+}
+
+func TestWhichWebPages(t *testing.T) {
+	f, _ := New().Schema().Field(cors.Field)
+	if !f.ByType || !strings.Contains(f.Description, "opens none") {
+		t.Errorf("%+v", f)
+	}
+	if fe := validate(map[string]any{documentField: file, cors.Field: []string{"https://app.example.com/"}}); fe == nil || fe.Code != diag.CodeCORSOrigin {
+		t.Errorf("%+v", fe)
+	}
+	own := map[string]any{cors.Field: []string{"http://localhost:5173"}}
+	if got := New().CheckSettings(own, []schema.Settings{{Where: "live", Type: "prod"}}); len(got) != 1 || got[0].Code != diag.CodeCORSOrigin {
+		t.Errorf("%+v", got)
+	}
+	if got := New().CheckSettings(own, []schema.Settings{{Where: "test", Type: "dev"}}); len(got) > 0 {
+		t.Errorf("%+v", got)
+	}
+	b, err := fs.ReadFile(New().ModuleFS(), "main.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(fmt.Sprintf(`max_age += %d\n`, cors.MaxAgeSeconds)).Match(b) || strings.Contains(string(b), "allow_credentials") {
+		t.Error("the module does not say how long a browser remembers, or lets cookies through")
 	}
 }
 

@@ -4,7 +4,7 @@ package schema
 // project's, with one scope. Each place says where that is written.
 type TokenUse struct {
 	Pool, Scope string
-	File        string
+	File        string // empty if the definition itself names it
 	PoolLine    int
 	PoolField   string
 	ScopeLine   int

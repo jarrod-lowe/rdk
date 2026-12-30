@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 )
@@ -1036,16 +1037,59 @@ var httpAPITests = map[string]string{
     error_message = "null turns the limit of an open call off"
   }
 `),
-	"openrole.tftest.hcl":    openFault("GET /open", `authorization = "AWS_IAM"`, "GET /open", ""),
-	"opentoken.tftest.hcl":   openFault("GET /open", `authorization = "JWT", pool = "people", scope = "demo/api"`, "GET /open", ""),
-	"openpool.tftest.hcl":    openFault("GET /open", `authorization = "NONE", pool = "people"`, "GET /open", ""),
-	"openscope.tftest.hcl":   openFault("GET /open", `authorization = "NONE", scope = "demo/api"`, "GET /open", ""),
-	"openany.tftest.hcl":     openFault("ANY /open", `authorization = "NONE"`, "ANY /open", ""),
-	"openrest.tftest.hcl":    openFault("GET /open/{path+}", `authorization = "NONE"`, "GET /open/{path+}", ""),
-	"openother.tftest.hcl":   openFault("GET /open", `authorization = "NONE"`, "GET /other", ""),
-	"opennoroute.tftest.hcl": openFault("GET /open", `authorization = "AWS_IAM"`, "GET /other", ""),
-	"openzero.tftest.hcl":    openFault("GET /open", `authorization = "NONE"`, "GET /open", "requests_per_second = 0"),
-	"openburst.tftest.hcl":   openFault("GET /open", `authorization = "NONE"`, "GET /open", "burst = 0"),
+	// Web pages open no call, and AWS itself answers a browser's check.
+	"pages.tftest.hcl": httpAPITest(`
+  variables {
+    pools  = { `+aPool+` }
+    routes = {
+      "GET /threads"   = { function = "mail", authorization = "AWS_IAM" }
+      "GET /{path+}"   = { `+loginRoute+` }
+      "PATCH /{path+}" = { `+loginRoute+` }
+    }
+    cors_origins         = ["https://app.example.com", "http://localhost:5173"]
+    cors_methods         = ["GET", "PATCH"]
+    cors_request_headers = ["authorization", "content-type"]
+    cors_reply_headers   = ["etag"]
+  }`, `
+  assert {
+    condition = length(aws_apigatewayv2_api.this.cors_configuration) == 1 && alltrue([for c in aws_apigatewayv2_api.this.cors_configuration :
+      c.allow_origins == toset(["https://app.example.com", "http://localhost:5173"]) && c.allow_methods == toset(["GET", "PATCH"]) &&
+      c.allow_headers == toset(["authorization", "content-type"]) && c.expose_headers == toset(["etag"]) && c.max_age == 7200 && c.allow_credentials != true
+    ])
+    error_message = "a browser is told something else"
+  }
+  assert {
+    condition     = { for key, r in aws_apigatewayv2_route.this : key => r.authorization_type } == { "GET /threads" = "AWS_IAM", "GET /{path+}" = "JWT", "PATCH /{path+}" = "JWT" }
+    error_message = "a call is open, or missing"
+  }
+`),
+	"nopages.tftest.hcl": httpAPITest(`
+  variables {
+    routes       = { "GET /{path+}" = { function = "mail", authorization = "AWS_IAM" } }
+    cors_methods = ["GET"]
+  }`, `
+  assert {
+    condition     = length(aws_apigatewayv2_api.this.cors_configuration) == 0
+    error_message = "a browser is told something, with no page"
+  }
+`),
+	// A route that takes the browser's check stops the plan, and so does a *. An open route for each
+	// method is refused as any other is.
+	"pagesany.tftest.hcl":     pagesFault("ANY /{path+}", "AWS_IAM", `"https://app.example.com"`, `"authorization"`),
+	"pagesoptions.tftest.hcl": pagesFault("OPTIONS /{path+}", "AWS_IAM", `"https://app.example.com"`, `"authorization"`),
+	"pagesopen.tftest.hcl":    pagesFault("GET /{path+}", "NONE", `"https://app.example.com"`, `"authorization"`),
+	"pagesorigin.tftest.hcl":  pagesFault("GET /{path+}", "AWS_IAM", `"https://*.example.com"`, `"authorization"`),
+	"pagesheader.tftest.hcl":  pagesFault("GET /{path+}", "AWS_IAM", `"https://app.example.com"`, `"*"`),
+	"openrole.tftest.hcl":     openFault("GET /open", `authorization = "AWS_IAM"`, "GET /open", ""),
+	"opentoken.tftest.hcl":    openFault("GET /open", `authorization = "JWT", pool = "people", scope = "demo/api"`, "GET /open", ""),
+	"openpool.tftest.hcl":     openFault("GET /open", `authorization = "NONE", pool = "people"`, "GET /open", ""),
+	"openscope.tftest.hcl":    openFault("GET /open", `authorization = "NONE", scope = "demo/api"`, "GET /open", ""),
+	"openany.tftest.hcl":      openFault("ANY /open", `authorization = "NONE"`, "ANY /open", ""),
+	"openrest.tftest.hcl":     openFault("GET /open/{path+}", `authorization = "NONE"`, "GET /open/{path+}", ""),
+	"openother.tftest.hcl":    openFault("GET /open", `authorization = "NONE"`, "GET /other", ""),
+	"opennoroute.tftest.hcl":  openFault("GET /open", `authorization = "AWS_IAM"`, "GET /other", ""),
+	"openzero.tftest.hcl":     openFault("GET /open", `authorization = "NONE"`, "GET /open", "requests_per_second = 0"),
+	"openburst.tftest.hcl":    openFault("GET /open", `authorization = "NONE"`, "GET /open", "burst = 0"),
 	// Nor can the document's own path be a call of the project's, with a check or without.
 	"documentget.tftest.hcl": reservedPath("GET"),
 	"documentany.tftest.hcl": reservedPath("ANY"),
@@ -1078,6 +1122,20 @@ func openFault(key, check, listed, limits string) string {
     pools       = { `+aPool+` }
     routes      = { "`+key+`" = { function = "mail", `+check+` } }
     open_routes = { "`+listed+`" = { `+limits+` } }
+  }
+  expect_failures = [aws_apigatewayv2_api.this]
+`, "")
+}
+
+// pagesFault is a module test in which a call of an API for web pages, a page or a header stops the plan.
+func pagesFault(key, check, origin, header string) string {
+	return httpAPITest(`
+  command = plan
+  variables {
+    routes               = { "`+key+`" = { function = "mail", authorization = "`+check+`" } }
+    cors_origins         = [`+origin+`]
+    cors_methods         = ["GET"]
+    cors_request_headers = [`+header+`]
   }
   expect_failures = [aws_apigatewayv2_api.this]
 `, "")
@@ -1311,6 +1369,146 @@ var queueModuleTests = map[string]string{
 func TestQueueModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, queue.New().ModuleFS(), queueModuleTests)
+}
+
+// liveUpdatesTest is a test of the live-updates module, likewise.
+func liveUpdatesTest(variables, asserts string) string {
+	return `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::123456789012:role/rdk/demo-dev-live" }
+  }
+  mock_resource "aws_appsync_api" {
+    defaults = {
+      api_id  = "abcdefghij"
+      api_arn = "arn:aws-cn:appsync:cn-north-1:123456789012:apis/abcdefghij"
+      dns     = { HTTP = "http.example.com", REALTIME = "realtime.example.com" }
+    }
+  }
+}
+
+variables {
+  name               = "demo-dev-live"
+  description        = "Threads, that changed"
+  pool_id            = "cn-north-1_pool"
+  issuer             = "https://issuer.example.com/pool"
+  scope              = "demo/api"
+  function_arn       = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-may-listen"
+  role_name          = "demo-dev-live-role"
+  role_path          = "/rdk/demo/dev/"
+  role_boundary_name = "demo-dev-boundary"
+  errors_alarm_name  = "demo-dev-live-errors"
+  alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
+}
+
+run "live" {
+  variables {
+    ` + variables + `
+  }
+` + asserts + `
+}
+`
+}
+
+var liveUpdatesModuleTests = map[string]string{
+	"live.tftest.hcl": liveUpdatesTest("", `
+  # Only a login token opens a connection or listens, and only a role sends. No API key does anything.
+  assert {
+    condition     = [for p in aws_appsync_api.this.event_config[0].auth_provider : p.auth_type] == ["AMAZON_COGNITO_USER_POOLS", "AWS_IAM"] && aws_appsync_api.this.event_config[0].auth_provider[0].cognito_config[0].user_pool_id == "cn-north-1_pool" && aws_appsync_api.this.event_config[0].auth_provider[0].cognito_config[0].aws_region == "cn-north-1"
+    error_message = "the API takes other logins"
+  }
+  assert {
+    condition     = [for m in aws_appsync_api.this.event_config[0].connection_auth_mode : m.auth_type] == ["AMAZON_COGNITO_USER_POOLS"] && [for m in aws_appsync_api.this.event_config[0].default_subscribe_auth_mode : m.auth_type] == ["AMAZON_COGNITO_USER_POOLS"] && [for m in aws_appsync_api.this.event_config[0].default_publish_auth_mode : m.auth_type] == ["AWS_IAM"]
+    error_message = "someone else may connect, listen or send"
+  }
+  assert {
+    condition     = length(aws_appsync_api.this.event_config[0].log_config) == 0
+    error_message = "AppSync's own log is on, and may have tokens in it"
+  }
+  # The namespace cannot be there without the check.
+  assert {
+    condition     = aws_appsync_channel_namespace.this.name == "demo-dev-live" && aws_appsync_channel_namespace.this.api_id == "abcdefghij" && one(aws_appsync_channel_namespace.this.handler_configs[0].on_subscribe).behavior == "DIRECT" && one(one(aws_appsync_channel_namespace.this.handler_configs[0].on_subscribe).integration).data_source_name == "demo_dev_live" && one(one(one(aws_appsync_channel_namespace.this.handler_configs[0].on_subscribe).integration).lambda_config).invoke_type == "REQUEST_RESPONSE"
+    error_message = "the function is not asked who may listen, or its answer does not count"
+  }
+  assert {
+    condition     = length(aws_appsync_channel_namespace.this.subscribe_auth_mode) + length(aws_appsync_channel_namespace.this.publish_auth_mode) + length(aws_appsync_channel_namespace.this.handler_configs[0].on_publish) == 0 && aws_appsync_channel_namespace.this.code_handlers == null
+    error_message = "the namespace has rules of its own"
+  }
+  assert {
+    condition     = aws_appsync_datasource.this.name == "demo_dev_live" && aws_appsync_datasource.this.type == "AWS_LAMBDA" && aws_appsync_datasource.this.lambda_config[0].function_arn == var.function_arn && aws_appsync_datasource.this.service_role_arn == aws_iam_role.this.arn
+    error_message = "AppSync does not call the function with the role"
+  }
+  assert {
+    condition     = aws_iam_role.this.name == "demo-dev-live-role" && aws_iam_role.this.path == "/rdk/demo/dev/" && aws_iam_role.this.permissions_boundary == "arn:aws-cn:iam::123456789012:policy/demo-dev-boundary"
+    error_message = "the role is not in the environment's path, with its boundary"
+  }
+  assert {
+    condition     = one(one(data.aws_iam_policy_document.assume_role.statement).principals).identifiers == toset(["appsync.amazonaws.com"]) && one(data.aws_iam_policy_document.call.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.call.statement).resources == toset([var.function_arn])
+    error_message = "the role is for something else"
+  }
+  assert {
+    condition     = jsondecode(output.policy) == { Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "appsync:EventPublish", Resource = "arn:aws-cn:appsync:cn-north-1:123456789012:apis/abcdefghij/channelNamespace/demo-dev-live" }] }
+    error_message = "a sender may do something else"
+  }
+  assert {
+    condition     = output.url == "wss://realtime.example.com/event/realtime" && output.host == "http.example.com" && output.channels == "/demo-dev-live"
+    error_message = "the address is not right"
+  }
+  assert {
+    condition     = output.for_function == { namespace = "demo-dev-live", issuer = "https://issuer.example.com/pool", scope = "demo/api" }
+    error_message = "the function is not told whom to let in"
+  }
+  assert {
+    condition     = aws_appsync_api.this.tags == tomap({ Purpose = "Threads that changed" }) && aws_appsync_channel_namespace.this.tags == aws_appsync_api.this.tags
+    error_message = "the tags are not right: ${jsonencode(aws_appsync_api.this.tags)}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-live-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/AppSync" && aws_cloudwatch_metric_alarm.errors.metric_name == "5XXError" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ EventAPIId = "abcdefghij" }) && aws_cloudwatch_metric_alarm.errors.statistic == "Sum" && aws_cloudwatch_metric_alarm.errors.period == 300 && aws_cloudwatch_metric_alarm.errors.threshold == 5
+    error_message = "the alarm is not about 5 errors in 5 minutes"
+  }
+`),
+	"settings.tftest.hcl": liveUpdatesTest(`
+    alarm       = { errors = 1, send = false }
+    alarm_topic = ""`, `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.threshold == 1 && !aws_cloudwatch_metric_alarm.errors.actions_enabled && length(coalesce(aws_cloudwatch_metric_alarm.errors.alarm_actions, [])) == 0 && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "answered a request to send")
+    error_message = "the settings of the alarm are not used"
+  }
+`),
+	// A fault in rdk makes nothing, and does not let more people listen.
+	"noscope.tftest.hcl": liveUpdatesTest(`
+    scope = ""`, `
+  command         = plan
+  expect_failures = [aws_appsync_api.this]
+`),
+	"scopes.tftest.hcl": liveUpdatesTest(`
+    scope = "demo/api demo/more"`, `
+  command         = plan
+  expect_failures = [aws_appsync_api.this]
+`),
+	"noissuer.tftest.hcl": liveUpdatesTest(`
+    issuer = ""`, `
+  command         = plan
+  expect_failures = [aws_appsync_api.this]
+`),
+}
+
+// TestLiveUpdatesModule applies the module with a mocked provider: who may connect, listen and send.
+func TestLiveUpdatesModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, liveupdates.New().ModuleFS(), liveUpdatesModuleTests)
 }
 
 // alarmsTest is a test of the module of the kind alarms, likewise.

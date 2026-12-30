@@ -88,9 +88,12 @@ func hashOf(b []byte) string {
 // deployment make one (DD-49). Version 15's cannot make the open route for an API's document
 // (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Nor did the topics for
 // alarms that each environment names raise it (DD-58): roles from before cannot read such a
-// topic, which only the pipeline's check of its subscribers does, and that then says so. Version 17's
-// can neither make a dashboard nor read one (DD-62). No version of main's is 18 to 24.
-// Version 25's boundary refuses rdk's own function the numbers of CDNs (DD-65).
+// topic, which only the pipeline's check of its subscribers does, and that then says so.
+// Version 17's can neither make live updates nor read them, and its boundary refuses a function
+// that sends one (DD-60). Version 23's can neither make a dashboard nor read one (DD-62). Nothing has
+// the numbers from 18 to 22, nor 24.
+// Version 25's boundary refuses rdk's own function the numbers of CDNs (DD-65). Nothing has the
+// numbers from 26 to 28; 29 to 31 are other changes'.
 const RolesVersion = 32
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes

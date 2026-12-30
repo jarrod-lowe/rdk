@@ -5,7 +5,7 @@ import "sort"
 // AWSTypeInfo says how generated code refers to one of the AWS types a
 // definition may name with `{ aws: <Name> }`.
 type AWSTypeInfo struct {
-	ImportPath string // Go import path, e.g. github.com/aws/aws-lambda-go/events
+	ImportPath string // Go import path, e.g. github.com/aws/aws-lambda-go/events, or see ManagedImport
 	GoType     string // type expression as written in generated code, e.g. events.S3Event
 }
 
@@ -32,7 +32,21 @@ var awsTypes = []struct {
 // (schema.FunctionUse), as an author has no use for them.
 var callerTypes = map[string]AWSTypeInfo{
 	"SQSEventResponse": {eventsImport, "events.SQSEventResponse"},
+	ListenRequest:      {ManagedImport + "live", "live.Request"},
+	ListenResponse:     {ManagedImport + "live", "live.Response"},
 }
+
+// ListenRequest and ListenResponse are what AWS AppSync sends to a function that decides who may
+// listen to live updates, and what it gets back. aws-lambda-go has no types for them, so they are
+// in the runtime that the kind live-updates ships.
+const (
+	ListenRequest  = "LiveUpdatesRequest"
+	ListenResponse = "LiveUpdatesResponse"
+)
+
+// ManagedImport starts the ImportPath of a type in rdk's own code in the project, in place of the
+// project's module path and the managed directory.
+const ManagedImport = "rdk-managed/"
 
 // AWSTypeNames returns the AWS types that a definition can name, sorted. The slice is fresh.
 func AWSTypeNames() []string {

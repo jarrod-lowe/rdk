@@ -1,0 +1,11 @@
+kind: live-updates
+name: notices
+description: Notices for the people of one group
+user_pool: people
+scope: api
+function: notices-gate
+channels:
+  notices:
+    description: Notices for one group
+    values: [group]
+    message: { type: Notice }

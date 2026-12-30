@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,7 +58,7 @@ func TestNoPermissionsChangeNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := strings.ReplaceAll(string(rolesTemplate), templateHashPlaceholder, hashOf(rolesTemplate)); string(got) != want {
+	if want := strings.ReplaceAll(string(narrow(rolesTemplate)), templateHashPlaceholder, BaseTemplateSHA256()); string(got) != want {
 		t.Error("the template changed")
 	}
 	for p := range render(t, sample()).Files() {
@@ -122,7 +123,7 @@ func TestTheTemplateHasThePermissions(t *testing.T) {
 	if out["RolesVersion"].(map[string]any)["Value"] != strconv.Itoa(RolesVersion) {
 		t.Error("RolesVersion moved")
 	}
-	if hash, err := RolesTemplateSHA256(spec.Permissions); err != nil || !strings.Contains(text, hash) || hash == hashOf(rolesTemplate) {
+	if hash, err := RolesTemplateSHA256(spec.Permissions); err != nil || !strings.Contains(text, hash) || hash == BaseTemplateSHA256() {
 		t.Error("the template does not carry the hash of this repository's own")
 	}
 }
@@ -136,6 +137,17 @@ func TestTheTemplatesPolicyIsTheDocument(t *testing.T) {
 	text, err := RolesTemplate(policy)
 	if err != nil {
 		t.Fatal(err)
+	}
+	wide, err := wideRoles(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := rolesSource(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(source) >= len(wide) || !reflect.DeepEqual(parseYAML(t, string(source)), parseYAML(t, string(wide))) {
+		t.Error("with less indentation the template is not shorter, or says something else")
 	}
 	b, err := json.Marshal(at(t, parseYAML(t, string(text)), "Resources.Permissions.Properties.PolicyDocument"))
 	if err != nil {

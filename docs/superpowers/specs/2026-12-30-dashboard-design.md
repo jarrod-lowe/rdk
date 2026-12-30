@@ -41,7 +41,8 @@ A row is there only if the project has such a thing. Each graph answers one ques
 - **Names and numbers only.** No part of it shows a log.
 - **A count, or a percentage, is 0 where AWS has no number**, so that a single failure is a line that goes up. A time has a dot there, as 0 would be wrong.
 - **An alarm widget takes 100 alarms**, so more alarms get another widget.
-- **Not shown:** buckets, user pools, AI models and modules of your own (`kind: terraform`).
+- **Not shown:** buckets, user pools, AI models and modules of your own (`kind: terraform`). `live-updates` have
+  their alarm and no graph.
 
 ## How it works
 
@@ -69,10 +70,10 @@ Every environment needs a new bootstrap (`RolesVersion` 25). The sizes, at the l
 
 | Policy | Now | IAM's limit |
 | --- | --- | --- |
-| The apply role's inline policies | 7,577, as before | 10,240 |
-| `DeployPolicy` | 4,257 (was 3,801) | 6,144 |
+| The apply role's inline policies | 7,603, as before | 10,240 |
+| `DeployPolicy` | 5,824 (was 5,368) | 6,144 |
 | The policy for reading | As before | 6,144 |
-| `roles.yaml` | 41,477 bytes, without a repository's own statements | 51,200 |
+| `roles.yaml` | 41,969 bytes (was 44,740, with more indentation), without a repository's own statements | 51,200 |
 
 ## Cost
 

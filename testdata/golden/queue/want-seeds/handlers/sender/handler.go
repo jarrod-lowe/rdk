@@ -2,7 +2,7 @@ package sender
 
 import "context"
 
-// Handler is the code behind the sender function, with a method for each of its calls.
+// Handler is the code behind the sender function, with a method for each of its queues.
 // The methods are in the other files here. rdk created this file once; from now on it is
 // yours, and rdk will not touch it again.
 //

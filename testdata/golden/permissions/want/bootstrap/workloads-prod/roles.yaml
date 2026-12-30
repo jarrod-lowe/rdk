@@ -90,778 +90,853 @@ Resources:
   ReadPolicy:
     Type: AWS::IAM::ManagedPolicy
     Metadata:
-      cfn-lint:
-        config:
-          ignore_checks:
-            - W3037
+     cfn-lint:
+      config:
+       ignore_checks:
+        - W3037
     Properties:
-      ManagedPolicyName: !Ref ReadPolicyName
-      Description: What the plan and apply roles of this environment may read, and what they never may.
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: ReadOwnSettings
-            Effect: Allow
-            Action:
-              - apigateway:GET
-              - bedrock:GetInferenceProfile
-              - bedrock:ListTagsForResource
-              - dynamodb:Describe*
-              - dynamodb:List*
-              - iam:Get*
-              - iam:List*
-              - lambda:Get*
-              - lambda:List*
-              - logs:Describe*
-              - logs:List*
-              - s3:Get*
-              - s3:List*
-              - sqs:Get*
-              - sqs:List*
-            Resource:
-              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
-              - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
-              - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
-              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ReadGoneMappings
-            Effect: Allow
-            Action: lambda:GetEventSourceMapping
-            Resource: "*"
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ReadToDeploy
-            Effect: Allow
-            Action:
-              - access-analyzer:ValidatePolicy
-              - logs:DescribeLogGroups
-              - ssm:DescribeParameters
-            Resource: "*"
-          - Sid: ReadOwnPools
-            Effect: Allow
-            Action:
-              - cognito-idp:DescribeManagedLoginBranding
-              - cognito-idp:DescribeManagedLoginBrandingByClient
-              - cognito-idp:DescribeResourceServer
-              - cognito-idp:DescribeUserPool
-              - cognito-idp:DescribeUserPoolClient
-              - cognito-idp:GetUserPoolClientSessionConfiguration
-              - cognito-idp:GetUserPoolMfaConfig
-              - cognito-idp:GetUserPoolSessionConfiguration
-              - cognito-idp:ListTagsForResource
-              - cognito-idp:ListUserPoolClients
-            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ReadForPools
-            Effect: Allow
-            Action:
-              - cloudformation:DescribeType
-              - cloudformation:GetResource
-              - cloudformation:GetResourceRequestStatus
-              - cognito-idp:DescribeUserPoolDomain
-              - cognito-idp:ListUserPools
-            Resource: "*"
-          - Sid: ReadBootstrap
-            Effect: Allow
-            Action:
-              - cloudformation:DescribeStacks
-              - s3:GetBucketTagging
-            Resource:
-              - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
-              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
-          - Sid: ReadTracingLayer
-            Effect: Allow
-            Action: lambda:GetLayerVersion
-            Resource: arn:aws:lambda:*:901920570463:layer:aws-otel-*
-          - Sid: NeverReadFiles
-            Effect: Deny
-            Action: s3:GetObject*
-            NotResource:
-              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
-              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
-              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
-          - Sid: NeverReadData
-            Effect: Deny
-            Action:
-              - glacier:GetJobOutput
-              - s3:GetDataAccess
-              - s3:GetIncompleteUpload
-              - s3-object-lambda:GetObject*
-              - s3-outposts:GetObject*
-              - s3express:CreateSession
-              - s3tables:GetTableData
-              - dynamodb:BatchGetItem
-              - dynamodb:ConditionCheckItem
-              - dynamodb:GetItem
-              - dynamodb:GetRecords
-              - dynamodb:PartiQLSelect
-              - dynamodb:Query
-              - dynamodb:ReadDataForReplication
-              - dynamodb:Scan
-              - dynamodb:SearchVectors
-              - es:ESHttp*
-              - kinesis:GetRecords
-              - kinesis:Receive*
-              - kinesis:SubscribeToShard
-              - ses:GetArchive*
-              - sqs:ReceiveMessage
-              - logs:FilterLogEvents
-              - logs:GetLogEvents
-              - logs:GetLogObject
-              - logs:GetLogRecord
-              - logs:GetLookupTable
-              - logs:GetQueryResults
-              - logs:ListAnomalies
-              - logs:StartLiveTail
-              - logs:StartQuery
-              - logs:Unmask
-              - s3vectors:GetVectors
-              - s3vectors:ListVectors
-              - s3vectors:QueryVectors
-              - secretsmanager:BatchGetSecretValue
-              - secretsmanager:GetSecretValue
-              - ssm:GetParameterHistory
-              - ssm:GetParameters
-              - cognito-idp:AdminGet*
-              - cognito-idp:AdminList*
-              - cognito-idp:ListUsers*
-              - identitystore:DescribeUser
-              - identitystore:ListUsers
-              - execute-api:Invoke
-              - lambda:CheckpointDurableExecution
-              - lambda:GetDurableExecution*
-              - lambda:Invoke*
-              - sts:AssumeRole
-            Resource: "*"
-          - Sid: NeverDecrypt
-            Effect: Deny
-            Action: kms:Decrypt
-            Resource: "*"
-            Condition:
-              "Null":
-                kms:ViaService: "true"
-          - Sid: NeverDecryptSecrets
-            Effect: Deny
-            Action: kms:Decrypt
-            Resource: "*"
-            Condition:
-              StringLike:
-                kms:ViaService:
-                  - secretsmanager.*
-                  - ssm.*
-          # What this repository's definitions add, by their permissions. Both roles have it.
-          # Both roles, and so any branch, may make every BatchGet, Describe, Get and List call, on everything, in apigateway, events, sns, sqs. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.
-          - Sid: "ReadServices"
-            Effect: "Allow"
-            Action:
-              - "apigateway:BatchGet*"
-              - "apigateway:Describe*"
-              - "apigateway:Get*"
-              - "apigateway:List*"
-              - "events:BatchGet*"
-              - "events:Describe*"
-              - "events:Get*"
-              - "events:List*"
-              - "sns:BatchGet*"
-              - "sns:Describe*"
-              - "sns:Get*"
-              - "sns:List*"
-              - "sqs:BatchGet*"
-              - "sqs:Describe*"
-              - "sqs:Get*"
-              - "sqs:List*"
-            Resource: "*"
-            Condition:
-              "StringEqualsIfExists":
-                "aws:ResourceTag/rdk:project": !Sub "${Project}"
-                "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
-          # Neither role may make the calls of sns that rdk knows to return what is stored, or a way in, whatever the statements say.
-          - Sid: "NeverReadContents"
-            Effect: "Deny"
-            Action:
-              - "sns:GetEndpointAttributes"
-              - "sns:ListEndpoints*"
-              - "sns:ListPhoneNumbersOptedOut"
-            Resource: "*"
+     ManagedPolicyName: !Ref ReadPolicyName
+     Description: What the plan and apply roles of this environment may read, and what they never may.
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+       - Sid: ReadOwnSettings
+         Effect: Allow
+         Action:
+          - apigateway:GET
+          - bedrock:GetInferenceProfile
+          - bedrock:ListTagsForResource
+          - dynamodb:Describe*
+          - dynamodb:List*
+          - iam:Get*
+          - iam:List*
+          - lambda:Get*
+          - lambda:List*
+          - logs:Describe*
+          - logs:List*
+          - s3:Get*
+          - s3:List*
+          - sqs:Get*
+          - sqs:List*
+         Resource:
+          - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+          - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+          - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
+          - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+          - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+         Condition:
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ReadGoneMappings
+         Effect: Allow
+         Action: lambda:GetEventSourceMapping
+         Resource: "*"
+         Condition:
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ReadToDeploy
+         Effect: Allow
+         Action:
+          - access-analyzer:ValidatePolicy
+          - logs:DescribeLogGroups
+          - ssm:DescribeParameters
+         Resource: "*"
+       - Sid: ReadOwnPools
+         Effect: Allow
+         Action:
+          - cognito-idp:DescribeManagedLoginBranding
+          - cognito-idp:DescribeManagedLoginBrandingByClient
+          - cognito-idp:DescribeResourceServer
+          - cognito-idp:DescribeUserPool
+          - cognito-idp:DescribeUserPoolClient
+          - cognito-idp:GetUserPoolClientSessionConfiguration
+          - cognito-idp:GetUserPoolMfaConfig
+          - cognito-idp:GetUserPoolSessionConfiguration
+          - cognito-idp:ListTagsForResource
+          - cognito-idp:ListUserPoolClients
+         Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ReadForPools
+         Effect: Allow
+         Action:
+          - cloudformation:DescribeType
+          - cloudformation:GetResource
+          - cloudformation:GetResourceRequestStatus
+          - cognito-idp:DescribeUserPoolDomain
+          - cognito-idp:ListUserPools
+         Resource: "*"
+       - Sid: ReadBootstrap
+         Effect: Allow
+         Action:
+          - cloudformation:DescribeStacks
+          - s3:GetBucketTagging
+         Resource:
+          - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
+          - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+       - Sid: ReadTracingLayer
+         Effect: Allow
+         Action: lambda:GetLayerVersion
+         Resource: arn:aws:lambda:*:901920570463:layer:aws-otel-*
+       - Sid: NeverReadFiles
+         Effect: Deny
+         Action: s3:GetObject*
+         NotResource:
+          - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
+          - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+          - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
+       - Sid: NeverReadData
+         Effect: Deny
+         Action:
+          - glacier:GetJobOutput
+          - s3:GetDataAccess
+          - s3:GetIncompleteUpload
+          - s3-object-lambda:GetObject*
+          - s3-outposts:GetObject*
+          - s3express:CreateSession
+          - s3tables:GetTableData
+          - dynamodb:BatchGetItem
+          - dynamodb:ConditionCheckItem
+          - dynamodb:GetItem
+          - dynamodb:GetRecords
+          - dynamodb:PartiQLSelect
+          - dynamodb:Query
+          - dynamodb:ReadDataForReplication
+          - dynamodb:Scan
+          - dynamodb:SearchVectors
+          - es:ESHttp*
+          - kinesis:GetRecords
+          - kinesis:Receive*
+          - kinesis:SubscribeToShard
+          - ses:GetArchive*
+          - sqs:ReceiveMessage
+          - logs:FilterLogEvents
+          - logs:GetLogEvents
+          - logs:GetLogObject
+          - logs:GetLogRecord
+          - logs:GetLookupTable
+          - logs:GetQueryResults
+          - logs:ListAnomalies
+          - logs:StartLiveTail
+          - logs:StartQuery
+          - logs:Unmask
+          - s3vectors:GetVectors
+          - s3vectors:ListVectors
+          - s3vectors:QueryVectors
+          - secretsmanager:BatchGetSecretValue
+          - secretsmanager:GetSecretValue
+          - ssm:GetParameterHistory
+          - ssm:GetParameters
+          - cognito-idp:AdminGet*
+          - cognito-idp:AdminList*
+          - cognito-idp:ListUsers*
+          - identitystore:DescribeUser
+          - identitystore:ListUsers
+          - execute-api:Invoke
+          - lambda:CheckpointDurableExecution
+          - lambda:GetDurableExecution*
+          - lambda:Invoke*
+          - sts:AssumeRole
+         Resource: "*"
+       - Sid: NeverDecrypt
+         Effect: Deny
+         Action: kms:Decrypt
+         Resource: "*"
+         Condition:
+          "Null":
+           kms:ViaService: "true"
+       - Sid: NeverDecryptSecrets
+         Effect: Deny
+         Action: kms:Decrypt
+         Resource: "*"
+         Condition:
+          StringLike:
+           kms:ViaService:
+            - secretsmanager.*
+            - ssm.*
+       # What this repository's definitions add, by their permissions. Both roles have it.
+       # Both roles, and so any branch, may make every BatchGet, Describe, Get and List call, on everything, in apigateway, events, sns, sqs. That is settings, and whatever else those calls return that rdk does not deny. What has another project's or environment's tags is refused, where the service shows them to IAM.
+       - Sid: "ReadServices"
+         Effect: "Allow"
+         Action:
+          - "apigateway:BatchGet*"
+          - "apigateway:Describe*"
+          - "apigateway:Get*"
+          - "apigateway:List*"
+          - "events:BatchGet*"
+          - "events:Describe*"
+          - "events:Get*"
+          - "events:List*"
+          - "sns:BatchGet*"
+          - "sns:Describe*"
+          - "sns:Get*"
+          - "sns:List*"
+          - "sqs:BatchGet*"
+          - "sqs:Describe*"
+          - "sqs:Get*"
+          - "sqs:List*"
+         Resource: "*"
+         Condition:
+          "StringEqualsIfExists":
+           "aws:ResourceTag/rdk:project": !Sub "${Project}"
+           "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
+       # Neither role may make the calls of sns that rdk knows to return what is stored, or a way in, whatever the statements say.
+       - Sid: "NeverReadContents"
+         Effect: "Deny"
+         Action:
+          - "sns:GetEndpointAttributes"
+          - "sns:ListEndpoints*"
+          - "sns:ListPhoneNumbersOptedOut"
+         Resource: "*"
 
   PlanRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Ref PlanRoleName
-      Description: !Sub rdk plan role for ${RepositoryOwner}/${RepositoryName} (${Environment})
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
-            Action: sts:AssumeRoleWithWebIdentity
+     RoleName: !Ref PlanRoleName
+     Description: !Sub rdk plan role for ${RepositoryOwner}/${RepositoryName} (${Environment})
+     AssumeRolePolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+       - Effect: Allow
+         Principal:
+          Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+         Action: sts:AssumeRoleWithWebIdentity
+         Condition:
+          StringEquals:
+           token.actions.githubusercontent.com:aud: sts.amazonaws.com
+           token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:pull_request
+     ManagedPolicyArns:
+      - !Ref ReadPolicy
+     Policies:
+      - PolicyName: terraform-state
+        PolicyDocument:
+         Version: "2012-10-17"
+         Statement:
+          - Sid: ReadState
+            Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
+          - Sid: ListOwnState
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}
             Condition:
-              StringEquals:
-                token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:pull_request
-      ManagedPolicyArns:
-        - !Ref ReadPolicy
-      Policies:
-        - PolicyName: terraform-state
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: ReadState
-                Effect: Allow
-                Action: s3:GetObject
-                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
-              - Sid: ListOwnState
-                Effect: Allow
-                Action: s3:ListBucket
-                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}
-                Condition:
-                  StringLike:
-                    s3:prefix:
-                      - !Sub ${Project}/
-                      - !Sub ${Project}/${Environment}/*
-        - PolicyName: alarms
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: ReadAlarms
-                Effect: Allow
-                Action:
-                  - cloudwatch:DescribeAlarms
-                  - cloudwatch:GetDashboard
-                  - cloudwatch:ListTagsForResource
-                  - sns:GetTopicAttributes
-                Resource:
-                  - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-                  - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-        - PolicyName: websites
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: ReadWebsites
-                Effect: Allow
-                Action:
-                  - cloudfront:DescribeFunction
-                  - cloudfront:GetDistribution
-                  - cloudfront:GetFunction
-                  - cloudfront:ListTagsForResource
-                  - wafv2:GetWebACL
-                  - wafv2:ListTagsForResource
-                Resource:
-                  - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
-                  - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              - Sid: ReadUntaggedParts
-                Effect: Allow
-                Action:
-                  - cloudfront:GetOriginAccessControl
-                  - pricingplanmanager:GetSubscription
-                Resource: "*"
-        - PolicyName: published-addresses
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: ReadPublished
-                Effect: Allow
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParametersByPath
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
-              - Sid: ReadPublishedTags
-                Effect: Allow
-                Action: ssm:ListTagsForResource
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
-              - Sid: NeverReadUnpublished
-                Effect: Deny
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParametersByPath
-                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
-      Tags:
-        - Key: rdk:project
-          Value: !Ref Project
-        - Key: rdk:environment
-          Value: !Ref Environment
+             StringLike:
+              s3:prefix:
+               - !Sub ${Project}/
+               - !Sub ${Project}/${Environment}/*
+      - PolicyName: alarms
+        PolicyDocument:
+         Version: "2012-10-17"
+         Statement:
+          - Sid: ReadAlarms
+            Effect: Allow
+            Action:
+             - cloudwatch:DescribeAlarms
+             - cloudwatch:GetDashboard
+             - cloudwatch:ListTagsForResource
+             - sns:GetTopicAttributes
+            Resource:
+             - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
+             - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
+            Condition:
+             StringEqualsIfExists:
+              aws:ResourceTag/rdk:project: !Sub ${Project}
+              aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - PolicyName: websites
+        PolicyDocument:
+         Version: "2012-10-17"
+         Statement:
+          - Sid: ReadWebsites
+            Effect: Allow
+            Action:
+             - cloudfront:DescribeFunction
+             - cloudfront:GetDistribution
+             - cloudfront:GetFunction
+             - cloudfront:ListTagsForResource
+             - wafv2:GetWebACL
+             - wafv2:ListTagsForResource
+            Resource:
+             - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+             - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+            Condition:
+             StringEqualsIfExists:
+              aws:ResourceTag/rdk:project: !Sub ${Project}
+              aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ReadUntaggedParts
+            Effect: Allow
+            Action:
+             - cloudfront:GetOriginAccessControl
+             - pricingplanmanager:GetSubscription
+            Resource: "*"
+      - PolicyName: live-updates
+        PolicyDocument:
+         Version: "2012-10-17"
+         Statement:
+          - Sid: ReadLiveUpdates
+            Effect: Allow
+            Action:
+             - appsync:GetApi
+             - appsync:GetChannelNamespace
+             - appsync:ListTagsForResource
+            Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+            Condition:
+             StringEqualsIfExists:
+              aws:ResourceTag/rdk:project: !Sub ${Project}
+              aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ReadLiveSources
+            Effect: Allow
+            Action: appsync:GetDataSource
+            Resource: !Sub
+             - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
+             - P: !Join [_, !Split ["-", !Ref Project]]
+               E: !Join [_, !Split ["-", !Ref Environment]]
+      - PolicyName: published-addresses
+        PolicyDocument:
+         Version: "2012-10-17"
+         Statement:
+          - Sid: ReadPublished
+            Effect: Allow
+            Action:
+             - ssm:GetParameter
+             - ssm:GetParametersByPath
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+          - Sid: ReadPublishedTags
+            Effect: Allow
+            Action: ssm:ListTagsForResource
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+          - Sid: NeverReadUnpublished
+            Effect: Deny
+            Action:
+             - ssm:GetParameter
+             - ssm:GetParametersByPath
+            NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+     Tags:
+      - Key: rdk:project
+        Value: !Ref Project
+      - Key: rdk:environment
+        Value: !Ref Environment
 
   DeployPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      ManagedPolicyName: !Ref DeployPolicyName
-      Description: The rest of what the apply role of this environment may do, beside its inline policies.
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: DeleteOwnQueues
-            Effect: Allow
-            Action: sqs:DeleteQueue
-            Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                aws:ResourceTag/rdk:deletable: "true"
-          - Sid: PutOwnAlarms
-            Effect: Allow
-            Action: cloudwatch:PutMetricAlarm
-            Resource: !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-            Condition:
-              ForAllValues:StringLike:
-                cloudwatch:AlarmActions: !Sub arn:${AWS::Partition}:sns:*
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ChangeOwnDashboards
-            Effect: Allow
-            Action:
-              - cloudwatch:DeleteDashboards
-              - cloudwatch:PutDashboard
-            Resource: !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ReadAlarms
-            Effect: Allow
-            Action:
-              - cloudwatch:DescribeAlarms
-              - cloudwatch:GetDashboard
-              - cloudwatch:ListTagsForResource
-              - sns:GetTopicAttributes
-            Resource:
-              - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-              - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ProfileModels
-            Effect: Allow
-            Action: bedrock:CreateInferenceProfile
-            Resource:
-              - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
-              - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
-          - Sid: ChangeOwnPools
-            Effect: Allow
-            Action:
-              - cognito-idp:AddUserPoolClientSecret
-              - cognito-idp:CreateManagedLoginBranding
-              - cognito-idp:CreateResourceServer
-              - cognito-idp:CreateUserPoolClient
-              - cognito-idp:CreateUserPoolDomain
-              - cognito-idp:DeleteManagedLoginBranding
-              - cognito-idp:DeleteResourceServer
-              - cognito-idp:DeleteUserPool
-              - cognito-idp:DeleteUserPoolClient
-              - cognito-idp:DeleteUserPoolClientSecret
-              - cognito-idp:DeleteUserPoolDomain
-              - cognito-idp:ListUserPoolClientSecrets
-              - cognito-idp:SetUserPoolClientSessionConfiguration
-              - cognito-idp:SetUserPoolMfaConfig
-              - cognito-idp:SetUserPoolSessionConfiguration
-              - cognito-idp:TagResource
-              - cognito-idp:UntagResource
-              - cognito-idp:UpdateManagedLoginBranding
-              - cognito-idp:UpdateResourceServer
-              - cognito-idp:UpdateUserPool
-              - cognito-idp:UpdateUserPoolClient
-              - cognito-idp:UpdateUserPoolDomain
-            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: CreatePools
-            Effect: Allow
-            Action: cognito-idp:CreateUserPool
-            Resource: "*"
-            Condition:
-              StringEquals:
-                aws:RequestTag/rdk:project: !Sub ${Project}
-                aws:RequestTag/rdk:environment: !Sub ${Environment}
-          - Sid: CloudControl
-            Effect: Allow
-            Action:
-              - cloudformation:CreateResource
-              - cloudformation:DeleteResource
-              - cloudformation:UpdateResource
-            Resource: "*"
-          - Sid: CreateBuckets
-            Effect: Allow
-            Action: s3:CreateBucket
-            Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:RequestTag/rdk:project: !Sub ${Project}
-                aws:RequestTag/rdk:environment: !Sub ${Environment}
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: UntaggedBuckets
-            Effect: Allow
-            Action:
-              - s3:DeleteBucket
-              - s3:PutBucketAbac
-              - s3:PutBucketPublicAccessBlock
-              - s3:TagResource
-            Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+     ManagedPolicyName: !Ref DeployPolicyName
+     Description: The rest of what the apply role of this environment may do, beside its inline policies.
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+       - Sid: DeleteOwnQueues
+         Effect: Allow
+         Action: sqs:DeleteQueue
+         Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+           aws:ResourceTag/rdk:deletable: "true"
+       - Sid: PutOwnAlarms
+         Effect: Allow
+         Action: cloudwatch:PutMetricAlarm
+         Resource: !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
+         Condition:
+          ForAllValues:StringLike:
+           cloudwatch:AlarmActions: !Sub arn:${AWS::Partition}:sns:*
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ChangeOwnDashboards
+         Effect: Allow
+         Action:
+          - cloudwatch:DeleteDashboards
+          - cloudwatch:PutDashboard
+         Resource: !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
+         Condition:
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ReadAlarms
+         Effect: Allow
+         Action:
+          - cloudwatch:DescribeAlarms
+          - cloudwatch:GetDashboard
+          - cloudwatch:ListTagsForResource
+          - sns:GetTopicAttributes
+         Resource:
+          - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
+          - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
+         Condition:
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ReadLiveUpdates
+         Effect: Allow
+         Action:
+          - appsync:GetApi
+          - appsync:GetChannelNamespace
+          - appsync:ListTagsForResource
+         Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+         Condition:
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: CreateLiveUpdates
+         Effect: Allow
+         Action: appsync:CreateApi
+         Resource: "*"
+         Condition:
+          StringEquals:
+           aws:RequestTag/rdk:project: !Sub ${Project}
+           aws:RequestTag/rdk:environment: !Sub ${Environment}
+       - Sid: ChangeOwnLiveUpdates
+         Effect: Allow
+         Action:
+          - appsync:DeleteApi
+          - appsync:TagResource
+          - appsync:UntagResource
+          - appsync:UpdateApi
+         Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ChangeOwnLiveChannels
+         Effect: Allow
+         Action:
+          - appsync:CreateChannelNamespace
+          - appsync:DeleteChannelNamespace
+          - appsync:UpdateChannelNamespace
+         Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ChangeOwnLiveSources
+         Effect: Allow
+         Action:
+          - appsync:CreateDataSource
+          - appsync:DeleteDataSource
+          - appsync:GetDataSource
+          - appsync:UpdateDataSource
+         Resource: !Sub
+          - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
+          - P: !Join [_, !Split ["-", !Ref Project]]
+            E: !Join [_, !Split ["-", !Ref Environment]]
+       - Sid: ProfileModels
+         Effect: Allow
+         Action: bedrock:CreateInferenceProfile
+         Resource:
+          - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+          - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
+       - Sid: ChangeOwnPools
+         Effect: Allow
+         Action:
+          - cognito-idp:AddUserPoolClientSecret
+          - cognito-idp:CreateManagedLoginBranding
+          - cognito-idp:CreateResourceServer
+          - cognito-idp:CreateUserPoolClient
+          - cognito-idp:CreateUserPoolDomain
+          - cognito-idp:DeleteManagedLoginBranding
+          - cognito-idp:DeleteResourceServer
+          - cognito-idp:DeleteUserPool
+          - cognito-idp:DeleteUserPoolClient
+          - cognito-idp:DeleteUserPoolClientSecret
+          - cognito-idp:DeleteUserPoolDomain
+          - cognito-idp:ListUserPoolClientSecrets
+          - cognito-idp:SetUserPoolClientSessionConfiguration
+          - cognito-idp:SetUserPoolMfaConfig
+          - cognito-idp:SetUserPoolSessionConfiguration
+          - cognito-idp:TagResource
+          - cognito-idp:UntagResource
+          - cognito-idp:UpdateManagedLoginBranding
+          - cognito-idp:UpdateResourceServer
+          - cognito-idp:UpdateUserPool
+          - cognito-idp:UpdateUserPoolClient
+          - cognito-idp:UpdateUserPoolDomain
+         Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: CreatePools
+         Effect: Allow
+         Action: cognito-idp:CreateUserPool
+         Resource: "*"
+         Condition:
+          StringEquals:
+           aws:RequestTag/rdk:project: !Sub ${Project}
+           aws:RequestTag/rdk:environment: !Sub ${Environment}
+       - Sid: CloudControl
+         Effect: Allow
+         Action:
+          - cloudformation:CreateResource
+          - cloudformation:DeleteResource
+          - cloudformation:UpdateResource
+         Resource: "*"
+       - Sid: CreateBuckets
+         Effect: Allow
+         Action: s3:CreateBucket
+         Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           aws:RequestTag/rdk:project: !Sub ${Project}
+           aws:RequestTag/rdk:environment: !Sub ${Environment}
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: UntaggedBuckets
+         Effect: Allow
+         Action:
+          - s3:DeleteBucket
+          - s3:PutBucketAbac
+          - s3:PutBucketPublicAccessBlock
+          - s3:TagResource
+         Resource: !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+         Condition:
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
   WebPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      ManagedPolicyName: !Ref WebPolicyName
-      Description: What the apply role of this environment may do for websites, beside its other policies.
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: ReadWebsites
-            Effect: Allow
-            Action:
-              - cloudfront:DescribeFunction
-              - cloudfront:GetDistribution
-              - cloudfront:GetFunction
-              - cloudfront:ListTagsForResource
-              - wafv2:GetWebACL
-              - wafv2:ListTagsForResource
-            Resource:
-              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
-              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ReadUntaggedParts
-            Effect: Allow
-            Action:
-              - cloudfront:GetOriginAccessControl
-              - pricingplanmanager:GetSubscription
-            Resource: "*"
-          - Sid: CreateCdns
-            Effect: Allow
-            Action:
-              - cloudfront:CreateDistribution
-              - cloudfront:CreateFunction
-            Resource: "*"
-            Condition:
-              StringEquals:
-                aws:RequestTag/rdk:project: !Sub ${Project}
-                aws:RequestTag/rdk:environment: !Sub ${Environment}
-          - Sid: CreateFirewalls
-            Effect: Allow
-            Action: wafv2:CreateWebACL
-            Resource: !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:RequestTag/rdk:project: !Sub ${Project}
-                aws:RequestTag/rdk:environment: !Sub ${Environment}
-          - Sid: ChangeOwnWebsites
-            Effect: Allow
-            Action:
-              - cloudfront:DeleteFunction
-              - cloudfront:PublishFunction
-              - cloudfront:TagResource
-              - cloudfront:UntagResource
-              - cloudfront:UpdateDistribution
-              - cloudfront:UpdateFunction
-              - wafv2:DeleteWebACL
-              - wafv2:TagResource
-              - wafv2:UntagResource
-              - wafv2:UpdateWebACL
-            Resource:
-              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
-              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: DeleteOwnCdns
-            Effect: Allow
-            Action: cloudfront:DeleteDistribution
-            Resource: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                aws:ResourceTag/rdk:deletable: "true"
-          - Sid: ChangeUntaggedParts
-            Effect: Allow
-            Action:
-              - cloudfront:CreateOriginAccessControl
-              - cloudfront:DeleteOriginAccessControl
-              - cloudwatch:GetMetricData
-              - pricingplanmanager:CancelSubscription
-              - pricingplanmanager:CreateSubscription
-            Resource: "*"
+     ManagedPolicyName: !Ref WebPolicyName
+     Description: What the apply role of this environment may do for websites, beside its other policies.
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+       - Sid: ReadWebsites
+         Effect: Allow
+         Action:
+          - cloudfront:DescribeFunction
+          - cloudfront:GetDistribution
+          - cloudfront:GetFunction
+          - cloudfront:ListTagsForResource
+          - wafv2:GetWebACL
+          - wafv2:ListTagsForResource
+         Resource:
+          - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+          - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+         Condition:
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ReadUntaggedParts
+         Effect: Allow
+         Action:
+          - cloudfront:GetOriginAccessControl
+          - pricingplanmanager:GetSubscription
+         Resource: "*"
+       - Sid: CreateCdns
+         Effect: Allow
+         Action:
+          - cloudfront:CreateDistribution
+          - cloudfront:CreateFunction
+         Resource: "*"
+         Condition:
+          StringEquals:
+           aws:RequestTag/rdk:project: !Sub ${Project}
+           aws:RequestTag/rdk:environment: !Sub ${Environment}
+       - Sid: CreateFirewalls
+         Effect: Allow
+         Action: wafv2:CreateWebACL
+         Resource: !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           aws:RequestTag/rdk:project: !Sub ${Project}
+           aws:RequestTag/rdk:environment: !Sub ${Environment}
+       - Sid: ChangeOwnWebsites
+         Effect: Allow
+         Action:
+          - cloudfront:DeleteFunction
+          - cloudfront:PublishFunction
+          - cloudfront:TagResource
+          - cloudfront:UntagResource
+          - cloudfront:UpdateDistribution
+          - cloudfront:UpdateFunction
+          - wafv2:DeleteWebACL
+          - wafv2:TagResource
+          - wafv2:UntagResource
+          - wafv2:UpdateWebACL
+         Resource:
+          - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+          - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: DeleteOwnCdns
+         Effect: Allow
+         Action: cloudfront:DeleteDistribution
+         Resource: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+           aws:ResourceTag/rdk:deletable: "true"
+       - Sid: ChangeUntaggedParts
+         Effect: Allow
+         Action:
+          - cloudfront:CreateOriginAccessControl
+          - cloudfront:DeleteOriginAccessControl
+          - cloudwatch:GetMetricData
+          - pricingplanmanager:CancelSubscription
+          - pricingplanmanager:CreateSubscription
+         Resource: "*"
 
   ApplyRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Ref ApplyRoleName
-      Description: !Sub rdk apply role for ${RepositoryOwner}/${RepositoryName} (${Environment})
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
-            Action: sts:AssumeRoleWithWebIdentity
+     RoleName: !Ref ApplyRoleName
+     Description: !Sub rdk apply role for ${RepositoryOwner}/${RepositoryName} (${Environment})
+     AssumeRolePolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+       - Effect: Allow
+         Principal:
+          Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+         Action: sts:AssumeRoleWithWebIdentity
+         Condition:
+          StringEquals:
+           token.actions.githubusercontent.com:aud: sts.amazonaws.com
+           token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}
+     ManagedPolicyArns:
+      - !Ref ReadPolicy
+      - !Ref DeployPolicy
+      - !Ref WebPolicy
+     Policies:
+      - PolicyName: deploy-rdk
+        PolicyDocument:
+         Version: "2012-10-17"
+         Statement:
+          - Sid: ChangeOwn
+            Effect: Allow
+            Action:
+             - apigateway:POST
+             - bedrock:CreateInferenceProfile
+             - bedrock:DeleteInferenceProfile
+             - bedrock:TagResource
+             - bedrock:UntagResource
+             - cloudwatch:DeleteAlarms
+             - cloudwatch:TagResource
+             - cloudwatch:UntagResource
+             - dynamodb:CreateTable
+             - dynamodb:DeleteTable
+             - dynamodb:TagResource
+             - dynamodb:UntagResource
+             - dynamodb:UpdateTable
+             - dynamodb:UpdateTimeToLive
+             - lambda:*
+             - logs:*
+             - s3:*
+             - iam:TagRole
+             - iam:UntagRole
+             - ssm:AddTagsToResource
+             - ssm:DeleteParameter
+             - ssm:PutParameter
+             - ssm:RemoveTagsFromResource
+             - sqs:CreateQueue
+             - sqs:SetQueueAttributes
+             - sqs:TagQueue
+             - sqs:UntagQueue
+            Resource:
+             - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
+             - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+             - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
+             - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+             - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+             - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
             Condition:
-              StringEquals:
-                token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}
-      ManagedPolicyArns:
-        - !Ref ReadPolicy
-        - !Ref DeployPolicy
-        - !Ref WebPolicy
-      Policies:
-        - PolicyName: deploy-rdk
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: ChangeOwn
-                Effect: Allow
-                Action:
-                  - apigateway:POST
-                  - bedrock:CreateInferenceProfile
-                  - bedrock:DeleteInferenceProfile
-                  - bedrock:TagResource
-                  - bedrock:UntagResource
-                  - cloudwatch:DeleteAlarms
-                  - cloudwatch:TagResource
-                  - cloudwatch:UntagResource
-                  - dynamodb:CreateTable
-                  - dynamodb:DeleteTable
-                  - dynamodb:TagResource
-                  - dynamodb:UntagResource
-                  - dynamodb:UpdateTable
-                  - dynamodb:UpdateTimeToLive
-                  - lambda:*
-                  - logs:*
-                  - s3:*
-                  - iam:TagRole
-                  - iam:UntagRole
-                  - ssm:AddTagsToResource
-                  - ssm:DeleteParameter
-                  - ssm:PutParameter
-                  - ssm:RemoveTagsFromResource
-                  - sqs:CreateQueue
-                  - sqs:SetQueueAttributes
-                  - sqs:TagQueue
-                  - sqs:UntagQueue
-                Resource:
-                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
-                  - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
-                  - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*
-                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-                  - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
-                  - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              - Sid: ChangeOwnApis
-                Effect: Allow
-                Action:
-                  - apigateway:DELETE
-                  - apigateway:PATCH
-                  - apigateway:POST
-                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
-                Condition:
-                  ForAllValues:StringEquals:
-                    apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                  "Null":
-                    aws:RequestTag/rdk:project: "true"
-              - Sid: ApiTags
-                Effect: Allow
-                Action:
-                  - apigateway:DELETE
-                  - apigateway:POST
-                  - apigateway:PUT
-                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
-              - Sid: LogsOfStages
-                Effect: Allow
-                Action:
-                  - logs:CreateLogDelivery
-                  - logs:DeleteLogDelivery
-                  - logs:GetLogDelivery
-                  - logs:ListLogDeliveries
-                  - logs:UpdateLogDelivery
-                Resource: "*"
-                Condition:
-                  ForAnyValue:StringEquals:
-                    aws:CalledVia: apigateway.amazonaws.com
-              - Sid: ChangeOwnRoles
-                Effect: Allow
-                Action:
-                  - iam:CreateRole
-                  - iam:DeleteRole
-                  - iam:UpdateRole*
-                  - iam:*RolePolicy
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                    iam:PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
-              - Sid: PassOwnRoles
-                Effect: Allow
-                Action: iam:PassRole
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
-              - Sid: State
-                Effect: Allow
-                Action:
-                  - s3:GetObject
-                  - s3:ListBucket
-                  - s3:PutObject
-                Resource:
-                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
-                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
-                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
-              - Sid: NoState
-                Effect: Allow
-                Action: s3:GetObject
-                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
-              - Sid: Unlock
-                Effect: Allow
-                Action: s3:DeleteObject
-                Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
-        - PolicyName: guard-rdk
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: KeepRdk
-                Effect: Deny
-                NotAction:
-                  - s3:Get*
-                  - s3:List*
-                  - s3:PutObject
-                  - s3:DeleteObject
-                  - iam:Generate*
-                  - iam:Get*
-                  - iam:List*
-                  - iam:Simulate*
-                  - cloudformation:Describe*
-                  - cloudformation:Detect*
-                  - cloudformation:Get*
-                  - cloudformation:List*
-                Resource:
-                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
-                  - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/*
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${PlanRoleName}
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ApplyRoleName}
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ReadPolicyName}
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployPolicyName}
-                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${WebPolicyName}
-                  - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
-              - Sid: Never
-                Effect: Deny
-                Action:
-                  - iam:*OpenIDConnectProvider*
-                  - iam:*PermissionsBoundary
-                  - s3:PutBucketTagging
-                Resource: "*"
-              - Sid: OwnMappingsOnly
-                Effect: Deny
-                Action:
-                  - lambda:CreateEventSourceMapping
-                  - lambda:UpdateEventSourceMapping
-                Resource: "*"
-                Condition:
-                  ArnNotLike:
-                    lambda:FunctionArn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
-              - Sid: KeepProjectTag
-                Effect: Deny
-                Action: "*"
-                Resource: "*"
-                Condition:
-                  StringNotEquals:
-                    aws:RequestTag/rdk:project: !Sub ${Project}
-                  "Null":
-                    aws:RequestTag/rdk:project: "false"
-              - Sid: KeepEnvironmentTag
-                Effect: Deny
-                Action: "*"
-                Resource: "*"
-                Condition:
-                  StringNotEquals:
-                    aws:RequestTag/rdk:environment: !Sub ${Environment}
-                  "Null":
-                    aws:RequestTag/rdk:environment: "false"
-              - Sid: KeepTags
-                Effect: Deny
-                NotAction: s3:*Object*
-                Resource: "*"
-                Condition:
-                  ForAnyValue:StringEqualsIgnoreCase:
-                    aws:TagKeys:
-                      - rdk:project
-                      - rdk:environment
-                  "Null":
-                    aws:RequestTag/rdk:project: "true"
-                    aws:RequestTag/rdk:environment: "true"
-        - PolicyName: published-addresses
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: ReadPublished
-                Effect: Allow
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParametersByPath
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
-              - Sid: ReadPublishedTags
-                Effect: Allow
-                Action: ssm:ListTagsForResource
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
-              - Sid: NeverReadUnpublished
-                Effect: Deny
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParametersByPath
-                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
-      Tags:
-        - Key: rdk:project
-          Value: !Ref Project
-        - Key: rdk:environment
-          Value: !Ref Environment
+             StringEquals:
+              aws:ResourceTag/rdk:project: !Sub ${Project}
+              aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ChangeOwnApis
+            Effect: Allow
+            Action:
+             - apigateway:DELETE
+             - apigateway:PATCH
+             - apigateway:POST
+            Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+            Condition:
+             ForAllValues:StringEquals:
+              apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
+             StringEquals:
+              aws:ResourceTag/rdk:project: !Sub ${Project}
+              aws:ResourceTag/rdk:environment: !Sub ${Environment}
+             "Null":
+              aws:RequestTag/rdk:project: "true"
+          - Sid: ApiTags
+            Effect: Allow
+            Action:
+             - apigateway:DELETE
+             - apigateway:POST
+             - apigateway:PUT
+            Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
+          - Sid: LogsOfStages
+            Effect: Allow
+            Action:
+             - logs:CreateLogDelivery
+             - logs:DeleteLogDelivery
+             - logs:GetLogDelivery
+             - logs:ListLogDeliveries
+             - logs:UpdateLogDelivery
+            Resource: "*"
+            Condition:
+             ForAnyValue:StringEquals:
+              aws:CalledVia: apigateway.amazonaws.com
+          - Sid: ChangeOwnRoles
+            Effect: Allow
+            Action:
+             - iam:CreateRole
+             - iam:DeleteRole
+             - iam:UpdateRole*
+             - iam:*RolePolicy
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+            Condition:
+             StringEquals:
+              aws:ResourceTag/rdk:project: !Sub ${Project}
+              aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              iam:PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
+          - Sid: PassOwnRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+          - Sid: State
+            Effect: Allow
+            Action:
+             - s3:GetObject
+             - s3:ListBucket
+             - s3:PutObject
+            Resource:
+             - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+             - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate
+             - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+          - Sid: NoState
+            Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/terraform.tfstate
+          - Sid: Unlock
+            Effect: Allow
+            Action: s3:DeleteObject
+            Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+      - PolicyName: guard-rdk
+        PolicyDocument:
+         Version: "2012-10-17"
+         Statement:
+          - Sid: KeepRdk
+            Effect: Deny
+            NotAction:
+             - s3:Get*
+             - s3:List*
+             - s3:PutObject
+             - s3:DeleteObject
+             - iam:Generate*
+             - iam:Get*
+             - iam:List*
+             - iam:Simulate*
+             - cloudformation:Describe*
+             - cloudformation:Detect*
+             - cloudformation:Get*
+             - cloudformation:List*
+            Resource:
+             - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+             - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/*
+             - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${PlanRoleName}
+             - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ApplyRoleName}
+             - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
+             - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ReadPolicyName}
+             - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployPolicyName}
+             - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${WebPolicyName}
+             - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
+          - Sid: Never
+            Effect: Deny
+            Action:
+             - iam:*OpenIDConnectProvider*
+             - iam:*PermissionsBoundary
+             - s3:PutBucketTagging
+            Resource: "*"
+          - Sid: OwnMappingsOnly
+            Effect: Deny
+            Action:
+             - lambda:CreateEventSourceMapping
+             - lambda:UpdateEventSourceMapping
+            Resource: "*"
+            Condition:
+             ArnNotLike:
+              lambda:FunctionArn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+          - Sid: KeepProjectTag
+            Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+             StringNotEquals:
+              aws:RequestTag/rdk:project: !Sub ${Project}
+             "Null":
+              aws:RequestTag/rdk:project: "false"
+          - Sid: KeepEnvironmentTag
+            Effect: Deny
+            Action: "*"
+            Resource: "*"
+            Condition:
+             StringNotEquals:
+              aws:RequestTag/rdk:environment: !Sub ${Environment}
+             "Null":
+              aws:RequestTag/rdk:environment: "false"
+          - Sid: KeepTags
+            Effect: Deny
+            NotAction: s3:*Object*
+            Resource: "*"
+            Condition:
+             ForAnyValue:StringEqualsIgnoreCase:
+              aws:TagKeys:
+               - rdk:project
+               - rdk:environment
+             "Null":
+              aws:RequestTag/rdk:project: "true"
+              aws:RequestTag/rdk:environment: "true"
+      - PolicyName: published-addresses
+        PolicyDocument:
+         Version: "2012-10-17"
+         Statement:
+          - Sid: ReadPublished
+            Effect: Allow
+            Action:
+             - ssm:GetParameter
+             - ssm:GetParametersByPath
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+          - Sid: ReadPublishedTags
+            Effect: Allow
+            Action: ssm:ListTagsForResource
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+          - Sid: NeverReadUnpublished
+            Effect: Deny
+            Action:
+             - ssm:GetParameter
+             - ssm:GetParametersByPath
+            NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+     Tags:
+      - Key: rdk:project
+        Value: !Ref Project
+      - Key: rdk:environment
+        Value: !Ref Environment
 
   # What this repository's own Terraform needs, from the permissions in its
   # definitions. It is a policy of its own so that the roles above are the same in
@@ -869,198 +944,210 @@ Resources:
   Permissions:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      Description: What the raw Terraform of this repository needs. Generated by rdk.
-      Roles:
-        - !Ref ApplyRole
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          # web-api: The API needs its own throttling, so the module makes the stage
-          - Sid: "Apigateway228e8490"
-            Effect: "Allow"
-            Action: "apigateway:POST"
-            Resource: "arn:aws:apigateway:*::/apis/*/stages"
-          # web-api
-          - Sid: "Apigatewaybfd7ccb2"
-            Effect: "Allow"
-            Action: "apigateway:*"
-            Resource:
-              - "arn:aws:apigateway:*::/apis"
-              - "arn:aws:apigateway:*::/apis/*"
-            Condition:
-              "StringEquals":
-                "aws:ResourceTag/rdk:project": !Sub "${Project}"
-                "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
-          # nightly
-          - Sid: "Eventsbafecf53"
-            Effect: "Allow"
-            Action: "events:*"
-            Resource: !Sub "arn:aws:events:*:*:rule/${Project}-${Environment}-*"
-            Condition:
-              "StringEquals":
-                "aws:ResourceTag/rdk:project": !Sub "${Project}"
-                "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
-          # alerts: Removes our subscription. SNS has no condition to hold this to ours
-          - Sid: "Sns8128d872"
-            Effect: "Allow"
-            Action: "sns:Unsubscribe"
-            Resource: !Sub "arn:aws:sns:${AWS::Region}:${AWS::AccountId}:platform-alerts"
-          # alerts: The platform team owns the alerts topic. We subscribe our queue to it
-          - Sid: "Snsf088c4c1"
-            Effect: "Allow"
-            Action: "sns:Subscribe"
-            Resource: !Sub "arn:aws:sns:${AWS::Region}:${AWS::AccountId}:platform-alerts"
-            Condition:
-              "StringEquals":
-                "sns:Protocol": "sqs"
-              "StringLike":
-                "sns:Endpoint": !Sub "arn:aws:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*"
-          # jobs
-          # nightly (Queue)
-          - Sid: "Sqs25df322b"
-            Effect: "Allow"
-            Action: "sqs:*"
-            Resource: !Sub "arn:aws:sqs:*:*:${Project}-${Environment}-*"
-            Condition:
-              "StringEquals":
-                "aws:ResourceTag/rdk:project": !Sub "${Project}"
-                "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
-          # An API's tags may be changed. API Gateway checks each change on the API as well, against the statement above.
-          - Sid: "ApiTags"
-            Effect: "Allow"
-            Action:
-              - "apigateway:DELETE"
-              - "apigateway:POST"
-              - "apigateway:PUT"
-            Resource: !Sub "arn:${AWS::Partition}:apigateway:*:*:/tags/*"
-          # The apply role may read this policy and never change it.
-          - Sid: "KeepPermissions"
-            Effect: "Deny"
-            NotAction:
-              - "iam:Get*"
-              - "iam:List*"
-            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${AWS::StackName}-Permissions-*"
+     Description: What the raw Terraform of this repository needs. Generated by rdk.
+     Roles:
+      - !Ref ApplyRole
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+       # web-api: The API needs its own throttling, so the module makes the stage
+       - Sid: "Apigateway228e8490"
+         Effect: "Allow"
+         Action: "apigateway:POST"
+         Resource: "arn:aws:apigateway:*::/apis/*/stages"
+       # web-api
+       - Sid: "Apigatewaybfd7ccb2"
+         Effect: "Allow"
+         Action: "apigateway:*"
+         Resource:
+          - "arn:aws:apigateway:*::/apis"
+          - "arn:aws:apigateway:*::/apis/*"
+         Condition:
+          "StringEquals":
+           "aws:ResourceTag/rdk:project": !Sub "${Project}"
+           "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
+       # nightly
+       - Sid: "Eventsbafecf53"
+         Effect: "Allow"
+         Action: "events:*"
+         Resource: !Sub "arn:aws:events:*:*:rule/${Project}-${Environment}-*"
+         Condition:
+          "StringEquals":
+           "aws:ResourceTag/rdk:project": !Sub "${Project}"
+           "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
+       # alerts: Removes our subscription. SNS has no condition to hold this to ours
+       - Sid: "Sns8128d872"
+         Effect: "Allow"
+         Action: "sns:Unsubscribe"
+         Resource: !Sub "arn:aws:sns:${AWS::Region}:${AWS::AccountId}:platform-alerts"
+       # alerts: The platform team owns the alerts topic. We subscribe our queue to it
+       - Sid: "Snsf088c4c1"
+         Effect: "Allow"
+         Action: "sns:Subscribe"
+         Resource: !Sub "arn:aws:sns:${AWS::Region}:${AWS::AccountId}:platform-alerts"
+         Condition:
+          "StringEquals":
+           "sns:Protocol": "sqs"
+          "StringLike":
+           "sns:Endpoint": !Sub "arn:aws:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*"
+       # jobs
+       # nightly (Queue)
+       - Sid: "Sqs25df322b"
+         Effect: "Allow"
+         Action: "sqs:*"
+         Resource: !Sub "arn:aws:sqs:*:*:${Project}-${Environment}-*"
+         Condition:
+          "StringEquals":
+           "aws:ResourceTag/rdk:project": !Sub "${Project}"
+           "aws:ResourceTag/rdk:environment": !Sub "${Environment}"
+       # An API's tags may be changed. API Gateway checks each change on the API as well, against the statement above.
+       - Sid: "ApiTags"
+         Effect: "Allow"
+         Action:
+          - "apigateway:DELETE"
+          - "apigateway:POST"
+          - "apigateway:PUT"
+         Resource: !Sub "arn:${AWS::Partition}:apigateway:*:*:/tags/*"
+       # The apply role may read this policy and never change it.
+       - Sid: "KeepPermissions"
+         Effect: "Deny"
+         NotAction:
+          - "iam:Get*"
+          - "iam:List*"
+         Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${AWS::StackName}-Permissions-*"
 
   Boundary:
     Type: AWS::IAM::ManagedPolicy
     DependsOn:
-      - PlanRole
-      - ApplyRole
-      - Permissions
+     - PlanRole
+     - ApplyRole
+     - Permissions
     Properties:
-      ManagedPolicyName: !Ref BoundaryPolicyName
-      Description: The most that any role rdk deploys in this environment may do.
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: WriteOwnLogs
-            Effect: Allow
-            Action:
-              - logs:CreateLogStream
-              - logs:PutLogEvents
-            Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-          - Sid: SendTraces
-            Effect: Allow
-            Action:
-              - xray:GetSamplingRules
-              - xray:GetSamplingStatisticSummaries
-              - xray:GetSamplingTargets
-              - xray:PutTelemetryRecords
-              - xray:PutTraceSegments
-            Resource: "*"
-          - Sid: LimitCallers
-            Effect: Allow
-            Action: sts:GetScopedCredentials
-            Resource: "*"
-          - Sid: ReadNumbers
-            Effect: Allow
-            Action: cloudwatch:GetMetricStatistics
-            Resource: "*"
-          - Sid: UseOwnBuckets
-            Effect: Allow
-            Action:
-              - s3:AbortMultipartUpload
-              - s3:DeleteObject
-              - s3:GetObject
-              - s3:ListBucket
-              - s3:PutObject
-            Resource:
-              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*/*
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: UseOwnTables
-            Effect: Allow
-            Action:
-              - dynamodb:BatchGetItem
-              - dynamodb:BatchWriteItem
-              - dynamodb:ConditionCheckItem
-              - dynamodb:DeleteItem
-              - dynamodb:GetItem
-              - dynamodb:PutItem
-              - dynamodb:Query
-              - dynamodb:UpdateItem
-            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: UseOwnQueues
-            Effect: Allow
-            Action:
-              - sqs:ChangeMessageVisibility
-              - sqs:DeleteMessage
-              - sqs:GetQueueAttributes
-              - sqs:ReceiveMessage
-              - sqs:SendMessage
-            Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: UseOwnModels
-            Effect: Allow
-            Action:
-              - bedrock:InvokeModel
-              - bedrock:InvokeModelWithResponseStream
-            Resource: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ModelsBehindProfiles
-            Effect: Allow
-            Action:
-              - bedrock:InvokeModel
-              - bedrock:InvokeModelWithResponseStream
-            Resource: !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
-            Condition:
-              ArnLike:
-                bedrock:InferenceProfileArn: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
-          - Sid: CallApis
-            Effect: Allow
-            Action: execute-api:Invoke
-            Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
-          - Sid: LogInTests
-            Effect: Allow
-            Action:
-              - cognito-idp:AddUserPoolClientSecret
-              - cognito-idp:DeleteUserPoolClientSecret
-              - cognito-idp:ListUserPoolClientSecrets
-            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: NeverTheState
-            Effect: Deny
-            Action:
-              - s3:*
-            Resource:
-              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
-              - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/*
+     ManagedPolicyName: !Ref BoundaryPolicyName
+     Description: The most that any role rdk deploys in this environment may do.
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+       - Sid: WriteOwnLogs
+         Effect: Allow
+         Action:
+          - logs:CreateLogStream
+          - logs:PutLogEvents
+         Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
+       - Sid: SendTraces
+         Effect: Allow
+         Action:
+          - xray:GetSamplingRules
+          - xray:GetSamplingStatisticSummaries
+          - xray:GetSamplingTargets
+          - xray:PutTelemetryRecords
+          - xray:PutTraceSegments
+         Resource: "*"
+       - Sid: LimitCallers
+         Effect: Allow
+         Action: sts:GetScopedCredentials
+         Resource: "*"
+       - Sid: ReadNumbers
+         Effect: Allow
+         Action: cloudwatch:GetMetricStatistics
+         Resource: "*"
+       - Sid: UseOwnBuckets
+         Effect: Allow
+         Action:
+          - s3:AbortMultipartUpload
+          - s3:DeleteObject
+          - s3:GetObject
+          - s3:ListBucket
+          - s3:PutObject
+         Resource:
+          - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*/*
+         Condition:
+          StringEqualsIfExists:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: UseOwnTables
+         Effect: Allow
+         Action:
+          - dynamodb:BatchGetItem
+          - dynamodb:BatchWriteItem
+          - dynamodb:ConditionCheckItem
+          - dynamodb:DeleteItem
+          - dynamodb:GetItem
+          - dynamodb:PutItem
+          - dynamodb:Query
+          - dynamodb:UpdateItem
+         Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: UseOwnQueues
+         Effect: Allow
+         Action:
+          - sqs:ChangeMessageVisibility
+          - sqs:DeleteMessage
+          - sqs:GetQueueAttributes
+          - sqs:ReceiveMessage
+          - sqs:SendMessage
+         Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: UseOwnModels
+         Effect: Allow
+         Action:
+          - bedrock:InvokeModel
+          - bedrock:InvokeModelWithResponseStream
+         Resource: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: ModelsBehindProfiles
+         Effect: Allow
+         Action:
+          - bedrock:InvokeModel
+          - bedrock:InvokeModelWithResponseStream
+         Resource: !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+         Condition:
+          ArnLike:
+           bedrock:InferenceProfileArn: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+       - Sid: CallApis
+         Effect: Allow
+         Action: execute-api:Invoke
+         Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+       - Sid: SendLiveUpdates
+         Effect: Allow
+         Action: appsync:EventPublish
+         Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
+       - Sid: AskOwnFunctions
+         Effect: Allow
+         Action: lambda:InvokeFunction
+         Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: LogInTests
+         Effect: Allow
+         Action:
+          - cognito-idp:AddUserPoolClientSecret
+          - cognito-idp:DeleteUserPoolClientSecret
+          - cognito-idp:ListUserPoolClientSecrets
+         Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:project: !Sub ${Project}
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: NeverTheState
+         Effect: Deny
+         Action:
+          - s3:*
+         Resource:
+          - !Sub arn:${AWS::Partition}:s3:::${StateBucket}
+          - !Sub arn:${AWS::Partition}:s3:::${StateBucket}/*
 
 Outputs:
   RolesVersion:
@@ -1076,13 +1163,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "ec9ac4f6716ad43ffd1f20fa182543dc38372307576f2cd87274eea93b352234"
+    Value: "b95214d315fbf7d787c4945228a105a296964105b5b958cfc5c2904222e896c9"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "0fbb4cb92f5a1dd5928aba99b7c852de40caebb62cf213cd2e58e1af9971445d"
+    Value: "d156bb0b934f3e77e5ea6cfaf8b02059e2051fe7e955094a2132046766963d0c"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7
