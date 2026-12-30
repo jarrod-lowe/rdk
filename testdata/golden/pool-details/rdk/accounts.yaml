@@ -1,0 +1,7 @@
+kind: lambda
+name: accounts
+description: Tells the apps where people log in
+connections:
+  people: [{ apps: [web, cli] }]
+input: { type: WhereRequest }
+output: { type: WhereResult }

@@ -625,7 +625,7 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 }
 
 // variablesSection is the README's list of the variables of functions, of the senders of
-// queues, and of the limits of alarms, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
+// queues, of the limits of alarms and of the web pages that may use a bucket, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
 // there is no section.
 func variablesSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
 	if len(envs) == 0 || !given.VariablesVary() {
@@ -639,20 +639,25 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 	b.WriteString("in a definition is the same everywhere.\n\n")
 	for _, d := range defs {
 		for _, v := range given.Variables(d.Name) {
-			if v.Same != nil || !v.IsText() || v.OnlyForRdk() { // a pool's addresses are with the pool
+			if v.Same != nil || !v.InReadmeList() {
 				continue
 			}
 			var values []string
 			for _, e := range envs {
 				text := "empty"
-				if value := settingText(v.In[e.Name].Value); value != "" {
-					text = codeSpan(value)
+				value, isList := v.In[e.Name].Value.([]string)
+				given := strings.Join(value, ", ")
+				if !isList {
+					given = settingText(v.In[e.Name].Value)
+				}
+				if given != "" {
+					text = codeSpan(given)
 				}
 				values = append(values, text+" in "+codeSpan(e.Name))
 			}
-			name := v.Path[1]
-			if len(v.Path) > 2 {
-				name = v.Name // of an item of a list or a map
+			name := v.Name
+			if len(v.Path) == 2 {
+				name = v.Path[1] // a function's variable, by the name that its code has
 			}
 			b.WriteString(fmt.Sprintf("- %s: %s is %s (from %s)\n", codeSpan(d.Name), codeSpan(name), strings.Join(values, ", "), codeSpan("rdk/"+d.File)))
 		}

@@ -389,7 +389,8 @@ components:
 func checkRoundTrip(t *testing.T, d *Document) {
 	t.Helper()
 	line := func(c Call, method, id string) string {
-		out := method + " " + c.Path + " " + id + " " + string(c.Auth.Check) + " " + c.Auth.Scope
+		// An open call is one that asks for nothing, once the scheme that opens it is left out.
+		out := method + " " + c.Path + " " + id + " " + string(c.Auth.Check) + string(c.Auth.Unknown) + " " + c.Auth.Scope
 		for _, p := range c.Parameters {
 			out += " " + string(p.In) + ":" + p.Name
 		}

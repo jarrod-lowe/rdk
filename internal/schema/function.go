@@ -39,6 +39,8 @@ type FunctionUse struct {
 	// ("caller", as in caller.role, "token", as in token.sub, or "path", as in path.id), as the caller of the function is checked by the calling
 	// definition.
 	LimitsFrom []string
+	// Anyone says that nobody is checked who calls the function, so it cannot have limits.
+	Anyone bool
 	// PathVariables are the variables in the paths of the calls that the function answers, each
 	// once, sorted. One that takes the rest of a path ends in a +, as in the path.
 	PathVariables []string

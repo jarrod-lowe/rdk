@@ -11,6 +11,8 @@ const (
 	functionKey  = "x-rdk-function"
 	authKey      = "x-rdk-auth"
 	poolKey      = "x-rdk-user-pool"
+	requestsKey  = "x-rdk-requests-per-second"
+	burstKey     = "x-rdk-burst"
 	anyMethodKey = "x-amazon-apigateway-any-method"
 )
 
@@ -121,16 +123,23 @@ func (r *reader) checkExtension(owner, ext *node) {
 				r.report(ext, RuleExtension, authKey+" does nothing here", "put it in a security scheme, in components.securitySchemes")
 				return
 			}
-			// A token scheme has to say whose, also one that no call uses.
-			if r.authCheck(ext) == AuthToken {
+			// A token scheme has to say whose, and an open one why, also one that no call uses.
+			switch r.authCheck(ext) {
+			case AuthToken:
 				r.poolOf(owner)
+			case AuthOpen:
+				r.open(owner)
 			}
 		case poolKey:
 			if check := owner.get(authKey); !r.isScheme(owner) || !check.is(stringNode) || check.text != string(AuthToken) {
 				r.report(ext, RuleExtension, poolKey+" does nothing here", "put it beside "+authKey+": token, in a security scheme in components.securitySchemes")
 			}
+		case requestsKey, burstKey:
+			if !r.isScheme(owner) || owner.textOf(authKey) != string(AuthOpen) {
+				r.report(ext, RuleExtension, ext.key+" does nothing here", "put it beside "+authKey+": open, in a security scheme in components.securitySchemes; every other call shares the API's own limit")
+			}
 		default:
-			near := slices.MinFunc([]string{functionKey, authKey, poolKey}, func(a, b string) int { return distance(name, a) - distance(name, b) })
+			near := slices.MinFunc([]string{functionKey, authKey, poolKey, requestsKey, burstKey}, func(a, b string) int { return distance(name, a) - distance(name, b) })
 			r.report(ext, RuleExtension, fmt.Sprintf("rdk has no field %q", ext.key), "did you mean "+near+"?")
 		}
 	case strings.HasPrefix(name, "x-go-"), strings.HasPrefix(name, "x-oapi-codegen-"):

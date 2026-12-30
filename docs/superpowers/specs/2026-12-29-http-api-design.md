@@ -5,7 +5,8 @@ below. It builds on policies (`2026-12-27-policies-design.md`) and on connection
 (`2026-12-21-connections-offers-design.md`).
 
 A kind that reads an OpenAPI document and sends each call in it to a function. No call can be open to everybody, but for the one that
-rdk adds since [DD-48](2026-12-30-external-apis-design.md), `GET /openapi.json`.
+rdk adds since [DD-48](2026-12-30-external-apis-design.md), `GET /openapi.json`, and those that the document opens by name since
+[DD-56](2026-12-30-open-route-design.md).
 
 | Part | What it adds |
 | --- | --- |

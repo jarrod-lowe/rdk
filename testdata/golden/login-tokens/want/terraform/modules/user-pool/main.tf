@@ -35,6 +35,9 @@ locals {
   domain = var.domain_name == "" ? [] : [var.domain_name]
   login  = "https://${var.domain_name == "" ? "${var.name}.auth.${local.region}.amazoncognito.com" : var.domain_name}"
 
+  # What each app can ask for, as it sends it. An output tells it to others.
+  client_scopes = { for name, client in var.clients : name => concat(["openid"], [for scope in client.scopes : "${aws_cognito_resource_server.this.identifier}/${scope}"]) }
+
   test_logins = var.allow_test_logins ? var.test_logins : {}
 }
 
@@ -170,7 +173,7 @@ resource "aws_cognito_user_pool_client" "this" {
   # Never aws.cognito.signin.user.admin: whoever stole such a token could add a passkey.
   allowed_oauth_flows_user_pool_client = true
   allowed_oauth_flows                  = ["code"]
-  allowed_oauth_scopes                 = concat(["openid"], [for scope in each.value.scopes : "${aws_cognito_resource_server.this.identifier}/${scope}"])
+  allowed_oauth_scopes                 = local.client_scopes[each.key]
   callback_urls                        = each.value.return_to
   logout_urls                          = each.value.log_out_to
 

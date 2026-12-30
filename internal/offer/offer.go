@@ -104,7 +104,7 @@ const (
 	// API), and has an output that holds the ARN the service acts for.
 	Service Capability = "service"
 	// TestLogin: the consumer is tests, which can log in as an app of their own (DD-49). A
-	// function never has it.
+	// function never has it, also where it connects to a user pool for something else (DD-56).
 	TestLogin Capability = "test-login"
 	// DomainName: the consumer can be reached under a name of the project's own (DD-55). It makes
 	// the certificate for it, and says which records the name needs.
@@ -229,13 +229,14 @@ type IdentityPolicy struct {
 type Length struct {
 	min, max           int
 	minKnown, maxKnown bool
+	projects           int // see PlusProject
 }
 
 // Exactly is a value of exactly n bytes.
-func Exactly(n int) Length { return Length{n, n, true, true} }
+func Exactly(n int) Length { return Length{min: n, max: n, minKnown: true, maxKnown: true} }
 
 // Between is a value of at least min and at most max bytes.
-func Between(min, max int) Length { return Length{min, max, true, true} }
+func Between(min, max int) Length { return Length{min: min, max: max, minKnown: true, maxKnown: true} }
 
 // AtMost is a value of at most max bytes, with no known minimum.
 func AtMost(max int) Length { return Length{max: max, maxKnown: true} }
@@ -245,6 +246,26 @@ func AtLeast(min int) Length { return Length{min: min, minKnown: true} }
 
 // UnknownLength is a value whose length is not known at all.
 func UnknownLength() Length { return Length{} }
+
+// PlusProject is l for a value that also has the project's name in it, n times. A kind does not
+// know that name, so the bounds are without it until Rendered.WithProject adds it.
+func (l Length) PlusProject(n int) Length {
+	l.projects += n
+	return l
+}
+
+// withProject adds the project's name to the bounds that are known.
+func (l Length) withProject(project string) Length {
+	n := l.projects * len(project)
+	l.projects = 0
+	if l.minKnown {
+		l.min += n
+	}
+	if l.maxKnown {
+		l.max += n
+	}
+	return l
+}
 
 // Min returns the shortest the value can be, if known.
 func (l Length) Min() (int, bool) { return l.min, l.minKnown }
@@ -730,9 +751,15 @@ func (r Rendered) Domain() (RenderedDomain, bool) {
 	return *r.domain, true
 }
 
-// WithProject returns r with the project's name, which the text of `access` may need.
+// WithProject returns r with the project's name, which the text of `access` may need, and the
+// length of a pair's value (Length.PlusProject).
 func (r Rendered) WithProject(project string) Rendered {
 	r.project = project
+	if r.pair != nil {
+		p := *r.pair
+		p.ValueLength = p.ValueLength.withProject(project)
+		r.pair = &p
+	}
 	return r
 }
 

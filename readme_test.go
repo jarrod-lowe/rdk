@@ -62,7 +62,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 				continue
 			}
 			files[deployment] = "github: { repository_id: \"2\", owner_id: \"1\" }\naws: { accounts: { workloads-dev: \"123456789012\", workloads-prod: \"210987654321\" } }\n" + text
-			for env, kind := range map[string]string{"test": "stage", "prod": "prod"} {
+			for env, kind := range map[string]string{"test": "dev", "prod": "prod"} {
 				files["rdk/"+env+".yaml"] = "kind: environment\nname: " + env + "\ndescription: d\ntype: " + kind + "\naccount: workloads-prod\n"
 			}
 			continue
@@ -91,8 +91,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 61 {
-		t.Fatalf("found %d files, want 61: the README's examples are not where this test looks", len(files))
+	if len(files) != 63 {
+		t.Fatalf("found %d files, want 63: the README's examples are not where this test looks", len(files))
 	}
 	// The calls of ingest, which the README gives in words.
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `

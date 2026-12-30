@@ -1,0 +1,5 @@
+kind: policy/http-api
+name: floods
+description: Production has more people
+defaults:
+  open_requests_per_second: { default: 2, prod: 10 }

@@ -47,6 +47,7 @@ const (
 	testsField      = "test_logins"
 	allowField      = "allow_test_logins" // only in a policy
 	loginSetting    = "test_login"        // of a connection
+	appsSetting     = "apps"              // the same
 
 	// The defaults are also in the module's variables.tf. A test compares the two.
 	defaultLoginDays  = 30
@@ -350,27 +351,49 @@ func TestLogin(settings map[string]any) string {
 	return name
 }
 
-// Offer describes what a connection to a pool gives: one of its logins for tests.
+// Offer describes what a connection to a pool gives: what its apps need to log people in, or one of
+// its logins for tests. Which of the two depends on what connects: see CheckConnection.
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
-		Description: "A login for tests, to make the calls of an API that need one. Only deploy-tests can have it. No secret is kept: each run of the tests makes one, gets a token with it, and deletes it.",
-		Requires:    []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin},
-		Several:     true,
+		Description: "What an app needs to log people in: the issuer, the address of the login pages, and the ID and the scopes of each app that is named. None of it is secret, and it gives no leave to do anything. " +
+			"Or, for deploy-tests only, a login for tests, to make the calls of an API that need one. No secret is kept: each run of the tests makes one, gets a token with it, and deletes it.",
+		Requires: []offer.Capability{offer.KeyValue},
+		Several:  true,
 		Settings: []schema.Field{
-			{Name: loginSetting, Type: schema.StringType, Required: true,
-				Description: "The login, by its name in the pool's test_logins.", Example: "tester"},
+			{Name: appsSetting, Type: schema.ListType, Unique: true, NotEmpty: true,
+				Description: "The apps to get the details of, by their names in the pool's clients. Needed by everything but deploy-tests, which cannot have it.",
+				Example:     "[web, cli]",
+				Item:        &schema.Field{Type: schema.StringType, Description: "The name of one app.", Example: "web"}},
+			{Name: loginSetting, Type: schema.StringType,
+				Description: "The login, by its name in the pool's test_logins. Needed by deploy-tests, and nothing else can have it.", Example: "tester"},
 		},
 	}
 }
 
 // Edge says what a connection means.
-func (Kind) Edge(_, _ map[string]any) offer.Edge {
+func (Kind) Edge(_, settings map[string]any) offer.Edge {
+	if TestLogin(settings) == "" {
+		return offer.Edge{Type: "apps", Description: "gets what apps need to log people in to", Data: offer.DataToConsumer}
+	}
 	return offer.Edge{Type: "test-login", Description: "logs in, for tests, to", Data: offer.DataToConsumer}
 }
 
-// CheckConnection refuses a test login that the pool does not have.
-func (Kind) CheckConnection(target string, attrs, settings map[string]any, _ []offer.Capability) *schema.FieldError {
+// CheckConnection refuses a test login or an app that the pool does not have, and holds each
+// consumer to its own setting: tests name a test login, and everything else names apps. So there
+// is always exactly one of the two.
+func (Kind) CheckConnection(target string, attrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
+	if !offer.Has(consumer, offer.TestLogin) {
+		return checkApps(target, attrs, settings)
+	}
 	logins, _ := attrs[testsField].(map[string]any)
+	if _, given := settings[appsSetting]; given {
+		return refuse(diag.CodeConnectionAppsRefused, appsSetting, "is not for tests, as no person is there to log in to an app",
+			"name one of the pool's "+testsField+" instead, such as "+loginSetting+": "+exampleOf(logins, "tester"))
+	}
+	if _, given := settings[loginSetting]; !given {
+		return refuse(diag.CodeMissingField, loginSetting, "is missing, and tests need it to log in",
+			"name one of the pool's "+testsField+", such as "+loginSetting+": "+exampleOf(logins, "tester"))
+	}
 	name := TestLogin(settings)
 	if _, ok := logins[name]; ok {
 		return nil
@@ -380,6 +403,34 @@ func (Kind) CheckConnection(target string, attrs, settings map[string]any, _ []o
 		hint = "add it to " + target + ": " + testsField + ": { " + name + ": { description: The tests after a deployment } }"
 	}
 	return refuse(diag.CodeConnectionTestLoginUnknown, loginSetting, fmt.Sprintf("is %q, and %q has no test login of that name", name, target), hint)
+}
+
+// exampleOf is the first of names, or another if there is none.
+func exampleOf(names map[string]any, other string) string {
+	if len(names) == 0 {
+		return other
+	}
+	return slices.Min(slices.Collect(maps.Keys(names)))
+}
+
+func checkApps(target string, attrs, settings map[string]any) *schema.FieldError {
+	clients, _ := attrs[clientsField].(map[string]any)
+	names := strings.Join(slices.Sorted(maps.Keys(clients)), ", ")
+	if _, given := settings[loginSetting]; given {
+		return refuse(diag.CodeConnectionCapabilityMissing, loginSetting, "is for tests, and only a definition of the kind deploy-tests can log in with it",
+			"to get the details of the pool's apps, name them instead, as in "+appsSetting+": ["+names+"], or remove the connection")
+	}
+	apps, given := settings[appsSetting].([]string)
+	if !given {
+		return refuse(diag.CodeMissingField, appsSetting, "is missing, so nothing says which apps' details to give", "the apps of "+target+" are "+names+": name one or more")
+	}
+	for i, app := range apps {
+		if _, ok := clients[app]; !ok {
+			return refuse(diag.CodeConnectionAppUnknown, fmt.Sprintf("%s[%d]", appsSetting, i), fmt.Sprintf("is %q, and %q has no app of that name", app, target),
+				"the apps of "+target+" are "+names)
+		}
+	}
+	return nil
 }
 
 // LoginValue is the name of the value with what a test needs to log in with a test login.
@@ -394,12 +445,67 @@ var SecretActions = []string{"cognito-idp:AddUserPoolClientSecret", "cognito-idp
 
 // Effects is what a connection gives. AWS cannot hold these actions to one client. The
 // people's clients have no secret, and Cognito gives none to a client that was made without.
-func (Kind) Effects(_ string, _, settings map[string]any, _ []string, _ []offer.Capability) ([]offer.Effect, error) {
+func (Kind) Effects(_ string, attrs, settings map[string]any, names []string, _ []offer.Capability) ([]offer.Effect, error) {
 	name := TestLogin(settings)
+	if name == "" {
+		return appEffects(attrs, settings, names), nil
+	}
 	return []offer.Effect{
 		offer.Policy("Allow", SecretActions, []offer.Value{offer.RefTo("test_logins_arn", "")}),
 		offer.Pair(LoginValue(name), offer.RefTo(fmt.Sprintf("test_logins[%q]", name), ""), offer.AtMost(maxTestLoginValue)),
 	}, nil
+}
+
+const (
+	// maxPoolID and maxClientID are the most characters that Cognito gives them:
+	// https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_UserPoolClientType.html
+	maxPoolID   = 55
+	maxClientID = 128
+)
+
+// appEffects gives what an app needs to log people in, and no permission. The name of an app is a
+// resource's, in small letters, digits and dashes. So no two make one key, each key ends in what no
+// other value of the pool does, and a function can have every one as a variable.
+func appEffects(attrs, settings map[string]any, names []string) []offer.Effect {
+	clients, _ := attrs[clientsField].(map[string]any)
+	scopes, _ := attrs[scopesField].(map[string]any)
+	effects := []offer.Effect{
+		offer.Pair("issuer", offer.RefTo("issuer", ""), offer.Between(len("https://issuer-cognito-idp..amazonaws.com/us-east-1us-east-1_"), len("https://issuer-cognito-idp..amazonaws.com/")+naming.MaxRegionLength+maxPoolID)),
+		offer.Pair("login_url", offer.RefTo("login_url", ""), loginURLLength(names)),
+	}
+	apps, _ := settings[appsSetting].([]string)
+	for _, app := range apps {
+		client, _ := clients[app].(map[string]any)
+		asks := scopesOf(client, scopes)
+		length := len("openid")
+		for _, scope := range asks {
+			length += len(" /" + scope)
+		}
+		key := strings.ReplaceAll(app, "-", "_")
+		effects = append(effects,
+			offer.Pair(key+"_client_id", offer.RefToEntry("client_ids", app), offer.Between(1, maxClientID)),
+			offer.Pair(key+"_scopes", offer.RefToEntry("client_scopes", app), offer.Exactly(length).PlusProject(len(asks))))
+	}
+	return effects
+}
+
+// loginURLLength is the length of the address of the login pages, in bytes. An empty name, or
+// none, is an environment where the name is not known. The pool may have a domain name of its own
+// in some environments (DD-55), which is not known here, so its bounds count in all of them.
+func loginURLLength(names []string) offer.Length {
+	const (
+		around  = len("https://.auth..amazoncognito.com")
+		ownLess = len("https://a.b.c")
+		ownMost = len("https://") + maxLoginName
+	)
+	if len(names) == 0 || slices.Contains(names, "") {
+		return offer.AtLeast(ownLess)
+	}
+	most := ownMost
+	for _, n := range names {
+		most = max(most, around+naming.MaxRegionLength+len(n))
+	}
+	return offer.Between(ownLess, most)
 }
 
 // TokenScopes is the pool's scopes. InToken is what the module's output scopes has.

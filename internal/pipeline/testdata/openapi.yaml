@@ -91,6 +91,17 @@ paths:
       responses:
         "204": { description: It works }
         "429": { $ref: "#/components/responses/Problem" }
+  # Open to anyone on purpose, as its security scheme says.
+  /v1/apps/{name}:
+    get:
+      operationId: getApp
+      summary: What an app needs before anyone can log in
+      tags: [others]
+      security: [{ anyone: [] }]
+      parameters: [{ name: name, in: path, required: true, description: Its name, schema: { type: string, pattern: "^[a-z]+$", maxLength: 20 }, example: web }]
+      responses:
+        "200": { description: The app, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" }, example: { subject: App } } } }
+        "429": { $ref: "#/components/responses/Problem" }
   /v1/{path+}:
     x-rdk-function: old
     parameters: [{ $ref: "#/components/parameters/Rest" }]
@@ -137,3 +148,4 @@ components:
   securitySchemes:
     aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by an AWS role }
     login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people, description: The access token of a person }
+    anyone: { type: http, scheme: none, x-rdk-auth: open, x-rdk-requests-per-second: 5, x-rdk-burst: 20, description: An app needs this before anyone can log in }

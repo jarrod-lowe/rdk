@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -406,19 +407,21 @@ func TestAnAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `                     dev      prod-eu
-requests_per_second  10       80       a default in rdk/apis.yaml
-burst                40       40       from rdk/core.yaml
-log_retention_days   30       30       rdk's own default
-alarm.errors         1        1        rdk's own default
-alarm.send           true     true     rdk's own default
+	want := `                          dev      prod-eu
+requests_per_second       10       80       a default in rdk/apis.yaml
+burst                     40       40       from rdk/core.yaml
+open_requests_per_second  5        5        rdk's own default
+open_burst                20       20       rdk's own default
+log_retention_days        30       30       rdk's own default
+alarm.errors              1        1        rdk's own default
+alarm.send                true     true     rdk's own default
 
 ` + (httpapi.Kind{}).ExplainNote()
 	if diff := cmp.Diff(want, got.Text.Summary); diff != "" {
 		t.Error(diff)
 	}
 	last := got.Records[len(got.Records)-1]
-	if len(got.Records) != 11 || !strings.Contains(last.Summary, "`permissions`") {
+	if len(got.Records) != 15 || !strings.Contains(last.Summary, "`permissions`") {
 		t.Errorf("%d records, the last with %q", len(got.Records), last.Summary)
 	}
 }
@@ -485,5 +488,18 @@ senders[0].rule       test-rule  live       from rdk/jobs.yaml`: {
 		if diff := cmp.Diff(strings.TrimPrefix(want, "\n"), got.Text.Summary); diff != "" {
 			t.Error(diff)
 		}
+	}
+}
+
+// So are the web pages that may use a bucket. An empty list, for no page, is not a missing one.
+func TestAnOwnListByType(t *testing.T) {
+	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod,
+		"files.yaml": "kind: s3-bucket\nname: files\ndescription: d\ncors_origins: { dev: [https://a.example.com, \"http://localhost:1\"], prod: [] }\n"}
+	got, _, err := resource(t, "files", "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^cors_origins +https://a\.example\.com http://localhost:1 +"" +from rdk/files\.yaml$`).MatchString(got.Text.Summary) {
+		t.Errorf("got\n%s", got.Text.Summary)
 	}
 }

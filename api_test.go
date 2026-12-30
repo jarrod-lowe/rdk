@@ -17,8 +17,8 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// apiProject has an API with four functions. All but the first have limits. The third takes login
-// tokens, and the fourth has limits by what the path names.
+// apiProject has an API with five functions. The second to the fourth have limits. The third takes
+// login tokens, and the fourth has limits by what the path names. Anyone may call the fifth.
 var apiProject = map[string]string{
 	"go.mod":           "module example.com/limited\n\ngo 1.26\n",
 	"rdk/config.yaml":  "kind: config\nname: demo\n",
@@ -26,6 +26,7 @@ var apiProject = map[string]string{
 	"rdk/web.yaml":     "kind: http-api\nname: web\ndescription: d\nopenapi: api/openapi.yaml\n",
 	"rdk/core.yaml":    "kind: dynamodb-table\nname: core\ndescription: d\n",
 	"rdk/mail.yaml":    "kind: lambda\nname: mail\ndescription: d\n",
+	"rdk/clients.yaml": "kind: lambda\nname: clients\ndescription: d\n",
 	"rdk/my-files.yaml": `kind: lambda
 name: my-files
 description: d
@@ -115,12 +116,20 @@ paths:
       responses: { "200": { description: d, content: { text/plain: {} } } }
   /me/{path+}:
     x-amazon-apigateway-any-method: { operationId: myRest, x-rdk-function: me, security: [{ login: [api] }] }
+  /clients/{name}:
+    get:
+      operationId: getClient
+      x-rdk-function: clients
+      security: [{ anyone: [] }]
+      parameters: [{ name: name, in: path, required: true, schema: { type: string, maxLength: 5 } }]
+      responses: { "200": { description: d, content: { text/plain: {} } } }
 components:
   schemas:
     Threads: { type: object, required: [names], properties: { names: { type: array, items: { type: string } } } }
   securitySchemes:
     aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
     login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }
+    anyone: { type: http, scheme: none, x-rdk-auth: open, description: An app needs this before anyone can log in }
 `,
 }
 
@@ -256,6 +265,18 @@ func (h *Handler) OtherOfType(ctx context.Context, _ events.APIGatewayV2HTTPRequ
 	return events.APIGatewayV2HTTPResponse{StatusCode: 200}, err
 }
 `,
+		"handlers/clients/get_client_call.go": `package clients
+
+import (
+	"context"
+
+	api "example.com/limited/rdk-managed/api/clients"
+)
+
+func (h *Handler) GetClient(_ context.Context, request api.GetClientRequest) (api.GetClientReply, error) {
+	return api.GetClient200{Body: []byte("client " + request.Name)}, nil
+}
+`,
 		"handlers/me/get_me_call.go": `package me
 
 import (
@@ -384,7 +405,22 @@ func (h *Handler) GetMe(ctx context.Context, request api.GetMeRequest, caller li
 		t.Errorf("AWS was asked %q", asked)
 	}
 
-	// If that function has the first call, it answers with the document, and still asks AWS nothing.
+	// Anyone may make an open call, and AWS says nothing of who does. The request is still checked
+	// against the document, and no other call is open.
+	anyones := t.TempDir()
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(anyones, "bootstrap"), "./rdk-managed/lambda/clients")
+	answers, _ = runFunction(t, anyones, nil,
+		event("GET /clients/{name}", `{"name": "web"}`, "", ""),
+		event("GET /clients/{name}", `{"name": "web"}`, "", "reader"),
+		event("GET /clients/{name}", `{"name": "too-long"}`, "", ""),
+		event("GET /threads", "null", "", ""),
+		event("GET /openapi.json", "null", "", ""))
+	check(answers, []want{
+		{200, base64.StdEncoding.EncodeToString([]byte("client web"))}, {200, base64.StdEncoding.EncodeToString([]byte("client web"))},
+		{400, `"in":"path","name":"name"`}, {404, "no such call"}, {404, "no such call"},
+	})
+
+	// If the function for logins has the first call, it answers with the document, and still asks AWS nothing.
 	writeFiles(t, work, map[string]string{"api/openapi.yaml": strings.Replace(apiProject["api/openapi.yaml"], "paths:\n", `paths:
   /first:
     get: { operationId: getFirst, x-rdk-function: me, security: [{ login: [api] }], responses: { "204": { description: d } } }

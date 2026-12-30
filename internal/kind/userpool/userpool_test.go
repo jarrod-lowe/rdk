@@ -221,20 +221,25 @@ func TestTestLoginsAreOffInProductionByDefault(t *testing.T) {
 	}
 }
 
+var (
+	theTests  = []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin}
+	aFunction = []offer.Capability{offer.Principal, offer.KeyValue}
+)
+
 func TestAConnectionToATestLogin(t *testing.T) {
 	attrs := pool(map[string]any{"read": "r", "api": "a"}, map[string]any{"web": client(good, good)})
 	settings := map[string]any{"test_login": "load-tester"}
-	if fe := New().CheckConnection("people", attrs, settings, nil); fe == nil || fe.Code != diag.CodeConnectionTestLoginUnknown || !strings.Contains(fe.Hint, "add it to people") {
+	if fe := New().CheckConnection("people", attrs, settings, theTests); fe == nil || fe.Code != diag.CodeConnectionTestLoginUnknown || !strings.Contains(fe.Hint, "add it to people") {
 		t.Errorf("%+v", fe)
 	}
 	if New().HasTestLogins(attrs) || TestLoginScopes(attrs, settings) != nil {
 		t.Error("a pool without test logins has one")
 	}
 	attrs["test_logins"] = map[string]any{"load-tester": map[string]any{"scopes": []string{"api"}}, "tester": map[string]any{}}
-	if fe := New().CheckConnection("people", attrs, settings, nil); fe != nil || !New().HasTestLogins(attrs) {
+	if fe := New().CheckConnection("people", attrs, settings, theTests); fe != nil || !New().HasTestLogins(attrs) {
 		t.Errorf("%+v", fe)
 	}
-	if fe := New().CheckConnection("people", attrs, map[string]any{"test_login": "web"}, nil); fe == nil || !strings.Contains(fe.Hint, "load-tester, tester") {
+	if fe := New().CheckConnection("people", attrs, map[string]any{"test_login": "web"}, theTests); fe == nil || !strings.Contains(fe.Hint, "load-tester, tester") {
 		t.Errorf("a client that people use is a test login: %+v", fe)
 	}
 	if got := TestLoginScopes(attrs, settings); !reflect.DeepEqual(got, []string{"api"}) {
@@ -243,7 +248,7 @@ func TestAConnectionToATestLogin(t *testing.T) {
 	if got := TestLoginScopes(attrs, map[string]any{"test_login": "tester"}); !reflect.DeepEqual(got, []string{"api", "read"}) {
 		t.Errorf("%v", got)
 	}
-	effects, err := New().Effects("people", attrs, settings, nil, nil)
+	effects, err := New().Effects("people", attrs, settings, nil, theTests)
 	if err != nil || len(effects) != 2 {
 		t.Fatalf("%v, %v", effects, err)
 	}
@@ -254,6 +259,116 @@ func TestAConnectionToATestLogin(t *testing.T) {
 	pair, _ := effects[1].Pair()
 	if output, _, _ := pair.Value.Ref(); pair.Key != "test_login_load_tester" || output != `test_logins["load-tester"]` {
 		t.Errorf("%+v", pair)
+	}
+}
+
+// A function gets what an app needs to log people in, and no leave to do anything.
+func TestAConnectionToApps(t *testing.T) {
+	limited := client(good, good)
+	limited[scopesField] = []string{"read", "api"}
+	attrs := pool(map[string]any{"read": "r", "api": "a", "admin": "b"}, map[string]any{"web": limited, "phone-app": client(good, good)})
+	attrs["test_logins"] = map[string]any{"tester": map[string]any{}}
+	settings := map[string]any{"apps": []string{"web", "phone-app"}}
+	if fe := New().CheckConnection("people", attrs, settings, aFunction); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	effects, err := New().Effects("people", attrs, settings, []string{"demo-dev-people", "demo-stage-people"}, aFunction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs, err := fs.ReadFile(New().ModuleFS(), "outputs.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	lengths := map[string]offer.Length{}
+	for _, e := range effects {
+		p, ok := e.Pair()
+		if !ok {
+			t.Errorf("it gives more than values: %+v", e)
+			continue
+		}
+		output, suffix, _ := p.Value.Ref()
+		if name, _, _ := strings.Cut(output, "["); suffix != "" || !strings.Contains(string(outputs), `output "`+name+`" {`) {
+			t.Errorf("the module has no output %q", output)
+		}
+		r, err := e.Render(func(output, suffix string) string { return output + suffix })
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered, _ := r.WithProject("demo").Pair()
+		got[p.Key], lengths[p.Key] = output, rendered.ValueLength
+	}
+	want := map[string]string{"issuer": "issuer", "login_url": "login_url",
+		"web_client_id": `client_ids["web"]`, "web_scopes": `client_scopes["web"]`,
+		"phone_app_client_id": `client_ids["phone-app"]`, "phone_app_scopes": `client_scopes["phone-app"]`}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%v", got)
+	}
+	// Each value has to fit in the length that counts towards a function's limit.
+	for key, value := range map[string]string{
+		"issuer":           "https://issuer-cognito-idp.ap-southeast-2.amazonaws.com/ap-southeast-2_AbCdEfGhI",
+		"login_url":        "https://demo-stage-people.auth.ap-southeast-2.amazoncognito.com",
+		"web_client_id":    "1example23456789abcdefghij",
+		"web_scopes":       "openid demo/api demo/read",
+		"phone_app_scopes": "openid demo/admin demo/api demo/read",
+	} {
+		least, known := lengths[key].Min()
+		most, bounded := lengths[key].Max()
+		if !known || !bounded || len(value) < least || len(value) > most || strings.HasSuffix(key, "_scopes") && (least != len(value) || most != len(value)) {
+			t.Errorf("%s: %q has %d bytes, and its length is said to be %d to %d", key, value, len(value), least, most)
+		}
+	}
+	// The pool can have a domain name of its own, which is shorter or longer than Cognito's.
+	for _, own := range []string{"https://a.b.c", "https://" + strings.Repeat("a", 63)} {
+		least, _ := lengths["login_url"].Min()
+		if most, _ := lengths["login_url"].Max(); len(own) < least || len(own) > most {
+			t.Errorf("%s has %d bytes, and the length is said to be %d to %d", own, len(own), least, most)
+		}
+	}
+	// Without the pool's name in some environment, only what is there without it is known.
+	effects, _ = New().Effects("people", attrs, settings, []string{"demo-dev-people", ""}, aFunction)
+	for _, e := range effects {
+		if p, _ := e.Pair(); p.Key == "login_url" {
+			if _, bounded := p.ValueLength.Max(); bounded {
+				t.Errorf("%+v", p)
+			}
+		}
+	}
+}
+
+func TestWhoMayConnectToWhatInAPool(t *testing.T) {
+	attrs := pool(api, map[string]any{"web": client(good, good), "cli": client(good, good)})
+	attrs["test_logins"] = map[string]any{"tester": map[string]any{}}
+	apps, login := map[string]any{"apps": []string{"web"}}, map[string]any{"test_login": "tester"}
+	both := map[string]any{"apps": []string{"web"}, "test_login": "tester"}
+	for name, tt := range map[string]struct {
+		settings          map[string]any
+		consumer          []offer.Capability
+		code, field, hint string
+	}{
+		"a function, an app":        {apps, aFunction, "", "", ""},
+		"tests, a login":            {login, theTests, "", "", ""},
+		"a function, a login":       {login, aFunction, diag.CodeConnectionCapabilityMissing, "test_login", "apps: [cli, web]"},
+		"a function, both":          {both, aFunction, diag.CodeConnectionCapabilityMissing, "test_login", "apps: [cli, web]"},
+		"a function, neither":       {map[string]any{}, aFunction, diag.CodeMissingField, "apps", "cli, web"},
+		"tests, an app":             {apps, theTests, diag.CodeConnectionAppsRefused, "apps", "test_login"},
+		"tests, both":               {both, theTests, diag.CodeConnectionAppsRefused, "apps", "test_login"},
+		"tests, neither":            {map[string]any{}, theTests, diag.CodeMissingField, "test_login", "tester"},
+		"no such app":               {map[string]any{"apps": []string{"web", "wbe"}}, aFunction, diag.CodeConnectionAppUnknown, "apps[1]", "cli, web"},
+		"a test login is no app":    {map[string]any{"apps": []string{"tester"}}, aFunction, diag.CodeConnectionAppUnknown, "apps[0]", "cli, web"},
+		"an app is no login, tests": {map[string]any{"test_login": "web"}, theTests, diag.CodeConnectionTestLoginUnknown, "test_login", "tester"},
+	} {
+		fe := New().CheckConnection("people", attrs, tt.settings, tt.consumer)
+		if tt.code == "" {
+			if fe != nil {
+				t.Errorf("%s: %+v", name, fe)
+			}
+			continue
+		}
+		if fe == nil || fe.Code != tt.code || fe.Field != tt.field || !strings.Contains(fe.Hint, tt.hint) || fe.Summary == "" {
+			t.Errorf("%s: %+v", name, fe)
+		}
 	}
 }
 

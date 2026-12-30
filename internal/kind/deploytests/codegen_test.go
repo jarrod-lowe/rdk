@@ -49,6 +49,7 @@ components:
   securitySchemes:
     aws: {type: apiKey, name: Authorization, in: header, x-rdk-auth: iam}
     login: {type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people}
+    anyone: {type: http, scheme: none, x-rdk-auth: open, description: Needed before a login}
 `))
 	if len(ds) > 0 {
 		t.Fatal(ds)
@@ -233,6 +234,44 @@ func TestCallsThatTakeALogin(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "getAll") {
 		t.Errorf("a call that no login may make: %v", err)
 	}
+}
+
+const withOpen = `
+  /startup: {get: {operationId: getStartup, responses: {"200": {description: d}}}}
+  /clients/{name}: {get: {operationId: getClient, x-rdk-function: pub, security: [{anyone: []}], parameters: [{name: name, in: path, required: true, schema: {type: string}, example: web}], responses: {"200": {description: d}}}}
+  /errors: {post: {operationId: addError, x-rdk-function: pub, security: [{anyone: []}], responses: {"204": {description: d}}}}`
+
+// Nobody is refused at a call that anyone may make, so its one test is that it answers a request
+// that says nothing of who sends it.
+func TestCallsThatAnyoneMayMake(t *testing.T) {
+	out := generated(t, "smoke", api(t, "core", withOpen, "getStartup", "getClient", "addError"))
+	for name, c := range map[string]struct{ has, lacks []string }{
+		"get_startup": {[]string{"smoke.Core(t).GetStartup(", "RefusesUnsigned("}, []string{"nyone"}},
+		"get_client":  {[]string{`smoke.Core(t).Unsigned().GetClient(smoke.CoreGetClientRequest{Name: "web"})`, "reply.Answered()", "nyone may make this call"}, []string{"Refuse", "t.Skip"}},
+		"add_error":   {[]string{"smoke.Core(t).Unsigned().AddError(", "reply.Answered()", "fill in the request", "nyone may make this call"}, []string{"Refuse"}},
+	} {
+		text := out.seeds["deploy-tests/smoke/core_"+name+"_call_test.go"]
+		for _, want := range c.has {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: no %s in\n%s", name, want, text)
+			}
+		}
+		for _, not := range c.lacks {
+			if strings.Contains(text, not) {
+				t.Errorf("%s has %s:\n%s", name, not, text)
+			}
+		}
+	}
+	calls := out.managed["deploy-tests/smoke/calls.go"]
+	if n := strings.Count(strings.ReplaceAll(calls, " ", ""), "Open:true,"); n != 2 || strings.Count(calls, "Anyone may make the call.") != 2 || !strings.Contains(strings.ReplaceAll(calls, "\n// ", " "), "unless anyone may make the call") {
+		t.Errorf("%d calls are open:\n%s", n, calls)
+	}
+	compiles(t, out)
+	without := generated(t, "smoke", api(t, "core", withOpen, "getStartup"))
+	if text := without.managed["deploy-tests/smoke/calls.go"]; strings.Contains(text, "nyone") {
+		t.Errorf("words for an open call that there is not:\n%s", text)
+	}
+	compiles(t, generated(t, "smoke", api(t, "core", withOpen, "getClient")))
 }
 
 const awkward = `
