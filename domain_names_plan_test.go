@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -563,6 +564,11 @@ func TestARecordThatIsThereIsNotTakenOver(t *testing.T) {
 // plans with it. Only aws and dig are stand-ins, and the servers. dev has no domain, test has zones
 // of its own, one with an ID and one that bootstrap.sh found, and prod reaches both by role.
 func TestThePipelinePlansTheGoldenDomainNames(t *testing.T) {
+	// plan.sh holds the provider to the lock file, which doesn't cover OpenTofu's registry.
+	tf, err := exec.LookPath("terraform")
+	if err != nil {
+		t.Skip("terraform is not installed; CI installs it")
+	}
 	t.Parallel()
 	const found, here = "Z0FOUND", "Z0123456789ABCDEFGHIJ"
 	const far, farther = "arn:aws:iam::111122223333:role/dns-", "arn:aws:iam::444455556666:role/dns-"
@@ -600,7 +606,7 @@ func TestThePipelinePlansTheGoldenDomainNames(t *testing.T) {
 			fake.envAccount = c.account
 			server := httptest.NewServer(fake)
 			t.Cleanup(server.Close)
-			tf, work, bin, tmp := terraformBinary(t), t.TempDir(), t.TempDir(), t.TempDir()
+			work, bin, tmp := t.TempDir(), t.TempDir(), t.TempDir()
 			copyDir(t, filepath.Join("testdata", "golden", "domain-names", "rdk"), filepath.Join(work, "rdk"))
 			applyNew(t, work)
 			var doc struct {
