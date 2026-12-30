@@ -3539,6 +3539,9 @@ write to a bucket: someone with wide rights in S3 could replace the file after i
 - **The file is `_rdk/templates/<project>/<stack>.yaml`.** No project can be called `_rdk`. The bucket's policy lets a role with a project's tag write only under
   `<project>/<environment>/`, whatever else the role is allowed. So no pipeline can change what an administrator deploys next. A test holds both. Each run writes the file again, and never uses one that is
   there. So one copy for each stack stays, and older versions go after 90 days.
+- **CloudFormation gets the version of the file** (the user's idea), as `?versionId=` in the address, which its user guide describes. The script takes it from the answer to its own upload. Nobody can change a version, so a file
+  that somebody puts in its place is not read, and does not stop the bootstrap either. If S3 names no version, or says `null`, versioning is off, and the script stops.
+- **The template is read back all the same,** as a second check. It asks CloudFormation itself, and does not rest on the address having been understood.
 - **A change set, in calls of our own.** The script makes one, reads its template with `get-template`, compares, and only then executes it. A change set keeps the template that it was made with, so what was
   compared is what is deployed. It is named by the ARN that AWS gave for it.
 - **Not `aws cloudformation deploy --no-execute-changeset`.** That gives the ARN only inside a text for people, and says "no changes" in one too. It also picks the file's name by its MD5, and uses a file
@@ -3558,9 +3561,9 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 **Residual risk / still open.**
 
 - **The console does not compare.** It sends the file through a bucket of its own, `cf-templates-…`. The README says so.
-- **Whoever can write to the bucket can stop a bootstrap,** by replacing the file each time. Such a person can change every project's state too.
+- **Whoever can delete versions in the bucket can stop a bootstrap,** by deleting this one in the moment before CloudFormation reads it. So can someone who turns versioning off. Nothing wrong is deployed. Such a person can change every project's state too.
 - **`dns-roles.sh` still sends its template in the call,** as that is small and the same for every project.
-- **Not tested in AWS yet.** A live test has to show that CloudFormation gives the template back unchanged, as its documentation says and an early plan of rdk doubted. If it does not, every bootstrap stops, and nothing is deployed. It also has to show that CloudFormation can read it from this bucket, and what it says when nothing changes.
+- **Not tested in AWS yet.** A live test has to show that CloudFormation gives the template back unchanged, as its documentation says and an early plan of rdk doubted. If it does not, every bootstrap stops, and nothing is deployed. It also has to show that CloudFormation can read a version of it from this bucket, and what it says when nothing changes.
 
 ---
 

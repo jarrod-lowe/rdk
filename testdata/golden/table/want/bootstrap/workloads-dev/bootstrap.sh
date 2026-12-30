@@ -1345,12 +1345,12 @@ def ended: if endswith("\n") then .[:-1] | ended else . end;
 # deploy_roles_stack REGION ENVIRONMENT STACK: after check_roles_stack, and after the region's
 # account stack, which makes the state bucket. The template goes through that bucket, as
 # CloudFormation takes at most 51,200 bytes in the call itself. Others may be able to write to the
-# bucket. So this makes a change set, which changes nothing yet, and executes it only if
+# bucket. So CloudFormation gets the version of the file that this sent, which nobody can change.
+# As a second check, this makes a change set, which changes nothing yet, and executes it only if
 # CloudFormation holds in it the template that was shown.
 deploy_roles_stack() {
   local region=$1 env=$2 stack=$3 bucket=$STATE_PREFIX-$ACCOUNT-$1-an key=$TEMPLATE_PREFIX/$3.yaml
-  local type=UPDATE finished="stack-update-complete" domain=amazonaws.com failed out ids id same
-  local advice="Something replaced that file after this script sent it, or somebody ran this at the same time. Find out which before you run this again. The versions of the file, with their times: aws s3api list-object-versions --region $region --bucket $bucket --prefix $key"
+  local type=UPDATE finished="stack-update-complete" domain=amazonaws.com failed out version ids id same advice
   local other="the template that CloudFormation has for the stack $stack in $region"
   failed="the stack $stack in $region was not deployed"
   case " $NEW_ROLES " in
@@ -1363,11 +1363,16 @@ deploy_roles_stack() {
     cn-*) domain=amazonaws.com.cn ;;
   esac
   log "$stack: deploying the roles for environment $env in $region"
-  aws s3api put-object --region "$region" --bucket "$bucket" --key "$key" --body roles.yaml >/dev/null ||
+  out=$(aws s3api put-object --region "$region" --bucket "$bucket" --key "$key" --body roles.yaml --output json) ||
     stopped_at "$region" "$stack" "the template of the stack $stack in $region could not be put in the bucket $bucket, so the stack was not deployed"
+  # Without versioning there is none, or it is "null", which is whatever file is there.
+  version=$(printf '%s' "$out" | jq -ers 'select(length == 1) | .[0].VersionId | strings | select(test("^[!-~]+\\z") and . != "null")' 2>/dev/null) ||
+    stopped_at "$region" "$stack" "the bucket $bucket gave no usable version of the template of the stack $stack in $region, so the stack was not deployed" \
+      "The bucket needs versioning, which the account stack turns on: see that it is on, and run this again: aws s3api get-bucket-versioning --region $region --bucket $bucket"
+  advice="This script named the version of the file that CloudFormation had to read, so a file that somebody put in its place does not explain this by itself. Compare that version with roles.yaml before you run this again: aws s3api get-object --region $region --bucket $bucket --key $key --version-id $version sent.yaml"
   out=$(aws cloudformation create-change-set --region "$region" --stack-name "$stack" \
     --change-set-name "rdk-$(date -u +%Y%m%d%H%M%S)-$$" --change-set-type "$type" \
-    --template-url "https://s3.$region.$domain/$bucket/$key" \
+    --template-url "https://s3.$region.$domain/$bucket/$key?versionId=$(jq -nr --arg v "$version" '$v | @uri')" \
     --parameters "file://$PARAMS_DIR/roles-$env.json" \
     --capabilities CAPABILITY_NAMED_IAM --output json) ||
     stopped_at "$region" "$stack" "$failed"

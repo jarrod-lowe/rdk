@@ -242,12 +242,13 @@ done and which are not: correct the reason, and run it again.
 
 The template of a roles stack goes through the state bucket, as `_rdk/templates/demo/<stack>.yaml`,
 because CloudFormation takes at most 51,200 bytes in the call itself. Others may be able to write to
-that bucket. So the script first makes a change set, which changes nothing, and reads back the
-template that CloudFormation has in it. If that is not the one that it sent, it executes nothing,
-deletes the change set and stops. If the stack was a new one, it stays, empty, in the state
+that bucket. So the script tells CloudFormation which version of the file to read, and a file that
+somebody puts in its place is not read. As a second check, it first makes a change set, which
+changes nothing, and reads back the template that CloudFormation has in it. If that is not the one
+that it sent, it executes nothing, deletes the change set and stops. If the stack was a new one, it stays, empty, in the state
 `REVIEW_IN_PROGRESS`, and the next run uses it.
 
-Your credentials need to write and read under `_rdk/templates/`. The bucket refuses writes there to a
+Your credentials need to write under `_rdk/templates/`, and to read versions of files there. The bucket refuses writes there to a
 role or session with the tag `rdk:project`.
 
 It is safe to run again. It deletes no stack and no topic but `rdk-alarms`, and that only after a yes.
@@ -365,18 +366,19 @@ aws cloudformation update-termination-protection \
 ### CLI: the roles stacks
 
 The template goes through the state bucket, as CloudFormation takes at most 51,200 bytes in the
-call itself, and this one can be longer. Others may be able to write to that bucket. So this makes a
-change set, which changes nothing, and executes it only if the template that CloudFormation has
-in it is yours. Define it once. In China, the address ends in `amazonaws.com.cn`:
+call itself, and this one can be longer. Others may be able to write to that bucket. So this names
+the version of the file that you sent. It then makes a change set, which changes nothing, and
+executes it only if the template that CloudFormation has in it is yours. Define it once. In China, the address ends in `amazonaws.com.cn`:
 
 ```sh
 deploy_roles() {
   bucket="$prefix-$account-$region-an"
   key="_rdk/templates/demo/$1.yaml"
-  aws s3api put-object --region "$region" --bucket "$bucket" --key "$key" --body roles.yaml || return 1
+  version=$(aws s3api put-object --region "$region" --bucket "$bucket" --key "$key" --body roles.yaml --output json |
+    jq -er '.VersionId | strings | select(. != "" and . != "null") | @uri') || { echo 'no version of the file'; return 1; }
   change=$(aws cloudformation create-change-set --region "$region" --stack-name "$1" \
     --change-set-name "by-hand-$(date +%s)" --change-set-type "$3" \
-    --template-url "https://s3.$region.amazonaws.com/$bucket/$key" \
+    --template-url "https://s3.$region.amazonaws.com/$bucket/$key?versionId=$version" \
     --parameters "file://$params/roles-$2.json" \
     --capabilities CAPABILITY_NAMED_IAM --query Id --output text) || return 1
   echo "$change"
@@ -393,9 +395,10 @@ deploy_roles() {
 }
 ```
 
-It says `true` before it executes. If it says anything else, nothing was changed. After `false`,
-somebody or something replaced the file: find out what did before you try again. If the first wait fails,
-this says why, and the reason can be that there is nothing to change:
+It says `true` before it executes. If it says anything else, nothing was changed. After `no version of
+the file`, see what AWS says above that, or whether the bucket's versioning is on. After `false`,
+CloudFormation has another template than the one that you sent: find out why before you try again. If
+the first wait fails, this says why, and the reason can be that there is nothing to change:
 
 ```sh
 aws cloudformation describe-change-set --region "$region" --change-set-name "$change" --query StatusReason

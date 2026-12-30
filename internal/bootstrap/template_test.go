@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,23 +62,23 @@ func TestTheRolesTemplateGoesThroughTheStateBucket(t *testing.T) {
 				t.Fatalf("exit %d:\n%s", r.code, r.stderr)
 			}
 			at := 0
-			for _, s := range [][2]string{{"dev", "ap-southeast-2"}, {"stage", c.stage}} {
+			for i, s := range [][2]string{{"dev", "ap-southeast-2"}, {"stage", c.stage}} {
 				stack, region := "acme-"+s[0]+"-rdk-bootstrap", s[1]
 				bucket, key := "rdk-terraform-state-111111111111-"+region+"-an", "_rdk/templates/acme/"+stack+".yaml"
 				change := "arn:aws:cloudformation:" + region + ":111111111111:changeSet/" + stack + "/1"
 				for _, want := range []string{
 					"s3api put-object --region " + region + " --bucket " + bucket + " --key " + key + " --body roles.yaml",
 					"cloudformation create-change-set --region " + region + " --stack-name " + stack + " --change-set-name rdk-",
-					"--change-set-type CREATE --template-url https://s3." + region + ".amazonaws.com/" + bucket + "/" + key + " --parameters file://",
+					"--change-set-type CREATE --template-url https://s3." + region + ".amazonaws.com/" + bucket + "/" + key + "?versionId=v" + strconv.Itoa(i+1) + "%2B --parameters file://",
 					"cloudformation get-template --region " + region + " --change-set-name " + change + " --template-stage Original",
 					"cloudformation execute-change-set --region " + region + " --change-set-name " + change,
 					"cloudformation wait stack-create-complete --region " + region + " --stack-name arn:aws:cloudformation:" + region + ":111111111111:stack/" + stack + "/1",
 				} {
-					i := strings.Index(r.calls[at:], want)
-					if i < 0 {
+					next := strings.Index(r.calls[at:], want)
+					if next < 0 {
 						t.Fatalf("no call, or not in this order:\n%s\nin\n%s", want, r.calls)
 					}
-					at += i
+					at += next
 				}
 			}
 			for _, line := range linesWith(r.calls, "account.yaml") {
@@ -92,8 +93,8 @@ func TestTheRolesTemplateGoesThroughTheStateBucket(t *testing.T) {
 	}
 }
 
-// Whoever can write to the bucket could change the template after it was sent. Then
-// nothing is executed, and the change set goes.
+// CloudFormation is told which version of the file to read, so a file that somebody put in its place
+// is not read. If it has another template all the same, nothing is executed, and the change set goes.
 func TestATemplateThatIsNotOursIsNotDeployed(t *testing.T) {
 	t.Parallel()
 	const refused = "the template that CloudFormation has for the stack " + devStack + " in ap-southeast-2 is not the one that was sent, so the stack was not deployed. Done before it: rdk-terraform-state in ap-southeast-2. Not reached: acme-stage-rdk-bootstrap in ap-southeast-2."
@@ -142,10 +143,28 @@ func TestATemplateThatIsNotOursIsNotDeployed(t *testing.T) {
 			if strings.Contains(r.calls, "delete-stack") {
 				t.Errorf("a stack was deleted:\n%s", r.calls)
 			}
-			if c.says == refused && !strings.Contains(r.stderr, "--bucket rdk-terraform-state-111111111111-ap-southeast-2-an --prefix _rdk/templates/acme/"+devStack+".yaml") {
+			if c.says == refused && !strings.Contains(r.stderr, "--bucket rdk-terraform-state-111111111111-ap-southeast-2-an --key _rdk/templates/acme/"+devStack+".yaml --version-id v1+ ") {
 				t.Errorf("it does not say where to look:\n%s", r.stderr)
 			}
 		})
+	}
+}
+
+// Without its version the file could be another one by the time that CloudFormation reads it.
+func TestAnUploadWithoutAVersion(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]string{
+		"none": `{"ETag": "x"}`, "null": `{"VersionId": null}`, "versions are off": `{"VersionId": "null"}`, "empty": `{"VersionId": ""}`,
+		"not a text": `{"VersionId": 1}`, "two lines": `{"VersionId": "a\nb"}`, "a space": `{"VersionId": "a --x"}`, "not JSON": `<html>`, "two": `{"VersionId": "a"} {"VersionId": "b"}`,
+	} {
+		r := runWith(t, options{}, rule{match: "s3api put-object", out: answer})
+		if r.code == 0 || !strings.Contains(r.stderr, "gave no usable version of the template of the stack "+devStack+" in ap-southeast-2, so the stack was not deployed. Done before it: rdk-terraform-state") || strings.Contains(r.calls, "create-change-set") {
+			t.Errorf("%s: exit %d:\n%s\n%s", name, r.code, r.stderr, r.calls)
+		}
+	}
+	r := runWith(t, options{}, rule{match: "s3api put-object", out: `{"VersionId": "a/b&c=%2.~_-"}`, do: `cp roles.yaml "$AWS_SENT"`})
+	if r.code != 0 || !strings.Contains(r.calls, ".yaml?versionId=a%2Fb%26c%3D%252.~_- --parameters") {
+		t.Errorf("exit %d:\n%s\n%s", r.code, r.stderr, r.calls)
 	}
 }
 
@@ -388,6 +407,7 @@ func TestReadmeComparesTheTemplateToo(t *testing.T) {
 		held, kind string
 		executed   bool
 	}{
+		"no version":    {"no version", "UPDATE", false},
 		"ours, new":     {`jq -Rs '{TemplateBody: .}' "$AWS_SENT"`, "CREATE", true},
 		"ours, there":   {`jq -Rs '{TemplateBody: .[:-1]}' "$AWS_SENT"`, "UPDATE", true},
 		"somebody's":    {swapped, "UPDATE", false},
@@ -400,7 +420,11 @@ func TestReadmeComparesTheTemplateToo(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		fake := "#!/bin/sh\necho \"$*\" >>calls\nAWS_SENT=roles.yaml\ncase \"$*\" in\n*create-change-set*) echo arn:change ;;\n*get-template*) " + c.held + " ;;\nesac\n"
+		version := `{"VersionId": "a+b"}`
+		if c.held == "no version" {
+			version = `{"VersionId": "null"}`
+		}
+		fake := "#!/bin/sh\necho \"$*\" >>calls\nAWS_SENT=roles.yaml\ncase \"$*\" in\n*put-object*) echo '" + version + "' ;;\n*create-change-set*) echo arn:change ;;\n*get-template*) " + c.held + " ;;\nesac\n"
 		if err := testfile.Write(filepath.Join(dir, "aws"), []byte(fake), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -412,6 +436,9 @@ func TestReadmeComparesTheTemplateToo(t *testing.T) {
 		calls := string(b)
 		if (err == nil) != c.executed || strings.Contains(calls, "execute-change-set --region ap-southeast-2 --change-set-name arn:change") != c.executed {
 			t.Errorf("%s: %v\n%s\n%s", name, err, out, calls)
+		}
+		if strings.Contains(calls, "create-change-set") != (c.held != "no version") || c.executed && !strings.Contains(calls, ".yaml?versionId=a%2Bb ") {
+			t.Errorf("%s: not that version:\n%s", name, calls)
 		}
 		if waits := "wait stack-" + strings.ToLower(c.kind) + "-complete --region ap-southeast-2 --stack-name " + devStack; strings.Contains(calls, waits) != c.executed {
 			t.Errorf("%s: want %q in\n%s", name, waits, calls)

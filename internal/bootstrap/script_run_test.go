@@ -213,9 +213,10 @@ case "$*" in
 		rule{match: "sts get-caller-identity", out: o.caller},
 		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"},
 		rule{match: "--query Stacks[0].Parameters --output json", out: "[]"},
-		// The bucket keeps the last template that it got, and CloudFormation holds that in every change
+		// The bucket keeps the last template that it got, whose version is v and a number and a "+", and CloudFormation holds that in every change
 		// set, each of which is ready at once and has the stack's name in its ARN.
-		rule{match: "s3api put-object", do: `cat "$(option --body "$@")" > "$AWS_SENT"`},
+		rule{match: "s3api put-object", do: `cat "$(option --body "$@")" > "$AWS_SENT"
+printf '{"ETag": "x", "VersionId": "v%s+"}\n' "$(grep -c put-object "$AWS_CALLS")"`},
 		rule{match: "cloudformation create-change-set", do: `at=arn:aws:cloudformation:$(option --region "$@"):111111111111 stack=$(option --stack-name "$@")
 printf '{"Id": "%s:changeSet/%s/1", "StackId": "%s:stack/%s/1"}\n' "$at" "$stack" "$at" "$stack"`},
 		rule{match: "cloudformation describe-change-set", out: `["CREATE_COMPLETE", null]`},
