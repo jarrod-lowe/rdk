@@ -3,9 +3,11 @@ package fetch
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -71,7 +73,7 @@ func (d downloader) https(ctx context.Context, u *url.URL) ([]byte, error) {
 	}
 	client := http.Client{Transport: d.transport, CheckRedirect: func(next *http.Request, before []*http.Request) error {
 		if len(before) > maxRedirects {
-			return errors.New("it goes from one address to another too many times")
+			return refusal("it goes from one address to another too many times")
 		}
 		next.Header.Del("Referer") // it would hold what is after the ?, which can be a key
 		return safe(next.URL)
@@ -106,23 +108,40 @@ var errTooLarge = fmt.Errorf("it is larger than %d MiB", maxSize>>20)
 func safe(u *url.URL) error {
 	switch {
 	case u.Scheme != "https":
-		return fmt.Errorf("it goes to %s, over %s and not https", quoted(u.Host), quoted(u.Scheme))
+		return refusal(fmt.Sprintf("it goes to %s, over %s and not https", quoted(u.Host), quoted(u.Scheme)))
 	case u.User != nil:
-		return fmt.Errorf("it goes to an address with a user name in it, at %s", quoted(u.Host))
+		return refusal("it goes to an address with a user name in it, at " + quoted(u.Host))
 	}
 	return nil
 }
 
-// plain is an error without the address, which the one of net/http has all of.
+// plain is an error without the address, which the one of net/http has all of. One that is inside
+// it can have what a server sent, such as the next address with a key in it. So only errors of rdk's
+// own, of the network and of certificates are shown.
 func plain(ctx context.Context, u *url.URL, err error) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("%s did not answer in %d seconds", u.Host, int(maxTime.Seconds()))
 	}
-	if wrapped := (*url.Error)(nil); errors.As(err, &wrapped) {
-		err = wrapped.Err
+	var (
+		own         refusal
+		network     *net.OpError
+		certificate *tls.CertificateVerificationError
+	)
+	switch {
+	case errors.As(err, &own):
+		return own
+	case errors.As(err, &network):
+		return errors.New(quoted(network.Error()))
+	case errors.As(err, &certificate):
+		return errors.New(quoted(certificate.Error()))
 	}
-	return errors.New(quoted(err.Error()))
+	return fmt.Errorf("%s gave no answer that can be used", u.Host)
 }
+
+// refusal is why rdk does not go on to an address. It has nothing of the address but the host.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
 
 // quoted is text that can be somebody else's: short, and in printable ASCII.
 func quoted(s string) string {

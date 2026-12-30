@@ -2,7 +2,10 @@ package fetch
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -37,7 +41,7 @@ func TestDownload(t *testing.T) {
 			}
 			to := map[string]string{
 				"/moved": "https://other.example/file?x=1", "/down": "http://other.example/file", "/round": "/round",
-				"/login": "https://me:s3cret@other.example/file", "/strange": "https://other.example/\x7f",
+				"/login": "https://me:s3cret@other.example/file", "/strange": "https://other.example/%zz?key=s3cret",
 			}[r.URL.Path]
 			switch {
 			case to != "":
@@ -53,15 +57,9 @@ func TestDownload(t *testing.T) {
 		})}
 	for path, want := range map[string]string{
 		"/file": "", "/moved": "", "/none": "a.example answered with the status 404", "/large": "larger than 2 MiB",
-		"/down": "over http and not https", "/login": "with a user name in it", "/round": "too many times", "/strange": "",
+		"/down": "over http and not https", "/login": "with a user name in it", "/round": "too many times", "/strange": "a.example gave no answer that can be used",
 	} {
 		raw, err := d.get(t.Context(), "https://a.example"+path+"?key=s3cret")
-		if path == "/strange" {
-			if err == nil || strings.Contains(err.Error(), "\x7f") {
-				t.Errorf("%s: %q, %v", path, raw, err)
-			}
-			continue
-		}
 		if want == "" {
 			if err != nil || string(raw) != "a file" {
 				t.Errorf("%s: %q, %v", path, raw, err)
@@ -89,6 +87,22 @@ func TestAServerThatDoesNotAnswer(t *testing.T) {
 			t.Errorf("%v after %s", err, time.Since(start))
 		}
 	})
+}
+
+// Only an error that says nothing of a server's is shown whole.
+func TestWhyThereIsNoAnswer(t *testing.T) {
+	for want, err := range map[string]error{
+		"no such host":                    &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "a.example", IsNotFound: true}},
+		"connection refused":              &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+		"certificate":                     &tls.CertificateVerificationError{Err: x509.HostnameError{Certificate: &x509.Certificate{}, Host: "a.example"}},
+		"gave no answer that can be used": errors.New(`malformed HTTP response "s3cret"`),
+	} {
+		d := downloader{gh: noGH, transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, err })}
+		_, got := d.get(t.Context(), "https://a.example/file?key=s3cret")
+		if got == nil || !strings.Contains(got.Error(), want) || strings.Contains(got.Error(), "s3cret") {
+			t.Errorf("%v does not say %q", got, want)
+		}
+	}
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
