@@ -143,7 +143,7 @@ var userPoolModuleTests = map[string]string{
     error_message = "the page for adding a passkey is wrong"
   }
   assert {
-    condition     = length(aws_cognito_user_pool_client.test_login) == 0 && output.test_client_ids == {} && output.test_logins == {} && endswith(output.test_logins_arn, ":userpool/test-logins-are-off")
+    condition     = length(aws_cognito_user_pool_client.test_login) == 0 && output.test_client_ids == {} && output.test_logins == {} && output.project_test_logins == {} && endswith(output.test_logins_arn, ":userpool/test-logins-are-off")
     error_message = "a pool without test logins has some"
   }`),
 	"test_logins.tftest.hcl": userPoolTest("apply", `description = "d"
@@ -168,6 +168,27 @@ var userPoolModuleTests = map[string]string{
   assert {
     condition     = output.test_logins_arn == "arn:aws:cognito-idp:ap-southeast-2:123456789012:userpool/ap-southeast-2_ours"
     error_message = "the ARN is not the pool's"
+  }`),
+	"for_projects.tftest.hcl": userPoolTest("apply", `description = "d"
+    allow_test_logins = true
+    test_logins = {
+      tester = { scopes = ["api"] }
+      web    = { scopes = ["api"], used_by_projects = ["site", "admin"] }
+      more   = { scopes = ["api"], used_by_projects = ["site"] }
+    }`, `
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state).UserPoolTags == { "a:project" = "demo", Purpose = "d", "rdk:test-logins-for" = "/admin/site/" }
+    error_message = "the tag does not say whose tests may log in"
+  }
+  assert {
+    condition     = keys(output.project_test_logins) == ["more", "web"] && output.project_test_logins["web"] == output.test_logins["web"] && length(output.project_test_logins["web"]) < 512
+    error_message = "other projects do not get the logins that are for them, and no others"
+  }`),
+	"for_projects_off.tftest.hcl": userPoolTest("apply", `description = "d"
+    test_logins = { web = { scopes = ["api"], used_by_projects = ["site"] } }`, `
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state).UserPoolTags == { "a:project" = "demo", Purpose = "d" } && output.project_test_logins == { web = "off" }
+    error_message = "another project's tests can do something where test logins are off, or are not told"
   }`),
 	"test_logins_off.tftest.hcl": userPoolTest("apply", `description = "d"
     test_logins = { tester = { scopes = ["api"] } }`, `
@@ -327,6 +348,10 @@ func (f *fakePools) cloudControl(action string, in jsonMap) (jsonMap, string) {
 			at, path := in2(typ)[id], strings.Split(strings.TrimPrefix(text(p["path"]), "/"), "/")
 			for _, step := range path[:len(path)-1] {
 				at = at[step].(jsonMap)
+			}
+			if p["op"] == "remove" {
+				delete(at, path[len(path)-1])
+				continue
 			}
 			at[path[len(path)-1]] = p["value"]
 		}
@@ -495,6 +520,15 @@ func TestAUserPoolThroughItsChanges(t *testing.T) {
 		{"shorter logins", func() { module["login_days"] = 7 }, `"RefreshTokenValidity":7`, "0 added, 2 changed, 0 destroyed"},
 		{"a client less", func() { delete(module["clients"].(jsonMap), "cli") }, `DeleteUserPoolClient`, "0 added, 0 changed, 3 destroyed"},
 		{"another description", func() { module["description"] = "Everybody" }, `/UserPoolTags/Purpose`, "0 added, 1 changed, 0 destroyed"},
+		{"a test login", func() {
+			module["allow_test_logins"], module["test_logins"] = true, jsonMap{"web": jsonMap{"scopes": []string{"api"}}}
+		}, `CreateUserPoolClient`, "1 added, 0 changed, 0 destroyed"},
+		{"for another project too", func() { module["test_logins"].(jsonMap)["web"].(jsonMap)["used_by_projects"] = []string{"site"} }, `{\"op\":\"add\",\"path\":\"/UserPoolTags/rdk:test-logins-for\",\"value\":\"/site/\"}`, "0 added, 1 changed, 0 destroyed"},
+		{"for one more", func() {
+			module["test_logins"].(jsonMap)["web"].(jsonMap)["used_by_projects"] = []string{"site", "admin"}
+		}, `/admin/site/`, "0 added, 1 changed, 0 destroyed"},
+		{"for no other", func() { module["test_logins"].(jsonMap)["web"].(jsonMap)["used_by_projects"] = []string{} }, `{\"op\":\"remove\",\"path\":\"/UserPoolTags/rdk:test-logins-for\"}`, "0 added, 1 changed, 0 destroyed"},
+		{"no test login", func() { module["test_logins"] = jsonMap{} }, `DeleteUserPoolClient`, "0 added, 0 changed, 1 destroyed"},
 		{"no protection", func() { module["deletion_protection"] = false }, `INACTIVE`, "0 added, 1 changed, 0 destroyed"},
 	} {
 		s.change()

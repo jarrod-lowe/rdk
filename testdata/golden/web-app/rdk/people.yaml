@@ -1,0 +1,14 @@
+kind: user-pool
+name: people
+description: Everyone who can use the web app, by invitation
+scopes:
+  api: Read and change your own things
+clients:
+  web:
+    description: The web app
+    return_to: [https://www.example.com/callback]
+    log_out_to: [https://www.example.com/]
+test_logins:
+  browser:
+    description: The tests in a browser, after a deployment
+    scopes: [api]

@@ -29,9 +29,9 @@ defaults:
   allow_test_logins: { default: true, prod: false }   # the default policy
 ```
 
-- **A pool can have several test logins.** Only `deploy-tests` can connect to one. A function cannot. (Since DD-56 it can connect to the pool for the details of its apps.)
+- **A pool can have several test logins.** Only `deploy-tests` can connect to one, and since DD-63 `browser-tests`. A function cannot. (Since DD-56 it can connect to the pool for the details of its apps.)
 - **Only a policy can say `allow_test_logins`.** In a definition it would hold in every environment, production too.
-- **Test logins are never published**, and are not in the module's `client_ids`.
+- **Test logins are never published**, and are not in the module's `client_ids`. Since DD-63 one with `used_by_projects` is, for the tests in a browser of those projects.
 - **An API that takes the pool's logins takes its test logins too**, with the same checks. Its definition does not change.
 
 ## What `rdk apply` refuses
@@ -101,7 +101,7 @@ Cognito's own login pages are not tested.
   one can get none.
 - **The list has IDs and dates, and never a value.** So the denial of it for both deploy roles is gone, as a denial would win over the apply role's permission. The
   plan role is still not allowed it.
-- The boundary's own part goes from 2,803 to 3,179 of 6,144 characters.
+- The boundary's own part goes from 2,803 to 3,179 of 6,144 characters. (3,591 since DD-63, which lets in the tests of other projects.)
 - `RolesVersion` is 15, so each environment needs a new bootstrap.
 
 ## What it costs
@@ -140,7 +140,7 @@ the live test, and only the tests in this repository cover them.
 
 ## Left for later
 
-The tests of an app in a repository without the pool, which cannot reach the test login yet.
+The tests of an app in a repository without the pool. Since DD-63 those in a browser can log in, with an `external-user-pool`. Those of `deploy-tests` still cannot.
 
 ## Sources
 

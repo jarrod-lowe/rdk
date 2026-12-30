@@ -1,0 +1,14 @@
+{
+  "checks": [
+    "hook-check",
+    "markdown",
+    "secrets",
+    "shell",
+    "ts-lint",
+    "ts-vuln",
+    "workflows"
+  ],
+  "browser_tests": [
+    "pages"
+  ]
+}

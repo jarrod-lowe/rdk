@@ -69,7 +69,7 @@ func (a *addressNamer) name(env naming.Environment) {
 			if _, path, ok := a.projectPath(env, w.Project, d.File, "project"); ok {
 				a.table.Set(env.Name, d.Name, naming.Item{Input: kind.InputReadPath, Label: "path of all that " + w.Project + " publishes", Name: path, Theirs: true})
 				field := "" // of each address: see values
-				if w.One {
+				if w.Address != "" {
 					field = "address"
 				}
 				a.values(d, env, w.Project, path, w.Values, field, 1)

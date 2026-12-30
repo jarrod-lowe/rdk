@@ -123,12 +123,18 @@ type Spec struct {
 	// PublishedApps is the apps that are published to a bucket, sorted by name (DD-59):
 	// publish.sh does that.
 	PublishedApps []schema.PublishedApp
+	// BrowserTests is the definitions of tests in a browser that run after each deployment, sorted
+	// by name (DD-63).
+	BrowserTests []schema.BrowserTests
 }
 
 // DeployTestsOutput is the output of the root module that deploy-tests.sh gets what it needs
 // from. No output of a module of the user's has this name: those are <definition>_<output>, a
 // definition's name has no _, and rdk is not a name for one.
 const DeployTestsOutput = "rdk_deploy_tests"
+
+// BrowserTestsOutput is the same for browser-tests.sh.
+const BrowserTestsOutput = "rdk_browser_tests"
 
 // Permission is one statement that the deployed roles must have, by its id in the
 // roles stack's outputs, and the definitions that ask for it.
@@ -161,6 +167,9 @@ type checksDocument struct {
 	OpenAPI []string `json:"openapi,omitempty"`
 	// TypeScript is left out in the same way.
 	TypeScript []codecheck.TypeScriptApp `json:"typescript,omitempty"`
+	// BrowserTests is the names of the definitions, whose code the checks of TypeScript look at. It
+	// is left out in the same way.
+	BrowserTests []string `json:"browser_tests,omitempty"`
 }
 
 // Add writes the pipeline into set: the workflows (outside the managed dir) and
@@ -189,7 +198,11 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			return fmt.Errorf("pipeline: a kind asks for the code check %q, which has no script", n)
 		}
 	}
-	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks, OpenAPI: spec.OpenAPI, TypeScript: spec.TypeScript}); err != nil {
+	var browserTests []string
+	for _, t := range spec.BrowserTests {
+		browserTests = append(browserTests, t.Name)
+	}
+	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks, OpenAPI: spec.OpenAPI, TypeScript: spec.TypeScript, BrowserTests: browserTests}); err != nil {
 		return err
 	}
 	return fs.WalkDir(static, "static", func(p string, d fs.DirEntry, err error) error {
@@ -235,6 +248,8 @@ type document struct {
 	Secrets []string `json:"secrets,omitempty"`
 	// PublishedApps too.
 	PublishedApps []schema.PublishedApp `json:"published_apps,omitempty"`
+	// BrowserTests too.
+	BrowserTests []schema.BrowserTests `json:"browser_tests,omitempty"`
 }
 
 type environmentJSON struct {
@@ -269,7 +284,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:

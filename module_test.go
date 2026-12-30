@@ -11,6 +11,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
+	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
@@ -1732,6 +1733,58 @@ run "no_leave" {
   }
 }
 `,
+}
+
+// The module of browser-tests has that of deploy-tests in it, which the tests above look at, for
+// definitions that log in. Others have nothing in AWS.
+var browserTestsModuleTests = map[string]string{
+	"role.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-pages" }
+  }
+}
+
+run "without_a_login" {
+  variables {
+    values = { RDK_SITE_URL = "https://x" }
+  }
+  assert {
+    condition     = length(module.role) == 0 && output.tests == { role_arn = null, values = tomap({ RDK_SITE_URL = "https://x" }) }
+    error_message = "there is a role, or the pipeline does not get the address"
+  }
+}
+
+run "with_a_login" {
+  variables {
+    role_name          = "demo-dev-pages"
+    role_path          = "/rdk/demo/dev/"
+    role_boundary_name = "demo-dev-boundary"
+    environment        = "dev"
+    repository         = { owner = "octo-org", owner_id = "111", name = "app", id = "222" }
+    policy_statements  = [{ effect = "Allow", actions = ["cognito-idp:AddUserPoolClientSecret"], resources = ["arn:x"] }]
+    values             = { RDK_SITE_URL = "https://x", RDK_LOGIN = "off" }
+  }
+  assert {
+    condition     = output.tests == { role_arn = "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-pages", values = tomap({ RDK_SITE_URL = "https://x", RDK_LOGIN = "off" }) }
+    error_message = "the pipeline does not get the role and the values"
+  }
+}
+`,
+}
+
+func TestBrowserTestsModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, browsertests.New().ModuleFS(), browserTestsModuleTests)
 }
 
 // TestDeployTestsModule applies the module with a mocked provider.

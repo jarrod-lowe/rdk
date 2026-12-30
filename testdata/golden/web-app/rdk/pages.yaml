@@ -1,0 +1,5 @@
+kind: browser-tests
+name: pages
+description: Checks that the web app opens after each deploy
+connections:
+  site: [{}]

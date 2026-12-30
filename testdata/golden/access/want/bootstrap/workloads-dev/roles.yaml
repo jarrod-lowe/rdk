@@ -1095,6 +1095,18 @@ Resources:
           StringEquals:
            aws:ResourceTag/rdk:project: !Sub ${Project}
            aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: LogInTestsElsewhere
+         Effect: Allow
+         Action:
+          - cognito-idp:AddUserPoolClientSecret
+          - cognito-idp:DeleteUserPoolClientSecret
+          - cognito-idp:ListUserPoolClientSecrets
+         Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+         Condition:
+          StringEquals:
+           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          StringLike:
+           aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
        - Sid: NeverTheState
          Effect: Deny
          Action:
@@ -1138,7 +1150,7 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "7a5f799ad4d15446879217ff015f37563384fb982459b4abe047dbd6bfb68379"
+    Value: "551e67eca63cafce29c2747f3faf900edf683d11d42417086888b909efa66740"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -1146,6 +1158,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "4d4746866408be276d8412d5874c3f26286c5d459e5df3175b34ff4916fa828d"
+    Value: "bee84e54ad799da0b021c3b5194c15fded3513c688bd4ce860527242596066df"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

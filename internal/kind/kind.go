@@ -243,6 +243,16 @@ type RoleCreator interface {
 	CreatesRoles()
 }
 
+// ConnectedRole is an optional capability of a RoleCreator that is Named and a Consumer: only a
+// definition that connects to one of these kinds has a role. Any other gets neither names nor a place
+// for one (connect.WithoutRole), and its module makes none.
+type ConnectedRole interface {
+	RoleCreator
+	Named
+	Consumer
+	RoleForKinds() []string // sorted
+}
+
 // InputProject is the module input that receives the project's name.
 const InputProject = "project"
 
@@ -375,11 +385,25 @@ type TokenIssuer interface {
 	TokenScopes(attrs map[string]any, project string) []schema.TokenScope
 }
 
+// UsedReader is an optional capability of an AddressReader that is an Offerer: what a definition
+// reads depends on what the connections to it ask for.
+type UsedReader interface {
+	AddressReader
+	Offerer
+	// WithUses returns the attributes with what the connections to the definition ask for: uses are
+	// their settings, which nobody has checked yet. rdk apply does this before all else, and
+	// Wanted then has the answer. It does not modify attrs.
+	WithUses(attrs map[string]any, uses []map[string]any) map[string]any
+}
+
 // TestLoginIssuer is an optional capability of a TokenIssuer whose definitions can have logins
 // for tests (DD-49). The pipeline replaces the first secret of each after a deployment.
 type TestLoginIssuer interface {
 	TokenIssuer
 	HasTestLogins(attrs map[string]any) bool
+	// ForProjects is the other projects whose tests may use each login too, by the login's name.
+	// The kind publishes how to log in with those (AddressSource). The resolver checks both.
+	ForProjects(attrs map[string]any) map[string][]string
 }
 
 // TokenChecker is an optional capability of a Module: what its definitions create lets in
@@ -533,7 +557,19 @@ type DeployTester interface {
 	TestsDeployments()
 }
 
-// OutputTests is the output of a DeployTester's module.
+// BrowserTester is an optional capability of a CodeGen kind whose code is tests in TypeScript, which
+// the pipeline runs in a browser against each environment after it has deployed it (DD-63). The
+// repository needs no go.mod for it. The module's output OutputTests has what the run needs, in the
+// form that package pipeline's browser-tests.sh reads.
+type BrowserTester interface {
+	Resource
+	CodeGen
+	// SiteBucket is the bucket whose files the tested site serves, for a definition that connects
+	// to these.
+	SiteBucket(links []emit.Connected) string
+}
+
+// OutputTests is the output of a DeployTester's module, and of a BrowserTester's.
 const OutputTests = "tests"
 
 // Noter is an optional capability of a Module: something about each of its resources that no

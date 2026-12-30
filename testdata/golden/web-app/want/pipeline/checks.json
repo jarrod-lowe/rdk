@@ -14,5 +14,9 @@
       "name": "web",
       "settings": true
     }
+  ],
+  "browser_tests": [
+    "logged-in",
+    "pages"
   ]
 }

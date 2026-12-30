@@ -48,6 +48,23 @@ const (
 
 var goRequires = []string{"github.com/aws/aws-sdk-go-v2", "github.com/aws/aws-sdk-go-v2/config"}
 
+// tokenFile gives a token to whoever asks, so only LoginFiles has it.
+const tokenFile = "token.go"
+
+// LoginFiles is what a program needs of package deploytest to log in as a test login, with Token, by
+// the names of the files.
+func LoginFiles() (map[string][]byte, error) {
+	out := map[string][]byte{}
+	for _, name := range []string{"client.go", "deploytest.go", "login.go", "reply.go", tokenFile} {
+		b, err := runtimeFS.ReadFile(path.Join(runtimeDir, name))
+		if err != nil {
+			return nil, err
+		}
+		out[name] = b
+	}
+	return out, nil
+}
+
 // GoRequires lists the modules that the code needs, at the versions of rdk's own go.mod.
 func (Kind) GoRequires() []emit.GoRequire {
 	var out []emit.GoRequire
@@ -170,7 +187,7 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		return err
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), "_test.go") {
+		if strings.HasSuffix(e.Name(), "_test.go") || e.Name() == tokenFile {
 			continue // rdk's to run, and not the user's
 		}
 		if e.Name() == "document.go" && !d.Fetched() {

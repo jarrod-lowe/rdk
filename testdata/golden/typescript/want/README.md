@@ -315,9 +315,9 @@ Those of Go also run whenever git tracks a `go.mod` outside `rdk-managed/`, and
 - `markdown`: rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.
 - `secrets`: betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.
 - `shell`: shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.
-- `ts-lint`: the TypeScript apps in `typescript/` are formatted, oxlint finds no usual mistakes in them, and TypeScript no wrong types. The settings are always rdk's. `rdk-managed/pipeline/typescript.sh format` corrects the format. To accept a finding: `// oxlint-disable-next-line <rule> -- <reason>` on the line before. Without a reason, that is a finding too.
+- `ts-lint`: the TypeScript apps in `typescript/`, and the tests in `browser-tests/`, are formatted, oxlint finds no usual mistakes in them, and TypeScript no wrong types. The settings are always rdk's. `rdk-managed/pipeline/typescript.sh format` corrects the format. To accept a finding: `// oxlint-disable-next-line <rule> -- <reason>` on the line before. Without a reason, that is a finding too.
 - `ts-test`: the tests of the TypeScript apps, `src/**/*.test.ts` and `.test.tsx`, pass, with Vitest and a simulated page. An app with no test fails. It needs Docker or Podman.
-- `ts-vuln`: no npm package that a TypeScript app uses has a known vulnerability or is known to be malicious, says osv-scanner. It sends the names and versions of the packages to Google's osv.dev, and nothing else. To accept a vulnerability for now: a line in `.osv-accept`, below.
+- `ts-vuln`: no npm package that a TypeScript app uses, or that rdk brings for one or for browser tests, has a known vulnerability or is known to be malicious, says osv-scanner. It sends the names and versions of the packages to Google's osv.dev, and nothing else. To accept a vulnerability for now: a line in `.osv-accept`, below.
 - `workflows`: actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.
 
 To run them all on your computer (Linux or macOS), at the same time, use
@@ -337,7 +337,7 @@ GitHub and HashiCorp, with `curl`, `tar`, `xz` and `unzip`. A download is used o
 has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which
 you can delete at any time. A tool of yours, of another version, is not used, so that the
 results are the same everywhere.
-Those for the TypeScript apps get pnpm, TypeScript and tsgolint from the npm registry, in the
+Those for TypeScript get pnpm, TypeScript and tsgolint from the npm registry, in the
 same way.
 
 ### Vulnerabilities in npm packages

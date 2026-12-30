@@ -485,6 +485,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	wrong := keys{"iam:PermissionsBoundary": {"arn:aws:iam::aws:policy/AdministratorAccess"}}
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
 	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
+	opens := keys{"aws:RequestTag/rdk:test-logins-for": {"/other/"}, "aws:TagKeys": {"rdk:test-logins-for"}}
 	deletable := keys{"aws:ResourceTag/rdk:deletable": {"true"}}
 	thirtyDays := keys{"secretsmanager:RecoveryWindowInDays": {"30"}}
 	toOurs, toTheirs := keys{"lambda:FunctionArn": {fnARN + "acme-dev-worker"}}, keys{"lambda:FunctionArn": {fnARN + "acme-prod-worker"}}
@@ -606,6 +607,14 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change a pool with only the other tag", false, poolChanges, poolARN, keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
 		{"change another project's pool", false, poolChanges, poolARN, other},
 		{"change another environment's pool", false, poolChanges, poolARN, sibling},
+		// Whose tests may log in to it (DD-63), which opens the project's own pools and no other.
+		{"open its pool to other projects' tests", true, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(own, opens)},
+		{"open it to them when it makes it", true, "cognito-idp:CreateUserPool", poolsARN, merge(send, opens)},
+		{"close it to them again", true, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:test-logins-for"}})},
+		{"open another project's pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(other, opens)},
+		{"open one that lets its tests in further", false, "cognito-idp:TagResource cognito-idp:UntagResource cognito-idp:UpdateUserPool " + testSecrets, poolARN, merge(other, opens, keys{"aws:ResourceTag/rdk:test-logins-for": {"/acme/"}})},
+		{"open another environment's pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(sibling, opens)},
+		{"open an untagged pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, opens},
 		{"take an untagged pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, send},
 		{"tag an untagged pool with something else", false, "cognito-idp:TagResource cognito-idp:UntagResource", poolARN, purpose},
 		{"take another project's pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(other, send)},
@@ -1355,9 +1364,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
-	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Secrets (DD-61) took it to 43,442. The rest of the 51,200 is for what the definitions add: their
+	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Logging in to another project's pool (DD-63) took it to 42,494, and secrets
+	// (DD-61) to 43,967. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 44000 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 44500 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1370,7 +1380,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 30, "4d4746866408be276d8412d5874c3f26286c5d459e5df3175b34ff4916fa828d"
+	const version, hash = 30, "bee84e54ad799da0b021c3b5194c15fded3513c688bd4ce860527242596066df"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1394,6 +1404,10 @@ func boundaryCases() []policyCase {
 		out := maps.Clone(k)
 		out["secretsmanager:VersionStage"] = []string{label}
 		return out
+	}
+	// lets is the tags of another project's pool, whose test logins are for the projects in value too.
+	lets := func(environment, value string) keys {
+		return keys{"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {environment}, "aws:ResourceTag/rdk:test-logins-for": {value}}
 	}
 	const objects = "s3:GetObject s3:PutObject s3:DeleteObject s3:AbortMultipartUpload"
 	const handle = "sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:GetQueueAttributes sqs:SendMessage"
@@ -1488,6 +1502,16 @@ func boundaryCases() []policyCase {
 		{"do that in another project's pool", false, testSecrets, poolARN, other},
 		{"do that in another environment's pool", false, testSecrets, poolARN, sibling},
 		{"do that in an untagged pool", false, testSecrets, poolARN, none},
+		{"do that in a pool that is for its tests too", true, testSecrets, poolARN, lets("dev", "/acme/")},
+		{"in one that is for others' tests as well", true, testSecrets, poolARN, lets("dev", "/a/acme/z/")},
+		{"in one that is only for others' tests", false, testSecrets, poolARN, lets("dev", "/other/more/")},
+		{"in one for a project whose name overlaps", false, testSecrets, poolARN, lets("dev", "/acme-dev/my-acme/acmes/")},
+		{"in one with a tag that is not as rdk writes it", false, testSecrets, poolARN, lets("dev", "acme")},
+		{"in one with a pattern for a tag", false, testSecrets, poolARN, lets("dev", "/*/")},
+		{"in one with no name in its tag", false, testSecrets, poolARN, lets("dev", "//")},
+		{"in one for its tests in another environment", false, testSecrets, poolARN, lets("prod", "/acme/")},
+		{"in one for its tests in no environment", false, testSecrets, poolARN, keys{"aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}},
+		{"do more in a pool that is for its tests", false, "cognito-idp:DescribeUserPoolClient cognito-idp:UpdateUserPoolClient cognito-idp:CreateUserPoolClient cognito-idp:ListUserPoolClients cognito-idp:ListUsers cognito-idp:AdminInitiateAuth cognito-idp:AdminCreateUser cognito-idp:TagResource", poolARN, lets("dev", "/acme/")},
 		{"use a user pool, or change one by Cloud Control", false, "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:ListUsers cognito-idp:AdminInitiateAuth cognito-idp:AdminCreateUser cognito-idp:UpdateUserPool cloudformation:GetResource cloudformation:UpdateResource", poolARN, own},
 		{"use anything else", false, "ssm:GetParameter secretsmanager:GetSecretValue kinesis:GetRecords kms:Decrypt cloudformation:UpdateStack ec2:RunInstances", "*", own},
 	}
@@ -1547,10 +1571,11 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "secret": secretARN + "acme-dev-photos-AbCdEf", "user-pool": poolARN}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "secret": secretARN + "acme-dev-photos-AbCdEf", "user-pool": poolARN, "external-user-pool": poolARN}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
-	tags := map[string]keys{"dynamodb-table": own, "queue": own, "secret": own, "user-pool": own}
+	tags := map[string]keys{"dynamodb-table": own, "queue": own, "secret": own, "user-pool": own,
+		"external-user-pool": {"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
 	documents := map[string][]request{"ai-model": {
 		{resource: profileARN, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},

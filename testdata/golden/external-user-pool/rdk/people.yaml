@@ -1,0 +1,5 @@
+kind: external-user-pool
+name: people
+description: Where the app's people log in
+project: acme-core
+address: login

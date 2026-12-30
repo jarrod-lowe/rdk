@@ -76,6 +76,8 @@ read_checks() {
 }
 warn() { printf '::warning::%s\n' "$(annotation_escape "$*")"; }
 notice() { printf '::notice::%s\n' "$(annotation_escape "$*")"; }
+# say_warning is a warning in the pipeline, and plain words on a laptop.
+say_warning() { if [ "${GITHUB_ACTIONS:-}" = true ]; then warn "$1"; else echo "warning: $1"; fi; }
 
 # run_terraform <arguments> runs terraform, and when it fails prints an error
 # annotation for each error it reported, so that a failed job says more than its

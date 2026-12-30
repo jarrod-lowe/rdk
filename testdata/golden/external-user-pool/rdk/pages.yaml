@@ -1,0 +1,6 @@
+kind: browser-tests
+name: pages
+description: Checks what the web app shows to someone who logs in
+connections:
+  site: [{}]
+  people: [{ test_login: web }]

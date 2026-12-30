@@ -638,6 +638,24 @@ hold the same values.
   package, which has more than a test should import.
 - **Other targets,** such as a function without an API, or a bucket.
 
+## Tests in a browser: what is left
+
+**Why.** `kind: browser-tests` (DD-63) opens a deployed site in Chromium. All three parts of its design are built.
+
+- **`deploy-tests` with the login of another project.** They cannot connect to an `external-user-pool` yet. rdk refuses a call with a login token through an `external-api`, for functions and tests alike. To allow it for
+  tests, rdk has to know which pool the other API takes and which scopes the login has, and neither is published.
+- **A refusal at the plan, and not in the tests, where the other project does not name this one.** The names are in a tag of the pool, which the plan role cannot tie to a name. The published value could have them too.
+- **An app that checks the signature of its ID token.** rdk gives it one without, as only Cognito has the key. rdk could make a key, and answer for the pool's list of keys too.
+- **What only Cognito's own pages can show:** the pages, passkeys, and whether the return addresses are right. rdk could compare the address that the app asks for with `return_to`, though not Cognito's own copy.
+- **`go-vuln` for the program that gets the token.** It is a Go module of its own in `rdk-managed/browser-login/`, so a project's check does not look at it. rdk's own does, at the same versions, and GitHub's alerts do.
+- **Tests in a browser on every push,** against a stand-in for the API. They could use the same container.
+- **The engines of Safari and Firefox.** The image has them. Each needs its own way through the relay.
+- **Other npm packages in the tests,** such as checks for people who use a screen reader. They need a `package.json` and a lock file of the project's own, as an app has.
+- **Playwright's types for an editor.** An editor finds the tests' own files, and not `@playwright/test`, as nothing installs it outside the container. `ts-lint` finds what is wrong.
+- **A site behind a proxy of a company.** The relay connects by itself, and does not use the computer's proxy.
+- **An address with a path.** `settings_allowed_addresses` can have one, and the relay sees only the host and the port. So a test can reach all of that host.
+- **Hosts that Chromium asks for by itself.** None was seen in the tests of the design. If one is refused one day, the log names it, though no test asked.
+
 ## Web apps in TypeScript: what is left
 
 **Why.** `kind: typescript` (DD-52) checks, tests, builds and publishes (DD-59) an app. These are left out of its first version.
@@ -645,7 +663,6 @@ hold the same values.
 - **Calls to an API from `typescript.sh dev`.** A page at `localhost` cannot call the API of an environment, unless that allows it (CORS). A relay to
   one address that the definition names could pass them on. That gives package code its first way out, so it needs a design.
 - **The service worker in `typescript.sh dev`.** Only a build makes it.
-- **Tests in a real browser** on every push.
 - **A list of the files that were built,** for a service worker that puts them in the browser's cache.
 - **An app whose settings change gets them only when somebody deploys.** Nothing looks at the address in between.
 - **Settings from a place that needs a login,** such as SSM or a private bucket. They come only from an https address that everyone can read (DD-59).
@@ -704,7 +721,7 @@ has no login to AWS today.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 43,442 of the 51,200 bytes that CloudFormation takes inline, so what definitions ask for has 7,758. The next kinds
+- **Room in the roles' template.** It is at 43,967 of the 51,200 bytes that CloudFormation takes inline, so what definitions ask for has 7,233. The next kinds
   take from that. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## TypeScript for AppSync
