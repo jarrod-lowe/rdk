@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/kind/publishedaddresses"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
@@ -37,6 +38,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	dynamodbtable.New(),
 	queue.New(),
 	secret.New(),
+	liveupdates.New(),
 	cdn.New(),
 	rawterraform.New(),
 	publishedaddresses.New(),

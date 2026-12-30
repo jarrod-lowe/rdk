@@ -1,6 +1,6 @@
 # A secret that only a function reads (DD-61)
 
-**Status:** approved on 30 December 2026, and built. The live test in AWS is still to be done.
+**Status:** approved on 30 December 2026, and built. The live test in AWS passed on the same day (UTC).
 
 A project can keep a secret, such as a signing key, in AWS Secrets Manager. The deployment makes an empty secret in each environment. An
 administrator puts the value in by hand, and only connected functions read it. The value is never in the repository, Terraform's state, a plan or a
@@ -101,7 +101,10 @@ a deployment.
 - **The permissions boundary** allows reading only secrets with the project's and environment's names and tags, and only by the two stages.
 - **The key is AWS's own** (`aws/secretsmanager`), which is free and needs no permission.
 
-`RolesVersion` is 24, so an administrator bootstraps again in each account.
+- **What the apply role needs for secrets alone** is in an inline policy of its own, `secrets`. `DeployPolicy` has no room for it, and `WebPolicy`'s is for domain
+  names. The sizes are in DD-61.
+
+`RolesVersion` is 30, so an administrator bootstraps again in each account.
 
 ## Deleting
 
@@ -135,6 +138,28 @@ In AWS, in an account for tests:
 5. Replace it, read both values, undo, and end the old one. Do it with a function that has `limits` too.
 6. As the apply role, try to set a value and to delete a protected secret. Both are refused.
 7. Delete everything as the apply role, and then for good as an administrator.
+
+## What the live test showed
+
+The live test `w16a1230` ran in Sydney on 30 December 2026 (UTC), with two environments, test and prod, and the real deploy roles. All its checks passed.
+
+- **Before there was a value,** the deployment succeeded, the pipeline warned, and the function got `ErrNotSet`.
+- **A change reached the functions after 131 to 312 seconds,** which is the five minutes in memory and the time of a call.
+- **Two more deployments,** one with another description, left the value and its date as they were.
+- **`undo` moves `AWSPREVIOUS` by itself:** AWS puts it on the version that was current. So the script does not have to.
+- **No KMS permission is needed** to read a secret that AWS's own key encrypts.
+- **The stage is enforced twice.** The function's policy alone refuses a read that names no stage or another one, and so does the boundary alone.
+- **The deploy roles were refused** each time that they tried to read, set or replace a value, or to delete a protected secret. AWS counts the tags in the request for a
+  new secret, so the apply role can make one only with the project's.
+- **The value was in no** state, plan, output or log of a function, nor in what the scripts printed.
+- **Deleting:** it worked straight after `rdk:deletable` was set. Restoring a secret and giving it back to Terraform worked as the README says, and so did deleting it for good.
+- **CloudTrail has none of the values:** it hides them.
+- **It cost US$0.28:** 88 changes that AWS Config recorded, at US$0.003 each, and under two cents for the rest. It used no GitHub Actions minutes.
+
+**Changed since:** the roles had version 24 in the test, with the apply role's two statements for secrets in `DeployPolicy`. The statements moved to the inline policy `secrets` when live updates (DD-60) were merged,
+word for word, and were not tried again in AWS. The lists in `roles.yaml` lost their indentation, too.
+
+Not covered: rdk's own S3 state and a pipeline on GitHub, as the test deployed from a computer with the state in a file.
 
 ## Not chosen
 

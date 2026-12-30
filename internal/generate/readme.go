@@ -233,7 +233,8 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
 			b.WriteString("- secrets in Secrets Manager. Use `kind: secret`, and never let a module set a value: it would be in\n  Terraform's state. One can be deleted only while it has the tag `rdk:deletable`, with the value `true`,\n  and with AWS's 30 days to restore it\n")
 			b.WriteString("- API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a\n  `target`. Without a check of the caller, a call is open to everybody\n")
-			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
+			b.WriteString("- AppSync Events APIs, by their tags alone, with their namespaces and data sources. A data source's\n  name has `_` where the others have `-`\n")
+			b.WriteString("- IAM roles that Lambda or AppSync uses, with `rdk`'s path and permissions boundary\n\n")
 			b.WriteString("For another service, such as SNS or EventBridge, the module's definition asks, in\n")
 			b.WriteString("`permissions`, with statements as in an IAM policy. Merging that allows nothing: an\n")
 			b.WriteString("administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until\n")
@@ -244,7 +245,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, the project's buckets, tables, queues and secrets, HTTP APIs, and models through the project's own Bedrock application\n")
+			b.WriteString("traces, the project's buckets, tables, queues, secrets, functions and live updates, HTTP APIs, and models through the project's own Bedrock application\n")
 			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
@@ -627,7 +628,7 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 }
 
 // variablesSection is the README's list of the variables of functions, of the senders of
-// queues, of the limits of alarms and of the web pages that may use a bucket, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
+// queues, of the limits of alarms and of the web pages that may use a bucket or an API, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
 // there is no section.
 func variablesSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
 	if len(envs) == 0 || !given.VariablesVary() {
@@ -1019,7 +1020,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs and roles,\nmake and delete its secrets, but not read or replace their values, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates and roles,\nmake and delete its secrets, but not read or replace their values, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {

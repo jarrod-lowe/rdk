@@ -396,10 +396,13 @@ func (h *Handler) GetMe(ctx context.Context, request api.GetMeRequest, caller li
 		event("GET /me", "null", "", "reader"),
 		event("GET /me", "null", "", ""),
 		event("ANY /me/{path+}", `{"path": "a/b"}`, "", token("access", "demo/api")),
-		event("ANY /me/{path+}", `{"path": "a/b"}`, "", token("access", "openid")))
+		event("ANY /me/{path+}", `{"path": "a/b"}`, "", token("access", "openid")),
+		// The route of such a call in an API for web pages, which has one for each method.
+		event("PATCH /me/{path+}", `{"path": "a/b"}`, "", token("access", "demo/api")),
+		event("PATCH /me/{path+}", `{"path": "a/b"}`, "", token("access", "openid")))
 	check(answers, []want{
 		{200, base64.StdEncoding.EncodeToString([]byte("LIMITED-1 https://issuer.example.com/pool person-1 app-1 2026-09-21T14:13:20Z"))},
-		{403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"}, {501, "not implemented"}, {403, "not allowed"},
+		{403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"}, {501, "not implemented"}, {403, "not allowed"}, {501, "not implemented"}, {403, "not allowed"},
 	})
 	if len(asked) != 1 || !strings.Contains(asked[0], "demo-dev-uploads/people/person-1/") {
 		t.Errorf("AWS was asked %q", asked)

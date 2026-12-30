@@ -138,7 +138,7 @@ func TestTheKindsThatGenerateCode(t *testing.T) {
 			t.Errorf("%s implements CodeGen = %v, want %v", k.Name(), isCodeGen, want)
 		}
 		_, isCaller := k.(FunctionCaller)
-		if want := k.Name() == "http-api" || k.Name() == "queue"; isCaller != want {
+		if want := k.Name() == "http-api" || k.Name() == "live-updates" || k.Name() == "queue"; isCaller != want {
 			t.Errorf("%s implements FunctionCaller = %v, want %v", k.Name(), isCaller, want)
 		}
 	}
@@ -163,7 +163,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "cdn" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "secret" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "cdn" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "secret" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}
@@ -278,9 +278,10 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 // documentation go by.
 func TestTheDefaultPolicyForAlarmsIsTheModules(t *testing.T) {
 	want := map[string]map[string]any{
-		"queue":    {"set_aside": 1, "oldest_minutes": 15},
-		"lambda":   {"errors": 1},
-		"http-api": {"errors": 1},
+		"queue":        {"set_aside": 1, "oldest_minutes": 15},
+		"lambda":       {"errors": 1},
+		"http-api":     {"errors": 1},
+		"live-updates": {"errors": 5},
 	}
 	for _, k := range All() {
 		f, has := k.Schema().Field("alarm_policy")

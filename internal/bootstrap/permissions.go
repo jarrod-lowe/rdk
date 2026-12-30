@@ -71,15 +71,15 @@ const (
 	// others comes, in the policy that both have.
 	everyParameter  = parameterDenial + "                  - ssm:GetParameter\n"
 	parameterDenial = "              - Sid: NeverReadUnpublished\n                Effect: Deny\n                Action:\n"
-	// onlyToLambda goes from PassOwnRoles when there are permissions: whichever service a
+	// onlyToOurs, the services that rdk's kinds give a role to, goes from PassOwnRoles when there are permissions: whichever service a
 	// module gives a role to, making the thing that uses it takes a statement that an
 	// administrator approved. The role has the boundary as before.
-	onlyToLambda = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: lambda.amazonaws.com\n"
+	onlyToOurs = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: [appsync.amazonaws.com, lambda.amazonaws.com]\n"
 )
 
 // BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
 // environment with the longest names. A test counts them.
-const BoundaryOwn = 3560
+const BoundaryOwn = 4064
 
 // BoundarySize is the length of the boundary with the access, in that environment.
 func BoundarySize(access perm.Access) (int, error) {
@@ -119,8 +119,8 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 	if policy.Empty() {
 		return rolesTemplate, nil
 	}
-	text := string(rolesTemplate)
-	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToLambda, afterRead} {
+	text := string(indentedRoles)
+	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToOurs, afterRead} {
 		if strings.Count(text, at) != 1 {
 			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
 		}
@@ -134,7 +134,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 			return nil, err
 		}
 		text = strings.Replace(text, beforeBoundary, own+beforeBoundary, 1)
-		text = strings.Replace(text, onlyToLambda, "", 1)
+		text = strings.Replace(text, onlyToOurs, "", 1)
 		reads := "          # What this repository's definitions add, by their permissions. Both roles have it.\n"
 		for _, s := range policy.Reads() {
 			statement, err := s.Template("          ")
@@ -184,7 +184,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 	for i, ids := range outputs(policy.IDs()) {
 		text += fmt.Sprintf("  %s%d:\n    Value: %s\n", permissionsOutput, i+1, ids)
 	}
-	return []byte(text), nil
+	return listsToTheLeft([]byte(text)), nil
 }
 
 // permissionsPolicy is the resource with the deploy role's own policy.

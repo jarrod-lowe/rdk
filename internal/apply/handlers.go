@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -36,6 +37,11 @@ func checkHandlers(store repofs.Store, set *repofs.FileSet, defs []parse.Definit
 		top, tests := HandlersDir, false
 		switch d.Kind {
 		case "lambda":
+		case liveupdates.Name: // only the types of its messages, which rdk names nowhere but in the seeds
+			if files, _ := goFiles(store, pathpkg.Join(top, d.Name), false); len(files) > 0 {
+				dropSeeds(set, pathpkg.Join(top, d.Name), files)
+			}
+			continue
 		case deploytests.Name:
 			top, tests = deploytests.Dir, true
 		default:
@@ -282,7 +288,15 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 		if caller == nil && gone == "queue" {
 			hint = noQueue
 		}
+		if caller == nil && strings.HasPrefix(gone, "channels/") {
+			hint = "no live-updates names this function now, so its Handler needs the method Handle, with the input and output of the definition: move what you need there, and delete this file." +
+				yours + " The function does not compile until then"
+		}
 		return warn("it imports "+ManagedDir+"/"+gone+", which rdk does not generate any more", hint)
+	}
+	if len(missing) > 0 && caller != nil && caller.Kind == liveupdates.Name {
+		return warn("it uses "+strings.Join(missing, ", ")+", which the generated code does not have: the live updates "+caller.Name+" have no such channel now, or its values have other names",
+			"if a channel has a new name, move the code to the method in its new file here, *_channel.go, and delete this one; if it is gone, delete its method."+yours+" The function does not compile until then")
 	}
 	if len(missing) > 0 {
 		return warn("it uses "+strings.Join(missing, ", ")+", which the generated code does not have: what that came from has another name now, or is gone",
@@ -312,6 +326,10 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 		m, ok := d.(*ast.FuncDecl)
 		if !ok || receiver(m) != "Handler" || calls[m.Name.Name] || !m.Name.IsExported() || m.Name.Name != "Handle" && !takes(m, caller.Input) {
 			continue
+		}
+		if caller.Kind == liveupdates.Name {
+			return warn(fmt.Sprintf("rdk never calls the method %s: the live updates %q have a method for each channel, and none of this name", m.Name.Name, caller.Name),
+				"move what you need of it to the methods in the files *_channel.go here, and delete it."+yours+" Until a channel's method is written, nobody may listen")
 		}
 		return warn(fmt.Sprintf("rdk never calls the method %s: the %s %q has a method for each of its calls, and none of this name", m.Name.Name, caller.Kind, caller.Name),
 			"move what you need of it to the methods in the files *_call.go here, and delete it."+yours+" Until a call's method is written, the caller gets a 501")

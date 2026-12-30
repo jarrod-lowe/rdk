@@ -184,6 +184,12 @@ func TestAVariableOfThePath(t *testing.T) {
 	if got, err := limitOf(t, who, pathRequest(prepare, map[string]string{"type": "email", "acct": "a-1"})); got != "a-1" || err != nil {
 		t.Errorf("got %q, %v", got, err)
 	}
+	// A call that takes any method can be there as ANY, or once for each method.
+	for _, method := range []string{"ANY", "GET", "POST"} {
+		if got, err := limitOf(t, who, pathRequest(method+" /accounts/{acct}/{path+}", map[string]string{"acct": "a-1", "path": "b/c"})); got != "a-1" || err != nil {
+			t.Errorf("%s: got %q, %v", method, got, err)
+		}
+	}
 	// AWS has decoded the path, so an escape cannot hide what is in it.
 	for _, unsafe := range []string{"", ".", "..", "a/b", "*", "a?", "${x}", "é", strings.Repeat("a", 257)} {
 		if got, err := limitOf(t, who, pathRequest(prepare, map[string]string{"acct": unsafe})); !errors.Is(err, ErrRefused) {
@@ -210,7 +216,7 @@ func TestAVariableOfThePath(t *testing.T) {
 func TestACallWithoutTheVariable(t *testing.T) {
 	f := newFakeSTS(t)
 	l := limiterFor[events.APIGatewayV2HTTPRequest](t, f, folder(PathVariable("who", "acct")))
-	for _, route := range []string{"POST /types/{type}/addresses:resolve", "ANY /types/{type}/{acct+}", "GET /acct", "GET /{acct2}", "$default", ""} {
+	for _, route := range []string{"POST /types/{type}/addresses:resolve", "ANY /types/{type}/{acct+}", "PUT /types/{type}/{acct+}", "GET /acct", "GET /{acct2}", "$default", ""} {
 		caller, err := l.Read(context.Background(), pathRequest(route, map[string]string{"type": "email", "acct": "some/value-9"}))
 		if err != nil {
 			t.Fatalf("%s: %v", route, err)

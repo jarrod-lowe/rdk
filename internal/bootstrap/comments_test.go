@@ -26,14 +26,13 @@ func TestTheTemplateWithoutCommentsSaysTheSame(t *testing.T) {
 	type tok struct {
 		kind  token.Type
 		value string
-		col   int
 	}
 	tokens := func(text string) (all []tok, comments []string) {
 		for _, tk := range lexer.Tokenize(text) {
 			if tk.Type == token.CommentType {
 				comments = append(comments, tk.Value)
 			} else {
-				all = append(all, tok{tk.Type, tk.Value, tk.Position.Column})
+				all = append(all, tok{tk.Type, tk.Value})
 			}
 		}
 		return all, comments
@@ -57,5 +56,18 @@ func TestOnlyCommentsAreRemoved(t *testing.T) {
 	const want = "a: \"x # y\"\nb: 'z' # after\nc: |\n  # text\n  more\nd: >-\n  folded\n  # text\n\ne: x#y\nf: \"\n  # text\n  \"\n"
 	if got := string(withoutComments([]byte(source))); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestListsMoveToTheLeft(t *testing.T) {
+	t.Parallel()
+	const source = "a:\n    - b\n    - c:\n        - d: 1\n          e:\n            - f\n      # why:\n      g: 2\n\nh:\n  i: 3\nj:\n- k\nl:\n  - m:\n      n: 4\n  - o\np: q\n"
+	const want = "a:\n- b\n- c:\n  - d: 1\n    e:\n    - f\n  # why:\n  g: 2\n\nh:\n  i: 3\nj:\n- k\nl:\n- m:\n    n: 4\n- o\np: q\n"
+	got := string(listsToTheLeft([]byte(source)))
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if !reflect.DeepEqual(parseYAML(t, got), parseYAML(t, source)) {
+		t.Error("the two do not parse to the same")
 	}
 }

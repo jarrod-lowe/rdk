@@ -27,10 +27,55 @@ var commentedRoles []byte
 
 // rolesTemplate is what a repository's roles.yaml is made from: ours without its comments,
 // which are a third of it, as CloudFormation limits the size (MaxTemplate). The first line
-// says where they are.
-var rolesTemplate = append([]byte("# Made by rdk. What each part is for is in the comments of rdk's own copy:\n"+
-	"# https://github.com/jarrod-lowe/rdk/blob/main/internal/bootstrap/static/roles.yaml\n"),
-	withoutComments(commentedRoles)...)
+// says where they are. indentedRoles is the same before its lists move to the left, which is
+// what a repository's own part is put into.
+var (
+	indentedRoles = append([]byte("# Made by rdk. What each part is for is in the comments of rdk's own copy:\n"+
+		"# https://github.com/jarrod-lowe/rdk/blob/main/internal/bootstrap/static/roles.yaml\n"),
+		withoutComments(commentedRoles)...)
+	rolesTemplate = listsToTheLeft(indentedRoles)
+)
+
+// listsToTheLeft puts the items of each list under the first letter of its key, and what is in
+// them as far to the left. That is the same YAML, and makes the template some 3,000 bytes shorter.
+func listsToTheLeft(source []byte) []byte {
+	type list struct{ indent, shift int } // of its items, and how far they move
+	var in []list
+	var out strings.Builder
+	key := -1 // the column of the key that the line before ends with
+	for _, line := range strings.SplitAfter(string(source), "\n") {
+		text := strings.TrimLeft(line, " ")
+		if strings.TrimSpace(text) == "" {
+			out.WriteString(line)
+			continue
+		}
+		indent := len(line) - len(text)
+		for len(in) > 0 && indent < in[len(in)-1].indent {
+			in = in[:len(in)-1]
+		}
+		shift := 0
+		if len(in) > 0 {
+			shift = in[len(in)-1].shift
+		}
+		item := strings.HasPrefix(text, "- ")
+		if item && key >= 0 && indent > key {
+			shift += indent - key
+			in = append(in, list{indent, shift})
+		}
+		out.WriteString(line[shift:])
+		if strings.HasPrefix(text, "#") {
+			continue
+		}
+		key = -1
+		if strings.HasSuffix(strings.TrimSpace(text), ":") {
+			key = indent
+			if item {
+				key += len("- ")
+			}
+		}
+	}
+	return []byte(out.String())
+}
 
 // withoutComments removes the lines that are only a comment. The YAML lexer says which they
 // are, so a # in a text stays. A comment after a value stays too: a test refuses one.
@@ -86,11 +131,14 @@ func hashOf(b []byte) string {
 // login token (DD-46). Version 12's can neither make an alarm nor read one (DD-47). Versions
 // 13's and 14's can neither replace the first secret of a test login nor let the tests of a
 // deployment make one (DD-49). Version 15's cannot make the open route for an API's document
-// (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Versions 17's to 23's can
-// neither make a secret nor let a function read one (DD-61); 18 to 23 are for other changes. Nor did the topics for
+// (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Nor did the topics for
 // alarms that each environment names raise it (DD-58): roles from before cannot read such a
 // topic, which only the pipeline's check of its subscribers does, and that then says so.
-const RolesVersion = 24
+// Version 17's can neither make live updates nor read them, and its boundary refuses a function
+// that sends one (DD-60). Nothing has the numbers from 18 to 22. Version 23's can neither make a
+// secret nor let a function read one (DD-61). Those from 24 to 29 are for changes that were to
+// merge before that one.
+const RolesVersion = 30
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

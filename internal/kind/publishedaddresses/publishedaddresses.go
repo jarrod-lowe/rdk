@@ -67,10 +67,10 @@ func (Kind) Schema() schema.Kind {
 					Example:     "{ target: raw-email, values: { url: endpoint_url } }",
 					Fields: []schema.Field{
 						{Name: targetField, Type: schema.IdentifierType, Required: true,
-							Description: "The definition that the address is of. It must be an entry point: an http-api, a queue, a user-pool, a cdn, or a module of your own (kind: terraform).",
+							Description: "The definition that the address is of. It must be an entry point: an http-api, a queue, live-updates, a user-pool, a cdn, or a module of your own (kind: terraform).",
 							Example:     "raw-email"},
 						{Name: valuesField, Type: schema.MapType,
-							Description: "Only for a module of your own, as an http-api and a queue always have url and arn, and a user-pool has issuer, login-url and <client>-client-id for each client. The values that the address has, each with the module's output that holds it. " +
+							Description: "Only for a module of your own, as an http-api and a queue always have url and arn, live-updates have url, host and channels, and a user-pool has issuer, login-url and <client>-client-id for each client. The values that the address has, each with the module's output that holds it. " +
 								"rdk cannot see what an output holds, so name only those that are addresses: any project in the account can read them, and so can any branch of its repository.",
 							Example:    "{ url: endpoint_url, arn: function_arn }",
 							KeyPattern: naming.FlatPattern, KeyPatternHint: nameHint,

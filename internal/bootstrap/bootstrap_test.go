@@ -794,13 +794,13 @@ func TestCfnLint(t *testing.T) {
 	}
 	// The read policy leaves out the check of its actions' names. So they are checked
 	// here, but for the ones that cfn-lint is known to lack.
-	const ignored = "            - W3037\n"
+	const ignored = "          - W3037\n"
 	text := string(rolesTemplate)
 	if strings.Count(text, ignored) != 1 {
 		t.Fatal("the read policy's exception is not there once")
 	}
 	bare := filepath.Join(t.TempDir(), "roles.yaml")
-	if err := os.WriteFile(bare, []byte(strings.Replace(text, ignored, "            - W0000\n", 1)), 0o644); err != nil {
+	if err := os.WriteFile(bare, []byte(strings.Replace(text, ignored, "          - W0000\n", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, _ := exec.Command(lint, bare, "--format", "json").Output()

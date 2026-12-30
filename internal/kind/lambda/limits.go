@@ -236,7 +236,10 @@ func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldErro
 					continue
 				}
 				hint := "use an input type of your own, whose fields the function's caller vouches for"
-				if input.AWS == httpRequest {
+				switch input.AWS {
+				case ListenRequest:
+					hint = "whoever asks to listen chooses what is in the request, but for the login token: use token.<claim>, as in token.sub, or rows"
+				case httpRequest:
 					hint = "whoever sends a request chooses what is in it: use caller.role, or token.<claim> if a token is checked before the function gets the request"
 				}
 				out = append(out, schema.FieldError{Code: diag.CodeLimitInputMismatch, Field: field,
@@ -248,6 +251,9 @@ func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldErro
 					Summary: fmt.Sprintf("%q is %q, and no http-api of the project calls the function: rdk cannot tell what its paths are, or that roles sign its calls", field, v.From()),
 					Hint:    "name the function in the OpenAPI document of an http-api, for calls with x-rdk-auth: iam; or take the value from somewhere else"})
 				continue
+			}
+			if input.AWS == ListenRequest {
+				continue // there is a token, and rdk apply reports any other source
 			}
 			if input.AWS != httpRequest {
 				out = append(out, schema.FieldError{Code: diag.CodeLimitInputMismatch, Field: field,
@@ -383,6 +389,9 @@ type limitedData struct {
 	// Messages are the types that the function's callers hand it one at a time, if they do, and
 	// Inputs what the limits take the caller's values from: those, or else the input.
 	Messages, Inputs []string
+	// Methods is what the Handler of a function that other definitions call has a method for
+	// each of, such as queues.
+	Methods string
 }
 
 // messagesOf is each type of message once, in the order of the callers.
@@ -397,7 +406,7 @@ func messagesOf(callers []schema.Caller) []string {
 }
 
 // generateLimits emits what is there only for a function with limits, instead of the usual
-// main and handler. events is the import for AWS's types, or "" if the function has none.
+// main and handler. events is the import for AWS's types, quoted, or "" if the function has none.
 func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx emit.Context, out emit.Emitter) error {
 	rows := rowsOf(ctx.Limits)
 	var except []string
@@ -452,6 +461,7 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 	mainImports := []string{managed(runtimeDir), managed(limitsDir), own, handler, events}
 	if len(ctx.Callers) > 0 {
 		called := data
+		called.Methods = methodsFor(ctx.Callers)
 		if len(data.Messages) > 0 { // the readers are the calling kind's
 			mainImports = slices.DeleteFunc(mainImports, func(i string) bool { return i == own })
 		}
