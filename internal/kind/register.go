@@ -3,6 +3,7 @@ package kind
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
+	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
@@ -33,6 +34,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	s3bucket.New(),
 	dynamodbtable.New(),
 	queue.New(),
+	cdn.New(),
 	rawterraform.New(),
 	publishedaddresses.New(),
 	externaladdresses.New(),

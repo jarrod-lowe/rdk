@@ -1,0 +1,5 @@
+kind: policy/cdn
+name: cdns
+description: How CDNs are paid for
+defaults:
+  plan: { default: pay-as-you-go, prod: free }

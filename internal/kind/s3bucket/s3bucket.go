@@ -82,8 +82,24 @@ func (Kind) Schema() schema.Kind {
 							Description: "How long the folder's files are kept, by a name that a policy of yours defines. What that leaves out is as in the rest of the bucket.",
 							Example:     "ninety-days"},
 					}}},
+			{Name: ServedByField, Type: schema.IdentifierType,
+				Description: "The cdn that serves the bucket's files to everyone who asks. The CDN's own definition has to name this bucket too. The bucket itself stays closed. A bucket with storage of glacier-instant cannot have one.",
+				Example:     "site"},
 		},
 	}
+}
+
+// ServedByField names the CDN that serves the bucket. The CDN's bucket has to name this one back,
+// so that one wrong name cannot show a bucket's files to everyone. internal/apply checks that.
+const ServedByField = "served_by"
+
+// References is the CDN that the bucket's policy lets in.
+func (Kind) References(attrs map[string]any) []offer.Reference {
+	cdn, ok := attrs[ServedByField].(string)
+	if !ok {
+		return nil
+	}
+	return []offer.Reference{{Field: ServedByField, Resource: cdn, Output: "arn", Kind: "cdn", Purpose: "to let that CDN, and no other, read the files"}}
 }
 
 // accountLocalField chooses the bucket's namespace; see NameNeeds.
@@ -111,13 +127,15 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 // except name, which the root module fills from the naming policy's answer
 // (kind.Named), account_local, which is always given so that it agrees with
 // NameNeeds, and the names of a policy's entries: internal/settings gives the module
-// what those say. The module has rdk's own values for what nobody says. It returns a
+// what those say, and served_by, which is the CDN's ARN. The module has rdk's own values for what nobody says. It returns a
 // fresh map so callers never alias the definition's attrs.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
 		switch k {
 		case "name", retentionField, storageField, foldersField:
+		case ServedByField:
+			inputs["cdn_arn"] = fmt.Sprintf("${module.%s.arn}", v)
 		default:
 			inputs[k] = v
 		}

@@ -1,0 +1,116 @@
+package cdn
+
+import (
+	"fmt"
+	"io/fs"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
+)
+
+func TestModuleCall(t *testing.T) {
+	got, err := New().ModuleCall(map[string]any{"name": "site", "description": "d", "bucket": "files", "unknown_paths": "start-page"})
+	want := map[string]any{"description": "d", "unknown_paths": "start-page",
+		"bucket_domain_name": "${module.files.regional_domain_name}"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+	got, err = New().ModuleCall(map[string]any{"name": "site", "description": "d", "bucket": "files", "unknown_paths": "not-found",
+		"plan": "pay-as-you-go", "requests_per_address": 50, "deletion_protection": false})
+	want = map[string]any{"description": "d", "unknown_paths": "not-found", "plan": "pay-as-you-go", "requests_per_address": 50, "deletion_protection": false,
+		"bucket_domain_name": "${module.files.regional_domain_name}"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+// rdk's own values are in the module and in the schema, which rdk explain and the README go by.
+func TestTheModuleHasRdksOwnValues(t *testing.T) {
+	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{planField, requestsField, protectionField} {
+		f, _ := New().Schema().Field(name)
+		_, block, ok := strings.Cut(string(b), `variable "`+name+`" {`)
+		block, _, _ = strings.Cut(block, "\n}")
+		value := fmt.Sprint(f.RdkDefault)
+		if s, text := f.RdkDefault.(string); text {
+			value = fmt.Sprintf("%q", s)
+		}
+		if !ok || f.RdkDefault == nil || !regexp.MustCompile(`default +=\s`+value+"\n").MatchString(block) {
+			t.Errorf("%s is not %v in the module", name, value)
+		}
+	}
+	for _, name := range append(New().NameInputs(), "description", unknownField, "bucket_domain_name") {
+		_, block, ok := strings.Cut(string(b), `variable "`+name+`" {`)
+		if block, _, _ = strings.Cut(block, "\n}"); !ok || strings.Contains(block, "default ") {
+			t.Errorf("the module has no variable %s, or a default that rdk never uses", name)
+		}
+	}
+}
+
+func TestReferences(t *testing.T) {
+	got := New().References(map[string]any{"bucket": "files"})
+	if want := []offer.Reference{{Field: "bucket", Resource: "files", Output: "name", Kind: "s3-bucket", Purpose: "to serve its files"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestNameNeeds(t *testing.T) {
+	got, err := New().NameNeeds(nil, naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}
+	want := []naming.Need{
+		{Input: "function_name", Label: "CloudFront function", Namespace: "aws/cloudfront-function/123456789012", Shape: short},
+		{Input: "access_name", Label: "origin access control", Namespace: "aws/cloudfront-origin-access-control/123456789012", Shape: short},
+		{Input: "firewall_name", Label: "firewall", Namespace: "aws/wafv2-global-web-acl/123456789012", Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 101}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	var inputs []string
+	for _, n := range got {
+		inputs = append(inputs, n.Input)
+	}
+	slices.Sort(inputs)
+	if !slices.Equal(inputs, New().NameInputs()) {
+		t.Errorf("%v and %v", inputs, New().NameInputs())
+	}
+}
+
+// AWS refuses a rate outside its limits only when the firewall is made.
+func TestTheRateIsOneThatTheFirewallTakes(t *testing.T) {
+	f, _ := New().Schema().Field(requestsField)
+	if f.Min == nil || *f.Min != 10 || f.Max == nil || *f.Max != 2_000_000_000 {
+		t.Errorf("%v to %v", f.Min, f.Max)
+	}
+}
+
+func TestCatalogueItem(t *testing.T) {
+	for paths, want := range map[string]string{"not-found": "404", "start-page": "index.html"} {
+		got := New().CatalogueItem(map[string]any{"bucket": "files", "unknown_paths": paths})
+		if len(got) != 2 || got[0].Value != "files" || !strings.Contains(got[1].Value, want) {
+			t.Errorf("%s: %+v", paths, got)
+		}
+	}
+}
+
+// The owner finds "public" confusing for this, so it is in nothing that a user reads.
+func TestTheTextNeverSaysPublic(t *testing.T) {
+	s := New().Schema()
+	text := s.Description + catalogueText
+	for _, f := range s.Fields {
+		text += f.Description + f.Example
+	}
+	if strings.Contains(strings.ToLower(text), "public") {
+		t.Error("the text says public")
+	}
+}
