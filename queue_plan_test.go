@@ -216,29 +216,54 @@ func (f *fakeQueues) lambda(r *http.Request, body []byte) (int, jsonMap) {
 
 // A queue that gets a function, and loses it again. What only the real provider and an order
 // of changes can show: the redrive policy goes with the function, no change replaces the
-// queue, and nothing is left to change after an apply.
+// queue, and nothing is left to change after an apply. The two halves run at once, as the
+// provider waits 25 seconds after each change of a queue: the second one's queue has a
+// function from the start.
 func TestAQueueThroughItsChanges(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("the provider waits for SQS to settle")
 	}
 	tf := terraformBinary(t)
+	const function = `, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60`
+	gets := []string{`\"maxReceiveCount\":5`, `CreateEventSourceMapping`, `"VisibilityTimeout":"360"`, `rdk:deletable`, `AlarmName:demo-dev-jobs-set-aside`, `AlarmName:demo-dev-jobs-waiting`}
+	t.Run("gets a function", func(t *testing.T) {
+		t.Parallel()
+		changeQueue(t, tf, []queueStep{
+			{"alone, with a sender", `, "senders": {"0": {"rule": "arrived"}}`, []string{`"SqsManagedSseEnabled":"true"`, `rule/arrived`}, "2 added, 0 changed, 0 destroyed"},
+			{"a function", function + `, "deletion_protection": false`, gets, "7 added, 1 changed, 1 destroyed"},
+		})
+	})
+	t.Run("loses it", func(t *testing.T) {
+		t.Parallel()
+		fake := changeQueue(t, tf, []queueStep{
+			{"new, with a function", function + `, "deletion_protection": false`, append(gets, `"SqsManagedSseEnabled":"true"`), "8 added, 0 changed, 0 destroyed"},
+			{"no function again", `, "deletion_protection": false`, []string{`"RedrivePolicy":""`, `DeleteEventSourceMapping`, `DeleteQueue`, `DeleteAlarms`}, "0 added, 1 changed, 7 destroyed"},
+		})
+		if left := fake.queues["demo-dev-jobs"]; len(fake.queues) != 1 || left["RedrivePolicy"] != nil {
+			t.Errorf("without a function there is still %v", fake.queues)
+		}
+		if len(fake.alarms) != 0 {
+			t.Errorf("without a function there are still the alarms %v", fake.alarms)
+		}
+	})
+}
+
+type queueStep struct {
+	name, inputs string
+	want         []string // in the changes that AWS got
+	summary      string
+}
+
+// changeQueue applies the module with each step's inputs, and returns what AWS then has.
+func changeQueue(t *testing.T, tf string, steps []queueStep) *fakeQueues {
+	t.Helper()
 	fake := &fakeQueues{queues: map[string]jsonMap{}, tags: map[string]jsonMap{}, policies: map[string]string{}, mappings: map[string]jsonMap{}, alarms: fakeAlarms{}, used: map[string]bool{}}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	dir := t.TempDir()
 	if err := os.CopyFS(filepath.Join(dir, "queue"), queue.New().ModuleFS()); err != nil {
 		t.Fatal(err)
-	}
-	const function = `, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60`
-	steps := []struct {
-		name, inputs string
-		want         []string // in the changes that AWS got
-		summary      string
-	}{
-		{"alone, with a sender", `, "senders": {"0": {"rule": "arrived"}}`, []string{`"SqsManagedSseEnabled":"true"`, `rule/arrived`}, "2 added, 0 changed, 0 destroyed"},
-		{"a function", function + `, "deletion_protection": false`, []string{`\"maxReceiveCount\":5`, `CreateEventSourceMapping`, `"VisibilityTimeout":"360"`, `rdk:deletable`, `AlarmName:demo-dev-jobs-set-aside`, `AlarmName:demo-dev-jobs-waiting`}, "7 added, 1 changed, 1 destroyed"},
-		{"no function again", `, "deletion_protection": false`, []string{`"RedrivePolicy":""`, `DeleteEventSourceMapping`, `DeleteQueue`, `DeleteAlarms`}, "0 added, 1 changed, 7 destroyed"},
 	}
 	for i, s := range steps {
 		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
@@ -264,11 +289,6 @@ func TestAQueueThroughItsChanges(t *testing.T) {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
 	}
-	if left := fake.queues["demo-dev-jobs"]; len(fake.queues) != 1 || left["RedrivePolicy"] != nil {
-		t.Errorf("without a function there is still %v", fake.queues)
-	}
-	if len(fake.alarms) != 0 {
-		t.Errorf("without a function there are still the alarms %v", fake.alarms)
-	}
 	t.Logf("the actions that it takes: %v", slices.Sorted(maps.Keys(fake.used)))
+	return fake
 }

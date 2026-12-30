@@ -13,11 +13,10 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// sizesOverride has Terraform keep its state here, and ask a server of the test's.
+// sizesOverride has Terraform keep its state here. The server that it asks is terraformAt's to say.
 const sizesOverride = `{
   "terraform": {"backend": {"local": {}}},
-  "provider": {"aws": {"access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "max_retries": 1,
-    "endpoints": {"cloudwatch": "ENDPOINT", "lambda": "ENDPOINT", "logs": "ENDPOINT", "sts": "ENDPOINT"}}}
+  "provider": {"aws": {"access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "max_retries": 1}}
 }`
 
 // How a function gets its memory can change with nothing to do in AWS: from a number to
@@ -102,7 +101,7 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 				if _, err := apply.Run(store, "v999.0.0"); err != nil { // writes the whole directory again
 					t.Fatalf("%s: %v", s.name, err)
 				}
-				writeFiles(t, dir, map[string]string{"test_override.tf.json": strings.ReplaceAll(sizesOverride, "ENDPOINT", server.URL)})
+				writeFiles(t, dir, map[string]string{"test_override.tf.json": sizesOverride})
 				initTerraform(t, tf, dir)
 				writeFiles(t, dir, map[string]string{"terraform.tfstate.d/" + env + "/terraform.tfstate": state}) // init would ask to move it
 				runTerraform(t, tf, dir, "workspace", "select", env)
@@ -110,7 +109,7 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 				args := []string{"-input=false", "-no-color", "-refresh=false",
 					"-var-file=environments/" + env + ".tfvars.json", "-var-file=" + filepath.Join(work, "deployment.json")}
 				if s.plan != nil {
-					out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"plan", "-out=p.tfplan"}, args...)...))
+					out, err := terraformAt(server.URL, tf, dir, append([]string{"plan", "-out=p.tfplan"}, args...)...)
 					if err != nil {
 						t.Fatalf("%s: %v\n%s", s.name, err, out)
 					}
@@ -139,9 +138,11 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 				}
 				want := deployed{s.memory[env], fmt.Sprint(variables)}
 				if before == want { // -detailed-exitcode: any change is a failure
-					runTerraform(t, tf, dir, append([]string{"plan", "-detailed-exitcode"}, args...)...)
+					if out, err := terraformAt(server.URL, tf, dir, append([]string{"plan", "-detailed-exitcode"}, args...)...); err != nil {
+						t.Fatalf("%s: there is something to change: %v\n%s", s.name, err, out)
+					}
 				}
-				out, err := terraformOutput(terraformCommand(tf, dir, append([]string{"apply", "-auto-approve"}, args...)...))
+				out, err := terraformAt(server.URL, tf, dir, append([]string{"apply", "-auto-approve"}, args...)...)
 				calls, other := api.seen()
 				if err != nil || len(other) != 0 {
 					t.Fatalf("%s: %v, unexpected requests %v\n%s", s.name, err, other, out)

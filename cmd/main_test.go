@@ -9,4 +9,4 @@ import (
 
 func init() { testkit.OwnModule() }
 
-func TestMain(m *testing.M) { os.Exit(testkit.Main(m, 4, nil)) }
+func TestMain(m *testing.M) { os.Exit(testkit.Main(m, []int{4}, nil)) }
