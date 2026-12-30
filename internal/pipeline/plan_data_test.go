@@ -616,3 +616,19 @@ func TestPlanSummaryWarnsWhenACallMayBeAwayForAMoment(t *testing.T) {
 		})
 	}
 }
+
+// A custom module can mark a route's key as sensitive. Then only the resource is named.
+func TestPlanSummaryHidesASensitiveRoute(t *testing.T) {
+	t.Parallel()
+	for _, marked := range []string{`{"route_key": true}`, `true`} {
+		s := newSandbox(t, sample())
+		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", `{"resource_changes": [
+			{"address": "module.news.aws_apigatewayv2_route.old", "type": "aws_apigatewayv2_route", "change": {"actions": ["delete"], "before": {"api_id": "a", "route_key": "ANY /hunter2"}, "after": null, "before_sensitive": `+marked+`}},
+			{"address": "module.news.aws_apigatewayv2_route.new", "type": "aws_apigatewayv2_route", "change": {"actions": ["create"], "before": null, "after": {"api_id": "a", "route_key": "GET /hunter2"}, "after_sensitive": `+marked+`}}]}`))
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		mustContain(t, "summary", out, "made again: `module.news.aws_apigatewayv2_route.old`.")
+		mustNotContain(t, "summary", out, "hunter2")
+	}
+}

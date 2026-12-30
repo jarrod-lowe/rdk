@@ -188,12 +188,14 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
   def swapped:
     def call: capture("^(?<method>[A-Z]+) (?<path>.*)$") | .path |= gsub("\\{[^}+]*(?<all>\\+?)\\}"; "{\(.all)}");
     def routes($action; side): [.resource_changes[]? | select(.type == "aws_apigatewayv2_route" and (.change.actions | index($action)))
-      | .change | side | objects | {api_id, route_key, call: (.route_key | strings | call)}];
+      | (.change | [.before_sensitive, .after_sensitive] | any(. == true or (objects | .route_key) == true)) as $sensitive
+      | (if $sensitive then .address else null end) as $instead
+      | .change | side | objects | {api_id, shown: ($instead // .route_key), call: (.route_key | strings | call)}];
     routes("create"; .after) as $new
     | [routes("delete"; .before)[] | . as $old
       | select(any($new[]; .api_id == $old.api_id and .call.path == $old.call.path
           and (.call.method == $old.call.method or .call.method == "ANY" or $old.call.method == "ANY")))
-      | "`\(.route_key | shown_address)`"];
+      | "`\(.shown | shown_address)`"];
   def listed: (.[:20] | join(", ")) + (if length > 20 then " and \(length - 20) more" else "" end);
   own_deleted as $own
   | shorter as $shorter
