@@ -2991,6 +2991,44 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 
 ---
 
+## DD-59 — Publishing a web app to a bucket
+
+**Decision (the user's, 2026-12-30).** A `typescript` definition can name a `bucket`. The pipeline then puts the app there straight after Terraform, with
+`publish.sh`, which only lists, uploads and deletes. The design is `docs/superpowers/specs/2026-12-30-publish-design.md`.
+
+**Why.** Someone with the page open still asks for the files of the version that they have. And a deployment that fails halfway should leave the
+version that works.
+
+- **Two fields of `typescript`, and no new kind.** This replaces DD-52's plan that another kind publishes. There is one bucket for each app, and nothing to say but how
+  long old files stay.
+- **`index.html` is uploaded last.** All that it needs is there by then, so that one upload makes the version live.
+- **Files with a hash in their names are kept by browsers for a year, and all others are asked for again.** So nothing has to empty the CDN's cache.
+- **Old files stay for 30 days,** or `keep_old_files_days`, counted from when a newer version replaced them. A lifecycle rule of S3 counts from the upload, and would
+  delete an app that nobody deploys.
+- **A mark is an empty object, `.rdk/replaced/<date>/<name>`.** The deploy roles may not read what is stored (DD-34), and S3 counts tags and the
+  metadata of an object as that. A list shows the names of the marks, and needs no more.
+- **The bucket is the app's alone.** `rdk apply` refuses another app, a connection that can write, and a retention that removes files by age. The first
+  deployment stops if there are files that rdk did not put there. Its message says to find out whose they are, and never to delete them.
+- **The deployment runs no code of a package.** It uploads what the build made (DD-52).
+- **It is a script and not Terraform.** Terraform would delete the old files at once, and in no order that suits visitors.
+- **The Content-Types are a list of rdk's own.** A guess differs between computers, and the CDN tells browsers not to guess (`nosniff`).
+- **Going back is a revert in a pull request,** like any other change. No other way to publish has to be kept safe.
+- **No role changes,** and `RolesVersion` stays as it is.
+
+**Not chosen.** `aws s3 sync`, which gives no order, guesses the Content-Type, and deletes at once. A directory for each version, as a service
+worker and links need names that stay. Tags or metadata for the marks, as above. Version rules of S3, as a visitor's page asks for a name and not for a version.
+
+**Residual risk / still open.**
+
+- **The files that keep their names are replaced one after another,** before `index.html`. If the deployment fails between, a new icon or service worker is beside the old
+  page until the next one.
+- **Nothing is deleted while nobody deploys,** as only a deployment looks.
+- **The marks can be read by everyone** through the CDN, with the names and dates of old files. They hold nothing else.
+- **A Terraform module of a project's own** that gets the bucket's name as an input, and not by a connection, can write there. rdk cannot see that.
+- The rest is in the [backlog](backlog.md#web-apps-in-typescript-what-is-left).
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3033,6 +3071,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
+| — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
@@ -3051,7 +3090,8 @@ that deploys, and on the computer of whoever has the AWS login, it would find th
 
 - **rdk picks the tools, their versions and their settings** (the user's). An app that needs a plugin of Vite or the linter waits for rdk. An app cannot list
   the tools itself, so that there is one version of each, which rdk was tested with.
-- **The kind makes nothing in AWS**, and no permission. What publishes the app is another kind's work.
+- **The kind makes nothing in AWS**, and no permission. What publishes the app is another kind's work (superseded by DD-59: the pipeline publishes it, if the definition
+  names a bucket).
 - **The box is the same on a laptop as in the pipeline**: Docker or Podman (the user's), with the image of Node by its hash. No network, no
   privileges, no variables from outside, a copy of only the app's files that cannot be written to, and limits on memory, processes and the size of a
   file. Only plain files and directories are copied out, once the container has gone.

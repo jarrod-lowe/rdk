@@ -9,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // A repository runs only the checks that its kinds ask for, whatever the order of its
@@ -97,5 +98,30 @@ func TestThePublishedApps(t *testing.T) {
 	}
 	if got := publishedApps(defs[1:3]); len(got) != 0 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// The README says where an app goes, and only an app with a bucket has a command to publish it.
+func TestTheReadmeOfAPublishedApp(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "config", Name: "demo", File: "config.yaml", Attrs: demoConfig()},
+		envDef("dev", "dev"),
+		{Kind: "typescript", Name: "tool", File: "tool.yaml", Attrs: map[string]any{"name": "tool", "description": "A tool"}},
+	}
+	var table naming.Table
+	rdkNames(&table, "dev")
+	got := readmeFor(t, defs, table)
+	if !strings.Contains(got, "of the definition `tool`, which is not published") || strings.Contains(got, "publish.sh") {
+		t.Errorf("an app without a bucket:\n%s", got)
+	}
+	published := []schema.PublishedApp{{Name: "web", Bucket: "files", KeepOldFilesDays: 7}}
+	apps := typeScriptSection(environmentsOf(defs), []codecheck.TypeScriptApp{{Name: "tool"}, {Name: "web"}}, published)
+	for _, want := range []string{"`web`, published to the bucket `files`. `keep_old_files_days` is 7\n", "`tool`, which is not published", "revert its commit in a pull request", "find out what they are"} {
+		if !strings.Contains(apps, want) {
+			t.Errorf("the section lacks %q:\n%s", want, apps)
+		}
+	}
+	if by := deploySection(environmentsOf(defs), nil, published); !strings.Contains(by, "/typescript.sh\" build\n") || !strings.Contains(by, "/publish.sh\" \"$env\"\n") {
+		t.Errorf("deploying by hand:\n%s", by)
 	}
 }

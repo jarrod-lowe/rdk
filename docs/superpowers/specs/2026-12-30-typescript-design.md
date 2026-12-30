@@ -4,7 +4,7 @@
 [shows the app while you work](#while-you-work). It was not tried in AWS, which was agreed: see [What was tested](#what-was-tested).
 
 `kind: typescript` compiles a static web app once, from exactly the packages in its lock file. The code of a package runs only in a container with
-no network, no tokens, and no way to change your files. Publishing the app is for another kind.
+no network, no tokens, and no way to change your files. `2026-12-30-publish-design.md` has how it is published (DD-59).
 
 ## The definition
 

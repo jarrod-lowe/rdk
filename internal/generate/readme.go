@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
@@ -779,7 +780,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment, testLoginPools []string) string {
+func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -843,6 +844,12 @@ func deploySection(envs []naming.Environment, testLoginPools []string) string {
 		b.WriteString("do. The pipeline does this after every deployment. It changes nothing if there is none to\n")
 		b.WriteString("replace, so run it after an apply that failed too:\n\n")
 		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/replace-secrets.sh\" \"$env\"\n```\n")
+	}
+	if len(published) > 0 {
+		b.WriteString("\nThen build the web apps and publish them, as the pipeline does. Leave this out if the apply\n")
+		b.WriteString("failed, as a new version may need what is not there yet:\n\n")
+		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/typescript.sh\" build\n")
+		b.WriteString("\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/publish.sh\" \"$env\"\n```\n")
 	}
 	return b.String()
 }
@@ -1068,7 +1075,7 @@ func deployTestsSection(envs []naming.Environment, defs []parse.Definition, grap
 // typeScriptSection says how to work on the apps in typescript/, and what is kept away from the
 // code of packages. Empty when there are none, or no environment, since the scripts are part of
 // the pipeline.
-func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp) string {
+func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp, published []schema.PublishedApp) string {
 	if len(envs) == 0 || len(apps) == 0 {
 		return ""
 	}
@@ -1076,7 +1083,13 @@ func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp
 	b.WriteString("\n## TypeScript apps\n\n")
 	b.WriteString("The pipeline checks these, and builds each once, for all environments:\n\n")
 	for _, app := range apps {
-		b.WriteString("- `typescript/" + app.Name + "/`, of the definition `" + app.Name + "`\n")
+		to := ", which is not published, as its definition names no `bucket`"
+		for _, p := range published {
+			if p.Name == app.Name {
+				to = ", published to the bucket `" + p.Bucket + "`. `keep_old_files_days` is " + strconv.Itoa(p.KeepOldFilesDays)
+			}
+		}
+		b.WriteString("- `typescript/" + app.Name + "/`, of the definition `" + app.Name + "`" + to + "\n")
 	}
 	b.WriteString("\n")
 	b.WriteString("Their files are yours: `src/`, `public/`, `index.html`, `package.json` and `pnpm-lock.yaml`.\n")
@@ -1098,6 +1111,17 @@ func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp
 	b.WriteString("```\n\n")
 	b.WriteString("It needs `git`, `jq` and `curl`. `test` and `build` also need Docker Desktop, Colima or Podman,\n")
 	b.WriteString("running. What they download is in `~/.cache/rdk`, which you can delete at any time.\n\n")
+	if len(published) > 0 {
+		b.WriteString("### How an app is published\n\n")
+		b.WriteString("Each deployment runs `rdk-managed/pipeline/publish.sh` straight after Terraform. It uploads\n")
+		b.WriteString("`index.html` last, which makes the new version live. If something fails before that, visitors keep\n")
+		b.WriteString("the version that they had.\n\n")
+		b.WriteString("- **The bucket is the app's alone.** Whatever else is there is deleted in time. The first deployment\n")
+		b.WriteString("  stops if there are files already. Somebody may have put them there on purpose: find out what they are.\n")
+		b.WriteString("- **Files of older versions stay for a while**, for pages that are still open. A later deployment\n")
+		b.WriteString("  deletes them. rdk's own marks for this are empty files in `.rdk/` in the bucket.\n")
+		b.WriteString("- **To go back to an earlier version**, revert its commit in a pull request, and merge that.\n\n")
+	}
 	b.WriteString("### What packages can do\n\n")
 	b.WriteString("- **Only packages of the npm registry are used**, each at one version, with the hash that is in\n")
 	b.WriteString("  `pnpm-lock.yaml`. One from git, an address or a directory is refused, and so is a lock file\n")
