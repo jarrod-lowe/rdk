@@ -4,6 +4,9 @@ function getSchema() {
   return { name: "rdkLoginReply" }
 }
 
+// Another extension of a path can have anything in it.
+const methods = ["delete", "get", "head", "options", "patch", "post", "put", "trace", "x-amazon-apigateway-any-method"]
+
 function runRule(document) {
   // The call is in the message, as vacuum shows two findings with one text and one line once.
   const found = []
@@ -11,7 +14,7 @@ function runRule(document) {
   const paths = document.paths || {}
   for (const path of Object.keys(paths).sort()) {
     const item = paths[path] || {}
-    for (const method of Object.keys(item).sort()) {
+    for (const method of methods) {
       const call = item[method]
       if (!call || !call.responses || call.responses["401"]) continue
       const names = (call.security || document.security || []).flatMap((one) => Object.keys(one))

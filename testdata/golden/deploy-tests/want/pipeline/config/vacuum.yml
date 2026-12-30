@@ -81,12 +81,13 @@ rules:
     severity: error
     given: $.paths[*]['get','put','post','delete','options','patch','trace','x-amazon-apigateway-any-method'].responses['200','201','202']
     then: { field: content, function: truthy }
-  # vacuum's operation-4xx-response does not look at x-amazon-apigateway-any-method.
+  # vacuum's operation-4xx-response does not look at x-amazon-apigateway-any-method. These rules
+  # name the methods, as another extension of a path can have anything in it.
   rdk-error-reply:
     description: A call says what it answers when it refuses a request
     message: the call has no reply for a refused request. Add one for a status such as 400, for 4XX or for default
     severity: error
-    given: $.paths[*][*].responses
+    given: $.paths[*]['get','put','post','delete','options','head','patch','trace','x-amazon-apigateway-any-method'].responses
     then:
       function: schema
       functionOptions:
@@ -102,10 +103,10 @@ rules:
     given:
       - "$.paths[*].parameters[*]..[?((@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
       - "$.paths[*].parameters[*]..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]"
-      - "$.paths[*][*].parameters[*]..[?((@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
-      - "$.paths[*][*].parameters[*]..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]"
-      - "$.paths[*][*].requestBody..[?((@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
-      - "$.paths[*][*].requestBody..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]"
+      - "$.paths[*]['get','put','post','delete','options','head','patch','trace','x-amazon-apigateway-any-method'].parameters[*]..[?((@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
+      - "$.paths[*]['get','put','post','delete','options','head','patch','trace','x-amazon-apigateway-any-method'].parameters[*]..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]"
+      - "$.paths[*]['get','put','post','delete','options','head','patch','trace','x-amazon-apigateway-any-method'].requestBody..[?((@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer') && match(@property, 'schema|items|additionalProperties|contains|not'))]"
+      - "$.paths[*]['get','put','post','delete','options','head','patch','trace','x-amazon-apigateway-any-method'].requestBody..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.type == 'integer' || @.type[0] == 'integer' || @.type[1] == 'integer')]"
     then:
       function: schema
       functionOptions:
@@ -148,7 +149,7 @@ rules:
     description: A call that is not open to anyone has a reply 403
     message: the call has security and no reply 403, which a caller who may not make it gets
     severity: error
-    given: "$.paths[*][?(@.responses && (@.security[0] || (!@.security && $.security[0])))].responses"
+    given: "$.paths[*][?(match(@property, 'get|put|post|delete|options|head|patch|trace|x-amazon-apigateway-any-method') && @.responses && (@.security[0] || (!@.security && $.security[0])))].responses"
     then: { function: schema, functionOptions: { schema: { required: ["403"] } } }
   # AWS answers 401 only to a login token that is missing, old or changed. In vacuum-functions,
   # as it takes both the call and the security scheme. So it names the call, and not its line.
@@ -174,8 +175,8 @@ rules:
     message: "the object takes fields that the document does not have. Write one object with all the fields and additionalProperties: false"
     severity: error
     given:
-      - "$.paths[*][*].requestBody..[?(@.allOf && match(@property, 'schema|items|additionalProperties|contains|not'))]"
-      - "$.paths[*][*].requestBody..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.allOf)]"
+      - "$.paths[*]['get','put','post','delete','options','head','patch','trace','x-amazon-apigateway-any-method'].requestBody..[?(@.allOf && match(@property, 'schema|items|additionalProperties|contains|not'))]"
+      - "$.paths[*]['get','put','post','delete','options','head','patch','trace','x-amazon-apigateway-any-method'].requestBody..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.allOf)]"
     then:
       function: schema
       functionOptions:
