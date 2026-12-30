@@ -636,7 +636,9 @@ hold the same values.
 - **The service worker in `typescript.sh dev`.** Only a build makes it.
 - **Tests in a real browser** on every push.
 - **A list of the files that were built,** for a service worker that puts them in the browser's cache.
-- **Settings of an app that differ between environments (W3),** such as the address of its API. Every environment gets the same build (DD-59).
+- **An app whose settings change gets them only when somebody deploys.** Nothing looks at the address in between.
+- **Settings from a place that needs a login,** such as SSM or a private bucket. They come only from an https address that everyone can read (DD-59).
+- **Hosts without a scheme in an app's settings.** Where the sample has an address, `evil.example` is refused. In another field it is no address by rdk's rule, and could still end up in one that the app puts together.
 - **Other files in the bucket of an app.** It is the app's alone. A list of folders to leave alone could let in files that people upload.
 - **Going back without a new build.** It is a revert in a pull request, so it takes as long as any deployment.
 - **Dependabot for the app's packages.** Until then a person runs `typescript.sh update`. Dependabot would have to make the lock file just as rdk's pnpm

@@ -10,4 +10,13 @@ type PublishedApp struct {
 	Bucket string `json:"bucket"`
 	// KeepOldFilesDays is how long a file stays after a newer version replaced it.
 	KeepOldFilesDays int `json:"keep_old_files_days"`
+	// Settings is nil for an app that has none.
+	Settings *AppSettings `json:"settings,omitempty"`
+}
+
+// AppSettings is where the settings of an app are, and which addresses may be in them, by type of
+// environment. DefaultType is for each type that is not there.
+type AppSettings struct {
+	Source           map[string]string   `json:"source"`
+	AllowedAddresses map[string][]string `json:"allowed_addresses"`
 }

@@ -22,6 +22,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$here/checks-lib.sh"
 # shellcheck source=packages-lib.sh
 . "$here/packages-lib.sh"
+# shellcheck source=settings-lib.sh
+. "$here/settings-lib.sh"
 
 usage="usage: typescript.sh add <app> [--dev] <package>... | remove <app> <package>... | update <app> [<package>...] | install | format | test | build [<app>...] | dev <app>"
 [ $# -ge 1 ] || stop "$usage"
@@ -149,7 +151,7 @@ format_app() {
 # build_app <app> builds it in the box, and the service worker in another, as that has to be one
 # file, whose name stays. Then it copies out what they made.
 build_app() {
-  local app=$1 dir=$work/app-$1
+  local app=$1 dir=$work/app-$1 lost
   check_packages "$app"
   stage_app "$app" "$dir"
   mkdir -- "$work/out-$app"
@@ -159,6 +161,10 @@ build_app() {
     box "$dir" "$work/out-$app" yes node_modules/vite/bin/vite.js build --config vite.config.mjs --configLoader native ||
       stop "the build of the service worker of $app failed: see above"
   fi
+  if has_settings "$app" && [ -f "$work/out-$app/index.html" ] && [ ! -L "$work/out-$app/index.html" ]; then
+    lost=$(lost_marks "typescript/$app/index.html" "$work/out-$app/index.html")
+    [ -z "$lost" ] || stop "the build of $app changed these marks in index.html, so that the deploy could not fill them in: ${lost//$'\n'/, }. It moves a script out of index.html, and what is in it. The content of a meta element is a place where they stay"
+  fi
   rm -rf -- ".rdk/typescript/$app"
   copy_out "$work/out-$app" ".rdk/typescript/$app"
   echo "built .rdk/typescript/$app: $copied"
@@ -166,11 +172,15 @@ build_app() {
 
 # dev_app <app> runs it until Ctrl-C, or until Vite stops. Vite sees src and public themselves.
 # index.html is copied when it changes, since an editor can put a new file in the place of the
-# old one, and a container would go on with that.
+# old one, and a container would go on with that. So is the sample of the app's settings, which
+# fills in the marks here.
 dev_app() {
   local app=$1 dir=$work/app-$1 from=typescript/$1 before now port vite
   check_packages "$app"
   stage_app "$app" "$dir"
+  mkdir -- "$work/shown"
+  copy_shown "$from"
+  show_page "$app" "$dir/app" || stop "typescript/$app cannot be shown: see above"
   before=$(needs_a_restart "$from")
   live_boxes "$app" "$dir"
   SECONDS=0
@@ -182,8 +192,9 @@ dev_app() {
   echo "typescript/$app is at http://localhost:$port/ and follows your changes. Only this computer can reach it. Ctrl-C stops it"
   while kill -0 "$vite" 2>/dev/null; do
     sleep 1
-    if [ -f "$from/index.html" ] && [ ! -L "$from/index.html" ] && ! cmp -s "$from/index.html" "$dir/app/index.html"; then
-      cat "$from/index.html" >"$dir/app/index.html"
+    if changed_since "$from" index.html || changed_since "$from" settings.sample.json; then
+      copy_shown "$from"
+      show_page "$app" "$dir/app" || echo "until that is right, you see the app as it was"
     fi
     now=$(needs_a_restart "$from")
     if [ "$now" != "$before" ]; then
@@ -192,6 +203,47 @@ dev_app() {
     fi
   done
   stop "Vite stopped: see above"
+}
+
+# copy_shown <app's directory> keeps what the page is made of, to see when that changes.
+copy_shown() {
+  local file
+  for file in index.html settings.sample.json; do
+    if [ -f "$1/$file" ] && [ ! -L "$1/$file" ]; then cat "$1/$file" >"$work/shown/$file"; else rm -f -- "$work/shown/$file"; fi
+  done
+}
+
+# changed_since <app's directory> <file> says whether the file is not as copy_shown found it.
+changed_since() {
+  if [ ! -f "$1/$2" ] || [ -L "$1/$2" ]; then
+    [ -f "$work/shown/$2" ]
+  elif cmp -s "$1/$2" "$work/shown/$2"; then
+    return 1
+  fi
+}
+
+# show_page <app> <directory that the box sees> writes index.html there, with its marks filled in
+# from the sample, and the sample. If it cannot, it says why, and changes nothing.
+show_page() {
+  local app=$1 to=$2 page=$work/shown/index.html sample=$work/shown/settings.sample.json problems
+  # An editor may be writing it. The next look finds it.
+  [ -f "$page" ] || return 0
+  if ! has_settings "$app"; then
+    cat "$page" >"$to/index.html"
+    return 0
+  fi
+  problems=$(sample_problem "$app") || return 1
+  if [ -z "$problems" ]; then
+    problems=$(mark_problems "$page" "$sample") || return 1
+  fi
+  if [ -n "$problems" ]; then
+    printf '%s\n' "$problems"
+    return 1
+  fi
+  filled_page "$page" "$sample" /settings.sample.json >"$work/filled" || return 1
+  cat "$sample" >"$to/settings.sample.json"
+  chmod a+r "$to/settings.sample.json"
+  cat "$work/filled" >"$to/index.html"
 }
 
 # needs_a_restart <app's directory> prints what cannot change while the app runs.

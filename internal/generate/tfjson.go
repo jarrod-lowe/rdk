@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -102,13 +103,38 @@ encrypt              = true
 // bootstrap's bucket policy allows. A
 // precondition fails the plan; a check block would only warn.
 func workspaceGuard() map[string]any {
-	return map[string]any{"terraform_data": map[string]any{"workspace_guard": map[string]any{
+	return map[string]any{
 		"lifecycle": map[string]any{"precondition": map[string]any{
 			"condition": `${terraform.workspace == var.environment.name && terraform.workspace != "default"}`,
 			"error_message": "The Terraform workspace must be named for the environment: select it with " +
 				"`terraform workspace select -or-create <environment>` and pass the matching -var-file=environments/<environment>.tfvars.json.",
 		}},
-	}}}
+	}
+}
+
+// appSettingsVariable is the root's variable with the settings of the apps, by app and then by the
+// name of each value, all as text that is safe to print. The pipeline writes it from what it downloaded
+// and checked (app-settings.sh). appSettingsData begins the name of the resource that keeps those
+// of one app in the state, which is all that says what the last ones were: the deploy roles may not
+// read a file in the bucket (DD-59). settings-lib.sh knows both names.
+const (
+	appSettingsVariable = "app_settings"
+	appSettingsData     = "app_settings_"
+)
+
+// rootData is the root's own resources, by name. None makes anything in AWS.
+func rootData(apps []schema.PublishedApp) map[string]any {
+	out := map[string]any{"workspace_guard": workspaceGuard()}
+	for _, app := range apps {
+		if app.Settings != nil {
+			out[appSettingsData+app.Name] = map[string]any{"input": fmt.Sprintf("${try(var.%s[%q], null)}", appSettingsVariable, app.Name)}
+		}
+	}
+	return out
+}
+
+func haveSettings(apps []schema.PublishedApp) bool {
+	return slices.ContainsFunc(apps, func(a schema.PublishedApp) bool { return a.Settings != nil })
 }
 
 // providerRequirement is one entry of `required_providers`.
@@ -282,7 +308,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				"aws": {Source: awsProviderSource, Version: awsProviderVersion},
 			},
 		},
-		Resource: workspaceGuard(),
+		Resource: map[string]any{"terraform_data": rootData(publishedApps(defs))},
 		Module:   modules,
 		Data:     data,
 		Output:   outputs,
@@ -430,7 +456,10 @@ func nameExpression(resource, input string) string {
 // differs between environments. The deployment's repository is there only for tests of a
 // deployment (kind.DeployTester), whose role trusts it. The file always has it, and
 // Terraform leaves out what the type does not have.
-func variablesDoc(given settings.Table, tested bool) map[string]any {
+//
+// The variable for the settings of apps is there only if an app has some. It has a default, so that
+// a person can plan without them. Terraform then forgets the last ones.
+func variablesDoc(given settings.Table, tested, appSettings bool) map[string]any {
 	variables := map[string]any{
 		"environment": map[string]any{
 			"type":        "object({name=string,type=string})",
@@ -481,6 +510,13 @@ func variablesDoc(given settings.Table, tested bool) map[string]any {
 			// Not map(map(any)): Terraform would then want all values of one type.
 			"type":        "any",
 			"description": description,
+		}
+	}
+	if appSettings {
+		variables[appSettingsVariable] = map[string]any{
+			"type":        "map(map(string))",
+			"default":     map[string]any{},
+			"description": "What the settings of each web app are now: app, field, then value, from app-settings.sh. Terraform only remembers them, so that the next plan says what changed.",
 		}
 	}
 	return map[string]any{"variable": variables}

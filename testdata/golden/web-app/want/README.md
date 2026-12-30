@@ -320,6 +320,25 @@ the version that they had.
   deletes them. rdk's own marks for this are empty files in `.rdk/` in the bucket.
 - **To go back to an earlier version**, revert its commit in a pull request, and merge that.
 
+### The settings of an app
+
+These have settings, which differ between environments: `web`. The build is the same for
+all. Each deployment downloads the file at `settings_source`, checks it, and publishes it as
+`settings.<hash>.json`. It does so before Terraform, and in a pull request too. If the file cannot be
+had, or is not right, nothing is changed.
+
+- **`settings.sample.json` in the app's directory is yours**: a JSON object with every field that the app
+  needs, with invented values. The settings need all its fields, with values of the same type. They
+  may have others. `typescript.sh dev` shows the app with the sample.
+- **Every address in the settings** has to be https or wss, and under one of
+  `settings_allowed_addresses`: the same scheme, host and port, and the same path or one below it.
+- **Marks in `index.html`** are filled in as it is published. `{{settings_file}}` is the address of the
+  settings, such as in `<meta name="settings" content="{{settings_file}}" />`. `{{settings.login.url}}` is the
+  value of that field: text or a list of texts. An address becomes its origin, without the path, as in the rules
+  of a Content-Security-Policy.
+- **Everyone can read the settings.** Never put a secret there. What changed is in the summary
+  of the plan in a pull request, and in the deployment's log.
+
 ### What packages can do
 
 - **Only packages of the npm registry are used**, each at one version, with the hash that is in
@@ -618,8 +637,14 @@ terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfback
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
-terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
+settings=$(mktemp -d)
+../pipeline/app-settings.sh "$env" "$settings" && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars" \
+  "-var-file=$settings/app_settings.tfvars.json"
 ```
+
+`app-settings.sh` gets the settings of the web apps, and checks them, before anything is changed.
+Without the last file, Terraform forgets the settings that it keeps, and nothing else happens:
+the next deployment then shows all of them as new.
 
 When it is done, go back to where you were:
 
@@ -632,7 +657,7 @@ failed, as a new version may need what is not there yet:
 
 ```sh
 "$(git rev-parse --show-toplevel)/rdk-managed/pipeline/typescript.sh" build
-"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/publish.sh" "$env"
+"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/publish.sh" "$env" --settings "$settings"
 ```
 
 ## CDNs
