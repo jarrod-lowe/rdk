@@ -2901,6 +2901,10 @@ that deploys, and on the computer of whoever has the AWS login, it would find th
 - **The box is the same on a laptop as in the pipeline**: Docker or Podman (the user's), with the image of Node by its hash. No network, no
   privileges, no variables from outside, a copy of only the app's files that cannot be written to, and limits on memory, processes and the size of a
   file. Only plain files and directories are copied out, once the container has gone.
+- **`typescript.sh dev` shows the app while somebody works on it** (the user's), and Vite is in the same box, with no network at all. It answers at a Unix
+  socket, in a small volume in memory. A second container has the other end and the only port, on 127.0.0.1. It holds nothing but rdk's relay. So a
+  package finds no gateway, no DNS and no address, and old versions of Docker and Podman give the same box. An internal network of Docker's was the first
+  plan. Docker closes that fully only from version 28, and Podman differently.
 - **pnpm gets the packages, and runs nothing of theirs.** It works in an empty directory with rdk's settings, since a project's own can switch off all
   that follows. `npm ci` does not hold a lock file to the 7 days.
 - **The lock file is checked twice.** First its text: only exact versions of the npm registry, with a hash. Then pnpm makes it again from what the registry
@@ -2922,7 +2926,8 @@ sandbox): neither is meant to hold code that wants out. A container for the pipe
 
 **Residual risk / still open.**
 
-- **What the app does in the browser.** A bad package that is published runs in the page.
+- **What the app does in the browser.** A bad package that is published runs in the page. With `dev` that page is in the browser of whoever works on it:
+  it can send out what is typed there, and see the cookies of other programs at `localhost`, as a cookie has no port.
 - **The editor and the hooks** can run a package's code outside the box.
 - **A fault in Docker or Linux** can let code out of a container.
 - **oxfmt is not at version 1**, so an upgrade of rdk may format files differently.

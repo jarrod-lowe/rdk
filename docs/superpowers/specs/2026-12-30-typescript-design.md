@@ -1,7 +1,7 @@
 # Web apps in TypeScript
 
-**Status:** approved on 30 December 2026 (DD-52), and built in two parts. The first, which this describes, is the kind, its checks and its build. The second
-runs the app while you work. It was not tried in AWS, which was agreed: see [What was tested](#what-was-tested).
+**Status:** approved on 30 December 2026 (DD-52), and built in two parts. The first is the kind, its checks and its build. The second
+[shows the app while you work](#while-you-work). It was not tried in AWS, which was agreed: see [What was tested](#what-was-tested).
 
 `kind: typescript` compiles a static web app once, from exactly the packages in its lock file. The code of a package runs only in a container with
 no network, no tokens, and no way to change your files. Publishing the app is for another kind.
@@ -62,6 +62,42 @@ if it answers, and else Podman. If neither does, the message says what to start.
 
 The image is Node's official one on Docker Hub, by its hash. The name is written in full, as Podman has no default registry.
 
+## While you work
+
+`typescript.sh dev web` shows the app in a browser, and the page follows the changes.
+
+```text
+browser -> 127.0.0.1:5173 -> relay container -> socket in a volume -> Vite's container
+```
+
+- **Vite is in the box as for a build:** no network, no privileges, no variables from outside, nothing that it can write to but its own memory.
+- **It sees `src/` and `public/` as they are now,** and cannot write to them. It sees no other file of the project, such as `.env`. A link in them is followed
+  inside the container, so it leads to nothing of the computer. If there is one at the start, the command stops, as a build does.
+- **`index.html` is copied** once a second if it changed. Many editors put a new file in the place of the old one, and a container goes on
+  with the old one.
+- **The relay has the only network,** a new one for each run, and the only port, which only 127.0.0.1 has. It is as closed as the other container otherwise. It has only
+  `relay.mjs`, which passes bytes between its port and the socket, and takes at most 200 connections at once.
+- **The socket is in a volume of 1 MB of memory** that Vite's container can write to and the relay cannot. If something puts a link, a file or another
+  socket in its place, connections fail, or reach what else is in Vite's container.
+- **Vite answers to `localhost` and to addresses,** and to no other name, so that a website cannot point its own name there. It allows no other origin to read the
+  app, and its websocket needs a token that only its own page has.
+- **The port is the first free one from 5173 to 5192.** So an app mostly has the same address, and several can run at once.
+- **Ctrl-C, a closed terminal and an error** remove both containers, the volume and the network. Only `kill -9` does not.
+- **A changed `package.json` or lock file needs a restart,** and so does another directory in the place of `src/`, as after a change of branch. The command says so.
+- **In a virtual machine Vite looks for changes itself,** twice a second: on a Mac, on Windows, and with Docker Desktop. Colima tells containers of changes only with a
+  setting whose default has changed between versions, and which has faults. For 500 files this took 1.5% of one processor on Linux. It takes
+  more on a Mac, where each look goes through the virtual machine.
+
+**This differs from the first plan,** which was an internal network of Docker's between the two, closed by Docker's mode `isolated`. A socket needs neither
+version 28 of Docker nor another way for Podman, and leaves nothing to reach.
+
+**What a bad package can still do** is what its page does in the browser. It is at `localhost`, so it can send out what is typed there, read the
+cookies that other programs at `localhost` have set (a cookie has no port), and send requests to those, though not read the
+answers unless they allow it. Log in to it only with accounts for tests.
+
+On Linux with a Docker before version 28, somebody in the same network can reach a port of 127.0.0.1 in some cases. What they find is the app's own
+source.
+
 ## The tools
 
 | Tool | For | Where it runs |
@@ -110,9 +146,10 @@ setup -> build-typescript ->
 
 - **By rdk's own CI, on every change:** the real tools, the npm registry, and a real container. A package was changed to do what a bad one would: look for tokens in the
   home directory, the variables and the other processes, write to the app and to the system, and reach the network. It found none of the tokens that
-  the test had put there. Lock files that lie, links and huge files in the result, and a mistake for each rule are refused. Two builds give the
+  the test had put there. The same was tried in Vite's
+  container of `typescript.sh dev`, with the computer's own addresses, the gateway and the relay, and with other things in the place of the socket. Lock files that lie, links and huge files in the result, and a mistake for each rule are refused. Two builds give the
   same bytes.
-- **By hand, on Linux:** the same with Podman 4.9, and the scripts with bash 3.2 and the awk that macOS has.
+- **By hand, on Linux:** the same with Podman 4.9 as root, and the scripts with bash 3.2 and the awk that macOS has.
 - **Not in AWS,** as nothing of this is deployed.
 - **On a Mac:** `scripts/try-typescript.sh` runs the same tests there. It had not been run on one when this was written.
 
