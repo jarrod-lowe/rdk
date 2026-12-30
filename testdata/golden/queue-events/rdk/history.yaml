@@ -1,0 +1,12 @@
+# It has no function, so it only holds the events. Two entries, as one filter is not right for both events.
+kind: queue
+name: history
+description: What the month's report is made of
+connections:
+  events:
+    - events: [item-gone]
+      filter:
+        order: [{ starts_with: "ORDER#" }]
+        source: [shop]
+      retry_policy: brief
+    - events: [order-needs-review]

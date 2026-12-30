@@ -178,8 +178,8 @@ resource "aws_lambda_function" "relay" {
     }
   }
 
-  # So that the first call already has its access.
-  depends_on = [aws_iam_role_policy.relay]
+  # So that the first call already has its access, and the queues that ask for its events get the first one.
+  depends_on = [aws_iam_role_policy.relay, var.listeners]
 }
 
 resource "aws_lambda_event_source_mapping" "stream" {

@@ -1,0 +1,35 @@
+kind: dynamodb-table
+name: orders
+description: Orders and their items
+connections:
+  events:
+    - event: order-needs-review
+      on: [changed]
+      filter: # pick out the changes that could matter
+        new:
+          discountCode: [{ exists: true }]
+          delivery:
+            country: [NZ]
+          tags: [{ has_item: express }]
+      refine: # narrow them down with closer tests
+        changed: [orderTotal]
+        new:
+          orderTotal: [{ above: 100 }]
+          delivery:
+            notes: [{ contains_text: Fragile }]
+      reshape: # write the event
+        orderId: ${new.orderId}
+        country: ${new.delivery.country}
+        total:
+          now: ${new.orderTotal}
+          was: ${old.orderTotal}
+    - event: item-gone
+      on: [removed, expired]
+      filter:
+        old:
+          SK: [{ starts_with: "ITEM#" }]
+      reshape:
+        order: ${old.PK}
+        item: ${old.SK}
+        source: shop
+      retry_policy: brief
