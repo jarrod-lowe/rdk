@@ -388,12 +388,12 @@ func TestRealLockFilesThatLie(t *testing.T) {
 	s.wants("ts-vuln", true)
 }
 
-// A version that came out this week. caniuse-lite, which uses nothing, has several each week.
+// A version that came out this week. electron-to-chromium, which uses nothing, has one on most days, also in the holidays.
 func TestRealNewVersionsWait(t *testing.T) {
 	t.Parallel()
 	s := app(t)
 	client := http.Client{Timeout: time.Minute}
-	r, err := client.Get("https://registry.npmjs.org/caniuse-lite")
+	r, err := client.Get("https://registry.npmjs.org/electron-to-chromium")
 	if err != nil {
 		missing(t, "the npm registry", err.Error())
 	}
@@ -411,18 +411,18 @@ func TestRealNewVersionsWait(t *testing.T) {
 		}
 	}
 	if time.Since(newest) > 6*24*time.Hour {
-		t.Skip("NOT TESTED: caniuse-lite has no version of this week")
+		t.Skip("NOT TESTED: electron-to-chromium has no version of this week")
 	}
-	if code, out := s.run("typescript.sh", "add", "web", "caniuse-lite@"+young); code == 0 || !strings.Contains(out, "has to be 7 days old") {
+	if code, out := s.run("typescript.sh", "add", "web", "electron-to-chromium@"+young); code == 0 || !strings.Contains(out, "has to be 7 days old") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
-	s.ts("add", "web", "caniuse-lite")
-	if pkg := s.file(filepath.Join(s.repo, "typescript/web/package.json")); strings.Contains(pkg, young) || !strings.Contains(pkg, "caniuse-lite") {
+	s.ts("add", "web", "electron-to-chromium")
+	if pkg := s.file(filepath.Join(s.repo, "typescript/web/package.json")); strings.Contains(pkg, young) || !strings.Contains(pkg, "electron-to-chromium") {
 		t.Errorf("not the newest that is old enough:\n%s", pkg)
 	}
-	allowed := strings.Replace(oneApp, `"web"`, `"web", "new_packages": ["caniuse-lite@`+young+`", "is-odd@3.0.1"]`, 1)
+	allowed := strings.Replace(oneApp, `"web"`, `"web", "new_packages": ["electron-to-chromium@`+young+`", "is-odd@3.0.1"]`, 1)
 	s.write("rdk-managed/pipeline/checks.json", allowed)
-	s.ts("add", "web", "caniuse-lite@"+young)
+	s.ts("add", "web", "electron-to-chromium@"+young)
 	s.commit(nil)
 	s.wants("ts-vuln", true, "new_packages of web has is-odd@3.0.1, which the app does not use: the line can go")
 	s.ts("add", "web", "is-odd@3.0.1")
