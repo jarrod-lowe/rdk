@@ -1,0 +1,7 @@
+# No web page can use it in production.
+kind: s3-bucket
+name: trials
+description: Files for trying things out
+cors_origins:
+  dev: ["http://[::1]:5173"]
+  prod: []
