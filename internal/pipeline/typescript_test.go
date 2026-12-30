@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -572,6 +573,94 @@ func TestAnAppsFilesInTheBox(t *testing.T) {
 		}
 		if want := "./app/index.html\n./app/package.json\n./app/public/icon.svg\n./app/src/app.css\n./app/src/app.test.ts\n./app/src/app.ts\n./app/src/main.ts\n./tsconfig.json\n./vite.config.mjs\n"; tt.want == "" && out != want {
 			t.Errorf("%s: the box has\n%swant\n%s", name, out, want)
+		}
+	}
+}
+
+// What typescript.sh dev starts: Vite as closed as a build is, and a relay that is as closed but
+// for its port. The real tests put a bad package in it.
+func TestTheBoxesOfDevAreClosed(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"docker", "podman"} {
+		s := boxRepo(t)
+		s.fakeBox(tool, "exit 0")
+		s.set("HTTPS_PROXY=http://user:"+"password@proxy", "GITHUB_TOKEN=planted", "FAKE_IMAGE=1")
+		s.write("typescript/web/.env", "planted\n")
+		const start = "read_apps; start_work; mkdir \"$work/a\"\n"
+		code, out := s.lib(start + "box_tool=" + tool + "\nlive_boxes web \"$work/a\"; wait \"$vite\"; echo \"name=$box_name\"\n")
+		if code != 0 {
+			t.Fatalf("%s: exit %d:\n%s", tool, code, out)
+		}
+		name := regexp.MustCompile(`name=(\S+)`).FindStringSubmatch(out)[1]
+		runs := strings.Split(s.log(), tool+" run\n")
+		if len(runs) != 3 {
+			t.Fatalf("%s: %d containers, want 2:\n%s", tool, len(runs)-1, s.log())
+		}
+		relay, vite := runs[1], runs[2]
+		for what, log := range map[string]string{"relay": relay, "vite": vite} {
+			mustContain(t, tool+" "+what, log, "arg --cap-drop\narg ALL\n", "arg --security-opt\narg no-new-privileges\n", "arg --read-only\n", "arg --rm\n", "arg --pull\narg never\n",
+				"arg --pids-limit\n", "arg --memory\n", "arg --memory-swap\n", "arg --ulimit\narg fsize=52428800:52428800\n", "arg --env\narg HTTPS_PROXY=\n", "arg --entrypoint\narg node\n")
+			mustNotContain(t, tool+" "+what, log, "password", "planted", "arg -v", "--volume", "--privileged", "docker.sock", ".env", "arg --user\narg 0:", "arg --user\narg root")
+			if (tool == "podman") != strings.Contains(log, "arg --http-proxy=false\n") {
+				t.Errorf("%s: %s: --http-proxy:\n%s", tool, what, log)
+			}
+		}
+		mustContain(t, tool, relay, "arg --publish\narg 127.0.0.1:51", ":8080\n", "arg --network\narg "+name+"\n", "arg relay.mjs\n", "arg type=volume,src="+name+",dst=/run/rdk,readonly\n")
+		mustContain(t, tool, vite, "arg --network\narg none\n", "arg dev.mjs\n", "arg type=volume,src="+name+",dst=/run/rdk\n")
+		mustNotContain(t, tool, vite, "--publish")
+		mounts := regexp.MustCompile(`type=bind,\S+`)
+		// SELinux is Linux's: on a Mac there is no label.
+		label := ""
+		if tool == "podman" && runtime.GOOS == "linux" {
+			label = ",relabel="
+		}
+		if got := mounts.FindAllString(relay, -1); len(got) != 1 || !strings.Contains(got[0], "/relay,dst=/w,readonly") {
+			t.Errorf("%s: the relay has %q", tool, got)
+		}
+		got := mounts.FindAllString(vite, -1)
+		if len(got) != 3 || !strings.Contains(got[0], "/a,dst=/w,readonly") || !strings.HasPrefix(got[1]+"\n", "type=bind,src="+s.repo+"/typescript/web/src,dst=/w/app/src,readonly"+label) ||
+			!strings.HasPrefix(got[2]+"\n", "type=bind,src="+s.repo+"/typescript/web/public,dst=/w/app/public,readonly"+label) {
+			t.Errorf("%s: vite has %q", tool, got)
+		}
+		after := vite[strings.Index(vite, "arg dev.mjs"):]
+		if n := strings.Count(after, tool+" rm\n"); n != 2 || !strings.Contains(after, tool+" volume\n") || !strings.Contains(after, tool+" network\n") {
+			t.Errorf("%s: not all of it is removed:\n%s", tool, after)
+		}
+
+		// A port that is taken in the meantime is not the end, and anything else is.
+		for said, want := range map[string]string{
+			"driver failed: Bind for 127.0.0.1:5173 failed: port is already allocated":                                                                  "the ports 5173 to 5192 of this computer are all in use",
+			"Error: ports are not available: exposing port TCP 127.0.0.1:5173 -> 127.0.0.1:0: listen tcp4 127.0.0.1:5173: bind: address already in use": "are all in use",
+			"no Support here": "could not start the relay: no Support here",
+		} {
+			s.set("FAKE_RUN_CODE=125", "FAKE_RUN="+said+"\\n")
+			if code, out := s.lib(start + "box_tool=" + tool + "\nlive_boxes web \"$work/a\"\n"); code != 1 || !strings.Contains(out, want) {
+				t.Errorf("%s: %s: exit %d:\n%s", tool, said, code, out)
+			}
+		}
+	}
+}
+
+// A virtual machine is not told of every change of a file, so there Vite looks for them.
+func TestWhenViteLooksForChanges(t *testing.T) {
+	t.Parallel()
+	for of, want := range map[string]string{"Linux 6.18.4 Ubuntu 26.04": "no", "Darwin 27.1.0 Ubuntu 26.04": "yes", "Linux 6.18.4 Docker Desktop": "yes", "Linux 6.6.87-microsoft-standard-WSL2 Ubuntu": "yes"} {
+		s := boxRepo(t)
+		f := strings.SplitN(of, " ", 3)
+		code, out := s.lib("uname() { echo '" + f[0] + " " + f[1] + "'; }\ninfo() { echo '" + f[2] + "'; }\nbox_tool=info\nif changes_are_not_told; then echo yes; else echo no; fi\n")
+		if code != 0 || out != want+"\n" {
+			t.Errorf("%s: exit %d, %q, want %s", of, code, out, want)
+		}
+	}
+}
+
+func TestDevShowsOneApp(t *testing.T) {
+	t.Parallel()
+	s := checksRepo(t, nil)
+	s.withApps(`{"checks": [], "typescript": [{"name": "admin"}, {"name": "web"}]}`, "admin", "web")
+	for _, args := range [][]string{{"dev"}, {"dev", "admin", "web"}} {
+		if code, out := s.run("typescript.sh", args...); code != 1 || !strings.Contains(out, "dev shows one app: name it") {
+			t.Errorf("%v: exit %d:\n%s", args, code, out)
 		}
 	}
 }

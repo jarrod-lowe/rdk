@@ -1215,26 +1215,39 @@ rdk-managed/pipeline/typescript.sh install                   # for your editor: 
 rdk-managed/pipeline/typescript.sh format                    # corrects the format
 rdk-managed/pipeline/typescript.sh test
 rdk-managed/pipeline/typescript.sh build                     # into .rdk/typescript/web/
+rdk-managed/pipeline/typescript.sh dev web                   # shows it in your browser
 ```
 
-You need `jq` and `curl`, but no Node or pnpm. `test` and `build` also need a program for containers, and it has to be running: Docker Desktop, Colima or
+You need `jq` and `curl`, but no Node or pnpm. `test`, `build` and `dev` also need a program for containers, and it has to be running: Docker Desktop, Colima or
 Podman.
 
 rdk brings Vite, Vitest, TypeScript, the linter and the formatter, with their settings, and an upgrade of rdk raises them. An app cannot
 list them itself, or change their settings. React needs no settings: add it, and its types.
 
+### See it while you work
+
+`typescript.sh dev web` prints an address, which is `http://localhost:5173/` or the next port that is free. The page follows what you change
+in `src/`, `public/` and `index.html`. Ctrl-C stops it and removes all that it made. Run it again in another terminal for another app.
+
+- **After a change of packages, stop it and start it again.** It says so when it sees one.
+- **The service worker is not there.** Use `build` to look at that.
+- **A link in `src/` leads nowhere,** as the container has only `src/`, `public/`, `index.html` and the packages.
+- **On a Mac** Vite looks for changes twice a second, since a container there is not always told of them.
+- **It passes no calls to an API** so far.
+
 ### Packages that turn bad
 
 A package can be taken over, and its next version then steals what it finds. So:
 
-- **The code of packages runs only in a container**, for the tests and for the build. There it has no network, no
+- **The code of packages runs only in a container**, for the tests, for the build and for `dev`. There it has no network, no
   tokens, and nothing of your computer but a copy of the app that it cannot change. Scripts that a package wants to run when it is
   installed never run.
 - **Only packages of the npm registry are accepted**, each with its hash. An address, git or a directory is refused.
 - **A version has to be 7 days old**, as most bad ones are found before that. If you cannot wait, name the version in the definition, and say why:
   `new_packages: [{ package: react@19.2.9, reason: Fixes a security hole }]`.
 
-This does not protect what the app does in a browser: code that you publish runs there with the rights of your page. Nor does it protect your
+This does not protect what the app does in a browser: code that you publish runs there with the rights of your page. That is so with `dev` too: a bad package's page in your browser can send out what you type there, and use
+cookies that other programs at `localhost` have set. So log in to it only with accounts for tests. Nor does it protect your
 editor, which may run a package's code if you give it extensions for that, such as one for Vitest. A hook of
 yours that runs a package runs it outside the container.
 

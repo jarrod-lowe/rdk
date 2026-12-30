@@ -600,7 +600,9 @@ of the removal too.
 
 **Why.** `kind: typescript` (DD-52) checks, tests and builds an app. These are left out of its first version.
 
-- **Running the app while you work** (`typescript.sh dev`): agreed, and the next pull request.
+- **Calls to an API from `typescript.sh dev`.** A page at `localhost` cannot call the API of an environment, unless that allows it (CORS). A relay to
+  one address that the definition names could pass them on. That gives package code its first way out, so it needs a design.
+- **The service worker in `typescript.sh dev`.** Only a build makes it.
 - **Publishing it** to a bucket, and tests in a real browser on every push. For the browser's cache, a service worker needs a list of the files that were built.
 - **Dependabot for the app's packages.** Until then a person runs `typescript.sh update`. Dependabot would have to make the lock file just as rdk's pnpm
   does, or the check refuses it.

@@ -29,6 +29,7 @@ bash --version | head -n 1
 for box in docker podman; do
   if "$box" ps -q >/dev/null 2>&1; then "$box" --version; else echo "$box: not here, or not running"; fi
 done
-RDK_REQUIRE_TOOLS=1 go test ./internal/pipeline -count=1 -timeout 30m \
-  -run 'NoTypeScript|TheApps|TheScriptsArg|AnApp|TextOfALock|AComment|WhichProgram|TheBox|OnlyPlain|RealTypeScript|RealLock|RealNew|RealTrojan'
+echo "compiling the tests, which can take some minutes the first time. Then each is named as it goes"
+RDK_REQUIRE_TOOLS=1 go test ./internal/pipeline -v -count=1 -timeout 30m \
+  -run 'NoTypeScript|TheApps|TheScriptsArg|AnApp|ALockFile|TextOfALock|AComment|WhichProgram|TheBox|WhenVite|DevShows|OnlyPlain|RealTypeScript|RealLock|RealNew|RealTrojan|RealDev'
 echo "the kind typescript works on this computer"
