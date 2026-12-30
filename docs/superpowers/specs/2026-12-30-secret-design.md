@@ -104,7 +104,7 @@ a deployment.
 - **Reading the settings** is in the policy that both deploy roles have, with the settings of the other kinds. Deleting is a statement in the apply role's inline policy. The sizes are
   in DD-61.
 
-`RolesVersion` is 30, so an administrator bootstraps again in each account.
+`RolesVersion` is 30, as the numbers up to 29 are taken, so an administrator bootstraps again in each account.
 
 ## Deleting
 
@@ -157,7 +157,7 @@ The live test `w16a1230` ran in Sydney on 30 December 2026 (UTC), with two envir
 - **It cost US$0.28:** 88 changes that AWS Config recorded, at US$0.003 each, and under two cents for the rest. It used no GitHub Actions minutes.
 
 **Changed since:** the roles had version 24 in the test. The apply role's right to delete was in `DeployPolicy`, and reading the settings was a statement of its own in each role. They moved when live
-updates (DD-60) and the dashboard (DD-62) were merged. What they allow, and their conditions, are the same, but this was not tried again in AWS. `roles.yaml` is indented less since then, too (DD-62).
+updates (DD-60) and the dashboard (DD-62) were merged. What they allow, and their conditions, are the same, but this was not tried again in AWS. `roles.yaml` is indented less since then, too (DD-62, DD-55).
 
 Not covered: rdk's own S3 state and a pipeline on GitHub, as the test deployed from a computer with the state in a file.
 

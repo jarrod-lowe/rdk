@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # apply.sh <environment>: applies one environment with the S3 backend. First it gets the settings
 # of the web apps, and checks them (app-settings.sh). It saves a plan,
-# checks it (check-dashboards.sh and check-deletions.sh), and applies that same plan. Then it replaces the first
+# checks it (check-records.sh, check-dashboards.sh and check-deletions.sh), and applies that same plan. Then it replaces the first
 # secrets of the test logins that Terraform made (replace-secrets.sh), publishes the web
 # apps that have a bucket, with those same settings (publish.sh), and warns about each secret
 # that nobody has given a value yet (check-secrets.sh).
@@ -26,7 +26,7 @@ tf="$repo_root/rdk-managed/terraform"
 # The account and region the provider's guard allows come from the deployment's
 # JSON, in a variables file passed after the environment's.
 deployment_vars="$tmp/rdk-deployment-$name.tfvars.json"
-write_deployment_vars "$name" "$deployment_vars"
+write_deployment_vars "$name" "$deployment_vars" write
 # Both hold the whole plan, which can have sensitive values.
 plan="$tmp/rdk-apply-$name.tfplan"
 plan_json="$tmp/rdk-apply-$name.json"
@@ -50,6 +50,7 @@ run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -recon
   "-backend-config=bucket=$bucket" \
   "-backend-config=region=$region"
 run_terraform -chdir="$tf" workspace select -or-create "$name"
+add_leaving "$name" "$deployment_vars" "$tf"
 # -lock-timeout: a pull request's plan does not lock (it is advisory), but a
 # second apply, or a manual run, may hold the lock; wait for it rather than fail.
 # The lock is free between the two. If the state changes then, Terraform refuses the plan
@@ -58,8 +59,9 @@ run_terraform -chdir="$tf" workspace select -or-create "$name"
 terraform_advice=apply run_terraform -chdir="$tf" plan -input=false -no-color -lock-timeout=10m \
   "${var_files[@]}" "-out=$plan"
 terraform -chdir="$tf" show -json "$plan" >"$plan_json"
-# Both, so that one run says all that is wrong.
+# All three, so that one run says all that is wrong.
 stopped=0
+"$here/check-records.sh" "$name" "$plan_json" "$deployment_vars" || stopped=1
 "$here/check-dashboards.sh" "$name" "$plan_json" || stopped=1
 "$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
 [ "$stopped" -eq 0 ] || exit 1

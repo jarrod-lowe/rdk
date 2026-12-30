@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -102,7 +103,7 @@ func (Kind) Schema() schema.Kind {
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the pool's name in AWS and its login address from it, and it is the Terraform module label always. " +
-					"Passkeys belong to the login address, so choose it before anyone adds one.",
+					"Passkeys belong to the login address, so choose it before anyone adds one. A connection to a dns-zone gives the pool a domain name for that.",
 				Example: "people"},
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "Who the pool is for. It is also the pool's Purpose tag, where a character that Cognito does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
@@ -543,21 +544,22 @@ func appEffects(attrs, settings map[string]any, names []string) []offer.Effect {
 }
 
 // loginURLLength is the length of the address of the login pages, in bytes. An empty name, or
-// none, is an environment where the name is not known.
+// none, is an environment where the name is not known. The pool may have a domain name of its own
+// in some environments (DD-55), which is not known here, so its bounds count in all of them.
 func loginURLLength(names []string) offer.Length {
 	const (
-		around   = len("https://.auth..amazoncognito.com")
-		shortest = around + len("us-east-1")
-		longest  = around + naming.MaxRegionLength
+		around  = len("https://.auth..amazoncognito.com")
+		ownLess = len("https://a.b.c")
+		ownMost = len("https://") + maxLoginName
 	)
 	if len(names) == 0 || slices.Contains(names, "") {
-		return offer.AtLeast(shortest + 1)
+		return offer.AtLeast(ownLess)
 	}
-	least, most := len(names[0]), len(names[0])
+	most := ownMost
 	for _, n := range names {
-		least, most = min(least, len(n)), max(most, len(n))
+		most = max(most, around+naming.MaxRegionLength+len(n))
 	}
-	return offer.Between(shortest+least, longest+most)
+	return offer.Between(ownLess, most)
 }
 
 // TokenScopes is the pool's scopes. InToken is what the module's output scopes has.
@@ -575,6 +577,53 @@ func (Kind) TokenScopes(attrs map[string]any, project string) []schema.TokenScop
 		out = append(out, s)
 	}
 	return out
+}
+
+// Capabilities lists what a pool can receive: a domain name for its login pages (DD-55).
+func (Kind) Capabilities() []offer.Capability { return []offer.Capability{offer.DomainName} }
+
+// maxLoginName is the longest name that Cognito takes for its login pages:
+// https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_CreateUserPoolDomain.html
+const maxLoginName = 63
+
+// DomainUse is what the name has to be. Cognito wants its certificate in us-east-1, which only one
+// partition has.
+func (Kind) DomainUse() offer.DomainUse {
+	return offer.DomainUse{What: "a login name", MaxLength: maxLoginName, Partition: "aws"}
+}
+
+// CheckLinks refuses a second name: a pool has one of its own.
+func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
+	if len(links) < 2 {
+		return nil
+	}
+	return refuse(diag.CodeConnectionMultiple, "connections."+links[1].Target,
+		fmt.Sprintf("the pool asks for names in %q and in %q, and its login pages have one name", links[0].Target, links[1].Target),
+		"keep one: passkeys belong to one name, so a second would be of no use for them")
+}
+
+// CheckReceived finds nothing wrong: the deployment file has the names, and is checked by itself.
+func (Kind) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment) []schema.FieldError {
+	return nil
+}
+
+// DeliveredKey changes nothing: a pool gets no key-value data.
+func (Kind) DeliveredKey(_, key string) string { return key }
+
+// CheckKey takes every key: see DeliveredKey.
+func (Kind) CheckKey(string) error { return nil }
+
+// ConnectionInputs is the name for the login pages.
+func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
+	inputs := map[string]any{}
+	for _, r := range effects {
+		d, ok := r.Domain()
+		if !ok || len(inputs) > 0 {
+			return nil, fmt.Errorf("user-pool: %q gives something other than one domain name", r.Source())
+		}
+		inputs["domain_name"], inputs["domain_proved"] = d.Name, d.Proof
+	}
+	return inputs, nil
 }
 
 // UsesProject marks the module as one that has the project's name in what it makes: the

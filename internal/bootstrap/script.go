@@ -201,11 +201,11 @@ select_deployment() {
 # stacks' templates take, consistent with each other. The first problem found
 # is printed, and nothing when there is none. Every pattern ends in \z, because
 # $ would also match before a trailing newline.
-read -r -d '' VALIDATE <<'JQ' || true
+read -r -d '' VALIDATE <<'JQ' || true` + zonesJQ + `
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
-| ["AlarmTopic", "ApplyRoleName", "BoundaryPolicyName", "DeployPolicyName", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket", "WebPolicyName"] as $roles_keys
+| ["AlarmTopic", "ApplyRoleName", "BoundaryPolicyName", "CertificateNames", "DeployPolicyName", "DnsNames", "DnsProofNames", "DnsReadRoles", "DnsWriteRoles", "DnsZoneArns", "DnsZoneIds", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket", "WebPolicyName"] as $roles_keys
 | ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
@@ -257,6 +257,10 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.ParameterPath != $parameters) | "has ParameterPath for the environment " + $e + " that is not " + $parameters),
         (select($x.stack_parameters.PublishedPath != $published) | "has PublishedPath for the environment " + $e + " that is not " + $published),
         (select($x.stack_parameters.ProjectPublishedPath != $project_published) | "has ProjectPublishedPath for the environment " + $e + " that is not " + $project_published),
+        (select(($x.dns_zones // {} | type) != "object") | "has malformed dns_zones for the environment " + $e),
+        ($x | zones[] | select(.key | test("^[a-z][a-z0-9-]*\\z") | not) | "has a dns zone for the environment " + $e + " whose name is not well formed"),
+        ($x | zones[] | .key as $zone | .value | zone_problem | "has a dns zone " + $zone + " for the environment " + $e + " that " + .),
+        ($x | zone_parameters | to_entries[] | select($x.stack_parameters[.key] != .value) | "has " + .key + " for the environment " + $e + " that is not what its dns_zones give"),
         (("arn:" + ($x.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) + ":iam::" + $num + ":role/") as $arn
           | (select($x.plan_role_arn != ($arn + $plan)) | "has plan_role_arn for the environment " + $e + " that is not " + $arn + $plan),
             (select($x.apply_role_arn != ($arn + $apply)) | "has apply_role_arn for the environment " + $e + " that is not " + $arn + $apply))),
@@ -440,7 +444,7 @@ stack_state() {
   fi
   case $out in
     REVIEW_IN_PROGRESS) STACK_STATE=missing ;;
-    ROLLBACK_COMPLETE) die "the stack $2 in $1 failed to create; delete it (aws cloudformation delete-stack --region $1 --stack-name $2) and run again" ;;
+    ROLLBACK_COMPLETE) die "the stack $2 in $1 failed to create. Its events say why (aws cloudformation describe-stack-events --region $1 --stack-name $2), and its parameter RepositoryId, if it has one, says whose it is. If it is this project's, or the account's stack for rdk, delete it (aws cloudformation delete-stack --region $1 --stack-name $2), and run this again" ;;
     *_FAILED | *_IN_PROGRESS) die "the stack $2 in $1 is in the state $out; wait for it, or fix it, and run again" ;;
     *) STACK_STATE=present ;;
   esac
@@ -652,7 +656,7 @@ as_deployed() {
   value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
     --query "Stacks[0].Outputs[?OutputKey=='$3'].OutputValue | [0]" --output text 2>/dev/null) || return 0
   [[ $value =~ ^[0-9a-f]{64}$ ]] || return 0
-  [ "$(sed -n "/^  $3:\$/{n;s/^ *Value: \"\([0-9a-f]*\)\"\$/\1/p;}" roles.yaml)" = "$value" ]
+  [ "$(sed -n "/^ *$3:\$/{n;s/^ *Value: \"\([0-9a-f]*\)\"\$/\1/p;}" roles.yaml)" = "$value" ]
 }
 
 # deployed_statements REGION STACK: sets DEPLOYED_POLICY to the policy that the stack
@@ -892,12 +896,12 @@ check_files() {
       die "${file##*/} has Windows line endings, which rdk did not write: set core.autocrlf to false in this repository, then $again"
     fi
   done
-  want=$(sed -n '/^  TemplateSha256:$/{n;s/^ *Value: "\([0-9a-f]*\)"$/\1/p;}' roles.yaml)
+  want=$(sed -n '/^ *TemplateSha256:$/{n;s/^ *Value: "\([0-9a-f]*\)"$/\1/p;}' roles.yaml)
   [[ $want =~ ^[0-9a-f]{64}$ ]] || die "roles.yaml has no hash of itself: $again"
   got=$(LC_ALL=C sed "s/$want/@TEMPLATE_SHA256@/g" roles.yaml | sha256) || die "cannot take the SHA-256 of roles.yaml"
   [ "$got" = "$want" ] || die "roles.yaml is not as rdk wrote it: $again"
   [ -f "$PERMISSIONS" ] || return 0
-  want=$(sed -n 's/^  # The SHA-256 of .*permissions\.json, which bootstrap\.sh shows: \([0-9a-f]*\)$/\1/p' roles.yaml)
+  want=$(sed -n 's/^ *# The SHA-256 of .*permissions\.json, which bootstrap\.sh shows: \([0-9a-f]*\)$/\1/p' roles.yaml)
   got=$(sha256 <"$PERMISSIONS") || die "cannot take the SHA-256 of permissions.json"
   [ "$got" = "$want" ] || die "permissions.json is not what rdk wrote with roles.yaml: $again"
 }
@@ -960,7 +964,7 @@ approve_permissions() {
   if [ "$STACK_STATE" = present ]; then
     deployed_permissions "$1" "$3"
   fi
-  template=$(sed -n '/^  Permissions[0-9][0-9]*:$/{n;s/^ *Value: //p;}' roles.yaml | tr '\n' ' ')
+  template=$(sed -n '/^ *Permissions[0-9][0-9]*:$/{n;s/^ *Value: //p;}' roles.yaml | tr '\n' ' ')
   if [ -f "$PERMISSIONS" ]; then
     wanted=$(jq -er '[.grants[].id | select(test("^[A-Za-z0-9]+\\z"))] | sort | map(. + " ") | add // ""' "$PERMISSIONS") ||
       die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"
@@ -1074,8 +1078,10 @@ check_roles_stack() {
       die "$3 in $1 is deployed for the repository with id $STACK_REPOSITORY_ID, not $REPOSITORY (id $REPOSITORY_ID): another repository with project $PROJECT may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for $REPOSITORY, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
   fi
   approve_permissions "$1" "$2" "$3"
+  check_names "$1" "$2" "$3"
 }
 
+` + scriptDNS + scriptNames + `
 # deploy_roles_stack REGION ENVIRONMENT STACK: after check_roles_stack.
 deploy_roles_stack() {
   log "$3: deploying the roles for environment $2 in $1"

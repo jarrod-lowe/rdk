@@ -253,6 +253,9 @@ global catalogue of typed connections to offers owned by kinds (spec:
 - **The graph is validated:** the target exists and makes an offer, the
   consumer has the capabilities it needs, settings are valid against the offer,
   no resource connects to itself, and key names do not collide.
+- **A domain name is an offer too** (DD-55). A `dns-zone` offers `name`, to a consumer with the capability `domain-name`. Its effect is
+  the full name, and a proof that it is ours. This is the one offer whose wiring runs both ways: the consumer's module gives the records to make back to
+  the zone's module.
 
 **Why.**
 
@@ -488,6 +491,10 @@ There is **no presence divergence**. Similarity is treated as a high-value
 property (staging genuinely tests production, zero structural drift, uniform
 DD-8 pipeline fan-out, identical DD-6 connection graph per env), and is worth
 paying for.
+
+**One exception (DD-55, the user's, 2026-12-30):** how a zone of domain names is reached may decide which DNS parts are made, and nothing
+else may. With `type: none` there is no certificate, no record and no custom domain. A development environment often has no domain, and
+nothing can stand in for one. The deployment file says it, and `rdk apply` repeats it each time.
 
 All white-label / per-environment variation flows through **three value-only
 channels**, none of which change what resources exist:
@@ -2048,7 +2055,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, and 30 since DD-61). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, and 30 since DD-61). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2429,6 +2436,8 @@ those settings.
 - **One name is the pool's and the login address's**, `<project>-<env>-<name>`. It has 63 characters at most, and Cognito refuses
   `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
   have one address in a Region, so the check for equal names goes over accounts.
+- **A pool can also have a login address of its own**, from a `dns-zone` (DD-55, 2026-12-30). Then the passkeys belong to that name, and the published
+  addresses use it. Cognito's address stays beside it, and so does the issuer. The limits above still hold for Cognito's address.
 - **The pipeline stops a plan that takes away a protected pool or its login address**, before anything changes (`check-deletions.sh`).
   AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool
   keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
@@ -2997,6 +3006,47 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 
 ---
 
+## DD-55 — Domain names
+
+**Decision (the user's, 2026-12-30).** `kind: dns-zone` holds a domain for each environment, and what uses it asks it for a name. The design is
+`docs/superpowers/specs/2026-12-30-domain-names-design.md`. A user pool is the first that can ask.
+
+- **A name is a connection, and a domain is a value of the deployment.** The definition says `login`. The deployment file says what the zone is, in
+  `dns_zones`, as a domain belongs to one copy of the project (DD-19).
+- **A zone is `route53`, `by-role` or `none`** in each environment. `by-role` names two roles in the deployment file, as nobody can tell their names from an
+  account number. They may be in the environment's own account, as one environment can be there while another is not.
+- **`none` leaves out the DNS parts**, which is the one exception to DD-9.
+- **A name always has a certificate**, in the Region that the using resource needs. The kind that uses the name makes it. The zone's module makes every record.
+- **Each zone has a provider of its own.** It uses the zone's role if there is one, and only that zone's module gets it. So nothing else can be made
+  with the role by mistake.
+- **A session with a role is limited to this environment's names**, and the old ones that it is to delete, as one write role can serve several environments. This stops mistakes. It does not stop someone who
+  changes the pipeline's code on purpose. Only separate roles do.
+- **The two modules use each other's outputs without a cycle.** The proofs and the addresses are two inputs of the zone's module. The order is the certificate,
+  its proof, the custom domain, and its address.
+- **No name twice, and none inside another.** The record that proves the outer one is `_x.<name>`, and the permission for it could reach the inner one's.
+- **A record that exists already is never taken over.** Terraform creates each record, and does not write over one. The pipeline looks before that, but for the
+  record that proves a certificate: its name is not known in the first plan, so Terraform may refuse it only in the deployment.
+
+**Not chosen.** One type with an optional role, as the two need different settings and different people. A certificate as a definition of its own, as nothing here
+wants a name without one. Asking AWS for the zone in `rdk apply` (rule 2).
+
+**Residual risk / still open.**
+
+- **Tried in AWS on 30 December 2026,** and the design says what it showed. Not tested: GitHub's pipeline, a login with a passkey, and `dns-roles.sh` run again after a name has gone.
+  The test cost about US$0.31.
+- **Cognito needs `cloudfront:UpdateDistribution` on a distribution of AWS's own**, which nobody knows before. The role has it for every distribution, but only when Cognito asks
+  (`aws:CalledVia`, measured), and never for one with another project's or environment's tags. CloudTrail showed every such call of the test's roles coming by way of
+  `cognito-idp.amazonaws.com`, also in a deployment with this narrowed permission.
+- **A change of a name needs `bootstrap.sh` twice**, and `dns-roles.sh` for `by-role`: before the deployment, and after it to drop the old name. The session with
+  a role gets the old names from the scripts (`leaving`), so that Terraform can delete their records.
+- **About 8 names of 30 characters fit in one `by-role` zone**, as AWS takes 2,048 characters for a session's policy. `rdk apply` refuses more, and two
+  definitions can have one domain.
+- **A definition that goes while its records exist stops the deployment**, as Terraform then has no provider for them. The README says which goes first.
+- **`rdk explain` says nothing of names.**
+- **Nothing checks roles of the owner's own for a `by-role` zone**, such as whether the one that reads can write.
+
+---
+
 ## DD-56 — An API route that is open on purpose, and the user pool's details for a function
 
 **Decision (the user's, 2026-12-30).** The OpenAPI document of an `http-api` can open single, named calls to anyone, each with a limit on
@@ -3212,11 +3262,11 @@ variable that everyone who can see the function can see.
 - **A deployment succeeds without a value,** and the pipeline then warns with the command to run. A function has to be there before a person can know that it wants a key.
 - **Only a `lambda` connects.** `deploy-tests` runs with what a pull request says, and a custom module would put the value in the state.
 - **AWS's own key** (`aws/secretsmanager`) encrypts it, which costs nothing and needs no permission.
-- **The permissions of both roles changed, so `RolesVersion` is 30.** Reading the settings of a secret is in the policy that both roles have, in the statement for the other kinds.
+- **The permissions of both roles changed, so `RolesVersion` is 30.** The numbers up to 29 are taken. Reading the settings of a secret is in the policy that both roles have, in the statement for the other kinds.
   `DeleteOwnSecrets` is in the apply role's inline policy, as live updates (DD-60) and the dashboard (DD-62) left no room in `DeployPolicy`, and `WebPolicy`'s is for domain names.
-- **Sizes at the longest names:** the apply role's inline policies have 8,204 of 10,240 characters, where they had 7,603. The plan role's own and `DeployPolicy` are as they were.
-  The policy for reading has 5,262 of 6,144, where it had 5,096, so what definitions add to it has 882 left. rdk's own part of the boundary has 4,476 of 6,144, where it had 4,095, so a
-  repository's own `access` has 1,668 left. rdk's own `roles.yaml` has 43,967 of 51,200 bytes, where it had 42,494, so 7,233 are left for all that definitions ask for.
+- **Sizes at the longest names:** the apply role's inline policies have 8,801 of 10,240 characters, where they had 8,200. The plan role's own and `DeployPolicy` are as they were.
+  The policy for reading has 5,245 of 6,144, where it had 5,079, so what definitions add to it has 899 left. rdk's own part of the boundary has 4,476 of 6,144, where it had 4,095, so a
+  repository's own `access` has 1,668 left. rdk's own `roles.yaml` has 45,415 of 51,200 bytes, where it had 44,045, so 5,785 are left for all that definitions ask for.
 - **The live test in AWS passed** on 2026-12-30, in two environments, with the real deploy roles, and the design lists what it showed. A new value reached the functions after 131 to 312
   seconds. `undo` moves `AWSPREVIOUS` by itself. No KMS permission is needed. The function's policy and the boundary each hold a read to the two stages, alone too.
   The roles had version 24 then, with `DeleteOwnSecrets` in `DeployPolicy`, and reading the settings in a statement of its own in each role. Both moved afterwards. What they allow, and
@@ -3487,6 +3537,7 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
+| — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: a change of a name needs two bootstraps |
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — A page that hears what is not for it (new) | DD-60: a check in Go for each channel, which refuses until it is written and whenever it fails; residual: it runs once, so someone who loses access hears more until the connection ends |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |

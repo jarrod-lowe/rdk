@@ -787,7 +787,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp, hasDashboard bool) string {
+func deploySection(envs []naming.Environment, testLoginPools []string, zones bool, published []schema.PublishedApp, hasDashboard bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -831,13 +831,24 @@ func deploySection(envs []naming.Environment, testLoginPools []string, published
 	for i, e := range envs {
 		names[i] = "`" + e.Name + "`"
 	}
+	zoneIDs, zonesArg, zonesField := "", "", ""
+	if zones {
+		b.WriteString("This project has domains. Terraform needs the ID of each zone whose `zone_id` is empty in the\n")
+		b.WriteString("deployment's JSON. For a zone of the type `route53` it is in the parameter `DnsZoneIds` of the roles\n")
+		b.WriteString("stack, and for `by-role` in the outputs of the stack that made its two roles. Put them in `zone_ids`,\n")
+		b.WriteString("such as `main=Z0123456789`, with commas between them, or leave it empty. For `by-role`, your credentials\n")
+		b.WriteString("have to be able to assume the `write_role`.\n\n")
+		b.WriteString("If you changed or removed a name since the last deployment, put the old full name in `leaving`, such as\n")
+		b.WriteString("`main=login.example.com`, so that Terraform may delete its records. Otherwise leave it empty.\n\n")
+		zoneIDs, zonesArg, zonesField = "zone_ids=<ids>\nleaving=<old names>\n", " --arg ids \"$zone_ids\" --arg leaving \"$leaving\"", zonesOfTheJSON
+	}
 	b.WriteString("Set `deployment` to the path of your deployment's JSON and `env` to one of:\n" + strings.Join(names, ", ") + ".\n\n")
 	b.WriteString("```sh\n")
 	b.WriteString("deployment=\"$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json\"\n")
-	b.WriteString("env=<environment>\n\n")
+	b.WriteString("env=<environment>\n" + zoneIDs + "\n")
 	b.WriteString("cd \"$(git rev-parse --show-toplevel)/rdk-managed/terraform\"\n")
 	b.WriteString("vars=$(mktemp -d)/deployment.tfvars.json\n")
-	b.WriteString("jq -e --arg e \"$env\" '(.repository | split(\"/\")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, " +
+	b.WriteString("jq -e --arg e \"$env\"" + zonesArg + " '(.repository | split(\"/\")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, " + zonesField +
 		"repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' \"$deployment\" >\"$vars\"\n")
 	b.WriteString("terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \\\n")
 	b.WriteString("  \"-backend-config=bucket=$(jq -er --arg e \"$env\" '.environments[$e].state_bucket' \"$deployment\")\" \\\n")

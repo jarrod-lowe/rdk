@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
 	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
@@ -1998,5 +1999,54 @@ output "bucket" {
 	testModule(t, root, map[string]string{
 		"both.tftest.hcl":   mock + run("made_together", true, free) + run("charged_by_use", true, byUse) + run("free_again", true, free) + run("without_the_cdn", false, free) + run("with_it_again", true, free),
 		"before.tftest.hcl": mock + run("the_bucket_alone", false, free) + run("a_cdn_later", true, byUse) + run("then_free", true, free),
+	})
+}
+
+// A zone makes both records of each name, and nothing where there is no domain.
+func TestDNSZoneModule(t *testing.T) {
+	t.Parallel()
+	zone := func(zone, checks string) string {
+		return `
+mock_provider "aws" {
+  mock_resource "aws_route53_record" {
+    defaults = { fqdn = "_abc.login.example.com" }
+  }
+}
+
+run "zone" {
+  command = apply
+  variables {
+    asked = ["login"]
+    ` + zone + `
+  }
+` + checks + `
+}
+`
+	}
+	testModule(t, dnszone.New().ModuleFS(), map[string]string{
+		"names.tftest.hcl": zone(`zone      = { type = "route53", zone_id = "Z01", names = { login = "login.example.com" } }
+    proofs    = { login = { name = "_abc.login.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } }
+    addresses = { login = { target = "d1.cloudfront.net", zone_id = "Z02" } }`, `
+  assert {
+    condition = alltrue([for r in values(aws_route53_record.proof) : r.zone_id == "Z01" && r.name == "_abc.login.example.com" && r.type == "CNAME" &&
+    r.records == toset(["_def.acm-validations.aws."]) && r.allow_overwrite == false]) && length(aws_route53_record.proof) == 1
+    error_message = "the certificate is not proved"
+  }
+  assert {
+    condition = alltrue([for r in values(aws_route53_record.address) : r.zone_id == "Z01" && r.name == "login.example.com" && r.type == "A" &&
+    one(r.alias).name == "d1.cloudfront.net" && one(r.alias).zone_id == "Z02" && r.allow_overwrite == false]) && length(aws_route53_record.address) == 1
+    error_message = "the name leads nowhere"
+  }
+  assert {
+    condition     = output.names == { login = "login.example.com" } && output.proved == { login = "_abc.login.example.com" }
+    error_message = "what asked for the name does not get it"
+  }`),
+		"none.tftest.hcl": zone(`zone      = { type = "none", zone_id = "", names = {} }
+    proofs    = { login = null }
+    addresses = { login = null }`, `
+  assert {
+    condition     = length(aws_route53_record.proof) + length(aws_route53_record.address) == 0 && output.names == { login = "" } && output.proved == { login = "" }
+    error_message = "there is something where there is no domain"
+  }`),
 	})
 }
