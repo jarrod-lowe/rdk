@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"os"
 	"os/exec"
@@ -24,7 +25,7 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := append(os.Environ(), "GOVULNDB=file://"+db, "RUNNER_TEMP=", "GITHUB_ACTIONS=", "GOFLAGS=", "GOWORK=off",
+	env := append(os.Environ(), "GOVULNDB=file://"+db, "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="+npmVulnerabilities(t), "RUNNER_TEMP=", "GITHUB_ACTIONS=", "GOFLAGS=", "GOWORK=off",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
 	noTool := func(t *testing.T, tool string, out []byte) {
 		t.Helper()
@@ -94,10 +95,13 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 					t.Fatalf("git %v: %v\n%s", args, err, out)
 				}
 			}
-			for _, tool := range []string{"actionlint", "betterleaks", "golangci-lint", "rumdl", "shellcheck", "shfmt", "terraform", "tflint", "tflint-ruleset-aws", "trivy", "vacuum", "zizmor"} {
+			for _, tool := range []string{"actionlint", "betterleaks", "golangci-lint", "osv-scanner", "oxfmt", "oxlint", "pnpm", "rumdl", "shellcheck", "shfmt", "terraform", "tflint", "tflint-ruleset-aws", "trivy", "tsgolint", "typescript", "vacuum", "zizmor"} {
 				if out, err := run("rdk-managed/pipeline/install-tool.sh", tool); err != nil {
 					noTool(t, tool, []byte(out))
 				}
+			}
+			if dirExists(filepath.Join(work, "typescript")) {
+				needBox(t, noTool)
 			}
 			out, err := run("rdk-managed/pipeline/code-checks.sh")
 			if err != nil {
@@ -111,4 +115,46 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 	if ran == 0 {
 		t.Error("no golden project has a pipeline")
 	}
+}
+
+// needBox needs a program for containers, which the tests of a web app run in.
+func needBox(t *testing.T, noTool func(*testing.T, string, []byte)) {
+	t.Helper()
+	docker, err := exec.Command("docker", "ps", "-q").CombinedOutput()
+	if err == nil {
+		return
+	}
+	podman, err := exec.Command("podman", "ps", "-q").CombinedOutput()
+	if err != nil {
+		noTool(t, "docker or podman", append(docker, podman...))
+	}
+}
+
+// npmVulnerabilities is a copy of osv.dev's database that has one, in a package that nobody
+// uses.
+func npmVulnerabilities(t *testing.T) string {
+	t.Helper()
+	const id = "GHSA-9999-9999-9999"
+	var out bytes.Buffer
+	z := zip.NewWriter(&out)
+	entry, err := z.Create(id + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte(`{"id": "` + id + `", "modified": "2026-01-01T00:00:00Z", "affected": [
+		{"package": {"ecosystem": "npm", "name": "nobody-uses-this"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}]}]}
+	]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "osv-scalibr", "npm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "osv-scalibr", "npm", "all.zip"), out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

@@ -15,6 +15,7 @@
 node_version=24.24.0
 node_image=docker.io/library/node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
+# shellcheck disable=SC2154 # checks_lib_dir is in checks-lib.sh
 tools_of_rdk=$(cd "$checks_lib_dir/../typescript" 2>/dev/null && pwd) || tools_of_rdk=
 
 # read_apps sets apps to the names of the typescript definitions, one on each line.
@@ -317,6 +318,7 @@ copy_out() {
     mkdir -p -- "$(dirname "$to/$name")"
     cat <"$file" >"$to/$name"
   done < <(find "$from" -type f -print0)
+  # shellcheck disable=SC2034 # typescript.sh says it
   copied="$count files, $all bytes"
 }
 
