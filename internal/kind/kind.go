@@ -471,6 +471,15 @@ type ConnectionChecker interface {
 	CheckConnection(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError
 }
 
+// LimitEntryChecker is an optional capability of a Target: it refuses settings that are right for a
+// connection, and wrong in a limit (DD-37), as no value of the caller could narrow them. The
+// resolver calls it before Effects. The error's Field is within the entry, and its Code must be
+// registered, as for ConnectionChecker.
+type LimitEntryChecker interface {
+	Target
+	CheckLimitEntry(settings map[string]any) *schema.FieldError
+}
+
 // OfferOf is what a definition of kind k with these attributes offers. ok is false
 // if it offers nothing.
 func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
