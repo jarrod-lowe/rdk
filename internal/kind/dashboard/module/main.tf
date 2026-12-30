@@ -21,7 +21,7 @@ locals {
     [
       { graph = "function_runs", stat = "Sum", title = "Function runs" },
       { graph = "function_failures", stat = "Sum", title = "Function runs that failed" },
-      { graph = "function_refused", stat = "Sum", title = "Function runs refused, as too many" },
+      { graph = "function_refused", stat = "Sum", title = "Function runs refused, too many at once" },
       { graph = "function_time", stat = "p95", title = "Function time (95% are faster)" },
     ],
     [
