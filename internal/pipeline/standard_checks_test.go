@@ -209,8 +209,8 @@ func TestTheRepositorysOwnSettingsWin(t *testing.T) {
 		{codecheck.GoLint, ".golangci.toml", "golangci-lint", "--config @/.golangci.toml ", "rdk-managed"},
 		{codecheck.Markdown, ".rumdl.toml", "rumdl", " --config .rumdl.toml ", "--disable"},
 		{codecheck.Markdown, ".markdownlint.json", "rumdl", " --config .markdownlint.json ", "--isolated"},
-		{codecheck.OpenAPI, ".vacuum.yaml", "vacuum", " --ruleset @/.vacuum.yaml ", "rdk-managed"},
-		{codecheck.OpenAPI, ".spectral.yaml", "vacuum", " --ruleset @/.spectral.yaml ", "rdk-managed"},
+		{codecheck.OpenAPI, ".vacuum.yaml", "vacuum", " --ruleset @/.vacuum.yaml ", "config/vacuum.yml"},
+		{codecheck.OpenAPI, ".spectral.yaml", "vacuum", " --ruleset @/.spectral.yaml ", "config/vacuum.yml"},
 		{codecheck.Secrets, ".betterleaks.toml", "betterleaks", " --config .betterleaks.toml", "\x00"},
 		{codecheck.Secrets, ".gitleaks.toml", "betterleaks", " --config .gitleaks.toml", "\x00"},
 		{codecheck.Shell, ".shellcheckrc", "shellcheck", " --color=never -- ", "--norc"},
@@ -701,7 +701,7 @@ func TestOpenAPILooksAtTheDocumentsOfTheAPIs(t *testing.T) {
 		list: `{"checks": ["openapi"], "openapi": ["api/a.yaml", "api/b.json"]}`})
 	code, out := s.run("code-checks.sh", "openapi")
 	got := regexp.MustCompile(`--config \S+/options.yaml`).ReplaceAllString(s.callsOf("vacuum"), "--config OPTIONS")
-	if want := "vacuum lint --config OPTIONS --ruleset " + s.repo + "/rdk-managed/pipeline/config/vacuum.yml --remote=false --no-update-check --no-banner --no-style --no-clip --details --min-score 0 -- ./api/a.yaml ./api/b.json"; code != 0 || got != want {
+	if want := "vacuum lint --config OPTIONS --ruleset " + s.repo + "/rdk-managed/pipeline/config/vacuum.yml --remote=false --no-update-check --functions " + s.repo + "/rdk-managed/pipeline/config/vacuum-functions --no-banner --no-style --no-clip --details --min-score 0 -- ./api/a.yaml ./api/b.json"; code != 0 || got != want {
 		t.Errorf("exit %d, and vacuum was asked\n%s\nwant\n%s\n%s", code, got, want, out)
 	}
 	for name, content := range map[string]string{"no such file": `{"checks": [], "openapi": ["api/c.yaml"]}`, "not a list": `{"checks": [], "openapi": "api/a.yaml"}`, "damaged": "<<<<"} {

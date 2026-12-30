@@ -1,15 +1,36 @@
 openapi: 3.1.0
-info: { title: Mail, version: "1" }
+info:
+  title: Mail
+  version: "1"
+  description: Mail for the app
+  # No email, as everybody can read the repository.
+  contact: { name: Acme, url: "https://acme.test/help", x-lint-ignore: contact-properties }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://mail.acme.test" }]
 x-rdk-function: api
 security: [{ aws: [] }]
+tags:
+  - { name: threads, description: Conversations }
 paths:
   /v1/threads:
     get:
       operationId: listThreads
+      tags: [threads]
       summary: The newest threads
       responses:
-        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { type: string } } } } }
-        "403": { description: You may not }
+        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { type: string, pattern: "^[0-9a-f]+$" } }, example: [a1] } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
 components:
+  responses:
+    Forbidden: { description: You may not make this call }
+    TooMany: { description: Too many calls at once. Try again later, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Too Many Requests } } } }
+  schemas:
+    Message:
+      type: object
+      description: What AWS answers by itself
+      required: [message]
+      example: { message: Too Many Requests }
+      properties: { message: { type: string, pattern: "^.*$", example: Too Many Requests } }
   securitySchemes:
-    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }

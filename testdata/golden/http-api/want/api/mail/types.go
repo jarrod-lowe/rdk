@@ -5,11 +5,22 @@ package api
 import ()
 
 // Change is components.schemas.Change in the API's document.
+//
+// What to label
 type Change struct {
 	Ids []string `json:"ids"`
 }
 
+// Message is components.schemas.Message in the API's document.
+//
+// What AWS answers by itself
+type Message struct {
+	Message string `json:"message"`
+}
+
 // Thread is components.schemas.Thread in the API's document.
+//
+// One conversation
 type Thread struct {
 	Subject string `json:"subject"`
 }

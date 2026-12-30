@@ -1,39 +1,71 @@
 openapi: 3.1.0
-info: { title: Notes, version: "1" }
+info:
+  title: Notes
+  version: "1"
+  description: Notes of the people who log in
+  # No email, as everybody can read the repository.
+  contact: { name: Acme, url: "https://acme.test/help", x-lint-ignore: contact-properties }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://notes.acme.test" }]
 x-rdk-function: notes
 security: [{ login: [api] }]
+tags:
+  - { name: accounts, description: Who has notes }
+  - { name: notes, description: What people wrote }
 paths:
   /v1/notes:
     get:
       operationId: listNotes
+      tags: [notes]
       summary: Your own notes
       responses:
-        "200": { description: The notes, content: { application/json: { schema: { type: array, items: { type: string } } } } }
-        "403": { description: You may not }
+        "200": { description: The notes, content: { application/json: { schema: { type: array, items: { type: string, pattern: "^.*$" } }, example: [Buy milk] } } }
+        "401": { $ref: "#/components/responses/NoLogin" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
   /v1/notes/count:
     get:
       operationId: countNotes
+      tags: [notes]
       x-rdk-function: reports
       security: [{ aws: [] }]
       summary: How many notes there are
       responses:
-        "200": { description: The number, content: { application/json: { schema: { type: integer } } } }
-        "403": { description: You may not }
+        "200": { description: The number, content: { application/json: { schema: { type: integer }, example: 12 } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
   /v1/files/{path+}:
+    parameters: [{ name: path, in: path, required: true, description: The file, schema: { type: string, pattern: "^.+$", maxLength: 500 }, example: a/b.txt }]
     x-amazon-apigateway-any-method:
       operationId: files
+      tags: [notes]
       summary: Your own files
   /v1/accounts/{id}:
     delete:
       operationId: closeAccount
+      tags: [accounts]
       x-rdk-function: accounts
       security: [{ login: [admin] }]
       summary: Close an account
-      parameters: [{ name: id, in: path, required: true, description: The account, schema: { type: string, maxLength: 64 }, example: a1 }]
+      parameters: [{ name: id, in: path, required: true, description: The account, schema: { type: string, pattern: "^[0-9a-f]+$", maxLength: 64 }, example: a1 }]
       responses:
         "204": { description: Closed }
+        "401": { $ref: "#/components/responses/NoLogin" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: There is no such account }
+        "429": { $ref: "#/components/responses/TooMany" }
 components:
+  responses:
+    Forbidden: { description: You may not make this call }
+    NoLogin: { description: There is no login token or it is too old }
+    TooMany: { description: Too many calls at once. Try again later, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Too Many Requests } } } }
+  schemas:
+    Message:
+      type: object
+      description: What AWS answers by itself
+      required: [message]
+      example: { message: Too Many Requests }
+      properties: { message: { type: string, pattern: "^.*$", example: Too Many Requests } }
   securitySchemes:
-    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
-    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people, description: The login of a person }

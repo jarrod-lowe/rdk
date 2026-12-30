@@ -395,20 +395,29 @@ func TestRealOpenAPI(t *testing.T) {
 	s.commit(map[string]string{file: good, "rdk-managed/pipeline/checks.json": `{"checks": ["openapi"], "openapi": ["api/openapi.yaml"]}`})
 	s.wants("openapi", true, "using rdk's settings", "\n1 OpenAPI documents are correct\n")
 
-	s.commit(change("required: [ids]", "required: [idz]"))
-	s.wants("openapi", false, "required-fields-defined", "openapi.yaml:", "x-lint-ignore")
-	s.commit(change("required: [ids]", "x-lint-ignore: required-fields-defined\n      required: [idz]"))
+	s.commit(change("      summary: One thread\n", ""))
+	s.wants("openapi", false, "operation-description", "openapi.yaml:", "x-lint-ignore")
+	s.commit(change("      summary: One thread\n", "      x-lint-ignore: operation-description\n"))
 	s.wants("openapi", true)
 	// One of rdk's own rules, and one that looks at what a $ref leads to.
-	s.commit(change("size: { type: integer }\n        labels: { type: array, items: { type: string } }", "size: { type: integer }\n        labels: { type: array, x-lint-ignore: rdk-array-items }"))
+	s.commit(change("labels: { type: array, items: { type: string, format: uuid }", "labels: { type: array, x-lint-ignore: rdk-array-items"))
 	s.wants("openapi", true)
 	s.commit(change("maxItems: 5, items", "x-lint-ignore: owasp-array-limit, items"))
 	s.wants("openapi", true)
 
-	// A warning passes, and is not lost when all the checks run and only the last line is shown.
-	s.commit(change("    Word: {", "    Lost: { type: string }\n    Lost2: { type: string }\n    Word: {"))
+	// The project's own copy of rdk's settings, which can use rdk's functions. A warning passes, and is
+	// not lost when all the checks run and only the last line is shown.
+	settings, err := os.ReadFile("static/scripts/config/vacuum.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unusedRule = "    message: \"{{error}}\"\n    severity: error\n    resolved: false\n"
+	own := replaceOnce(t, string(settings), unusedRule, strings.Replace(unusedRule, "error\n", "warn\n", 1))
+	unused := change("    Word: {", "    Lost: { type: boolean, description: Lost }\n    Lost2: { type: boolean, description: Lost too }\n    Word: {")
+	unused[".vacuum.yaml"] = own
+	s.commit(unused)
 	const says = "1 OpenAPI documents are correct, with 2 warnings: to see them, run code-checks.sh openapi"
-	s.wants("openapi", true, "oas3-unused-component", says)
+	s.wants("openapi", true, "own settings, .vacuum.yaml", "rdk-used-component", says)
 	if code, out := s.run("code-checks.sh"); code != 0 || !strings.Contains(out, "passed  openapi: "+says) {
 		t.Errorf("all the checks: exit %d:\n%s", code, out)
 	}
@@ -428,71 +437,118 @@ type openAPIMistake struct {
 // openAPIMistakes has a mistake for each rule in config/vacuum.yml, by the rule's name.
 var openAPIMistakes = map[string]openAPIMistake{
 	"allof-conflicts":                    {from: "    Word: {", to: "    Both: { allOf: [{ type: object, properties: { a: { type: string } } }, { type: object, properties: { a: { type: integer } } }] }\n    Word: {"},
+	"camel-case-properties":              {from: "        size: {", to: "        all_words: { type: integer, example: 3 }\n        size: {"},
+	"component-description":              {from: "type: object, description: A fault,", to: "type: object,"},
+	"contact-properties":                 {from: "{ name: Support,", to: "{"},
+	"description-duplication":            {from: "description: Its id,", to: "description: A trace,"},
 	"duplicated-entry-in-enum":           {from: "enum: [red, blue]", to: "enum: [red, red]"},
-	"info-license-spdx":                  {from: `version: "1" }`, to: `version: "1", license: { name: X, identifier: MIT, url: "https://example.com" } }`},
+	"info-contact":                       {from: "  contact: { name: Support, url: \"https://mail.test/help\", email: help@mail.test }\n", to: ""},
+	"info-description":                   {from: "  description: Mail for the clients of it\n", to: ""},
+	"info-license":                       {from: "  license: { name: MIT, url: \"https://opensource.org/license/mit\" }\n", to: ""},
+	"info-license-spdx":                  {from: "license: { name: MIT,", to: "license: { name: MIT, identifier: MIT,"},
+	"license-url":                        {from: `name: MIT, url: "https://opensource.org/license/mit"`, to: "name: MIT"},
+	"migrate-zally-ignore":               {from: "      operationId: getThread\n", to: "      operationId: getThread\n      x-zally-ignore: [M010]\n"},
+	"no-$ref-siblings":                   {from: "words: { type: array, nullable: true, maxItems: 3, items: { ", to: "words: { type: array, nullable: true, maxItems: 3, items: { description: One, ", v30: true},
+	"no-ambiguous-paths":                 {from: "  /v1/threads/{id}:\n", to: "  /v1/threads/{name}:\n    get: { operationId: another, parameters: [{ name: name, in: path, required: true, schema: { type: string } }], responses: { \"204\": { description: x } } }\n  /v1/threads/{id}:\n"},
 	"no-eval-in-markdown":                {from: "summary: Make a thread", to: "summary: Make a thread\n      description: eval(1)"},
-	"no-request-body":                    {from: "operationId: listThreads", to: `operationId: listThreads` + "\n" + `      requestBody: { $ref: "#/components/requestBodies/Change" }`},
+	"no-http-verbs-in-path":              {from: "/v1/health:", to: "/v1/get/health:"},
+	"no-request-body":                    {from: "operationId: listThreads", to: "operationId: listThreads\n      requestBody: { $ref: \"#/components/requestBodies/Change\" }"},
 	"no-script-tags-in-markdown":         {from: "summary: Make a thread", to: "summary: Make a thread\n      description: <script>x</script>"},
+	"no-unnecessary-combinator":          {from: `schema: { $ref: "#/components/schemas/Change" }`, to: `schema: { allOf: [{ $ref: "#/components/schemas/Change" }] }`},
 	"nullable-enum-contains-null":        {from: "type: { type: string, enum", to: "type: { type: string, nullable: true, enum", v30: true},
-	"oas-missing-type":                   {from: "subject: { type: string }", to: "subject: { description: What it is about }"},
+	"oas-missing-type":                   {from: "subject: { type: string, ", to: "subject: { "},
 	"oas-schema-check":                   {from: "minimum: 1, maximum: 5", to: "minimum: 5, maximum: 1"},
+	"oas3-api-servers":                   {from: "servers: [{ url: \"https://mail.test\", description: Production }]\n", to: ""},
 	"oas3-document-relationships":        {from: "description: Done }", to: "description: Done, links: { next: { operationId: nobody } } }"},
-	"oas3-example-external-check":        {from: "description: How many,", to: `description: How many, examples: { a: { value: 1, externalValue: "https://example.com/a" } },`},
+	"oas3-example-external-check":        {from: "description: How many,", to: `description: How many, examples: { a: { value: 1, externalValue: "https://mail.test/a" } },`},
+	"oas3-host-not-example":              {from: `url: "https://mail.test",`, to: `url: "https://example.com",`},
+	"oas3-missing-example":               {from: ", maximum: 5, example: 1 }", to: ", maximum: 5 }"},
+	"oas3-operation-ref-reference":       {from: "\ncomponents:\n", to: "\n  /v1/again: { $ref: \"#/components/pathItems/Again\" }\ncomponents:\n  pathItems:\n    Again: { get: { operationId: again, summary: Again, tags: [others], security: [], responses: { \"204\": { description: Fine, links: { next: { operationRef: \"#/paths/~1v1~1again/get\" } } }, \"429\": { $ref: \"#/components/responses/Problem\" } } } }\n"},
 	"oas3-operation-security-defined":    {from: "security: [{ aws: [] }]", to: "security: [{ gcp: [] }]"},
 	"oas3-parameter-description":         {from: "description: How many, ", to: ""},
 	"oas3-schema":                        {from: "operationId: getThread", to: "operationIdx: getThread"},
-	"oas3-server-variable-default":       {from: "paths:\n", to: `servers: [{ url: "https://{h}.example.com", variables: { h: { default: c, enum: [a, b] } } }]` + "\npaths:\n", v30: true},
-	"oas3-unused-component":              {from: "    Word: {", to: "    Lost: { type: string }\n    Word: {"},
-	"oas3-valid-schema-example":          {from: "example: a", to: "example: 3"},
+	"oas3-server-trailing-slash":         {from: `url: "https://mail.test",`, to: `url: "https://mail.test/",`},
+	"oas3-server-variable-default":       {from: `servers: [{ url: "https://mail.test",`, to: `servers: [{ url: "https://{h}.mail.test", variables: { h: { default: c, enum: [a, b] } },`, v30: true},
+	"oas3-valid-schema-example":          {from: "maxLength: 20 }, example: a }", to: "maxLength: 20 }, example: 3 }"},
+	"openapi-tags":                       {from: "tags: [{ name: others, description: The rest }, { name: threads, description: Threads }]\n", to: ""},
+	"openapi-tags-alphabetical":          {from: "[{ name: others, description: The rest }, { name: threads, description: Threads }]", to: "[{ name: threads, description: Threads }, { name: others, description: The rest }]"},
+	"operation-4xx-response":             {from: "        \"403\": { $ref: \"#/components/responses/Problem\" }\n        \"429\": { $ref: \"#/components/responses/Problem\" }\n        default:", to: "        default:"},
 	"operation-description":              {from: "      summary: One thread\n", to: ""},
 	"operation-operationId":              {from: "      operationId: getThread\n", to: ""},
 	"operation-operationId-unique":       {from: "operationId: getThread", to: "operationId: makeThread"},
 	"operation-operationId-valid-in-url": {from: "operationId: getThread", to: "operationId: get thread"},
 	"operation-parameters":               {from: "{ name: score,", to: "{ name: size,"},
+	"operation-singular-tag":             {from: "tags: [others]", to: "tags: [others, threads]"},
 	"operation-success-response":         {from: "        \"204\": { description: Done }\n", to: ""},
 	"operation-tag-defined":              {from: "tags: [threads]", to: "tags: [thread]"},
+	"operation-tags":                     {from: "      tags: [threads]\n", to: ""},
 	"owasp-array-limit":                  {from: "maxItems: 5, ", to: ""},
-	"owasp-string-limit":                 {from: ", maxLength: 20 }, example", to: " }, example"},
+	"owasp-define-error-responses-429":   {from: "        \"204\": { description: It works }\n        \"429\": { $ref: \"#/components/responses/Problem\" }\n", to: "        \"204\": { description: It works }\n"},
+	"owasp-no-additionalProperties":      {from: "      additionalProperties: false\n", to: ""},
+	"owasp-string-limit":                 {from: ", maxLength: 20 }, example: a", to: " }, example: a"},
+	"owasp-string-restricted":            {from: `pattern: "^[a-z]+$", maxLength: 20 }, example: a`, to: "maxLength: 20 }, example: a"},
 	"path-declarations-must-exist":       {from: "  /v1/{path+}:", to: "  /v1/{}/x:"},
-	"path-item-refs":                     {from: "  /v1/{path+}:", to: `  /v1/other: { get: { $ref: "#/paths/~1v1~1threads/get" } }` + "\n  /v1/{path+}:"},
+	"path-item-refs":                     {from: "  /v1/{path+}:", to: "  /v1/other: { get: { $ref: \"#/paths/~1v1~1threads/get\" } }\n  /v1/{path+}:"},
 	"path-keys-no-trailing-slash":        {from: "  /v1/threads:\n", to: "  /v1/threads/:\n"},
 	"path-not-include-query":             {from: "  /v1/threads:\n", to: "  /v1/threads?a=b:\n"},
-	"rdk-array-items":                    {from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array }"},
-	"rdk-error-reply":                    {from: "        4XX: { $ref: \"#/components/responses/Problem\" }\n", to: ""},
-	"rdk-reply-content":                  {from: `description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }`, to: "description: The thread }"},
+	"paths-kebab-case":                   {from: "    x-lint-ignore: paths-kebab-case\n", to: ""},
+	"paths-specificity-order":            {from: "  /v1/threads/{id}:\n", to: "  /v1/{any}:\n    get: { operationId: another, parameters: [{ name: any, in: path, required: true, schema: { type: string } }], responses: { \"204\": { description: x } } }\n  /v1/x:\n    get: { operationId: more, responses: { \"204\": { description: x } } }\n  /v1/threads/{id}:\n"},
+	"post-response-success":              {from: "        \"204\": { description: Done }\n", to: ""},
+	"rdk-array-items":                    {from: "labels: { type: array, items: { type: string, format: uuid }", to: "labels: { type: array"},
+	"rdk-error-reply":                    {from: "        \"204\": { description: It works }\n        \"429\": { $ref: \"#/components/responses/Problem\" }\n", to: "        \"204\": { description: It works }\n        5XX: { description: A fault }\n"},
+	"rdk-forbidden-reply":                {from: "        \"401\": { $ref: \"#/components/responses/Problem\" }\n        \"403\": { $ref: \"#/components/responses/Problem\" }\n", to: "        \"401\": { $ref: \"#/components/responses/Problem\" }\n"},
+	"rdk-login-reply":                    {from: "        \"401\": { $ref: \"#/components/responses/Problem\" }\n", to: ""},
+	"rdk-reply-content":                  {from: "description: The thread, content: {", to: "description: The thread, x-was: {"},
+	"rdk-request-closed-allof":           {from: "notes: { type: object,", to: "both: { allOf: [{ $ref: \"#/components/schemas/Problem\" }, { type: object, properties: { a: { type: boolean } } }] }\n        notes: { type: object,"},
 	"rdk-request-integer-limit":          {from: ", minimum: 1, maximum: 9", to: ""},
+	"rdk-used-component":                 {from: "    Word: {", to: "    Lost: { type: string }\n    Word: {"},
 	"required-fields-defined":            {from: "required: [ids]", to: "required: [idz]"},
+	"tag-description":                    {from: "{ name: others, description: The rest }", to: "{ name: others }"},
 	"typed-enum":                         {from: "enum: [red, blue]", to: "enum: [red, 3]"},
 }
 
 // moreOpenAPIMistakes are other ways to make some of them: each place where a request can have no
-// limit, and each form of a reply.
+// limit or takes any field, each form of a reply and each way to use a login.
 var moreOpenAPIMistakes = []struct {
 	rule string
 	openAPIMistake
 }{
-	{"owasp-string-limit", openAPIMistake{from: ", maxLength: 10 }", to: " }"}},                                                                        // a path's own parameter
-	{"owasp-string-limit", openAPIMistake{from: "items: { type: string, maxLength: 20 }", to: "items: { type: string }"}},                              // in a list of a body
-	{"owasp-string-limit", openAPIMistake{from: "additionalProperties: { type: string, maxLength: 4 }", to: "additionalProperties: { type: string }"}}, // in a map of a body
-	{"owasp-string-limit", openAPIMistake{from: ", maxLength: 9 }", to: " }"}},                                                                         // one that may be null
+	{"owasp-string-limit", openAPIMistake{from: ", maxLength: 10 }", to: " }"}},                                                                                             // a path's own parameter
+	{"owasp-string-limit", openAPIMistake{from: `items: { type: string, pattern: "^[a-z]+$", maxLength: 20 }`, to: "items: { type: string }"}},                              // in a list of a body
+	{"owasp-string-limit", openAPIMistake{from: `additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }`, to: "additionalProperties: { type: string }"}}, // in a map of a body
+	{"owasp-string-limit", openAPIMistake{from: ", maxLength: 9 }", to: " }"}},                                                                                              // one that may be null
+	{"owasp-string-restricted", openAPIMistake{from: "items: { type: string, format: uuid }", to: "items: { type: string }"}},                                               // in a reply
+	{"owasp-string-restricted", openAPIMistake{from: `additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }`, to: "additionalProperties: { type: string, maxLength: 4 }"}},
 	{"owasp-array-limit", openAPIMistake{from: "maxItems: 3, ", to: ""}},
-	{"owasp-array-limit", openAPIMistake{from: "schema: { type: integer, enum: [1, 2] }", to: "schema: { type: array, items: { type: boolean } }"}}, // a parameter
-	{"rdk-request-integer-limit", openAPIMistake{from: "schema: { type: string, maxLength: 10 }", to: "schema: { type: integer }"}},                 // a path's own parameter
-	{"rdk-request-integer-limit", openAPIMistake{from: ", minimum: 1, maximum: 5", to: ""}},                                                         // in a body, may be null
+	{"owasp-array-limit", openAPIMistake{from: "schema: { type: integer, enum: [1, 2] }", to: "schema: { type: array, items: { type: boolean } }"}},                                  // a parameter
+	{"owasp-no-additionalProperties", openAPIMistake{from: `additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }`, to: "properties: { a: { type: boolean } }"}}, // a field that is an object
+	{"owasp-no-additionalProperties", openAPIMistake{from: `additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }`, to: "additionalProperties: true"}},
+	{"owasp-no-additionalProperties", openAPIMistake{from: `items: { $ref: "#/components/schemas/Word" }`, to: "items: { type: object, properties: { a: { type: boolean } } }"}},                           // in a list
+	{"rdk-request-closed-allof", openAPIMistake{from: `additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }`, to: "allOf: [{ type: object, properties: { a: { type: boolean } } }]"}}, // of one
+	{"rdk-request-closed-allof", openAPIMistake{from: `additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }`, to: "allOf: [{ type: object, additionalProperties: true }]"}},
+	{"rdk-request-closed-allof", openAPIMistake{from: `schema: { $ref: "#/components/schemas/Change" }`, to: `schema: { allOf: [{ $ref: "#/components/schemas/Change" }, { type: object, properties: { a: { type: boolean } } }] }`}}, // the body itself
+	{"rdk-request-integer-limit", openAPIMistake{from: `schema: { type: string, pattern: "^[a-z]+$", maxLength: 10 }`, to: "schema: { type: integer }"}},                                                                              // a path's own parameter
+	{"rdk-request-integer-limit", openAPIMistake{from: ", minimum: 1, maximum: 5", to: ""}},                                                                                                                                           // in a body, may be null
 	{"rdk-request-integer-limit", openAPIMistake{from: ", maximum: 5", to: ""}},
 	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "allOf: [{ minimum: 1 }]"}},
 	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "exclusiveMaximum: 5"}},
-	{"rdk-request-integer-limit", openAPIMistake{from: "additionalProperties: { type: string, maxLength: 4 }", to: "additionalProperties: { type: integer }"}},
+	{"rdk-request-integer-limit", openAPIMistake{from: `additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }`, to: "additionalProperties: { type: integer }"}},
 	{"rdk-request-integer-limit", openAPIMistake{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: false, exclusiveMaximum: false", v30: true}}, // no limits in 3.0
-	{"rdk-request-integer-limit", openAPIMistake{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 } }", to: "notes: { oneOf: [{ type: integer }, { type: boolean }] }"}},
-	{"rdk-array-items", openAPIMistake{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 } }", to: "example: { type: array, maxItems: 2 }"}}, // a field called example
+	{"rdk-request-integer-limit", openAPIMistake{from: `notes: { type: object, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }, example: { a: b } }`, to: "notes: { oneOf: [{ type: integer }, { type: boolean }] }"}},
+	{"rdk-array-items", openAPIMistake{from: `notes: { type: object, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }, example: { a: b } }`, to: "example: { type: array, maxItems: 2 }"}}, // a field called example
 	{"rdk-array-items", openAPIMistake{from: "    Word: {", to: "    Lost: { type: array }\n    Word: {"}},
-	{"rdk-reply-content", openAPIMistake{from: `description: Made, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }`, to: "description: Made }"}},
-	{"rdk-reply-content", openAPIMistake{from: `description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }`, to: "description: The threads }"}}, // by a $ref
-	{"oas-missing-type", openAPIMistake{from: `description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }`, to: "description: The thread, content: { application/json: { schema: {} } } }"}},
 	{"rdk-array-items", openAPIMistake{from: `maxItems: 3, items: { $ref: "#/components/schemas/Word" }`, to: "maxItems: 3"}},
-	{"rdk-error-reply", openAPIMistake{from: "        \"204\": { description: Done }\n        \"404\": { description: There is no such thread }\n", to: "        \"204\": { description: Done }\n        5XX: { description: A fault }\n"}},
-	{"operation-description", openAPIMistake{from: "      description: What to change\n", to: ""}}, // a request's body
+	{"rdk-reply-content", openAPIMistake{from: "description: Made, content: {", to: "description: Made, x-was: {"}},
+	{"rdk-reply-content", openAPIMistake{from: "description: The threads, content: {", to: "description: The threads, x-was: {"}}, // by a $ref
+	{"oas-missing-type", openAPIMistake{from: `description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" }`, to: "description: The thread, content: { application/json: { schema: {}"}},
+	{"operation-description", openAPIMistake{from: "      description: What to change\n", to: ""}},                                                                                                                                         // a request's body
+	{"rdk-forbidden-reply", openAPIMistake{from: "\"200\": { $ref: \"#/components/responses/Threads\" }\n        \"403\": { $ref: \"#/components/responses/Problem\" }\n", to: "\"200\": { $ref: \"#/components/responses/Threads\" }\n"}}, // by the document's own security
+	{"rdk-forbidden-reply", openAPIMistake{from: "{ operationId: other }", to: `{ operationId: other, responses: { "204": { description: Fine } } }`}},                                                                                     // a call of any method
+	{"rdk-login-reply", openAPIMistake{from: "security: [{ aws: [] }]", to: "security: [{ login: [api] }]"}},                                                                                                                               // by the document's own security
+	{"rdk-login-reply", openAPIMistake{from: "{ operationId: other }", to: `{ operationId: other, security: [{ login: [api] }], responses: { "204": { description: Fine } } }`}},                                                           // a call of any method
+	{"rdk-used-component", openAPIMistake{from: "  parameters:\n    # Only", to: "  headers: { Lost: { description: Lost, schema: { type: integer } } }\n  parameters:\n    # Only"}},                                                      // a component of another kind
+	{"rdk-used-component", openAPIMistake{from: "    Word: {", to: "    Lost: { type: object, properties: { more: { $ref: \"#/components/schemas/Lost\" } } }\n    Word: {"}},                                                              // used only by itself
+	{"rdk-used-component", openAPIMistake{from: "security: [{ login: [api] }]", to: "security: []"}},                                                                                                                                       // a check that no call has
 }
 
 // goodOpenAPI are changes that the rules have nothing to say about.
@@ -500,18 +556,39 @@ var goodOpenAPI = []openAPIMistake{
 	{},
 	{v30: true},
 	// What looks like a schema and is only data.
-	{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 }", to: "notes: { type: object, example: { type: array }, default: { type: integer }, x-was: { type: array }, additionalProperties: { type: string, maxLength: 9 }"},
-	{from: "size: { type: integer }", to: "size: { type: integer }\n        any: { type: object, enum: [{ type: array }], example: { type: array } }"},
-	// The limits are in the schema that an allOf adds to.
-	{from: `type: [integer, "null"], minimum: 1, maximum: 5`, to: "type: integer, description: x, allOf: [{ type: integer, minimum: 1, maximum: 5 }]"},
-	{from: `type: [integer, "null"], minimum: 1, maximum: 5 }`, to: `type: integer, description: x, allOf: [{ $ref: "#/components/schemas/Priority" }] }` + "\n        rest: { $ref: \"#/components/schemas/Rest\" }\n    Priority: { type: integer, enum: [1, 2] }\n    Rest:\n      type: object\n      properties:"},
-	{from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array, description: x, allOf: [{ type: array, items: { type: string } }] }"},
-	{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 } }", to: "notes: { description: x, allOf: [{ type: string, maxLength: 4 }] }"},
-	{from: "minimum: 1, maximum: 5", to: "minimum: 1, exclusiveMinimum: true, maximum: 5", v30: true},
+	{from: `notes: { type: object, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }, example: { a: b } }`, to: `notes: { type: object, example: { type: abc }, default: { type: integer }, x-was: { type: array }, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 9 } }`},
+	{from: "size: { type: integer, example: 3 }", to: "size: { type: integer, example: 3 }\n        any: { type: object, enum: [{ type: array }], example: { type: array } }"},
+	// An allOf of one is refused by a rule of its own. The other rules look into it.
+	{from: `type: [integer, "null"], minimum: 1, maximum: 5`, to: "type: integer, x-lint-ignore: no-unnecessary-combinator, allOf: [{ type: integer, minimum: 1, maximum: 5 }]"},
+	{from: `type: [integer, "null"], minimum: 1, maximum: 5, example: 1 }`, to: "type: integer, x-lint-ignore: no-unnecessary-combinator, allOf: [{ $ref: \"#/components/schemas/Priority\" }], example: 1 }\n        rest: { $ref: \"#/components/schemas/Rest\" }\n    Priority: { type: integer, description: How soon, enum: [1, 2], example: 1 }\n    Rest:\n      type: object\n      description: More of it\n      additionalProperties: false\n      example: {}\n      properties:"},
+	{from: "labels: { type: array, items: { type: string, format: uuid }", to: "labels: { type: array, x-lint-ignore: no-unnecessary-combinator, allOf: [{ type: array, items: { type: string, format: uuid } }]"},
+	{from: `additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }, example: { a: b }`, to: "x-lint-ignore: no-unnecessary-combinator, allOf: [{ type: object, additionalProperties: false }], example: {}"},
+	{from: `notes: { type: object, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }, example: { a: b } }`, to: `notes: { x-lint-ignore: no-unnecessary-combinator, allOf: [{ type: string, pattern: "^[a-z]*$", maxLength: 4 }], example: a }`},
+	{from: "minimum: 1, maximum: 5", to: "minimum: 0, exclusiveMinimum: true, maximum: 5", v30: true},
 	{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: 0, exclusiveMaximum: 6"},
-	{from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array, prefixItems: [{ type: string }] }"},
-	{from: `"404": { description: There is no such thread }` + "\n  /v1/threads/{id}:", to: "default: { description: A fault }\n  /v1/threads/{id}:"},
-	{from: "schema: { type: string, maxLength: 20 }, example", to: "schema: { type: string, format: uuid, maxLength: 36 }, x-was"},
+	{from: "labels: { type: array, items: { type: string, format: uuid }", to: "labels: { type: array, prefixItems: [{ type: string, format: uuid }]"},
+	// An object in a reply that an allOf makes can have more fields.
+	{from: "from: {", to: "both: { allOf: [{ $ref: \"#/components/schemas/Problem\" }, { type: object, properties: { a: { type: boolean, example: true } } }], example: { text: No, a: true } }\n        from: {"},
+	// A call of any method that says what it answers.
+	{from: "{ operationId: other }", to: `{ operationId: other, summary: Whatever is left, tags: [others], responses: { "204": { description: Fine }, "429": { $ref: "#/components/responses/Problem" }, "403": { $ref: "#/components/responses/Problem" } } }`},
+	// One of two checks.
+	{from: "security: [{ login: [api] }]", to: "security: [{ login: [api] }, { aws: [] }]"},
+	// Each place that x-lint-ignore can be in.
+	{from: `  contact: { name: Support, url: "https://mail.test/help", email: help@mail.test }` + "\n", to: "  x-lint-ignore: info-contact\n"},
+	{from: ", email: help@mail.test", to: ", x-lint-ignore: contact-properties"},
+	{from: `  license: { name: MIT, url: "https://opensource.org/license/mit" }` + "\n", to: "  x-lint-ignore: [info-license, info-contact]\n"},
+	{from: `servers: [{ url: "https://mail.test", description: Production }]` + "\n", to: "x-lint-ignore: oas3-api-servers\n"},
+	{from: "    Word: {", to: "    Lost: { type: integer, description: Lost, example: 1, x-lint-ignore: rdk-used-component }\n    Word: {"},
+	{from: `      security: [{ login: [api] }]
+      responses:
+        "204": { description: Somebody is }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+`, to: `      security: [{ login: [api] }]
+      x-lint-ignore: [rdk-login-reply, rdk-forbidden-reply]
+      responses:
+        "204": { description: Somebody is }
+`},
 }
 
 // A rule that finds nothing looks like one that found nothing wrong. So each rule in rdk's settings
@@ -602,7 +679,7 @@ func asOpenAPI30(t *testing.T, document string) string {
 		{`type: [string, "null"]`, "type: string, nullable: true"},
 		{`type: [integer, "null"]`, "type: integer, nullable: true"},
 		{`type: [array, "null"]`, "type: array, nullable: true"},
-		{"{ const: mail }", "{ type: string, enum: [mail] }"},
+		{"{ const: mail,", "{ type: string, enum: [mail],"},
 	} {
 		document = replaceOnce(t, document, change[0], change[1])
 	}

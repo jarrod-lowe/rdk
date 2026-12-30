@@ -41,7 +41,7 @@ type ListThreadsRequest struct {
 	Limit *int64
 }
 
-// ListThreadsReply is an answer to GET /v1/threads: ListThreads200 or ListThreads403.
+// ListThreadsReply is an answer to GET /v1/threads: ListThreads200, ListThreads403 or ListThreads429.
 type ListThreadsReply interface {
 	replyListThreads() httpapi.Reply
 }
@@ -63,7 +63,7 @@ func (r ListThreads200) replyListThreads() httpapi.Reply {
 
 // ListThreads403 is the answer 403 to GET /v1/threads.
 //
-// You may not
+// You may not make this call
 type ListThreads403 struct {
 }
 
@@ -74,12 +74,27 @@ func (r ListThreads403) replyListThreads() httpapi.Reply {
 	}
 }
 
+// ListThreads429 is the answer 429 to GET /v1/threads.
+//
+// Too many calls at once. Try again later
+type ListThreads429 struct {
+	Body Message
+}
+
+func (r ListThreads429) replyListThreads() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.ListThreads429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
 // CountThreadsRequest is a request to GET /v1/threads/count, checked against the API's document.
 type CountThreadsRequest struct {
 	Caller httpapi.Caller `json:"-"`
 }
 
-// CountThreadsReply is an answer to GET /v1/threads/count: CountThreads200 or CountThreads403.
+// CountThreadsReply is an answer to GET /v1/threads/count: CountThreads200, CountThreads403 or CountThreads429.
 type CountThreadsReply interface {
 	replyCountThreads() httpapi.Reply
 }
@@ -101,7 +116,7 @@ func (r CountThreads200) replyCountThreads() httpapi.Reply {
 
 // CountThreads403 is the answer 403 to GET /v1/threads/count.
 //
-// You may not
+// You may not make this call
 type CountThreads403 struct {
 }
 
@@ -112,6 +127,21 @@ func (r CountThreads403) replyCountThreads() httpapi.Reply {
 	}
 }
 
+// CountThreads429 is the answer 429 to GET /v1/threads/count.
+//
+// Too many calls at once. Try again later
+type CountThreads429 struct {
+	Body Message
+}
+
+func (r CountThreads429) replyCountThreads() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.CountThreads429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
 // GetThreadRequest is a request to GET /v1/threads/{id}, checked against the API's document.
 type GetThreadRequest struct {
 	Caller httpapi.Caller `json:"-"`
@@ -119,14 +149,14 @@ type GetThreadRequest struct {
 	Id string
 }
 
-// GetThreadReply is an answer to GET /v1/threads/{id}: GetThread200 or GetThread404.
+// GetThreadReply is an answer to GET /v1/threads/{id}: GetThread200, GetThread403, GetThread404 or GetThread429.
 type GetThreadReply interface {
 	replyGetThread() httpapi.Reply
 }
 
 // GetThread200 is the answer 200 to GET /v1/threads/{id}.
 //
-// The thread
+// That thread
 type GetThread200 struct {
 	Body Thread
 }
@@ -136,6 +166,19 @@ func (r GetThread200) replyGetThread() httpapi.Reply {
 		Schema:      "reply.GetThread200",
 		Status:      200,
 		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// GetThread403 is the answer 403 to GET /v1/threads/{id}.
+//
+// You may not make this call
+type GetThread403 struct {
+}
+
+func (r GetThread403) replyGetThread() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.GetThread403",
+		Status: 403,
 	}
 }
 
@@ -152,6 +195,21 @@ func (r GetThread404) replyGetThread() httpapi.Reply {
 	}
 }
 
+// GetThread429 is the answer 429 to GET /v1/threads/{id}.
+//
+// Too many calls at once. Try again later
+type GetThread429 struct {
+	Body Message
+}
+
+func (r GetThread429) replyGetThread() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.GetThread429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
 // ModifyThreadsRequest is a request to POST /v1/threads:modify, checked against the API's document.
 type ModifyThreadsRequest struct {
 	Caller httpapi.Caller `json:"-"`
@@ -159,7 +217,7 @@ type ModifyThreadsRequest struct {
 	Body Change
 }
 
-// ModifyThreadsReply is an answer to POST /v1/threads:modify: ModifyThreads204 or ModifyThreads403.
+// ModifyThreadsReply is an answer to POST /v1/threads:modify: ModifyThreads204, ModifyThreads403 or ModifyThreads429.
 type ModifyThreadsReply interface {
 	replyModifyThreads() httpapi.Reply
 }
@@ -179,7 +237,7 @@ func (r ModifyThreads204) replyModifyThreads() httpapi.Reply {
 
 // ModifyThreads403 is the answer 403 to POST /v1/threads:modify.
 //
-// You may not
+// You may not make this call
 type ModifyThreads403 struct {
 }
 
@@ -187,5 +245,20 @@ func (r ModifyThreads403) replyModifyThreads() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ModifyThreads403",
 		Status: 403,
+	}
+}
+
+// ModifyThreads429 is the answer 429 to POST /v1/threads:modify.
+//
+// Too many calls at once. Try again later
+type ModifyThreads429 struct {
+	Body Message
+}
+
+func (r ModifyThreads429) replyModifyThreads() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.ModifyThreads429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
 	}
 }

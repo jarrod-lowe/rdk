@@ -11,18 +11,48 @@
     "reply.CloseAccount204": {
       "type": "object"
     },
+    "reply.CloseAccount401": {
+      "type": "object"
+    },
+    "reply.CloseAccount403": {
+      "type": "object"
+    },
     "reply.CloseAccount404": {
+      "type": "object"
+    },
+    "reply.CloseAccount429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
       "type": "object"
     },
     "request.CloseAccount": {
       "properties": {
         "Id": {
           "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
           "type": "string"
         }
       },
       "required": [
         "Id"
+      ],
+      "type": "object"
+    },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
       ],
       "type": "object"
     }

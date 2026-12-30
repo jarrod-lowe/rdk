@@ -12,6 +12,7 @@
       "properties": {
         "Body": {
           "items": {
+            "pattern": "^[a-z]+$",
             "type": "string"
           },
           "type": "array"
@@ -25,7 +26,30 @@
     "reply.ListLabels403": {
       "type": "object"
     },
+    "reply.ListLabels429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "request.ListLabels": {
+      "type": "object"
+    },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
       "type": "object"
     }
   },
