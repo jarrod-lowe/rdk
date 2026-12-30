@@ -54,7 +54,7 @@ func TestToolTable(t *testing.T) {
 			t.Errorf("%s and %s have the same hash", other, r.url)
 		}
 		hashes[r.hash] = r.url
-		if !strings.HasPrefix(r.url, "https://github.com/") && !strings.HasPrefix(r.url, "https://releases.hashicorp.com/") {
+		if !regexp.MustCompile(`^https://(github\.com|releases\.hashicorp\.com|registry\.npmjs\.org)/`).MatchString(r.url) {
 			t.Errorf("%s comes from %s", r.name, r.url)
 		}
 		if !strings.Contains(r.url, r.version) {
@@ -76,6 +76,7 @@ func TestToolTable(t *testing.T) {
 	// Every tool that a check asks for is there, and no other.
 	asked := map[string]bool{}
 	scripts, _ := filepath.Glob("static/scripts/checks/*.sh")
+	scripts = append(scripts, "static/scripts/packages-lib.sh")
 	for _, s := range scripts {
 		b, err := os.ReadFile(s)
 		if err != nil {
@@ -109,6 +110,12 @@ func toolSandbox(t *testing.T, ext string) (*sandbox, string) {
 		cmd = exec.Command("tar", "-czf", served, "-C", src, "thing-1")
 	case ".tar.xz":
 		cmd = exec.Command("tar", "-cJf", served, "-C", src, "thing-1")
+	case ".tgz": // the tool needs what is beside it
+		member = "thing-1//thing"
+		if err := os.WriteFile(filepath.Join(src, "thing-1", "beside"), []byte("it is here\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd = exec.Command("tar", "-czf", served, "-C", src, "thing-1")
 	case ".zip":
 		served += ".zip"
 		cmd = exec.Command("python3", "-I", "-c", "import sys,zipfile; zipfile.ZipFile(sys.argv[1],'w').write(sys.argv[2],'thing-1/thing')", served, filepath.Join(src, "thing-1", "thing"))
@@ -141,6 +148,27 @@ cp "$FAKE_ARCHIVE" "$2"
 	}
 	s.set("FAKE_ARCHIVE=" + served)
 	return s, sum
+}
+
+// One that needs the files beside it gets the whole directory, and another version, or another
+// download, a directory of its own.
+func TestInstallToolKeepsADirectory(t *testing.T) {
+	t.Parallel()
+	s, sum := toolSandbox(t, ".tgz")
+	got, said, err := s.installTool("thing")
+	dir := filepath.Join(s.tmp, "rdk-tools", "thing-1-"+sum)
+	if err != nil || got != filepath.Join(dir, "thing")+"\n" {
+		t.Fatalf("%v: %q\n%s", err, got, said)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "beside")); err != nil || string(b) != "it is here\n" {
+		t.Errorf("%v: %q", err, b)
+	}
+	if again, _, err := s.installTool("thing"); err != nil || again != got || strings.Count(s.log(), "curl") != 1 {
+		t.Errorf("the second time: %v %q\n%s", err, again, s.log())
+	}
+	if left, _ := filepath.Glob(filepath.Join(s.tmp, "rdk-tools", ".new.*")); len(left) != 0 {
+		t.Errorf("files are left: %v", left)
+	}
 }
 
 // installTool runs install-tool.sh with its two outputs apart.
@@ -255,7 +283,13 @@ func TestInstallToolOnAMac(t *testing.T) {
 // Two checks can want the same tool, and neither may see half of it.
 func TestInstallToolManyAtOnce(t *testing.T) {
 	t.Parallel()
-	s, _ := toolSandbox(t, ".tar.gz")
+	for _, ext := range []string{".tar.gz", ".tgz"} {
+		t.Run(ext, func(t *testing.T) { manyAtOnce(t, ext) })
+	}
+}
+
+func manyAtOnce(t *testing.T, ext string) {
+	s, _ := toolSandbox(t, ext)
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {
@@ -270,4 +304,7 @@ func TestInstallToolManyAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	if left, _ := filepath.Glob(filepath.Join(s.tmp, "rdk-tools", "*", ".new.*")); len(left) != 0 {
+		t.Errorf("one is inside another: %v", left)
+	}
 }

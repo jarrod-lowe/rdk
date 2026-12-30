@@ -62,6 +62,9 @@ type Emitter interface {
 	// SeedExecutable share one namespace, so the same path through either is
 	// an error.
 	SeedExecutable(path string, data []byte) error
+	// SeedDir adds a user-owned directory with its files, by their paths in it. The unit is
+	// the directory: if one is there, whatever it holds, nothing is added to it.
+	SeedDir(path string, files map[string][]byte) error
 }
 
 // GoRequire is a module the generated Go code imports, and the lowest version

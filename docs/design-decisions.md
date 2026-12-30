@@ -1980,7 +1980,8 @@ Where it is not certain that a test is needed, it runs.
   `rdk apply` stays offline, and there is no second list to keep equal.
 - **`scripts/update-versions.sh` raises what Dependabot does not see**: the tools in `tools.txt`, Terraform, the AWS provider
   and its hashes, govulncheck and cfn-lint. It compares each download with its publisher's list of checksums, if there is one,
-  and HashiCorp's lists with their signature. It never runs a download. A person runs it, reads the change, and tests it.
+  and HashiCorp's lists with their signature. A person runs it, reads the change, and tests it. It runs no download but one: pnpm, in the
+  version that is pinned already, makes the lock file of the packages of DD-52. Those, and the image of Node, are raised here too.
 - **Terraform and its provider have to be named**, since HashiCorp's CI was broken into on 5 December 2026 (HCSEC-2026-64). A
   signature from after that day may prove nothing, until HashiCorp says that its key is safe or has another.
 - **A workflow asks each week what is behind, and keeps one issue about it** (`versions.yml`). It is the only one of rdk's that
@@ -3083,3 +3084,52 @@ wants a name without one. Asking AWS for the zone in `rdk apply` (rule 2).
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
+
+---
+
+## DD-52 — Web apps in TypeScript, and packages in a box
+
+**Decision (the user's, 2026-12-30).** `kind: typescript` is a static web app that the pipeline checks, tests and builds once, from exactly the
+packages in its lock file. The code of a package runs only in a container that has no network, no tokens and nothing to change. The
+design is `docs/superpowers/specs/2026-12-30-typescript-design.md`.
+
+**Why.** An app of this sort has dozens of packages by people whom nobody here knows, and one that is taken over looks first for tokens. In a pipeline
+that deploys, and on the computer of whoever has the AWS login, it would find them.
+
+- **rdk picks the tools, their versions and their settings** (the user's). An app that needs a plugin of Vite or the linter waits for rdk. An app cannot list
+  the tools itself, so that there is one version of each, which rdk was tested with.
+- **The kind makes nothing in AWS**, and no permission. What publishes the app is another kind's work.
+- **The box is the same on a laptop as in the pipeline**: Docker or Podman (the user's), with the image of Node by its hash. No network, no
+  privileges, no variables from outside, a copy of only the app's files that cannot be written to, and limits on memory, processes and the size of a
+  file. Only plain files and directories are copied out, once the container has gone.
+- **`typescript.sh dev` shows the app while somebody works on it** (the user's), and Vite is in the same box, with no network at all. It answers at a Unix
+  socket, in a small volume in memory. A second container has the other end and the only port, on 127.0.0.1. It holds nothing but rdk's relay. So a
+  package finds no gateway, no DNS and no address, and old versions of Docker and Podman give the same box. An internal network of Docker's was the first
+  plan. Docker closes that fully only from version 28, and Podman differently.
+- **pnpm gets the packages, and runs nothing of theirs.** It works in an empty directory with rdk's settings, since a project's own can switch off all
+  that follows. `npm ci` does not hold a lock file to the 7 days.
+- **The lock file is checked twice.** First its text: only exact versions of the npm registry, with a hash. Then pnpm makes it again from what the registry
+  says, and it has to be the same. That finds a package under the name of another, and a hash that was changed.
+- **A version has to be 7 days old**, unless the definition names it, with a reason.
+- **TypeScript itself, pnpm, oxlint, oxfmt and osv-scanner run outside the box**, as they run no package's code. They are programs with a pinned hash, like the
+  other tools (DD-32).
+- **oxlint and not Biome.** Biome did not find an unchecked `any` from `JSON.parse`, or `new Function`.
+- **`.osv-accept` works as `.govulncheck-accept` does.** A malicious package cannot be accepted, and fails even if only the development uses it. Another vulnerability there
+  is a warning, as it is not published.
+- **The build is a job of its own**, apart from that of the Go functions, with no AWS access and no cache. Plans and deployments wait for it. It is skipped if
+  no definition asks for it, and then, and only then, do they go on without it.
+- **The image comes from Docker Hub.** Node's official image is made for there, and a laptop asks for it once for each upgrade.
+- **`RolesVersion` stays as it is.**
+- **There was no live test in AWS** (the user's), as nothing of this is deployed.
+
+**Not chosen.** npm, for the reason above. Running the tests on the computer itself with a list of what is allowed (Node's permissions, or macOS's
+sandbox): neither is meant to hold code that wants out. A container for the pipeline alone: the laptop is where the login is.
+
+**Residual risk / still open.**
+
+- **What the app does in the browser.** A bad package that is published runs in the page. With `dev` that page is in the browser of whoever works on it:
+  it can send out what is typed there, and see the cookies of other programs at `localhost`, as a cookie has no port.
+- **The editor and the hooks** can run a package's code outside the box.
+- **A fault in Docker or Linux** can let code out of a container.
+- **oxfmt is not at version 1**, so an upgrade of rdk may format files differently.
+- The rest is in the [backlog](backlog.md#web-apps-in-typescript-what-is-left).

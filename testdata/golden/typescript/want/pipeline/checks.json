@@ -1,0 +1,23 @@
+{
+  "checks": [
+    "hook-check",
+    "markdown",
+    "secrets",
+    "shell",
+    "ts-lint",
+    "ts-test",
+    "ts-vuln",
+    "workflows"
+  ],
+  "typescript": [
+    {
+      "name": "admin"
+    },
+    {
+      "name": "web",
+      "new_packages": [
+        "react@19.2.9"
+      ]
+    }
+  ]
+}

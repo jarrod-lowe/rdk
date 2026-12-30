@@ -1,0 +1,6 @@
+kind: typescript
+name: web
+description: The web app
+new_packages: # rarely needed
+  - package: react@19.2.9
+    reason: Fixes a security hole
