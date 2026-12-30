@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -113,6 +114,104 @@ func TestListsByType(t *testing.T) {
 	}
 }
 
+// A list of a definition's own, such as the web pages that may use a bucket. An empty one is a
+// value.
+func TestAnOwnListByType(t *testing.T) {
+	type byType = schema.ByType
+	bucket := func(v any) parse.Definition {
+		return parse.Definition{Kind: "s3-bucket", Name: "files", File: "files.yaml", Attrs: map[string]any{"name": "files", "cors_origins": v}}
+	}
+	a, b, none := []string{"https://a.example.com"}, []string{"https://b.example.com", "https://a.example.com"}, []string{}
+	envs := []parse.Definition{env("test", "dev"), env("live", "prod")}
+	for name, tt := range map[string]struct {
+		value      any
+		same       any
+		test, live []string
+	}{
+		"one list":           {a, a, a, a},
+		"one that is empty":  {none, none, none, none},
+		"by type":            {byType{"default": a, "prod": b}, nil, a, b},
+		"by type, and alike": {byType{"dev": a, "prod": a}, a, a, a},
+		"none in prod":       {byType{"dev": a, "prod": none}, nil, a, none},
+	} {
+		table, ds := Resolve(append(slices.Clone(envs), bucket(tt.value)))
+		variables := table.Variables("files")
+		if len(ds) > 0 || len(variables) != 1 {
+			t.Errorf("%s: %+v, %+v", name, variables, ds)
+			continue
+		}
+		v := variables[0]
+		if v.Name != "cors_origins" || v.OnlyForRdk() || v.IsText() || !reflect.DeepEqual(v.Same, tt.same) {
+			t.Errorf("%s: %+v", name, v)
+		}
+		for e, want := range map[string][]string{"test": tt.test, "live": tt.live} {
+			wantVarying := map[string]map[string]any{"files": {"cors_origins": want}}
+			if tt.same != nil {
+				wantVarying = map[string]map[string]any{}
+			}
+			if diff := cmp.Diff(wantVarying, table.Varying(e)); diff != "" {
+				t.Errorf("%s: %s: %s", name, e, diff)
+			}
+		}
+		if table.VariablesVary() != (tt.same == nil) {
+			t.Errorf("%s: VariablesVary() = %v", name, table.VariablesVary())
+		}
+	}
+	for name, tt := range map[string]struct {
+		value       byType
+		code, field string
+	}{
+		"no value for prod":     {byType{"dev": a}, diag.CodeEnvironmentValueMissing, "cors_origins"},
+		"an environment's name": {byType{"default": a, "live": b}, diag.CodeEnvironmentTypeUnknown, "cors_origins.live"},
+	} {
+		defs := append(slices.Clone(envs), bucket(tt.value))
+		if _, ds := Resolve(defs); len(ds) != 1 || ds[0].Code != tt.code || ds[0].Field != tt.field || ds[0].File != "files.yaml" {
+			t.Errorf("%s: %+v", name, ds)
+		}
+		// A module gets it, so it is not among what has to be right before a file is fetched.
+		if ds := CheckOnlyForRdk(defs); len(ds) > 0 {
+			t.Errorf("%s: %+v", name, ds)
+		}
+	}
+}
+
+// With no value at all it is refused before there are environments too.
+func TestAnOwnListWithNoValues(t *testing.T) {
+	d := parse.Definition{Kind: "s3-bucket", Name: "files", File: "files.yaml", Attrs: map[string]any{"name": "files", "cors_origins": schema.ByType{}}}
+	if _, ds := Resolve([]parse.Definition{d}); len(ds) != 1 || ds[0].Code != diag.CodeEnvironmentValueMissing || ds[0].Field != "cors_origins" {
+		t.Errorf("%+v", ds)
+	}
+}
+
+// Only here are the environments known, and so whether a list that names no type reaches prod.
+func TestAPageOfTheDevelopersOwnComputer(t *testing.T) {
+	list := []string{"http://localhost:5173"}
+	for name, tt := range map[string]struct {
+		value any
+		envs  []parse.Definition
+		field string
+	}{
+		"one list":          {list, []parse.Definition{env("test", "dev"), env("live", "prod")}, "cors_origins[0]"},
+		"the default":       {schema.ByType{"default": list}, []parse.Definition{env("live", "prod")}, "cors_origins.default[0]"},
+		"no prod":           {list, []parse.Definition{env("test", "dev"), env("next", "stage")}, ""},
+		"no environments":   {list, nil, ""},
+		"prod has its own":  {schema.ByType{"default": list, "prod": []string{}}, []parse.Definition{env("live", "prod")}, ""},
+		"only in test, dev": {schema.ByType{"dev": list, "prod": []string{}}, []parse.Definition{env("test", "dev"), env("live", "prod")}, ""},
+	} {
+		d := parse.Definition{Kind: "s3-bucket", Name: "files", File: "files.yaml", Attrs: map[string]any{"name": "files", "cors_origins": tt.value}}
+		_, ds := Resolve(append(tt.envs, d))
+		if tt.field == "" {
+			if len(ds) > 0 {
+				t.Errorf("%s: %+v", name, ds)
+			}
+			continue
+		}
+		if len(ds) != 1 || ds[0].Code != diag.CodeCORSOrigin || ds[0].Field != tt.field || ds[0].File != "files.yaml" || !strings.Contains(ds[0].Summary, "in live") {
+			t.Errorf("%s: %+v", name, ds)
+		}
+	}
+}
+
 func TestAListByTypeThatIsWrong(t *testing.T) {
 	list := []string{"https://a.example.com/"}
 	for name, tt := range map[string]struct {
@@ -176,7 +275,8 @@ func TestVariablesThatAreWrong(t *testing.T) {
 
 // The module of a kind with variables by type must take them, as text, in an input with the
 // field's name, and those of a list's objects as a map by their place. One with values by type in
-// the objects of a map must take those as they are, in the same place. Nothing else may be by
+// the objects of a map must take those as they are, in the same place, and so must one with a list of
+// its own by type. Nothing else may be by
 // type, as nothing else is looked at here.
 func TestKindsWithItemsByType(t *testing.T) {
 	if schema.DefaultType != policy.Default {
@@ -231,7 +331,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 			nested(k, i)
 		}
 	}
-	found, lists := 0, 0
+	found, lists, ownLists := 0, 0, 0
 	for _, k := range kind.All() {
 		for _, f := range k.Schema().Fields {
 			if f.Type == schema.ListType && f.Item.Type == schema.ObjectType && f.Item.Fields[0].ByType {
@@ -247,7 +347,18 @@ func TestKindsWithItemsByType(t *testing.T) {
 			if !f.ByType {
 				continue
 			}
-			if f.Type == schema.StringType || f.Type == schema.ListType { // no module gets it: only rdk has a use for it
+			if f.Type == schema.StringType || f.OnlyForRdk { // no module gets it: only rdk has a use for it
+				if !strings.Contains(f.Description, "type of environment") {
+					t.Errorf("%s: the description of %s does not say that it can be by type", k.Name(), f.Name)
+				}
+				continue
+			}
+			if f.Type == schema.ListType { // it is one input, with the field's name
+				ownLists++
+				inputs, err := k.(kind.Module).ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: reference})
+				if err != nil || inputs[f.Name] != reference {
+					t.Errorf("%s: %s is %v in the module's input: %v", k.Name(), f.Name, inputs[f.Name], err)
+				}
 				if !strings.Contains(f.Description, "type of environment") {
 					t.Errorf("%s: the description of %s does not say that it can be by type", k.Name(), f.Name)
 				}
@@ -270,7 +381,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 			}
 		}
 	}
-	if found == 0 || lists == 0 {
+	if found == 0 || lists == 0 || ownLists == 0 {
 		t.Error("no kind has variables, or a list, by type, so this tested nothing")
 	}
 }

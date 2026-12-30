@@ -119,3 +119,48 @@ func TestASettingThatIsOff(t *testing.T) {
 		})
 	}
 }
+
+// A list of a definition's own is an input like any other: a reference if it differs. The README
+// lists it, as no other part of it has a bucket's settings.
+func TestAnOwnListByType(t *testing.T) {
+	build := func(v any) map[string]string {
+		defs := namedDefs(envDef("dev", "dev"), envDef("live", "prod"))
+		for _, d := range defs {
+			if d.Kind == "s3-bucket" {
+				d.Attrs["cors_origins"] = v
+			}
+		}
+		return buildFiles(t, defs, tableFor("dev", "live"))
+	}
+	bucket := func(files map[string]string) (string, any) {
+		for name, m := range parseJSON(t, files["rdk-managed/terraform/main.tf.json"])["module"].(map[string]any) {
+			if v, ok := m.(map[string]any)["cors_origins"]; ok {
+				return name, v
+			}
+		}
+		return "", nil
+	}
+	files := build(schema.ByType{"dev": []string{"https://a.example.com", "http://localhost:5173"}, "prod": []string{}})
+	name, v := bucket(files)
+	if want := `${var.settings["` + name + `"]["cors_origins"]}`; v != want {
+		t.Errorf("the module gets %v, want %s", v, want)
+	}
+	for env, want := range map[string][]any{"dev": {"https://a.example.com", "http://localhost:5173"}, "live": {}} {
+		got := parseJSON(t, files["rdk-managed/terraform/environments/"+env+".tfvars.json"])["settings"]
+		if diff := cmp.Diff(map[string]any{name: map[string]any{"cors_origins": want}}, got); diff != "" {
+			t.Errorf("%s: %s", env, diff)
+		}
+	}
+	if want := "- `" + name + "`: `cors_origins` is `https://a.example.com, http://localhost:5173` in `dev`, empty in `live` (from `rdk/"; !strings.Contains(files["rdk-managed/README.md"], want) {
+		t.Errorf("the README lacks %s", want)
+	}
+	for name, v := range map[string]any{"one list": []string{"https://a.example.com"}, "alike": schema.ByType{"default": []string{"https://a.example.com"}}} {
+		files := build(v)
+		if _, got := bucket(files); !cmp.Equal(got, []any{"https://a.example.com"}) {
+			t.Errorf("%s: the module gets %v", name, got)
+		}
+		if strings.Contains(files["rdk-managed/README.md"], "## Variables that differ") || strings.Contains(files["rdk-managed/terraform/variables.tf.json"], `"settings"`) {
+			t.Errorf("%s: it is among what differs", name)
+		}
+	}
+}

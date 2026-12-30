@@ -97,7 +97,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "Where the app's settings are, such as the address of its API: an https address of one JSON object, with no ? or # in it. Or one for each type of environment: { default: <address>, prod: <address> }. " +
 					"Each deployment downloads it, checks it, and publishes it beside the app. Everyone who opens the app can read it. The app's own example of it is typescript/<name>/" + SampleFile + ".",
 				Example: "https://core.example.com/web-settings.json"},
-			{Name: allowedField, Type: schema.ListType, ByType: true, Unique: true, NotEmpty: true, MaxItems: maxAllowed, Needs: SourceField,
+			{Name: allowedField, Type: schema.ListType, ByType: true, OnlyForRdk: true, Unique: true, NotEmpty: true, MaxItems: maxAllowed, Needs: SourceField,
 				Item:        &schema.Field{Type: schema.StringType, MaxLen: maxAddress, Description: "One address.", Example: "https://api.example.com/v1"},
 				Description: "Which addresses the settings may have in them: https or wss, with a port and a path if you like. One with a path allows that path and all below it. One list, or a list for each type of environment. A deployment stops if any other address is there.",
 				Example:     "[https://api.example.com]"},

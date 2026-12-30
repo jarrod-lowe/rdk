@@ -161,7 +161,7 @@ func TestTheTerraformOfAnAppWithSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for file, content := range m.Files() {
-		if strings.HasPrefix(file, "rdk-managed/terraform/") && strings.Contains(string(content), "example.com") {
+		if strings.HasPrefix(file, "rdk-managed/terraform/") && (strings.Contains(string(content), "a.example.com") || strings.Contains(string(content), "b.example.com")) {
 			t.Errorf("%s has an address of the settings", file)
 		}
 	}

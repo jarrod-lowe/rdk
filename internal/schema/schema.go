@@ -239,6 +239,9 @@ type Field struct {
 	// mapping with a list for each type. That reaches ModuleCall as a list, or a reference
 	// to one.
 	//
+	// So it is for a kind's own ListType field of texts, such as the web pages that may use a
+	// bucket (DD-57). An empty list is a value, unless the field is NotEmpty.
+	//
 	// It also marks a ScalarType setting of the objects in such a map, such as the limit of an
 	// alarm: one value, or a value for each type. It reaches ModuleCall as text, or a reference.
 	//
@@ -249,7 +252,15 @@ type Field struct {
 	// value is then one text, or a text for each type of environment. ModuleCall gets such a
 	// list as a map of the objects, by their place in the list ("0", "1"), so that each value has a
 	// path of its own among the settings.
+	//
+	// And it is for a kind's own StringType field that only rdk has a use for, such as where a
+	// document is (DD-48). ModuleCall gets that as the definition has it.
 	ByType bool
+
+	// OnlyForRdk is for a kind's own ListType field that is ByType: no module gets it, as only rdk or
+	// its pipeline has a use for it, such as the addresses that an app's settings may have (DD-59).
+	// A StringType field of a kind's own that is ByType is always so.
+	OnlyForRdk bool
 
 	// Unique, on a ListType field, rejects a value that appears twice.
 	Unique bool
@@ -313,6 +324,9 @@ type Fact struct {
 // policies have had their say, for the rules that a kind has for them together.
 type Settings struct {
 	Where string // "in prod", for a message
+	// Type is the type of the environment. It is empty while the project has none, when these are
+	// the settings for each type that there could be.
+	Type string
 	// Values is by SettingName. One that has no value here is absent.
 	Values map[string]any
 	// Origins is where a policy says each value, by SettingName. One that a policy does not
