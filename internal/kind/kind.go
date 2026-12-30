@@ -7,11 +7,14 @@ package kind
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -290,6 +293,29 @@ func AlarmsOf(k Kind, attrs map[string]any) bool {
 	return ok && a.MakesAlarms(attrs)
 }
 
+// InputHelperFunction is the module input of a HelperUser that receives the function's name. The spine fills it.
+const InputHelperFunction = "helper_function"
+
+// HelperUser is an optional capability of a Resource: its module needs a function of rdk's own, which
+// the project has once, for all the definitions that need it (DD-65). The root calls the function's
+// module beside theirs, so it comes with the first of them and goes with the last.
+type HelperUser interface {
+	Resource
+	Helper() helper.Helper
+}
+
+// HelpersOf is the helpers that definitions of these kinds need, each once, sorted by name.
+func HelpersOf(kinds []Kind) []helper.Helper {
+	var out []helper.Helper
+	for _, k := range kinds {
+		if u, ok := k.(HelperUser); ok {
+			out = append(out, u.Helper())
+		}
+	}
+	slices.SortFunc(out, func(a, b helper.Helper) int { return strings.Compare(a.Name, b.Name) })
+	return slices.CompactFunc(out, func(a, b helper.Helper) bool { return a.Name == b.Name })
+}
+
 // The module inputs that the spine fills for a ZoneKeeper, and the outputs that the module of a
 // DomainUser has for it. The two inputs with records are apart as a name's address is known only
 // once its certificate is proved: in one input they would be a cycle.
@@ -515,6 +541,18 @@ type ConnectionChecker interface {
 type LimitEntryChecker interface {
 	Target
 	CheckLimitEntry(settings map[string]any) *schema.FieldError
+}
+
+// CodeForConsumer is an optional capability of a Target: a function that connects to it gets code
+// for that, which this kind writes and not the function's own (DD-61).
+type CodeForConsumer interface {
+	Target
+	// GenerateForConsumer emits the code for one function, once: targets are all of this kind that
+	// it connects to, in the graph's order.
+	GenerateForConsumer(function string, targets []emit.Connected, ctx emit.Context, out emit.Emitter) error
+	// ConsumerGoRequires is the modules that this code imports directly. A project with no
+	// function that connects to the kind is not asked for them.
+	ConsumerGoRequires() []emit.GoRequire
 }
 
 // OfferOf is what a definition of kind k with these attributes offers. ok is false

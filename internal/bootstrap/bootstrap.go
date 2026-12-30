@@ -26,7 +26,7 @@ import (
 var commentedRoles []byte
 
 // rolesTemplate is what a repository's roles.yaml is made from: ours without its comments,
-// which are a third of it, as CloudFormation limits the size (MaxTemplate). The first line
+// which are a third of it. The first line
 // says where they are.
 var rolesTemplate = append([]byte("# Made by rdk. What each part is for is in the comments of rdk's own copy:\n"+
 	"# https://github.com/jarrod-lowe/rdk/blob/main/internal/bootstrap/static/roles.yaml\n"),
@@ -52,8 +52,8 @@ func withoutComments(source []byte) []byte {
 }
 
 // indentLess is the same YAML with the least indentation: a space for each level, and none for
-// a list below its key. With permissions of its own, a repository's roles.yaml has little room
-// left (MaxTemplate), and a sixth of it was indentation. It takes what rdk writes, where a
+// a list below its key. That was needed while the limit was 51,200 bytes (DD-68), and undoing it would
+// only change every project's template. It takes what rdk writes, where a
 // text of several lines is not one whose own spaces matter, and tabs are nowhere.
 func indentLess(source []byte) []byte {
 	type level struct{ was, is int }
@@ -133,9 +133,11 @@ func hashOf(b []byte) string {
 // that sends one (DD-60). Version 23's can neither make a dashboard nor read one (DD-62). Those of
 // versions before 26 do not let the tests in a browser log in with another project's test login (DD-63). Version
 // 26's know nothing of domain names: no certificate, no record and no role that reaches a zone
-// elsewhere (DD-55). Version 29's can neither make a vector bucket nor let a function use one (DD-67). Nothing
-// here has the numbers from 18 to 22, 24, 27, 28, and 30 to 34, which other changes had taken.
-const RolesVersion = 35
+// elsewhere (DD-55). Version 29's can neither make a secret nor let a function read one (DD-61).
+// Version 30's boundary refuses rdk's own function the numbers of CDNs (DD-65). Version 32's can
+// neither make a vector bucket nor let a function use one (DD-67). Nothing here has the numbers from
+// 18 to 22, 24, 27, 28 and 31.
+const RolesVersion = 33
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

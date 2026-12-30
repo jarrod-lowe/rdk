@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -232,6 +233,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- SQS queues, and the event source mappings that give their messages to this environment's\n  functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin\n  access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
+			b.WriteString("- secrets in Secrets Manager. Use `kind: secret`, and never let a module set a value: it would be in\n  Terraform's state. One can be deleted only while it has the tag `rdk:deletable`, with the value `true`,\n  and with AWS's 30 days to restore it\n")
 			b.WriteString("- API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a\n  `target`. Without a check of the caller, a call is open to everybody\n")
 			b.WriteString("- AppSync Events APIs, by their tags alone, with their namespaces and data sources. A data source's\n  name has `_` where the others have `-`\n")
 			b.WriteString("- IAM roles that Lambda or AppSync uses, with `rdk`'s path and permissions boundary\n\n")
@@ -245,7 +247,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, the project's buckets, vector buckets, tables, queues, functions and live updates, HTTP APIs, and models through the project's own Bedrock application\n")
+			b.WriteString("traces, the project's buckets, vector buckets, tables, queues, secrets, functions and live updates, HTTP APIs, and models through the project's own Bedrock application\n")
 			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
@@ -549,7 +551,7 @@ func deploymentsSection() string {
 // namesSection lists each resource's physical names per environment, with the
 // label the kind gave each name. The names are literals known at generate
 // time, so they may appear here. Empty when no resource has a name.
-func namesSection(envs []naming.Environment, names naming.Table) string {
+func namesSection(envs []naming.Environment, names naming.Table, helpers []helper.Helper) string {
 	resources := map[string]bool{}
 	for _, e := range envs {
 		for _, r := range names.Resources(e.Name) {
@@ -576,6 +578,11 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 			return slices.ContainsFunc(names.Names(e.Name, r), func(it naming.Item) bool { return it.Theirs })
 		}) {
 			b.WriteString("Another project makes these, under the names that this project's naming policy gives them.\n\n")
+		}
+		for _, h := range helpers {
+			if h.Call() == r {
+				b.WriteString("rdk adds this function by itself. It " + h.Does + ".\n\n")
+			}
 		}
 		for _, e := range envs {
 			items := names.Names(e.Name, r)
@@ -1045,7 +1052,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates and roles, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates and roles,\nmake and delete its secrets, but not read or replace their values, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {

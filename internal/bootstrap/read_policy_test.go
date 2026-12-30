@@ -104,6 +104,7 @@ func readCalls() []policyCase {
 		{"dashboard", "cloudwatch:GetDashboard", dashboardARN + "acme-dev-health", dashboardARN + "payroll"},
 		{"vector bucket", "s3vectors:GetVectorBucket s3vectors:ListTagsForResource", vectorARN + "acme-dev-search", vectorARN + "payroll"},
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
+		{"secret", "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", secretARN + "payroll-AbCdEf"},
 		{"function of a CDN", "cloudfront:DescribeFunction cloudfront:GetFunction cloudfront:ListTagsForResource", edgeARN + "acme-dev-site", edgeARN + "payroll"},
 		{"firewall", "wafv2:GetWebACL wafv2:ListTagsForResource", wallARN + "acme-dev-site/0f", wallARN + "payroll/0f"},
 	} {

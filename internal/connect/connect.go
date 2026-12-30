@@ -622,11 +622,15 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 	}
 	for _, need := range o.Requires {
 		if !offer.Has(caps, need) {
+			hint := "connect from a kind that has the capability, or remove the connection"
+			if need == offer.Secret {
+				hint = "connect a lambda to it: only the code of a function can read a secret"
+			}
 			return fail(diag.Diagnostic{
 				Code: diag.CodeConnectionCapabilityMissing, File: c.File, Field: field,
 				Summary: fmt.Sprintf("%q connects %q (kind %q) to %q (kind %q), whose offer needs the consumer to have the %q capability",
 					field, c.Name, c.Kind, cn.Target, t.Kind, string(need)),
-				Hint: "connect from a kind that has the capability, or remove the connection",
+				Hint: hint,
 			})
 		}
 	}

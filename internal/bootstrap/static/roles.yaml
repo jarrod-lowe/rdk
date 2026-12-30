@@ -171,6 +171,8 @@ Resources:
           # The ARN of a model's profile, an API or an event source mapping has only an id, so
           # the tags hold it. The settings of one that has neither tag can be read.
           # apigateway:GET reads the keys of REST APIs too, but not below /apis.
+          # A secret's settings say when there was a value, which the pipeline looks at after a
+          # deployment, and never the value (DD-61). Its own policy is one that rdk never makes.
           - Sid: ReadOwnSettings
             Effect: Allow
             Action:
@@ -187,8 +189,8 @@ Resources:
               - logs:List*
               - s3:Get*
               - s3:List*
-              - s3vectors:GetVectorBucket
-              - s3vectors:ListTagsForResource
+              - secretsmanager:DescribeSecret
+              - secretsmanager:GetResourcePolicy
               - sqs:Get*
               - sqs:List*
             Resource:
@@ -201,7 +203,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
               - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
             Condition:
               StringEqualsIfExists:
@@ -511,13 +513,19 @@ Resources:
             Statement:
               # "If exists" as in ReadOwnSettings. The ARN of an API has only an id, so the settings of
               # one with neither tag can be read. Never ListApiKeys, which shows the keys themselves.
+              # The settings and tags of vector buckets too, and never an index or a vector (DD-67). They are
+              # here as the room in ReadPolicy is for what definitions add.
               - Sid: ReadLiveUpdates
                 Effect: Allow
                 Action:
                   - appsync:GetApi
                   - appsync:GetChannelNamespace
                   - appsync:ListTagsForResource
-                Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+                  - s3vectors:GetVectorBucket
+                  - s3vectors:ListTagsForResource
+                Resource:
+                  - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+                  - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
                 Condition:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -639,13 +647,18 @@ Resources:
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # Live updates (DD-60). The same as the plan role has, where it is explained. A test
           # compares them.
+          # Vector buckets are in it as well (DD-67).
           - Sid: ReadLiveUpdates
             Effect: Allow
             Action:
               - appsync:GetApi
               - appsync:GetChannelNamespace
               - appsync:ListTagsForResource
-            Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+              - s3vectors:GetVectorBucket
+              - s3vectors:ListTagsForResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+              - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1056,6 +1069,12 @@ Resources:
               # matches a slash, and so the indexes in the bucket too: no action on an index may be
               # here, nor a wildcard that has one. AWS deletes no bucket that still has an index.
               #
+              # Of Secrets Manager's, only what makes an empty secret and tags it (DD-61). Never
+              # UpdateSecret, which can also replace the value, PutSecretValue,
+              # UpdateSecretVersionStage, which brings an old one back, or PutResourcePolicy, which
+              # says who may read it. DeleteOwnSecrets has the rest. A new secret can be made with a
+              # value, which IAM cannot see, and which rdk's module never gives.
+              #
               # Of CloudWatch's, only those for an alarm that is there. PutOwnAlarms makes and
               # changes one. logs:* has the metric filters of the project's own log groups.
               - Sid: ChangeOwn
@@ -1084,6 +1103,9 @@ Resources:
                   - s3vectors:UntagResource
                   - iam:TagRole
                   - iam:UntagRole
+                  - secretsmanager:CreateSecret
+                  - secretsmanager:TagResource
+                  - secretsmanager:UntagResource
                   - ssm:AddTagsToResource
                   - ssm:DeleteParameter
                   - ssm:PutParameter
@@ -1104,6 +1126,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
                   - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
                 Condition:
@@ -1225,6 +1248,21 @@ Resources:
                 Effect: Allow
                 Action: s3:DeleteObject
                 Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              # Secrets Manager has no protection from deletion either, so the tag is it, as for a queue
+              # (DeleteOwnQueues). AWS keeps a secret for the days that the request says, and an
+              # administrator can restore it until then. So the request has to say 30, which is the most.
+              # One to delete it at once says none, and is refused. (DD-61. DeployPolicy has no room for it.)
+              - Sid: DeleteOwnSecrets
+                Effect: Allow
+                Action: secretsmanager:DeleteSecret
+                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+                Condition:
+                  NumericEquals:
+                    secretsmanager:RecoveryWindowInDays: "30"
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                    aws:ResourceTag/rdk:deletable: "true"
         # Whatever the statements above, or another policy, allow.
         - PolicyName: guard-rdk
           PolicyDocument:
@@ -1409,22 +1447,25 @@ Resources:
               - logs:CreateLogStream
               - logs:PutLogEvents
             Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-          # X-Ray has no resources to name. These are AWSXRayDaemonWriteAccess's.
-          - Sid: SendTraces
+          # AWS has no resource to name for any of these. They are one statement, as the template has
+          # little room left.
+          # - What rdk's own function reads for the alarms of CDNs, whose numbers are in another
+          #   region (DD-65). There are no tags for it either, so it is every number of the account.
+          #   It shows numbers only: no log, and nothing of what is stored. No connection
+          #   grants it, and a definition's `access` with it still needs approval.
+          # - A function with limits asks for credentials that can do less than its role (DD-37). The
+          #   call can only narrow. Those credentials have this boundary too.
+          # - Traces to X-Ray. These are AWSXRayDaemonWriteAccess's.
+          - Sid: NoResourceToName
             Effect: Allow
             Action:
+              - cloudwatch:GetMetricStatistics
+              - sts:GetScopedCredentials
               - xray:GetSamplingRules
               - xray:GetSamplingStatisticSummaries
               - xray:GetSamplingTargets
               - xray:PutTelemetryRecords
               - xray:PutTraceSegments
-            Resource: "*"
-          # A function with limits asks for credentials that can do less than its role
-          # (DD-37). The call has no resource to name, and can only narrow. Those
-          # credentials have this boundary too.
-          - Sid: LimitCallers
-            Effect: Allow
-            Action: sts:GetScopedCredentials
             Resource: "*"
           # What connections to buckets grant. "If exists", because a new bucket's
           # tags do not count until its access control by tag is on. Another
@@ -1501,6 +1542,18 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What connections to secrets grant (DD-61): the value in use and the one before it, and
+          # no older one. A call that names neither label is refused. A secret's tags count from the
+          # start.
+          - Sid: ReadOwnSecrets
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                secretsmanager:VersionStage: [AWSCURRENT, AWSPREVIOUS]
           # What connections to models grant, in any region. A profile's ARN has no name
           # in it, so its tags alone say whose it is, and they are there from the start.
           - Sid: UseOwnModels
@@ -1597,7 +1650,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "35"
+    Value: "33"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

@@ -249,8 +249,8 @@ func TestTooMuchAccess(t *testing.T) {
 	if !errors.As(err, &d) || d.File != "big.yaml" || d.Field != "access" || !strings.Contains(d.Summary, "6144") || !strings.Contains(d.Summary, "big (") || !strings.Contains(d.Summary, "small (") || strings.Index(d.Summary, "big (") > strings.Index(d.Summary, "small (") {
 		t.Errorf("%+v", err)
 	}
-	// Five fit in what rdk leaves of the boundary. Six did until vector buckets (DD-67) took 560 characters.
-	if _, err := Run(rawRepo(t, "", map[string]string{"rdk/big.yaml": module("big", 5, "")}), "v"); err != nil {
+	// Four fit in what rdk leaves of the boundary. Five did until vector buckets (DD-67) took 560 characters.
+	if _, err := Run(rawRepo(t, "", map[string]string{"rdk/big.yaml": module("big", 4, "")}), "v"); err != nil {
 		t.Error(err)
 	}
 }

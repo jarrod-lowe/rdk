@@ -279,6 +279,8 @@ const (
 	CodeQueueMethodClash     = "queue-method-clash"
 	CodeQueueSender          = "queue-sender"
 
+	CodeSecretNameClash = "secret-name-clash"
+
 	CodeLiveUpdatesName            = "live-updates-name"
 	CodeLiveUpdatesChannel         = "live-updates-channel"
 	CodeLiveUpdatesFunctionUnknown = "live-updates-function-unknown"
@@ -356,7 +358,7 @@ var all = []string{
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
-	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
+	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender, CodeSecretNameClash,
 	CodeLiveUpdatesName, CodeLiveUpdatesChannel, CodeLiveUpdatesFunctionUnknown, CodeLiveUpdatesFunctionTypes, CodeLiveUpdatesFunctionShared,
 	CodeCDNBucket, CodeCDNStorage,
 	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves, CodeAppAddress, CodeAppSampleMissing,

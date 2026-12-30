@@ -4,4 +4,4 @@
 
   A function that connects to a vector bucket names a profile: `search`, `fill`, `make-indexes`, `delete-indexes` or `list-indexes`. `index` holds it to some indexes, and works in `limits`, so that each caller can search only their own. The README has examples.
 
-  rdk's part of the permissions boundary is 560 characters longer, and its part of the policy for reading 154. A repository whose modules ask for a lot in `access` or `permissions` may now have too much: `rdk apply` then says so, and by how much.
+  rdk's part of the permissions boundary is 560 characters longer. A repository whose modules ask for a lot in `access` may now have too much: `rdk apply` then says so, and by how much.

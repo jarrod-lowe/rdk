@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-const firstDeploy = "cloudformation deploy"
-
 // twoRegions is the sample with stage in a second region of the same account.
 func twoRegions(t *testing.T) []fakeDeployment {
 	t.Helper()
@@ -48,7 +46,7 @@ func TestNothingIsChangedUntilEveryStackIsChecked(t *testing.T) {
 			if r.code == 0 || !strings.Contains(out, c.says) {
 				t.Errorf("exit %d, want %q in:\n%s", r.code, c.says, out)
 			}
-			if strings.Contains(r.calls, firstDeploy) || strings.Contains(r.calls, "termination-protection") {
+			if somethingChanged(r.calls) {
 				t.Errorf("something was changed:\n%s", r.calls)
 			}
 		})
@@ -60,11 +58,11 @@ const stageElsewhere = "--region eu-west-1 --stack-name acme-stage-rdk-bootstrap
 func TestEveryQuestionComesBeforeTheFirstChange(t *testing.T) {
 	t.Parallel()
 	r := runWith(t, options{permissions: policyOf(t, queueGrant), deployments: twoRegions(t), answers: "yes\nyes\n"})
-	before, after, _ := strings.Cut(r.calls, firstDeploy)
-	if r.code != 0 || strings.Count(before, "validate-policy") != 2 || strings.Contains(after, "describe-") || strings.Contains(after, "list-") || strings.Contains(after, "validate-policy") {
+	before, after, _ := strings.Cut(r.calls, accountDeploy)
+	if r.code != 0 || strings.Count(before, "validate-policy") != 2 || strings.Contains(after, "describe-stacks") || strings.Contains(after, "list-") || strings.Contains(after, "validate-policy") {
 		t.Errorf("exit %d:\n%s\n%s", r.code, r.stdout+r.stderr, r.calls)
 	}
-	if n := strings.Count(r.calls, firstDeploy); n != 4 {
+	if n := deployed(r.calls); n != 4 {
 		t.Errorf("%d stacks deployed, want 4:\n%s", n, r.calls)
 	}
 	last := strings.LastIndex(r.stdout, "Type yes")
@@ -104,7 +102,7 @@ func TestWhatWasShownIsDeployed(t *testing.T) {
 	t.Parallel()
 	r := runWith(t, options{permissions: policyOf(t, queueGrant), deployments: twoRegions(t), args: []string{"--allow-new"}},
 		rule{match: validator, out: `{"findings":[]}`, do: `(cd "$DIR" && for f in roles.yaml account.yaml ../permissions.json ../../deployments/*/*/*.json bootstrap.sh; do echo swapped > "$f"; done)`})
-	if r.code != 0 || strings.Count(r.calls, firstDeploy) != 4 {
+	if r.code != 0 || deployed(r.calls) != 4 {
 		t.Fatalf("exit %d:\n%s\n%s", r.code, r.stdout+r.stderr, r.calls)
 	}
 	for _, f := range []string{"roles.yaml", "account.yaml"} {
@@ -134,7 +132,7 @@ func TestAStackThatChangedMeanwhile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := runWith(t, options{}, c.r)
 			if !c.stops {
-				if r.code != 0 || strings.Count(r.calls, firstDeploy) != 3 {
+				if r.code != 0 || deployed(r.calls) != 3 {
 					t.Errorf("exit %d:\n%s", r.code, r.stderr)
 				}
 				return
@@ -143,7 +141,7 @@ func TestAStackThatChangedMeanwhile(t *testing.T) {
 			if name == "cannot be asked" {
 				want = "cannot look up stack acme-stage-rdk-bootstrap"
 			}
-			if r.code == 0 || !strings.Contains(r.stderr, want) || strings.Contains(r.calls, firstDeploy) || strings.Contains(r.calls, "termination-protection") {
+			if r.code == 0 || !strings.Contains(r.stderr, want) || somethingChanged(r.calls) {
 				t.Errorf("exit %d, want %q:\n%s\n%s", r.code, want, r.stderr, r.calls)
 			}
 		})
@@ -156,8 +154,8 @@ func TestAFailureHalfWaySaysWhatIsDeployed(t *testing.T) {
 	for match, want := range map[string]string{
 		"deploy --region ap-southeast-2 --stack-name rdk-terraform-state": "the stack " + account + " was not deployed. Done before it: none. Not reached: " + dev + ", " + stage + ".",
 		"termination-protection": "the termination protection of the stack " + account + " was not turned on. Done before it: none. Not reached: " + dev + ", " + stage + ".",
-		"deploy --region ap-southeast-2 --stack-name acme-dev-rdk-bootstrap":   "the stack " + dev + " was not deployed. Done before it: " + account + ". Not reached: " + stage + ".",
-		"deploy --region ap-southeast-2 --stack-name acme-stage-rdk-bootstrap": "the stack " + stage + " was not deployed. Done before it: " + account + ", " + dev + ". Not reached: none.",
+		"create-change-set --region ap-southeast-2 --stack-name acme-dev-rdk-bootstrap": "the stack " + dev + " was not deployed. Done before it: " + account + ". Not reached: " + stage + ".",
+		"changeSet/acme-stage-rdk-bootstrap/1 --query":                                  "the stack " + stage + " was not deployed. Done before it: " + account + ", " + dev + ". Not reached: none.",
 	} {
 		r := runWith(t, options{}, rule{match: match, err: "AccessDenied by AWS", rc: 255})
 		if r.code == 0 || !strings.Contains(r.stderr, "AccessDenied by AWS") || !strings.Contains(r.stderr, want) || !strings.Contains(r.stderr, "run this again") || strings.Contains(r.stdout, "is complete") {

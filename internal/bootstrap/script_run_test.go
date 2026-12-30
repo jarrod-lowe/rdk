@@ -187,6 +187,14 @@ func runWith(t *testing.T, o options, rules ...rule) result {
 	// fake keeps a copy, and its mode and its directory's, for the test.
 	fake.WriteString(`#!/bin/sh
 echo "$*" >> "$AWS_CALLS"
+# option NAME ARGUMENTS: what follows the name.
+option() {
+  name=$1
+  while [ $# -gt 1 ]; do
+    shift
+    [ "$1" != "$name" ] || { printf '%s' "$2"; return; }
+  done
+}
 for a in "$@"; do
   case $a in
     roles.yaml | account.yaml | */roles.yaml | */account.yaml) cat "$a" >> "$AWS_KEPT/$(basename "$a")" ;;
@@ -205,6 +213,14 @@ case "$*" in
 		rule{match: "sts get-caller-identity", out: o.caller},
 		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"},
 		rule{match: "--query Stacks[0].Parameters --output json", out: "[]"},
+		// The bucket keeps the last template that it got, whose version is v and a number and a "+", and CloudFormation holds that in every change
+		// set, each of which is ready at once and has the stack's name in its ARN.
+		rule{match: "s3api put-object", do: `cat "$(option --body "$@")" > "$AWS_SENT"
+printf '{"ETag": "x", "VersionId": "v%s+"}\n' "$(grep -c put-object "$AWS_CALLS")"`},
+		rule{match: "cloudformation create-change-set", do: `at=arn:aws:cloudformation:$(option --region "$@"):111111111111 stack=$(option --stack-name "$@")
+printf '{"Id": "%s:changeSet/%s/1", "StackId": "%s:stack/%s/1"}\n' "$at" "$stack" "$at" "$stack"`},
+		rule{match: "cloudformation describe-change-set", out: `["CREATE_COMPLETE", null]`},
+		rule{match: "cloudformation get-template", do: `jq -Rs '{TemplateBody: .}' "$AWS_SENT"`},
 		// Unless a test says otherwise, no stack exists yet. Nor does the topic for alarms that
 		// older versions of rdk made.
 		rule{match: oldStack, err: missing, rc: 254},
@@ -226,7 +242,7 @@ case "$*" in
 		cmd.Stdin = strings.NewReader(o.answers)
 	}
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"AWS_CALLS="+log, "AWS_MODES="+modes, "AWS_DIRS="+dirs, "AWS_KEPT="+kept, "DIR="+dir)
+		"AWS_CALLS="+log, "AWS_MODES="+modes, "AWS_DIRS="+dirs, "AWS_KEPT="+kept, "AWS_SENT="+filepath.Join(work, "sent"), "DIR="+dir)
 	var stderrBuf, stdoutBuf bytes.Buffer
 	cmd.Stderr, cmd.Stdout = &stderrBuf, &stdoutBuf
 	res := result{params: map[string]string{}}
@@ -296,6 +312,23 @@ func writeDig(t *testing.T, bin string, dns map[string]string) {
 	if err := testfile.Write(filepath.Join(bin, "dig"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// How the calls begin that change a stack: the account's with one call, and a roles stack by a
+// change set.
+const (
+	accountDeploy = "cloudformation deploy"
+	rolesDeploy   = "cloudformation execute-change-set"
+)
+
+// deployed is how many stacks were deployed.
+func deployed(calls string) int {
+	return strings.Count(calls, accountDeploy) + strings.Count(calls, rolesDeploy)
+}
+
+// somethingChanged says whether a call changes anything in the account.
+func somethingChanged(calls string) bool {
+	return deployed(calls) > 0 || strings.Contains(calls, "s3api put-object") || strings.Contains(calls, "create-change-set") || strings.Contains(calls, "termination-protection")
 }
 
 const (
@@ -370,7 +403,7 @@ func TestScriptFailsLoudly(t *testing.T) {
 			if tc.notErr != "" && strings.Contains(stderr, tc.notErr) {
 				t.Errorf("stderr has %q:\n%s", tc.notErr, stderr)
 			}
-			if !tc.deployed && strings.Contains(calls, "cloudformation deploy") {
+			if !tc.deployed && somethingChanged(calls) {
 				t.Errorf("deployed after a failure:\n%s", calls)
 			}
 		})
@@ -408,14 +441,14 @@ func TestScriptCarriesOn(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit %d:\n%s", code, stderr)
 			}
-			deployed := strings.Contains(calls, "--template-file account.yaml")
-			if deployed != (tc.wantParams != "") || (deployed && !strings.Contains(calls, "/"+tc.wantParams+".json")) {
+			made := strings.Contains(calls, "--template-file account.yaml")
+			if made != (tc.wantParams != "") || (made && !strings.Contains(calls, "/"+tc.wantParams+".json")) {
 				t.Errorf("want account parameters %q; calls:\n%s", tc.wantParams, calls)
 			}
-			if _, ok := r.params[tc.wantParams+".json"]; deployed && !ok {
+			if _, ok := r.params[tc.wantParams+".json"]; made && !ok {
 				t.Errorf("the parameters file %s.json was not there when aws read it: %v", tc.wantParams, r.params)
 			}
-			if !strings.Contains(calls, "--template-file roles.yaml") {
+			if !strings.Contains(calls, rolesDeploy) {
 				t.Errorf("roles stacks not deployed:\n%s", calls)
 			}
 		})
@@ -442,7 +475,7 @@ func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, stderr)
 		}
-		if !strings.Contains(calls, "--template-file roles.yaml") {
+		if !strings.Contains(calls, rolesDeploy) {
 			t.Errorf("roles stack not deployed:\n%s", calls)
 		}
 	})
@@ -450,31 +483,31 @@ func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
 		code, stderr, calls := runScript(t,
 			rule{match: rolesStatus, err: "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id acme-dev-rdk-bootstrap does not exist", rc: 254},
 			rule{match: statusCall, out: "CREATE_COMPLETE"}, rule{match: tagCall, out: "standard@1"}, rule{match: outputCall, out: "None"})
-		if code != 0 || !strings.Contains(calls, "--template-file roles.yaml") || strings.Contains(calls, "acme-dev-rdk-bootstrap --query Stacks[0].Parameters") {
+		if code != 0 || !strings.Contains(calls, rolesDeploy) || strings.Contains(calls, "acme-dev-rdk-bootstrap --query Stacks[0].Parameters") {
 			t.Errorf("exit %d:\n%s\n%s", code, stderr, calls)
 		}
 	})
-	for name, deployed := range map[string]string{"different repository": "999", "no parameter": "None"} {
+	for name, id := range map[string]string{"different repository": "999", "no parameter": "None"} {
 		t.Run(name+" refuses", func(t *testing.T) {
-			code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, out: deployed}}, ok...)...)
+			code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, out: id}}, ok...)...)
 			if code == 0 {
 				t.Fatalf("the script succeeded:\n%s", calls)
 			}
-			want := "acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for the repository with id " + deployed + ", not Acme-Org/acme (id 1508062318): another repository with project acme may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for Acme-Org/acme, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
-			if deployed == "None" {
+			want := "acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for the repository with id " + id + ", not Acme-Org/acme (id 1508062318): another repository with project acme may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for Acme-Org/acme, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
+			if id == "None" {
 				want = "acme-dev-rdk-bootstrap in ap-southeast-2 has no RepositoryId parameter, so it is not known to be for Acme-Org/acme (id 1508062318)"
 			}
 			if !strings.Contains(stderr, want) {
 				t.Errorf("stderr lacks %q:\n%s", want, stderr)
 			}
-			if strings.Contains(calls, "--template-file roles.yaml") {
+			if strings.Contains(calls, rolesDeploy) {
 				t.Errorf("deployed the roles stack:\n%s", calls)
 			}
 		})
 	}
 	t.Run("lookup failure dies", func(t *testing.T) {
 		code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, err: "Throttling: rate exceeded", rc: 254}}, ok...)...)
-		if code == 0 || !strings.Contains(stderr, "cannot read the RepositoryId parameter of stack acme-dev-rdk-bootstrap in ap-southeast-2") || strings.Contains(calls, "--template-file roles.yaml") {
+		if code == 0 || !strings.Contains(stderr, "cannot read the RepositoryId parameter of stack acme-dev-rdk-bootstrap in ap-southeast-2") || strings.Contains(calls, rolesDeploy) {
 			t.Errorf("exit %d:\n%s\n%s", code, stderr, calls)
 		}
 	})

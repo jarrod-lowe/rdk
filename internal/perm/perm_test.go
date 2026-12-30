@@ -290,6 +290,7 @@ func TestWhatMayReachPastTheProject(t *testing.T) {
 		{"dynamodb:*", "arn:aws:dynamodb:${region}:${account}:table/${prefix}-*", "", TagsAndNames, true},
 		{"ecs:RunTask", "arn:aws:ecs:${region}:${account}:task-definition/${prefix}-*", "", TagsAndNames, true},
 		{"events:*", "arn:aws:events:*:*:rule/${prefix}-*", "", TagsAndNames, false},
+		{"cloudwatch:GetMetricStatistics", "*", why, Unlimited, true}, // the boundary has it, for rdk's own function (DD-65)
 		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:*:*:alarm:${prefix}-*", why, Unlimited, true},
 		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:*:${account}:alarm:${prefix}-*", why, Unlimited, true},
 		{"cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:${region}:${account}:alarm:${prefix}-*", why, Names, true},

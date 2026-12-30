@@ -1,5 +1,7 @@
 kind: policy/cdn
 name: cdns
-description: How CDNs are paid for
+description: How CDNs are paid for, and when their alarms go off
 defaults:
   plan: { default: pay-as-you-go, prod: free }
+alarms:
+  patient: { errors: { default: 50, prod: 20 } }

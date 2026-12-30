@@ -22,6 +22,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/secret"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
@@ -43,6 +44,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	dynamodbtable.New(),
 	vectorbucket.New(),
 	queue.New(),
+	secret.New(),
 	liveupdates.New(),
 	cdn.New(),
 	dnszone.New(),
