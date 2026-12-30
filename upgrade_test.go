@@ -41,6 +41,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"defaults":            "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
 	"limits":              "a function's `limits`, and a bucket's `folder`, are new",
 	"limit-rows":          "a function's `limits` are new, and so is `from: rows` in them",
+	"limits-by-path":      "a value from the path, and a limit without values, are new",
 	"published-addresses": "the kind `published-addresses` is new",
 	"retention":           "a bucket's `retention_policy`, `storage_policy`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
 	"sizes":               "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",

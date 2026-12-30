@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -166,5 +167,120 @@ func wrongLimit[In any](t *testing.T, limit Limit, want string) {
 	_, err := newLimiter[In](limit, &baseCredentials)
 	if err == nil || errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), limit.Name) {
 		t.Errorf("%+v for %T gives %v, want an error with %s", limit, *new(In), err, want)
+	}
+}
+
+// pathRequest is a call for the path, which the API matched with the route.
+func pathRequest(route string, variables map[string]string) events.APIGatewayV2HTTPRequest {
+	in := iamRequest("arn:aws:sts::111122223333:assumed-role/email/session")
+	in.RouteKey, in.PathParameters = route, variables
+	return in
+}
+
+const prepare = "POST /types/{type}/accounts/{acct}/messages:prepare"
+
+func TestAVariableOfThePath(t *testing.T) {
+	who := PathVariable("who", "acct")
+	if got, err := limitOf(t, who, pathRequest(prepare, map[string]string{"type": "email", "acct": "a-1"})); got != "a-1" || err != nil {
+		t.Errorf("got %q, %v", got, err)
+	}
+	// AWS has decoded the path, so an escape cannot hide what is in it.
+	for _, unsafe := range []string{"", ".", "..", "a/b", "*", "a?", "${x}", "é", strings.Repeat("a", 257)} {
+		if got, err := limitOf(t, who, pathRequest(prepare, map[string]string{"acct": unsafe})); !errors.Is(err, ErrRefused) {
+			t.Errorf("%q: got %q, %v", unsafe, got, err)
+		}
+	}
+	both := pathRequest(prepare, map[string]string{"acct": "a-1"})
+	both.RequestContext.Authorizer.JWT = &events.APIGatewayV2HTTPRequestContextAuthorizerJWTDescription{}
+	login := jwtRequest(map[string]string{"sub": "u"})
+	person := iamRequest("arn:aws:iam::111122223333:user/u")
+	open := events.APIGatewayV2HTTPRequest{}
+	for name, in := range map[string]*events.APIGatewayV2HTTPRequest{"a login": &login, "a login beside a role": &both, "a user": &person, "nobody": &open} {
+		in.RouteKey, in.PathParameters = prepare, map[string]string{"acct": "a-1"}
+		if got, err := limitOf(t, who, *in); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+	}
+	wrongLimit[job](t, folder(who), "APIGatewayV2HTTPRequest")
+	wrongLimit[events.APIGatewayV2HTTPRequest](t, folder(PathVariable("who", "")), "variable")
+}
+
+// A function can have calls with the variable and calls without. For the latter only the limit
+// itself fails, and that is a mistake in the function and not the caller's.
+func TestACallWithoutTheVariable(t *testing.T) {
+	f := newFakeSTS(t)
+	l := limiterFor[events.APIGatewayV2HTTPRequest](t, f, folder(PathVariable("who", "acct")))
+	for _, route := range []string{"POST /types/{type}/addresses:resolve", "ANY /types/{type}/{acct+}", "GET /acct", "GET /{acct2}", "$default", ""} {
+		caller, err := l.Read(context.Background(), pathRequest(route, map[string]string{"type": "email", "acct": "some/value-9"}))
+		if err != nil {
+			t.Fatalf("%s: %v", route, err)
+		}
+		_, err = caller.Config(context.Background())
+		if err == nil || errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v", route, err)
+			continue
+		}
+		checkText(t, err, "value-9", `"who"`, "{acct}", route)
+	}
+	if f.calls() != 0 {
+		t.Error("STS was asked")
+	}
+}
+
+// What refuses the caller counts first, wherever it is among the values.
+func TestARefusalWinsOverAMissingVariable(t *testing.T) {
+	limit := func(names ...string) Limit {
+		return Limit{Name: "l", Policy: `{"R":"x/${` + names[0] + `}/${` + names[1] + `}/*"}`, Values: []Value{PathVariable(names[0], "acct"), IAMRole(names[1])}}
+	}
+	in := pathRequest("GET /none", nil)
+	in.RequestContext.Authorizer.IAM.UserARN = "arn:aws:sts::111122223333:assumed-role/a*b/session"
+	l := limiterFor[events.APIGatewayV2HTTPRequest](t, newFakeSTS(t), limit("a", "b"))
+	if _, err := l.Read(context.Background(), in); !errors.Is(err, ErrRefused) {
+		t.Errorf("a role that is unsafe gives %v", err)
+	}
+}
+
+func TestALimitWithoutValues(t *testing.T) {
+	f := newFakeSTS(t)
+	l := limiterFor[events.APIGatewayV2HTTPRequest](t, f, Limit{Name: "all", Policy: `{"R":"ADDR#*"}`})
+	for range 2 {
+		if _, err := configFor(l, context.Background(), pathRequest("GET /none", nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.calls() != 1 || f.policies[0] != `{"R":"ADDR#*"}` {
+		t.Errorf("STS had %d calls, with %v", f.calls(), f.policies)
+	}
+}
+
+// Calls for two accounts can run at the same time in one function.
+func TestTwoPathsDoNotShareCredentials(t *testing.T) {
+	f := newFakeSTS(t)
+	l := limiterFor[events.APIGatewayV2HTTPRequest](t, f, folder(PathVariable("who", "acct")))
+	var callers []*Caller
+	for _, acct := range []string{"a", "b"} {
+		c, err := l.Read(context.Background(), pathRequest(prepare, map[string]string{"acct": acct}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		callers = append(callers, c)
+	}
+	keys := make([]string, 40)
+	var wg sync.WaitGroup
+	for i := range keys {
+		wg.Go(func() {
+			if cfg, err := callers[i%2].Config(context.Background()); err == nil {
+				keys[i] = keyOf(t, cfg)
+			}
+		})
+	}
+	wg.Wait()
+	for i, k := range keys {
+		if k == "" || k != keys[i%2] || k == keys[(i+1)%2] {
+			t.Fatalf("the credentials are %v", keys)
+		}
+	}
+	if f.calls() != 2 {
+		t.Errorf("STS had %d calls", f.calls())
 	}
 }

@@ -268,3 +268,54 @@ func TestTestsWithALogin(t *testing.T) {
 		}
 	}
 }
+
+// pathText is apiText with a call for one thread, and one that takes the rest of its path.
+const pathText = apiText + `  /threads/{thread}/files/{rest+}:
+    get: { operationId: files }
+  /others/{other}:
+    get: { operationId: other, x-rdk-function: spare, parameters: [{ name: other, in: path, required: true, schema: { type: string } }], responses: { "200": { description: d } } }
+`
+
+// Any caller can type any path, so a limit takes a value from it only where roles sign the calls.
+func TestALimitByThePath(t *testing.T) {
+	files := func(more map[string]string) map[string]string {
+		out := apiFiles(map[string]string{"rdk/photos.yaml": photosYAML, "rdk/spare.yaml": behindAnAPI("spare"), "api/openapi.yaml": pathText,
+			"rdk/mail.yaml": limitedMail("path.thread")})
+		for name, text := range more {
+			out[name] = text
+		}
+		return out
+	}
+	m := repoOf(t, files(nil))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := m.ReadFile("rdk-managed/lambda/mail/limits/limits.go"); err != nil || !strings.Contains(string(code), `PathVariable("user", "thread")`) {
+		t.Errorf("%v:\n%s", err, code)
+	}
+
+	me := strings.Replace(limitedMail("path.thread"), "name: mail", "name: me", 1)
+	const from = "limits.own.values.user.from"
+	for name, tt := range map[string]struct {
+		files      map[string]string
+		file, says string
+	}{
+		"a login token":       {loginFiles(map[string]string{"rdk/photos.yaml": photosYAML, "rdk/me.yaml": me}), "me.yaml", "a person can type any path"},
+		"nearly a variable":   {files(map[string]string{"rdk/mail.yaml": limitedMail("path.thred")}), "mail.yaml", `"path.thread"`},
+		"another variable":    {files(map[string]string{"rdk/mail.yaml": limitedMail("path.zebra")}), "mail.yaml", "are thread:"},
+		"of another function": {files(map[string]string{"rdk/mail.yaml": limitedMail("path.other")}), "mail.yaml", "no call of the function"},
+		"the rest of a path":  {files(map[string]string{"rdk/mail.yaml": limitedMail("path.rest")}), "mail.yaml", "{rest+}"},
+		"no variables at all": {files(map[string]string{"api/openapi.yaml": apiText + "  /s:\n    get: { operationId: s, x-rdk-function: spare, responses: { \"200\": { description: d } } }\n"}), "mail.yaml", "such as {thread}"},
+		"nothing calls it":    {files(map[string]string{"rdk/solo.yaml": strings.Replace(limitedMail("path.thread"), "name: mail\ndescription: d\n", "name: solo\ndescription: d\ninput: { aws: APIGatewayV2HTTPRequest }\noutput: { aws: APIGatewayV2HTTPResponse }\n", 1)}), "solo.yaml", "no http-api"},
+	} {
+		_, err := Run(repoOf(t, tt.files), "v")
+		all := everyMistake(err)
+		if len(all) != 1 {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if d := all[0]; d.Code != diag.CodeLimitInputMismatch || d.File != tt.file && !strings.HasSuffix(d.File, "/"+tt.file) || d.Field != from || !strings.Contains(d.Summary+d.Hint, tt.says) {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+}

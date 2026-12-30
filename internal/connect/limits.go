@@ -480,6 +480,9 @@ func (r *limitResolver) placeholders(field string, fields []schema.Field, settin
 				}
 				ok = false
 				hint := "the values are " + strings.Join(names, ", ") + ": use one, or add it to values"
+				if len(names) == 0 {
+					hint = fmt.Sprintf("the limit has no values: add values: { %s: { from: <where it comes from> } }, or write the text itself", m[1])
+				}
 				if best, near := parse.Nearest(m[1], names); near {
 					hint = fmt.Sprintf("did you mean %q?", best)
 				}

@@ -78,6 +78,28 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	if len(files) != 48 {
 		t.Fatalf("found %d files, want 48: the README's examples are not where this test looks", len(files))
 	}
+	// The calls of ingest, which the README gives in words.
+	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `
+paths:
+  /types/{type}/accounts/{acct}/messages:prepare:
+    parameters:
+      - { name: type, in: path, required: true, description: What kind of message, schema: { type: string, maxLength: 64 }, example: email }
+      - { name: acct, in: path, required: true, description: The account, schema: { type: string, maxLength: 64 }, example: a1 }
+    post:
+      operationId: prepareMessage
+      summary: Begin to add a message
+      x-rdk-function: ingest
+      security: [{ aws: [] }]
+      responses: { "204": { description: Ready }, "403": { description: You may not } }
+  /types/{type}/addresses:resolve:
+    parameters: [{ name: type, in: path, required: true, description: What kind of message, schema: { type: string, maxLength: 64 }, example: email }]
+    post:
+      operationId: resolveAddresses
+      summary: Which account has an address
+      x-rdk-function: ingest
+      security: [{ aws: [] }]
+      responses: { "204": { description: Found }, "403": { description: You may not } }
+`, 1)
 	work := t.TempDir()
 	writeFiles(t, work, files)
 	store, err := repofs.New(work)
