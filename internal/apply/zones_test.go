@@ -3,6 +3,7 @@ package apply
 import (
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,14 @@ const (
 	aZone = "kind: dns-zone\nname: main\ndescription: d\n"
 	aName = "connections: { main: [{ name: login }] }\n"
 )
+
+// aSite is a CDN with its bucket, and alarms that go to nobody. The CDN asks the zone main for the names in
+// the list.
+func aSite(names string) map[string]string {
+	return map[string]string{"rdk/site.yaml": "kind: cdn\nname: site\ndescription: d\nbucket: files\nconnections: { main: [" + names + "] }\n",
+		"rdk/files.yaml": "kind: s3-bucket\nname: files\ndescription: d\nserved_by: site\n",
+		"rdk/quiet.yaml": "kind: policy/alarms\nname: quiet\ndescription: d\nsend: { default: false }\n"}
+}
 
 func zoneRepo(devZones, prodZones string, more map[string]string) map[string]string {
 	files := map[string]string{"rdk/people.yaml": aPool + aName, "rdk/main.yaml": aZone, "rdk/dev.yaml": envYAML("dev", "dev", "dev"), "rdk/prod.yaml": envYAML("prod", "prod", "prod"),
@@ -62,6 +71,34 @@ func TestANameForAPool(t *testing.T) {
 	}
 }
 
+// A site and a pool that ask one zone for their names: the pool waits for the site's records, and the
+// zone gives each the records of its own sort.
+func TestANameForASite(t *testing.T) {
+	const names = `main: { type: route53, domain: example.com, names: { app: example.com } }`
+	m := repoOf(t, zoneRepo(noDomain, names, aSite("{ name: app }")))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	site, people, main := moduleInputs(t, m.ReadFile, "site"), moduleInputs(t, m.ReadFile, "people"), moduleInputs(t, m.ReadFile, "main")
+	if site["domain_name"] != `${module.main.names["app"]}` || site["domain_proved"] != `${module.main.proved["app"]}` || site["domain_after"] != nil {
+		t.Errorf("the site gets %v", site)
+	}
+	if people["domain_after"] != "${module.main.sites}" {
+		t.Errorf("the pool gets %v", people)
+	}
+	if want := map[string]any{"app": "${module.site.domain_address}"}; !reflect.DeepEqual(main["site_addresses"], want) {
+		t.Errorf("the zone gets the addresses of sites %v, want %v", main["site_addresses"], want)
+	}
+	if want := map[string]any{"login": "${module.people.domain_address}"}; !reflect.DeepEqual(main["addresses"], want) {
+		t.Errorf("the zone gets the addresses %v, want %v", main["addresses"], want)
+	}
+	// Nothing outside this deployment has to make an address above the login name.
+	text, err := m.ReadFile("rdk-managed/deployments/github.com/acme/app.json")
+	if err != nil || strings.Count(string(text), `"need_address_above": []`) != 2 {
+		t.Errorf("%v:\n%s", err, text)
+	}
+}
+
 func TestWhatRdkApplyRefusesOfNames(t *testing.T) {
 	role := func(read, write string) string {
 		return "main: { type: by-role, domain: example.com, read_role: \"" + read + "\", write_role: \"" + write + "\" }"
@@ -93,6 +130,14 @@ func TestWhatRdkApplyRefusesOfNames(t *testing.T) {
 		"a pool with names in two zones": {dev: noDomain + ", other: { type: none }", prod: noDomain + ", other: { type: none }",
 			more: map[string]string{"rdk/people.yaml": aPool + "connections: { main: [{ name: login }], other: [{ name: signin }] }\n", "rdk/other.yaml": strings.Replace(aZone, "main", "other", 1)},
 			code: diag.CodeConnectionMultiple, file: "people.yaml", field: "connections.other", says: "one name"},
+		"a site and a login name inside it": {dev: noDomain, prod: "main: { type: route53, domain: example.com, names: { app: example.com } }", more: aSite("{ name: app }")},
+		"a site with two names": {dev: noDomain, prod: noDomain, more: aSite("{ name: app }, { name: www }"),
+			code: diag.CodeConnectionMultiple, file: "site.yaml", field: "connections.main"},
+		"a site that asks for a pool's name": {dev: noDomain, prod: noDomain, more: aSite("{ name: login }"),
+			code: diag.CodeDomainNameTwice, file: "site.yaml", field: "connections.main", says: `"site" asks "main" for the name "login", and so does "people"`},
+		"a site with a name of 64 characters": {dev: noDomain, prod: "main: { type: route53, domain: example.com, names: { app: " + strings.Repeat("a", 52) + ".example.com } }", more: aSite("{ name: app }")},
+		"a site with a name of 65 characters": {dev: noDomain, prod: "main: { type: route53, domain: example.com, names: { app: " + strings.Repeat("a", 53) + ".example.com } }", more: aSite("{ name: app }"),
+			code: diag.CodeDomainNameTooLong, file: file, field: prod, says: `a site's name of "site" would be`},
 		"a name that is no part of a domain name": {dev: noDomain, prod: noDomain, more: map[string]string{"rdk/people.yaml": aPool + "connections: { main: [{ name: log.in }] }\n"},
 			code: diag.CodeFieldNotIdentifier, file: "people.yaml", field: "connections.main[0].name"},
 		"a function that asks for a name": {dev: noDomain, prod: noDomain, more: map[string]string{"go.mod": "module example.com/app\n\ngo 1.24\n", "rdk/work.yaml": "kind: lambda\nname: work\ndescription: d\nconnections: { main: [{ name: work }] }\n"},

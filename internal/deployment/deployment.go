@@ -41,6 +41,9 @@ type DNSZone struct {
 	// Names is full names by the name asked for: in a file, those it gives, and in a
 	// Deployment, that of each name in use.
 	Names map[string]string
+	// NeedAddressAbove is, in a Deployment, the full names whose name above has to have an address
+	// first, and does not get it from this zone.
+	NeedAddressAbove []string
 }
 
 // File is one parsed, schema-validated deployment file. It has not been

@@ -113,10 +113,15 @@ check_internet_uses_zone() {
   fi
 }
 
-# check_parent NAME: Cognito refuses a name for login pages until the name above it has an A
-# record. (Every name is one for login pages, until something else can have one.)
+# check_parent NAME NAMES: Cognito refuses a name for login pages until the name above it has an A
+# record. NAMES, with a space between two, are those of which that is so. One that is right under a
+# site of the same dns-zone is not in it, as the deployment makes the site's record first.
 check_parent() {
   local parent=${1#*.}
+  case " $2 " in
+    *" $1 "*) ;;
+    *) return 0 ;;
+  esac
   ask_dns "$parent" A
   if [ "$DNS_ASKED" = no ]; then
     log "  warning: cannot ask the internet whether $parent has an A record. Cognito refuses $1 without one."
@@ -187,14 +192,14 @@ def dns_name: type == "string" and test("^[a-z0-9-]+(\\.[a-z0-9-]+)+\\z");
 def dns_role: type == "string" and test("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_/-]+\\z");
 # What is wrong with one zone, or nothing.
 def zone_problem:
-  if type != "object" or ([.domain, .zone_id, .read_role, .write_role] | any(type != "string")) or (.names | type != "object") then "is not well formed"
+  if type != "object" or ([.domain, .zone_id, .read_role, .write_role] | any(type != "string")) or (.names | type != "object") or (.need_address_above | type != "array") then "is not well formed"
   elif (.type | IN("route53", "by-role", "none") | not) then "has a type that this rdk does not know"
   elif (.zone_id | test("^(Z[A-Z0-9]{1,31})?\\z") | not) then "has a malformed zone_id"
   elif .type == "none" then (if .names != {} then "has names, and is of the type none" else empty end)
   elif (.domain | dns_name | not) then "has a malformed domain"
   elif .type == "by-role" and ([.read_role, .write_role] | all(dns_role) | not) then "has a missing or malformed role"
   elif .type == "by-role" and .read_role == .write_role then "has the same role for reading and writing"
-  elif ([.names[]] | all(dns_name) | not) then "has a malformed name"
+  elif ([.names[], .need_address_above[]] | all(dns_name) | not) then "has a malformed name"
   else empty end;
 # Where the record is that proves a name to AWS: 32 characters of its choice, and the name.
 def proof_name: "_????????????????????????????????." + .;
@@ -231,10 +236,10 @@ def role_path: "/" + (split("/")[1:-1] | map(. + "/") | add // "");
 # Every zone of every environment that the template can make the roles for.
 def uses: [.environments | to_entries[] | .key as $e | .value as $x | $x | zones[]
   | select(.value.type == "by-role" and .value.zone_id == "")
-  | .value + {environment: $e, account: $x.account, plan: $x.plan_role_arn, apply: $x.apply_role_arn, names: [.value.names[]]}];
+  | .value + {environment: $e, account: $x.account, plan: $x.plan_role_arn, apply: $x.apply_role_arn, names: [.value.names[]], needy: .value.need_address_above}];
 def pairs: uses | group_by([.read_role, .write_role]) | map({
   read: .[0].read_role, write: .[0].write_role,
-  environments: (map(.environment) | unique), domains: (map(.domain) | unique), names: (map(.names[]) | unique),
+  environments: (map(.environment) | unique), domains: (map(.domain) | unique), names: (map(.names[]) | unique), needy: (map(.needy[]) | unique),
   parameters: {
     ReadRoleName: (.[0].read_role | role_name), ReadRolePath: (.[0].read_role | role_path),
     WriteRoleName: (.[0].write_role | role_name), WriteRolePath: (.[0].write_role | role_path),
@@ -287,7 +292,7 @@ def minus($a; $b):
 
 main() {
   local argument arguments=() allow_new=no allow_removal=no problem caller partition region count i pair stack file
-  local read_role write_role environments domains names domain name kept have state version new gone zone role out
+  local read_role write_role environments domains names needy domain name kept have state version new gone zone role out
   for argument in "$@"; do
     case $argument in
       --allow-new) allow_new=yes ;;
@@ -341,6 +346,7 @@ main() {
     environments=$(printf '%s' "$pair" | jq -r '.environments | join(", ")')
     domains=$(printf '%s' "$pair" | jq -r '.domains[]')
     names=$(printf '%s' "$pair" | jq -r '.names[]')
+    needy=$(printf '%s' "$pair" | jq -r '.needy | join(" ")')
     log ""
     log "== $stack in $region: checking =="
     zone=
@@ -398,7 +404,7 @@ main() {
     fi
     for name in $names; do
       log "  name:     $name"
-      check_parent "$name"
+      check_parent "$name" "$needy"
       printf '%s' "$have" | jq -e --arg n "$name" 'any(.[]; .ParameterKey == "Names" and (.ParameterValue | split(",") | index([$n])))' >/dev/null ||
         warn_of_record "$region" "$name"
     done

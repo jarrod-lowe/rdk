@@ -187,7 +187,7 @@ func runDNSRoles(t *testing.T, mutate func(map[string]any), dns map[string]strin
 	root, bin := t.TempDir(), t.TempDir()
 	doc := docFor(sample())
 	zone := func(domain, name string) map[string]any {
-		return map[string]any{"main": map[string]any{"type": ZoneByRole, "domain": domain, "zone_id": "", "read_role": dnsRead, "write_role": dnsWrite, "names": map[string]any{"login": name}}}
+		return map[string]any{"main": map[string]any{"type": ZoneByRole, "domain": domain, "zone_id": "", "read_role": dnsRead, "write_role": dnsWrite, "names": map[string]any{"login": name}, "need_address_above": []string{name}}}
 	}
 	sub(doc, "environments", "dev")["dns_zones"] = zone("test.example.com", "login.test.example.com")
 	sub(doc, "environments", "prod")["dns_zones"] = zone("example.com", "login.example.com")
@@ -257,6 +257,18 @@ func dnsDeployed(t *testing.T, change map[string]string) rule {
 	}
 	b, _ := json.Marshal(map[string]any{"StackStatus": "CREATE_COMPLETE", "Parameters": list, "Outputs": []map[string]string{{"OutputKey": "DnsRolesVersion", "OutputValue": version}}})
 	return rule{match: "describe-stacks --region us-east-1 --stack-name " + dnsStack, out: string(b)}
+}
+
+// A site needs nothing above it, and a login name right under a site of the same zone gets it from that.
+func TestDNSRolesLookAboveLoginNames(t *testing.T) {
+	t.Parallel()
+	r := runDNSRoles(t, func(d map[string]any) {
+		sub(d, "environments", "prod", "dns_zones", "main")["need_address_above"] = []string{}
+	}, map[string]string{"example.com NS": servers}, []string{"--allow-new"})
+	all := r.stdout + r.stderr
+	if r.code != 0 || strings.Count(all, "has no A record") != 1 || !strings.Contains(all, "warning: test.example.com has no A record") {
+		t.Errorf("exit %d:\n%s", r.code, all)
+	}
 }
 
 // Prod's name is around dev's, and one pair of roles is for both. An old name is kept beside them.

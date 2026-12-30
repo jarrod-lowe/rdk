@@ -29,6 +29,7 @@ func withZones(t *testing.T, zones ...Zone) fakeDeployment {
 	return theDeployment(t, func(doc map[string]any) { putZones(doc, zones...) })
 }
 
+// Each name is one for login pages, unless the test says otherwise.
 func putZones(doc map[string]any, zones ...Zone) {
 	env := sub(doc, "environments", "dev")
 	all := map[string]any{}
@@ -40,7 +41,7 @@ func putZones(doc map[string]any, zones ...Zone) {
 		if z.Type == ZoneNone {
 			domain = ""
 		}
-		all[z.Definition] = map[string]any{"type": z.Type, "domain": domain, "zone_id": z.ID, "read_role": z.ReadRole, "write_role": z.WriteRole, "names": names}
+		all[z.Definition] = map[string]any{"type": z.Type, "domain": domain, "zone_id": z.ID, "read_role": z.ReadRole, "write_role": z.WriteRole, "names": names, "need_address_above": append([]string{}, z.Names...)}
 	}
 	env["dns_zones"] = all
 	e := sample().Environments[0]
@@ -175,6 +176,20 @@ func TestScriptFindsTheZone(t *testing.T) {
 	}
 }
 
+// Only a name for login pages needs an address above it, and not if a site of the same zone makes that.
+func TestScriptLooksAboveLoginNames(t *testing.T) {
+	t.Parallel()
+	zone := Zone{Definition: "main", Type: ZoneRoute53, Names: []string{"www.test.example.com", "login.www.test.example.com", "login.other.test.example.com"}}
+	r := runWith(t, options{deployments: []fakeDeployment{theDeployment(t, func(d map[string]any) {
+		putZones(d, zone)
+		sub(d, "environments", "dev", "dns_zones", "main")["need_address_above"] = []string{"login.other.test.example.com"}
+	})}, args: []string{"--allow-new"}, dns: map[string]string{"test.example.com NS": servers}}, zoneRules("test.example.com", "Z0123")...)
+	all := r.stdout + r.stderr
+	if r.code != 0 || strings.Count(all, "has no A record") != 1 || !strings.Contains(all, "warning: other.test.example.com has no A record") || strings.Count(all, "    name: ") != 3 {
+		t.Errorf("exit %d:\n%s", r.code, all)
+	}
+}
+
 // It asks when something comes or goes, and not when the stack has it already.
 func TestScriptAsksAboutNames(t *testing.T) {
 	t.Parallel()
@@ -296,15 +311,17 @@ func TestScriptRefusesMalformedZones(t *testing.T) {
 		return sub(doc, "environments", "dev", "dns_zones", name)
 	}
 	for want, spoil := range map[string]func(map[string]any){
-		"malformed dns_zones":                                  func(d map[string]any) { sub(d, "environments", "dev")["dns_zones"] = "x" },
-		"a type that this rdk does not know":                   func(d map[string]any) { zone(d, "main")["type"] = "managed" },
-		"main for the environment dev that is not well formed": func(d map[string]any) { delete(zone(d, "main"), "zone_id") },
-		"a malformed zone_id":                                  func(d map[string]any) { zone(d, "main")["zone_id"] = "Z1/../x" },
-		"a malformed domain":                                   func(d map[string]any) { zone(d, "main")["domain"] = "*.example.com" },
-		"a missing or malformed role":                          func(d map[string]any) { zone(d, "far")["read_role"] = "arn:aws:iam::111122223333:role/*" },
-		"the same role for reading and writing":                func(d map[string]any) { zone(d, "far")["read_role"] = writer },
-		"a malformed name":                                     func(d map[string]any) { zone(d, "main")["names"] = map[string]any{"n": "*.example.com"} },
-		"whose name is not well formed":                        func(d map[string]any) { sub(d, "environments", "dev", "dns_zones")["M=x"] = zone(d, "main") },
+		"malformed dns_zones":                                      func(d map[string]any) { sub(d, "environments", "dev")["dns_zones"] = "x" },
+		"a type that this rdk does not know":                       func(d map[string]any) { zone(d, "main")["type"] = "managed" },
+		"main for the environment dev that is not well formed":     func(d map[string]any) { delete(zone(d, "main"), "zone_id") },
+		"a malformed zone_id":                                      func(d map[string]any) { zone(d, "main")["zone_id"] = "Z1/../x" },
+		"a malformed domain":                                       func(d map[string]any) { zone(d, "main")["domain"] = "*.example.com" },
+		"a missing or malformed role":                              func(d map[string]any) { zone(d, "far")["read_role"] = "arn:aws:iam::111122223333:role/*" },
+		"the same role for reading and writing":                    func(d map[string]any) { zone(d, "far")["read_role"] = writer },
+		"has a malformed name":                                     func(d map[string]any) { zone(d, "main")["need_address_above"] = []string{"x $(y).example.com"} },
+		"zone far for the environment dev that is not well formed": func(d map[string]any) { delete(zone(d, "far"), "need_address_above") },
+		"a malformed name":                                         func(d map[string]any) { zone(d, "main")["names"] = map[string]any{"n": "*.example.com"} },
+		"whose name is not well formed":                            func(d map[string]any) { sub(d, "environments", "dev", "dns_zones")["M=x"] = zone(d, "main") },
 		"DnsNames for the environment dev": func(d map[string]any) {
 			sub(d, "environments", "dev", "stack_parameters")["DnsNames"] = "other.example.com"
 		},
