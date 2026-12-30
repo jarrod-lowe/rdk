@@ -3009,7 +3009,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 ## DD-55 — Domain names
 
 **Decision (the user's, 2026-12-30).** `kind: dns-zone` holds a domain for each environment, and what uses it asks it for a name. The design is
-`docs/superpowers/specs/2026-12-30-domain-names-design.md`. A user pool is the first that can ask.
+`docs/superpowers/specs/2026-12-30-domain-names-design.md`. A user pool is the first that can ask, and an API the second (DD-69).
 
 - **A name is a connection, and a domain is a value of the deployment.** The definition says `login`. The deployment file says what the zone is, in
   `dns_zones`, as a domain belongs to one copy of the project (DD-19).
@@ -3497,6 +3497,35 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
+
+---
+
+## DD-69 — Names for APIs
+
+**Decision (the user's, 2026-12-30).** An `http-api` can ask a `dns-zone` (DD-55) for one name, such as `api.example.com`. The design is
+`docs/superpowers/specs/2026-12-30-api-names-design.md`.
+
+- **AWS's own address stays open** beside the name, and there is no setting for it. Both have the same checks, limits and log, so closing it would protect
+  little. It would break functions, other projects until they are deployed again, and pages that have the old address.
+- **A function gets AWS's address, and the tests and other projects get the name.** A function that answers an API and also calls it cannot wait for the
+  API's name, as Terraform would have a cycle. Tests use the name so that a deployment shows that it works.
+- **One name for each API, and the whole host.** With a path before the calls, the document would no longer say where they are.
+- **Changing or removing a name warns, and does not stop.** Nothing is lost for good, unlike a login name, which takes people's passkeys with it.
+- **`bootstrap.sh` makes the role that API Gateway needs in the account**, `AWSServiceRoleForAPIGateway`, if it is missing and an API has a name there. It shows the
+  role and asks. So the pipeline may not make service-linked roles. Nothing deletes it, as every project of the account shares it.
+- **The apply role is held to the tags of a name**, as for an API, and not to a list of names. AWS's request that makes one has no name in its ARN.
+- **Nothing needs an A record above the name.** Only Cognito asks for that.
+- **The log says which host was called** (`domainName`), to show who still uses the other address.
+
+**Not chosen.** An API mapping with a path. Routing rules, which send requests to REST APIs only. A TLS policy with post-quantum keys, which AWS has for REST
+APIs only. The name in functions' variables.
+
+**Residual risk / still open.**
+
+- **Nothing of this was tried in AWS yet.** The design says what a live test has to show, and what changes if AWS does not judge a mapping by the tags of its name.
+- **IPv4 only**, until the zone's module makes AAAA records.
+- **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.
+- **AWS makes, changes or deletes one name every 30 seconds in an account.** Several in one deployment rely on the provider's retries.
 
 ---
 

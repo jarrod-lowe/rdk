@@ -1,0 +1,147 @@
+# W10: names for HTTP APIs (DD-69)
+
+**Status:** approved on 30 December 2026, with all six recommendations, and built that day. It is part 3 of [W7](2026-12-30-domain-names-design.md) (DD-55).
+Nothing was tried in AWS yet. **[M]** marks what the [live test](#live-test-about-us035) must measure. [What the build showed](#what-the-build-showed) is at the end.
+
+## What you write
+
+```yaml
+kind: http-api
+name: core
+connections:
+  main:            # the dns-zone
+    - name: api    # api.example.com
+```
+
+The deployment file doesn't change: `none` leaves AWS's address, and `names` can give another full name. An API has at most one name, which is the whole host, with no path. A name has at most 64 characters, as [a certificate's first name does][acm].
+
+## What is made
+
+In the API's module, in the API's Region:
+
+1. A certificate, with both tags, replaced before the old one goes. [AWS wants it in the API's Region][regional].
+2. `aws_apigatewayv2_domain_name`: `REGIONAL`, `TLS_1_2`, tagged. It is IPv4 for now: see [IPv6](#ipv6).
+3. An API mapping with an empty path, to `$default`. It waits for the stage.
+
+The zone's module makes the proof and the alias, from the same two outputs that a pool has.
+
+- **TLS limit:** [AWS's newer policies, with post-quantum TLS, are for REST APIs only][tls]. An HTTP API can't be mapped to a name that uses one.
+- **Routing rules** [send requests only to REST APIs][rules], so we use a mapping.
+- **Quotas:** [120 names per Region][quota]. AWS takes [one creation, change or deletion of a name every 30 seconds per account][limits]. Two in one deployment rely on Terraform's retries **[M]**.
+
+## What `url` means
+
+| Who asks | Address | Why |
+| --- | --- | --- |
+| A function's connection, and a module of the project's own | AWS's | It works while the name is being made, changed or removed |
+| This project's tests | The name | So that a deployment shows that it works |
+| `published-addresses`, README | The name | It is the one to give to others |
+
+- **A function can't wait for the name.** If it also answers that API, Terraform would have a cycle. Without waiting, its calls would fail for minutes.
+- **Signed calls:** [IAM judges the API's id, not its host][arn]. The host is part of the signature, so a caller signs for the name. AWS's documents don't say outright that this works for HTTP APIs **[M]**. The tests' client takes the Region from the environment for such a host, and `external-api` already accepts one.
+- **Login tokens:** issuer, client and scope have no host, so nothing changes **[M]**.
+- **CORS:** `cors_origins` lists pages, not APIs, so it stays. An app has to list the new address in `settings_allowed_addresses`.
+- **Live updates** have an address of their own.
+- **Other projects** read the published address when they deploy, so they use the old one until then.
+
+## AWS's own address
+
+**It stays open, with no setting.** Both addresses have the same checks, limits and log, so closing it protects little. The log gets `$context.domainName`, to show who still uses it.
+
+[Closing it is possible][disable]; callers then [get a 404][closed]. That would break functions' calls, other projects until they deploy again, and pages not yet changed.
+
+## A live API
+
+- **Adding** a name changes nothing at the old address, so no downtime. Expect some minutes **[M]**.
+- **Changing** it stops the old name at the start of the deployment, as its record and its mapping go first. The new one works once its certificate is proved, some
+  minutes later. Pages and other projects that have the old name fail until they change.
+- **Removing** it is the same, and `url` goes back to AWS's.
+- The plan warns of a change or removal. `bootstrap.sh` runs before and after, as in W7.
+- **Reuse** after deletion: no wait is documented **[M]**.
+
+## The certificate and Cognito
+
+A pool and an API can't have the same full name: there is one address for each. Different names have different proofs. If a name moves from a pool to an API, both certificates have [the same proof, in any Region of one account][proof], so the zone's record stays. That move needs W7's step for a protected pool.
+
+AWS warns against [two certificates for one name in a Region][regional], such as a wildcard one. The README says so.
+
+## Permissions
+
+`RolesVersion` 36. [The ARN of a name][iam] has the name in it, but creation is on `/domainnames`, which hasn't. AWS lists tag conditions for both. So we use tags, as for APIs, and need no list of names.
+
+| Where | Change | Characters |
+| --- | --- | --- |
+| Apply, inline `ChangeOwn` | `/domainnames`: create, if tagged | about 50 |
+| Apply, inline `ChangeOwnApis` | `/domainnames/*`: change, map, delete, by tags | about 55 |
+| `ReadPolicy`, both roles | `/domainnames/*` | about 52 |
+| `DeployPolicy` (5,824), `WebPolicy` (4,691) | Nothing | 0 |
+
+- `roles.yaml` grows by 243 bytes, to 49,475 of 51,200 in the largest golden project. The apply role's inline policies went from 8,200 to 8,308
+  characters at the longest, of 10,240, and `ReadPolicy` from 5,079 to 5,138, of 6,144.
+- The reference also lists `AddCertificateToDomain` for creation, though it describes it as for mutual TLS **[M]**. If needed, about 90 characters more in `ChangeOwn`.
+- **The build takes it that tags hold for a mapping too [M]**, as they do for the parts of an API. If they don't, `ChangeOwnApis` no longer gives leave for
+  mappings. Then `WebPolicy` gets a statement for `/domainnames/<name>/apimappings*` that lists the names, from a new parameter of the roles stack: about 250 characters, and
+  60 to 110 for each name. `CheckZones` has to count that, `RolesVersion` goes up again, and nothing else changes.
+- **The tags in the request that makes a name** are taken to be the name's own at once **[M]**, as for an API. If not, `/domainnames` needs a statement of its own, of about 300 characters.
+- **AWS checks a change of an API's tags as a change of the API too** (measured), which is why `ApiTags` can be for all of them. For a name that is taken to be so **[M]**. If not,
+  `ApiTags` would let the apply role take another project's name, and has to be held to `/tags/` of APIs.
+- **A role of AWS's own:** the first name in an account needs [`AWSServiceRoleForAPIGateway`][slr]. The pipeline may not make it. `bootstrap.sh` makes it if it is missing.
+
+## Failures
+
+- **Halfway:** AWS's address still works. The next deployment goes on from there.
+- **An unproved certificate:** Terraform stops after 30 minutes.
+- **An existing record:** `check-records.sh` stops it, as now. The check for an A record above the name stays for pools only.
+- **A name that exists in API Gateway** already: AWS refuses it.
+- **Deleting:** AWS may say for a while that the certificate is in use. The provider retries for 20 minutes.
+
+## Tests
+
+Golden and policy tests, and a Terraform run with the pretend AWS that adds, changes and removes a name. One API there calls itself, and one environment has `none`.
+
+## Live test, about US$0.35
+
+In the Sandbox, with one `route53` and one `by-role` zone. Mostly AWS Config's records; a zone is free if deleted within 12 hours.
+
+1. Try the two permission questions and the service role with a small role.
+2. Deploy an API, then add a name while calling it every second.
+3. At the name: signed, token, open and CORS calls, and IPv6.
+4. Give two APIs names in one deployment.
+5. Change the name, remove it, and use it again at once.
+6. Stop a deployment halfway, and repeat it.
+
+## IPv6
+
+The name can be `dualstack`, with an AAAA record beside the A one. The zone's module makes that record for CDNs (W8). Once that is in `main`, this takes one more setting in the
+API's module, `ip_address_type`, and a word to the zone that the user wants an AAAA record. A live name changes in place.
+
+## What the build showed
+
+- **`bootstrap.sh` knew only names for logins.** It warned of a missing A record above every name. It now has the kind of what asks for each name (`NAME_KINDS`). The same list says
+  whether the account needs AWS's role.
+- **The new name is made before the old one is deleted, and that helps little.** The zone's module deletes the old record first, so the old name is gone by then.
+- **The tests of a deployment** start as soon as Terraform ends. They wait for permissions, but not for a name that is not there yet **[M]**.
+
+## Decisions
+
+All are the user's, of 30 December 2026.
+
+1. AWS's own address stays open, always.
+2. The project's functions go on calling AWS's address. Tests and other projects use the name.
+3. One name for each API, with no paths.
+4. Changing or removing a live name warns, and does not stop, as nothing is lost for good.
+5. `bootstrap.sh` makes AWS's service role, so the pipeline needs no such permission.
+6. IPv6 comes once the zone's module has AAAA records.
+
+[acm]: https://docs.aws.amazon.com/cli/latest/reference/acm/request-certificate.html
+[regional]: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-regional-api-custom-domain-create.html
+[tls]: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-custom-domain-tls-version.html
+[rules]: https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-routing-rules.html
+[quota]: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html
+[limits]: https://docs.aws.amazon.com/apigateway/latest/developerguide/limits.html
+[arn]: https://docs.aws.amazon.com/apigateway/latest/developerguide/arn-format-reference.html
+[disable]: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-disable-default-endpoint.html
+[closed]: https://repost.aws/knowledge-center/api-gateway-disable-endpoint
+[proof]: https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html
+[iam]: https://docs.aws.amazon.com/service-authorization/latest/reference/list_apigateway.html
+[slr]: https://docs.aws.amazon.com/apigateway/latest/developerguide/using-service-linked-roles.html

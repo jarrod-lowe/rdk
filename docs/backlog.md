@@ -503,14 +503,25 @@ For a queue in custom Terraform, or a change to the kind:
 
 ## Domain names: what is left
 
-`kind: dns-zone` (DD-55) gives a user pool a login address of its own. Not done:
+`kind: dns-zone` (DD-55) gives a user pool a login address of its own, and an API a name. Not done:
 
 - **A live test in AWS.** It has to show whether a pool takes the name for its passkeys before the custom domain exists, whether the certificate in
   `us-east-1` gets the project's tags, and how long Cognito holds an old certificate.
 - **`managed` zones (part 2)**, which `bootstrap.sh` makes.
-- **Names for HTTP APIs (part 3)**, and for CDNs after that.
+- **Names for CDNs.** HTTP APIs have them (part 3, DD-69), and [what is left of those](#names-for-apis-what-is-left) is below.
 - **`by-hand`**, where rdk lists the records and waits; a script of the project's; NS and DNSSEC records in a parent zone; and moving a name to another zone.
 - **Names in `rdk explain`**, with where each full name came from.
+
+## Names for APIs: what is left
+
+An `http-api` can have a name (DD-69). Not done:
+
+- **A live test in AWS.** The design lists what it has to show. The first is whether AWS judges a mapping by its name's tags.
+- **IPv6.** The name can be `dualstack` once the zone's module makes an AAAA record too.
+- **Tests that wait for a new name.** The tests of a deployment start as soon as Terraform ends. If the live test shows that the name does not answer everywhere by
+  then, their client has to wait for it, as it does for new permissions.
+- **A setting that closes AWS's own address**, if somebody needs it. Functions would need the name then.
+- **Several APIs behind one name, by path.**
 
 ## Alarms: what is left
 
