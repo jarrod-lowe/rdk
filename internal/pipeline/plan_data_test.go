@@ -117,7 +117,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "dashboard", "dnszone", "dynamodbtable", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "userpool"} {
+	for _, kind := range []string{"alarms", "cdn", "dashboard", "dnszone", "dynamodbtable", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "secret", "userpool"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
@@ -513,6 +513,36 @@ func TestPlanSummaryWarnsAboutCDNs(t *testing.T) {
 			}
 			mustNotContain(t, "summary", out, "hunter2", dataWarning)
 		})
+	}
+}
+
+// A secret goes with its value. The pipeline goes by the same tag as for a queue, and the rest of
+// what counts as losing protection is tested there.
+func TestPlanSummaryWarnsAboutSecrets(t *testing.T) {
+	const (
+		address = "`module.push-key.aws_secretsmanager_secret.this`"
+		deleted = "**Warning:** this deletes or replaces a secret, with its value: " + address + "."
+		loses   = "**Warning:** this turns off the deletion protection of a secret, or may do so."
+		on, off = `{"name": "hunter2", "tags_all": {"Purpose": "hunter2"}}`, `{"name": "hunter2", "tags_all": {"rdk:deletable": "true"}}`
+	)
+	for name, c := range map[string]struct {
+		change                string
+		wantDeleted, wantLoss bool
+	}{
+		"deleted":        {`"actions": ["delete"], "before": ` + off + `, "after": null`, true, false},
+		"replaced":       {`"actions": ["delete", "create"], "before": ` + on + `, "after": ` + on, true, false},
+		"protection off": {`"actions": ["update"], "before": ` + on + `, "after": ` + off, false, true},
+		"another change": {`"actions": ["update"], "before": ` + on + `, "after": ` + on, false, false},
+		"new":            {`"actions": ["create"], "before": null, "after": ` + on, false, false},
+	} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", `{"module": {"push-key": {"source": "../../terraform/push-key"}}}`)
+		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+			`{"resource_changes": [{"address": "`+strings.Trim(address, "`")+`", "type": "aws_secretsmanager_secret", "change": {`+c.change+`}}]}`))
+		if code != 0 || strings.Contains(out, deleted) != c.wantDeleted || strings.Contains(out, loses) != c.wantLoss {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
+		mustNotContain(t, name, out, "hunter2", dataWarning)
 	}
 }
 

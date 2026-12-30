@@ -20,6 +20,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/secret"
 )
 
 // s3ModuleTests are run by `terraform test` against the s3-bucket module, with a
@@ -711,6 +712,46 @@ run "cross_region" {
 func TestAIModelModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, aimodel.New().ModuleFS(), aiModelTests)
+}
+
+// secretTests, likewise.
+var secretTests = map[string]string{
+	"secret.tftest.hcl": `
+mock_provider "aws" {}
+
+run "protected" {
+  variables {
+    name        = "demo-dev-push-key"
+    description = "Signs what goes to phones, größer first"
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.this.tags == tomap({ Purpose = "Signs what goes to phones größer first" })
+    error_message = "the tag is not the description in letters that AWS takes, or the secret can be deleted"
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.this.name == "demo-dev-push-key" && aws_secretsmanager_secret.this.recovery_window_in_days == 30
+    error_message = "it has another name, or AWS keeps it for another time"
+  }
+}
+
+run "not_protected" {
+  variables {
+    name                = "demo-dev-push-key"
+    description         = "***"
+    deletion_protection = false
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.this.tags == tomap({ Purpose = "demo-dev-push-key", "rdk:deletable" = "true" })
+    error_message = "with nothing left of the description the tag is not the name, or the secret cannot be deleted"
+  }
+}
+`,
+}
+
+// TestSecretModule applies the module with a mocked provider.
+func TestSecretModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, secret.New().ModuleFS(), secretTests)
 }
 
 // httpAPITest is one test of the http-api module, with two providers as rdk gives it. The one
