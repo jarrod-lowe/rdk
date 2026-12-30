@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -58,7 +59,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
 		Description: "Tests in Go that the pipeline runs against each environment after it has deployed it. If they fail in a development or stage environment, production is not deployed. " +
-			"`connections:` to an http-api names the calls that they may make. For calls that take a login token, another to a user-pool names one of its test_logins. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
+			"`connections:` to an http-api, or an external-api, names the calls that they may make. For calls that take a login token, another to a user-pool names one of its test_logins. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -131,7 +132,7 @@ const (
 )
 
 // TargetKinds is those kinds.
-func (Kind) TargetKinds() []string { return []string{apiKind, poolKind} }
+func (Kind) TargetKinds() []string { return []string{externalapi.Name, apiKind, poolKind} }
 
 // Capabilities lists what tests can receive: policies on their role, values, and a login of
 // their own.
@@ -160,7 +161,11 @@ func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 		if l.Kind != apiKind {
 			continue
 		}
-		calls, _, err := httpapi.NamedCalls(l.Attrs, l.Settings)
+		api, err := httpapi.Kind{}.API(l.Attrs)
+		var calls []openapi.Call
+		if err == nil {
+			calls, err = api.Named(l.Settings)
+		}
 		if err != nil {
 			return &schema.FieldError{Code: diag.CodeInternal, Field: "connections." + l.Target, Summary: err.Error(), Hint: "this is an rdk bug: report it"}
 		}

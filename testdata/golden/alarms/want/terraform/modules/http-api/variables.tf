@@ -28,6 +28,12 @@ variable "routes" {
   description = "The calls, by method and path, such as GET /threads/{id}: the function that answers each, and how AWS checks who makes it. That is AWS_IAM, or JWT with one of the pools and the scope as a token has it."
 }
 
+variable "document_function" {
+  type        = string
+  nullable    = false
+  description = "Which of the functions answers GET /openapi.json, with the document that the API publishes. Anyone can call that, and nothing else."
+}
+
 variable "pools" {
   type = map(object({
     issuer          = string

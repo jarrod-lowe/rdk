@@ -24,7 +24,7 @@ type ListLabelsRequest struct {
 	Caller httpapi.Caller `json:"-"`
 }
 
-// ListLabelsReply is an answer to GET /v1/labels: ListLabels200 or ListLabels403.
+// ListLabelsReply is an answer to GET /v1/labels: ListLabels200, ListLabels403 or ListLabels429.
 type ListLabelsReply interface {
 	replyListLabels() httpapi.Reply
 }
@@ -46,7 +46,7 @@ func (r ListLabels200) replyListLabels() httpapi.Reply {
 
 // ListLabels403 is the answer 403 to GET /v1/labels.
 //
-// You may not
+// You may not make this call
 type ListLabels403 struct {
 }
 
@@ -54,5 +54,20 @@ func (r ListLabels403) replyListLabels() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ListLabels403",
 		Status: 403,
+	}
+}
+
+// ListLabels429 is the answer 429 to GET /v1/labels.
+//
+// Too many calls at once. Try again later
+type ListLabels429 struct {
+	Body Message
+}
+
+func (r ListLabels429) replyListLabels() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.ListLabels429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
 	}
 }

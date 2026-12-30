@@ -1,6 +1,6 @@
 # The CDN kind
 
-**Status:** approved on 30 December 2026 (DD-54), and built. **The live test below has not run yet.** It builds on policies
+**Status:** approved on 30 December 2026 (DD-54), and built. The live test below has passed. It builds on policies
 (`2026-12-27-policies-design.md`), a bucket's own settings (DD-36) and published addresses (DD-43). It covers W4 and W5 of jmail-web's
 requirements.
 
@@ -77,9 +77,9 @@ CloudFront's own error pages would also hide a missing script.
 The limits on what a page may load and connect to are not among them. They stay in the start page, as W3 says, and the Free plan doesn't allow
 header policies of our own.
 
-**Caching follows what each file says** (AWS's `CachingOptimized`). A file marked `no-cache` is checked on each visit, so a new start page is
-served at once. A file with no mark can be stale for a day, so W2 must mark every file. Only `GET` and `HEAD` are served, and query strings
-don't reach S3.
+**Caching follows what each file says** (AWS's `CachingOptimized`). A file marked `no-cache` is checked again after one second, which is the
+least that this policy keeps a file, so a new start page is served almost at once. A file with no mark can be stale for a day, so W2 must mark
+every file. Only `GET` and `HEAD` are served, and query strings don't reach S3.
 
 **Limits until W8 brings a domain name:** AWS accepts TLS 1.0 and 1.1 on its own `cloudfront.net` addresses, and that can't be changed.
 
@@ -112,6 +112,9 @@ AWS lets go of neither the firewall nor the CDN while they are on a plan. So the
 goes is deleted after the CDN has let go of it. The bucket's policy opens the site, so it is made last and deleted first. The Terraform in the
 modules has this order, and a test applies each change with the real provider to an imitation of AWS that refuses any other: from the Free
 plan to pay-as-you-go and back, and deletion.
+
+CloudFront learns that a Free plan has ended some seconds later (between 10 and 13 in the live test), and refuses to let go of the firewall
+until then. So a deployment that leaves the Free plan waits 60 seconds between the two, with a `sleep` on the computer that runs Terraform.
 
 ### A deployment that fails halfway
 
@@ -167,8 +170,8 @@ that rdk allows:
 
 | Policy | Characters | Before | AWS's limit |
 | --- | --- | --- | --- |
-| `WebPolicy` | 2,540 | None | 6,144 |
-| The apply role's inline policies | 7,570 | 7,399 | 10,240 |
+| `WebPolicy` | 2,567 | None | 6,144 |
+| The apply role's inline policies | 7,577 | 7,406 | 10,240 |
 | The plan role's inline policies | 2,304 | 1,572 | 10,240 |
 | `DeployPolicy` | 3,431 | 3,431 | 6,144 |
 | What both deploy roles may read | 5,136 | 5,136 | 6,144 |
@@ -178,24 +181,32 @@ of the site's files around the world.
 
 ## The live test
 
-**Not run yet.** This is planned for an account for tests, with two environments of one project. It needs its own approval, and should cost up
-to US$0.50, mostly AWS Config's records. It uses two of the account's three Free plans until it is deleted.
+It ran on 30 December 2026 in an account for tests, as the project `w4a1230` with a dev and a prod environment. The roles that rdk makes did the
+deployments, from a computer and not from GitHub, with Terraform's state kept there. [Pull request 78](https://github.com/jarrod-lowe/rdk/pull/78)
+has the cost.
 
-1. Each path in the table above gives what it says, and the bucket refuses a direct request.
-2. The headers are there on files, on a 404 and on a blocked request. Another site's frame stays empty in a real browser.
-3. A changed start page is served within a minute.
-4. The firewall and the Free plan are set as the policy says, and the next plan shows no change.
-5. One environment moves to pay-as-you-go and back, with the same address.
-6. One environment's deploy role is refused the other's CDN, function and firewall.
-7. Removing the definition without step 1 is stopped, and the site stays up.
-8. The real deploy role then deletes everything.
+1. **Each path gives what the table above says,** in both modes, and the bucket refuses a direct request.
+2. **The headers are there** on a file, on the start page, on a 404 and on a blocked request. Another site's frame stays empty in Chromium, which
+   got CloudFront's answers through this computer.
+3. **A changed start page** was served in less than a second. That can be up to a second more, as AWS's policy keeps every file that long.
+4. **The firewall and the Free plan are set as the policy says,** and the next plan shows no change. With a limit of 10 requests, an address was
+   blocked after 41 seconds.
+5. **One environment moved to pay-as-you-go and back,** with the same address.
+6. **Dev's deploy role was refused prod's CDN, function and firewall,** and paid plans.
+7. **Removing the definition without step 1 was stopped,** and the site stayed up.
+8. **The real deploy roles then deleted both CDNs and all their parts.**
 
-What AWS's documentation doesn't say, and only this can show:
+It found two faults, which are fixed:
 
-- That AWS counts the tags in a request that makes a CDN, a function or a firewall for the permission to tag it.
-- Whether making a plan, or giving a CDN its firewall, needs a permission that isn't in the lists.
-- How AWS checks a role that looks for a CDN or firewall that it has just deleted. A queue's trigger was refused then (DD-44).
-- That AWS lets go of the firewall at once when a Free plan has ended.
+- **The deploy role could not start a Free plan.** AWS checks what a CDN has served, with the role's own permission. So the role has
+  `cloudwatch:GetMetricData`, which can't be held to one CDN. It shows numbers only.
+- **A move from the Free plan failed the first time,** as CloudFront learned too late that the plan had ended. The module now waits (see the order
+  of a change).
+
+AWS does count the tags in a request that makes a CDN, a function or a firewall. A first deployment takes three to four minutes, mostly the CDN's.
+
+**Not tested:** a browser that asks CloudFront itself, IPv6, edges other than Sydney's, ending another project's plan, and a fourth Free plan.
+The last is tested against an imitation of AWS only.
 
 ## Left for later
 

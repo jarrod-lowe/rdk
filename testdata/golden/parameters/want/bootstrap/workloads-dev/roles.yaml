@@ -646,6 +646,7 @@ Resources:
       Action:
       - cloudfront:CreateOriginAccessControl
       - cloudfront:DeleteOriginAccessControl
+      - cloudwatch:GetMetricData
       - pricingplanmanager:CancelSubscription
       - pricingplanmanager:CreateSubscription
       Resource: "*"
@@ -785,7 +786,7 @@ Resources:
         Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
         Condition:
          ForAllValues:StringEquals:
-          apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT]
+          apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
@@ -1136,13 +1137,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "88c944d41b7360bc8cd8d6416707b770b42c82335790a690b8d6f52c6a1bb7d3"
+  Value: "8f7cc26987e0c9bfab28c810355deaeb30b1d09c11ccc804afd0367234ca388f"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "123d1920aeb8beed851fb8a34e676ae86773d6b512c9621dea23fb247decf0c5"
+  Value: "455185f79d9fcd756e358b5dd6f14c395220c000eddb87674b61d819cdff605a"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

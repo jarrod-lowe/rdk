@@ -6,12 +6,29 @@
 package {{.Package}}
 
 import (
+{{- if .Fetched}}
+	"embed"
+{{- end}}
 	"net/http"
 	"net/url"
 	"testing"
-
+{{if .Fetched}}
+	"{{.Compare}}"
+{{- end}}
 	"{{.Runtime}}"
 )
+{{- if .Fetched}}
+
+// documents are the copies of the OpenAPI documents of other projects' APIs, from rdk-fetched/.
+//
+//go:embed documents
+var documents embed.FS
+
+func compare(saved, live []byte, calls []string) (changed, others []string, was, is string, err error) {
+	r, err := apidiff.Compare(saved, live, calls)
+	return r.Changed, r.Others, r.Before, r.After, err
+}
+{{- end}}
 {{range $api := .APIs}}
 // {{.Client}} sends requests to the API {{.Target}}.
 type {{.Client}} struct{ client deploytest.Client }
@@ -42,11 +59,34 @@ func (c {{.Client}}) Unsigned() {{.Client}} { return {{.Client}}{c.client.Unsign
 // one for a signed request that AWS should refuse{{if $api.TakesLogin}}, or one with the token of a login that lacks
 // the scope{{end}}.
 func (c {{.Client}}) WithoutRetry() {{.Client}} { return {{.Client}}{c.client.WithoutRetry()} }
+{{- if .Documents}}
+
+// DocumentUnchanged compares the OpenAPI document that the API gives now with the copy that the
+// code here is made from. It fails the test if a call here has changed or gone, and only logs
+// any other change, or that the API gives no document.
+func (c {{.Client}}) DocumentUnchanged() {
+	c.client.Unchanged(deploytest.Document{
+		Files: documents,
+		Paths: map[string]string{ {{- range .Documents}}
+			{{printf "%q" .Type}}: {{printf "%q" .Path}},{{end}}
+		},
+		Calls: []string{ {{- range .Calls}}
+			{{printf "%q" .Name}},{{end}}
+		},
+		Compare: compare,
+	})
+}
+{{- end}}
 {{range .Calls}}
-// {{.Request}} is a request for {{.Name}}.
+// {{.Request}} is a request for {{line .Name}}.
 type {{.Request}} struct {
 {{- range .Variables}}
+{{- if .Fixed}}
+	// {{.Field}} is {{"{"}}{{.Name}}{{"}"}} in the path, and {{printf "%q" .Fixed}} if it is empty. The role can send no other.
+	{{.Field}} string
+{{- else}}
 	{{.Field}} string // {{"{"}}{{.Name}}{{"}"}} in the path
+{{- end}}
 {{- end}}
 	Query  url.Values
 	Header http.Header
@@ -72,6 +112,11 @@ func (c {{$api.Client}}) {{.Method}}(request {{.Request}}) *deploytest.Reply {
 		request.Method = {{printf "%q" .Verb}}
 	}
 {{- end}}
+{{- range .Variables}}{{if .Fixed}}
+	if request.{{.Field}} == "" {
+		request.{{.Field}} = {{printf "%q" .Fixed}}
+	}
+{{- end}}{{end}}
 	return c.client.Send(deploytest.Request{
 		Call:   {{printf "%q" .Name}},
 		Method: {{if .Any}}request.Method{{else}}{{printf "%q" .Verb}}{{end}},

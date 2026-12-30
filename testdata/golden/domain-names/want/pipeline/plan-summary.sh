@@ -43,7 +43,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
     "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this",
     "aws_cloudwatch_metric_alarm.errors", "aws_cloudwatch_metric_alarm.set_aside", "aws_cloudwatch_metric_alarm.this", "aws_cloudwatch_metric_alarm.waiting",
     "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
-    "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
+    "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.own", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
     "aws_iam_role_policy.handle",
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
     "aws_lambda_event_source_mapping.this", "aws_lambda_function.this", "aws_pricingplanmanager_subscription.this",
@@ -51,7 +51,9 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
     "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this",
     "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue_policy.senders",
-    "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_policy.this", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this"];
+    "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_policy.this", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this", "terraform_data.plan_ended"];
+  # Also theirs, whatever their names, and nothing is lost with them: what a domain name needs.
+  def of_names: test("^aws_(route53_record|acm_certificate|acm_certificate_validation)\\.");
   # These hold no data, and some are replaced often. They are only in the list of changes.
   # A type belongs here only if that is certain.
   def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or startswith("random_") or IN(
@@ -61,7 +63,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
     "aws_apigatewayv2_route", "aws_apigatewayv2_stage", "aws_security_group", "aws_vpc", "aws_subnet",
     "aws_route", "aws_route_table", "aws_network_acl", "aws_internet_gateway", "aws_nat_gateway", "aws_vpc_endpoint",
     "aws_cognito_managed_login_branding", "aws_cognito_resource_server", "aws_cognito_user_pool_client",
-    "aws_cloudfront_function", "aws_cloudfront_origin_access_control", "aws_pricingplanmanager_subscription", "aws_wafv2_web_acl");
+    "aws_acm_certificate", "aws_acm_certificate_validation", "aws_cloudfront_function", "aws_cloudfront_origin_access_control", "aws_pricingplanmanager_subscription", "aws_wafv2_web_acl");
   # A user pool, made by the Cloud Control API or not, and whether AWS refuses to delete it.
   def is_pool: .type == "aws_cognito_user_pool"
     or (.type == "aws_cloudcontrolapi_resource" and (.change.before // .change.after // {}).type_name == "AWS::Cognito::UserPool");
@@ -74,7 +76,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
     | map(select(.[0].module as $m
         | (map(.rest | sub("\\[.*$"; ""; "p")) | unique) as $made
         | ($sources[$m] // "" | startswith("../../terraform/"))
-          or ($made - rdks | length) > 0
+          or ($made - rdks | map(select(of_names | not)) | length) > 0
           or ($made == ["aws_cloudwatch_log_group.this"] and ($sources | has($m) | not))))
     | add // [];
   def shown_address: gsub("[`\r\n]"; "") | .[:300];
@@ -182,6 +184,14 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
       | "`\(.address | shown_address)`"];
   def logins_deleted: [.resource_changes[]? | select(.type == "aws_cognito_user_pool_domain" and (.change.actions | index("delete")))
     | "`\(.address | shown_address)`"];
+  # A pool that is there now and gets a domain name for its login pages. Taking one away is above.
+  def module_of: sub("\\.?[a-z0-9_]+\\.[A-Za-z0-9_-]+(\\[[^\\]]*\\])?$"; "");
+  def logins_named:
+    [pools | select(.change.before != null and (.change.actions | index("delete") | not)) | {mod: (.address | module_of), id: (.change.before.id // "")}] as $there
+    | [.resource_changes[]? | select(.type == "aws_cognito_user_pool_domain" and .change.actions == ["create"] and (.change.after.domain | strings | contains(".")))
+      | (.address | module_of) as $mod | (.change.after.user_pool_id // "") as $id
+      | select(any($there[]; if $id == "" then .mod == $mod else .id == $id end))
+      | "`\(.address | shown_address)`"];
   def listed: (.[:20] | join(", ")) + (if length > 20 then " and \(length - 20) more" else "" end);
   own_deleted as $own
   | shorter as $shorter
@@ -196,6 +206,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
   | pools_deleted as $pools
   | pools_unprotected as $open_pools
   | logins_deleted as $logins
+  | logins_named as $named
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
@@ -223,6 +234,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
           (if ($pools | length) > 0 then "**Warning:** this deletes or replaces a user pool, with all the users in it: \($pools | listed). Everyone has to be added again. While a pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($open_pools | length) > 0 then "**Warning:** this turns off the deletion protection of a user pool, or may do so. A later deployment can then delete it, with all its users: \($open_pools | listed).\n" else empty end),
           (if ($logins | length) > 0 then "**Warning:** this deletes or replaces a login address. Nobody can log in there afterwards, and a passkey that was made for it works nowhere else: \($logins | listed). While the pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
+          (if ($named | length) > 0 then "**Warning:** this gives the login pages of a user pool a domain name: \($named | listed). Every passkey that people have now stops working, as it is for the old address. While the pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($types | length) > 0 then "**Warning:** this deletes or replaces resources of your own Terraform: \([$types[:20][] | "`\(.)`"] | join(", "))\(if ($types | length) > 20 then " and \(($types | length) - 20) more types" else "" end). If they hold data, it is lost unless you have moved it.\n" else empty end),
           (if ($shorter | length) > 0 then "**Warning:** this keeps logs for a shorter time, or may do so. Logs that are older than the new time are deleted: \($shorter | listed).\n" else empty end),
           (if ($sooner | length) > 0 then "**Warning:** this removes files from a bucket sooner than now, or may do so. S3 also deletes those that are already older than the new time: \($sooner | listed).\n" else empty end),

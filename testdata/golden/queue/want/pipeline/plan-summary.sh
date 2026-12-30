@@ -51,7 +51,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
     "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this",
     "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue_policy.senders",
-    "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_policy.this", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this"];
+    "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_policy.this", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this", "terraform_data.plan_ended"];
   # Also theirs, whatever their names, and nothing is lost with them: what a domain name needs.
   def of_names: test("^aws_(route53_record|acm_certificate|acm_certificate_validation)\\.");
   # These hold no data, and some are replaced often. They are only in the list of changes.

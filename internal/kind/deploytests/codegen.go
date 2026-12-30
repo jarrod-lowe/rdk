@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -16,9 +17,11 @@ import (
 	"unicode"
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
+	"github.com/jarrod-lowe/rdk/internal/openapi/apidiff"
 	"github.com/jarrod-lowe/rdk/internal/openapi/apigen"
 	"github.com/jarrod-lowe/rdk/internal/ownmod"
 )
@@ -31,10 +34,13 @@ var runtimeFS embed.FS
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
-var templates = template.Must(template.New("").Funcs(template.FuncMap{"comment": comment}).ParseFS(templateFS, "templates/*.tmpl"))
+var templates = template.Must(template.New("").Funcs(template.FuncMap{"comment": comment, "line": oneLine}).ParseFS(templateFS, "templates/*.tmpl"))
 
 const (
 	runtimeDir = "deploytest"
+	compareDir = "apidiff"
+	// documentsDir is where the copies are beside the code that has them in it.
+	documentsDir = "documents"
 	// Dir is where the user's tests are, a directory for each definition. The code that rdk
 	// makes for a definition has the same path below rdk-managed/.
 	Dir = "deploy-tests"
@@ -55,8 +61,14 @@ func (Kind) GoRequires() []emit.GoRequire {
 type packageData struct {
 	Name, Package string
 	Runtime, Own  string // import paths
+	Compare       string // the import path of what compares two documents
 	APIs          []*apiData
 	Logins        []*loginData
+}
+
+// Fetched reports whether one of the APIs is another project's, with a copy of its document.
+func (d *packageData) Fetched() bool {
+	return slices.ContainsFunc(d.APIs, func(a *apiData) bool { return len(a.Documents) > 0 })
 }
 
 // loginData is one test login that the definition connects to.
@@ -72,11 +84,21 @@ func (l *loginData) Label() string { return l.Name + " of " + l.Pool }
 
 // apiData is one API that the definition connects to.
 type apiData struct {
-	Target   string
-	Func     string // makes the client, such as Core
-	Client   string // the client's type
-	Variable string // that has the address
-	Calls    []*callData
+	Definition *packageData
+	Target     string
+	Func       string // makes the client, such as Core
+	Client     string // the client's type
+	Variable   string // that has the address
+	Calls      []*callData
+	// Documents are the copies of another project's document. There are none for an API of this
+	// project's.
+	Documents []documentData
+}
+
+// documentData is the copy for one type of environment, and where the generated code has it.
+type documentData struct {
+	Type, Path string
+	content    []byte
 }
 
 // TakesLogin reports whether any of the calls takes a login token.
@@ -87,7 +109,6 @@ func (a *apiData) TakesLogin() bool {
 // callData is one call that the definition names.
 type callData struct {
 	*apiData
-	Definition  *packageData
 	Name        string // of the call in the document
 	Method      string // of the client, such as GetThread
 	Base        string // begins the names of all that is made for the call, such as CoreGetThread
@@ -103,8 +124,9 @@ type callData struct {
 	Login       string // the Func of a test login that may make the call; "" if it takes no token
 }
 
-// variable is one of the path's.
-type variable struct{ Name, Field, Sample string }
+// variable is one of the path's. Fixed is the one value that the connection's where lets it have,
+// or "".
+type variable struct{ Name, Field, Sample, Fixed string }
 
 // valueOf is a value that a request has to have.
 type valueOf struct{ Name, Sample string }
@@ -145,6 +167,9 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		if strings.HasSuffix(e.Name(), "_test.go") {
 			continue // rdk's to run, and not the user's
 		}
+		if e.Name() == "document.go" && !d.Fetched() {
+			continue // only for another project's API
+		}
 		b, err := runtimeFS.ReadFile(path.Join(runtimeDir, e.Name()))
 		if err != nil {
 			return err
@@ -156,7 +181,22 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	if err := emitGo(out.Managed, path.Join(Dir, d.Name, "calls.go"), "calls.go.tmpl", d); err != nil {
 		return err
 	}
+	if d.Fetched() {
+		if err := out.Shared(path.Join(compareDir, "apidiff.go"), apidiff.Source); err != nil {
+			return err
+		}
+	}
 	for _, api := range d.APIs {
+		for _, doc := range api.Documents {
+			if err := out.Managed(path.Join(Dir, d.Name, doc.Path), doc.content); err != nil {
+				return err
+			}
+		}
+		if len(api.Documents) > 0 {
+			if err := emitGo(out.Seed, path.Join(Dir, d.Name, apigen.Snake(api.Func)+"_document_test.go"), "document_test.go.tmpl", api); err != nil {
+				return err
+			}
+		}
 		for _, c := range api.Calls {
 			if err := emitGo(out.Seed, path.Join(Dir, d.Name, apigen.Snake(c.Base)+"_call_test.go"), "call_test.go.tmpl", c); err != nil {
 				return err
@@ -182,7 +222,7 @@ func emitGo(emit func(string, []byte) error, name, tmpl string, data any) error 
 func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 	name, _ := attrs["name"].(string)
 	d := &packageData{Name: name, Package: packageOf(name),
-		Runtime: path.Join(ctx.ModulePath, "rdk-managed", runtimeDir), Own: path.Join(ctx.ModulePath, "rdk-managed", Dir, name)}
+		Runtime: path.Join(ctx.ModulePath, "rdk-managed", runtimeDir), Compare: path.Join(ctx.ModulePath, "rdk-managed", compareDir), Own: path.Join(ctx.ModulePath, "rdk-managed", Dir, name)}
 	names := taken{}
 	var apis []emit.Connected
 	for _, c := range ctx.Connected {
@@ -194,17 +234,31 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 			return nil, fmt.Errorf("deploy-tests: %q has two connections to %q", name, c.Target)
 		}
 		f := names.take(openapi.GoName(c.Target), "", "Client")
-		d.APIs = append(d.APIs, &apiData{Target: c.Target, Func: f, Client: f + "Client", Variable: Kind{}.DeliveredKey(c.Target, httpapi.ValueURL)})
+		d.APIs = append(d.APIs, &apiData{Definition: d, Target: c.Target, Func: f, Client: f + "Client", Variable: Kind{}.DeliveredKey(c.Target, httpapi.ValueURL)})
 	}
 	for i, api := range d.APIs {
-		calls, doc, err := httpapi.NamedCalls(apis[i].Attrs, apis[i].Settings)
+		of, documents, err := apiOf(apis[i])
 		if err != nil {
 			return nil, fmt.Errorf("deploy-tests: %q: %w", api.Target, err)
 		}
+		calls, err := of.Named(apis[i].Settings)
+		if err != nil {
+			return nil, fmt.Errorf("deploy-tests: %q: %w", api.Target, err)
+		}
+		api.Documents = documents
+		// A value that is made up must be in no copy's paths.
+		doc := *of.Copies[0].Document
+		doc.Calls = nil
+		for _, c := range of.Copies {
+			doc.Calls = append(doc.Calls, c.Document.Calls...)
+		}
 		methods := taken{"unsigned": true, "withoutretry": true, "loggedinas": true} // the client's own
+		if len(documents) > 0 {
+			methods["documentunchanged"] = true
+		}
 		for _, call := range calls {
-			c := describeCall(call, doc)
-			c.apiData, c.Definition = api, d
+			c := describeCall(call, &doc, httpapi.Where(apis[i].Settings))
+			c.apiData = api
 			c.Method, c.Base = methods.take(call.GoName, ""), names.take(api.Func+call.GoName, "", "Request")
 			api.Calls = append(api.Calls, c)
 		}
@@ -232,6 +286,25 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 		}
 	}
 	return d, nil
+}
+
+// apiOf is the API that a connection is to, and the copies of its document if it is another
+// project's.
+func apiOf(c emit.Connected) (httpapi.API, []documentData, error) {
+	if c.Kind != externalapi.Name {
+		api, err := httpapi.Kind{}.API(c.Attrs)
+		return api, nil, err
+	}
+	api, err := externalapi.Kind{}.API(c.Attrs)
+	if err != nil {
+		return api, nil, err
+	}
+	byType, err := externalapi.Kind{}.Documents(c.Attrs)
+	var out []documentData
+	for _, typ := range slices.Sorted(maps.Keys(byType)) {
+		out = append(out, documentData{Type: typ, Path: path.Join(documentsDir, c.Target, typ+".json"), content: byType[typ].Document.Published})
+	}
+	return api, out, err
 }
 
 // may reports whether the login's tokens are good for a call that takes this pool's, with this scope.
@@ -262,7 +335,7 @@ func (t taken) take(name string, endings ...string) string {
 	}
 }
 
-func describeCall(call openapi.Call, doc *openapi.Document) *callData {
+func describeCall(call openapi.Call, doc *openapi.Document, where map[string]string) *callData {
 	c := &callData{Name: call.OperationID, Verb: call.Method, Path: call.Path, Route: call.RouteKey(), Description: call.Description}
 	if call.Auth.Check == openapi.AuthToken {
 		c.Pool, c.Scope = call.Auth.Pool, call.Auth.Scope
@@ -291,6 +364,9 @@ func describeCall(call openapi.Call, doc *openapi.Document) *callData {
 		v := variable{Name: name, Field: fields.take(field, ""), Sample: madeUp(doc, nil)}
 		if i := slices.IndexFunc(call.Parameters, func(p openapi.Parameter) bool { return p.In == openapi.InPath && p.Name == name }); i >= 0 {
 			v.Sample = sample(doc, call.Parameters[i])
+		}
+		if fixed, ok := where[name]; ok {
+			v.Sample, v.Fixed = fixed, fixed // AWS refuses a request with another
 		}
 		c.Variables = append(c.Variables, v)
 	}
@@ -402,13 +478,18 @@ func madeUp(doc *openapi.Document, s *openapi.Schema) string {
 func comment(text string) string {
 	var lines []string
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
-		line = strings.Map(func(c rune) rune {
-			if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' || c == unicode.ReplacementChar || c == '\ufeff' {
-				return ' '
-			}
-			return c
-		}, line)
-		lines = append(lines, strings.TrimRight("// "+strings.TrimSpace(line), " "))
+		lines = append(lines, strings.TrimRight("// "+oneLine(line), " "))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// oneLine is text for a comment that stays on its line. An operationId can be any text, and that
+// of another project's API is a stranger's.
+func oneLine(text string) string {
+	return strings.TrimSpace(strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' || c == unicode.ReplacementChar || c == '\ufeff' {
+			return ' '
+		}
+		return c
+	}, text))
 }

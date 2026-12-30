@@ -111,9 +111,9 @@ func zoneParameters(e Environment) []parameter {
 // counts them. IAM takes maxManaged characters of a managed policy, and maxInline of a role's
 // inline ones together.
 const (
-	webOwn   = 4591
+	webOwn   = 4618
 	planOwn  = 2842
-	applyOwn = 8167
+	applyOwn = 8174
 
 	maxManaged = 6144
 	maxInline  = 10240

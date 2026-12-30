@@ -1,28 +1,53 @@
 openapi: 3.1.0
-info: { title: Core, version: "1" }
+info:
+  title: Core
+  version: "1"
+  description: What stores every kind of message
+  contact: { name: Acme, url: "https://acme.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://core.acme.test" }]
+tags: [{ name: accounts, description: Whose messages there are }]
 x-rdk-function: ingest
 security: [{ aws: [] }]
 paths:
   /types/{type}/addresses:resolve:
+    # AWS takes a verb after a colon, and the clients have this path.
+    x-lint-ignore: paths-kebab-case
     post:
       operationId: resolveAddresses
       summary: Which account has an address
+      tags: [accounts]
       parameters: [{ $ref: "#/components/parameters/type" }]
       responses:
         "204": { description: Found }
-        "403": { description: You may not }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
   /types/{type}/accounts/{acct}/messages:prepare:
+    # As above.
+    x-lint-ignore: paths-kebab-case
     post:
       operationId: prepareMessage
       summary: Begin to add a message to an account
+      tags: [accounts]
       parameters:
         - { $ref: "#/components/parameters/type" }
-        - { name: acct, in: path, required: true, description: The account, schema: { type: string, maxLength: 64 }, example: a1 }
+        - { name: acct, in: path, required: true, description: The account, schema: { type: string, pattern: "^[a-z0-9]+$", maxLength: 64 }, example: a1 }
       responses:
         "204": { description: Ready }
-        "403": { description: You may not }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
 components:
   parameters:
-    type: { name: type, in: path, required: true, description: What kind of message, schema: { type: string, maxLength: 64 }, example: email }
+    type: { name: type, in: path, required: true, description: What kind of message, schema: { type: string, pattern: "^[a-z]+$", maxLength: 64 }, example: email }
+  responses:
+    Forbidden: { description: You may not make this call }
+    TooMany: { description: Too many calls at once. Try again later, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Too Many Requests } } } }
+  schemas:
+    Message:
+      type: object
+      description: What AWS answers by itself
+      required: [message]
+      example: { message: Too Many Requests }
+      properties: { message: { type: string, pattern: "^.*$", example: Too Many Requests } }
   securitySchemes:
-    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }

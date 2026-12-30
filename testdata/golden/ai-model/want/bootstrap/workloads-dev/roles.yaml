@@ -618,6 +618,7 @@ Resources:
       Action:
       - cloudfront:CreateOriginAccessControl
       - cloudfront:DeleteOriginAccessControl
+      - cloudwatch:GetMetricData
       - pricingplanmanager:CancelSubscription
       - pricingplanmanager:CreateSubscription
       Resource: "*"
@@ -757,7 +758,7 @@ Resources:
         Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
         Condition:
          ForAllValues:StringEquals:
-          apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT]
+          apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
@@ -1077,4 +1078,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "123d1920aeb8beed851fb8a34e676ae86773d6b512c9621dea23fb247decf0c5"
+  Value: "455185f79d9fcd756e358b5dd6f14c395220c000eddb87674b61d819cdff605a"

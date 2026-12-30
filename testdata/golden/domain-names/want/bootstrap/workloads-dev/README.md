@@ -18,7 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing), or were deployed for another `RolePath`, `BoundaryPolicyName`,
+or missing), lack a domain name that the deployment file has, or were deployed for
+another `RolePath`, `BoundaryPolicyName`,
 `ParameterPath`, `PublishedPath` or `ProjectPublishedPath`;
 a plan warns that it will. The same goes for a missing `rdk-alarms`, the topic that
 alarms go to. If it is there and nobody gets what is sent to it, both warn.
@@ -169,7 +170,7 @@ AWS_PROFILE=<an admin profile for the account> ./bootstrap.sh
 
 Run it from this directory's branch once you have reviewed it: before the first pull
 request, as its plan needs these stacks. It does not ask before it deploys, unless the
-definitions ask for permissions of their own. It needs the
+definitions ask for permissions of their own, or an environment has domain names. It needs the
 AWS CLI (version 2) and `jq`. It uses the one deployment in
 `rdk-managed/deployments/` whose `accounts` include `workloads-dev`. When several do (a
 copy of this repository sits beside it, say), it stops and lists them, and you
@@ -195,7 +196,7 @@ error. Then it checks every stack, in each region and for each environment:
   directory only you can read, and removes it when it ends; and
 - stops on a roles stack that is another repository's or cannot be updated,
   and asks about what the repository's own Terraform may do, if that is new or
-  no longer needed; and
+  no longer needed, and in the same way about domain names, their zones and roles; and
 - looks for the topic for alarms and its stack, where an environment uses them.
 
 If it stops there, or an answer is no, nothing was changed. Only after the last
@@ -248,7 +249,14 @@ Roles stack `demo-dev-rdk-bootstrap`
 | --- | --- |
 | `ApplyRoleName` | `demo-dev-rdk-apply` |
 | `BoundaryPolicyName` | `demo-dev-rdk-boundary` |
+| `CertificateNames` | from `environments.dev.stack_parameters.CertificateNames` in the deployment's JSON |
 | `DeployPolicyName` | `demo-dev-rdk-deploy` |
+| `DnsNames` | from `environments.dev.stack_parameters.DnsNames` in the deployment's JSON |
+| `DnsProofNames` | from `environments.dev.stack_parameters.DnsProofNames` in the deployment's JSON |
+| `DnsReadRoles` | from `environments.dev.stack_parameters.DnsReadRoles` in the deployment's JSON |
+| `DnsWriteRoles` | from `environments.dev.stack_parameters.DnsWriteRoles` in the deployment's JSON |
+| `DnsZoneArns` | from `environments.dev.stack_parameters.DnsZoneArns` in the deployment's JSON |
+| `DnsZoneIds` | from `environments.dev.stack_parameters.DnsZoneIds` in the deployment's JSON |
 | `Environment` | `dev` |
 | `ParameterPath` | `/demo/dev/` |
 | `PlanRoleName` | `demo-dev-rdk-plan` |
@@ -275,7 +283,14 @@ Roles stack `demo-test-rdk-bootstrap`
 | --- | --- |
 | `ApplyRoleName` | `demo-test-rdk-apply` |
 | `BoundaryPolicyName` | `demo-test-rdk-boundary` |
+| `CertificateNames` | from `environments.test.stack_parameters.CertificateNames` in the deployment's JSON |
 | `DeployPolicyName` | `demo-test-rdk-deploy` |
+| `DnsNames` | from `environments.test.stack_parameters.DnsNames` in the deployment's JSON |
+| `DnsProofNames` | from `environments.test.stack_parameters.DnsProofNames` in the deployment's JSON |
+| `DnsReadRoles` | from `environments.test.stack_parameters.DnsReadRoles` in the deployment's JSON |
+| `DnsWriteRoles` | from `environments.test.stack_parameters.DnsWriteRoles` in the deployment's JSON |
+| `DnsZoneArns` | from `environments.test.stack_parameters.DnsZoneArns` in the deployment's JSON |
+| `DnsZoneIds` | from `environments.test.stack_parameters.DnsZoneIds` in the deployment's JSON |
 | `Environment` | `test` |
 | `ParameterPath` | `/demo/test/` |
 | `PlanRoleName` | `demo-test-rdk-plan` |
@@ -561,12 +576,15 @@ stack that it left before you try again: that leaves the topic.
     region, only with those tags. AWS gives them no name to hold them to;
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
     them no name to hold them to either. The stage of an API is made without tags, as AWS
-    would judge one that has them by those alone, on whichever API it is. A route is made
-    only with AWS's own check of who calls, a role (`AWS_IAM`) or a login
-    token (`JWT`), so none is open by accident. AWS does not show what a token has to have:
-    rdk's own always need a scope of the project's user pool, and other Terraform is yours to check.
-    That does not hold for an API that is made together with a route (`target`, in
-    Terraform): AWS makes that route open, and lets the role make it;
+    would judge one that has them by those alone, on whichever API it is. A route can have
+    AWS's check of a role (`AWS_IAM`) or of a login token (`JWT`), or be open to anyone
+    (`NONE`), as `GET /openapi.json` of each API is. **AWS cannot limit that to a path, so this
+    role can open any route of this environment's APIs.** What keeps the others closed is
+    `rdk apply`, which refuses a document with an open call, and rdk's module, which
+    stops the plan. Other Terraform has neither, so look for `NONE` in its pull requests. A
+    route that a function checks (`CUSTOM`) is refused. AWS does not show what a token has to
+    have: rdk's own always need a scope of the project's user pool, and other Terraform is
+    yours to check;
   - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
     login pages and the address. AWS gives them no name to hold them to either. It
     cannot add, change or log in a user. It can add, list and delete the secrets of those
@@ -581,6 +599,10 @@ stack that it left before you try again: that leaves the topic.
     to, and their functions and firewalls (AWS WAF, always in N. Virginia), with those tags and this
     environment's names. It can also create and delete the origin access controls that let a
     distribution read a bucket, and subscribe a distribution to CloudFront's Free plan, or end that;
+  - for the domain names that the deployment file gives an environment, and no others: change their
+    address records (A and AAAA) and the records that prove them to AWS (CNAME, below the name), ask
+    for certificates for them, only with those tags, and take on the roles that write in zones
+    elsewhere. No role here can make, change or delete a zone, or change a record for email;
   - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
@@ -612,6 +634,9 @@ stack that it left before you try again: that leaves the topic.
   firewalls. A distribution has no name, so they can read one with neither tag too, with any secret
   header that it sends to its origin. They can also read every origin access control and pricing
   plan of the account, as AWS has no tags for those.
+- Both roles can read every record of the Route 53 zones that the environment's names are in, as AWS
+  cannot limit that to some names, and the certificates of this environment. A certificate has no
+  name, so they can read one with neither tag too.
 - Both roles can read every address that a project publishes for others in the same
   environment, in the path listed above. They can also list the names and descriptions of
   all parameters in the account and region, as AWS cannot narrow that, but not their values.
@@ -619,7 +644,9 @@ stack that it left before you try again: that leaves the topic.
   included: files, table rows, messages, log events, vectors, secrets,
   parameters that are not published addresses, and users.
   Nor can they decrypt anything themselves, call a function or an API's method, or
-  become another role. This environment's state is the only file they can read.
+  become another role, but for those with which the deployment file reaches a zone: the plan role
+  the one to read, and the apply role the one to write. This environment's state is the only file
+  they can read.
   (The apply role may also look for a state at the top of the state bucket, where
   Terraform asks first and rdk keeps nothing. Put nothing there.)
   This is a denial, so nothing else that allows it helps. The roles of Lambda
@@ -669,6 +696,10 @@ apply job runs can use everything it may do, on purpose, and these remain:
   approve a paid plan, or change to one.
 - A CloudFront function can be created under any name that is free, as AWS's list of permissions has no
   resource for that. Changing one needs this environment's name.
+- An environment with a domain name can change the settings of a CloudFront distribution that has
+  neither tag. AWS's guide asks for that permission on all, as Cognito serves a login name from a
+  distribution of AWS's own. One with another project's or environment's tag is refused.
+- Where the deployment file has roles of your own for a zone, what those allow is yours to check.
 - If a definition is allowed `cloudfront:DeleteDistribution`, the apply role can delete a
   distribution with or without the tag `rdk:deletable`.
 - If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can

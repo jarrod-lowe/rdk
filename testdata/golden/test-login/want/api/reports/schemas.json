@@ -20,10 +20,33 @@
       ],
       "type": "object"
     },
-    "reply.CountNotes4XX": {
+    "reply.CountNotes403": {
+      "type": "object"
+    },
+    "reply.CountNotes429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
       "type": "object"
     },
     "request.CountNotes": {
+      "type": "object"
+    },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
       "type": "object"
     }
   },

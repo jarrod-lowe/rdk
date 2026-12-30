@@ -8,7 +8,8 @@ plans every pull request and deploys when it is merged.
 
 rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS itself:
 it writes files, you review and commit them, and the pipeline deploys them. The
-directory `rdk-managed/` is rdk's, and is written again at every apply. The code in
+directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
+rdk's too: `rdk fetch` keeps copies of other projects' documents there. The code in
 `handlers/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
@@ -516,7 +517,7 @@ served_by: site
 - **`/` is the file `index.html`.** With `unknown_paths: start-page`, so is a path such as `/inbox/42`, for an app that has pages of its own. A path whose
   last part has a dot, such as a missing `/app.js`, is still a 404. Without the setting, every path that is not a file is a 404.
 - **Mark your files.** The CDN keeps a file for as long as its `Cache-Control` says, and for a day if it says nothing. Upload `index.html`
-  with `Cache-Control: no-cache`, and a new one is served at once.
+  with `Cache-Control: no-cache`, and the CDN serves an old one for a second at most.
 - **Safe headers are sent with every file.** Browsers then use HTTPS only, and no other site can show yours inside itself.
 - **rdk does not put files in the bucket.** The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
   too, as `url`.
@@ -544,7 +545,7 @@ defaults:
 ```
 
 **`pay-as-you-go` has no hard limit**, and no firewall. The first 10 million requests and 1 TB in a month are free. A change of plan keeps the CDN and
-its address.
+its address. Leaving the Free plan takes a minute longer, as rdk waits until CloudFront knows that the plan has ended.
 
 ### Delete a CDN
 
@@ -760,7 +761,14 @@ This is `api/openapi.yaml`:
 
 ```yaml
 openapi: 3.1.0
-info: { title: Mail, version: "1" }
+info:
+  title: Mail
+  version: "1"
+  description: Mail for the app
+  contact: { name: Acme, url: "https://acme.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://mail.acme.test" }]
+tags: [{ name: threads, description: Conversations }]
 x-rdk-function: mail            # answers every call that names no other
 security: [{ aws: [] }]         # for every call that has none of its own
 paths:
@@ -768,31 +776,57 @@ paths:
     get:
       operationId: getThread
       summary: One thread
-      parameters: [{ name: id, in: path, required: true, description: Its ID, schema: { type: string, maxLength: 64 }, example: a1 }]
+      tags: [threads]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "200": { $ref: "#/components/responses/Thread" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: There is no such thread }
+        "429": { $ref: "#/components/responses/TooMany" }
   /v1/{path+}:
     x-amazon-apigateway-any-method: { operationId: other, x-rdk-function: old }
 components:
+  parameters:
+    Id: { name: id, in: path, required: true, description: Its ID, schema: { type: string, pattern: "^[a-z0-9]+$", maxLength: 64 }, example: a1 }
+  responses:
+    Forbidden: { description: You may not make this call }
+    Thread: { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" }, example: { subject: Lunch } } } }
+    TooMany: { description: Too many calls at once, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Slow down } } } }
   schemas:
-    Thread: { type: object, required: [subject], properties: { subject: { type: string }, unread: { type: boolean } } }
+    Message:
+      type: object
+      description: What AWS answers by itself
+      properties: { message: { type: string, pattern: "^.*$", example: Slow down } }
+    Thread:
+      type: object
+      description: One conversation
+      required: [subject]
+      properties: { subject: { type: string, pattern: "^.*$", example: Lunch }, unread: { type: boolean, example: true } }
   securitySchemes:
-    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }
 ```
 
 - **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
   A more exact call wins. AWS answers 404 to what is in no call.
-- **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call, or one with
+- **No call of yours can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call, or one with
   [a login token](#let-people-in-with-a-login-token).
-  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
+  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know. The one open call is rdk's own,
+  for [the document itself](#let-others-read-the-document).
 - **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
   document has them.
 - **Mistakes in the document stop `rdk apply`,** with the file and the line.
-- **The code check `openapi` looks for what is allowed and poor,** with [vacuum](https://github.com/daveshanley/vacuum). Each call says
-  what it does, and what it answers when it refuses. Each reply 200, 201 or 202 says what is in it, and each field has a type. In a
-  request, each text has a `maxLength`, also one with a `format`, each list a `maxItems`, and each integer a least and a greatest value or an
-  `enum`. rdk refuses a request with more. To look on your laptop: `rdk-managed/pipeline/code-checks.sh openapi`.
+- **The code check `openapi` looks for what is allowed and poor,** with [vacuum](https://github.com/daveshanley/vacuum). All of what it
+  finds are errors. To look on your laptop: `rdk-managed/pipeline/code-checks.sh openapi`.
+  - The document has a description, a contact, a licence, servers and tags. Each call has a tag and says what it does. Each component has a
+    description, and something uses it. There are examples, and they fit their schemas.
+  - Each reply 200, 201 or 202 says what is in it. Each call has a reply 403, as AWS gives it to a role that may not make the call, and
+    a reply 429 with a schema. A call with a login token has a reply 401 too.
+  - Each field has a type, and each text a `pattern`, a `format`, an `enum` or a `const`.
+  - In a request, each text has a `maxLength`, also one with a `format`, each list a `maxItems`, and each integer a least and a greatest
+    value or an `enum`. Each object has `additionalProperties: false`, or a schema for the fields that it does not name. rdk refuses a
+    request that does not fit.
+- **To accept what the check finds,** put `x-lint-ignore: <rule>` in the part of the document that it names, and the reason in a comment
+  above that. A path such as `/v1/threads:modify` needs it, with `paths-kebab-case`.
 
 ### Write the calls
 
@@ -839,14 +873,17 @@ paths:
     get:
       operationId: listMyThreads
       summary: The threads of the person who is logged in
+      tags: [threads]
       x-rdk-function: my-mail
       security: [{ login: [api] }]      # one scope, by its name in the pool
       responses:
-        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }
-        "403": { description: The login is not good enough }
+        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } }, example: [{ subject: Lunch }] } } }
+        "401": { description: There is no login token or it is too old }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
 components:
   securitySchemes:
-    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people, description: The login of a person }
 ```
 
 - **AWS checks the token before any code runs:** that this pool issued it to one of its apps, that it has not expired, and that it has the
@@ -860,6 +897,22 @@ components:
 - **Logging out is not instant.** An access token works until it expires, up to 15 minutes later.
 - **A 401 or a 403 can be AWS's own,** with a short body that is not in your format. Let the app go by the status.
 - **If you rename a scope,** people are refused until their app asks for the new one.
+
+### Let others read the document
+
+Every API answers one more call, `GET /openapi.json`, with its own document. You write nothing for it. Whoever writes a client can read
+it, also without a login or any access to AWS.
+
+- **It has nothing of rdk's in it.** Every `x-*` key is taken out, so it does not name your functions or user pools. **Descriptions and
+  examples stay, so put no secrets in them.**
+- **It is plain OpenAPI.** A call that takes any method is there once for each method, as `otherGet`, `otherPost` and so on. A signed call
+  has the scheme `aws4-hmac-sha256`, and a call for logins `bearer`, with its scope. OpenAPI 3.0
+  has no place for that scope, so there the call's description says it. Only `{path+}` is AWS's own, as OpenAPI has no word for the rest
+  of a path.
+- **The same file is in your repository,** as `rdk-managed/openapi/<name of the API>.json`.
+- **It takes 1 request a second,** and 10 at one moment, so a flood of requests for it does not use up what the API takes. rdk's code
+  answers it in the function of the document's first call, before any of your code gets the request.
+- **The path is taken.** `rdk apply` refuses a document with a `GET /openapi.json` of its own. A call such as `/{path+}` is fine.
 
 ### Who may make which calls
 
@@ -882,12 +935,16 @@ It gets the API's address in `CORE_URL`, and leave to make those calls and no ot
   `GET /threads/{id}/messages` too. rdk denies each call that was not named. Where a denial would also block a call that was named,
   `rdk apply` stops and says which two are too alike.
 - **A `/` inside a variable's value does not work here,** nor `%2F`.
-- Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
+- **`where` allows one value of a variable**, in calls that a role signs: `core: [{ calls: [prepareMessage], where: { type: email } }]`. If the path is
+  `/v1/messages/{type}`, the function may send `/v1/messages/email`, and AWS refuses any other type. Every call that is named must
+  have the variable. A value is one part of a path, with letters, digits and `- . _ ~`, and `{path+}` cannot have one.
+- **Another project of rdk's** connects to it [with an `external-api`](#call-another-projects-api).
+- Anyone else, such as a person, needs a role whose policy allows `execute-api:Invoke`.
 
 ### Open a route on purpose
 
-No definition of an API can open a call, and the deploy role is refused a route without AWS's check of the caller. For a route that is
-meant to be open, write a Terraform module of your own, and ask for it. This is `rdk/status-route.yaml`:
+No definition of an API can open a call. For a route that is meant to be open, write a Terraform module of your own. This is
+`rdk/status-route.yaml`:
 
 ```yaml
 kind: terraform
@@ -895,21 +952,19 @@ name: status-route
 description: Lets anyone ask whether the app is up
 inputs:
   url: { ref: core.url }
-permissions:
-  - Effect: Allow
-    Action: ["apigateway:POST", "apigateway:PATCH", "apigateway:DELETE"]
-    Resource: ["arn:aws:apigateway:${region}::/apis/*/routes", "arn:aws:apigateway:${region}::/apis/*/routes/*"]
 ```
 
-`rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`. A route
-that a function of yours checks (`CUSTOM`) needs the same. One that checks a token (`JWT`) needs no permission, so in Terraform of your own
-make sure that it has a scope: without one, AWS also lets in ID tokens.
+`rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`.
 
-- **An administrator approves it,** by running `bootstrap.sh` again. Until then the deployment is refused.
-- **It opens more than one route.** AWS cannot hold it to the route that you mean, so with it the deploy role can open any route of any
-  API of this project, in every environment. Look for that in reviews.
-- **Without it, one way is left:** AWS lets the role make a new API together with an open route (`target` in `aws_apigatewayv2_api`).
-  No definition of rdk's does that, and only a module of yours can.
+- **Nobody has to approve it but the reviewer of the pull request.** The deploy role may make open routes, as each API has one for
+  `/openapi.json`, and AWS cannot limit that to a path. So with Terraform of your own it can open any route of this project's APIs in that
+  environment. Look in reviews for `NONE`, and for a route without `authorization_type`, which is open too.
+- **What keeps all other routes closed** is that `rdk apply` refuses a document with an open call, and that rdk's module for an API stops
+  the deployment if any route but `/openapi.json` would be open.
+- **A route that checks a token (`JWT`)** needs a scope: without one, AWS also lets in ID tokens.
+- **A route that a function of yours checks (`CUSTOM`)** is refused until the definition asks for it, and an administrator approves that
+  by running `bootstrap.sh` again. In `permissions` it is a statement with the actions `apigateway:POST`, `apigateway:PATCH` and
+  `apigateway:DELETE`, on `arn:aws:apigateway:${region}::/apis/*/routes` and `arn:aws:apigateway:${region}::/apis/*/routes/*`.
 
 ### Floods, and the log
 
@@ -1235,9 +1290,11 @@ func TestCoreGetThreadAnswers(t *testing.T) {
   `if deploytest.EnvironmentType(t) == deploytest.Prod { t.Skip("this test writes") }`. The package is
   `rdk-managed/deploytest`.
 - **They may make the calls that you name and no others,** with a role of their own. For a call that takes a login token they need
-  [a login](#let-the-tests-log-in). No other branch, repository or job can use it.
+  [a login](#let-the-tests-log-in). No other branch, repository or job can use it. With
+  [`where`](#who-may-make-which-calls), the tests send the one value that is allowed.
 - **Another call gets a file of its own,** and your other files stay as they are. If you no longer name a call, `rdk apply` says which
   file to delete. For no tests of a call, leave only the `package` line in its file.
+- **For [an API of another project](#call-another-projects-api)** there is one test more, which compares the API's document with your copy.
 - **They have 15 minutes for each environment.** The job fails if there are no tests, or if all of them were skipped, but for
   production, where that is allowed.
 
@@ -1480,7 +1537,8 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   handle an empty value. A misspelt name looks the same as one that is not published yet.
 - **A new or changed address arrives at the reader's own next deployment.** So keep an old address working until
   every reader has been deployed again. One that is no longer published becomes empty.
-- **It only says where something is.** Whoever is to call it still needs to be allowed to.
+- **It only says where something is.** Whoever is to call it still needs to be allowed to. To call an `http-api`, use
+  [an `external-api`](#call-another-projects-api).
 - **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
@@ -1506,6 +1564,138 @@ resource "aws_ssm_parameter" "raw_email_url" {
   value = aws_lambda_function_url.raw_email.function_url
 }
 ```
+
+## Call another project's API
+
+A function, a module of your own or [the tests after a deployment](#test-what-was-deployed) can call an `http-api` of another
+project in the same AWS account. That project publishes the API's address, as `letters` with `target: letters`:
+[as above](#let-another-project-find-an-address). In yours, `rdk/mailer.yaml` says which API it is:
+
+```yaml
+kind: external-api
+name: mailer
+description: Sends letters
+project: acme-mailer
+address: letters
+openapi: https://github.com/acme/acme-mailer/blob/main/rdk-managed/openapi/letters.json
+```
+
+`openapi` is where the API's document is: the file that rdk writes in the other repository, or the API's own `/openapi.json`, or
+any other `https` address. **Run `rdk fetch`.** It writes a copy to `rdk-fetched/mailer/openapi.json`, which you commit and do not
+edit. `rdk apply` uses that copy, and never the network. Then a function names the calls that it makes, as for
+[an API of your own](#who-may-make-which-calls), in `rdk/invite.yaml`:
+
+```yaml
+kind: lambda
+name: invite
+description: Asks somebody to join
+input: { type: Invitation }
+output: { type: Sent }
+connections:
+  mailer: [{ calls: [sendLetter], where: { type: invitation } }]
+```
+
+It gets the address in `MAILER_URL`, and signs each request with its own role. This is `handler.go`, for a call that is
+`POST /v1/letters/{type}`:
+
+```go
+package invite
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/aws-sdk-go-v2/config"
+
+	"github.com/acme/notes/rdk-managed/lambdaruntime" // your module's path, from go.mod
+)
+
+// The compiler checks this line against the types in the rdk definition.
+var _ lambdaruntime.Handler[Invitation, Sent] = (*Handler)(nil)
+
+// Handler sends invitations.
+type Handler struct {
+	url    string
+	cfg    aws.Config
+	client http.Client
+}
+
+// New runs once per cold start.
+func New(ctx context.Context) (*Handler, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load the AWS configuration: %w", err)
+	}
+	return &Handler{url: os.Getenv("MAILER_URL"), cfg: cfg, client: http.Client{Timeout: 5 * time.Second}}, nil
+}
+
+// Handle sends one invitation.
+func (h *Handler) Handle(ctx context.Context, in Invitation) (Sent, error) {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return Sent{}, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url+"/v1/letters/invitation", bytes.NewReader(body))
+	if err != nil {
+		return Sent{}, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	credentials, err := h.cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return Sent{}, fmt.Errorf("get the role's credentials: %w", err)
+	}
+	hash := sha256.Sum256(body)
+	if err := v4.NewSigner().SignHTTP(ctx, credentials, request, hex.EncodeToString(hash[:]), "execute-api", h.cfg.Region, time.Now()); err != nil {
+		return Sent{}, fmt.Errorf("sign the request: %w", err)
+	}
+	reply, err := h.client.Do(request)
+	if err != nil {
+		return Sent{}, fmt.Errorf("send the letter: %w", err)
+	}
+	defer func() { _ = reply.Body.Close() }()
+	if reply.StatusCode != http.StatusOK {
+		return Sent{}, fmt.Errorf("send the letter: the status is %d", reply.StatusCode)
+	}
+	return Sent{}, nil
+}
+```
+
+- **The API's owner decides who can call what,** with `security` in the document. You can name a call that takes a signed request.
+  `rdk apply` refuses one for a login token, for anybody, or for a check that rdk does not know, and says which it is.
+- **`dev` calls `dev`,** and `prod` calls `prod`. A definition cannot choose another environment.
+- **The API has to be there first, in every environment that you have.** If its project has not published it, the plan fails with the
+  names that it looked for, and changes nothing. It also fails if what is published is not one API in this account and Region. That is
+  not as with `external-addresses`, which goes on with an empty value. If two projects call each other, first deploy one of
+  them without its connection.
+- **The addresses of the document can differ,** by type of environment:
+  `openapi: { default: <address>, prod: <address> }`. A call that you name has to be the same in all of them. If you name a call that only
+  one has, `rdk apply` stops.
+- **A file on github.com is read with `gh`,** if it is installed and has a login, so a private repository works for whoever can read it. The
+  name of the branch in the address cannot have a `/` in it.
+
+### When the other API changes
+
+`rdk fetch` gets every copy again, and `rdk fetch mailer` only one. It checks each document first, writes nothing if one is wrong, says what
+changed, and deletes copies that no definition wants. Then run `rdk apply`, and commit both.
+
+You do not have to remember it. rdk compares the copy with the document as it is now, by what they say and not by their versions:
+
+| When | With what | If a call that you name has changed or gone | If anything else has changed |
+| --- | --- | --- | --- |
+| On each pull request | The address in the definition | The check fails | A warning |
+| After each deployment, if a `deploy-tests` connects to the API | That environment's own `/openapi.json` | A test fails, and after `dev` or `stage` production is not deployed | A line in the test's log |
+
+`rdk fetch --check` is the first of these on your own computer. The pipeline has no login of yours, so it cannot read a file in a
+private repository. It then warns that it did not check. An address that does not answer is a warning too.
 
 ## Approve production
 

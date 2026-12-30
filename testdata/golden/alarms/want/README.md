@@ -411,7 +411,7 @@ Those of Go also run whenever git tracks a `go.mod` outside `rdk-managed/`, and
 - `go-vuln`: the Go code reaches no known vulnerability, in a dependency or in Go itself, says govulncheck. It needs Go. To accept one for now: a line in `.govulncheck-accept`, below.
 - `hook-check`: your own, `hooks/check`. Until you write one it does nothing.
 - `markdown`: rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.
-- `openapi`: vacuum finds no mistakes in the OpenAPI documents of your APIs, and nothing missing: what each call does, what each reply has in it, and how large each part of a request can be. `rdk apply` has checked by then that rdk and AWS can do what they say. Your rules: `.vacuum.yaml`, or Spectral's `.spectral.yaml`. To accept a finding: `x-lint-ignore: <rule>` in the part of the document that it is about, and the reason in a comment above that.
+- `openapi`: vacuum finds no mistakes in the OpenAPI documents of your APIs, and nothing missing: what each call does and answers, examples, whom to ask, and what a request may be. All of what it finds are errors. `rdk apply` has checked by then that rdk and AWS can do what they say. Your rules: `.vacuum.yaml`, or Spectral's `.spectral.yaml`, which can use the functions in `rdk-managed/pipeline/config/vacuum-functions`. To accept a finding: `x-lint-ignore: <rule>` in the part of the document that it is about, and the reason in a comment above that.
 - `secrets`: betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.
 - `shell`: shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.
 - `workflows`: actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.
@@ -707,9 +707,11 @@ once, and look in the CloudWatch console, under **All metrics**, for a namespace
 Each call goes to one function, and AWS lets in only a request that is signed by a role which may
 make that call. A person's or another project's role needs a policy that says so, with the action
 `execute-api:Invoke`. A function gets its own by a connection. A call for a login lets in a person
-instead, with an access token of the user pool that has the scope. The log says for each request when,
-which call, the answer's status, how long it took, the role and its session, or the ID of the person and
-of the app, and the address it came from. It has no path or query as sent, and no token.
+instead, with an access token of the user pool that has the scope. Only `GET /openapi.json` is open to
+anyone: it answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json`
+has too. The log says for each request when, which call, the answer's status, how long it took, the role
+and its session, or the ID of the person and of the app, and the address it came from. It has no path or
+query as sent, and no token.
 
 ### core API
 

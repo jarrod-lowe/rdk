@@ -1523,7 +1523,7 @@ characters of its own: those of buckets, models, user pools and the deletion of 
 
 **Decision — a second managed policy, for websites (2026-12-30).** What the apply role may do with CloudFront, its
 firewalls and its pricing plans is in `WebPolicy` (`<project>-<environment>-rdk-web` by the default), and not in
-`DeployPolicy`, whose content stays as it is. It has 2,540 of 6,144 characters at the longest names, and domain names are to
+`DeployPolicy`, whose content stays as it is. It has 2,567 of 6,144 characters at the longest names, and domain names are to
 come. `KeepRdk` names it too. This one does raise `RolesVersion`, to 17, as the statements are new (DD-54).
 
 **Decision — the boundary is deleted before the roles.** It depends on them, so
@@ -2054,7 +2054,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, and 15 since DD-49). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, and 16 since DD-48). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2231,7 +2231,7 @@ environments (DD-9, DD-29).
 ## DD-39 — An HTTP API
 
 **Decision (the user's, 2026-12-29).** `kind: http-api` makes an API Gateway HTTP API from an OpenAPI document of the user's. Each
-call goes to the function that the document names, and none can be open to everybody. The design is
+call goes to the function that the document names, and none can be open to everybody (but for rdk's own `GET /openapi.json`, since DD-48). The design is
 `docs/superpowers/specs/2026-12-29-http-api-design.md`.
 
 - **The routes are in the document and nowhere else**, with `x-rdk-function` and `x-rdk-auth` beside OpenAPI's own words. A project
@@ -2271,7 +2271,8 @@ call goes to the function that the document names, and none can be open to every
   condition and not a denial, so that a definition can still ask to open stages.
 - **The apply role makes and changes only APIs with both tags.** Their ARNs have an id and no name. The plan role reads
   their settings. `RolesVersion` is 8.
-- **The deploy role can make or change a route only with `AWS_IAM`** (and with `JWT` since DD-46). The user's rule is that nobody is insecure by mistake through rdk's
+- **The deploy role can make or change a route only with `AWS_IAM`** (and with `JWT` since DD-46). **Superseded by DD-48:** it may also make
+  open routes, and only `CUSTOM` still needs an approval. The user's rule is that nobody is insecure by mistake through rdk's
   own kinds, and that Terraform of a project's own is its author's to get right. So this is more than the rule asks for. It is a
   condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
   of who checks it, and opening one that is there. It is on the permission and not a denial, so a module of the user's can ask for
@@ -2295,7 +2296,7 @@ among them. One permission for each route on a function, which would reach Lambd
 - **The boundary allows a role to call any HTTP API of the account and region.** AWS has no tag to ask for, and the id is not known
   when the roles are made. A connected function's own policy names the API and the calls. Merged Terraform could still make a role that
   calls another project's API, or `prod`'s from `dev` in one account.
-- **What the condition does not stop.** AWS lets the role make an API together with an open route ("quick create", measured), which only
+- **What the condition does not stop** (since DD-48 it does not stop any open route). AWS lets the role make an API together with an open route ("quick create", measured), which only
   Terraform of the user's own can ask for. And an approved permission for one open route opens every route of every API of that
   environment, as AWS cannot hold it to one. Review guards both.
 - **The throttle counts the whole API** (measured), so one busy caller can use it up for all.
@@ -2743,6 +2744,80 @@ The deploy roles:
 
 ---
 
+## DD-48 — Every API publishes its document, and calls to another project's API
+
+**Decision (the user's, 2026-12-30).** Every `http-api` answers `GET /openapi.json` with its own document, and anyone can read it. A project
+calls an API of another project with `kind: external-api`, for which `rdk fetch` keeps a copy of that document. The design is
+`docs/superpowers/specs/2026-12-30-external-apis-design.md`.
+
+The document that every API publishes:
+
+- **Anyone can read it.** Whoever writes a client may have no access to AWS at all. So the route has no check, which is the one exception to
+  DD-39's rule. Nothing in a definition can turn it on, off or into another.
+- **It has nothing of rdk's in it.** Every `x-` key goes, so it names no function and no user pool. A key that is a name of the user's, such
+  as a header in `properties`, stays. So do descriptions and examples, and the README says to put no secrets there.
+- **It is OpenAPI that other tools know.** The security schemes are in OpenAPI's own words, whichever way the document wrote them, and a call that
+  takes any method is written once for each, with an `operationId` for each. A name that is there twice after that is refused. AWS's
+  `{path+}` stays, as OpenAPI has no form for it. OpenAPI 3.0 allows a scope only for OAuth and OpenID Connect, which need addresses that rdk does
+  not know, so there a login token's scope is in the call's description.
+- **One function makes it** (`internal/openapi/publish.go`), for the API and for the file `rdk-managed/openapi/<api>.json`, so the two have the
+  same bytes. rdk reads it back before it is used.
+- **rdk's code answers it before it looks at anything else:** in the function that has the document's first call, before the check of a
+  caller, `limits` and any method of the user's. So there is no new function, and it asks AWS for nothing.
+- **It has a throttle of its own**, 1 a second and 10 at one moment, as anyone could use up the API's otherwise. In AWS, a flood of the document
+  got 429 by that limit, while signed calls to another route were all answered.
+- **The deploy role may make open routes, and AWS cannot limit that to a path.** IAM is shown a route's type of check and not its path. So what
+  keeps every other route closed is `rdk apply`, which refuses a call without a check, the Go code that makes the Terraform, and the module,
+  which has the one open route as a resource of its own and stops the plan for any other. For Terraform of a project's own there is only
+  the review of the pull request, where DD-39 had an administrator's approval. `CUSTOM` is still refused. `RolesVersion` is 16, and the apply
+  role's inline policies are at 7,406 of 10,240 characters.
+- **A connection can fix the value of a variable** (`where: { type: email }`). The call is then two routes in the search that finds what to
+  deny: one with the text, which is asked for, and one with any value, which is not. Every call that is named must have the variable, as one
+  without it would look limited and not be. A value is one part of a path, with only characters that mean themselves in a policy and in
+  an address.
+
+Calls to another project's API:
+
+- **`rdk fetch` is the one command that uses the network for a definition,** and `rdk apply` still never does (DD-1). A kind says through an
+  interface (`kind.Fetcher`) which files it wants, how one is checked and written, and what differs between two. So a later kind needs no new command.
+- **The copies are in `rdk-fetched/`,** as `rdk apply` makes `rdk-managed/` anew each time. Only `rdk fetch` writes or deletes there. It
+  writes all or nothing. The same content always gives the same bytes.
+- **The document is a stranger's text.** It is read by the reader that checks the project's own documents. Nothing in it names a file. What of it reaches
+  Go, Terraform or a message is quoted there, and the README has none of it.
+- **The API's owner decides with `security`.** Only a call that takes a signed request can be named, and by one scheme. Each other sort is refused with its own reason.
+- **With a document for each type of environment, a policy still fits all of them:** a call that is named has to be the same in each, and
+  every other call in any of them counts for the denials.
+- **An address that is not published fails the plan.** For `external-addresses` it is a warning (DD-43), as those services depend on each
+  other. A client does not work without its server. The checks are on the module's outputs, as it makes nothing.
+- **What is published has to be one HTTP API of this account and Region.** The ARN goes into policies, so a `*` in it would be leave for more. The URL's
+  id has to be the ARN's if the address is AWS's own. The id is never worked out from the URL.
+- **What counts as a change is decided in one place** (`internal/openapi/apidiff`), by content and not by an ETag or a version. The check of
+  a pull request runs it, and so do the tests after a deployment, for which rdk copies that very file into the project.
+- **Somebody else's server fails nothing.** If a document cannot be read, the check warns.
+- **The check has no login, and no permission that the job did not have.** It runs only for a pull request, so that a deployment of what is
+  merged does not wait for another project.
+
+**Not chosen.** A signed request for the document, which leaves out who has no access to AWS. A function for it, which would be one more thing to
+deploy in each project. The path in a setting, as others could not know where to look. A permission that each project asks for, as
+every API has the route.
+
+**Residual risk / still open.**
+
+- **Not tested in AWS:** a deployment through GitHub Actions. The design says what the live test showed.
+- **A project's own Terraform can open a route** without an administrator's approval.
+- **Anyone who finds an API's address can see which calls it has**, though not make them.
+- **A flood of requests for the document can use up the function's concurrency** only as far as its throttle lets it, which AWS does not
+  count exactly.
+- **Any project in the account can give itself a call** to an API that takes signed requests. Only that project's own pull request shows it.
+- **A call that the API adds after the copy was made** may fit a path that is allowed, and is not denied until the next `rdk fetch` and
+  deployment. The checks warn about it.
+- **A private repository's document is not checked in the pipeline.** The tests after a deployment compare the live one.
+- **A pull request can name any `https` address,** which the check then asks for. That job has no secrets, and runs the pull request's own code anyway.
+- A ready-made client, typed answers, calls with a login token, projects in other accounts, a list of allowed callers that the API's owner
+  keeps, and different `where` values in one connection are left for later.
+
+---
+
 ## DD-49 — A login for tests
 
 **Decision (the user's, 2026-12-30).** The tests after a deployment (DD-45) can call an API with a login token. The token is an app's own, by Cognito's
@@ -2783,7 +2858,8 @@ each run: its ID changes, and the API's check with it.
 
 **Decision (the user's, 2026-12-30).** The code check `openapi` (DD-39) also finds what a document leaves out, and what it finds are
 errors. Use of rdk showed that the first rules let too much through: a reply that did not say what is in it, a field with no type, and a text
-of any length in a request. The one thing that they said of a call without a summary was a warning, which nobody saw.
+of any length in a request. The one thing that they said of a call without a summary was a warning, which nobody saw. DD-53 has more
+rules, of the same day. What it changed is marked here.
 
 - **What a reader needs:** a summary or description of each call, and a description of its body and its parameters. What is in each reply 200,
   201 or 202, a type for each field, and what is in an array. A reply for a refused request, which can be `4XX` or `default`. Tags that are
@@ -2793,9 +2869,8 @@ of any length in a request. The one thing that they said of a call without a sum
   makes them itself. A text with a `format` needs a length too: vacuum's rule asks for it, and some formats have no end.
 - **Four rules are rdk's own**, named `rdk-`, where vacuum has none or its own is wrong for this. vacuum's rule for a refused request does not know
   `4XX` or `default`. Its rule for integers is also for replies, and for an integer with an `enum`.
-- **A warning is counted in the check's last line**, which is all that is shown of a check that passes beside others. Only a component that
-  looks unused still warns, as vacuum does not see what `x-amazon-apigateway-any-method` uses. vacuum itself adds a warning
-  for a schema that contains itself.
+- **A warning is counted in the check's last line**, which is all that is shown of a check that passes beside others. No rule of rdk's
+  warns now (DD-53). vacuum itself adds a warning for a schema that contains itself, and a project's own rules can warn.
 - **Each rule has a document that breaks it in a test**, with the real vacuum, and a rule without one fails the test. That showed two
   rules that could find nothing, which are gone: `duplicate-paths`, as a file with one path twice is not read at all, and
   `oas3-no-$ref-siblings`, which is empty in this vacuum. `rdk apply` refuses both mistakes.
@@ -2803,7 +2878,7 @@ of any length in a request. The one thing that they said of a call without a sum
 - **Only the project's own documents are checked.** One that rdk publishes is made from a document that was checked, and is corrected there. A copy of
   another project's document is that project's to correct.
 
-**Not chosen.** Rules about examples, contact, licence, servers and descriptions of every component, which ask for much text and find no
+**Not chosen, and superseded by DD-53,** which chose nearly all of this. Rules about examples, contact, licence, servers and descriptions of every component, which ask for much text and find no
 mistakes. Rules about names, as `camelCase` is taste, and vacuum's rule for paths refuses `/threads:modify`. The other rules of vacuum's
 set for OWASP, which ask for replies such as 429 and 500 in each call, and a pattern for each text. All of them as warnings, which do not change
 what anybody does.
@@ -2813,7 +2888,7 @@ what anybody does.
 - **An integer without limits is not found in the body of a request that contains itself**, as vacuum does not follow it there. Texts and arrays are.
 - **vacuum's two rules for the size of a text and an array do not look into an `allOf`** if the schema around it repeats the `type`. Then they
   ask for a limit that is there. To put it right, leave out the `type` that is repeated. rdk's own rules take the limit from the `allOf`.
-- **vacuum's rules do not look into `x-amazon-apigateway-any-method`.** rdk's own four do, and so does `rdk apply`, for mistakes.
+- **vacuum's rules do not look into `x-amazon-apigateway-any-method`.** rdk's own do, and so does `rdk apply`, for mistakes.
 - **A document that passed can fail** after an upgrade of rdk. The release's notes say so.
 
 ---
@@ -2851,6 +2926,42 @@ whose rows they are.
 
 ---
 
+## DD-53 — Every rule for OpenAPI documents that can work
+
+**Decision (the user's, 2026-12-30).** The code check `openapi` starts from every rule that vacuum has for OpenAPI 3, each as an error. A rule is
+left out only if it cannot work with what rdk or AWS needs, and the user approves each. This amends DD-50, which chose fewer. A project accepts
+one finding with `x-lint-ignore` and a reason.
+
+- **Left out of vacuum's `oas` set, as approved:**
+  - `path-params` does not know API Gateway's `{path+}`. `rdk apply` checks the same.
+  - `oas3-unused-component` does not see what `x-amazon-apigateway-any-method` uses. `rdk-used-component` is there instead.
+  - `duplicate-paths` and `oas3-no-$ref-siblings` can find nothing in this vacuum. `rdk apply` refuses both mistakes.
+  - `oas2-…` are for Swagger 2, which rdk does not take.
+  - `contact-properties` asks for an email address, and many repositories are public. `info-contact` still asks for a contact, and a name or a link
+    is enough.
+- **From the `owasp` set, what the user asked for:** a limit for each text and array in a request, a pattern for each text, objects in a request that
+  take no unknown fields, and a reply 429. A `format`, an `enum` or a `const` does instead of a pattern, as each says what the text can be. Not
+  `owasp-rate-limit`, as API Gateway sends no headers about a limit.
+- **The replies 401 and 403 are those that AWS sends.** Live tests of rdk showed them. A call that no role signed gets a 403. So does a login token
+  without the scope. A missing, old or changed token gets a 401. So each call with `security` has a 403, and one with a login token has a 401 too. vacuum's
+  own rule asks for a 401 of every call, which would be false for calls that a role signs.
+- **An unknown field in a request gets a 400** from rdk's code, where the document says `additionalProperties: false`. That is why the rule asks for it.
+  `rdk apply` refuses it in an `allOf` of more than one, as each part would refuse the fields of the others. So `rdk-request-closed-allof`
+  finds such an object in a request, and asks for one schema with all the fields.
+- **Two rules are JavaScript**, in `config/vacuum-functions`, which vacuum runs itself. vacuum's JSONPath cannot ask whether the security of a call leads to
+  a scheme with a login token, nor whether anything uses a component. They get no line numbers, so their messages name the call or the
+  component. A project's own `.vacuum.yaml` can use them too.
+- **rdk's own examples keep the rules**: the README, the golden projects and the good document of the test.
+
+**Residual risk / still open.**
+
+- **A path such as `/threads:modify` needs an `x-lint-ignore`** for `paths-kebab-case`, though rdk and AWS take it. The rule finds real mistakes in other paths.
+- **`no-unnecessary-combinator` refuses an `allOf` of one schema.** OpenAPI 3.0 has no other way to put a description beside a `$ref`, and 3.1 has.
+- **A 403 or 401 of AWS's own has a short body that is not in the project's format**, whatever the document says.
+- **A new version of vacuum can have new rules.** They are off until somebody adds them, as the list is written out.
+
+---
+
 ## DD-54 — A website from a bucket
 
 **Decision (the user's, 2026-12-30).** `kind: cdn` is a CloudFront distribution that serves the files of one bucket to everyone, over HTTPS. The
@@ -2874,13 +2985,16 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 
 **Residual risk / still open.**
 
-- **The live test has not run.** The design lists what only that can show.
+- **Leaving the Free plan takes a wait of 60 seconds** in the deployment. CloudFront learned after 10 to 13 seconds that a plan had ended, and Terraform
+  can't try again. If it ever takes longer, that deployment fails and the next one works.
 - **AWS cannot hold origin access controls and plans to a project.** The apply role could end another project's Free plan, and that site would then
   be charged by use.
 - **A fourth Free plan in an account fails in the deployment**, and rdk cannot tell before. The bucket's policy waits for the plan, so a new site
   stays closed. The CDN and its firewall exist by then, and are charged by use until the plan is changed or they are deleted. A CDN that was
   already open on pay-as-you-go stays open if its move to the Free plan is refused.
 - **A CDN whose creation fails halfway needs a person**, who deletes it in the console. The other parts are made again by the next deployment.
+- **The apply role can read any CloudWatch metric in the account** (`cloudwatch:GetMetricData`), as AWS asks for that before it starts a plan. They are
+  numbers only.
 - **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
 
 ---
@@ -2959,11 +3073,11 @@ wants a name without one. Asking AWS for the zone in `rdk apply` (rule 2).
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
 | — An alarm that nobody gets (new) | DD-47: `bootstrap.sh` makes the topic, and the pipeline warns while it has no confirmed subscriber; residual: nothing looks between two runs |
-| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; residual: the boundary cannot tell one API from another |
+| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
-| — An API that does not say what it takes and gives (new) | DD-50: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
+| — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

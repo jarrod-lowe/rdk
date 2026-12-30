@@ -1,0 +1,8 @@
+kind: lambda
+name: sender
+description: Sends the messages that go by email
+input: { type: SenderRequest }
+output: { type: SenderResult }
+connections:
+  core:
+    - { calls: [prepareMessage], where: { type: email } }

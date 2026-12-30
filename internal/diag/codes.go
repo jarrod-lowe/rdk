@@ -89,6 +89,10 @@ const (
 	CodeConnectionCallUnknown       = "connection-call-unknown"
 	CodeConnectionCallsOverlap      = "connection-calls-overlap"
 	CodeConnectionCallToken         = "connection-call-token"
+	CodeConnectionWhereVariable     = "connection-where-variable"
+	CodeConnectionCallOpen          = "connection-call-open"
+	CodeConnectionCallSecurity      = "connection-call-security"
+	CodeConnectionCallDiffers       = "connection-call-differs"
 	CodeConnectionTestLoginUnknown  = "connection-test-login-unknown"
 	CodeConnectionTestLoginMissing  = "connection-test-login-missing"
 	CodeConnectionNoCalls           = "connection-no-calls"
@@ -213,6 +217,19 @@ const (
 	CodeAddressVariableClash     = "address-variable-clash"
 	CodeExternalOwnProject       = "external-own-project"
 	CodeExternalProjectDuplicate = "external-project-duplicate"
+	CodeExternalAPIDuplicate     = "external-api-duplicate"
+
+	CodeFetchedMissing   = "fetched-missing"
+	CodeFetchedUnusable  = "fetched-unusable"
+	CodeFetchedUnwanted  = "fetched-unwanted"
+	CodeFetchFailed      = "fetch-failed"
+	CodeFetchNameUnknown = "fetch-name-unknown"
+	CodeFetchWrite       = "fetch-write"
+	CodeFetchChanged     = "fetch-changed"
+	CodeFetchOutdated    = "fetch-outdated"
+	CodeFetchUnchecked   = "fetch-unchecked"
+	CodeFetchedFile      = "fetched-file"
+	CodeFetchComplete    = "fetch-complete"
 
 	CodeAccessEmpty               = "access-empty"
 	CodePermissionBadStatement    = "permission-bad-statement"
@@ -239,6 +256,7 @@ const (
 	CodeAPICallOpen           = "api-call-open"
 	CodeAPICallToken          = "api-call-token"
 	CodeAPIOperation          = "api-call-operation"
+	CodeAPIPathReserved       = "api-path-reserved"
 	CodeAPIPath               = "api-call-path"
 	CodeAPIUserPoolUnknown    = "api-user-pool-unknown"
 	CodeAPIScopeNoClient      = "api-scope-no-client"
@@ -306,11 +324,12 @@ var all = []string{
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown, CodeReferenceKind,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
-	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate,
+	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate, CodeExternalAPIDuplicate,
+	CodeFetchedMissing, CodeFetchedUnusable, CodeFetchedUnwanted, CodeFetchFailed, CodeFetchNameUnknown, CodeFetchWrite, CodeFetchChanged, CodeFetchOutdated, CodeFetchUnchecked, CodeFetchedFile, CodeFetchComplete,
 	CodeAccessEmpty,
-	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls,
+	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionWhereVariable, CodeConnectionCallOpen, CodeConnectionCallSecurity, CodeConnectionCallDiffers, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
-	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath,
+	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodeCDNBucket, CodeCDNStorage,
@@ -331,6 +350,7 @@ var warnings = map[string]bool{
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
 	CodeGlacierRemovedEarly: true, CodeTableProvisioned: true,
+	CodeFetchedUnwanted: true, CodeFetchOutdated: true, CodeFetchUnchecked: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

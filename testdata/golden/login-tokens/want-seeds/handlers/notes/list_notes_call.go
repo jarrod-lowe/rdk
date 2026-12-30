@@ -11,7 +11,7 @@ import (
 // ListNotes answers GET /v1/notes. rdk created this file once; from now on it is yours,
 // and rdk will not touch it again.
 //
-// The request has been checked against the API's document. Answer with api.ListNotes200 or api.ListNotes403.
+// The request has been checked against the API's document. Answer with api.ListNotes200, api.ListNotes401, api.ListNotes403 or api.ListNotes429.
 // An error is logged, and the caller gets a 500 that does not show it.
 //
 // caller has a method for each limit in the definition, which gives credentials that can do

@@ -26,7 +26,7 @@ type CloseAccountRequest struct {
 	Id string
 }
 
-// CloseAccountReply is an answer to DELETE /v1/accounts/{id}: CloseAccount204 or CloseAccount404.
+// CloseAccountReply is an answer to DELETE /v1/accounts/{id}: CloseAccount204, CloseAccount401, CloseAccount403, CloseAccount404 or CloseAccount429.
 type CloseAccountReply interface {
 	replyCloseAccount() httpapi.Reply
 }
@@ -44,6 +44,32 @@ func (r CloseAccount204) replyCloseAccount() httpapi.Reply {
 	}
 }
 
+// CloseAccount401 is the answer 401 to DELETE /v1/accounts/{id}.
+//
+// There is no login token or it is too old
+type CloseAccount401 struct {
+}
+
+func (r CloseAccount401) replyCloseAccount() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.CloseAccount401",
+		Status: 401,
+	}
+}
+
+// CloseAccount403 is the answer 403 to DELETE /v1/accounts/{id}.
+//
+// You may not make this call
+type CloseAccount403 struct {
+}
+
+func (r CloseAccount403) replyCloseAccount() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.CloseAccount403",
+		Status: 403,
+	}
+}
+
 // CloseAccount404 is the answer 404 to DELETE /v1/accounts/{id}.
 //
 // There is no such account
@@ -54,5 +80,20 @@ func (r CloseAccount404) replyCloseAccount() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.CloseAccount404",
 		Status: 404,
+	}
+}
+
+// CloseAccount429 is the answer 429 to DELETE /v1/accounts/{id}.
+//
+// Too many calls at once. Try again later
+type CloseAccount429 struct {
+	Body Message
+}
+
+func (r CloseAccount429) replyCloseAccount() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.CloseAccount429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
 	}
 }

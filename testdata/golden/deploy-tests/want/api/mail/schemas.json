@@ -11,6 +11,7 @@
     "reply.GetSecret200": {
       "properties": {
         "Body": {
+          "pattern": "^.*$",
           "type": "string"
         }
       },
@@ -22,10 +23,22 @@
     "reply.GetSecret403": {
       "type": "object"
     },
+    "reply.GetSecret429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "reply.GetStartup200": {
       "properties": {
         "Body": {
           "items": {
+            "pattern": "^[a-z]+$",
             "type": "string"
           },
           "type": "array"
@@ -39,6 +52,17 @@
     "reply.GetStartup403": {
       "type": "object"
     },
+    "reply.GetStartup429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "reply.GetThread200": {
       "properties": {
         "Body": {
@@ -50,7 +74,21 @@
       ],
       "type": "object"
     },
+    "reply.GetThread403": {
+      "type": "object"
+    },
     "reply.GetThread404": {
+      "type": "object"
+    },
+    "reply.GetThread429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
       "type": "object"
     },
     "reply.ModifyThreads204": {
@@ -59,10 +97,22 @@
     "reply.ModifyThreads403": {
       "type": "object"
     },
+    "reply.ModifyThreads429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "request.GetSecret": {
       "properties": {
         "Id": {
           "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
           "type": "string"
         }
       },
@@ -78,6 +128,7 @@
       "properties": {
         "Id": {
           "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
           "type": "string"
         }
       },
@@ -89,9 +140,22 @@
     "request.ModifyThreads": {
       "type": "object"
     },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
     "schema.Thread": {
       "properties": {
         "subject": {
+          "pattern": "^.*$",
           "type": "string"
         }
       },

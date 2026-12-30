@@ -11,7 +11,6 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
-	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
@@ -670,6 +669,7 @@ variables {
     "GET /threads/{id}" = { function = "mail", authorization = "AWS_IAM" }
     "ANY /{path+}"      = { function = "old", authorization = "AWS_IAM" }
   }
+  document_function = "mail"
 }
 
 run "api" {
@@ -697,6 +697,19 @@ func apiFault(pools, call, stops string) string {
     }
   }
   expect_failures = [`+stops+`]
+`, "")
+}
+
+// reservedPath is a test where the project has a call that rdk makes itself.
+func reservedPath(method string) string {
+	return httpAPITest(`
+  command = plan
+  variables {
+    routes = {
+      "`+method+` /openapi.json" = { function = "mail", authorization = "AWS_IAM" }
+    }
+  }
+  expect_failures = [aws_apigatewayv2_api.this]
 `, "")
 }
 
@@ -756,6 +769,15 @@ var httpAPITests = map[string]string{
   assert {
     condition     = alltrue([for r in aws_apigatewayv2_route.this : r.authorization_type == "AWS_IAM"]) && length(aws_apigatewayv2_route.this) == 3
     error_message = "a call is open, or missing"
+  }
+  # The one route that is open, whose limit on requests is its own.
+  assert {
+    condition     = aws_apigatewayv2_route.document.route_key == "GET /openapi.json" && aws_apigatewayv2_route.document.authorization_type == "NONE" && aws_apigatewayv2_route.document.target == "integrations/int1"
+    error_message = "not anyone can read the document"
+  }
+  assert {
+    condition     = length(aws_apigatewayv2_stage.this.route_settings) == 1 && alltrue([for s in aws_apigatewayv2_stage.this.route_settings : s.route_key == "GET /openapi.json" && s.throttling_rate_limit == 1 && s.throttling_burst_limit == 10])
+    error_message = "the document has no limit of its own"
   }
   assert {
     condition     = length(aws_apigatewayv2_authorizer.this) == 0 && alltrue([for r in aws_apigatewayv2_route.this : r.authorizer_id == null && r.authorization_scopes == null])
@@ -889,6 +911,9 @@ var httpAPITests = map[string]string{
   }
   expect_failures = [aws_apigatewayv2_api.this]
 `, ""),
+	// Nor can the document's own path be a call of the project's, with a check or without.
+	"documentget.tftest.hcl": reservedPath("GET"),
+	"documentany.tftest.hcl": reservedPath("ANY"),
 	"nolimit.tftest.hcl": httpAPITest(`
   command = plan
   variables {
@@ -1418,7 +1443,7 @@ var cdnModuleTests = map[string]string{
 // TestCDNModule applies the module with a mocked provider.
 func TestCDNModule(t *testing.T) {
 	t.Parallel()
-	testModule(t, cdn.New().ModuleFS(), cdnModuleTests)
+	testModule(t, quickCDN(t, "0"), cdnModuleTests)
 }
 
 // The CDN needs the bucket's domain name, and the bucket's policy the CDN's ARN. Terraform must find
@@ -1460,7 +1485,7 @@ output "bucket" {
   value = module.files.name
 }
 `)}}
-	for name, module := range map[string]fs.FS{"files": s3bucket.New().ModuleFS(), "site": cdn.New().ModuleFS()} {
+	for name, module := range map[string]fs.FS{"files": s3bucket.New().ModuleFS(), "site": quickCDN(t, "0")} {
 		files, err := fs.ReadDir(module, ".")
 		if err != nil {
 			t.Fatal(err)

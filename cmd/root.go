@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/fetch"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/logger"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -29,6 +30,9 @@ type app struct {
 
 	// version is the running rdk's, if a test gives one. Empty is the build's own.
 	version string
+
+	// get is how rdk fetch gets a file, if a test gives one.
+	get fetch.Getter
 
 	// storeMu guards store, which is set by whichever subcommand's RunE opens
 	// one (apply, so far) and read by the signal handler below. The two run on
@@ -102,6 +106,7 @@ func (a *app) rootCmd() *cobra.Command {
 	root.AddCommand(a.versionCmd())
 	root.AddCommand(a.initCmd())
 	root.AddCommand(a.applyCmd())
+	root.AddCommand(a.fetchCmd())
 	root.AddCommand(a.explainCmd())
 	root.AddCommand(a.lockCmd())
 	root.AddCommand(a.unlockCmd())

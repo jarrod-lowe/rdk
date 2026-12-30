@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
@@ -27,13 +29,18 @@ type fakeCDNs struct {
 	parts    map[string]string  // what is there, as AWS got it: by its type and its id or name
 	walls    map[string]jsonMap // the firewalls, by id
 	tags     map[string]map[string]string
-	on       []string // the ARNs on the Free plan; none if there is no plan
+	on       []string  // the ARNs on the Free plan; none if there is no plan
+	ended    time.Time // when the last plan ended, which CloudFront learns fakeLag later
 	made     int
 	refuse   map[string]int  // how many more times an action is refused; less than none is always
 	used     map[string]bool // each action, which the deploy roles need as well
 	calls    []string        // each change
 	problems []string        // requests it does not know, and what AWS or the role would refuse
 }
+
+// fakeLag is how long CloudFront goes on saying that a CDN is on a plan that has ended. In AWS that
+// was between 10 and 13 seconds, on 30 December 2026.
+const fakeLag = 4 * time.Second
 
 const (
 	fakeCDNARN  = "arn:aws:cloudfront::123456789012:"
@@ -201,7 +208,7 @@ func tagsIn(v any) map[string]string {
 	return out
 }
 
-// A Free plan starts at once, and ends at once.
+// A Free plan starts at once, and ends at once, but CloudFront learns of the end later.
 func (f *fakeCDNs) pricingPlan(w http.ResponseWriter, r *http.Request, raw []byte) bool {
 	action := strings.TrimPrefix(r.URL.Path, "/v1/")
 	if !slices.Contains([]string{"CreateSubscription", "GetSubscription", "CancelSubscription"}, action) {
@@ -231,7 +238,7 @@ func (f *fakeCDNs) pricingPlan(w http.ResponseWriter, r *http.Request, raw []byt
 			f.wrong("on the plan are %v", f.on)
 		}
 	case "CancelSubscription":
-		f.on = nil
+		f.on, f.ended = nil, time.Now()
 	}
 	if action == "GetSubscription" && f.on == nil {
 		w.Header().Set("X-Amzn-Errortype", "ResourceNotFoundException")
@@ -338,8 +345,8 @@ func (f *fakeCDNs) cloudFront(w http.ResponseWriter, r *http.Request, path, body
 			said = "without a firewall"
 		}
 		f.note("cloudfront:UpdateDistribution", said)
-		if f.on != nil && wall(config) != wall(part) {
-			f.wrong("the firewall changes while the CDN is on a plan")
+		if wall(config) != wall(part) && (f.on != nil || time.Since(f.ended) < fakeLag) {
+			f.wrong("the firewall changes while the CDN is on a plan, or was a moment ago")
 		}
 		f.parts["distribution E1"] = config
 		answer(http.StatusOK, distribution(config))
@@ -455,13 +462,38 @@ type cdnProject struct {
 	url, tf, dir string
 }
 
+// quickCDN is the CDN's module with a shorter wait after a Free plan. The module's own is as long as
+// AWS needs, and Terraform runs it even if a test has a mock of AWS.
+func quickCDN(t *testing.T, seconds string) fstest.MapFS {
+	t.Helper()
+	module := fstest.MapFS{}
+	files, err := fs.ReadDir(cdn.New().ModuleFS(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		b, err := fs.ReadFile(cdn.New().ModuleFS(), f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		module[f.Name()] = &fstest.MapFile{Data: b, Mode: 0o644}
+	}
+	const wait = `"sleep 60"`
+	main := string(module["main.tf"].Data)
+	if strings.Count(main, wait) != 1 {
+		t.Fatalf("the module has not one %s", wait)
+	}
+	module["main.tf"].Data = []byte(strings.Replace(main, wait, `"sleep `+seconds+`"`, 1))
+	return module
+}
+
 func newCDNProject(t *testing.T) *cdnProject {
 	t.Helper()
 	fake := &fakeCDNs{parts: map[string]string{}, walls: map[string]jsonMap{}, tags: map[string]map[string]string{}, used: map[string]bool{}, refuse: map[string]int{}}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	p := &cdnProject{fake: fake, url: server.URL, tf: terraformBinary(t), dir: t.TempDir()}
-	if err := os.CopyFS(filepath.Join(p.dir, "cdn"), cdn.New().ModuleFS()); err != nil {
+	if err := os.CopyFS(filepath.Join(p.dir, "cdn"), quickCDN(t, "5")); err != nil {
 		t.Fatal(err)
 	}
 	// Terraform waits for half a minute for each change that CloudFront puts into effect.
@@ -519,12 +551,12 @@ func TestACDNThroughItsChanges(t *testing.T) {
 		never        []string // the start of a change that it did not get
 		summary      string
 	}{
-		{"on the Free plan", "", false, []string{"CreateDistribution", "CreateSubscription", "PutBucketPolicy"}, []string{"UpdateDistribution"}, "6 added, 0 changed, 0 destroyed"},
+		{"on the Free plan", "", false, []string{"CreateDistribution", "CreateSubscription", "PutBucketPolicy"}, []string{"UpdateDistribution"}, "7 added, 0 changed, 0 destroyed"},
 		{"a new rate, and the start page", `, "requests_per_address": 50, "unknown_paths": "start-page"`, false, []string{"UpdateFunction", "PublishFunction"}, []string{"Cancel", "Create", "Delete", "UpdateDistribution", "Put"}, "0 added, 2 changed, 0 destroyed"},
-		{"charged by use", byUse, false, []string{"CancelSubscription", "UpdateDistribution without", "DeleteWebACL"}, []string{"Create", "DeleteDistribution", "DeleteBucket", "Put"}, "0 added, 2 changed, 2 destroyed"},
-		{"back on the Free plan", "", false, []string{"CreateWebACL", "UpdateDistribution with a", "CreateSubscription"}, []string{"Cancel", "Delete", "Put"}, "2 added, 1 changed, 0 destroyed"},
+		{"charged by use", byUse, false, []string{"CancelSubscription", "UpdateDistribution without", "DeleteWebACL"}, []string{"Create", "DeleteDistribution", "DeleteBucket", "Put"}, "0 added, 2 changed, 3 destroyed"},
+		{"back on the Free plan", "", false, []string{"CreateWebACL", "UpdateDistribution with a", "CreateSubscription"}, []string{"Cancel", "Delete", "Put"}, "3 added, 1 changed, 0 destroyed"},
 		{"no protection", `, "deletion_protection": false`, false, []string{"TagResource"}, []string{"Cancel", "Create", "Delete", "Update", "Put"}, "0 added, 1 changed, 0 destroyed"},
-		{"gone", `, "deletion_protection": false`, true, []string{"DeleteBucketPolicy", "CancelSubscription", "DeleteDistribution", "DeleteWebACL"}, []string{"Create"}, "6 destroyed"},
+		{"gone", `, "deletion_protection": false`, true, []string{"DeleteBucketPolicy", "CancelSubscription", "DeleteDistribution", "DeleteWebACL"}, []string{"Create"}, "7 destroyed"},
 	} {
 		p.write(t, s.inputs)
 		var more []string

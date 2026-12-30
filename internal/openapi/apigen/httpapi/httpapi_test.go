@@ -135,6 +135,29 @@ func TestLoginOf(t *testing.T) {
 	}
 }
 
+// The published document is for everybody, so nothing is checked, asked for or logged first.
+func TestTheDocumentIsAnsweredToAnyone(t *testing.T) {
+	nobody := signed("GET /a")
+	nobody.RequestContext.Authorizer = nil
+	never := project{
+		problem: func(Problem) ProblemReply { t.Error("the project's code ran"); return ProblemReply{} },
+		limit: func(context.Context, events.APIGatewayV2HTTPRequest) (any, error) {
+			t.Error("the caller's limits were asked for")
+			return nil, nil
+		},
+	}
+	for name, request := range map[string]events.APIGatewayV2HTTPRequest{"nobody": nobody, "a role": signed("GET /a"), "a login": loggedIn(nil)} {
+		got, log := handle(t, never, plain, Route{Name: "d", Document: []byte(`{"openapi":"3.1.0"}`)}, request)
+		if got.StatusCode != 200 || got.Body != `{"openapi":"3.1.0"}` || got.IsBase64Encoded || len(got.Headers) != 1 || got.Headers["content-type"] != "application/json" || log != "" {
+			t.Errorf("%s: %+v\n%s", name, got, log)
+		}
+	}
+	// A route whose document is missing is not open.
+	if got, _ := handle(t, project{}, plain, Route{Name: "d", Document: []byte{}}, nobody); got.StatusCode != 403 {
+		t.Errorf("without a document: %+v", got)
+	}
+}
+
 // What AWS checks is checked again, for a route that lost its check or its scope.
 func TestACallWithoutTheRightTokenIsRefused(t *testing.T) {
 	var in *Input

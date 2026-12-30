@@ -638,7 +638,7 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 	b.WriteString("in a definition is the same everywhere.\n\n")
 	for _, d := range defs {
 		for _, v := range given.Variables(d.Name) {
-			if v.Same != nil || !v.IsText() { // a pool's addresses are with the pool
+			if v.Same != nil || !v.IsText() || v.OnlyForRdk() { // a pool's addresses are with the pool
 				continue
 			}
 			var values []string
@@ -1017,7 +1017,8 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 // deployTestsSection says what the pipeline does with the tests of a deployment, and what to do
 // with their files, and with a login for them if a user pool has some. Empty when there are
 // none, or no environment to run them in.
-func deployTestsSection(envs []naming.Environment, tests, testLoginPools []string) string {
+func deployTestsSection(envs []naming.Environment, defs []parse.Definition, graph connect.Graph) string {
+	tests, testLoginPools := namesOf[kind.DeployTester](defs), testLoginPools(defs)
 	if len(envs) == 0 || len(tests) == 0 {
 		return ""
 	}
@@ -1037,6 +1038,14 @@ func deployTestsSection(envs []naming.Environment, tests, testLoginPools []strin
 	b.WriteString("  says which one to delete.\n")
 	b.WriteString("- **For no tests of a call**, leave only the `package` line in its file. A file that is gone\n")
 	b.WriteString("  is written again.\n\n")
+	if fetched := namesOf[kind.Fetcher](defs); slices.ContainsFunc(tests, func(name string) bool {
+		node, _ := graph.Node(name)
+		return slices.ContainsFunc(node.Out, func(l connect.Link) bool { return slices.Contains(fetched, l.Target) })
+	}) {
+		b.WriteString("For an API of another project there is one more, `<api>_document_test.go`. It compares the\n")
+		b.WriteString("API's OpenAPI document, in that environment, with the copy in `" + schema.FetchedDir + "/`. It fails if a\n")
+		b.WriteString("call that the definition names has changed or gone, and writes any other change in the log.\n\n")
+	}
 	b.WriteString("The test of a call that can change something is skipped until you say what it sends. To keep\n")
 	b.WriteString("a test out of production, ask `deploytest.EnvironmentType(t)`. The rest of the time, such as in\n")
 	b.WriteString("the code checks, they are all skipped, as there is nothing to test.\n\n")

@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -58,7 +59,7 @@ func (a *addressNamer) name(env naming.Environment) {
 			for i, v := range values {
 				wanted[i] = offer.WantedValue{Address: v.Address, Value: v.Value}
 			}
-			a.values(d, env, a.project, own, wanted, 0)
+			a.values(d, env, a.project, own, wanted, "", 0)
 		}
 		if r, ok := k.(kind.AddressReader); ok {
 			w := r.Wanted(d.Attrs)
@@ -67,7 +68,11 @@ func (a *addressNamer) name(env naming.Environment) {
 			}
 			if _, path, ok := a.projectPath(env, w.Project, d.File, "project"); ok {
 				a.table.Set(env.Name, d.Name, naming.Item{Input: kind.InputReadPath, Label: "path of all that " + w.Project + " publishes", Name: path, Theirs: true})
-				a.values(d, env, w.Project, path, w.Values, 1)
+				field := "" // of each address: see values
+				if w.One {
+					field = "address"
+				}
+				a.values(d, env, w.Project, path, w.Values, field, 1)
 			}
 		}
 	}
@@ -100,11 +105,12 @@ func (a *addressNamer) projectPath(env naming.Environment, project, file, field 
 	return all, own, true
 }
 
-// values asks for the name of each value that project publishes, and d publishes or reads.
-func (a *addressNamer) values(d parse.Definition, env naming.Environment, project, path string, values []offer.WantedValue, order int) {
+// values asks for the name of each value that project publishes, and d publishes or reads. field is
+// where d says the address, if it is not among its addresses.
+func (a *addressNamer) values(d parse.Definition, env naming.Environment, project, path string, values []offer.WantedValue, field string, order int) {
 	names := map[string]string{} // name to the value that has it
 	for i, v := range values {
-		field, input := "addresses."+v.Address, offer.AddressInput(v.Address, v.Value)
+		field, input := cmp.Or(field, "addresses."+v.Address), offer.AddressInput(v.Address, v.Value)
 		name, err := a.namer.PublishedName(project, env, v.Address, v.Value)
 		if err != nil {
 			a.report(diag.Diagnostic{Code: diag.CodeNameNotPossible, File: d.File, Field: field,
