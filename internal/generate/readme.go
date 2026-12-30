@@ -777,7 +777,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment) string {
+func deploySection(envs []naming.Environment, testLoginPools []string) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -836,6 +836,12 @@ func deploySection(envs []naming.Environment) string {
 	b.WriteString("terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"\n")
 	b.WriteString("```\n\n")
 	b.WriteString("When it is done, go back to where you were:\n\n```sh\ncd -\n```\n")
+	if len(testLoginPools) > 0 {
+		b.WriteString("\nThen replace the first secret of each new test login, which is in Terraform's state until you\n")
+		b.WriteString("do. The pipeline does this after every deployment. It changes nothing if there is none to\n")
+		b.WriteString("replace, so run it after an apply that failed too:\n\n")
+		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/replace-secrets.sh\" \"$env\"\n```\n")
+	}
 	return b.String()
 }
 
@@ -997,8 +1003,9 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 }
 
 // deployTestsSection says what the pipeline does with the tests of a deployment, and what to do
-// with their files. Empty when there are none, or no environment to run them in.
-func deployTestsSection(envs []naming.Environment, tests []string) string {
+// with their files, and with a login for them if a user pool has some. Empty when there are
+// none, or no environment to run them in.
+func deployTestsSection(envs []naming.Environment, tests, testLoginPools []string) string {
 	if len(envs) == 0 || len(tests) == 0 {
 		return ""
 	}
@@ -1027,10 +1034,23 @@ func deployTestsSection(envs []naming.Environment, tests []string) string {
 	b.WriteString("them. The job fails if an address is missing, or if a definition has no tests, or, outside\n")
 	b.WriteString("production, if all of them were skipped. **Re-run failed jobs** on GitHub runs the tests\n")
 	b.WriteString("again without another deployment, and then goes on to production.\n\n")
+	if len(testLoginPools) > 0 {
+		b.WriteString("Tests of a call that needs a login get a token of a test login. For that they add a secret to\n")
+		b.WriteString("it, and delete the secret at once. Nothing prints the secret or the token. A token works for up\n")
+		b.WriteString("to 15 minutes and cannot be cancelled. In an environment where the user pool has no test logins,\n")
+		b.WriteString("which is production unless a policy says otherwise, the tests that log in are skipped. The ones\n")
+		b.WriteString("that expect a refusal without a login still run.\n\n")
+		b.WriteString("A run that starts within about two minutes of another waits until Cognito knows its new secret, so\n")
+		b.WriteString("it can take two minutes longer.\n\n")
+	}
 	b.WriteString("To run them yourself, against what is deployed now:\n\n")
 	b.WriteString("```sh\nrdk-managed/pipeline/deploy-tests.sh <environment>\n```\n\n")
 	b.WriteString("This needs Go, `jq` and the AWS CLI, and uses your own AWS login, which must be for the\n")
 	b.WriteString("environment's account, be able to read Terraform's state, and be allowed the calls.\n")
+	if len(testLoginPools) > 0 {
+		b.WriteString("For tests that log in, it must also be allowed to add, list and delete the secrets of the apps in\n")
+		b.WriteString("the user pool.\n")
+	}
 	return b.String()
 }
 

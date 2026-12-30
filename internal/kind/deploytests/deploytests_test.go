@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
+	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 )
@@ -59,6 +61,41 @@ func TestWhatTheModuleGetsFromConnections(t *testing.T) {
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v\n got %#v\nwant %#v", err, got, want)
+	}
+}
+
+func TestTwoLoginsOfOnePoolNeedOnePolicy(t *testing.T) {
+	secrets := func() offer.Effect {
+		return offer.Policy("Allow", userpool.SecretActions, []offer.Value{offer.RefTo("test_logins_arn", "")})
+	}
+	got, err := New().ConnectionInputs(rendered(t, secrets(), secrets()))
+	if statements, _ := got["policy_statements"].([]map[string]any); err != nil || len(statements) != 1 {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+func TestWhatTheConnectionsComeToTogether(t *testing.T) {
+	calls := func(names ...string) emit.Connected { return api(t, "core", withLogins, names...) }
+	other := testLogins("tester")[0]
+	other.Target = "staff"
+	for name, tt := range map[string]struct {
+		links []emit.Connected
+		code  string
+		says  string
+	}{
+		"no login needed":          {[]emit.Connected{calls("getStartup")}, "", ""},
+		"a login that nobody uses": {append(testLogins("tester"), calls("getStartup")), "", ""},
+		"a login":                  {append(testLogins("tester"), calls("getStartup", "getMe")), "", ""},
+		"one for each scope":       {append(testLogins("tester", "all-of-it"), calls("getMe", "getAll")), "", ""},
+		"no login":                 {[]emit.Connected{calls("getMe")}, diag.CodeConnectionTestLoginMissing, `"getMe" of "core" takes a login token of "people" with the scope "api"`},
+		"another scope":            {append(testLogins("tester"), calls("getMe", "getAll")), diag.CodeConnectionTestLoginMissing, `"getAll"`},
+		"another pool":             {[]emit.Connected{other, calls("getMe")}, diag.CodeConnectionTestLoginMissing, `"getMe"`},
+		"no API":                   {testLogins("tester"), diag.CodeConnectionNoCalls, "no call"},
+	} {
+		fe := New().CheckLinks(tt.links)
+		if tt.code == "" && fe != nil || tt.code != "" && (fe == nil || fe.Code != tt.code || !strings.Contains(fe.Summary, tt.says) || fe.Hint == "") {
+			t.Errorf("%s: %+v", name, fe)
+		}
 	}
 }
 

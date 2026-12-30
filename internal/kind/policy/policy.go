@@ -81,7 +81,7 @@ func byType(settings []schema.Field, required bool, wanted func(schema.Field) bo
 		if len(f.Entry) > 0 {
 			f.Name = f.EntryBlock()
 		}
-		item.Required, item.Sized, item.RdkDefault, item.Entry, item.When = false, false, nil, nil, nil
+		item.Required, item.Sized, item.RdkDefault, item.RdkDefaultIn, item.Entry, item.When = false, false, nil, nil, nil, nil
 		item.EntriesIn, item.Needs = "", ""
 		example := "{ " + Default + ": " + f.Example + " }"
 		out = append(out, schema.Field{Name: f.Name, Type: schema.MapType, Required: required, Item: &item,

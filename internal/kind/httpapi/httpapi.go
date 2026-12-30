@@ -283,7 +283,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		}
 		routes[c.RouteKey()] = route
 		if pool := c.Auth.Pool; pool != "" {
-			pools[pool] = map[string]any{"issuer": "${module." + pool + ".issuer}", "client_ids": "${module." + pool + ".client_ids}"}
+			pools[pool] = map[string]any{"issuer": "${module." + pool + ".issuer}", "client_ids": "${module." + pool + ".client_ids}", "test_client_ids": "${module." + pool + ".test_client_ids}"}
 		}
 	}
 	inputs := map[string]any{"description": attrs["description"], "functions": functions, "routes": routes}
@@ -348,7 +348,7 @@ const ValueURL = "url"
 // Offer is the leave to make some of the API's calls, and its address.
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
-		Description: "Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token cannot be named, as a role has none.",
+		Description: "Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token can be named only by tests that also connect to a test login of its user pool.",
 		Requires:    []offer.Capability{offer.Principal},
 		Settings: []schema.Field{
 			{Name: callsSetting, Type: schema.ListType, Required: true, Unique: true, NotEmpty: true,
@@ -385,8 +385,9 @@ func NamedCalls(attrs, settings map[string]any) ([]openapi.Call, *openapi.Docume
 }
 
 // CheckConnection refuses calls that the API does not have, and those that a role cannot be
-// given without others.
-func (Kind) CheckConnection(target string, attrs, settings map[string]any) *schema.FieldError {
+// given without others. A call that takes a login token is only for tests, as they can have a
+// login: their own kind checks that they do.
+func (Kind) CheckConnection(target string, attrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
 	doc, err := documentOf(attrs)
 	if err != nil {
 		return &schema.FieldError{Code: diag.CodeInternal, Summary: err.Error(), Hint: "this is an rdk bug: report it"}
@@ -394,7 +395,7 @@ func (Kind) CheckConnection(target string, attrs, settings map[string]any) *sche
 	file, _ := attrs[documentField].(string)
 	var ids, logins []string
 	for _, c := range doc.Calls {
-		if c.Auth.Check == openapi.AuthToken {
+		if c.Auth.Check == openapi.AuthToken && !offer.Has(consumer, offer.TestLogin) {
 			logins = append(logins, c.OperationID)
 		} else {
 			ids = append(ids, c.OperationID)
@@ -402,6 +403,9 @@ func (Kind) CheckConnection(target string, attrs, settings map[string]any) *sche
 	}
 	slices.Sort(ids)
 	may := "the calls that a role can make are " + strings.Join(ids, ", ")
+	if offer.Has(consumer, offer.TestLogin) {
+		may = "the calls are " + strings.Join(ids, ", ")
+	}
 	if len(ids) == 0 {
 		may = "every call of this API takes a login token, so a role can make none"
 	}
@@ -449,16 +453,21 @@ func (Kind) Effects(target string, attrs, settings map[string]any, _ []string, c
 		return nil, err
 	}
 	calls := asked(settings)
+	logins := 0 // the calls that a token gives leave for, and no policy
 	for _, c := range doc.Calls {
-		if c.Auth.Check == openapi.AuthToken && slices.Contains(calls, c.OperationID) {
+		if c.Auth.Check != openapi.AuthToken || !slices.Contains(calls, c.OperationID) {
+			continue
+		}
+		if !offer.Has(consumer, offer.TestLogin) {
 			return nil, fmt.Errorf("http-api: the call %q of %q takes a login token, which no role has", c.OperationID, target)
 		}
+		logins++
 	}
 	may, stopped := accessTo(doc.Calls, calls)
 	if stopped != nil {
 		return nil, fmt.Errorf("http-api: the calls %v of %q cannot be told from %q", calls, target, stopped.other)
 	}
-	if len(may.allow) == 0 {
+	if len(may.allow) == 0 && logins == 0 {
 		return nil, fmt.Errorf("http-api: none of the calls %v is one of %q", calls, target)
 	}
 	statement := func(effect string, on []string) offer.Effect {
@@ -468,7 +477,10 @@ func (Kind) Effects(target string, attrs, settings map[string]any, _ []string, c
 		}
 		return offer.Policy(effect, []string{"execute-api:Invoke"}, resources)
 	}
-	effects := []offer.Effect{statement("Allow", may.allow)}
+	var effects []offer.Effect
+	if len(may.allow) > 0 {
+		effects = append(effects, statement("Allow", may.allow))
+	}
 	if len(may.deny) > 0 {
 		effects = append(effects, statement("Deny", may.deny))
 	}

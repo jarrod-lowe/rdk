@@ -97,7 +97,7 @@ type Setting struct {
 	Same any
 
 	item  item
-	given bool // a policy gives it, so the module must be told
+	given bool // a policy gives it, or rdk's own value depends on the type, so the module must be told
 }
 
 // Table is the settings of every definition.
@@ -357,6 +357,9 @@ func (r rules) says(d parse.Definition, i item, typ string) []Value {
 	if v, ok := r.defaultOf(d.Kind, f.Name).in(typ); ok {
 		out = append(out, v)
 	}
+	if own, ok := f.RdkDefaultIn[typ]; ok {
+		return append(out, Value{Value: own})
+	}
 	return append(out, Value{Value: f.RdkDefault})
 }
 
@@ -559,7 +562,8 @@ func (r rules) setting(d parse.Definition, i item, envs []naming.Environment) Se
 		_, out.given = e.settings[i.field.Name]
 		return out
 	}
-	out.given = slices.ContainsFunc(values, func(v Value) bool { return v.Source.Key != "" })
+	_, own := d.Attrs[i.field.Name]
+	out.given = slices.ContainsFunc(values, func(v Value) bool { return v.Source.Key != "" }) || len(i.field.RdkDefaultIn) > 0 && !own
 	return out
 }
 
