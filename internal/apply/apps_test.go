@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
@@ -12,6 +13,8 @@ import (
 func appYAML(name, more string) string {
 	return "kind: typescript\nname: " + name + "\ndescription: d\n" + more
 }
+
+const settingsYAML = "settings_source: https://core.example.com/web.json\nsettings_allowed_addresses: [https://api.example.com/v1, wss://live.example.com]\n"
 
 func appFiles(more map[string]string) map[string]string {
 	files := map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\n"), "rdk/files.yaml": servedYAML("files", ""),
@@ -96,6 +99,28 @@ func TestTheBucketOfAnApp(t *testing.T) {
 			diag.CodeAppBucketRemoves, "web.yaml", "bucket", []string{"by a default"}},
 		"retention of a folder": {map[string]string{"rdk/buckets.yaml": policy(short, ""), "rdk/files.yaml": servedYAML("files", "") + "folders:\n  assets: { retention_policy: short }\n"},
 			diag.CodeAppBucketRemoves, "web.yaml", "bucket", []string{"in the folder assets", "90 days"}},
+		"settings": {files: map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\n"+settingsYAML)}},
+		"settings by type": {files: map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_source: { default: https://a.example.com/s.json, prod: https://b.example.com/s.json }\n"+
+			"settings_allowed_addresses: { dev: [https://a.example.com], prod: [https://b.example.com] }\n")}},
+		"settings and a sample": {files: map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\n"+settingsYAML), "typescript/web/settings.sample.json": "{}"}},
+		"settings without a bucket": {map[string]string{"rdk/web.yaml": appYAML("web", settingsYAML)},
+			diag.CodeFieldNeedsAnother, "web.yaml", "settings_source", []string{`without the field "bucket"`}},
+		"addresses without settings": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_allowed_addresses: [https://a.example.com]\n")},
+			diag.CodeFieldNeedsAnother, "web.yaml", "settings_allowed_addresses", []string{`without the field "settings_source"`}},
+		"settings without addresses": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_source: https://a.example.com/s.json\n")},
+			diag.CodeMissingField, "web.yaml", "settings_allowed_addresses", []string{"what people type", "[https://api.example.com]"}},
+		"no addresses in the list": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_source: https://a.example.com/s.json\nsettings_allowed_addresses: []\n")},
+			diag.CodeEmptyField, "web.yaml", "settings_allowed_addresses", nil},
+		"no settings for prod": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_source: { dev: https://a.example.com/s.json }\nsettings_allowed_addresses: [https://a.example.com]\n")},
+			diag.CodeEnvironmentValueMissing, "web.yaml", "settings_source", []string{"prod"}},
+		"no addresses for dev": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_source: https://a.example.com/s.json\nsettings_allowed_addresses: { prod: [https://a.example.com] }\n")},
+			diag.CodeEnvironmentValueMissing, "web.yaml", "settings_allowed_addresses", []string{"dev"}},
+		"an environment's name for its type": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_source: { default: https://a.example.com/s.json, live: https://b.example.com/s.json }\nsettings_allowed_addresses: [https://a.example.com]\n")},
+			diag.CodeEnvironmentTypeUnknown, "web.yaml", "settings_source.live", nil},
+		"settings that are not https": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_source: http://a.example.com/s.json\nsettings_allowed_addresses: [https://a.example.com]\n")},
+			diag.CodeAppAddress, "web.yaml", "settings_source", []string{"does not begin with https://"}},
+		"an app that is there, and no sample": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\n"+settingsYAML), "typescript/web/index.html": "mine"},
+			diag.CodeAppSampleMissing, "web.yaml", "settings_source", []string{"typescript/web/settings.sample.json", "invented values"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Run(repoOf(t, appFiles(tt.files)), "v")
@@ -124,5 +149,50 @@ func TestTheBucketOfAnAppBeforeThereIsAnEnvironment(t *testing.T) {
 		"rdk/buckets.yaml": "kind: policy/s3-bucket\nname: buckets\ndescription: d\nretention:\n  some: { remove_after_days: { default: never, stage: 9 } }\n"}), "v")
 	if all := diagnostics(err); len(all) != 1 || all[0].Code != diag.CodeAppBucketRemoves || !strings.Contains(all[0].Summary, "type stage") {
 		t.Errorf("%+v (%v)", all, err)
+	}
+}
+
+// No module gets the settings' addresses, and the variables files do not have them: only the scripts
+// of the pipeline use them. Terraform has a place for what the settings were.
+func TestTheTerraformOfAnAppWithSettings(t *testing.T) {
+	m := repoOf(t, appFiles(map[string]string{"rdk/web.yaml": appYAML("web", "bucket: files\nsettings_source: { default: https://a.example.com/s.json, prod: https://b.example.com/s.json }\nsettings_allowed_addresses: [https://a.example.com]\n"),
+		"rdk/admin.yaml": appYAML("admin", "bucket: others\n"), "rdk/others.yaml": servedYAML("others", "")}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	for file, content := range m.Files() {
+		if strings.HasPrefix(file, "rdk-managed/terraform/") && (strings.Contains(string(content), "a.example.com") || strings.Contains(string(content), "b.example.com")) {
+			t.Errorf("%s has an address of the settings", file)
+		}
+	}
+	var root struct {
+		Resource map[string]map[string]map[string]any `json:"resource"`
+	}
+	if err := json.Unmarshal(m.Files()["rdk-managed/terraform/main.tf.json"], &root); err != nil {
+		t.Fatal(err)
+	}
+	data := root.Resource["terraform_data"]
+	if len(root.Resource) != 1 || len(data) != 2 || data["workspace_guard"] == nil || data["app_settings_web"]["input"] != `${try(var.app_settings["web"], null)}` {
+		t.Errorf("%v", root.Resource)
+	}
+	var variables struct {
+		Variable map[string]map[string]any `json:"variable"`
+	}
+	if err := json.Unmarshal(m.Files()["rdk-managed/terraform/variables.tf.json"], &variables); err != nil {
+		t.Fatal(err)
+	}
+	if v := variables.Variable["app_settings"]; v == nil || v["default"] == nil || variables.Variable["settings"] != nil {
+		t.Errorf("%v", variables.Variable)
+	}
+
+	// Without settings there is neither.
+	m.Files()["rdk/web.yaml"] = []byte(appYAML("web", "bucket: files\n"))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"main", "variables"} {
+		if text := fileText(t, m, "rdk-managed/terraform/"+file+".tf.json"); strings.Contains(text, "app_settings") {
+			t.Errorf("%s:\n%s", file, text)
+		}
 	}
 }

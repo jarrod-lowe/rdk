@@ -554,8 +554,11 @@ func TestAnAppsFilesInTheBox(t *testing.T) {
 			return nil
 		}, "both would be /service-worker.js"},
 		// Both would spoil the publishing of the app (publish.sh).
-		"public/assets": {func(app string) error { return os.Mkdir(filepath.Join(app, "public/assets"), 0o755) }, "typescript/web/public/assets would be published among the files with a hash"},
-		"public/.rdk":   {func(app string) error { return os.Mkdir(filepath.Join(app, "public/.rdk"), 0o755) }, "typescript/web/public/.rdk has the name of rdk's own files"},
+		"public/assets":          {func(app string) error { return os.Mkdir(filepath.Join(app, "public/assets"), 0o755) }, "typescript/web/public/assets would be published among the files with a hash"},
+		"public/.rdk":            {func(app string) error { return os.Mkdir(filepath.Join(app, "public/.rdk"), 0o755) }, "typescript/web/public/.rdk has the name of rdk's own files"},
+		"public/settings.1.json": {func(app string) error { return os.WriteFile(filepath.Join(app, "public/settings.1.json"), nil, 0o644) }, "typescript/web/public/settings.1.json has a name that rdk keeps for the settings"},
+		"public/Settings.b.JSON": {func(app string) error { return os.WriteFile(filepath.Join(app, "public/Settings.b.JSON"), nil, 0o644) }, "typescript/web/public/Settings.b.JSON has a name that rdk keeps"},
+		"the sample":             {func(app string) error { return os.WriteFile(filepath.Join(app, "settings.sample.json"), nil, 0o644) }, ""},
 		"other files": {func(app string) error {
 			for _, f := range []string{".env", "secret.txt", "src/.DS_Store", "vite.config.ts", "tsconfig.json"} {
 				if err := os.WriteFile(filepath.Join(app, f), []byte("planted"), 0o644); err != nil {

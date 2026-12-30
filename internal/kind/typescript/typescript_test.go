@@ -32,9 +32,14 @@ func (f files) SeedDir(p string, of map[string][]byte) error {
 
 func generated(t *testing.T, name string) files {
 	t.Helper()
+	return generatedFrom(t, map[string]any{"name": name})
+}
+
+func generatedFrom(t *testing.T, attrs map[string]any) files {
+	t.Helper()
 	out := files{map[string]string{}, map[string]map[string][]byte{}}
 	// No module path: there may be no go.mod.
-	if err := New().Generate(map[string]any{"name": name}, emit.Context{}, out); err != nil {
+	if err := New().Generate(attrs, emit.Context{}, out); err != nil {
 		t.Fatal(err)
 	}
 	return out

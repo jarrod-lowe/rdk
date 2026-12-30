@@ -124,4 +124,19 @@ func TestTheReadmeOfAPublishedApp(t *testing.T) {
 	if by := deploySection(environmentsOf(defs), nil, published); !strings.Contains(by, "/typescript.sh\" build\n") || !strings.Contains(by, "/publish.sh\" \"$env\"\n") {
 		t.Errorf("deploying by hand:\n%s", by)
 	}
+
+	// The settings of an app: only if there is one that has some.
+	const byHand = "app-settings.sh \"$env\" \"$settings\" && terraform apply "
+	apply := func(p []schema.PublishedApp) string { return deploySection(environmentsOf(defs), nil, p) }
+	if strings.Contains(apps, "settings.sample.json") || strings.Contains(apply(published), "settings=") {
+		t.Error("settings are named, and no app has any")
+	}
+	published = append(published, schema.PublishedApp{Name: "admin", Bucket: "others", KeepOldFilesDays: 7, Settings: &schema.AppSettings{}})
+	apps = typeScriptSection(environmentsOf(defs), []codecheck.TypeScriptApp{{Name: "admin", Settings: true}, {Name: "web"}}, published)
+	if !strings.Contains(apps, "which differ between environments: `admin`. ") || !strings.Contains(apps, "Never put a secret there") {
+		t.Errorf("the settings of an app:\n%s", apps)
+	}
+	if by := apply(published); !strings.Contains(by, byHand) || !strings.Contains(by, "\"-var-file=$settings/app_settings.tfvars.json\"\n") || !strings.Contains(by, "/publish.sh\" \"$env\" --settings \"$settings\"\n") {
+		t.Errorf("deploying settings by hand:\n%s", by)
+	}
 }

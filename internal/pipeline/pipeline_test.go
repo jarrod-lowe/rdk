@@ -261,7 +261,7 @@ func TestScriptsAreExecutableAndActionsAreNot(t *testing.T) {
 		if !strings.HasPrefix(p, "pipeline/") {
 			continue
 		}
-		wantExec := strings.HasSuffix(p, ".sh") && !slices.Contains([]string{"lib.sh", "checks-lib.sh", "packages-lib.sh"}, path.Base(p))
+		wantExec := strings.HasSuffix(p, ".sh") && !slices.Contains([]string{"lib.sh", "checks-lib.sh", "packages-lib.sh", "settings-lib.sh"}, path.Base(p))
 		if r.executable[p] != wantExec {
 			t.Errorf("%s executable = %v, want %v", p, r.executable[p], wantExec)
 		}

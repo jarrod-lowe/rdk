@@ -1357,14 +1357,54 @@ To show it to people, put a [CDN](#show-a-buckets-files-as-a-website) in front o
 
 If you take `bucket` out of the definition, the app stays in the bucket as it is.
 
+### Settings that differ between environments
+
+An app is built once, for all environments. What differs, such as the address of its API, is in a JSON file that each deployment downloads and publishes beside
+the JavaScript. Say where that file is, and which addresses may be in it, at the end of `rdk/web.yaml`:
+
+```yaml
+settings_source:
+  default: https://core.dev.example.com/web-settings.json
+  prod: https://core.example.com/web-settings.json
+settings_allowed_addresses:
+  default: [https://core.dev.example.com/v1, https://login.dev.example.com]
+  prod: [https://core.example.com/v1, https://login.example.com]
+```
+
+Each can also be one value for every [type of environment](#settings-of-its-own). Then write
+`typescript/web/settings.sample.json`, with every field that the app needs, and invented values. A new app gets an empty one:
+
+```json
+{ "api": "https://api.example.com/v1", "login": { "client_id": "abc123", "scopes": ["openid"] } }
+```
+
+In `index.html`, marks are filled in as the app is published:
+
+```html
+<meta name="settings" content="{{settings_file}}" />
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' {{settings.api}}" />
+```
+
+- **`{{settings_file}}`** becomes the address of the settings, such as `/settings.1a2b3c4d5e6f7a8b.json`. The app reads it from there, and gets the file with `fetch`.
+- **`{{settings.api}}`** becomes that value: a text, or a list of texts with spaces between. An address becomes its origin, `https://api.example.com`, as a browser's rule with
+  the path `/v1` does not allow `/v1/threads`. Other text may have only letters, digits, `.`, `-` and `_`. `ts-lint` refuses a mark that the sample cannot fill in.
+- **The settings are checked before anything is changed,** in a pull request too. They need every field of the sample, with the same type, and an address where the sample has one. Every address
+  in them has to be https or wss, and one of `settings_allowed_addresses` or below it. So whoever can change that file cannot send your visitors' data elsewhere by an address.
+- **An address without its `https://` is not seen as one.** An app that puts one together from parts of the settings has to check it.
+- **The file has to be there before the app is deployed.** The download takes no login, follows no redirect, and gives up at 64 KB or after three tries.
+- **What changed** is in the summary of the plan in a pull request, and in the deployment's log. If only the settings change, deploy again to publish them.
+- **Everyone can read them,** so never put a secret there.
+
+`typescript.sh dev` shows the app with the sample, and follows its changes.
+
 ### See it while you work
 
 `typescript.sh dev web` prints an address, which is `http://localhost:5173/` or the next port that is free. The page follows what you change
-in `src/`, `public/` and `index.html`. Ctrl-C stops it and removes all that it made. Run it again in another terminal for another app.
+in `src/`, `public/`, `index.html` and `settings.sample.json`. Ctrl-C stops it and removes all that it made. Run it again in another terminal for another app.
 
 - **After a change of packages, stop it and start it again.** It says so when it sees one.
 - **The service worker is not there.** Use `build` to look at that.
-- **A link in `src/` leads nowhere,** as the container has only `src/`, `public/`, `index.html` and the packages.
+- **A link in `src/` leads nowhere,** as the container has only `src/`, `public/`, `index.html`, `settings.sample.json` and the packages.
 - **On a Mac** Vite looks for changes twice a second, since a container there is not always told of them.
 - **It passes no calls to an API** so far.
 

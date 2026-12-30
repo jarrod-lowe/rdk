@@ -1,8 +1,11 @@
 package apply
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	pathpkg "path"
 	"slices"
 	"strings"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -110,4 +114,37 @@ func removesFiles(bucket parse.Definition, given settings.Table, types []string)
 			fmt.Sprintf("give the bucket a retention_policy with %s: never, and no folder with a shorter one. The pipeline deletes the files of old versions by itself, after the app's keep_old_files_days", s3bucket.RemoveAfter), true
 	}
 	return "", "", false
+}
+
+// checkAppSamples reports each app with settings that has no sample of them, which every deployment
+// compares the settings with. A new app gets one with its other files. rdk adds no file to an app
+// that is there, as that is the user's.
+func checkAppSamples(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		t, ok := k.(kind.TypeScriptApp)
+		if !ok {
+			continue
+		}
+		if app, _ := t.PublishedApp(d.Attrs); app.Settings == nil {
+			continue
+		}
+		dir := pathpkg.Join(typescript.Dir, d.Name)
+		if _, err := store.ReadDir(dir); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		file := pathpkg.Join(dir, typescript.SampleFile)
+		_, err := store.ReadFile(file)
+		if err == nil {
+			continue
+		}
+		summary := fmt.Sprintf("the app has settings, and there is no %s to compare them with", file)
+		if !errors.Is(err, fs.ErrNotExist) {
+			summary = fmt.Sprintf("cannot read %s: %v", file, err)
+		}
+		ds = append(ds, diag.Diagnostic{Code: diag.CodeAppSampleMissing, File: d.File, Field: typescript.SourceField, Summary: summary,
+			Hint: `write that file: a JSON object with every field that the app needs, and invented values, such as { "api_url": "https://api.example.com" }`})
+	}
+	return ds
 }
