@@ -36,10 +36,10 @@ const previousRdk = "v0.5.13"
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
 	"cdn":          "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
+	"cors":         "`cors_origins`, of a bucket and of an `http-api`, is new",
 	"open-call":    "a call that is open to anyone is new",
 	"pool-details": "a connection's `apps` is new",
 	"typescript":   "the kind `typescript` is new",
-	"cors":         "`cors_origins`, of a bucket and of an `http-api`, is new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

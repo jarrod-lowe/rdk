@@ -890,6 +890,9 @@ func (h *Handler) GetThread(ctx context.Context, request api.GetThreadRequest) (
 `rdk apply` makes a file for a call that you add. If you rename or remove one, or take a function out of an API, your files stay: `rdk apply`
 says which no longer fit and what to do, and the function does not compile until then. You may keep your methods in any files.
 
+If you change only the name of a variable in a path, such as `/notes/{id}` to `/notes/{note}`, the first deployment may fail with "has a conflicting variable". Deploy again, and
+it works. Until then the call answers 404.
+
 ### Let people in with a login token
 
 A call can ask for a login token of a [`user-pool`](#let-people-log-in) in the same project, with one of the pool's scopes. This is what

@@ -62,24 +62,27 @@ All calls are in one resource, `aws_apigatewayv2_route.this`, so to open or clos
 the limits that their schemes say. The plan stops if a route has the type `NONE` and is not in that list, if one in the list has any other check, if it takes any method or
 any path, or if the list has a route that is not there.
 
-**The order matters,** as AWS refuses settings on the stage for a route that is not there, and refuses to delete a route that has some. The stage depends on
-the routes. For what is made or changed, Terraform then does the routes first, which is right. But it also deletes a route before it changes the stage, which AWS refuses. With
-`create_before_destroy` on the routes that turns round.
+**The order matters,** as AWS refuses settings on the stage for a route that is not there. The stage depends on the routes, so Terraform does the routes first. When a route goes, its
+settings stay on the stage, and AWS refuses every change of the stage until they are deleted. Terraform's provider deletes them before it changes the stage.
+
+The first design had `create_before_destroy` on the routes, as AWS was thought to refuse to delete a route that has settings. The live test showed that it does not, and that it
+refuses a second route that differs from another only in a variable's name. So the setting is gone: with it, such a rename of an open call failed on every try.
 
 | Change | Order | How it is known |
 | --- | --- | --- |
 | Add an open call | Route, then stage | The test with a stand-in for AWS |
 | Open a closed call | Route in place, then stage | The same |
 | Close an open call | Route in place, then stage | The same |
-| Remove an open call, the last one too, and its function | Stage, then route, then integration | The same. It fails without `create_before_destroy` |
+| Remove an open call, the last one too, and its function | Route, then its settings, then the integration | The same |
 | Destroy everything | Stage, then routes | The same |
-| Rename only a variable of an open call's path | New route, then stage, then the old route goes | A run of the live test's scripts with a stand-in for AWS |
-| Rename only a variable of a signed call's path | Either route first, or both at once: Terraform orders a route's replacement, and not two keys of `for_each` | The same |
+| Rename only a variable of a path | Either route first, or both at once. AWS may refuse the first try, and takes the second | The same |
+
+All of them worked in AWS too.
 
 **The function changes before the routes.** Its new code knows only the new name of a path, and only the calls that are still its own. So a call whose path's variable is renamed answers
-404 until its new route is there, and so does `/openapi.json` when another function takes it over. With the stand-in that was about 10 seconds.
+404 until its new route is there, and so does `/openapi.json` when another function takes it over. In AWS that was some 10 seconds.
 
-The test uses the real Terraform and the real provider. The stand-in refuses what AWS is said to refuse, so the test shows the order and not what AWS does.
+The test uses the real Terraform and the real provider. The stand-in does what AWS did in the live test.
 
 ## What the function gets
 
@@ -125,6 +128,24 @@ guards a route.
 7. **What happens when only a path's variable is renamed.** If AWS refuses the new route while the old one is there, each try fails, and the call has to go in one deployment and come
    back in the next.
 8. **The tests of a deployment pass** with a role that has no policy, for a definition whose calls are all open.
+
+### What it showed, on 30 December 2026
+
+Two environments in one account, deployed and deleted by the real apply roles, from a computer and not by GitHub. It cost about US$0.57.
+
+1. AWS refuses settings for a route that is not there. It does not refuse to delete a route that has some, and it refuses a second route that differs only in a variable's name. The
+   module changed for that: see "The order matters". What follows was seen with the changed module.
+2. Each change in the table worked in one deployment, but for the rename of a signed call, which AWS refused at first and took at the second try. The rename of the open call
+   worked at the first. A call that was opened or closed kept its route's ID.
+3. After a call was closed, AWS refused requests that nobody signed 3 seconds after the route had changed. The function refused them 12 seconds before that.
+4. An open call answered a request without a signature. All other calls refused one.
+5. A flood of 24 requests a second at one open call, for 10 seconds, got 159 answers of 429 and 78 of 200. The other call and the document answered every time.
+6. A call that was opened had the API's limit, and not its own, for about 6 seconds.
+7. While `/openapi.json` went from one function to another and back, 11 of 65 requests for it failed. While a call's variable was renamed, it answered 404: for some 10 seconds, or until
+   the second try if AWS refused the first.
+8. The tests of a deployment passed as a role without a policy.
+
+**Not tested:** GitHub's pipeline with an open call, and a login by a person with the pool's details.
 
 ## Not chosen
 

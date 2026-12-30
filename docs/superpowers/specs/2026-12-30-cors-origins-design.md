@@ -101,8 +101,8 @@ deployed it, and needed no new permission.
 1. A page in Chromium on a listed address called the API, uploaded a file by a signed link and read it back.
 2. Pages on other addresses could do none of these. `dev`'s address did not work on `prod`, nor `prod`'s on `dev`.
 3. The listed page could read a 401 of the API, and S3's refusal to replace a file (412).
-4. A catch-all call worked from a page. Its routes were swapped both ways while requests were running, five each second, and none failed. The new routes were made
-   first then, which rdk no longer does (DD-57).
+4. A catch-all call worked from a page. Its routes were swapped both ways while requests were running, five each second, and none failed. That was tried
+   again with rdk's final order, in which nothing says that the new routes come first: four swaps, and none failed either.
 5. Taking `cors_origins` out closed both. In API Gateway old and new answers to a preflight can alternate for a few seconds.
 6. AWS keeps a stage's old description if it is told to have none, so each later plan had that change again. rdk gives a stage none now.
 
