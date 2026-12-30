@@ -240,7 +240,7 @@ func TestTheTypesOfFiles(t *testing.T) {
 	want := map[string]string{
 		"a.html": "text/html; charset=utf-8", "a.js": "text/javascript; charset=utf-8", "a.mjs": "text/javascript; charset=utf-8", "a.css": "text/css; charset=utf-8",
 		"a.txt": "text/plain; charset=utf-8", "a.xml": "text/xml; charset=utf-8", "a.json": "application/json", "a.map": "application/json", "a.webmanifest": "application/manifest+json",
-		"a.svg": "image/svg+xml", "a.png": "image/png", "a.jpg": "image/jpeg", "a.webp": "image/webp", "a.avif": "image/avif", "a.gif": "image/gif", "a.ico": "image/x-icon",
+		"a.svg": "image/svg+xml", "a.png": "image/png", "a.jpg": "image/jpeg", "a.jpeg": "image/jpeg", "a.webp": "image/webp", "a.avif": "image/avif", "a.gif": "image/gif", "a.ico": "image/x-icon",
 		"a.woff2": "font/woff2", "a.woff": "font/woff", "a.wasm": "application/wasm", "a.pdf": "application/pdf",
 		"UPPER.PNG": "image/png", "x.js/apple-app-site-association": "application/octet-stream", "a.xyz": "application/octet-stream",
 	}

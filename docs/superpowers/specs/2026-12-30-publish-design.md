@@ -74,7 +74,7 @@ calls, and a test fails if it makes another: `ListObjectsV2`, `PutObject` and `D
 
 ### Content-Type
 
-The type is from a list of rdk's own, by the end of the name: html, js, mjs, css, json, webmanifest, svg, png, jpg, webp, avif, gif, ico, woff2, woff, wasm, txt, xml, pdf and
+The type is from a list of rdk's own, by the end of the name: html, js, mjs, css, json, webmanifest, svg, png, jpg, jpeg, webp, avif, gif, ico, woff2, woff, wasm, txt, xml, pdf and
 map. Any other file is `application/octet-stream`, with a warning. Types that begin with `text/` say that they are UTF-8.
 
 The build lets through only names of letters, digits and `_.@+-`. The script takes any name, as somebody else's file can have one.

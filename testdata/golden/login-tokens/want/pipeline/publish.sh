@@ -126,7 +126,7 @@ set_type() {
     *.webmanifest) type=application/manifest+json ;;
     *.svg) type=image/svg+xml ;;
     *.png) type=image/png ;;
-    *.jpg) type=image/jpeg ;;
+    *.jpg | *.jpeg) type=image/jpeg ;;
     *.webp) type=image/webp ;;
     *.avif) type=image/avif ;;
     *.gif) type=image/gif ;;
