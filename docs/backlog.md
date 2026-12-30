@@ -62,7 +62,7 @@ change nothing outside rdk's kinds.
 
 The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
 names 5,824 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567, and `EventsPolicy` what
-event buses need (DD-64), with 1,393. The inline policies have 7,797 of 10,240. A test fails as any of them grows.
+event buses need (DD-64), with 1,938. The inline policies have 7,797 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -696,7 +696,7 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 44,311 (DD-64) of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
+- **Room in the roles' template.** It is at 44,962 (DD-64) of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
   for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## Events: what is left
@@ -704,8 +704,8 @@ hold the same values.
 **Why.** Events from a table (DD-64) are built in three parts, and only the first is there: the bus, its policy and the permissions. The design is
 `docs/superpowers/specs/2026-12-31-events-design.md`.
 
-- **The trial in AWS**, which shows whether the permissions work as AWS's documentation says. The design has the list. If one is wrong, the roles change
-  again, and everyone has to bootstrap again.
+- **The live test**, with the roles that rdk makes. A trial with other roles passed. The design has the list of what is not shown yet. If a permission is wrong,
+  the roles change again, and everyone has to bootstrap again.
 - **Part 2: the table's connection** (R17, R19). A table says which rows give events, and a function of rdk's sends them.
 - **Part 3: the queue's connection** (R20). A queue says which events it wants. The Terraform provider cannot make the subscriber, so that goes through
   Cloud Control, as user pools do in part.

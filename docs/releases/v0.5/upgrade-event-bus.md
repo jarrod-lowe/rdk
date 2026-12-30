@@ -6,4 +6,4 @@
 
   The roles now also let a module of your own make such buses with the project's names and tags, without `permissions`, and give EventBridge a role.
 
-  rdk's part of the permissions boundary is 657 characters longer, and `roles.yaml` 2,342 bytes. A repository whose modules ask for a lot in `access` or `permissions` may now have too much: `rdk apply` then says so, and by how much.
+  rdk's part of the permissions boundary is 636 characters longer, and `roles.yaml` 2,993 bytes. A repository whose modules ask for a lot in `access` or `permissions` may now have too much: `rdk apply` then says so, and by how much.

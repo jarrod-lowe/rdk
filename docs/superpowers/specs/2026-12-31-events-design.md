@@ -1,13 +1,13 @@
 # Events from a table: the event-bus kind, and what sends to it and listens to it
 
-**Status:** approved on 31 December 2026 (DD-64). Part 1 is built: the bus, its policy and all the permissions. Parts 2 and 3 are not. The live
-test has not been run yet, and neither has the trial. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
+**Status:** approved on 31 December 2026 (DD-64). Part 1 is built: the bus, its policy and all the permissions. Parts 2 and 3 are not. A trial
+in AWS passed. The live test has not been run yet. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
 (`2026-12-29-queue-design.md`) and alarms (`2026-12-29-alarm-design.md`, with DD-58). It covers R17 to R20 of jmail-core's requirements. What
 building changed is at the end.
 
 A table says which of its rows give events, and a queue says which events it wants. An event bus sits between them. An event carries only what the table's definition puts in it, and one that can't be delivered is set aside with an alarm.
 
-Nothing here has been tried in AWS. The facts about AWS are from its documentation, read on 30 and 31 December 2026.
+The facts about AWS are from its documentation, read on 30 and 31 December 2026, and from a trial in AWS on 31 December 2026. What the trial showed is at the end.
 
 ## The definitions
 
@@ -292,7 +292,7 @@ The Terraform AWS provider that rdk uses can make the bus, but not the subscribe
 
 In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1.00 in all**, mostly AWS Config, and everything is deleted afterwards.
 
-**First, a trial of about an hour.** It answers what the documentation leaves open:
+**First, a trial of about an hour.** It answers what the documentation leaves open. It is done, and the answers are at the end:
 
 - Can Cloud Control make, change and delete a subscriber?
 - What happens when a deploy makes several subscribers? AWS says it takes one at a time on each bus.
@@ -318,29 +318,45 @@ In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1
 
 ## What building part 1 changed
 
-- **The trial has not been run.** The permissions follow AWS's documentation, and the list below is what the trial has to show.
 - **`retries` is in the policy already,** and nothing uses it until parts 2 and 3. So a policy that is written now stays right. It is a setting of the
   connections to a bus, which a definition of the bus itself cannot have.
 - **The policy has no limits for alarms yet.** The alarms, and their limits, come with parts 2 and 3.
 - **The bus does not publish its address,** and no function can connect to it. Its ARN and name are outputs, which a module of the project's own can take.
-- **AWS checks a new subscriber on its bus too,** and a change of its filter. So both have to be the environment's own.
+- **AWS checks a new subscriber on its bus too,** and a change of it. So both have to be the environment's own.
+- **What is new is held by its name and by the tags in the request.** What exists is held by its name and its own tags. A bus or a subscriber without tags, whose
+  name begins with the environment's, is open to the apply role, as AWS does not show a policy whether such a thing is new.
+- **Only `PutRawEvents` sends to such a bus,** so the boundary does not allow `PutEvents`.
 - **A stream does not have its table's tags** (AWS's documentation). So the boundary holds the reading of streams to the table's name alone.
 - **`dynamodb:ListStreams` cannot be held to a table.** Lambda needs it to read a stream. It shows the names of all streams in the account and Region.
-- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,393, `DeployPolicy` 5,824 as before, and the boundary 4,340, where it had 3,683. The
-  apply role's inline policies have 7,797 of 10,240, where they had 7,603. `roles.yaml` has 44,311 of 51,200 bytes without a
-  project's own permissions, where it had 41,969. It would have 45,947 if its lists were still indented.
+- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,938, `DeployPolicy` 5,824 as before, and the boundary 4,319, where it had 3,683. The
+  apply role's inline policies have 7,797 of 10,240, where they had 7,603. `roles.yaml` has 44,962 of 51,200 bytes without a
+  project's own permissions, where it had 41,969. It would have 46,613 if its lists were still indented.
 
-### What the trial has to show
+### What the trial showed
 
-- That the tags in a request count as the tags of a new bus and a new subscriber. The apply role asks for them, as it does for queues.
-- That Cloud Control can make, change and delete a subscriber with only these permissions, and needs no list of all subscribers.
-- That AWS checks what makes and changes a subscriber on the bus by the tags of the bus.
-- That the apply role is refused when it deletes a bus without the tag `rdk:deletable`, and not with it.
+It ran on 31 December 2026, in Sydney, with roles of its own that had one permission more at a time.
+
+- **Tags hold everything that can be held.** AWS has the tags in the request when a bus or a subscriber is made, and the thing's own tags when it is read, changed,
+  deleted or sent to. Without the tags, or with another environment's, each was refused. Only the calls that list them all need `*`, and rdk uses neither.
+- **To make a bus or a subscriber also needs `events:TagResource`.** To make or change a subscriber needs `iam:PassRole` for the delivery role.
+- **Cloud Control makes, reads, changes and deletes a subscriber** with only these permissions. It needs no list of all subscribers. A filter and the retries change
+  in place, and the next plan shows no change.
+- **Terraform made four subscribers on one bus** without a conflict, but the first `terraform destroy` of several failed, as AWS takes one change at a time. The
+  second worked. Part 3 has to deal with that.
+- **A bus takes about 4 seconds to be ready,** and refuses subscribers and events until then. Terraform waits for it.
+- **A message in the queue is exactly the event,** byte for byte. The record of an event that could not be delivered does not have the event's data.
+- **An event without a value that the message's attributes ask for is set aside.** Parts 2 and 3 have to give each event all of them.
+- **A subscriber can deliver only by a role that trusts its name:** the role's trust can ask for the account and for the ARN `subscriber/<name>/*`.
+- **AWS refuses a wildcard in a filter,** and takes only exact values for what is beside the event.
+- **Lambda's filter on a table's stream does what the example needs,** for rows that are added, changed and removed.
+
+### What the live test still has to show
+
+- That rdk's own roles, which ask for the name and the tags together, can make, change and delete a bus.
+- That the apply role can put the tag `rdk:deletable` on a bus and take it off, by the bus's own tags. It is refused when it deletes a bus without that tag, and not with it.
 - That a bus or a subscriber that is gone gives "not found" to the plan role, and not "access denied".
-- That sending is held to the tags of the bus, for `PutEvents` and for `PutRawEvents`.
-- That a function can read the stream of its own environment's table, by the name alone, and that Lambda's trigger works with these permissions.
+- That a function with the boundary can send to its environment's bus and read the stream of its table, by the name alone, and that Lambda's trigger works with it.
 - That EventBridge takes a role in the environment's path, with the boundary, and can put events in the queue with it.
-- That a second plan shows no change of a bus. A test shows that already, but against a copy of EventBridge that rdk's tests have.
 
 ## Sources
 

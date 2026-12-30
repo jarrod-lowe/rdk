@@ -1521,7 +1521,7 @@ come. `KeepRdk` names it too. This one does raise `RolesVersion`, to 17, as the 
 
 **Decision — a third managed policy, for events (2026-12-31).** What the apply role may do with event buses and their
 subscribers is in `EventsPolicy` (`<project>-<environment>-rdk-events` by the default), as `DeployPolicy` has 320 characters left.
-It has 1,393 of 6,144 at the longest names. `KeepRdk` names it too. It raises `RolesVersion`, to 33 (DD-64).
+It has 1,938 of 6,144 at the longest names. `KeepRdk` names it too. It raises `RolesVersion`, to 33 (DD-64).
 
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
@@ -3344,21 +3344,24 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **The apply role can delete a bus only with the tag `rdk:deletable`,** as for a queue (DD-44). EventBridge has no protection of its own.
 - **All the permissions come at once,** so that people bootstrap once. `RolesVersion` is 33. The numbers from 26 to 32 are for changes that were made at
   the same time.
-- **The apply role gets `EventsPolicy`** (DD-22). It makes and changes buses and subscribers with the project's names and tags. It can neither send an event nor
-  read one, and cannot let another account in. It may give EventBridge a role in the environment's path.
+- **The apply role gets `EventsPolicy`** (DD-22). It makes and changes buses and subscribers with the project's names and tags. The name and the tags
+  in the request hold what is new, and the name and its own tags what exists (measured). It can neither send an event nor read one, and cannot let another account in. It may give EventBridge a role in the environment's path.
 - **The plan role reads the settings** of the same buses and subscribers. No setting shows an event.
 - **The boundary lets a role read the streams of the environment's tables, and send to its buses.** Only a policy of the role's own gives it either. No
   definition can ask for either yet.
-- **The boundary has 4,340 characters** at the longest names, where it had 3,683, so a repository's own `access` has 1,804 left. `roles.yaml` has 44,311 of
+- **The boundary has 4,319 characters** at the longest names, where it had 3,683, so a repository's own `access` has 1,825 left. `roles.yaml` has 44,962 of
   51,200 bytes, where it had 41,969.
-- **Lists in `roles.yaml` are not indented any more** (DD-62 began this). With events and the old indentation it had 45,947 bytes, and rdk's test project that
-  asks for the most permissions no longer fitted, by 258 bytes. This changes nothing of what the template says, which a test checks.
+- **Lists in `roles.yaml` are not indented any more** (DD-62 began this). With events and the old indentation, rdk's test project that
+  asks for the most permissions no longer fitted in the 51,200 bytes. This changes nothing of what the template says, which a test checks.
 
 **Not chosen.** A Pipe with a classic bus and a rule (above). A bus that lists its senders and listeners, as then each new one changes the bus.
 
 **Residual risk / still open.**
 
-- **Nothing of this has been tried in AWS.** The design lists what a trial has to show. The permissions by tag are the most important of it.
+- **A trial in AWS passed** (31 December 2026), for the bus, its subscribers and the permissions by tag. It used roles of its own, and not the ones that rdk makes. The
+  design has what it showed, and what the live test still has to.
+- **The apply role can take a bus or a subscriber that has no tags,** if its name begins with this environment's. AWS does not show a policy whether such a thing
+  is new.
 - **A stream does not have its table's tags,** so only the name holds the reading of it. The stream of a project whose name begins with this
   environment's is open to a role whose own policy allows it.
 - **Merged code could read the events of a bus,** by a subscriber that puts them in a queue of the project, older ones too. Review guards that, as for all other data.
