@@ -1,9 +1,50 @@
 {
   "components": {
+    "responses": {
+      "Forbidden": {
+        "description": "You may not make this call"
+      },
+      "TooMany": {
+        "content": {
+          "application/json": {
+            "example": {
+              "message": "Too Many Requests"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Message"
+            }
+          }
+        },
+        "description": "Too many calls at once. Try again later"
+      }
+    },
     "schemas": {
+      "Message": {
+        "description": "What AWS answers by itself",
+        "example": {
+          "message": "Too Many Requests"
+        },
+        "properties": {
+          "message": {
+            "example": "Too Many Requests",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
       "Thread": {
+        "description": "One conversation",
+        "example": {
+          "subject": "Lunch"
+        },
         "properties": {
           "subject": {
+            "example": "Lunch",
+            "pattern": "^.*$",
             "type": "string"
           }
         },
@@ -15,12 +56,22 @@
     },
     "securitySchemes": {
       "aws": {
+        "description": "Signed by a role of AWS",
         "scheme": "aws4-hmac-sha256",
         "type": "http"
       }
     }
   },
   "info": {
+    "contact": {
+      "name": "Acme",
+      "url": "https://acme.test/help"
+    },
+    "description": "What the app asks for",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
     "title": "Core",
     "version": "1"
   },
@@ -33,8 +84,12 @@
           "200": {
             "content": {
               "application/json": {
+                "example": [
+                  "inbox"
+                ],
                 "schema": {
                   "items": {
+                    "pattern": "^[a-z]+$",
                     "type": "string"
                   },
                   "type": "array"
@@ -44,10 +99,16 @@
             "description": "The names of the labels"
           },
           "403": {
-            "description": "You may not"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
           }
         },
-        "summary": "What the app needs when it starts"
+        "summary": "What the app needs when it starts",
+        "tags": [
+          "app"
+        ]
       }
     },
     "/threads/{id}": {
@@ -62,6 +123,7 @@
             "required": true,
             "schema": {
               "maxLength": 64,
+              "pattern": "^[0-9a-f]+$",
               "type": "string"
             }
           }
@@ -70,18 +132,30 @@
           "200": {
             "content": {
               "application/json": {
+                "example": {
+                  "subject": "Lunch"
+                },
                 "schema": {
                   "$ref": "#/components/schemas/Thread"
                 }
               }
             },
-            "description": "The thread"
+            "description": "That thread"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "description": "There is no such thread"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
           }
         },
-        "summary": "One thread"
+        "summary": "One thread",
+        "tags": [
+          "threads"
+        ]
       }
     },
     "/threads/{id}/secret": {
@@ -89,12 +163,14 @@
         "operationId": "getSecret",
         "parameters": [
           {
-            "description": "The thread",
+            "description": "Whose secret",
+            "example": "18f",
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
               "maxLength": 64,
+              "pattern": "^[0-9a-f]+$",
               "type": "string"
             }
           }
@@ -103,7 +179,9 @@
           "200": {
             "content": {
               "application/json": {
+                "example": "hush",
                 "schema": {
+                  "pattern": "^.*$",
                   "type": "string"
                 }
               }
@@ -111,10 +189,16 @@
             "description": "Nobody asks for this in a test"
           },
           "403": {
-            "description": "You may not"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
           }
         },
-        "summary": "What is secret in a thread"
+        "summary": "What is secret in a thread",
+        "tags": [
+          "threads"
+        ]
       }
     },
     "/threads:modify": {
@@ -125,16 +209,37 @@
             "description": "Done"
           },
           "403": {
-            "description": "You may not"
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
           }
         },
-        "summary": "Label threads"
+        "summary": "Label threads",
+        "tags": [
+          "threads"
+        ]
       }
     }
   },
   "security": [
     {
       "aws": []
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://core.acme.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "The app itself",
+      "name": "app"
+    },
+    {
+      "description": "Conversations",
+      "name": "threads"
     }
   ]
 }
