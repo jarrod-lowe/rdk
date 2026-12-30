@@ -1,0 +1,200 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "core": {
+      "description": "What other services call",
+      "functions": {
+        "ingest": "${module.ingest.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"core\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"core\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "routes": {
+        "POST /types/{type}/accounts/{acct}/messages:prepare": {
+          "authorization": "AWS_IAM",
+          "function": "ingest"
+        },
+        "POST /types/{type}/addresses:resolve": {
+          "authorization": "AWS_IAM",
+          "function": "ingest"
+        }
+      },
+      "source": "./modules/http-api"
+    },
+    "files": {
+      "account_local": true,
+      "description": "The mail of every account",
+      "name": "${replace(replace(var.names[\"files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "ingest": {
+      "connection_values": {
+        "FILES_BUCKET_ARN": "${module.files.arn}",
+        "FILES_BUCKET_NAME": "${module.files.name}",
+        "MAIN_TABLE_ARN": "${module.main.arn}",
+        "MAIN_TABLE_NAME": "${module.main.name}"
+      },
+      "description": "Adds messages to the accounts that its callers name",
+      "environment": "${var.environment}",
+      "log_group_name": "${replace(replace(var.names[\"ingest\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"ingest\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:AbortMultipartUpload"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.files.arn}/mail/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:PutObject"
+          ],
+          "conditions": [
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "s3:if-none-match"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.files.arn}/mail/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:PutObject"
+          ],
+          "conditions": [
+            {
+              "test": "Bool",
+              "values": [
+                "false"
+              ],
+              "variable": "s3:ObjectCreationOperation"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.files.arn}/mail/*"
+          ]
+        },
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query",
+            "dynamodb:BatchWriteItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem"
+          ],
+          "conditions": [
+            {
+              "test": "ForAllValues:StringLike",
+              "values": [
+                "A#*"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            },
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.main.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query"
+          ],
+          "conditions": [
+            {
+              "test": "ForAllValues:StringLike",
+              "values": [
+                "ADDR#*"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            },
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.main.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "sts:GetScopedCredentials"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"ingest\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/ingest.zip"
+    },
+    "main": {
+      "description": "The rows of every account",
+      "expiry": "ttl",
+      "name": "${replace(replace(var.names[\"main\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "$defs": {
+    "int32": {
+      "maximum": 2147483647,
+      "minimum": -2147483648
+    },
+    "int64": {
+      "maximum": 9223372036854775807,
+      "minimum": -9223372036854775808
+    },
+    "reply.PrepareMessage204": {
+      "type": "object"
+    },
+    "reply.ResolveAddresses204": {
+      "type": "object"
+    },
+    "request.PrepareMessage": {
+      "properties": {
+        "Acct": {
+          "type": "string"
+        },
+        "Type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type",
+        "Acct"
+      ],
+      "type": "object"
+    },
+    "request.ResolveAddresses": {
+      "properties": {
+        "Type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

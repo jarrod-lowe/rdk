@@ -7,7 +7,7 @@ import "slices"
 // which the resolver imports, takes it.
 type Limit struct {
 	Name, Description string
-	Values            []LimitValue // sorted by name
+	Values            []LimitValue // sorted by name; none if the limit is the same for every caller
 	Allow             []LimitEntry // sorted by target, then as in the definition
 	// Through is the connections that every limit lets through whole, sorted: see
 	// PolicyDocument.InLimits.
@@ -23,7 +23,7 @@ type Limit struct {
 type LimitValue struct {
 	Name   string
 	Source LimitSource
-	// Detail is the claim of a token, or the field of the input.
+	// Detail is the claim of a token, the field of the input, or the variable of the path.
 	Detail string
 	// Rows is where the ids are, if the value is one of the caller's ids (FromRows), and else nil.
 	Rows *LimitRows
@@ -71,6 +71,10 @@ const (
 	FromCaller LimitSource = "caller"
 	// FromInput is a field of the function's input.
 	FromInput LimitSource = "input"
+	// FromPath is a variable of the path that the API matched, such as acct for {acct}. The
+	// caller chooses it, so it does not say who they are (DD-51). It is only for calls that roles
+	// sign.
+	FromPath LimitSource = "path"
 	// FromRows is one of the ids in the caller's own rows of a table.
 	FromRows LimitSource = "rows"
 )

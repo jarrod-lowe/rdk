@@ -1,0 +1,24 @@
+openapi: 3.1.0
+info: { title: Core, version: "1" }
+x-rdk-function: ingest
+security: [{ aws: [] }]
+paths:
+  /types/{type}/addresses:resolve:
+    post:
+      operationId: resolveAddresses
+      summary: Which account has an address
+      parameters: [{ $ref: "#/components/parameters/type" }]
+      responses: { "204": { description: Found } }
+  /types/{type}/accounts/{acct}/messages:prepare:
+    post:
+      operationId: prepareMessage
+      summary: Begin to add a message to an account
+      parameters:
+        - { $ref: "#/components/parameters/type" }
+        - { name: acct, in: path, required: true, schema: { type: string }, example: a1 }
+      responses: { "204": { description: Ready } }
+components:
+  parameters:
+    type: { name: type, in: path, required: true, schema: { type: string }, example: email }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }

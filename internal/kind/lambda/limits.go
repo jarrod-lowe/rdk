@@ -100,6 +100,8 @@ func runtimeValues(values []offer.LimitValue) []lambdalimits.Value {
 			out = append(out, lambdalimits.IAMRole(v.Name))
 		case offer.FromInput:
 			out = append(out, lambdalimits.InputField(v.Name, v.Detail))
+		case offer.FromPath:
+			out = append(out, lambdalimits.PathVariable(v.Name, v.Detail))
 		case offer.FromRows:
 			out = append(out, lambdalimits.RowID(v.Name))
 		}
@@ -220,6 +222,7 @@ func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldErro
 		return nil // a value can be from a message, and rdk apply reports any other
 	}
 	var out []schema.FieldError
+	called := len(callersOf(attrs)) > 0
 	var first offer.LimitSource // of an HTTP caller
 	for _, l := range limits {
 		for _, v := range callerValues(l) {
@@ -236,16 +239,26 @@ func checkCallers(attrs map[string]any, limits []offer.Limit) []schema.FieldErro
 					Summary: fmt.Sprintf("%q cannot be %q, as the function's input is AWS's %s", field, v.From(), input.AWS), Hint: hint})
 				continue
 			}
+			if v.Source == offer.FromPath && !called {
+				out = append(out, schema.FieldError{Code: diag.CodeLimitInputMismatch, Field: field,
+					Summary: fmt.Sprintf("%q is %q, and no http-api of the project calls the function: rdk cannot tell what its paths are, or that roles sign its calls", field, v.From()),
+					Hint:    "name the function in the OpenAPI document of an http-api, for calls with x-rdk-auth: iam; or take the value from somewhere else"})
+				continue
+			}
 			if input.AWS != httpRequest {
 				out = append(out, schema.FieldError{Code: diag.CodeLimitInputMismatch, Field: field,
 					Summary: fmt.Sprintf("%q is %q, which only an HTTP API can say, and the function's input is not { aws: %s }", field, v.From(), httpRequest),
 					Hint:    "use that input, or a value from input.<field>"})
 				continue
 			}
-			if first == "" {
-				first = v.Source
+			who := v.Source
+			if who == offer.FromPath {
+				who = offer.FromCaller // only roles can give one
 			}
-			if v.Source != first {
+			if first == "" {
+				first = who
+			}
+			if who != first {
 				out = append(out, schema.FieldError{Code: diag.CodeLimitCallersMixed, Field: field,
 					Summary: fmt.Sprintf("%q is %q, and another value is from %s: a function has one kind of caller", field, v.From(), first),
 					Hint:    "define two functions, one for each kind of caller, that share code"})
@@ -293,6 +306,11 @@ type limitData struct {
 
 // ByRow says that the limit takes one of the caller's ids.
 func (l limitData) ByRow() bool { return offer.HasRows(l.Values) }
+
+// FromPath are the values that are variables of the call's path.
+func (l limitData) FromPath() []offer.LimitValue {
+	return slices.DeleteFunc(slices.Clone(l.Values), func(v offer.LimitValue) bool { return v.Source != offer.FromPath })
+}
 
 // RowsName is the rowsData with the ids of such a limit, by its GoName.
 func (l limitData) RowsName(all []rowsData) string {
