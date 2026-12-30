@@ -105,6 +105,7 @@ func TestScriptKeepsTheOldTopic(t *testing.T) {
 	}{
 		"an alarm sends to it":                  {[]rule{stack, topic, alarmsThere("MetricAlarms", "AlarmActions", theTopic)}, "alarms still send to it, 1 of them:\n  - payroll-prod-x\n"},
 		"one that only says when it is over":    {[]rule{stack, topic, alarmsThere("CompositeAlarms", "OKActions", theTopic)}, "  - payroll-prod-x\n"},
+		"one whose name cannot be shown":        {[]rule{stack, topic, {match: alarmsCall, out: `{"MetricAlarms":[{"AlarmName":"\u2800","AlarmActions":["` + theTopic + `"]}],"CompositeAlarms":[],"LogAlarms":[]}`}}, "alarms still send to it, 1 of them:\n  - (a name that cannot be shown)\n"},
 		"one on a log":                          {[]rule{stack, topic, alarmsThere("LogAlarms", "InsufficientDataActions", theTopic)}, "  - payroll-prod-x\n"},
 		"in use, and its stack is gone":         {[]rule{topic, alarmsThere("CompositeAlarms", "AlarmActions", theTopic)}, "  - payroll-prod-x\n"},
 		"another stack of that name":            {[]rule{stackThere("CREATE_COMPLETE", "TopicArn"), topic, noAlarms}, foreign},

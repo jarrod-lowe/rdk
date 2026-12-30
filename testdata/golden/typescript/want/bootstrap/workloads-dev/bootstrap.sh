@@ -1130,7 +1130,8 @@ look_at_old_topic() {
   if ! jq -er --arg topic "$OLD_ARN" "$CLEAN"'
     if type == "object" and .NextToken == null then . else error("not all of them") end
     | "", ((.MetricAlarms, .CompositeAlarms, .LogAlarms) | arrays[]
-      | select(any((.AlarmActions, .OKActions, .InsufficientDataActions) | arrays[]; . == $topic)) | .AlarmName | clean)' old-alarms.json >old-alarms 2>/dev/null; then
+      | select(any((.AlarmActions, .OKActions, .InsufficientDataActions) | arrays[]; . == $topic)) | .AlarmName | clean
+      | if . == "" then "(a name that cannot be shown)" else . end)' old-alarms.json >old-alarms 2>/dev/null; then
     keep_old_topic "$region" "cannot look up which alarms send to it: unexpected output from the AWS CLI"
     return 0
   fi
