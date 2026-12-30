@@ -1,6 +1,6 @@
 # Publishing a web app
 
-**Status:** approved on 30 December 2026 (DD-59), and built. The live test is still to come: see [What was tested](#what-was-tested). It builds on
+**Status:** approved on 30 December 2026 (DD-59), built, and tested in AWS: see [What was tested](#what-was-tested). It builds on
 `2026-12-30-typescript-design.md` (DD-52) and `2026-12-30-cdn-design.md` (DD-54), and covers W2 and W3 of jmail-web's requirements.
 
 A `typescript` definition can name a bucket. The pipeline then puts the app there in each deployment, straight after Terraform.
@@ -155,8 +155,17 @@ repository with more than one deployment file, `--deployment <host>/<owner>/<rep
 - **The settings,** with the real curl and a server with a certificate of its own: each answer that is refused, some hundred addresses, each type, and text that tries to give commands.
 - **The marks,** with the real build and the real `dev`.
 - **What changed,** with the real Terraform and a state in a file.
+- **AWS, on 30 December 2026,** in dev and prod, as the pipeline's own roles, from a computer, with an API in place of core:
+  - a first deployment, a second version, and going back to the first
+  - each file's type and `Cache-Control` through the CDN, which gave the new version about a second after its upload, asked from Sydney
+  - a stop at a file of somebody else, with the bucket left as it was
+  - deleting a file of an older version when its days were over, by giving it an older mark
+  - the roles can't read a file of the bucket, and needed no new permissions
+  - each environment's own settings beside the same JavaScript, and the page's marks filled in
+  - settings with an address that isn't allowed, which stopped the plan, and the deployment before Terraform, with the bucket left as it was
+  - the next plan shows no change, and the apply role can remove everything.
 
-**Not tested yet:** AWS itself, with the pipeline's roles and a CDN in front, and bash 3.2.
+**Not tested:** the limit of 250 levels in AWS, as it came after that test, the pipeline on GitHub, which passes the built files from job to job, a browser's own cache, and other places of the CDN than Sydney.
 
 ## Left for later
 
