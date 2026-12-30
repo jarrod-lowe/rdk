@@ -9,15 +9,55 @@
       "minimum": -9223372036854775808
     },
     "reply.CountThreads200": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.CountThreads403": {
       "type": "object"
     },
     "reply.GetThread200": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Thread"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetThread404": {
       "type": "object"
     },
     "reply.ListThreads200": {
+      "properties": {
+        "Body": {
+          "items": {
+            "$ref": "#/$defs/schema.Thread"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.ListThreads403": {
       "type": "object"
     },
     "reply.ModifyThreads204": {
+      "type": "object"
+    },
+    "reply.ModifyThreads403": {
       "type": "object"
     },
     "request.CountThreads": {
@@ -26,6 +66,7 @@
     "request.GetThread": {
       "properties": {
         "Id": {
+          "maxLength": 64,
           "type": "string"
         }
       },
@@ -39,6 +80,7 @@
         "Limit": {
           "$ref": "#/$defs/int64",
           "maximum": 100,
+          "minimum": 1,
           "type": "integer"
         }
       },
@@ -59,13 +101,26 @@
       "properties": {
         "ids": {
           "items": {
+            "maxLength": 64,
             "type": "string"
           },
+          "maxItems": 100,
           "type": "array"
         }
       },
       "required": [
         "ids"
+      ],
+      "type": "object"
+    },
+    "schema.Thread": {
+      "properties": {
+        "subject": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject"
       ],
       "type": "object"
     }

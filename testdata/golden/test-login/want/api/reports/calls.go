@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 
 	"example.com/golden/rdk-managed/httpapi"
 )
@@ -24,7 +25,7 @@ type CountNotesRequest struct {
 	Caller httpapi.Caller `json:"-"`
 }
 
-// CountNotesReply is an answer to GET /v1/notes/count: CountNotes200.
+// CountNotesReply is an answer to GET /v1/notes/count: CountNotes200 or CountNotes4XX.
 type CountNotesReply interface {
 	replyCountNotes() httpapi.Reply
 }
@@ -33,11 +34,28 @@ type CountNotesReply interface {
 //
 // The number
 type CountNotes200 struct {
+	Body map[string]json.RawMessage
 }
 
 func (r CountNotes200) replyCountNotes() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.CountNotes200",
-		Status: 200,
+		Schema:      "reply.CountNotes200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// CountNotes4XX is the answer 4XX to GET /v1/notes/count.
+//
+// Refused
+type CountNotes4XX struct {
+	// Status is the status of the answer, in the range 4XX.
+	Status int
+}
+
+func (r CountNotes4XX) replyCountNotes() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.CountNotes4XX",
+		Status: r.Status, Range: 4,
 	}
 }

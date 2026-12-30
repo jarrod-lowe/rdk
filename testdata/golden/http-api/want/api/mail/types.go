@@ -8,3 +8,8 @@ import ()
 type Change struct {
 	Ids []string `json:"ids"`
 }
+
+// Thread is components.schemas.Thread in the API's document.
+type Thread struct {
+	Subject string `json:"subject"`
+}

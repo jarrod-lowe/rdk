@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 
 	"example.com/golden/rdk-managed/httpapi"
 )
@@ -29,7 +30,7 @@ type AddNoteRequest struct {
 	Caller httpapi.Login `json:"-"`
 }
 
-// AddNoteReply is an answer to POST /v1/notes: AddNote204.
+// AddNoteReply is an answer to POST /v1/notes: AddNote204 or AddNote4XX.
 type AddNoteReply interface {
 	replyAddNote() httpapi.Reply
 }
@@ -47,12 +48,27 @@ func (r AddNote204) replyAddNote() httpapi.Reply {
 	}
 }
 
+// AddNote4XX is the answer 4XX to POST /v1/notes.
+//
+// Refused
+type AddNote4XX struct {
+	// Status is the status of the answer, in the range 4XX.
+	Status int
+}
+
+func (r AddNote4XX) replyAddNote() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.AddNote4XX",
+		Status: r.Status, Range: 4,
+	}
+}
+
 // StartupRequest is a request to GET /v1/startup, checked against the API's document.
 type StartupRequest struct {
 	Caller httpapi.Login `json:"-"`
 }
 
-// StartupReply is an answer to GET /v1/startup: Startup200.
+// StartupReply is an answer to GET /v1/startup: Startup200 or Startup4XX.
 type StartupReply interface {
 	replyStartup() httpapi.Reply
 }
@@ -61,11 +77,28 @@ type StartupReply interface {
 //
 // Done
 type Startup200 struct {
+	Body map[string]json.RawMessage
 }
 
 func (r Startup200) replyStartup() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.Startup200",
-		Status: 200,
+		Schema:      "reply.Startup200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// Startup4XX is the answer 4XX to GET /v1/startup.
+//
+// Refused
+type Startup4XX struct {
+	// Status is the status of the answer, in the range 4XX.
+	Status int
+}
+
+func (r Startup4XX) replyStartup() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.Startup4XX",
+		Status: r.Status, Range: 4,
 	}
 }

@@ -11,7 +11,22 @@
     "reply.AddNote204": {
       "type": "object"
     },
+    "reply.AddNote4XX": {
+      "type": "object"
+    },
     "reply.Startup200": {
+      "properties": {
+        "Body": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.Startup4XX": {
       "type": "object"
     },
     "request.AddNote": {

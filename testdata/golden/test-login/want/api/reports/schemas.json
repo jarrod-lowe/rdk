@@ -9,6 +9,18 @@
       "minimum": -9223372036854775808
     },
     "reply.CountNotes200": {
+      "properties": {
+        "Body": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.CountNotes4XX": {
       "type": "object"
     },
     "request.CountNotes": {

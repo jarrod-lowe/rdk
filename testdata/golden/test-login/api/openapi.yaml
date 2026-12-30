@@ -7,19 +7,25 @@ paths:
     get:
       operationId: startup
       summary: What the app needs when it starts
-      responses: { "200": { description: Done } }
+      responses:
+        "200": { description: Done, content: { application/json: { schema: { type: object } } } }
+        4XX: { description: Refused }
   /v1/notes:
     post:
       operationId: addNote
       summary: Add one of your own
-      responses: { "204": { description: Done } }
+      responses:
+        "204": { description: Done }
+        4XX: { description: Refused }
   /v1/notes/count:
     get:
       operationId: countNotes
       x-rdk-function: reports
       security: [{ aws: [] }]
       summary: How many notes there are
-      responses: { "200": { description: The number } }
+      responses:
+        "200": { description: The number, content: { application/json: { schema: { type: object } } } }
+        4XX: { description: Refused }
 components:
   securitySchemes:
     aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
