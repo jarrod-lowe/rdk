@@ -313,7 +313,11 @@ func TestOnlyAnObjectIsSettings(t *testing.T) {
 		}
 	}
 	began := time.Now()
-	s.check(`{"a":`+strings.Repeat("[", 9000)+strings.Repeat("]", 9000)+"}", "{}")
+	for _, levels := range []int{300, 9000} {
+		if got := s.check(`{"a":`+strings.Repeat("[", levels)+strings.Repeat("]", levels)+"}", "{}"); got != "not an object" {
+			t.Errorf("%d levels: %.100q", levels, got)
+		}
+	}
 	if took := time.Since(began); took > 20*time.Second {
 		t.Errorf("something very deep takes %s", took)
 	}

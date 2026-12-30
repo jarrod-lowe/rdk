@@ -117,9 +117,12 @@ settings_apps() {
 }
 
 # canonical <file> prints what is in a file as JSON in the one form that rdk publishes. It fails if
-# that is not one object.
+# that is not one object, or has more than 250 levels: jq 1.8 reads more than the 256 that it writes,
+# and then writes something that is no JSON.
 canonical() {
-  jq -S -c -s 'if length == 1 and (.[0] | type) == "object" then .[0] else error("not one object") end' "$1" 2>/dev/null
+  jq -S -c -s '
+    def deep: reduce range(250) as $level ([.]; map(select(type == "object" or type == "array") | .[])) | any(type == "object" or type == "array");
+    if length == 1 and (.[0] | type) == "object" and (.[0] | deep | not) then .[0] else error("not one object") end' "$1" 2>/dev/null
 }
 
 # sample_problem <app> prints what is wrong with an app's sample of its settings, if anything is.
