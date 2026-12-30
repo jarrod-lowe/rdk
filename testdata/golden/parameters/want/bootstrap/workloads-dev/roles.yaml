@@ -337,9 +337,11 @@ Resources:
                 Effect: Allow
                 Action:
                   - cloudwatch:DescribeAlarms
+                  - cloudwatch:GetDashboard
                   - cloudwatch:ListTagsForResource
                   - sns:GetTopicAttributes
                 Resource:
+                  - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
                   - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
                 Condition:
@@ -425,13 +427,25 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ChangeOwnDashboards
+            Effect: Allow
+            Action:
+              - cloudwatch:DeleteDashboards
+              - cloudwatch:PutDashboard
+            Resource: !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           - Sid: ReadAlarms
             Effect: Allow
             Action:
               - cloudwatch:DescribeAlarms
+              - cloudwatch:GetDashboard
               - cloudwatch:ListTagsForResource
               - sns:GetTopicAttributes
             Resource:
+              - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
               - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
             Condition:
@@ -995,7 +1009,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "17"
+    Value: "25"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -1007,13 +1021,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "aaac602505476afebb7cab1b41e803f10a112f92e1299ad837a070329e993bed"
+    Value: "5368be79d708a3ebddc4bb14cfca8e0e4d0cbb6d9660985f505c480a86183825"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "5c744c54a4bb6b78ad9b649748d14e7a692e03b9b043829a1aa20a48e43fbd6f"
+    Value: "7ec8e6229350a55aca342c7de2009a2f68a3c0454f4260723c8242d25ec6a122"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

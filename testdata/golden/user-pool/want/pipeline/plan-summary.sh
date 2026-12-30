@@ -40,7 +40,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
   def rdks: [
     "aws_cloudcontrolapi_resource.client_sessions", "aws_cloudcontrolapi_resource.pool", "aws_cloudcontrolapi_resource.sessions",
     "aws_cloudfront_distribution.this", "aws_cloudfront_function.this", "aws_cloudfront_origin_access_control.this",
-    "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this",
+    "aws_cloudwatch_dashboard.this", "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this",
     "aws_cloudwatch_metric_alarm.errors", "aws_cloudwatch_metric_alarm.set_aside", "aws_cloudwatch_metric_alarm.this", "aws_cloudwatch_metric_alarm.waiting",
     "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
     "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.connections",
@@ -56,7 +56,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
   # A type belongs here only if that is certain.
   def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or startswith("random_") or IN(
     "terraform_data", "null_resource", "aws_iam_role", "aws_iam_instance_profile", "aws_lambda_function", "aws_lambda_alias",
-    "aws_lambda_layer_version", "aws_cloudwatch_metric_alarm", "aws_s3_bucket_versioning",
+    "aws_lambda_layer_version", "aws_cloudwatch_dashboard", "aws_cloudwatch_metric_alarm", "aws_s3_bucket_versioning",
     "aws_s3_bucket_lifecycle_configuration", "aws_s3_bucket_cors_configuration", "aws_apigatewayv2_authorizer", "aws_apigatewayv2_integration",
     "aws_apigatewayv2_route", "aws_apigatewayv2_stage", "aws_security_group", "aws_vpc", "aws_subnet",
     "aws_route", "aws_route_table", "aws_network_acl", "aws_internet_gateway", "aws_nat_gateway", "aws_vpc_endpoint",
