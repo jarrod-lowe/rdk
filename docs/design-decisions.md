@@ -2141,6 +2141,7 @@ gives one person another's data. With this, AWS refuses it.
   with one of the connection's, so it can refuse one whose access is split over two, and never lets one through.
 - **A value comes only from what the caller cannot choose:** a claim of the token that API Gateway checked, the AWS role that signed
   the request, or a field of the project's own input type. A path, a header and a body are refused. A limit has one value or more.
+  (Superseded in part by DD-51: a path is allowed for calls that roles sign, and a limit can have no values.)
 - **Or from the caller's own rows of a table (`from: rows`)**, for ids that need a lookup, such as the accounts that a person may
   use. rdk's code reads those rows for each call, before the user's code runs, and by a partition key that has one of the values
   above in it. The handler names an id, and gets credentials only if it is in those rows. They are never kept for another call, so
@@ -2249,7 +2250,7 @@ call goes to the function that the document names, and none can be open to every
   over a limit: as a `float32`, `1e-100` became 0, which `exclusiveMinimum: 0` refuses.
 - **The user's files stay as they are when the document changes** (DD-3). A call that is gone leaves a method that does not compile, and
   `handler-outdated` says what to do with it. A call that is added gets a file, unless its method is in another file already.
-- **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value where roles call, and the token's claims where logins do (DD-46). A caller whom they
+- **`limits` (DD-37) are one more argument to each method.** Only `caller.role` can be a value where roles call (and the path since DD-51), and the token's claims where logins do (DD-46). A caller whom they
   refuse gets a 403 before the request is read.
 - **A kind that calls functions says so in one place**, `kind.FunctionCaller`. The function's types, its main, its timeout and its limits
   follow from that, for the kinds that come later.
@@ -2767,6 +2768,39 @@ what anybody does.
 
 ---
 
+## DD-51 — A limit by what the path names
+
+**Decision (the user's, 2026-12-30).** A value of a function's `limits` (DD-37) can come from a variable of the path, `account: { from: path.acct }`,
+for calls that AWS roles sign. A limit can also have no values. The design is a section of
+`docs/superpowers/specs/2026-12-29-limited-credentials-design.md`.
+
+**Why.** jmail-core's `ingest` adds mail to any account for a trusted role, so who calls does not say which account a call is for. The path does.
+Without this, a bug there could reach every account.
+
+- **It guards against mistakes in the function's code, and not against a caller who names another account.** Whoever may make the call may name any.
+  The documentation says so wherever it says how to use it.
+- **Never for login tokens.** A person can type any path, so the limit would look like a check of who they are and be none. `rdk apply` refuses it,
+  and so does the function for any request without a role's signature or with a token.
+- **Only where an `http-api` of the project calls the function,** as rdk then knows the paths and who signs. Terraform of a project's own could put
+  anything before it.
+- **One whole segment, by the route.** `{acct+}` can hold several, and has the same name in the event, so the function looks at the route.
+- **A call without the variable fails only if its code asks for that limit,** with an error that is a 500. It is a fault of the code and not of the
+  caller. One function can so have calls with an account and calls without.
+- **A limit without values is for a call that comes before the account is known,** such as whose an address is. It can be no wider than the
+  connections, and may be as wide.
+- **`RolesVersion` stays.** Until a definition uses this, only the code of functions that have `limits` changes, and does the same.
+
+**Not chosen.** Limits for each call of a function: the code asks for a limit by its name already, and an error for a wrong one is enough. An
+error at `rdk apply` for a function with calls that lack the variable, as that is the case this is for. A path in the `partition` of `from: rows`, which says
+whose rows they are.
+
+**Residual risk / still open.**
+
+- **The account in the path can be wrong,** and nothing here notices.
+- **Code that asks for the limit in a call without the variable** is found when it runs, and not by the compiler.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2802,7 +2836,7 @@ what anybody does.
 | — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain`; DD-36: a kind of policy for each kind, and named retention and storage for buckets |
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
-| — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
+| — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; DD-51: or of what its path names; residual: a role that names another account, code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
 | — An alarm that nobody gets (new) | DD-47: `bootstrap.sh` makes the topic, and the pipeline warns while it has no confirmed subscriber; residual: nothing looks between two runs |

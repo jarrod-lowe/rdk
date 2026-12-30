@@ -630,3 +630,49 @@ func TestOnlyALimitByRowTakesAnID(t *testing.T) {
 		t.Errorf("STS had %d calls", f.calls())
 	}
 }
+
+// A limit can have an id from the caller's rows and a variable of the path.
+func TestAnIDBesideAVariableOfThePath(t *testing.T) {
+	const partition = "LOGIN#email"
+	table, sts := newFakeTable(t, row(partition, "ACCT#1")), newFakeSTS(t)
+	t.Setenv("AWS_REGION", "ap-southeast-2")
+	t.Setenv("CORE_TABLE_NAME", "demo-dev-core")
+	where := accountRows()
+	where.Partition, where.Values = "LOGIN#${role}", []Value{IAMRole("role")}
+	reader, err := newRowReader[apiRequest](where, &baseCredentials, table.endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := Limit{Name: "one", Policy: `{"R":"A#${account}#M#${message}"}`, Values: []Value{RowID("account"), PathVariable("message", "id")}}
+	limiter, err := newByRow(limit, reader, &baseCredentials, sts.endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := accounts{reader, limiter}
+	config := func(in apiRequest, id string) error {
+		_, caller, err := a.read(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = caller.Config(context.Background(), id)
+		return err
+	}
+	with := pathRequest("GET /m/{id}", map[string]string{"id": "m7"})
+	if err := config(with, "1"); err != nil || sts.policies[0] != `{"R":"A#1#M#m7"}` {
+		t.Errorf("%v, %v", err, sts.policies)
+	}
+	if err := config(with, "2"); !errors.Is(err, ErrRefused) {
+		t.Errorf("another's id gives %v", err)
+	}
+	if err := config(pathRequest("GET /m", nil), "1"); err == nil || errors.Is(err, ErrRefused) {
+		t.Errorf("a call without the variable gives %v", err)
+	}
+	if _, _, err := a.read(context.Background(), pathRequest("GET /m/{id}", map[string]string{"id": "*"})); !errors.Is(err, ErrRefused) {
+		t.Errorf("a wildcard gives %v", err)
+	}
+
+	where.Partition, where.Values = "LOGIN#${id}", []Value{PathVariable("id", "id")}
+	if err := CheckRows[apiRequest](where); err == nil || !strings.Contains(err.Error(), "path") {
+		t.Errorf("rows by the path: %v", err)
+	}
+}

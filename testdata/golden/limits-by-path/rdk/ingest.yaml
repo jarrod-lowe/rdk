@@ -1,0 +1,20 @@
+kind: lambda
+name: ingest
+description: Adds messages to the accounts that its callers name
+connections:
+  files: [{ profile: add-only, folder: mail }]
+  main:
+    - { profile: read-write, rows: ["A#*"] }
+    - { profile: read-only, rows: ["ADDR#*"] }
+limits:
+  one-account:
+    description: The rows and files of the account that the path names
+    values:
+      account: { from: path.acct }
+    allow:
+      files: [{ profile: add-only, folder: "mail/${account}" }]
+      main: [{ profile: read-write, rows: ["A#${account}#*"] }]
+  addresses:
+    description: Which account has an address
+    allow:
+      main: [{ profile: read-only, rows: ["ADDR#*"] }]
