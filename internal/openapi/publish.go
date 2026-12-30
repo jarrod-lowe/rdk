@@ -108,11 +108,43 @@ func (r *reader) public(n *node, kind fieldKind) any {
 			}
 		case p.data:
 			out[item.key] = item.value()
+		case item.key == "security" && kind == objectFields && !r.v31 && !r.published:
+			out[item.key] = r.withoutScopes(item)
 		default:
 			out[item.key] = r.public(item, p.kind)
 		}
 	}
+	if !r.v31 && !r.published && r.isOperation(n) {
+		if auth := r.auth(n); auth.Check == AuthToken && auth.Scope != "" {
+			out["description"] = strings.TrimSpace(n.textOf("description") + "\n\nThe login token needs the scope " + auth.Scope + ".")
+		}
+	}
 	return out
+}
+
+// isOperation reports whether n is a call, in a path of the document's own.
+func (r *reader) isOperation(n *node) bool {
+	return r.isPathItem(n.parent) && (n.key == anyMethodKey || slices.Contains(Methods, strings.ToUpper(n.key)))
+}
+
+// withoutScopes is a list of security for a document of OpenAPI 3.0, which allows a scope only for
+// OAuth and OpenID Connect. Both need addresses that rdk does not know before a deployment, so the
+// scheme for a login token is plain HTTP, and the scope is in the call's description. In 3.1 any
+// scheme can have one.
+func (r *reader) withoutScopes(security *node) any {
+	ways, ok := security.value().([]any)
+	if !ok {
+		return security.value()
+	}
+	for _, way := range ways {
+		uses, _ := way.(map[string]any)
+		for name := range uses {
+			if r.resolve(r.root.get("components").get("securitySchemes").get(name)).textOf(authKey) != "" {
+				uses[name] = []any{}
+			}
+		}
+	}
+	return ways
 }
 
 // checkLink refuses a link to a call that takes any method. The published document has that call

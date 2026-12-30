@@ -2744,7 +2744,8 @@ The document that every API publishes:
   as a header in `properties`, stays. So do descriptions and examples, and the README says to put no secrets there.
 - **It is OpenAPI that other tools know.** The security schemes are in OpenAPI's own words, whichever way the document wrote them, and a call that
   takes any method is written once for each, with an `operationId` for each. A name that is there twice after that is refused. AWS's
-  `{path+}` stays, as OpenAPI has no form for it.
+  `{path+}` stays, as OpenAPI has no form for it. OpenAPI 3.0 allows a scope only for OAuth and OpenID Connect, which need addresses that rdk does
+  not know, so there a login token's scope is in the call's description.
 - **One function makes it** (`internal/openapi/publish.go`), for the API and for the file `rdk-managed/openapi/<api>.json`, so the two have the
   same bytes. rdk reads it back before it is used.
 - **rdk's code answers it before it looks at anything else:** in the function that has the document's first call, before the check of a
