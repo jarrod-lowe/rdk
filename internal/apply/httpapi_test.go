@@ -391,3 +391,113 @@ func TestALimitByThePath(t *testing.T) {
 		}
 	}
 }
+
+// openText is apiText with two calls for anyone, from line 10, for the function pub. The first has the
+// limits that the API's settings say.
+var openText = strings.Replace(apiText, "x-rdk-auth: iam }", `x-rdk-auth: iam }, anyone: { type: http, scheme: none, x-rdk-auth: open, description: Needed before a login },
+  many: { type: http, scheme: none, x-rdk-auth: open, x-rdk-requests-per-second: 7, x-rdk-burst: 9, description: Asked for all the time }`, 1) +
+	`  /clients/{name}:
+    get: { operationId: getClient, x-rdk-function: pub, security: [{ anyone: [] }], parameters: [{ name: name, in: path, required: true, schema: { type: string } }], responses: { "200": { description: d } } }
+  /status:
+    get: { operationId: getStatus, x-rdk-function: pub, security: [{ many: [] }], responses: { "200": { description: d } } }
+`
+
+// openFiles is an API with open calls beside calls for roles, with changes.
+func openFiles(more map[string]string) map[string]string {
+	files := apiFiles(map[string]string{"rdk/pub.yaml": behindAnAPI("pub"), "api/openapi.yaml": openText})
+	for name, text := range more {
+		files[name] = text
+	}
+	return files
+}
+
+// Only the document opens a call, and everything that rdk makes says so.
+func TestAnAPIWithOpenCalls(t *testing.T) {
+	m := repoOf(t, openFiles(map[string]string{
+		"rdk/dev.yaml": envYAML("dev", "dev", "dev"), "rdk/prod.yaml": envYAML("prod", "prod", "prod"),
+		"rdk/floods.yaml": "kind: policy/http-api\nname: floods\ndescription: d\ndefaults:\n  open_requests_per_second: { default: 2, prod: 40 }\n",
+	}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	in := moduleInputs(t, m.ReadFile, "core")
+	if got := fmt.Sprint(in["routes"]); !strings.Contains(got, "GET /clients/{name}:map[authorization:NONE function:pub]") || strings.Count(got, "NONE") != 2 || strings.Count(got, "AWS_IAM") != 2 {
+		t.Error(got)
+	}
+	if got := fmt.Sprint(in["open_routes"]); got != "map[GET /clients/{name}:map[] GET /status:map[burst:9 requests_per_second:7]]" {
+		t.Error(got)
+	}
+	for env, want := range map[string]string{"dev": `"open_requests_per_second": 2`, "prod": `"open_requests_per_second": 40`} {
+		if text := fileText(t, m, "rdk-managed/terraform/environments/"+env+".tfvars.json"); !strings.Contains(text, want) {
+			t.Errorf("%s: no %s in\n%s", env, want, text)
+		}
+	}
+	readme := fileText(t, m, "rdk-managed/README.md")
+	for _, want := range []string{"open to anyone", "Needed before a login", "Asked for all the time", "takes 7 requests a second"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("the README does not say %q", want)
+		}
+	}
+	if text := fileText(t, m, "rdk-managed/openapi/core.json"); strings.Count(text, `"security":[]`)+strings.Count(text, `"security": []`) != 2 || strings.Contains(text, "anyone") {
+		t.Errorf("the published document:\n%s", text)
+	}
+}
+
+func TestMistakesWithOpenCalls(t *testing.T) {
+	doc := func(old, new string) map[string]string {
+		return map[string]string{"api/openapi.yaml": strings.Replace(openText, old, new, 1)}
+	}
+	reader := func(entry string) map[string]string {
+		return map[string]string{"rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections:\n  core:\n    - " + entry + "\n"}
+	}
+	limited := func(from string) map[string]string {
+		return map[string]string{"rdk/photos.yaml": photosYAML, "rdk/pub.yaml": strings.Replace(limitedMail(from), "name: mail", "name: pub", 1)}
+	}
+	for name, tt := range map[string]struct {
+		files       map[string]string
+		code, file  string
+		field, hint string
+	}{
+		"no reason":         {doc(", description: Needed before a login", ""), diag.CodeAPICallOpen, "api/openapi.yaml", "", "description"},
+		"for every call":    {doc("security: [{ aws: [] }]", "security: [{ anyone: [] }]"), diag.CodeAPICallOpen, "api/openapi.yaml", "", ""},
+		"a scope":           {doc("{ anyone: [] }", "{ anyone: [api] }"), diag.CodeAPICallOpen, "api/openapi.yaml", "", ""},
+		"a limit elsewhere": {doc("x-rdk-auth: iam }", "x-rdk-auth: iam, x-rdk-burst: 5 }"), diag.CodeAPIExtension, "api/openapi.yaml", "", ""},
+		"too many":          {doc("second: 7", "second: 10001"), diag.CodeAPIExtension, "api/openapi.yaml", "", ""},
+		"both callers":      {doc("getStatus, x-rdk-function: pub, security: [{ many: [] }]", "getStatus, x-rdk-function: pub"), diag.CodeFunctionCallersMixed, "api/openapi.yaml", "", ""},
+		"a path's limit":    {limited("path.name"), diag.CodeLimitsNotAccepted, "pub.yaml", "limits", "remove limits"},
+		"a role's limit":    {limited("caller.role"), diag.CodeLimitsNotAccepted, "pub.yaml", "limits", "remove limits"},
+		"a login's limit":   {limited("token.sub"), diag.CodeLimitsNotAccepted, "pub.yaml", "limits", "remove limits"},
+		"a connection":      {reader("calls: [getStatus]"), diag.CodeConnectionCallOpen, "reader.yaml", "connections.core[0].calls[0]", "address"},
+		"a test's where":    {map[string]string{"rdk/smoke.yaml": "kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { core: [{ calls: [getClient], where: { name: a } }] }\n"}, diag.CodeConnectionWhereVariable, "smoke.yaml", "connections.core[0].where.name", ""},
+	} {
+		_, err := Run(repoOf(t, openFiles(tt.files)), "v")
+		all := everyMistake(err)
+		if len(all) != 1 {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		d := all[0]
+		if d.Code != tt.code || !strings.HasSuffix(d.File, tt.file) || tt.field != "" && d.Field != tt.field || d.Hint == "" || !strings.Contains(d.Hint, tt.hint) {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+	_, err := Run(repoOf(t, openFiles(limited("input.id"))), "v")
+	if all := everyMistake(err); len(all) == 0 {
+		t.Error("a limit from what anyone sends is accepted")
+	}
+}
+
+// Tests may call an open call of this project's API, and need no leave for it.
+func TestTestsOfAnOpenCall(t *testing.T) {
+	m := repoOf(t, openFiles(map[string]string{"rdk/smoke.yaml": smoke("getClient, getStatus")}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	in := moduleInputs(t, m.ReadFile, "smoke")
+	if got, _ := in["policy_statements"].([]any); len(got) != 0 {
+		t.Errorf("the tests may do %v", got)
+	}
+	if got := fmt.Sprint(in["values"]); got != "map[RDK_API_CORE_URL:${module.core.url}]" {
+		t.Error(got)
+	}
+}

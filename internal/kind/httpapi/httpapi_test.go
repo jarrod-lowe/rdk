@@ -78,6 +78,7 @@ func TestAMistakeInTheDocument(t *testing.T) {
 		"a reserved path": {strings.Replace(good, "/b:", "/openapi.json:\n    get: { operationId: own, responses: { \"200\": { description: d } } }", 1), diag.CodeAPIPathReserved, 12},
 		"an operation":    {strings.Replace(good, "operationId: one", "operationId: list", 1), diag.CodeAPIOperation, 13},
 		"unsupported":     {good + body("{ not: { type: string } }"), diag.CodeAPIUnsupported, 15},
+		"open at the top": {strings.Replace(documentText("list GET /a", "one POST /b open"), "security: [{ aws: [] }]", "security: [{ anyone: [] }]", 1), diag.CodeAPICallOpen, 4},
 		"no scope":        {strings.Replace(logins, "login: [api]", "login: []", 1), diag.CodeAPICallToken, 16},
 		"two callers":     {strings.Replace(logins, "x-rdk-function: me", "x-rdk-function: fn", 1), diag.CodeFunctionCallersMixed, 12},
 		"a name":          {strings.Replace(good, "operationId: one", "operationId: List", 1), diag.CodeAPIName, 13},
@@ -115,7 +116,8 @@ func TestNoCallIsOpen(t *testing.T) {
 		inCall("security: [{ aws: [] }]"), inCall("security: [{ other: [] }]"), inCall("x-amazon-apigateway-auth: { type: NONE }"), inCall("x-rdk-auth: none"),
 		inTop(""), inTop("security: []"), inTop("security: [{}]"), inTop("security: null"), inTop("x-security: [{ aws: [] }]"),
 		scheme("{ type: http, scheme: aws4-hmac-sha256 }"), scheme("{ type: http, scheme: aws4-hmac-sha256, x-rdk-auth: none }"),
-		scheme("{ type: http, scheme: aws4-hmac-sha256, x-rdk-auth: IAM }"), scheme("{ type: http, scheme: bearer, x-rdk-auth: iam }"), scheme("{ type: http, scheme: basic }"),
+		scheme("{ type: http, scheme: aws4-hmac-sha256, x-rdk-auth: IAM }"), scheme("{ type: http, scheme: none, x-rdk-auth: open, description: d }"),
+		scheme("{ type: http, scheme: none }"), inCall("security: [{ aws: [] }, { aws: [] }]"), scheme("{ type: http, scheme: bearer, x-rdk-auth: iam }"), scheme("{ type: http, scheme: basic }"),
 	} {
 		attrs, ds := New().WithDocument(map[string]any{documentField: file}, []byte(text))
 		if len(ds) > 0 {
@@ -129,6 +131,50 @@ func TestNoCallIsOpen(t *testing.T) {
 	for _, f := range New().Schema().Fields {
 		if regexp.MustCompile(`(?i)auth|secur|open$|public|cors|iam`).MatchString(f.Name) {
 			t.Errorf("a definition has %q: nothing in it may say who gets in", f.Name)
+		}
+	}
+}
+
+// The one call that names an open scheme is open, and the module is told of it twice: in its route,
+// and in the list of open calls. Any other stays closed.
+func TestAnOpenCall(t *testing.T) {
+	text := documentText("list GET /a", "one GET /b/{id} open", "two POST /c open")
+	attrs := read(t, text)
+	attrs["open_requests_per_second"], attrs["open_burst"] = 3, "${var.x}"
+	got, err := New().ModuleCall(attrs)
+	open := map[string]any{"function": "pub", "authorization": "NONE"}
+	want := map[string]any{"description": "d", "document_function": "fn", "open_requests_per_second": 3, "open_burst": "${var.x}",
+		"functions":   map[string]any{"fn": "${module.fn.function_arn}", "pub": "${module.pub.function_arn}"},
+		"routes":      map[string]any{"GET /a": map[string]any{"function": "fn", "authorization": "AWS_IAM"}, "GET /b/{id}": open, "POST /c": open},
+		"open_routes": map[string]any{"GET /b/{id}": map[string]any{}, "POST /c": map[string]any{}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
+	limited := read(t, strings.Replace(text, "x-rdk-auth: open", "x-rdk-auth: open, x-rdk-requests-per-second: 7, x-rdk-burst: 9", 1))
+	got, err = New().ModuleCall(limited)
+	each := map[string]any{"requests_per_second": 7, "burst": 9}
+	if err != nil || !reflect.DeepEqual(got["open_routes"], map[string]any{"GET /b/{id}": each, "POST /c": each}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	for name, change := range map[string]func(*openapi.Call){
+		"any path":     func(c *openapi.Call) { c.CatchAll = true },
+		"any method":   func(c *openapi.Call) { c.Method = openapi.AnyMethod },
+		"a pool":       func(c *openapi.Call) { c.Auth.Pool = "people" },
+		"a scope":      func(c *openapi.Call) { c.Auth.Scope = "api" },
+		"no reason":    func(c *openapi.Call) { c.Auth.Reason = "" },
+		"not by name":  func(c *openapi.Call) { c.Auth = openapi.Auth{Unknown: openapi.UnknownOpen} },
+		"a role's own": func(c *openapi.Call) { c.Auth.Check = openapi.AuthIAM },
+	} {
+		d := *attrs[document].(*openapi.Document)
+		d.Calls = slices.Clone(d.Calls)
+		change(&d.Calls[1])
+		if in, err := New().ModuleCall(map[string]any{document: &d}); err == nil {
+			t.Errorf("%s: %v", name, in)
+		}
+	}
+	for _, u := range New().CallsFunctions(attrs) {
+		if u.Anyone != (u.Function == "pub") || (len(u.LimitsFrom) == 0) != u.Anyone {
+			t.Errorf("%+v", u)
 		}
 	}
 }
@@ -242,7 +288,7 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"requests_per_second", "burst", "log_retention_days"} {
+	for _, name := range []string{"requests_per_second", "burst", "log_retention_days", "open_requests_per_second", "open_burst"} {
 		f, _ := New().Schema().Field(name)
 		_, block, _ := strings.Cut(string(b), `variable "`+name+`" {`)
 		block, _, _ = strings.Cut(block, "\n}")
@@ -344,6 +390,58 @@ func TestAConnection(t *testing.T) {
 	}
 	if fe := New().CheckConnection("core", read(t, documentText(many...)), set(ids...), function); fe == nil || fe.Code != diag.CodePermissionsTooLarge {
 		t.Errorf("%+v", fe)
+	}
+}
+
+// Nobody needs leave for an open call, so a function cannot connect to one. Tests can name it, and
+// get the address and no permission for it.
+func TestAConnectionToAnOpenCall(t *testing.T) {
+	attrs := read(t, documentText("list GET /a", "one GET /b/{type} open"))
+	settings := func(calls string, where bool) map[string]any {
+		out := map[string]any{callsSetting: strings.Fields(calls)}
+		if where {
+			out[whereSetting] = map[string]any{"type": "email"}
+		}
+		return out
+	}
+	fe := New().CheckConnection("core", attrs, settings("list one", false), function)
+	if fe == nil || fe.Code != diag.CodeConnectionCallOpen || fe.Field != "calls[1]" || !strings.Contains(fe.Summary, `"one"`) || !strings.Contains(fe.Hint, "needs only the API's address") || !strings.Contains(fe.Hint, "make are list;") {
+		t.Errorf("%+v", fe)
+	}
+	if _, err := New().Effects("core", attrs, settings("one", false), nil, function); err == nil {
+		t.Error("a function's connection to an open call has effects")
+	}
+	if fe := New().CheckConnection("core", read(t, documentText("one GET /b open")), settings("one", false), function); fe == nil || !strings.Contains(fe.Hint, "a role can make none") {
+		t.Errorf("%+v", fe)
+	}
+	for calls, want := range map[string]string{"list": "policy url", "one": "url", "list one": "policy url"} {
+		if fe := New().CheckConnection("core", attrs, settings(calls, false), theTests); fe != nil {
+			t.Errorf("%s: %+v", calls, fe)
+		}
+		effects, err := New().Effects("core", attrs, settings(calls, false), nil, theTests)
+		var got []string
+		for _, e := range effects {
+			if p, ok := e.Policy(); ok {
+				got = append(got, "policy")
+				if _, suffix, _ := p.Resources[0].Ref(); len(p.Resources) != 1 || !strings.HasSuffix(suffix, "/GET/a") {
+					t.Errorf("%s: %+v", calls, p)
+				}
+			}
+			if p, ok := e.Pair(); ok {
+				got = append(got, p.Key)
+			}
+		}
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("%s: %v, %v", calls, got, err)
+		}
+	}
+	// AWS asks no policy about it, so it cannot hold it to one value.
+	fe = New().CheckConnection("core", attrs, settings("one", true), theTests)
+	if fe == nil || fe.Code != diag.CodeConnectionWhereVariable || fe.Field != "where.type" || !strings.Contains(fe.Summary, `"one", which anyone may make`) || fe.Hint == "" {
+		t.Errorf("%+v", fe)
+	}
+	if _, err := New().Effects("core", attrs, settings("one", true), nil, theTests); err == nil {
+		t.Error("a value for an open call has effects")
 	}
 }
 
@@ -512,5 +610,26 @@ func TestTheReadmesPart(t *testing.T) {
 	facts = New().CatalogueItem(read(t, documentText("one GET /b login")))
 	if want := "one, GET /b, to me, for a login to people with the scope api"; len(facts) != 2 || facts[1].Value != want {
 		t.Errorf("%+v", facts)
+	}
+	// An open call says so, with its limit and the reason, so that a change of any of them shows.
+	open := documentText("one GET /b open")
+	for name, tt := range map[string]struct {
+		text   string
+		change map[string]any
+		want   string
+	}{
+		"nothing said":      {open, nil, "one takes `open_requests_per_second` (5 if nothing sets it) requests a second, and `open_burst` (20 if nothing sets it) at one moment. Why it is open: Before a login"},
+		"by the definition": {open, map[string]any{"open_burst": 8}, "one takes `open_requests_per_second` (5 if nothing sets it) requests a second, and 8 at one moment. Why it is open: Before a login"},
+		"by the scheme":     {strings.Replace(open, "x-rdk-auth: open", "x-rdk-auth: open, x-rdk-requests-per-second: 7, x-rdk-burst: 9", 1), map[string]any{"open_burst": 8}, "one takes 7 requests a second, and 9 at one moment. Why it is open: Before a login"},
+	} {
+		attrs := read(t, tt.text)
+		for k, v := range tt.change {
+			attrs[k] = v
+		}
+		facts := New().CatalogueItem(attrs)
+		want := []schema.Fact{{Name: "OpenAPI document", Value: file, Code: true}, {Name: "Call", Value: "one, GET /b, to pub, open to anyone", Code: true}, {Name: "Open to anyone", Value: strings.ReplaceAll(tt.want, "`", "")}}
+		if !reflect.DeepEqual(facts, want) {
+			t.Errorf("%s: %+v", name, facts)
+		}
 	}
 }

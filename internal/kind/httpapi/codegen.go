@@ -21,7 +21,8 @@ const publishedDir = "openapi"
 
 // limitsFrom is where a function's limits can take a value from, by how its callers are
 // checked: a role has no token, and a login has no role. A path is what the caller asks for, and
-// not who they are, so it is only for roles, which may make the call for any value (DD-51).
+// not who they are, so it is only for roles, which may make the call for any value (DD-51). An open
+// call has nobody, so its function has no limits.
 var limitsFrom = map[openapi.AuthCheck][]string{openapi.AuthIAM: {"caller", "path"}, openapi.AuthToken: {"token"}}
 
 // packageOf is where the code for one function's calls goes, below rdk-managed/.

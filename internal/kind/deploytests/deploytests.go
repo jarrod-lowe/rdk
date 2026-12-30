@@ -59,7 +59,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
 		Description: "Tests in Go that the pipeline runs against each environment after it has deployed it. If they fail in a development or stage environment, production is not deployed. " +
-			"`connections:` to an http-api, or an external-api, names the calls that they may make. For calls that take a login token, another to a user-pool names one of its test_logins. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
+			"`connections:` to an http-api, or an external-api, names the calls that they may make. For calls that take a login token, another to a user-pool names one of its test_logins. A call that is open to anyone needs no leave, and its test sends a request that nobody signed. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,

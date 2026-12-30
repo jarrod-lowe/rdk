@@ -867,6 +867,54 @@ var httpAPITests = map[string]string{
   }
   expect_failures = [aws_apigatewayv2_api.this]
 `, ""),
+	// A call is open if the list of open calls has it too, up to a limit of its own.
+	"opened.tftest.hcl": httpAPITest(`
+  variables {
+    routes = {
+      "GET /threads"   = { function = "mail", authorization = "AWS_IAM" }
+      "GET /open/{id}" = { function = "old", authorization = "NONE" }
+      "GET /more"      = { function = "old", authorization = "NONE" }
+    }
+    open_routes              = { "GET /open/{id}" = {}, "GET /more" = { requests_per_second = 7 } }
+    open_requests_per_second = 3
+  }`, `
+  assert {
+    condition     = { for key, r in aws_apigatewayv2_route.this : key => r.authorization_type } == { "GET /threads" = "AWS_IAM", "GET /open/{id}" = "NONE", "GET /more" = "NONE" }
+    error_message = "another call is open, or one that should be is not"
+  }
+  assert {
+    condition = { for s in aws_apigatewayv2_stage.this.route_settings : s.route_key => "${s.throttling_rate_limit} ${s.throttling_burst_limit}" } == {
+      "GET /openapi.json" = "1 10", "GET /open/{id}" = "3 20", "GET /more" = "7 20"
+    }
+    error_message = "an open call has no limit of its own, or another's"
+  }
+  assert {
+    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50
+    error_message = "the limit of an open call is the API's"
+  }
+`),
+	"opennull.tftest.hcl": httpAPITest(`
+  variables {
+    routes                   = { "GET /open" = { function = "mail", authorization = "NONE" } }
+    open_routes              = { "GET /open" = { requests_per_second = null, burst = null } }
+    open_requests_per_second = null
+    open_burst               = null
+  }`, `
+  assert {
+    condition     = { for s in aws_apigatewayv2_stage.this.route_settings : s.route_key => "${s.throttling_rate_limit} ${s.throttling_burst_limit}" }["GET /open"] == "5 20"
+    error_message = "null turns the limit of an open call off"
+  }
+`),
+	"openrole.tftest.hcl":    openFault("GET /open", `authorization = "AWS_IAM"`, "GET /open", ""),
+	"opentoken.tftest.hcl":   openFault("GET /open", `authorization = "JWT", pool = "people", scope = "demo/api"`, "GET /open", ""),
+	"openpool.tftest.hcl":    openFault("GET /open", `authorization = "NONE", pool = "people"`, "GET /open", ""),
+	"openscope.tftest.hcl":   openFault("GET /open", `authorization = "NONE", scope = "demo/api"`, "GET /open", ""),
+	"openany.tftest.hcl":     openFault("ANY /open", `authorization = "NONE"`, "ANY /open", ""),
+	"openrest.tftest.hcl":    openFault("GET /open/{path+}", `authorization = "NONE"`, "GET /open/{path+}", ""),
+	"openother.tftest.hcl":   openFault("GET /open", `authorization = "NONE"`, "GET /other", ""),
+	"opennoroute.tftest.hcl": openFault("GET /open", `authorization = "AWS_IAM"`, "GET /other", ""),
+	"openzero.tftest.hcl":    openFault("GET /open", `authorization = "NONE"`, "GET /open", "requests_per_second = 0"),
+	"openburst.tftest.hcl":   openFault("GET /open", `authorization = "NONE"`, "GET /open", "burst = 0"),
 	// Nor can the document's own path be a call of the project's, with a check or without.
 	"documentget.tftest.hcl": reservedPath("GET"),
 	"documentany.tftest.hcl": reservedPath("ANY"),
@@ -877,6 +925,19 @@ var httpAPITests = map[string]string{
   }
   expect_failures = [aws_apigatewayv2_api.this]
 `, ""),
+}
+
+// openFault is a module test in which a call, or the list of open calls, stops the plan.
+func openFault(key, check, listed, limits string) string {
+	return httpAPITest(`
+  command = plan
+  variables {
+    pools       = { `+aPool+` }
+    routes      = { "`+key+`" = { function = "mail", `+check+` } }
+    open_routes = { "`+listed+`" = { `+limits+` } }
+  }
+  expect_failures = [aws_apigatewayv2_api.this]
+`, "")
 }
 
 // TestHTTPAPIModule applies the module with mocked providers.
@@ -1256,6 +1317,22 @@ run "role" {
   }
   assert {
     condition     = output.tests == { role_arn = "arn:aws-cn:iam::123456789012:role/rdk/demo/dev/demo-dev-smoke", values = tomap({ RDK_API_CORE_URL = "https://x" }) }
+    error_message = "the pipeline does not get what it needs"
+  }
+}
+
+# Tests that make only calls which are open to anyone need no leave. AWS refuses a policy that
+# says nothing.
+run "no_leave" {
+  variables {
+    policy_statements = []
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.connections) == 0
+    error_message = "there is a policy with nothing in it"
+  }
+  assert {
+    condition     = output.tests.values.RDK_API_CORE_URL == "https://x"
     error_message = "the pipeline does not get what it needs"
   }
 }

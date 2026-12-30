@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,7 +17,8 @@ import (
 )
 
 // fakeAPIs is an API Gateway that knows what the order of the module's changes rests on: a
-// route needs what it names, and nothing that a route names can be deleted.
+// route needs what it names, and nothing that a route names can be deleted. A stage can have
+// settings only for a route that is there, and no such route can be deleted.
 type fakeAPIs struct {
 	mu    sync.Mutex
 	made  int
@@ -26,7 +28,7 @@ type fakeAPIs struct {
 }
 
 // idFields is what each part answers with as its ID.
-var idFields = map[string]string{"apis": "apiId", "integrations": "integrationId", "authorizers": "authorizerId", "routes": "routeId"}
+var idFields = map[string]string{"apis": "apiId", "integrations": "integrationId", "authorizers": "authorizerId", "routes": "routeId", "stages": "stageName"}
 
 func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
@@ -38,9 +40,22 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(jsonMap{"message": message})
 	}
 	body, _ := io.ReadAll(r.Body)
-	path := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/v2/"), "/"), "/")
+	path := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.EscapedPath(), "/v2/"), "/"), "/")
 	if len(path) > 2 { // below an API
 		path = path[2:]
+	}
+	for i := range path {
+		path[i], _ = url.PathUnescape(path[i])
+	}
+	if len(path) == 4 && path[0] == "stages" && path[2] == "routesettings" && r.Method == http.MethodDelete {
+		f.calls = append(f.calls, "DELETE settings "+path[3])
+		if f.routes(path[3]) == 0 || settingsOf(f.parts["stages"][path[1]])[path[3]] == nil {
+			refuse(http.StatusNotFound, "NotFoundException", "no settings for the route")
+			return
+		}
+		delete(settingsOf(f.parts["stages"][path[1]]), path[3])
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	parts, known := f.parts[path[0]]
 	if !known || len(path) > 2 {
@@ -76,6 +91,12 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		for _, stage := range f.parts["stages"] {
+			if key, _ := parts[id]["routeKey"].(string); path[0] == "routes" && settingsOf(stage)[key] != nil {
+				refuse(http.StatusConflict, "ConflictException", "the stage still has settings for the route")
+				return
+			}
+		}
 		delete(parts, id)
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -89,6 +110,29 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if path[0] == "stages" {
+			// What is sent is added to what is there, as for each part of a PATCH.
+			settings := jsonMap{}
+			for _, of := range []jsonMap{settingsOf(parts[id]), settingsOf(in)} {
+				for key, v := range of {
+					settings[key] = v
+				}
+			}
+			for key := range settings {
+				if f.routes(key) == 0 {
+					refuse(http.StatusNotFound, "NotFoundException", "Unable to find Route by key "+key+" within the provided RouteSettings")
+					return
+				}
+			}
+			part["routeSettings"] = settings
+			if id == "" {
+				id, _ = in["stageName"].(string)
+			}
+		}
+		if key, _ := part["routeKey"].(string); id == "" && path[0] == "routes" && f.routes(key) > 0 {
+			refuse(http.StatusConflict, "ConflictException", "there is a route with the key already")
+			return
+		}
 		if id == "" {
 			f.made++
 			id = path[0][:3] + strings.Repeat("x", f.made)
@@ -100,11 +144,52 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(part)
 }
 
+// routes is how many routes have the key.
+func (f *fakeAPIs) routes(key string) int {
+	n := 0
+	for _, r := range f.parts["routes"] {
+		if r["routeKey"] == key {
+			n++
+		}
+	}
+	return n
+}
+
+// settingsOf is a stage's limits, by the route's key.
+func settingsOf(stage jsonMap) jsonMap {
+	settings, _ := stage["routeSettings"].(jsonMap)
+	return settings
+}
+
 func (f *fakeAPIs) seen() (calls, other []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	calls, f.calls = f.calls, nil
 	return calls, slices.Clone(f.other)
+}
+
+// apiRoot is a project that calls the API's module, in ./api, with the inputs.
+func apiRoot(t *testing.T, inputs jsonMap) string {
+	t.Helper()
+	provider := func() jsonMap {
+		return jsonMap{"region": "ap-southeast-2", "access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "skip_requesting_account_id": true, "max_retries": 1}
+	}
+	untagged := provider()
+	untagged["alias"] = "untagged"
+	call := jsonMap{"source": "./api", "providers": jsonMap{"aws": "aws", "aws.untagged": "aws.untagged"}, "name": "demo-dev-api", "description": "d", "log_group_name": "l",
+		"errors_alarm_name": "demo-dev-api-errors", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}
+	for name, v := range inputs {
+		call[name] = v
+	}
+	b, err := json.Marshal(jsonMap{
+		"terraform": jsonMap{"required_providers": jsonMap{"aws": jsonMap{"source": "hashicorp/aws", "version": "6.75.0"}}},
+		"provider":  jsonMap{"aws": []jsonMap{provider(), untagged}},
+		"module":    jsonMap{"api": call},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // A call can go from a role to a login token and back, and to another pool, and functions can
@@ -158,20 +243,8 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 		{"a login again", arn("a", "b"), jsonMap{"GET /a": person("a", "people"), "GET /b": role("b")}, pool("people"), "a"},
 		{"the call goes", arn("b"), jsonMap{"GET /b": role("b")}, jsonMap{}, "b"},
 	} {
-		b, err := json.Marshal(jsonMap{
-			"terraform": jsonMap{"required_providers": jsonMap{"aws": jsonMap{"source": "hashicorp/aws", "version": "6.75.0"}}},
-			"provider": jsonMap{"aws": []jsonMap{
-				{"region": "ap-southeast-2", "access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "skip_requesting_account_id": true, "max_retries": 1},
-				{"alias": "untagged", "region": "ap-southeast-2", "access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "skip_requesting_account_id": true, "max_retries": 1},
-			}},
-			"module": jsonMap{"api": jsonMap{"source": "./api", "providers": jsonMap{"aws": "aws", "aws.untagged": "aws.untagged"}, "name": "demo-dev-api", "description": "d", "log_group_name": "l",
-				"errors_alarm_name": "demo-dev-api-errors", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
-				"functions": s.functions, "routes": s.routes, "pools": s.pools, "document_function": s.document}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeFiles(t, dir, map[string]string{"main.tf.json": string(b)})
+		root := apiRoot(t, jsonMap{"functions": s.functions, "routes": s.routes, "pools": s.pools, "document_function": s.document})
+		writeFiles(t, dir, map[string]string{"main.tf.json": root})
 		if !started {
 			initTerraform(t, tf, dir)
 			started = true

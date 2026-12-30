@@ -32,6 +32,12 @@ const (
 	defaultLogRetentionDays  = 30
 	defaultErrors            = 1
 
+	defaultOpenRequestsPerSecond = 5
+	defaultOpenBurst             = 20
+
+	openRequestsField = "open_requests_per_second"
+	openBurstField    = "open_burst"
+
 	documentField = "openapi"
 	// document is where WithDocument puts what it read. No definition can have the key, as it
 	// is not in the schema.
@@ -67,9 +73,10 @@ func (Kind) CodeChecks() []codecheck.Name { return []codecheck.Name{codecheck.Op
 // ExplainNote says who gets in, as no setting does.
 func (Kind) ExplainNote() string {
 	return "Every call in your document needs a caller that AWS has checked, and no setting changes that: a role that signs the request (`x-rdk-auth: iam`), or a person\n" +
-		"with a login token of a user pool in this project, for one scope (`x-rdk-auth: token`). `rdk apply` and the API's Terraform module both refuse any other.\n" +
-		"rdk adds one call that anyone can make, GET " + openapi.PublishedPath + ". It answers with your document without its x- keys, so put no secrets in the descriptions and examples.\n" +
-		"Another route that is open on purpose is made by a module of your own (kind: terraform), and needs no `permissions`. The deploy role may make open routes, as AWS\n" +
+		"with a login token of a user pool in this project, for one scope (`x-rdk-auth: token`). The one exception is a call that names a security scheme with\n" +
+		"`x-rdk-auth: open` itself: anyone can make it, up to a limit of its own. `rdk apply` and the API's Terraform module both refuse any other open call. rdk-managed/README.md lists the open ones.\n" +
+		"rdk adds one more call that anyone can make, GET " + openapi.PublishedPath + ". It answers with your document without its x- keys, so put no secrets in the descriptions and examples.\n" +
+		"A module of your own (kind: terraform) can open a route too, and needs no `permissions`. The deploy role may make open routes, as AWS\n" +
 		"cannot limit that to a path, so only the review of the pull request guards those."
 }
 
@@ -80,7 +87,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: "http-api",
 		Description: "An HTTP API, from an OpenAPI document in this repository that says which function answers each call. " +
-			"AWS lets in only requests that are signed by a role which may make that call, or that have a login token with the call's scope, as the document says. There is always a limit on requests, and a log.",
+			"AWS lets in only requests that are signed by a role which may make that call, or that have a login token with the call's scope, as the document says. Only a call that the document opens by name is for anyone. There is always a limit on requests, and a log.",
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -91,14 +98,20 @@ func (Kind) Schema() schema.Kind {
 				Example:     "Everything that the app asks for"},
 			{Name: documentField, Type: schema.StringType, Required: true, MaxLen: 200,
 				Pattern: documentPattern, PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
-				Description: "The OpenAPI document, 3.0 or 3.1, by its path from the root of the repository. x-rdk-function in it names the function for a call, and x-rdk-auth in a security scheme how AWS checks the caller: iam, or token with x-rdk-user-pool.",
+				Description: "The OpenAPI document, 3.0 or 3.1, by its path from the root of the repository. x-rdk-function in it names the function for a call, and x-rdk-auth in a security scheme how AWS checks the caller: iam, or token with x-rdk-user-pool. A scheme with x-rdk-auth: open lets anyone make the calls that name it.",
 				Example:     "api/openapi.yaml"},
-			{Name: "requests_per_second", Type: schema.IntType, Min: intp(1), Max: intp(10000), RdkDefault: defaultRequestsPerSecond,
+			{Name: "requests_per_second", Type: schema.IntType, Min: intp(1), Max: intp(openapi.MaxRequestsPerSecond), RdkDefault: defaultRequestsPerSecond,
 				Description: fmt.Sprintf("How many requests a second the API takes, over time. AWS answers more with 429, and does not count exactly. The default is a policy's, or %d. There is no value for no limit.", defaultRequestsPerSecond),
 				Example:     "50"},
-			{Name: "burst", Type: schema.IntType, Min: intp(1), Max: intp(5000), RdkDefault: defaultBurst,
+			{Name: "burst", Type: schema.IntType, Min: intp(1), Max: intp(openapi.MaxBurst), RdkDefault: defaultBurst,
 				Description: fmt.Sprintf("How many requests the API takes at one moment, above requests_per_second. The default is a policy's, or %d.", defaultBurst),
 				Example:     "100"},
+			{Name: openRequestsField, Type: schema.IntType, Min: intp(1), Max: intp(openapi.MaxRequestsPerSecond), RdkDefault: defaultOpenRequestsPerSecond,
+				Description: fmt.Sprintf("How many requests a second each call that is open to anyone takes, over time, if its security scheme does not say. AWS counts each such call for itself, so a flood of one leaves the others and requests_per_second alone. The default is a policy's, or %d. There is no value for no limit.", defaultOpenRequestsPerSecond),
+				Example:     "5"},
+			{Name: openBurstField, Type: schema.IntType, Min: intp(1), Max: intp(openapi.MaxBurst), RdkDefault: defaultOpenBurst,
+				Description: fmt.Sprintf("How many requests each call that is open to anyone takes at one moment, above open_requests_per_second, if its security scheme does not say. The default is a policy's, or %d.", defaultOpenBurst),
+				Example:     "20"},
 			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
 				Description: fmt.Sprintf("How many days the log of requests is kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
@@ -222,7 +235,7 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 		out = append(out, schema.FunctionUse{Function: name, File: file, Line: doc.Calls[i].At.Line, Field: doc.Calls[i].At.Field,
 			Unknown: diag.CodeAPIFunctionUnknown, Stated: diag.CodeAPIFunctionTypes,
 			Input: "APIGatewayV2HTTPRequest", Output: "APIGatewayV2HTTPResponse", Package: packageOf(name),
-			LimitsFrom: limitsFrom[doc.CheckOf(name)], PathVariables: doc.PathVariables(name), MaxTimeoutSeconds: maxTimeoutSeconds})
+			LimitsFrom: limitsFrom[doc.CheckOf(name)], Anyone: doc.CheckOf(name) == openapi.AuthOpen, PathVariables: doc.PathVariables(name), MaxTimeoutSeconds: maxTimeoutSeconds})
 	}
 	return out
 }
@@ -247,17 +260,32 @@ func (Kind) TokensOf(attrs map[string]any) []schema.TokenUse {
 }
 
 // routeOf is a call for the module, which has the same rule: a call has the check of a role and
-// no scope, or that of a login token with its pool and one scope. Any other is refused, here
-// and there. The scope as a token has it is the pool's to say.
+// no scope, or that of a login token with its pool and one scope, or it is open, by name. Any other
+// is refused, here and there. The scope as a token has it is the pool's to say.
 func routeOf(c openapi.Call) (map[string]any, error) {
 	a := c.Auth
 	switch {
-	case a.Check == openapi.AuthIAM && a.Pool == "" && a.Scope == "":
+	case a.Check == openapi.AuthIAM && a.Pool == "" && a.Scope == "" && a.Reason == "":
 		return map[string]any{"function": c.Function, "authorization": "AWS_IAM"}, nil
-	case a.Check == openapi.AuthToken && a.Pool != "" && a.Scope != "":
+	case a.Check == openapi.AuthToken && a.Pool != "" && a.Scope != "" && a.Reason == "":
 		return map[string]any{"function": c.Function, "authorization": "JWT", "pool": a.Pool, "scope": fmt.Sprintf("${module.%s.scopes[%q]}", a.Pool, a.Scope)}, nil
+	case a.Check == openapi.AuthOpen && a.Reason != "" && a.Pool == "" && a.Scope == "" && !c.CatchAll && c.Method != openapi.AnyMethod:
+		return map[string]any{"function": c.Function, "authorization": "NONE"}, nil
 	}
 	return nil, fmt.Errorf("http-api: the call %s has the check %q of its caller, for the pool %q and the scope %q, which rdk does not know", c.RouteKey(), a.Check, a.Pool, a.Scope)
+}
+
+// openRoute is what the module's list of open calls has for one: the limits that its scheme says. The
+// module fills in the others.
+func openRoute(a openapi.Auth) map[string]any {
+	out := map[string]any{}
+	if a.RequestsPerSecond > 0 {
+		out["requests_per_second"] = a.RequestsPerSecond
+	}
+	if a.Burst > 0 {
+		out["burst"] = a.Burst
+	}
+	return out
 }
 
 // ModuleCall maps definition attrs and the document to module inputs. functions are
@@ -270,7 +298,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if doc.PublishedBy == "" || len(doc.Published) == 0 {
 		return nil, errors.New("http-api: there is no document to publish")
 	}
-	functions, routes, pools := map[string]any{}, map[string]any{}, map[string]any{}
+	functions, routes, pools, open := map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}
 	for _, name := range doc.Functions() {
 		functions[name] = "${module." + name + ".function_arn}"
 	}
@@ -283,6 +311,9 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 			return nil, fmt.Errorf("http-api: two calls are %s", c.RouteKey())
 		}
 		routes[c.RouteKey()] = route
+		if c.Auth.Check == openapi.AuthOpen {
+			open[c.RouteKey()] = openRoute(c.Auth)
+		}
 		if pool := c.Auth.Pool; pool != "" {
 			pools[pool] = map[string]any{"issuer": "${module." + pool + ".issuer}", "client_ids": "${module." + pool + ".client_ids}", "test_client_ids": "${module." + pool + ".test_client_ids}"}
 		}
@@ -291,7 +322,10 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if len(pools) > 0 {
 		inputs["pools"] = pools
 	}
-	for _, name := range []string{"requests_per_second", "burst", "log_retention_days"} {
+	if len(open) > 0 {
+		inputs["open_routes"] = open
+	}
+	for _, name := range []string{"requests_per_second", "burst", openRequestsField, openBurstField, "log_retention_days"} {
 		if v, ok := attrs[name]; ok { // left to the module if nobody says
 			inputs[name] = v
 		}
@@ -353,7 +387,7 @@ func (Kind) API(attrs map[string]any) (API, error) {
 
 // Offer is the leave to make some of the API's calls, and its address.
 func (Kind) Offer() offer.Offer {
-	return ConnectionOffer("Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token can be named only by tests that also connect to a test login of its user pool. With where, only the calls with one value of a variable in the path, such as one type of notification.")
+	return ConnectionOffer("Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token can be named only by tests that also connect to a test login of its user pool, and one that is open to anyone only by tests, as it needs no leave. With where, only the calls with one value of a variable in the path, such as one type of notification.")
 }
 
 // Edge says what a connection means.
@@ -361,7 +395,7 @@ func (Kind) Edge(_, _ map[string]any) offer.Edge { return ConnectionEdge() }
 
 // CheckConnection refuses calls that the API does not have, and those that a role cannot be
 // given without others. A call that takes a login token is only for tests, as they can have a
-// login: their own kind checks that they do.
+// login: their own kind checks that they do. So is an open call, which needs no leave.
 func (k Kind) CheckConnection(target string, attrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
 	api, err := k.API(attrs)
 	if err != nil {
@@ -387,8 +421,8 @@ func (Kind) Catalogue() (title, item, text string) {
 	return "APIs", "API", "Each call goes to one function, and AWS lets in only a request that is signed by a role which may\n" +
 		"make that call. A person's or another project's role needs a policy that says so, with the action\n" +
 		"`execute-api:Invoke`. A function gets its own by a connection. A call for a login lets in a person\n" +
-		"instead, with an access token of the user pool that has the scope. Only `GET /openapi.json` is open to\n" +
-		"anyone: it answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json`\n" +
+		"instead, with an access token of the user pool that has the scope. **Anyone can make a call that is listed\n" +
+		"as open**, up to its own limit, and nobody is checked. `GET /openapi.json` is open too: it answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json`\n" +
 		"has too. The log says for each request when, which call, the answer's status, how long it took, the role\n" +
 		"and its session, or the ID of the person and of the app, and the address it came from. It has no path or\n" +
 		"query as sent, and no token."
@@ -407,7 +441,25 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 		if c.Auth.Check == openapi.AuthToken {
 			value += ", for a login to " + c.Auth.Pool + " with the scope " + c.Auth.Scope
 		}
-		facts = append(facts, schema.Fact{Name: "Call", Value: value, Code: true})
+		if c.Auth.Check != openapi.AuthOpen {
+			facts = append(facts, schema.Fact{Name: "Call", Value: value, Code: true})
+			continue
+		}
+		facts = append(facts, schema.Fact{Name: "Call", Value: value + ", open to anyone", Code: true},
+			schema.Fact{Name: "Open to anyone", Value: fmt.Sprintf("%s takes %s requests a second, and %s at one moment. Why it is open: %s", c.OperationID,
+				openLimit(c.Auth.RequestsPerSecond, attrs, openRequestsField, defaultOpenRequestsPerSecond), openLimit(c.Auth.Burst, attrs, openBurstField, defaultOpenBurst), c.Auth.Reason)})
 	}
 	return facts
+}
+
+// openLimit is a limit of an open call for a person: what its scheme says, or else the definition,
+// or else the setting that has it, as a policy's can differ by type of environment.
+func openLimit(scheme int, attrs map[string]any, field string, otherwise int) string {
+	if scheme > 0 {
+		return fmt.Sprint(scheme)
+	}
+	if v, ok := attrs[field]; ok {
+		return fmt.Sprint(v)
+	}
+	return fmt.Sprintf("%s (%d if nothing sets it)", field, otherwise)
 }
