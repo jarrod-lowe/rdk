@@ -134,7 +134,7 @@ func (named) Schema() schema.Kind { return schema.Kind{} }
 func TestTheKindsThatGenerateCode(t *testing.T) {
 	for _, k := range All() {
 		_, isCodeGen := k.(CodeGen)
-		if want := k.Name() == "lambda" || k.Name() == "deploy-tests"; isCodeGen != want {
+		if want := k.Name() == "lambda" || k.Name() == "deploy-tests" || k.Name() == "typescript"; isCodeGen != want {
 			t.Errorf("%s implements CodeGen = %v, want %v", k.Name(), isCodeGen, want)
 		}
 		_, isCaller := k.(FunctionCaller)

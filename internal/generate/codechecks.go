@@ -38,6 +38,19 @@ func openAPIDocuments(defs []parse.Definition) []string {
 	return slices.Compact(out)
 }
 
+// typeScriptApps is the apps that the pipeline checks and builds, sorted by name.
+func typeScriptApps(defs []parse.Definition) []codecheck.TypeScriptApp {
+	var out []codecheck.TypeScriptApp
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if t, ok := k.(kind.TypeScriptApp); ok {
+			out = append(out, t.TypeScriptApp(d.Attrs))
+		}
+	}
+	slices.SortFunc(out, func(a, b codecheck.TypeScriptApp) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
 // checkDescriptions says in the README what each check does, and what it needs on a
 // laptop. A test holds it to the list of checks.
 var checkDescriptions = map[codecheck.Name]string{
@@ -50,6 +63,9 @@ var checkDescriptions = map[codecheck.Name]string{
 	codecheck.Secrets:   "betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.",
 	codecheck.Shell:     "shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.",
 	codecheck.Terraform: "the modules in `terraform/` are formatted, Terraform accepts them where `rdk-managed/terraform` calls them, tflint finds no mistakes, and trivy nothing that is not safe. It uses no AWS credentials. Your settings: `.tflint.hcl` and `trivy.yaml`. To accept a finding: `# tflint-ignore: <rule>` or `#trivy:ignore:<id>` on the line before, and the reason in a comment above that.",
+	codecheck.TSLint:    "the TypeScript apps in `typescript/` are formatted, oxlint finds no usual mistakes in them, and TypeScript no wrong types. The settings are always rdk's. `rdk-managed/pipeline/typescript.sh format` corrects the format. To accept a finding: `// oxlint-disable-next-line <rule> -- <reason>` on the line before. Without a reason, that is a finding too.",
+	codecheck.TSTest:    "the tests of the TypeScript apps, `src/**/*.test.ts` and `.test.tsx`, pass, with Vitest and a simulated page. An app with no test fails. It needs Docker or Podman.",
+	codecheck.TSVuln:    "no npm package that a TypeScript app uses has a known vulnerability or is known to be malicious, says osv-scanner. It sends the names and versions of the packages to Google's osv.dev, and nothing else. To accept a vulnerability for now: a line in `.osv-accept`, below.",
 	codecheck.Workflows: "actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.",
 }
 
@@ -86,6 +102,10 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name) string {
 	b.WriteString("has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which\n")
 	b.WriteString("you can delete at any time. A tool of yours, of another version, is not used, so that the\n")
 	b.WriteString("results are the same everywhere.\n")
+	if slices.Contains(names, codecheck.TSVuln) {
+		b.WriteString("Those for the TypeScript apps get pnpm, TypeScript and tsgolint from the npm registry, in the\n")
+		b.WriteString("same way.\n")
+	}
 	if slices.Contains(names, codecheck.GoVuln) {
 		b.WriteString("\n### Vulnerabilities\n\n")
 		b.WriteString("`go-vuln` can fail with no change to the code, as vulnerabilities become known every day.\n")
@@ -95,15 +115,27 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name) string {
 		b.WriteString("```text\nGO-2026-1234 2026-12-31 there is no release with the fix yet\n```\n\n")
 		b.WriteString("After that day the check fails again. A line without a date or a reason is an error.\n")
 	}
+	if slices.Contains(names, codecheck.TSVuln) {
+		b.WriteString("\n### Vulnerabilities in npm packages\n\n")
+		b.WriteString("`ts-vuln` can also fail with no change to the code. `rdk-managed/pipeline/typescript.sh update\n")
+		b.WriteString("<app>` raises the versions. If no version has the fix yet, accept it with a line in\n")
+		b.WriteString("`.osv-accept`, a file of yours in the root: its id, the last day that you accept it, and the\n")
+		b.WriteString("reason.\n\n")
+		b.WriteString("```text\nGHSA-29mw-wpgm-hmr9 2026-12-31 we do not use this part of it\n```\n\n")
+		b.WriteString("One in a package that only the development uses is a warning, as it is not published. A\n")
+		b.WriteString("package that is known to be malicious always fails, and cannot be accepted.\n")
+	}
 	b.WriteString("\n")
 	b.WriteString("### The weekly run\n")
 	b.WriteString("\n")
 	b.WriteString("`.github/workflows/rdk-security.yml` runs every week, early on Tuesday in New Zealand, and\n")
-	b.WriteString("when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has three\n")
+	b.WriteString("when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has four\n")
 	b.WriteString("jobs:\n")
 	b.WriteString("\n")
 	b.WriteString("- `go-vuln` is the check of that name. Vulnerabilities become known with no change to the\n")
 	b.WriteString("  code. With no Go code it passes.\n")
+	b.WriteString("- `ts-vuln` is the check of that name, for the npm packages of TypeScript apps. With none it\n")
+	b.WriteString("  passes.\n")
 	b.WriteString("- `vulnerable-actions` fails if an action that a workflow uses has a known vulnerability,\n")
 	b.WriteString("  which Dependabot's alerts do not see when a hash is pinned. If the action is in a workflow\n")
 	b.WriteString("  of yours, raise it. If it is in one of rdk's files, upgrade rdk. It cannot tell for a hash\n")

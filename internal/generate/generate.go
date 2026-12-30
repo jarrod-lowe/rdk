@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, deployTests(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, deployTests(defs))+typeScriptSection(envs, typeScriptApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -162,7 +162,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err != nil {
 		return nil, err
 	}
-	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), deployTests(defs)
+	pipe.Checks, pipe.OpenAPI, pipe.DeployTests, pipe.TypeScript = codeChecks(defs), openAPIDocuments(defs), deployTests(defs), typeScriptApps(defs)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}
@@ -367,6 +367,9 @@ func requiresGo(d parse.Definition) bool {
 func GeneratesCode(d parse.Definition) bool {
 	k, _ := kind.Lookup(d.Kind)
 	_, ok := k.(kind.CodeGen)
+	if _, typescript := k.(kind.TypeScriptApp); typescript {
+		ok = false
+	}
 	_, calls := calling(d)
 	return ok || calls
 }

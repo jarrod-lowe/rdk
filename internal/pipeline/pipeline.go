@@ -108,6 +108,8 @@ type Spec struct {
 	// DeployTests is the names of the definitions of tests that run after each deployment,
 	// sorted (DD-45).
 	DeployTests []string
+	// TypeScript is the apps of the typescript definitions, sorted by name (DD-52).
+	TypeScript []codecheck.TypeScriptApp
 }
 
 // DeployTestsOutput is the output of the root module that deploy-tests.sh gets what it needs
@@ -144,6 +146,8 @@ type checksDocument struct {
 	// OpenAPI is left out when there are none, so that nothing changes for a repository
 	// without an API.
 	OpenAPI []string `json:"openapi,omitempty"`
+	// TypeScript is left out in the same way.
+	TypeScript []codecheck.TypeScriptApp `json:"typescript,omitempty"`
 }
 
 // Add writes the pipeline into set: the workflows (outside the managed dir) and
@@ -172,7 +176,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			return fmt.Errorf("pipeline: a kind asks for the code check %q, which has no script", n)
 		}
 	}
-	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks, OpenAPI: spec.OpenAPI}); err != nil {
+	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks, OpenAPI: spec.OpenAPI, TypeScript: spec.TypeScript}); err != nil {
 		return err
 	}
 	return fs.WalkDir(static, "static", func(p string, d fs.DirEntry, err error) error {
