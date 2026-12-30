@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -73,7 +74,10 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 			case typ != "" && stated:
 				c := callers[d.Name][0]
 				has := "each call has a method with types of its own"
-				if c.Message != "" {
+				switch {
+				case c.Kind == liveupdates.Name:
+					has = "each channel has a method that says who may listen"
+				case c.Message != "":
 					has = "each " + c.Kind + " has a method that gets one message, of the type that the " + c.Kind + " names"
 				}
 				ds = append(ds, diag.Diagnostic{Code: c.Stated, File: d.File, Field: field,
@@ -84,8 +88,8 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 				attrs[field] = schema.TypeRef{AWS: typ}
 			case !stated:
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeMissingField, File: d.File, Field: field,
-					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api or queue names the function %q", field, d.Name),
-					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, put function: %s in the queue, and none here", field, d.Name, d.Name)})
+					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api, queue or live-updates names the function %q", field, d.Name),
+					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, or decides who may listen to live-updates, put function: %s in that definition, and none here", field, d.Name, d.Name)})
 			}
 		}
 		out[i].Attrs = attrs
@@ -150,6 +154,10 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 						Summary: fmt.Sprintf("the type %q, and %q of the %s %q, would both be seeded into %s", c.Message, callers[name][same].Message, c.Kind, callers[name][same].Name, lambda.TypeFileName(c.Message)),
 						Hint:    "rename one of them so the two differ in more than capitalisation, or use one type for both"})
 				}
+			} else if i > 0 && c.Kind == liveupdates.Name {
+				at(diag.CodeLiveUpdatesFunctionShared, fmt.Sprintf("the function %q decides who may listen to %q already, and it can do so for one definition", name, callers[name][0].Name),
+					"put the channels of both in one definition, or give each a function; they can share Go packages")
+				continue
 			} else if i > 0 {
 				at(diag.CodeAPIFunctionShared, fmt.Sprintf("the function %q answers calls of %q already, and a function belongs to one API", name, callers[name][0].Name),
 					"give the two APIs a function each; they can share Go packages")
@@ -195,6 +203,9 @@ func checkTokens(defs []parse.Definition) []diag.Diagnostic {
 			continue
 		}
 		for _, use := range checker.TokensOf(d.Attrs) {
+			if use.File == "" {
+				use.File = d.File // it is in a field, and not in a document
+			}
 			pool, there := byName[use.Pool]
 			k, _ := kind.Lookup(pool.Kind)
 			issuer, ok := k.(kind.TokenIssuer)
@@ -226,7 +237,7 @@ func checkTokens(defs []parse.Definition) []diag.Diagnostic {
 			}
 			if len(scopes[i].Clients) == 0 {
 				add(diag.Diagnostic{Code: diag.CodeAPIScopeNoClient, File: use.File, At: use.ScopeLine, Field: use.ScopeField,
-					Summary: fmt.Sprintf("no client of the user pool %q may ask for the scope %q, so nobody could make the call", use.Pool, use.Scope),
+					Summary: fmt.Sprintf("no client of the user pool %q may ask for the scope %q, so nobody could get such a token", use.Pool, use.Scope),
 					Hint:    fmt.Sprintf("add %s to the scopes of a client in %s, or name a scope that a client has", use.Scope, "rdk/"+pool.File)})
 			}
 		}

@@ -1,0 +1,7 @@
+kind: lambda
+name: page-config
+description: Tells the page where to listen
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  live: [{ profile: address }]
