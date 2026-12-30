@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -549,7 +550,7 @@ func deploymentsSection() string {
 // namesSection lists each resource's physical names per environment, with the
 // label the kind gave each name. The names are literals known at generate
 // time, so they may appear here. Empty when no resource has a name.
-func namesSection(envs []naming.Environment, names naming.Table) string {
+func namesSection(envs []naming.Environment, names naming.Table, helpers []helper.Helper) string {
 	resources := map[string]bool{}
 	for _, e := range envs {
 		for _, r := range names.Resources(e.Name) {
@@ -576,6 +577,11 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 			return slices.ContainsFunc(names.Names(e.Name, r), func(it naming.Item) bool { return it.Theirs })
 		}) {
 			b.WriteString("Another project makes these, under the names that this project's naming policy gives them.\n\n")
+		}
+		for _, h := range helpers {
+			if h.Call() == r {
+				b.WriteString("rdk adds this function by itself. It " + h.Does + ".\n\n")
+			}
 		}
 		for _, e := range envs {
 			items := names.Names(e.Name, r)

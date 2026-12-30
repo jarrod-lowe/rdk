@@ -1491,7 +1491,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
-	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415.
+	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three.
 	// The rest of the 51,200 is for what the definitions add: their permissions, their access, and who asks for each.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45500 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
@@ -1506,7 +1506,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 30, "dce26561d1cf4ae7bd047eb193923205508f4fd21a42369ee43931fac23a1dff"
+	const version, hash = 32, "fcd7b653de4863e9727730b0155b7a67938669ef8c68690e1563a2486c026373"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1542,6 +1542,9 @@ func boundaryCases() []policyCase {
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
 		{"ask for credentials that can do less", true, "sts:GetScopedCredentials", "*", none},
+		{"read numbers, whose they are being no matter", true, "cloudwatch:GetMetricStatistics", "*", none},
+		{"read them in the way that costs from the first, or find out which there are", false, "cloudwatch:GetMetricData cloudwatch:ListMetrics cloudwatch:GetMetricWidgetImage", "*", own},
+		{"change alarms, dashboards or numbers", false, "cloudwatch:PutMetricAlarm cloudwatch:DeleteAlarms cloudwatch:DisableAlarmActions cloudwatch:SetAlarmState cloudwatch:PutDashboard cloudwatch:PutMetricData", "*", own},
 		{"use its buckets' objects", true, objects, bucketARN + "acme-dev-photos/a/b", own},
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},

@@ -64,7 +64,7 @@ is empty, make one, with a `README.md` for example, and push it.
 
    [Write a function](#write-a-function) adds one that uses the bucket.
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
-   region of `dev`. A function, an API or a queue also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
+   region of `dev`. A function, an API, a queue or a CDN also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
    needed too. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, commit everything, and push the branch.
 5. **Before you open the pull request**, an administrator of each AWS account prepares it,
@@ -556,6 +556,8 @@ served_by: site
 A CDN is on CloudFront's Free plan, which costs nothing however many visitors come. AWS may slow it down after 1 million requests or 100 GB in
 a month. S3 still charges for files that are not in the cache, so a firewall refuses an address that asks for more than 2,000 in 5
 minutes (`requests_per_address`).
+
+Its [alarm](#know-when-something-goes-wrong) costs under US$1 a month in each environment, on either plan.
 
 **AWS allows three Free plans in an account**, for all its projects together, and none while the account is on the AWS Free Tier. A deployment that needs one
 more fails, and a new site stays closed. **But its CDN and firewall then exist, and are charged by use**, about US$6 a month or more. Choose the other way
@@ -2088,7 +2090,7 @@ Then run the deployment again.
 
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API, queue and `live-updates` by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue, CDN and `live-updates` by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -2096,6 +2098,7 @@ of each has names and numbers only.
 | A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
 | An API | It gives one answer in the 500s in 5 minutes |
 | A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
+| A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 
 - **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
@@ -2105,6 +2108,9 @@ of each has names and numbers only.
   is about that, or the queue's. A message that fails and works on a later try sends nothing, but a crash does.
 - **A call that you have not written yet answers 501,** which counts for the API's alarm. So [the tests after a deployment](#test-what-was-deployed)
   set it off, until you write the call.
+- **The alarm of a CDN goes on for about 15 minutes after the last failure,** as CloudFront's numbers come late. They are only in `us-east-1`, so a function of
+  rdk's own reads them. If you get a message that says `INSUFFICIENT_DATA`, that function does not answer, and nothing watches the CDN: look in the function's log.
+- **A website that nobody can reach sets nothing off,** as it has no visits. Nor do answers in the 400s, which the [dashboard](#see-how-it-is-doing) shows.
 - **An alarm cannot be left out,** but its limit can be raised.
 
 ### Get the alarms
@@ -2157,7 +2163,7 @@ alarms:
     oldest_minutes: { default: 60, prod: 30 }
 ```
 
-A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, a `policy/http-api` or a `policy/live-updates` the limit is `errors`, how many in 5
+A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
 minutes. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
@@ -2213,7 +2219,7 @@ at all, AWS keeps to the last number that it has, so the alarm stays on for long
 `message` is the whole message of the line. **rdk cannot check that your code logs it.** So have the function log the line once, and look
 for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
 
-In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number.
+In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number. That of a CDN is under US$1 with its function.
 
 ## See how it is doing
 
@@ -2230,6 +2236,7 @@ its definition:
 
 | For | Graphs |
 | --- | --- |
+| CDNs | Visits, answers in the 500s and in the 400s, both in percent |
 | APIs | Calls, answers in the 500s, the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
 | Queues | Messages that wait, the age of the oldest, messages that were set aside |
@@ -2242,7 +2249,7 @@ its definition:
   or a person may use it, and choose another name if so.
 - **It has names and numbers only,** and nothing of what your code logs. Whoever may see CloudWatch in the account can see it.
 - **Live updates have their alarm there,** and no graph.
-- **It does not show** buckets, CDNs, user pools, AI models or modules of your own.
+- **It does not show** buckets, user pools, AI models or modules of your own.
 - **A project can have one.** `rdk apply` refuses a second, and one in a project that has nothing to show.
 
 AWS charges US$3 a month for each dashboard, by the hour, so for each environment. The first three in an AWS organisation are free if each has at most

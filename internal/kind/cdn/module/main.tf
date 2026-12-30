@@ -190,3 +190,36 @@ resource "aws_pricingplanmanager_subscription" "this" {
 
   depends_on = [terraform_data.plan_ended]
 }
+
+# CloudFront's numbers are only in us-east-1, and an alarm sees its own Region only. So AWS asks rdk's
+# function for the number, once a minute (DD-65). It takes no expression that is a LAMBDA alone. The 5
+# minutes are the function's, which also waits for numbers that come late.
+#
+# If the function does not answer, the alarm has no data, whatever treat_missing_data says. Then
+# nobody watches the CDN, so that sends a message too.
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  alarm_name = var.errors_alarm_name
+  alarm_description = join(" ", [
+    "The CDN ${aws_cloudfront_distribution.this.id} (${aws_cloudfront_distribution.this.domain_name}) gave answers in the 500s${var.alarm.errors == 1 ? "" : ", ${var.alarm.errors} or more"} within 5 minutes.",
+    "See its monitoring in the CloudFront console.",
+    "INSUFFICIENT_DATA means that nothing watches the CDN, as the function ${var.helper_function} does not answer: see the function's log.",
+  ])
+
+  metric_query {
+    id          = "errors"
+    label       = "Answers in the 500s within 5 minutes"
+    expression  = "FIRST(LAMBDA('${var.helper_function}', '${aws_cloudfront_distribution.this.id}'))"
+    period      = 60
+    return_data = true
+  }
+
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = var.alarm.errors
+  evaluation_periods  = 1
+  treat_missing_data  = "notBreaching"
+
+  actions_enabled           = var.alarm.send
+  alarm_actions             = var.alarm_topic == "" ? [] : [var.alarm_topic]
+  ok_actions                = var.alarm_topic == "" ? [] : [var.alarm_topic]
+  insufficient_data_actions = var.alarm_topic == "" ? [] : [var.alarm_topic]
+}

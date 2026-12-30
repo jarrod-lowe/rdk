@@ -2055,7 +2055,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, and 30 since DD-61). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, and 32 since DD-65). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3002,7 +3002,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 - **A CDN whose creation fails halfway needs a person**, who deletes it in the console. The other parts are made again by the next deployment.
 - **The apply role can read any CloudWatch metric in the account** (`cloudwatch:GetMetricData`), as AWS asks for that before it starts a plan. They are
   numbers only.
-- **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
+- *(Superseded by DD-65.)* **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
 
 ---
 
@@ -3422,7 +3422,39 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 - **Everyone who may see CloudWatch in the account sees the page**, with the names of the project's parts.
 - **The page changes only with a deployment.** What a person changes there stays until then.
 - **A graph can have 500 metrics and expressions**, and a count takes two. So 250 functions or 125 tables fit, which rdk does not count.
-- A CDN is not on the page yet. That and the rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+- A CDN is on the page since DD-65. The rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+
+---
+
+## DD-65 — An alarm for each CDN, by a function that reads another Region
+
+**Decision (the user's, 2026-12-31).** Every `cdn` gets an alarm by itself, which goes off at 5 or more answers in the 500s within 5 minutes, and a row on the dashboard. The
+design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
+
+- **It sends to the environment's `alarm_topic`, as the other alarms do.** CloudFront's numbers are only in `us-east-1`, and an alarm sees only its own Region. So the alarm is in the
+  environment's Region, and asks a function of rdk's own for the number (CloudWatch's connected data sources). Nobody names a second topic.
+- **One function for each environment**, however many CDNs it has, and none without a CDN. A kind says that its module needs such a helper (`kind.HelperUser`), and the
+  spine adds each helper once, as `rdk_cdn_numbers`. No definition can have that name.
+- **The function is Python, in a zip that rdk has in it**, with the same text beside it to read. A project with a CDN may have no Go code, and this needs no build and no new provider. A test
+  compares the two.
+- **The number is the highest count of 5 minutes in a row that ended in the last 10**, as CloudFront's numbers come late. So the alarm goes on for about 15 minutes after the last failure.
+- **If the function does not answer, that sends a message too**, as nobody watches the CDN then. An error is never a 0.
+- **Answers in the 400s are a graph and no alarm**, as anyone can ask for a path that is not there.
+- **`RolesVersion` is 32.** The boundary lets a role read any number of the account (`cloudwatch:GetMetricStatistics`), as AWS has no resource for it. No connection grants it, and `access`
+  with it needs approval as before. rdk's own part of the boundary is 4,451 of 6,144 characters (was 4,476), and `roles.yaml` 45,390 of 51,200 bytes. The deploy roles have nothing new.
+
+**Not chosen.**
+
+- A second topic in `us-east-1` for each environment: everyone would have to subscribe twice.
+- One function for each CDN: they would all be the same.
+- Copies of the numbers in the environment's Region: each costs more than the function, which would still have to run.
+
+**Residual risk / still open.**
+
+- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#in-prod-testing-tests-that-run-all-the-time).
+- **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
+- **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
+- **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
 
 ---
 
@@ -3533,7 +3565,7 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; DD-51: or of what its path names; residual: a role that names another account, code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
-| — An alarm that nobody gets (new) | DD-58: `rdk apply` refuses an environment whose alarms send and that names no topic; DD-47: the pipeline warns while the topic has no confirmed subscriber; residual: nothing looks between two runs |
+| — An alarm that nobody gets (new) | DD-58: `rdk apply` refuses an environment whose alarms send and that names no topic; DD-47: the pipeline warns while the topic has no confirmed subscriber; residual: nothing looks between two runs; DD-65: a CDN's alarm also tells if the function behind it does not answer |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |

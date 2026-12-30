@@ -1,13 +1,17 @@
 package apply
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
 func cdnYAML(name, bucket string) string {
@@ -44,6 +48,65 @@ func TestACDN(t *testing.T) {
 	}
 	if got := moduleInputs(t, m.ReadFile, "other"); fmt.Sprint(got["cdn_arn"], got["served_by"]) != "<nil> <nil>" {
 		t.Errorf("a bucket without a CDN gets %v", got)
+	}
+}
+
+// An alarm of a CDN asks a function of rdk's own, which is there once, and only with a CDN (DD-65).
+func TestCDNsShareOneFunction(t *testing.T) {
+	root := func(files map[string]string) (map[string]map[string]any, *repofs.Mem) {
+		t.Helper()
+		m := repoOf(t, files)
+		if _, err := Run(m, "v"); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := m.ReadFile("rdk-managed/terraform/main.tf.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct{ Module map[string]map[string]any }
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Module, m
+	}
+	modules, m := root(cdnFiles(map[string]string{"rdk/docs.yaml": cdnYAML("docs", "pages"), "rdk/pages.yaml": servedYAML("pages", "docs"),
+		"rdk/cdns.yaml": "kind: policy/cdn\nname: cdns\ndescription: d\nalarms:\n  patient: { errors: { default: 50 } }\n",
+		"rdk/site.yaml": cdnYAML("site", "files") + "alarm_policy: patient\n"}))
+	if len(modules) != 5 {
+		t.Errorf("there are %v", slices.Sorted(maps.Keys(modules)))
+	}
+	numbers := modules["rdk_cdn_numbers"]
+	if got := slices.Sorted(maps.Keys(numbers)); !slices.Equal(got, []string{"log_group_name", "name", "role_boundary_name", "role_name", "role_path", "source"}) || numbers["source"] != "./modules/cdn-numbers" {
+		t.Errorf("the function's module gets %v", numbers)
+	}
+	for _, name := range []string{"site", "docs"} {
+		if got := modules[name]; got["helper_function"] != "${module.rdk_cdn_numbers.function_name}" || got["alarm_topic"] != "${var.deployment.alarm_topic}" || (got["alarm"] != nil) != (name == "site") {
+			t.Errorf("%s gets %v", name, got)
+		}
+	}
+	for _, f := range []string{"main.tf", "cdn_numbers.py", "cdn_numbers.zip"} {
+		if _, err := m.ReadFile("rdk-managed/terraform/modules/cdn-numbers/" + f); err != nil {
+			t.Error(err)
+		}
+	}
+	readme, err := m.ReadFile("rdk-managed/README.md")
+	if err != nil || !strings.Contains(string(readme), "`demo-dev-rdk-cdn-numbers`") || !strings.Contains(string(readme), "/demo/dev/rdk/cdn-numbers") {
+		t.Errorf("the README does not have the function's names: %v", err)
+	}
+
+	modules, m = root(map[string]string{"rdk/files.yaml": servedYAML("files", "")})
+	if _, err := m.ReadFile("rdk-managed/terraform/modules/cdn-numbers/main.tf"); err == nil || len(modules) != 1 {
+		t.Errorf("without a CDN there are %v", modules)
+	}
+}
+
+// A lambda of that name would be the same function.
+func TestALambdaNamedLikeTheFunctionOfCDNsClashes(t *testing.T) {
+	const name = "rdk-cdn-numbers"
+	defs := defsOf(t, cdnFiles(map[string]string{"rdk/" + name + ".yaml": "kind: lambda\nname: " + name + "\ndescription: x\ninput: { type: In }\noutput: { type: Out }\n"}))
+	_, ds := NameTable(defs, naming.Default{})
+	if len(ds) == 0 || slices.ContainsFunc(ds, func(d diag.Diagnostic) bool { return d.Code != diag.CodeNameClash || d.File != name+".yaml" }) {
+		t.Errorf("%+v", ds)
 	}
 }
 

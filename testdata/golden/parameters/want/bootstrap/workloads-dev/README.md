@@ -769,7 +769,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   and delete the secrets of the apps in its user pools, for the tests of a deployment to log
   in (a list never shows a secret). It can do the last in a user pool of another project too, if that
   has the same `rdk:environment` and names this project in its tag `rdk:test-logins-for`, which only
-  that project can set. It cannot use this environment's state bucket. The
+  that project can set. And it can read any number that CloudWatch has for the account, which
+  rdk's own function does for the alarms of CDNs. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 

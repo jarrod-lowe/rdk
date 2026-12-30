@@ -39,8 +39,8 @@ func dashboardSection(defs []parse.Definition, envs []naming.Environment, names 
 const dashboardText = `
 ## Dashboard
 
-One page shows the project's alarms, those that are on first, and graphs of its APIs, functions, queues and
-tables for the last 24 hours. It has names and numbers only. Its name in each environment:
+One page shows the project's alarms, those that are on first, and graphs of its CDNs, APIs, functions,
+queues and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
 
 `
 

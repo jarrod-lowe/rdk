@@ -1080,18 +1080,16 @@ Resources:
       - logs:CreateLogStream
       - logs:PutLogEvents
       Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-    - Sid: SendTraces
+    - Sid: NoResourceToName
       Effect: Allow
       Action:
+      - cloudwatch:GetMetricStatistics
+      - sts:GetScopedCredentials
       - xray:GetSamplingRules
       - xray:GetSamplingStatisticSummaries
       - xray:GetSamplingTargets
       - xray:PutTelemetryRecords
       - xray:PutTraceSegments
-      Resource: "*"
-    - Sid: LimitCallers
-      Effect: Allow
-      Action: sts:GetScopedCredentials
       Resource: "*"
     - Sid: UseOwnBuckets
       Effect: Allow
@@ -1214,7 +1212,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "30"
+  Value: "32"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1228,4 +1226,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "dce26561d1cf4ae7bd047eb193923205508f4fd21a42369ee43931fac23a1dff"
+  Value: "fcd7b653de4863e9727730b0155b7a67938669ef8c68690e1563a2486c026373"
