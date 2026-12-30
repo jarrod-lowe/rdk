@@ -50,6 +50,7 @@ start_work() {
   work=$(mktemp -d "$packages_dir/work.XXXXXX") || stop "could not make a temporary directory in $packages_dir"
   box_name=rdk-typescript-${work##*.}-$$
   box_tool=
+  live=
   trap finish_work EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -60,8 +61,14 @@ start_work() {
 finish_work() {
   local status=$?
   trap - EXIT
+  trap '' HUP INT TERM
   # One that was interrupted can go on without the command that started it.
   [ -z "$box_tool" ] || "$box_tool" rm -f "$box_name" >/dev/null 2>&1 || true
+  if [ -n "$live" ]; then
+    "$box_tool" rm -f "$box_name-relay" >/dev/null 2>&1 || true
+    "$box_tool" volume rm "$box_name" >/dev/null 2>&1 || true
+    "$box_tool" network rm "$box_name" >/dev/null 2>&1 || true
+  fi
   rm -rf -- "$work" 2>/dev/null || true
   exit "$status"
 }
@@ -261,19 +268,19 @@ find_box() {
   stop "$box_tool could not get the image $node_image: $(printf '%s' "$said" | tail -n 1)"
 }
 
-# box <staged directory> <empty directory for what it makes> <yes for the service worker>
-# <arguments of node>... runs node in a container of its own.
-box() {
-  local from=$1 to=$2 worker=$3 name options user relabel='' status=0
-  shift 3
+# closed_options <name> <network> <memory> <processes> sets options to those of docker run that
+# close a container, and relabel to what a mount needs with them.
+closed_options() {
+  local name user
   # As the person who runs this, so that they can remove what it made. Never as root.
   user=$(id -u):$(id -g)
-  case $user in 0:*) user=65534:65534 && chmod 777 "$to" ;; esac
-  options=(--rm --init --name "$box_name" --pull never --entrypoint node --user "$user"
-    --network none --cap-drop ALL --security-opt no-new-privileges --read-only
-    --memory 2g --memory-swap 2g --pids-limit 1024 --ulimit "fsize=$max_file:$max_file" --ulimit core=0:0
+  case $user in 0:*) user=65534:65534 ;; esac
+  options=(--rm --init --name "$1" --pull never --entrypoint node --user "$user"
+    --network "$2" --cap-drop ALL --security-opt no-new-privileges --read-only
+    --memory "$3" --memory-swap "$3" --pids-limit "$4" --ulimit "fsize=$max_file:$max_file" --ulimit core=0:0
     --tmpfs "/tmp:rw,nosuid,nodev,size=512m" --workdir /w
-    --env HOME=/tmp --env CI=true --env NO_COLOR=1 --env "RDK_WORKER=$worker")
+    --env HOME=/tmp --env CI=true --env NO_COLOR=1)
+  relabel=
   # docker and podman put these in by themselves, and there can be a password in one.
   for name in HTTP_PROXY HTTPS_PROXY FTP_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy ftp_proxy all_proxy no_proxy; do
     options+=(--env "$name=")
@@ -285,6 +292,16 @@ box() {
     # For SELinux, which would keep the container from its own files.
     [ "$(uname -s)" != Linux ] || relabel=,relabel=private
   fi
+}
+
+# box <staged directory> <empty directory for what it makes> <yes for the service worker>
+# <arguments of node>... runs node in a container of its own.
+box() {
+  local from=$1 to=$2 worker=$3 options relabel status=0
+  shift 3
+  [ "$(id -u)" != 0 ] || chmod 777 "$to"
+  closed_options "$box_name" none 2g 1024
+  options+=(--env "RDK_WORKER=$worker")
   quietly "$box_tool" run "${options[@]}" \
     --mount "type=bind,src=$from,dst=/w,readonly$relabel" --mount "type=bind,src=$to,dst=/out$relabel" \
     "$node_image" "$@" || status=$?
@@ -332,4 +349,70 @@ test_app() {
   mkdir -- "$work/test-out"
   # The last command, as whoever calls this wants to know how it ended.
   box "$work/app-$1" "$work/test-out" no node_modules/vitest/vitest.mjs run --config vite.config.mjs --configLoader native
+}
+
+# --- the app while somebody works on it ---
+
+# live_boxes <app> <staged directory> starts the two containers of typescript.sh dev, and sets
+# port to where the app is on this computer, and vite to the process that shows what Vite says.
+#
+# Vite is in the same closed container as a build, with no network at all. It sees the app's src
+# and public as they are now, and cannot write to them. (A link in there leads to a place in the
+# container, so to nothing of this computer.) It answers at a socket in a volume, which is a
+# little memory that both containers share. The relay is the only one with a network, and has
+# only rdk's own relay.mjs. Only this computer can reach its port.
+live_boxes() {
+  local app=$1 dir=$2 root=$PWD/typescript/$1 options relabel part
+  case $root$work in *,*) stop "there is a comma in the name of a directory, which $box_tool cannot use here: $root" ;; esac
+  mkdir -- "$work/relay"
+  cp "$tools_of_rdk/relay.mjs" "$work/relay/"
+  cp "$tools_of_rdk/dev.mjs" "$dir/"
+  chmod -R a+rX "$work/relay" "$dir/dev.mjs"
+  live=yes
+  try "$box_tool" volume create --opt type=tmpfs --opt device=tmpfs --opt o=size=1m,nr_inodes=64,mode=1777,nosuid,nodev,noexec "$box_name" ||
+    stop "$box_tool could not make a volume in memory: see above"
+  try "$box_tool" network create "$box_name" || stop "$box_tool could not make a network for the relay: see above"
+  start_relay
+  closed_options "$box_name" none 2g 1024
+  if changes_are_not_told; then options+=(--env RDK_POLL=yes); fi
+  options+=(--mount "type=bind,src=$dir,dst=/w,readonly$relabel" --mount "type=volume,src=$box_name,dst=/run/rdk")
+  for part in src public; do
+    # Not private: these are the project's own, which other containers may use too.
+    [ ! -d "$root/$part" ] || options+=(--mount "type=bind,src=$root/$part,dst=/w/app/$part,readonly${relabel/private/shared}")
+  done
+  quietly "$box_tool" run "${options[@]}" "$node_image" dev.mjs &
+  # shellcheck disable=SC2034 # typescript.sh waits for it
+  vite=$!
+}
+
+# start_relay starts the relay on the first port that is free, from Vite's usual one, and sets
+# port to it. An app then mostly has the same address, which the browser keeps its data under.
+start_relay() {
+  local options relabel said
+  closed_options "$box_name-relay" "$box_name" 256m 64
+  options+=(--mount "type=bind,src=$work/relay,dst=/w,readonly$relabel" --mount "type=volume,src=$box_name,dst=/run/rdk,readonly")
+  for ((port = 5173; port < 5193; port++)); do
+    if port_is_used "$port"; then continue; fi
+    if said=$("$box_tool" run --detach --publish "127.0.0.1:$port:8080" "${options[@]}" "$node_image" relay.mjs 2>&1); then return 0; fi
+    "$box_tool" rm -f "$box_name-relay" >/dev/null 2>&1 || true
+    # Somebody else can have taken it since.
+    case $said in
+      *"port is already allocated"* | *"ports are not available"* | *"address already in use"*) ;;
+      *) break ;;
+    esac
+  done
+  [ "$port" = 5193 ] || stop "$box_tool could not start the relay: $(printf '%s' "$said" | tail -n 1)"
+  stop "the ports 5173 to 5192 of this computer are all in use: stop another app first"
+}
+
+# port_is_used <port> looks at both addresses that a browser tries for localhost.
+port_is_used() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null || (exec 3<>"/dev/tcp/::1/$1") 2>/dev/null; }
+
+# changes_are_not_told says whether the containers are in a virtual machine, which is not told
+# when a file of this computer changes, or not always.
+changes_are_not_told() {
+  case "$(uname -sr) $("$box_tool" info --format '{{.OperatingSystem}}' 2>/dev/null)" in
+    Linux*[Mm]icrosoft* | *"Docker Desktop"*) return 0 ;;
+    Linux*) return 1 ;;
+  esac
 }
