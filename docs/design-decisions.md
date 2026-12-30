@@ -3015,7 +3015,8 @@ otherwise copy them by hand. A function can now tell the app.
 
 **Residual risk / still open.**
 
-- **Not tried in AWS yet.**
+- **Tried in AWS on 30 December 2026,** in two environments of one account: the values are those that Cognito has, a login starts with them, and AWS's own
+  simulation refuses the function the pool. Nobody logged in.
 - **Many apps in one function may be refused though they would fit**, as an app's ID counts as 128 characters, and those that Cognito makes are 26.
 
 ---
