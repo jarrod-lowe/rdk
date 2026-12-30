@@ -6,6 +6,7 @@ package schema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -284,6 +285,12 @@ type Kind struct {
 	Description string
 	Fields      []Field
 
+	// ConnectionFields are settings that a connection to this kind can have, and that name an
+	// entry of the policy about it (Field.Entry): how long to try to reach an event bus is for
+	// each table or queue to choose, and the policy of the bus says what the names mean. A
+	// definition of the kind itself cannot have them.
+	ConnectionFields []Field
+
 	// Validate is an optional hook for rules that span fields or depend on the
 	// parsed values (see FieldError). Parse calls it once per definition,
 	// after every field has passed its own validation.
@@ -362,6 +369,12 @@ func (f Field) EntriesBlock() string {
 		return f.EntriesIn
 	}
 	return f.EntryBlock()
+}
+
+// EntryFields are the fields that name an entry of the policy about the kind: its own, and those
+// of the connections to it.
+func (k Kind) EntryFields() []Field {
+	return slices.DeleteFunc(slices.Concat(k.Fields, k.ConnectionFields), func(f Field) bool { return len(f.Entry) == 0 })
 }
 
 // ValueText is a parsed value in words, as an author would write it: a list is
