@@ -139,12 +139,9 @@ resource "aws_apigatewayv2_route" "this" {
   authorizer_id        = each.value.pool == null ? null : aws_apigatewayv2_authorizer.this[each.value.pool].id
   authorization_scopes = each.value.scope == null ? null : [each.value.scope]
 
-  # An open call is one of these too, so that to open or close one changes its route in place. The
-  # stage has a limit for it, and AWS refuses one for a route that is not there. So when an open
-  # call is taken out, the stage changes first, and then its route goes.
-  lifecycle {
-    create_before_destroy = true
-  }
+  # An open call is one of these too, so that to open or close one changes its route in place.
+  # There is no create_before_destroy: AWS refuses a route that differs from another only in the
+  # name of a variable, so each try to rename one would fail.
 }
 
 # The API's own document, which anyone can get, and which rdk's code in the function answers with

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +29,9 @@ type fakeAPIs struct {
 	slow  time.Duration                 // how long AWS takes to make a route, so that what does not wait comes first
 	other []string                      // requests it does not know
 }
+
+// variable is one in a route's path. AWS refuses two routes that differ only in the names of those.
+var variable = regexp.MustCompile(`\{[^}]*\}`)
 
 // idFields is what each part answers with as its ID.
 var idFields = map[string]string{"apis": "apiId", "integrations": "integrationId", "authorizers": "authorizerId", "routes": "routeId", "stages": "stageName"}
@@ -54,7 +58,7 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(path) == 4 && path[0] == "stages" && path[2] == "routesettings" && r.Method == http.MethodDelete {
 		f.calls = append(f.calls, "DELETE settings "+path[3])
-		if f.routes(path[3]) == 0 || settingsOf(f.parts["stages"][path[1]])[path[3]] == nil {
+		if settingsOf(f.parts["stages"][path[1]])[path[3]] == nil {
 			refuse(http.StatusNotFound, "NotFoundException", "no settings for the route")
 			return
 		}
@@ -107,12 +111,8 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		for _, stage := range f.parts["stages"] {
-			if key, _ := parts[id]["routeKey"].(string); path[0] == "routes" && settingsOf(stage)[key] != nil {
-				refuse(http.StatusConflict, "ConflictException", "the stage still has settings for the route")
-				return
-			}
-		}
+		// A route goes though the stage has settings for it. They stay, and AWS then refuses every
+		// change of the stage until they are deleted.
 		delete(parts, id)
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -145,9 +145,13 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				id, _ = in["stageName"].(string)
 			}
 		}
-		if key, _ := part["routeKey"].(string); id == "" && path[0] == "routes" && f.routes(key) > 0 {
-			refuse(http.StatusConflict, "ConflictException", "there is a route with the key already")
-			return
+		if key, _ := part["routeKey"].(string); id == "" && path[0] == "routes" {
+			for _, r := range f.parts["routes"] {
+				if other, _ := r["routeKey"].(string); variable.ReplaceAllString(other, "{}") == variable.ReplaceAllString(key, "{}") {
+					refuse(http.StatusConflict, "ConflictException", "The provided route key \""+key+"\" has a conflicting variable on the same hierarchical level as \""+other+"\"")
+					return
+				}
+			}
 		}
 		if id == "" {
 			f.made++
