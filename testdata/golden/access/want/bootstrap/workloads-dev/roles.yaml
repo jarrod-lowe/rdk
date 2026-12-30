@@ -230,7 +230,6 @@ Resources:
               - ssm:GetParameters
               - cognito-idp:AdminGet*
               - cognito-idp:AdminList*
-              - cognito-idp:ListUserPoolClientSecrets
               - cognito-idp:ListUsers*
               - identitystore:DescribeUser
               - identitystore:ListUsers
@@ -426,6 +425,7 @@ Resources:
           - Sid: ChangeOwnPools
             Effect: Allow
             Action:
+              - cognito-idp:AddUserPoolClientSecret
               - cognito-idp:CreateManagedLoginBranding
               - cognito-idp:CreateResourceServer
               - cognito-idp:CreateUserPoolClient
@@ -434,7 +434,9 @@ Resources:
               - cognito-idp:DeleteResourceServer
               - cognito-idp:DeleteUserPool
               - cognito-idp:DeleteUserPoolClient
+              - cognito-idp:DeleteUserPoolClientSecret
               - cognito-idp:DeleteUserPoolDomain
+              - cognito-idp:ListUserPoolClientSecrets
               - cognito-idp:SetUserPoolClientSessionConfiguration
               - cognito-idp:SetUserPoolMfaConfig
               - cognito-idp:SetUserPoolSessionConfiguration
@@ -945,6 +947,17 @@ Resources:
             Effect: Allow
             Action: execute-api:Invoke
             Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+          - Sid: LogInTests
+            Effect: Allow
+            Action:
+              - cognito-idp:AddUserPoolClientSecret
+              - cognito-idp:DeleteUserPoolClientSecret
+              - cognito-idp:ListUserPoolClientSecrets
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           - Sid: NeverTheState
             Effect: Deny
             Action:
@@ -988,7 +1001,7 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "a8c8a1c47a040db611ea574caffdd80afc36192d9e0f00f69b219de085c89b9f"
+    Value: "d87d5e1f67cd0462e7fa873d6856a2377ce29d10614d078a5ad4713db738c8dd"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -996,6 +1009,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "e2c3b59a08383216fe8ec743a7f8a20a891789f07e059d54146d852a731cbee9"
+    Value: "4e4bb128e05b907fe252db0042bbe660439350a2ad09f7f5d4fdb62cb5521562"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

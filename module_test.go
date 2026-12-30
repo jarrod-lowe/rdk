@@ -726,6 +726,19 @@ var httpAPITests = map[string]string{
     error_message = "a call for roles has something of a login token"
   }
 `),
+	"testlogins.tftest.hcl": httpAPITest(`
+  variables {
+    pools  = { people = { issuer = "https://issuer.example.com/pool", client_ids = { web = "id1" }, test_client_ids = { tester = "id3" } } }
+    routes = {
+      "GET /threads" = { function = "mail", authorization = "AWS_IAM" }
+      "GET /me"      = { `+loginRoute+` }
+    }
+  }`, `
+  assert {
+    condition     = aws_apigatewayv2_authorizer.this["people"].jwt_configuration[0].audience == toset(["id1", "id3"]) && aws_apigatewayv2_route.this["GET /me"].authorization_scopes == toset(["demo/api"])
+    error_message = "a test login does not get in as people do, by its scope"
+  }
+`),
 	// A check that is only half there stops the plan too: without a scope an ID token gets in.
 	"noscope.tftest.hcl":    apiFault(aPool, `function = "mail", authorization = "JWT", pool = "people"`, "aws_apigatewayv2_api.this"),
 	"emptyscope.tftest.hcl": apiFault(aPool, `function = "mail", authorization = "JWT", pool = "people", scope = ""`, "aws_apigatewayv2_api.this"),
@@ -736,6 +749,7 @@ var httpAPITests = map[string]string{
 	"custom.tftest.hcl":     apiFault(aPool, `function = "mail", authorization = "CUSTOM", pool = "people", scope = "demo/api"`, "aws_apigatewayv2_api.this"),
 	"noclients.tftest.hcl":  apiFault(`people = { issuer = "https://issuer.example.com/pool", client_ids = {} }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
 	"noclient.tftest.hcl":   apiFault(`people = { issuer = "https://issuer.example.com/pool", client_ids = { web = "" } }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
+	"notestid.tftest.hcl":   apiFault(`people = { issuer = "https://issuer.example.com/pool", client_ids = { web = "id1" }, test_client_ids = { tester = "" } }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
 	"noissuer.tftest.hcl":   apiFault(`people = { issuer = "", client_ids = { web = "id1" } }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
 	"defaults.tftest.hcl": httpAPITest("", `
   assert {

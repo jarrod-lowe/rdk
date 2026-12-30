@@ -596,7 +596,7 @@ it find them, and not call them.
 
 People log in on Amazon Cognito's own pages, with their email address and a passkey, or a password and
 a code from an authenticator app. Only an administrator can add someone, or let in someone who lost
-their password. An access token is good for 15 minutes. No app has a secret.
+their password. An access token is good for 15 minutes. No app that people use has a secret.
 
 **Each app has to log out of the login page as soon as it has its tokens.** The page for adding a
 passkey reuses a login in the browser. Whoever uses that browser next could add a passkey of their
@@ -615,6 +615,7 @@ own, and get in later from anywhere.
 - Client `web` goes back to, in environments of the type prod: `https://notes.example.com/callback`
 - Client `web` after logging out, goes to, in environments of any other type: `https://test.example.com/`
 - Client `web` after logging out, goes to, in environments of the type prod: `https://notes.example.com/`
+- Connected from: nothing
 
 ## Connections
 

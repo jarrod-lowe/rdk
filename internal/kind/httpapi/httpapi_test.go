@@ -19,6 +19,12 @@ import (
 
 const file = "api/openapi.yaml"
 
+// What a function and tests can have through a connection.
+var (
+	function = []offer.Capability{offer.Principal, offer.KeyValue}
+	theTests = []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin}
+)
+
 func read(t *testing.T, text string) map[string]any {
 	t.Helper()
 	attrs, ds := New().WithDocument(map[string]any{"name": "core", "description": "d", "openapi": file}, []byte(text))
@@ -161,7 +167,7 @@ func TestModuleCall(t *testing.T) {
 	want = map[string]any{"description": "d",
 		"functions": map[string]any{"fn": "${module.fn.function_arn}", "me": "${module.me.function_arn}"},
 		"routes":    map[string]any{"GET /a": route("fn"), "GET /b": login, "GET /c": login},
-		"pools":     map[string]any{"people": map[string]any{"issuer": "${module.people.issuer}", "client_ids": "${module.people.client_ids}"}}}
+		"pools":     map[string]any{"people": map[string]any{"issuer": "${module.people.issuer}", "client_ids": "${module.people.client_ids}", "test_client_ids": "${module.people.test_client_ids}"}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
 	}
@@ -263,7 +269,7 @@ func TestAConnection(t *testing.T) {
 		"unknown":            {[]string{"listThreads", "getThreads"}, diag.CodeConnectionCallUnknown, "calls[1]", "getThreads"},
 		"cannot be told off": {[]string{"getThread", "messages"}, diag.CodeConnectionCallsOverlap, "calls", `"other" of "core"`},
 	} {
-		fe := New().CheckConnection("core", attrs, set(tt.calls...))
+		fe := New().CheckConnection("core", attrs, set(tt.calls...), function)
 		if tt.code == "" {
 			if fe != nil {
 				t.Errorf("%s: %+v", name, fe)
@@ -274,7 +280,7 @@ func TestAConnection(t *testing.T) {
 			t.Errorf("%s: %+v", name, fe)
 		}
 	}
-	if fe := New().CheckConnection("core", map[string]any{}, set("a")); fe == nil || fe.Code != diag.CodeInternal {
+	if fe := New().CheckConnection("core", map[string]any{}, set("a"), function); fe == nil || fe.Code != diag.CodeInternal {
 		t.Errorf("%+v", fe)
 	}
 	if _, err := New().Effects("core", attrs, set("nothing"), nil, nil); err == nil {
@@ -283,27 +289,56 @@ func TestAConnection(t *testing.T) {
 
 	// A function has no login token, so it is offered the other calls, if there are any.
 	logins := read(t, documentText("list GET /a", "one GET /b login"))
-	if fe := New().CheckConnection("core", logins, set("list")); fe != nil {
+	if fe := New().CheckConnection("core", logins, set("list"), function); fe != nil {
 		t.Errorf("%+v", fe)
 	}
-	if fe := New().CheckConnection("core", logins, set("list", "one")); fe == nil || fe.Code != diag.CodeConnectionCallToken || fe.Field != "calls[1]" || !strings.Contains(fe.Hint, "make are list;") {
+	if fe := New().CheckConnection("core", logins, set("list", "one"), function); fe == nil || fe.Code != diag.CodeConnectionCallToken || fe.Field != "calls[1]" || !strings.Contains(fe.Hint, "make are list;") {
 		t.Errorf("%+v", fe)
 	}
-	if fe := New().CheckConnection("core", logins, set("oen")); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || strings.Contains(fe.Hint, "one") {
+	if fe := New().CheckConnection("core", logins, set("oen"), function); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || strings.Contains(fe.Hint, "one") {
 		t.Errorf("%+v", fe)
 	}
-	if fe := New().CheckConnection("core", read(t, documentText("one GET /b login")), set("one")); fe == nil || !strings.Contains(fe.Hint, "a role can make none") {
+	if fe := New().CheckConnection("core", read(t, documentText("one GET /b login")), set("one"), function); fe == nil || !strings.Contains(fe.Hint, "a role can make none") {
 		t.Errorf("%+v", fe)
 	}
 	if _, err := New().Effects("core", logins, set("one"), nil, nil); err == nil {
 		t.Error("a connection to a call with a login token has effects")
 	}
 
+	// Tests can have a login. No policy is needed for such a call: the token is the leave.
+	if fe := New().CheckConnection("core", logins, set("list", "one"), theTests); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	if fe := New().CheckConnection("core", logins, set("oen"), theTests); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || !strings.Contains(fe.Hint, "list, one") {
+		t.Errorf("%+v", fe)
+	}
+	for calls, want := range map[string]string{"list": "policy url", "one": "url", "list one": "policy url"} {
+		effects, err := New().Effects("core", logins, set(strings.Fields(calls)...), nil, theTests)
+		var got []string
+		for _, e := range effects {
+			if p, ok := e.Policy(); ok {
+				got = append(got, "policy")
+				if output, suffix, _ := p.Resources[0].Ref(); len(p.Resources) != 1 || output != outputARN || !strings.HasSuffix(suffix, "/GET/a") {
+					t.Errorf("%s: %+v", calls, p)
+				}
+			}
+			if p, ok := e.Pair(); ok {
+				got = append(got, p.Key)
+			}
+		}
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("%s: %v, %v", calls, got, err)
+		}
+	}
+	if _, err := New().Effects("core", logins, set("nothing"), nil, theTests); err == nil {
+		t.Error("a connection to no call has effects")
+	}
+
 	var many, ids []string
 	for i := range 120 {
 		many, ids = append(many, fmt.Sprintf("call%d GET /a-rather-long-name-for-a-part-of-a-path/%d", i, i)), append(ids, fmt.Sprintf("call%d", i))
 	}
-	if fe := New().CheckConnection("core", read(t, documentText(many...)), set(ids...)); fe == nil || fe.Code != diag.CodePermissionsTooLarge {
+	if fe := New().CheckConnection("core", read(t, documentText(many...)), set(ids...), function); fe == nil || fe.Code != diag.CodePermissionsTooLarge {
 		t.Errorf("%+v", fe)
 	}
 }

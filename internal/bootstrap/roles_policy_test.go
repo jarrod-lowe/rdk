@@ -401,7 +401,11 @@ const poolChanges = "cognito-idp:UpdateUserPool cognito-idp:DeleteUserPool cogni
 	"cognito-idp:CreateUserPoolDomain cognito-idp:UpdateUserPoolDomain cognito-idp:DeleteUserPoolDomain " +
 	"cognito-idp:CreateResourceServer cognito-idp:UpdateResourceServer cognito-idp:DeleteResourceServer " +
 	"cognito-idp:CreateUserPoolClient cognito-idp:UpdateUserPoolClient cognito-idp:DeleteUserPoolClient " +
+	"cognito-idp:AddUserPoolClientSecret cognito-idp:DeleteUserPoolClientSecret cognito-idp:ListUserPoolClientSecrets " +
 	"cognito-idp:CreateManagedLoginBranding cognito-idp:UpdateManagedLoginBranding cognito-idp:DeleteManagedLoginBranding"
+
+// testSecrets is what the tests of a deployment do to log in, and the boundary allows.
+const testSecrets = "cognito-idp:AddUserPoolClientSecret cognito-idp:DeleteUserPoolClientSecret cognito-idp:ListUserPoolClientSecrets"
 
 // addressChanges is what the apply role may do to an address that the project publishes.
 const addressChanges = "ssm:PutParameter ssm:DeleteParameter ssm:AddTagsToResource ssm:RemoveTagsFromResource"
@@ -571,7 +575,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"take the project tag off its pool", false, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
 		{"take the environment tag off its pool", false, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:environment"}})},
 		{"add, change or log in a user of its pool", false, "cognito-idp:AdminCreateUser cognito-idp:AdminSetUserPassword cognito-idp:AdminUpdateUserAttributes cognito-idp:AdminDeleteUser cognito-idp:AdminInitiateAuth cognito-idp:AdminAddUserToGroup cognito-idp:CreateUserImportJob", poolARN, own},
-		{"let another service log people in to its pool, or run code in it", false, "cognito-idp:CreateIdentityProvider cognito-idp:DescribeIdentityProvider cognito-idp:AddCustomAttributes cognito-idp:AddUserPoolClientSecret cognito-idp:SetRiskConfiguration cognito-idp:SetLogDeliveryConfiguration", poolARN, own},
+		{"let another service log people in to its pool, or run code in it", false, "cognito-idp:CreateIdentityProvider cognito-idp:DescribeIdentityProvider cognito-idp:AddCustomAttributes cognito-idp:SetRiskConfiguration cognito-idp:SetLogDeliveryConfiguration", poolARN, own},
 		{"make a login for AWS itself", false, "cognito-identity:CreateIdentityPool cognito-identity:SetIdentityPoolRoles", "*", made},
 		{"make other things with CloudFormation", false, "cloudformation:CreateStack cloudformation:CreateStackSet cloudformation:RegisterType cloudformation:ActivateType cloudformation:SetTypeConfiguration cloudformation:CancelResourceRequest cloudformation:ListResourceRequests cloudformation:ListResources", "*", merge(own, send)},
 
@@ -1259,7 +1263,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 17, "e2c3b59a08383216fe8ec743a7f8a20a891789f07e059d54146d852a731cbee9"
+	const version, hash = 17, "4e4bb128e05b907fe252db0042bbe660439350a2ad09f7f5d4fdb62cb5521562"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1344,6 +1348,10 @@ func boundaryCases() []policyCase {
 		{"change identities", false, "iam:CreateRole iam:PutRolePolicy iam:AttachRolePolicy iam:PassRole iam:DeleteRolePermissionsBoundary iam:CreatePolicyVersion iam:CreateUser iam:CreateAccessKey", "*", own},
 		{"become another role", false, "sts:AssumeRole sts:TagSession sts:SetSourceIdentity", roleARN + "admin", none},
 		{"change or call functions", false, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:InvokeFunction", "*", own},
+		{"log in tests with a secret of a test login", true, testSecrets, poolARN, own},
+		{"do that in another project's pool", false, testSecrets, poolARN, other},
+		{"do that in another environment's pool", false, testSecrets, poolARN, sibling},
+		{"do that in an untagged pool", false, testSecrets, poolARN, none},
 		{"use a user pool, or change one by Cloud Control", false, "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:ListUsers cognito-idp:AdminInitiateAuth cognito-idp:AdminCreateUser cognito-idp:UpdateUserPool cloudformation:GetResource cloudformation:UpdateResource", poolARN, own},
 		{"use anything else", false, "ssm:GetParameter secretsmanager:GetSecretValue kinesis:GetRecords kms:Decrypt cloudformation:UpdateStack ec2:RunInstances", "*", own},
 	}
@@ -1403,10 +1411,10 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "queue": queueARN + "acme-dev-photos"}
-	// A table's and a queue's tags count from the start, and a new bucket's do not yet.
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN}
+	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
-	tags := map[string]keys{"dynamodb-table": own, "queue": own}
+	tags := map[string]keys{"dynamodb-table": own, "queue": own, "user-pool": own}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
 	documents := map[string][]request{"ai-model": {
 		{resource: profileARN, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},

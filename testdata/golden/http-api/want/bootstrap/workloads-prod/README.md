@@ -514,7 +514,9 @@ stack that it left before you try again: that leaves the topic.
     Terraform): AWS makes that route open, and lets the role make it;
   - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
     login pages and the address. AWS gives them no name to hold them to either. It
-    cannot add, change or log in a user;
+    cannot add, change or log in a user. It can add, list and delete the secrets of those
+    apps, to replace the first one of a test login. A list never shows a secret, and an app
+    that people use has none and cannot get one;
   - write, tag and delete the plain parameters in which this project publishes addresses for
     other projects, only with those tags, and only in its own path of them, listed above;
   - create CloudWatch alarms, only under this environment's names (AWS does not show it the tags of
@@ -571,7 +573,9 @@ stack that it left before you try again: that leaves the topic.
   send X-Ray traces, ask for credentials that can do less than the role itself
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
-  but never scan one, send, receive and delete messages in its queues, and call HTTP APIs. It cannot use this environment's state bucket. The
+  but never scan one, send, receive and delete messages in its queues, call HTTP APIs, and add, list
+  and delete the secrets of the apps in its user pools, for the tests of a deployment to log
+  in (a list never shows a secret). It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 

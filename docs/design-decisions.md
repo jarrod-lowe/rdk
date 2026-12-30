@@ -2047,7 +2047,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, and 13 since DD-47). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, and 15 since DD-49). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2415,7 +2415,7 @@ those settings.
 
 - **A definition says who an app is, and never how a login works:** the scopes, the apps and their addresses, how many days a login
   lasts, and deletion protection. The last two can come from `policy/user-pool`.
-- **No app has a secret.** A command and a web page could not keep one, and any branch can read what Terraform's state holds.
+- **No app that people use has a secret** (a test login has, DD-49). A command and a web page could not keep one, and any branch can read what Terraform's state holds.
 - **`return_to` and `log_out_to` can be by type of environment**, which widens DD-38 to a list in an entry of a map. The keys, the check
   that every environment has a value, and `rdk explain` are the same. The generated README has them with the pool.
 - **`log_out_to` is required.** Cognito's page for adding a passkey reuses a browser's login, so each app has to log out of the page
@@ -2621,7 +2621,7 @@ thing to deploy and shows less. A rollback when tests fail: Terraform has none, 
 - **The tests are the project's own code** and run with `go test`, so merged code can use the role for all that it may do.
 - **If the repository is renamed or moved,** the tests' roles change with the next deployment, like the rest, once bootstrap has changed the deploy
   roles.
-- Tests that sign in as a person, calls to another repository's API, and types for the answers are left for later.
+- A login for tests came with DD-49. Calls to another repository's API, and types for the answers are left for later.
 
 ---
 
@@ -2642,7 +2642,7 @@ scope. The design is `docs/superpowers/specs/2026-12-30-login-tokens-design.md`.
 - **The identity is `iss` and `sub` together.** The method gets no user name and no email address. `LoggedInAt` comes from `auth_time`, and is
   empty if the token has none that can be read, so that code which asks for a recent login fails closed.
 - **A connection cannot name such a call**, and denies nothing about it: no role gets in there, whatever its policy says. That goes for
-  `deploy-tests` (DD-45) too, so the pipeline cannot test these calls until there is a login for tests.
+  `deploy-tests` (DD-45) too, so the pipeline could not test these calls until DD-49 gave it a login for tests.
 - **The log gains `sub` and `client`.** Both are IDs that mean nothing outside the pool. It never has a token or the reason for a refusal.
 - **Routes change before the authorizer goes** (`create_before_destroy`), as AWS refuses to delete one in use.
 - **The deploy role may make routes with `JWT`** without anyone's approval. AWS shows IAM neither the scope nor the issuer of a route, so
@@ -2661,7 +2661,7 @@ function, as anyone could then make it run.
 - **Terraform of a project's own can make a route for tokens without a scope**, or for an issuer of its choosing, and no administrator is asked.
 - **A new name for a scope locks people out** until the apps ask for the new one.
 - **The log says which person made which call.** Whoever may read the log can follow one person by ID.
-- Tokens of another repository's pool or of another provider, tokens for scripts and assistants, and a test login are left for later.
+- Tokens of another repository's pool or of another provider, tokens for scripts and assistants, and a test login are left for later. (The test login came with DD-49.)
 
 ---
 
@@ -2733,6 +2733,42 @@ The deploy roles:
 - **A subscriber can be gone later.** The check runs only when the pipeline does.
 
 ---
+
+## DD-49 — A login for tests
+
+**Decision (the user's, 2026-12-30).** The tests after a deployment (DD-45) can call an API with a login token. The token is an app's own, by Cognito's
+client credentials, and not a made-up person's. Test logins are off in production, and a policy can turn them on. The design is
+`docs/superpowers/specs/2026-12-30-test-login-design.md`.
+
+- **`test_logins` in a `user-pool`** are apps that no person can log in to. They are apart from `clients`, in the definition and in the module's outputs, and
+  are never published.
+- **`allow_test_logins` is on in the default policy, and off for `prod`.** Only a policy can say it, so nobody turns it on in production by writing it in a
+  definition. Where it is off the app does not exist, so there is nothing to steal.
+- **No secret that works is kept.** Cognito makes a first one, and it is in Terraform's state. So straight after an apply, also a failed one, the pipeline
+  gives the app another that nobody sees, and deletes the first. A run of the tests makes one, gets a token and deletes it. A failure to replace the first fails
+  the deployment.
+- **Only `deploy-tests` can connect to a test login** (`test_login`). They can then name calls that take a login, which `rdk apply` refuses without a test login
+  that has the scope. A function still cannot name one.
+- **An API takes its pool's test logins without being told**, with the same check of the scope. The function sees the same `Login`.
+- **A scope that only a test login may ask for is refused**, as before (`api-scope-no-client`): where test logins are off, nobody could make the call.
+- **The tests' code signs its requests to Cognito itself**, so a project needs no more Go modules.
+- **`ListUserPoolClientSecrets` is no longer denied to the deploy roles.** It gives IDs and dates, and no value. The plan role is still not allowed it.
+- **`RolesVersion` is 15.** The apply role and the boundary may add, list and delete the secrets of apps in the project's own pools. AWS cannot limit that to one app,
+  and it gives nobody a person's login, as an app that was made without a secret can get none.
+
+**Not chosen.** A person made up for tests: the role that logs them in could take over anyone's login. Secrets Manager: a secret that works would always exist. A new app for
+each run: its ID changes, and the API's check with it.
+
+**Residual risk / still open.**
+
+- **The live test in AWS passed** on 2026-12-30, and the design lists what it showed. Not tested: a whole run of the pipeline in GitHub.
+- **For some seconds after the first deployment** a secret that works is in Terraform's state. If somebody uses it then, it works for up to about two minutes after
+  it is replaced, as Cognito keeps what it knows of an app for that long.
+- **A run soon after another takes up to two minutes longer**, for the same reason.
+- **A test login counts as a recent login**, as its token says that the login was when it was made.
+- **A token works for up to 15 minutes** and cannot be cancelled. It can do what its scopes allow to an app that is nobody's.
+- **Merged code can use the test login** for all that its scopes allow, as the tests are the project's own code.
+- Tests in a repository without the pool cannot log in yet.
 
 ## DD-50 — What an OpenAPI document has to say
 
@@ -2822,7 +2858,7 @@ design is `docs/superpowers/specs/2026-12-30-cdn-design.md`.
 - **The headers and the cache are AWS's own policies**, with nothing to set. The Free plan takes no others.
 - **`rdk:deletable` is the protection**, as for queues. The pipeline also stops the plan (`check-deletions.sh`), as Terraform would turn the CDN off before
   AWS refused to delete it.
-- **`RolesVersion` is 17**, with the new managed policy `WebPolicy` (DD-22). 14 to 16 are other changes'.
+- **`RolesVersion` is 17**, with the new managed policy `WebPolicy` (DD-22). 15 is the test login's (DD-49).
 
 **Not chosen.** A field of the bucket alone, or of the CDN alone, that opens the bucket. S3's own websites, which have no HTTPS. A firewall on
 pay-as-you-go, which costs US$6 or more a month. Logs of visitors.

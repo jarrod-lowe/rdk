@@ -32,7 +32,7 @@ func readRefused() []policyCase {
 		events   = "logs:FilterLogEvents logs:GetLogEvents logs:GetLogObject logs:GetLogRecord logs:GetQueryResults logs:StartLiveTail logs:StartQuery logs:Unmask logs:GetLookupTable logs:ListAnomalies"
 		vectors  = "s3vectors:GetVectors s3vectors:ListVectors s3vectors:QueryVectors"
 		oneParam = "ssm:GetParameter ssm:GetParameterHistory ssm:GetParameters ssm:GetParametersByPath"
-		users    = "cognito-idp:AdminGetUser cognito-idp:AdminGetDevice cognito-idp:AdminListDevices cognito-idp:AdminListGroupsForUser cognito-idp:AdminListUserAuthEvents cognito-idp:ListUserPoolClientSecrets cognito-idp:ListUserSessions cognito-idp:ListUsers cognito-idp:ListUsersInGroup"
+		users    = "cognito-idp:AdminGetUser cognito-idp:AdminGetDevice cognito-idp:AdminListDevices cognito-idp:AdminListGroupsForUser cognito-idp:AdminListUserAuthEvents cognito-idp:ListUserSessions cognito-idp:ListUsers cognito-idp:ListUsersInGroup"
 	)
 	return []policyCase{
 		{"an object of its own", false, object, bucketARN + "acme-dev-photos/a/b", ownTags},

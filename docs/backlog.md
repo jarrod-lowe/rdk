@@ -302,7 +302,8 @@ failure, which goes to the environment's topic as the others do (DD-47). Policie
   That is another thing from the canary deployments below.
 - Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
   its counts, and cleared away.
-- How they log in, where an API wants a person's login.
+- How they log in, where an API wants a login. A test login (DD-49) costs a token for each run, and is off in production unless a
+  policy says otherwise.
 - How many failures in a row raise the alarm. (`policy/alarms` can already say that `dev` tells nobody.)
 - What notices that the tests have stopped running. No result must not look like a good one.
 - What it costs, as it is paid for in every environment, used or not (`rdk cost`).
@@ -563,8 +564,7 @@ of the removal too.
 
 **What it touches.**
 
-- **A login for tests.** A call that asks for a person's token needs a test user, and a place for its secret that only the tests
-  can read.
+- **A login for tests whose user pool is in another repository.** In the pool's own repository they have one (DD-49).
 - **Another repository's API**, once connections can cross repositories.
 - **Types for the answers.** A test reads JSON into a type of its own. The types that rdk makes from the document are in the function's
   package, which has more than a test should import.
