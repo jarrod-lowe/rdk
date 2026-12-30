@@ -3550,7 +3550,7 @@ write to a bucket: someone with wide rights in S3 could replace the file after i
   YAML's escapes, such as `\u00fc`, which say the same. `permissions.json`, which the approver reads, has them as before.
 - **When nothing changes,** CloudFormation makes a change set that failed, and says so. The script then compares the hash of the template that the stack has, its output `TemplateSha256`. Otherwise an
   older template, put in place of this one, would look like a run where all was well.
-- **A change set that is not executed is deleted,** also after Ctrl-C. No stack ever is. A new stack stays, empty, as `REVIEW_IN_PROGRESS`, and the next run uses it, as before.
+- **A change set that is not executed is deleted,** also after Ctrl-C. Only one that AWS makes in the moment of the Ctrl-C can stay, and nothing executes it. No stack ever is. A new stack stays, empty, as `REVIEW_IN_PROGRESS`, and the next run uses it, as before.
 - **`RolesVersion` and the bucket's profile stay as they are.** `roles.yaml` is the same, byte for byte, unless a definition's text has a character outside ASCII. Then its hash is another one, and the pipeline
   asks for a bootstrap.
 - **`rdk apply` refuses a template of over 1,000,000 bytes.** IAM's limits on each policy stay, and are reached long before that.
@@ -3563,7 +3563,10 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 - **The console does not compare.** It sends the file through a bucket of its own, `cf-templates-…`. The README says so.
 - **Whoever can delete versions in the bucket can stop a bootstrap,** by deleting this one in the moment before CloudFormation reads it. So can someone who turns versioning off. Nothing wrong is deployed. Such a person can change every project's state too.
 - **`dns-roles.sh` still sends its template in the call,** as that is small and the same for every project.
-- **Not tested in AWS yet.** A live test has to show that CloudFormation gives the template back unchanged, as its documentation says and an early plan of rdk doubted. If it does not, every bootstrap stops, and nothing is deployed. It also has to show that CloudFormation can read a version of it from this bucket, and what it says when nothing changes.
+- **The live test in AWS passed** on 2026-12-30, with two environments in one account. CloudFormation gave a template of 45,390 bytes and one of 54,692 back byte for byte, and read the version that was named in the address. A file that was
+  overwritten right after it was sent was ignored, and ours deployed. A wrong template that did reach CloudFormation was refused, for a new stack, for one that was there, and when it was the deployed one, and nothing was executed. When nothing
+  changes, the change set is `FAILED`, with "The submitted information didn't contain changes. Submit different information to create a change set." IAM's simulator refuses a project's roles the prefix.
+- **Not tested:** that CloudFormation gives characters outside ASCII back as `?`. The template has none, so nothing depends on it. An escape does reach IAM as the character.
 
 ---
 
