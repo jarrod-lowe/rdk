@@ -246,6 +246,32 @@ permitted without being listed.
 - Whether to build on OpenTelemetry's semantic conventions, and its tools for checking a schema, instead of a format of rdk's own.
 - Whether the same fields should hold for logs, which already have the trace id.
 
+## A place for a project's own libraries
+
+**Why.** rdk says where a function's code goes (`handlers/`), and tests of what was deployed (`deploy-tests/`), but not
+where to put code that several of them share. So each project makes up a place, or several, and shared code ends up all over
+the repository. `handlers/` is the wrong place for it: `rdk apply` takes a directory there without a definition for the code
+of a function that was removed, and warns of it (`orphaned-handler`).
+
+**What it does.** rdk names one place for libraries, for each language that it supports, and says so in the README and where
+people and agents look for it. A person who adds a library then has nothing to decide but its name.
+
+**What it touches.** The README's list of the directories that are yours, and maybe `rdk init` or `rdk apply`, which could
+write the start of a library as they do for a function. For Go, the build and the code checks already take any package of the
+project's module, so a library works today wherever it is. What is missing is the rule.
+
+**Open questions.**
+
+- Which directory. For Go, `internal/` is the usual one, and Go itself keeps other repositories from importing it. One name for
+  every language, such as `libraries/<language>/`, is easier to explain, but lacks that protection.
+- Whether a library that other repositories may import has a place of its own. It cannot be in `internal/`, and may need a
+  `go.mod` of its own.
+- Where TypeScript apps (`kind: typescript`) share code. Their packages and builds are kept apart, so this may need more than a directory.
+- Whether rdk only documents the place, writes the start of a library, or also has a definition for each one, which would give
+  it a description.
+- Whether `rdk apply` or a check warns of code elsewhere. Some has a good reason to be, such as a command in `cmd/`, and
+  projects that exist already have their own layout.
+
 ## External policies, shared by several repositories
 
 **Why.** Policies are files in the repository that uses them. Someone with several repositories that rdk manages has to copy
