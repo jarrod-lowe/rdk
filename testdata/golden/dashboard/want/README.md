@@ -785,6 +785,7 @@ deploy again. Its address is then gone for good.
 - Description: The web app
 - Bucket: `site-files`
 - A path that is not a file: a 404
+- Connected from: nothing
 
 ## APIs
 

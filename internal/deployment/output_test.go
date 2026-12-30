@@ -67,6 +67,7 @@ func TestOutputContent(t *testing.T) {
 			"dev": map[string]any{
 				"account_name": "nonprod", "account": "123456789012", "region": "ap-southeast-2",
 				"alarm_topic":    "",
+				"dns_zones":      map[string]any{},
 				"plan_role_arn":  "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
 				"apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
 				"state_bucket":   "acme-state-123456789012-ap-southeast-2-an",
@@ -77,6 +78,8 @@ func TestOutputContent(t *testing.T) {
 					"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/demo/",
 					"Project": "demo", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org",
 					"RepositoryOwnerId": "41766555", "StateBucket": "acme-state-123456789012-ap-southeast-2-an",
+					"CertificateNames": "none.invalid", "DnsNames": "none.invalid", "DnsProofNames": "_none.none.invalid", "DnsZoneIds": "none",
+					"DnsReadRoles": "arn:aws:iam::000000000000:role/none", "DnsWriteRoles": "arn:aws:iam::000000000000:role/none", "DnsZoneArns": "arn:aws:route53:::hostedzone/NONE",
 				},
 			},
 		},

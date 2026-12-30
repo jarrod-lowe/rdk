@@ -155,7 +155,32 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary, read, deploy, web, stack, parameters, published, projectPublished, topic string }
+type fill struct {
+	project, env, path, boundary, read, deploy, web, stack, parameters, published, projectPublished, topic string
+	dns                                                                                                    names
+}
+
+// names is the parameters for domain names. The zero value is an environment without any.
+type names struct{ zones, own, proofs, certificates, readRoles, writeRoles []string }
+
+// The zones, names and roles of the tests. acme-dev has a name in a zone of its own account,
+// and one in a zone that it reaches by role.
+const (
+	zoneID       = "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ"
+	changeID     = "arn:aws:route53:::change/C0123456789ABCDEFGHIJ"
+	ownName      = "login.example.com"
+	elsewhere    = "login.example.net"
+	zoneReader   = "arn:aws:iam::222222222222:role/dns-read"
+	zoneWriter   = "arn:aws:iam::222222222222:role/dns-write"
+	certARN      = "arn:aws:acm:us-east-1:111111111111:certificate/0f0f0f0f-0f0f-0f0f-0f0f-0f0f0f0f0f0f"
+	recordNames  = "route53:ChangeResourceRecordSetsNormalizedRecordNames"
+	recordTypes  = "route53:ChangeResourceRecordSetsRecordTypes"
+	firstNameTag = "aws:PrincipalTag/rdk:domain-name"
+)
+
+func withNames() names {
+	return names{[]string{zoneID}, []string{ownName}, []string{"_*." + ownName}, []string{ownName, elsewhere}, []string{zoneReader}, []string{zoneWriter}}
+}
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -165,7 +190,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN}
+	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN, withNames()}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -185,6 +210,18 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
 	).Replace(string(b))
+	none := parametersMap(zoneParameters(Environment{}))
+	for param, values := range map[string][]string{"DnsZoneArns": f.dns.zones, "DnsNames": f.dns.own, "DnsProofNames": f.dns.proofs,
+		"CertificateNames": f.dns.certificates, "DnsReadRoles": f.dns.readRoles, "DnsWriteRoles": f.dns.writeRoles} {
+		if values == nil {
+			values = []string{none[param]}
+		}
+		list, err := json.Marshal(values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text = strings.ReplaceAll(text, `"`+param+`"`, string(list))
+	}
 	// The parser drops !If and leaves its three parts.
 	const topic = `["HasAlarmTopic","AlarmTopic","AWS::NoValue"]`
 	if f.topic == "" {
@@ -477,6 +514,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	wrong := keys{"iam:PermissionsBoundary": {"arn:aws:iam::aws:policy/AdministratorAccess"}}
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
 	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
+	opens := keys{"aws:RequestTag/rdk:test-logins-for": {"/other/"}, "aws:TagKeys": {"rdk:test-logins-for"}}
 	deletable := keys{"aws:ResourceTag/rdk:deletable": {"true"}}
 	toOurs, toTheirs := keys{"lambda:FunctionArn": {fnARN + "acme-dev-worker"}}, keys{"lambda:FunctionArn": {fnARN + "acme-prod-worker"}}
 	none := keys{}
@@ -487,9 +525,85 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	const liveChanges = "appsync:CreateChannelNamespace appsync:UpdateChannelNamespace appsync:DeleteChannelNamespace"
 	const sourceChanges = "appsync:GetDataSource appsync:CreateDataSource appsync:UpdateDataSource appsync:DeleteDataSource"
 	const account = "arn:aws:logs:us-east-1:111111111111:*"
+	const changeRecords = "route53:ChangeResourceRecordSets"
+	records := func(names, types []string) keys { return keys{recordNames: names, recordTypes: types} }
+	record := func(name, sort string) keys { return records([]string{name}, []string{sort}) }
+	certificate := func(method string, names ...string) keys {
+		return keys{"acm:DomainNames": names, "acm:ValidationMethod": {method}}
+	}
+	named := keys{firstNameTag: {ownName}}
+	serving := merge(named, via("cognito-idp.amazonaws.com"))
 	const delivery = "logs:CreateLogDelivery logs:DeleteLogDelivery logs:GetLogDelivery logs:ListLogDeliveries logs:UpdateLogDelivery"
 
 	applyCases = []policyCase{
+		// Domain names (DD-55): records in a zone of this account, by their exact names.
+		{"point its name at something", true, changeRecords, zoneID, records([]string{ownName}, []string{"A", "AAAA"})},
+		{"prove its name", true, changeRecords, zoneID, record("_0f1e2d."+ownName, "CNAME")},
+		{"point another environment's name", false, changeRecords, zoneID, record("login.prod.example.com", "A")},
+		{"point its name and another's in one request", false, changeRecords, zoneID, records([]string{ownName, "example.com"}, []string{"A"})},
+		{"point the name above its own, or one below", false, changeRecords, zoneID, record("example.com", "A")},
+		{"point a name below its own", false, changeRecords, zoneID, record("x."+ownName, "A")},
+		{"point a name that only ends like its own", false, changeRecords, zoneID, record("my"+ownName, "A")},
+		{"take the email of its name", false, changeRecords, zoneID, record(ownName, "MX")},
+		{"write a text at its name", false, changeRecords, zoneID, record(ownName, "TXT")},
+		{"give its name to other name servers", false, changeRecords, zoneID, record(ownName, "NS")},
+		{"alias its name with a CNAME", false, changeRecords, zoneID, record(ownName, "CNAME")},
+		{"an address and a text in one request", false, changeRecords, zoneID, records([]string{ownName}, []string{"A", "TXT"})},
+		{"prove another name", false, changeRecords, zoneID, record("_0f1e2d.login.prod.example.com", "CNAME")},
+		{"prove the name above its own", false, changeRecords, zoneID, record("_0f1e2d.example.com", "CNAME")},
+		{"a CNAME below its name that proves nothing", false, changeRecords, zoneID, record("www."+ownName, "CNAME")},
+		{"a text where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "TXT")},
+		{"an address where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "A")},
+		{"a request that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"A"}}},
+		{"a request that does not show its types", false, changeRecords, zoneID, keys{recordNames: {ownName}}},
+		{"one for a proof that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"CNAME"}}},
+		{"one for a proof that does not show its types", false, changeRecords, zoneID, keys{recordNames: {"_0f1e2d." + ownName}}},
+		{"a request that shows neither", false, changeRecords, zoneID, none},
+		{"its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record(ownName, "A")},
+		{"the proof of its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record("_0f1e2d."+ownName, "CNAME")},
+		{"its name elsewhere, without the role for that", false, changeRecords, zoneID, record(elsewhere, "A")},
+		{"make, change or delete a zone", false, "route53:CreateHostedZone route53:DeleteHostedZone route53:UpdateHostedZoneComment route53:ChangeTagsForResource route53:AssociateVPCWithHostedZone route53:CreateKeySigningKey route53:EnableHostedZoneDNSSEC", zoneID, own},
+
+		{"ask for a certificate of a name in a zone here", true, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", ownName))},
+		{"ask for a certificate of a name in a zone elsewhere", true, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", elsewhere))},
+		{"ask for a certificate of another name", false, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", "example.com"))},
+		{"ask for a certificate of every name below", false, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", "*.example.com"))},
+		{"add another name to a certificate", false, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", ownName, "login.prod.example.com"))},
+		{"ask for a certificate without saying for what", false, "acm:RequestCertificate", noARN, merge(send, keys{"acm:ValidationMethod": {"DNS"}})},
+		{"ask for a certificate that an email proves", false, "acm:RequestCertificate", noARN, merge(send, certificate("EMAIL", ownName))},
+		{"ask for a certificate without saying how it is proved", false, "acm:RequestCertificate", noARN, merge(send, keys{"acm:DomainNames": {ownName}})},
+		{"ask for a certificate without tags", false, "acm:RequestCertificate", noARN, certificate("DNS", ownName)},
+		{"ask for a certificate with only one of the tags", false, "acm:RequestCertificate", noARN, merge(certificate("DNS", ownName), keys{"aws:RequestTag/rdk:project": {"acme"}})},
+		{"ask for a certificate for another environment", false, "acm:RequestCertificate", noARN, merge(certificate("DNS", ownName), tags("RequestTag", "acme", "prod"))},
+		{"tag its certificate as it is made", true, "acm:AddTagsToCertificate", certARN, made},
+		{"change and delete its certificate", true, "acm:AddTagsToCertificate acm:RemoveTagsFromCertificate acm:DeleteCertificate", certARN, own},
+		{"delete another project's certificate", false, "acm:DeleteCertificate acm:AddTagsToCertificate", certARN, other},
+		{"delete another environment's certificate", false, "acm:DeleteCertificate acm:AddTagsToCertificate", certARN, sibling},
+		{"delete a certificate without tags", false, "acm:DeleteCertificate", certARN, none},
+		{"take a certificate without tags", false, "acm:AddTagsToCertificate", certARN, send},
+		{"take a tag off its certificate", false, "acm:RemoveTagsFromCertificate", certARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"do more with certificates", false, "acm:ImportCertificate acm:ExportCertificate acm:PutAccountConfiguration acm:UpdateCertificateOptions acm:ResendValidationEmail", certARN, own},
+
+		{"take on the role that writes elsewhere", true, "sts:AssumeRole", zoneWriter, none},
+		{"take on the role that reads elsewhere", false, "sts:AssumeRole", zoneReader, none},
+		{"take on another role there", false, "sts:AssumeRole", "arn:aws:iam::222222222222:role/dns-write-2", none},
+		{"take on the same role of another account", false, "sts:AssumeRole", "arn:aws:iam::333333333333:role/dns-write", none},
+
+		// Cognito changes a distribution of AWS's own, which has no tags of anyone's. It asks with
+		// this role's credentials, and only then is it allowed.
+		{"let Cognito serve its name", true, "cloudfront:UpdateDistribution", cdnARN, serving},
+		{"let Cognito serve its name, whatever the distribution", true, "cloudfront:UpdateDistribution", noARN, serving},
+		{"let Cognito serve its name, by way of another service", true, "cloudfront:UpdateDistribution", cdnARN, merge(named, keys{"aws:CalledVia": {"cloudformation.amazonaws.com", "cognito-idp.amazonaws.com"}})},
+		{"change an untagged CDN itself because it has a name", false, "cloudfront:UpdateDistribution", cdnARN, named},
+		{"let another service change an untagged CDN because it has a name", false, "cloudfront:UpdateDistribution", cdnARN, merge(named, via("cloudformation.amazonaws.com"))},
+		{"let Cognito change another project's CDN", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, other)},
+		{"let Cognito change another environment's CDN", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, sibling)},
+		{"let Cognito change a CDN that shows only another project", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{"aws:ResourceTag/rdk:project": {"other"}})},
+		{"let Cognito change a CDN that shows only another environment", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{"aws:ResourceTag/rdk:environment": {"prod"}})},
+		{"let Cognito serve a name without having one", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{firstNameTag: {noName}})},
+		{"let Cognito serve a name without saying whether it has one", false, "cloudfront:UpdateDistribution", cdnARN, via("cognito-idp.amazonaws.com")},
+		{"do more to a CDN because it has a name", false, "cloudfront:DeleteDistribution cloudfront:TagResource cloudfront:AssociateAlias cloudfront:CreateInvalidation", cdnARN, serving},
+
 		// What the generated Terraform does.
 		{"create a function", true, "lambda:CreateFunction lambda:TagResource", fnARN + "acme-dev-api", made},
 		{"change a function", true, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:DeleteFunction", fnARN + "acme-dev-api", own},
@@ -592,6 +706,14 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change a pool with only the other tag", false, poolChanges, poolARN, keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
 		{"change another project's pool", false, poolChanges, poolARN, other},
 		{"change another environment's pool", false, poolChanges, poolARN, sibling},
+		// Whose tests may log in to it (DD-63), which opens the project's own pools and no other.
+		{"open its pool to other projects' tests", true, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(own, opens)},
+		{"open it to them when it makes it", true, "cognito-idp:CreateUserPool", poolsARN, merge(send, opens)},
+		{"close it to them again", true, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:test-logins-for"}})},
+		{"open another project's pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(other, opens)},
+		{"open one that lets its tests in further", false, "cognito-idp:TagResource cognito-idp:UntagResource cognito-idp:UpdateUserPool " + testSecrets, poolARN, merge(other, opens, keys{"aws:ResourceTag/rdk:test-logins-for": {"/acme/"}})},
+		{"open another environment's pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(sibling, opens)},
+		{"open an untagged pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, opens},
 		{"take an untagged pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, send},
 		{"tag an untagged pool with something else", false, "cognito-idp:TagResource cognito-idp:UntagResource", poolARN, purpose},
 		{"take another project's pool", false, "cognito-idp:TagResource cognito-idp:UpdateUserPool", poolARN, merge(other, send)},
@@ -989,6 +1111,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"other tags", true, "dynamodb:TagResource dynamodb:UntagResource", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"a wrong project tag on a user pool", false, "cognito-idp:CreateUserPool cognito-idp:UpdateUserPool cognito-idp:TagResource", poolARN, merge(own, tags("RequestTag", "other", "dev"))},
 		{"removing a tag of a user pool", false, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"becoming a role that trusts it", false, "sts:AssumeRole", ownRole + "acme-dev-api", none},
+		{"becoming the role that reads a zone elsewhere", false, "sts:AssumeRole", zoneReader, none},
+		{"becoming the one that writes there", true, "sts:AssumeRole", zoneWriter, none},
 		{"the state bucket", false, "s3:DeleteBucket s3:PutBucketPolicy s3:PutBucketAbac s3:TagResource", stateARN, own},
 		{"its state's old versions", false, "s3:DeleteObjectVersion", stateARN + "/acme/dev/terraform.tfstate", none},
 		// Terraform lists the bucket to find its workspaces, and the bootstrap
@@ -1035,7 +1160,7 @@ func TestEveryActionIsTested(t *testing.T) {
 	own = append(own, webStatements(t, rolesDoc(t), f)...)
 	own = slices.DeleteFunc(own, func(s map[string]any) bool {
 		sid, _ := s["Sid"].(string)
-		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates"}, sid)
+		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadZones", "ReadLiveUpdates"}, sid)
 	})
 	statements := append(slices.Clone(own), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
@@ -1201,6 +1326,12 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 
 		"ReadUntaggedParts":   "AWS has no tags for an origin access control or a pricing plan",
 		"ChangeUntaggedParts": "the same, and TestThePlansThatCostMoneyAreNobodys has what is not allowed",
+
+		"ReadZones":            "AWS has no conditions on a zone's tags; the zones are the deployment's own",
+		"ChangeOwnNames":       "records have no tags; the exact names hold these",
+		"ProveOwnNames":        "the same",
+		"LetCognitoServeNames": "the distribution is AWS's own, without tags, and it works only through Cognito; guard-rdk denies those with another's",
+		"ReachZones":           "the roles that the deployment file names, each of which has to trust this one",
 	}
 	seen := map[string]bool{}
 	var managed []map[string]any
@@ -1215,7 +1346,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
 		}
 		for _, r := range list(s["Resource"]) {
-			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateLiveUpdates", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts"}, sid) {
+			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateLiveUpdates", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts", "RequestCertificates", "LetCognitoServeNames"}, sid) {
 				t.Errorf("%s allows its actions on everything", sid)
 			}
 		}
@@ -1269,7 +1400,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256)}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256), names{}}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -1304,8 +1435,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
-	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.)
-	if total > 7700 {
+	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.
+	// Domain names (DD-55) took it to 8,200: three denials, of every role but those of zones, and of
+	// others' CDNs, as Cognito needs a permission that has no resource to name.)
+	if total > 8500 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
@@ -1319,18 +1452,20 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	if managed > 5900 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
-	// It began at 2,567. Domain names (W7) are to come here too, with about 2,500.
+	// It began at 2,567. Domain names (DD-55) took it to 4,691, without a name: records and
+	// certificates have no name in their ARN, so each needs its conditions. The rest is for the
+	// names themselves, about four times the length of each: CheckZones counts them.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("web policy %d", web)
-	if web > 3500 {
-		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves less than the 2,500 that domain names need", web)
+	if web > 4800 {
+		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves too little for domain names", web)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
-	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). The alarm of a CDN (DD-65) took it to 42,089. The rest of the 51,200 is for what the definitions add: their
-	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 42500 {
+	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
+	// parameters, and what reads them is in each role. So indentLess takes more away, and it was 43,559. The alarm of a CDN (DD-65) made it 43,679. The rest of the 51,200 is for what the definitions add: their permissions, their access, and who asks for each.
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1343,7 +1478,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 32, "d156bb0b934f3e77e5ea6cfaf8b02059e2051fe7e955094a2132046766963d0c"
+	const version, hash = 32, "082439a42983520e92dd42a48ce219348e3a0dc463a2f78d6be561121972c055"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1363,6 +1498,10 @@ func boundaryCases() []policyCase {
 	other := keys{"aws:ResourceTag/rdk:project": {"acme-dev"}, "aws:ResourceTag/rdk:environment": {"x"}}
 	sibling := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}
 	none := keys{}
+	// lets is the tags of another project's pool, whose test logins are for the projects in value too.
+	lets := func(environment, value string) keys {
+		return keys{"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {environment}, "aws:ResourceTag/rdk:test-logins-for": {value}}
+	}
 	const objects = "s3:GetObject s3:PutObject s3:DeleteObject s3:AbortMultipartUpload"
 	const handle = "sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:GetQueueAttributes sqs:SendMessage"
 	const rows = "dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:ConditionCheckItem dynamodb:DeleteItem dynamodb:GetItem dynamodb:PutItem dynamodb:Query dynamodb:UpdateItem"
@@ -1448,6 +1587,16 @@ func boundaryCases() []policyCase {
 		{"do that in another project's pool", false, testSecrets, poolARN, other},
 		{"do that in another environment's pool", false, testSecrets, poolARN, sibling},
 		{"do that in an untagged pool", false, testSecrets, poolARN, none},
+		{"do that in a pool that is for its tests too", true, testSecrets, poolARN, lets("dev", "/acme/")},
+		{"in one that is for others' tests as well", true, testSecrets, poolARN, lets("dev", "/a/acme/z/")},
+		{"in one that is only for others' tests", false, testSecrets, poolARN, lets("dev", "/other/more/")},
+		{"in one for a project whose name overlaps", false, testSecrets, poolARN, lets("dev", "/acme-dev/my-acme/acmes/")},
+		{"in one with a tag that is not as rdk writes it", false, testSecrets, poolARN, lets("dev", "acme")},
+		{"in one with a pattern for a tag", false, testSecrets, poolARN, lets("dev", "/*/")},
+		{"in one with no name in its tag", false, testSecrets, poolARN, lets("dev", "//")},
+		{"in one for its tests in another environment", false, testSecrets, poolARN, lets("prod", "/acme/")},
+		{"in one for its tests in no environment", false, testSecrets, poolARN, keys{"aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}},
+		{"do more in a pool that is for its tests", false, "cognito-idp:DescribeUserPoolClient cognito-idp:UpdateUserPoolClient cognito-idp:CreateUserPoolClient cognito-idp:ListUserPoolClients cognito-idp:ListUsers cognito-idp:AdminInitiateAuth cognito-idp:AdminCreateUser cognito-idp:TagResource", poolARN, lets("dev", "/acme/")},
 		{"use a user pool, or change one by Cloud Control", false, "cognito-idp:DescribeUserPool cognito-idp:DescribeUserPoolClient cognito-idp:ListUsers cognito-idp:AdminInitiateAuth cognito-idp:AdminCreateUser cognito-idp:UpdateUserPool cloudformation:GetResource cloudformation:UpdateResource", poolARN, own},
 		{"use anything else", false, "ssm:GetParameter secretsmanager:GetSecretValue kinesis:GetRecords kms:Decrypt cloudformation:UpdateStack ec2:RunInstances", "*", own},
 	}
@@ -1507,10 +1656,11 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN, "external-user-pool": poolARN}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
-	tags := map[string]keys{"dynamodb-table": own, "queue": own, "user-pool": own}
+	tags := map[string]keys{"dynamodb-table": own, "queue": own, "user-pool": own,
+		"external-user-pool": {"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
 	documents := map[string][]request{"ai-model": {
 		{resource: profileARN, keys: keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}},

@@ -138,7 +138,7 @@ func providerMirror(t *testing.T, tf string) string {
 // in CI, and starts them in no order: with its two halves and two more, none of them waits.
 var slowTests = map[int][]string{
 	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson", "TestADashboardThroughItsProjectsChanges"},
-	2: {"TestAFunctionGetsItsVariablesInOneApply", "TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline", "TestOpenCallsComeAndGo"},
+	2: {"TestAFunctionGetsItsVariablesInOneApply", "TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline", "TestALoginNameComesAndGoes", "TestALoginNameLeavesAnotherAccountsZone", "TestOpenCallsComeAndGo"},
 	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestACDNThroughItsChanges", "TestWebPagesComeAndGo", "TestLiveUpdatesEndToEnd"},
 	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
 }

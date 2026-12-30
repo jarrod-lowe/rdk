@@ -3,14 +3,17 @@ package kind
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
+	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/dashboard"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
+	"github.com/jarrod-lowe/rdk/internal/kind/externaluserpool"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
@@ -40,12 +43,15 @@ var registry, regErr = buildRegistry(withPolicies(
 	queue.New(),
 	liveupdates.New(),
 	cdn.New(),
+	dnszone.New(),
 	rawterraform.New(),
 	publishedaddresses.New(),
 	externaladdresses.New(),
 	externalapi.New(),
+	externaluserpool.New(),
 	userpool.New(),
 	deploytests.New(),
+	browsertests.New(),
 	typescript.New(),
 	policy.NewAlarms(),
 )...)

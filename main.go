@@ -14,7 +14,10 @@ import (
 //go:embed go.mod
 var goMod []byte
 
-func init() { ownmod.Set(goMod) }
+//go:embed go.sum
+var goSum []byte
+
+func init() { ownmod.Set(goMod, goSum) }
 
 func main() {
 	os.Exit(cmd.Execute())

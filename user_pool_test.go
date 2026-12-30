@@ -143,8 +143,12 @@ var userPoolModuleTests = map[string]string{
     error_message = "the page for adding a passkey is wrong"
   }
   assert {
-    condition     = length(aws_cognito_user_pool_client.test_login) == 0 && output.test_client_ids == {} && output.test_logins == {} && endswith(output.test_logins_arn, ":userpool/test-logins-are-off")
+    condition     = length(aws_cognito_user_pool_client.test_login) == 0 && output.test_client_ids == {} && output.test_logins == {} && output.project_test_logins == {} && endswith(output.test_logins_arn, ":userpool/test-logins-are-off")
     error_message = "a pool without test logins has some"
+  }
+  assert {
+    condition     = length(aws_acm_certificate.login) + length(aws_acm_certificate_validation.login) + length(aws_cognito_user_pool_domain.own) == 0 && output.domain_proof == null && output.domain_address == null
+    error_message = "a pool without a domain name has parts of one"
   }`),
 	"test_logins.tftest.hcl": userPoolTest("apply", `description = "d"
     allow_test_logins = true
@@ -169,6 +173,27 @@ var userPoolModuleTests = map[string]string{
     condition     = output.test_logins_arn == "arn:aws:cognito-idp:ap-southeast-2:123456789012:userpool/ap-southeast-2_ours"
     error_message = "the ARN is not the pool's"
   }`),
+	"for_projects.tftest.hcl": userPoolTest("apply", `description = "d"
+    allow_test_logins = true
+    test_logins = {
+      tester = { scopes = ["api"] }
+      web    = { scopes = ["api"], used_by_projects = ["site", "admin"] }
+      more   = { scopes = ["api"], used_by_projects = ["site"] }
+    }`, `
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state).UserPoolTags == { "a:project" = "demo", Purpose = "d", "rdk:test-logins-for" = "/admin/site/" }
+    error_message = "the tag does not say whose tests may log in"
+  }
+  assert {
+    condition     = keys(output.project_test_logins) == ["more", "web"] && output.project_test_logins["web"] == output.test_logins["web"] && length(output.project_test_logins["web"]) < 512
+    error_message = "other projects do not get the logins that are for them, and no others"
+  }`),
+	"for_projects_off.tftest.hcl": userPoolTest("apply", `description = "d"
+    test_logins = { web = { scopes = ["api"], used_by_projects = ["site"] } }`, `
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state).UserPoolTags == { "a:project" = "demo", Purpose = "d" } && output.project_test_logins == { web = "off" }
+    error_message = "another project's tests can do something where test logins are off, or are not told"
+  }`),
 	"test_logins_off.tftest.hcl": userPoolTest("apply", `description = "d"
     test_logins = { tester = { scopes = ["api"] } }`, `
   assert {
@@ -179,6 +204,50 @@ var userPoolModuleTests = map[string]string{
     condition     = output.test_logins == { tester = "off" } && output.test_logins_arn == "arn:aws:cognito-idp:ap-southeast-2:123456789012:userpool/test-logins-are-off"
     error_message = "the tests are not told that it is off, or their role can still do something"
   }`),
+	"domain.tftest.hcl": strings.Replace(userPoolTest("apply", `description = "Everyone, by invitation"
+    domain_name       = "login.example.com"
+    domain_proved     = "_abc.login.example.com"
+    allow_test_logins = true
+    test_logins       = { tester = { scopes = ["api"] } }`, `
+  assert {
+    condition     = jsondecode(aws_cloudcontrolapi_resource.pool.desired_state).WebAuthnRelyingPartyID == "login.example.com" && length(jsondecode(aws_cloudcontrolapi_resource.pool.desired_state)) == 15
+    error_message = "passkeys do not belong to the name, or something else of the pool is another"
+  }
+  assert {
+    condition = alltrue([for c in aws_acm_certificate.login : c.region == "us-east-1" && c.domain_name == "login.example.com" && c.validation_method == "DNS" && c.tags == tomap({ Purpose = "Everyone by invitation" })]) && length(aws_acm_certificate.login) == 1
+    error_message = "the certificate is not the one that Cognito needs"
+  }
+  assert {
+    condition     = aws_acm_certificate_validation.login[0].region == "us-east-1" && aws_acm_certificate_validation.login[0].validation_record_fqdns == toset(["_abc.login.example.com"])
+    error_message = "nothing waits for the record that proves the certificate"
+  }
+  assert {
+    condition = (aws_cognito_user_pool_domain.own[0].domain == "login.example.com" && aws_cognito_user_pool_domain.own[0].managed_login_version == 2 &&
+    aws_cognito_user_pool_domain.own[0].certificate_arn == aws_acm_certificate.login[0].arn && aws_cognito_user_pool_domain.this.domain == "demo-dev-people")
+    error_message = "the pool does not have both addresses"
+  }
+  assert {
+    condition = (output.login_url == "https://login.example.com" && startswith(output.logout_addresses["web"], "https://login.example.com/logout?") &&
+    startswith(output.passkey_addresses["web"], "https://login.example.com/passkeys/add?") && jsondecode(output.test_logins["tester"]).login_url == "https://login.example.com")
+    error_message = "an address is not at the name"
+  }
+  assert {
+    condition     = output.issuer == "https://issuer-cognito-idp.ap-southeast-2.amazonaws.com/ap-southeast-2_ours"
+    error_message = "the issuer is another, so every API would refuse the tokens"
+  }
+  assert {
+    condition     = output.domain_proof == { name = "_abc.login.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } && output.domain_address == { target = "d1.cloudfront.net", zone_id = "Z2FDTNDATAQYW2" }
+    error_message = "the zone does not get the records to make"
+  }`), `  mock_resource "aws_cognito_user_pool_client" {`, `  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn                       = "arn:aws:acm:us-east-1:123456789012:certificate/1"
+      domain_validation_options = [{ domain_name = "login.example.com", resource_record_name = "_abc.login.example.com.", resource_record_type = "CNAME", resource_record_value = "_def.acm-validations.aws." }]
+    }
+  }
+  mock_resource "aws_cognito_user_pool_domain" {
+    defaults = { cloudfront_distribution = "d1.cloudfront.net", cloudfront_distribution_zone_id = "Z2FDTNDATAQYW2" }
+  }
+  mock_resource "aws_cognito_user_pool_client" {`, 1),
 	"settings.tftest.hcl": userPoolTest("plan", `description = "it@example.com's + \"tests\""
     deletion_protection = false
     login_days          = 7`, `
@@ -327,6 +396,10 @@ func (f *fakePools) cloudControl(action string, in jsonMap) (jsonMap, string) {
 			at, path := in2(typ)[id], strings.Split(strings.TrimPrefix(text(p["path"]), "/"), "/")
 			for _, step := range path[:len(path)-1] {
 				at = at[step].(jsonMap)
+			}
+			if p["op"] == "remove" {
+				delete(at, path[len(path)-1])
+				continue
 			}
 			at[path[len(path)-1]] = p["value"]
 		}
@@ -495,6 +568,15 @@ func TestAUserPoolThroughItsChanges(t *testing.T) {
 		{"shorter logins", func() { module["login_days"] = 7 }, `"RefreshTokenValidity":7`, "0 added, 2 changed, 0 destroyed"},
 		{"a client less", func() { delete(module["clients"].(jsonMap), "cli") }, `DeleteUserPoolClient`, "0 added, 0 changed, 3 destroyed"},
 		{"another description", func() { module["description"] = "Everybody" }, `/UserPoolTags/Purpose`, "0 added, 1 changed, 0 destroyed"},
+		{"a test login", func() {
+			module["allow_test_logins"], module["test_logins"] = true, jsonMap{"web": jsonMap{"scopes": []string{"api"}}}
+		}, `CreateUserPoolClient`, "1 added, 0 changed, 0 destroyed"},
+		{"for another project too", func() { module["test_logins"].(jsonMap)["web"].(jsonMap)["used_by_projects"] = []string{"site"} }, `{\"op\":\"add\",\"path\":\"/UserPoolTags/rdk:test-logins-for\",\"value\":\"/site/\"}`, "0 added, 1 changed, 0 destroyed"},
+		{"for one more", func() {
+			module["test_logins"].(jsonMap)["web"].(jsonMap)["used_by_projects"] = []string{"site", "admin"}
+		}, `/admin/site/`, "0 added, 1 changed, 0 destroyed"},
+		{"for no other", func() { module["test_logins"].(jsonMap)["web"].(jsonMap)["used_by_projects"] = []string{} }, `{\"op\":\"remove\",\"path\":\"/UserPoolTags/rdk:test-logins-for\"}`, "0 added, 1 changed, 0 destroyed"},
+		{"no test login", func() { module["test_logins"] = jsonMap{} }, `DeleteUserPoolClient`, "0 added, 0 changed, 1 destroyed"},
 		{"no protection", func() { module["deletion_protection"] = false }, `INACTIVE`, "0 added, 1 changed, 0 destroyed"},
 	} {
 		s.change()

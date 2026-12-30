@@ -289,6 +289,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 	}
 	ds = append(ds, checkReaders(consumers, lookup, pn.project)...)
+	ds = append(ds, checkSharedLogins(consumers, lookup, pn.project)...)
 
 	g := Graph{}
 	for _, n := range nodes {
@@ -527,6 +528,18 @@ func checkLinks(c parse.Definition, links []Link, byName map[string]parse.Defini
 			Summary: fmt.Sprintf("kind %q reported %q, which is not a registered diagnostic code: %s", c.Kind, fe.Code, fe.Summary)}}
 	}
 	return []diag.Diagnostic{{Code: fe.Code, File: c.File, Field: fe.Field, Summary: fe.Summary, Hint: fe.Hint}}
+}
+
+// WithoutRole reports whether d is of a kind whose definitions have a role only for some connections,
+// and d has none of those.
+func WithoutRole(d parse.Definition, defs []parse.Definition, lookup func(string) (kind.Kind, bool)) bool {
+	k, _ := lookup(d.Kind)
+	c, ok := k.(kind.ConnectedRole)
+	return ok && !slices.ContainsFunc(d.Connections, func(to parse.Connection) bool {
+		return slices.ContainsFunc(defs, func(t parse.Definition) bool {
+			return t.Name == to.Target && slices.Contains(c.RoleForKinds(), t.Kind)
+		})
+	})
 }
 
 // offered is a connection's target with what it offers.

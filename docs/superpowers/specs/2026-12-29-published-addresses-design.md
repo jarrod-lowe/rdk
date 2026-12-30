@@ -38,7 +38,7 @@ addresses:
 | Target | What is published |
 | --- | --- |
 | `http-api` (R4) | `url`, and `arn`, which is how the ARN of each call starts |
-| `user-pool` (R9) | `issuer`, `login-url`, and `<client>-client-id` for each client in its definition. Not the pool's ID, its ARN or its scopes |
+| `user-pool` (R9) | `issuer`, `login-url`, and `<client>-client-id` for each client in its definition. Not the pool's ID, its ARN or its scopes. Since DD-63 also `<login>-test-login`, for each test login with `used_by_projects`: how to log in, in JSON, with the pool's ID in it, or `off` |
 | `queue` (R14, DD-44) | `url`, and `arn`, which a rule of EventBridge needs. Whoever sends also has to be in its `senders` |
 | An event bus (R18) | To be set with it |
 | `terraform` | The outputs that `values` names |

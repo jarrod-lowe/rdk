@@ -253,6 +253,9 @@ global catalogue of typed connections to offers owned by kinds (spec:
 - **The graph is validated:** the target exists and makes an offer, the
   consumer has the capabilities it needs, settings are valid against the offer,
   no resource connects to itself, and key names do not collide.
+- **A domain name is an offer too** (DD-55). A `dns-zone` offers `name`, to a consumer with the capability `domain-name`. Its effect is
+  the full name, and a proof that it is ours. This is the one offer whose wiring runs both ways: the consumer's module gives the records to make back to
+  the zone's module.
 
 **Why.**
 
@@ -488,6 +491,10 @@ There is **no presence divergence**. Similarity is treated as a high-value
 property (staging genuinely tests production, zero structural drift, uniform
 DD-8 pipeline fan-out, identical DD-6 connection graph per env), and is worth
 paying for.
+
+**One exception (DD-55, the user's, 2026-12-30):** how a zone of domain names is reached may decide which DNS parts are made, and nothing
+else may. With `type: none` there is no certificate, no record and no custom domain. A development environment often has no domain, and
+nothing can stand in for one. The deployment file says it, and `rdk apply` repeats it each time.
 
 All white-label / per-environment variation flows through **three value-only
 channels**, none of which change what resources exist:
@@ -2048,7 +2055,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, and 32 since DD-65). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, and 32 since DD-65). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2429,6 +2436,8 @@ those settings.
 - **One name is the pool's and the login address's**, `<project>-<env>-<name>`. It has 63 characters at most, and Cognito refuses
   `aws`, `amazon` and `cognito` anywhere in it. `rdk apply` checks both and says which part to change. Two accounts cannot
   have one address in a Region, so the check for equal names goes over accounts.
+- **A pool can also have a login address of its own**, from a `dns-zone` (DD-55, 2026-12-30). Then the passkeys belong to that name, and the published
+  addresses use it. Cognito's address stays beside it, and so does the issuer. The limits above still hold for Cognito's address.
 - **The pipeline stops a plan that takes away a protected pool or its login address**, before anything changes (`check-deletions.sh`).
   AWS protects the pool alone, and Terraform would first delete the apps and the address. A new name for the pool
   keeps the pool and replaces the address, so it is stopped too. A new name for the project is already refused by
@@ -2486,7 +2495,7 @@ goes wrong when something is replaced. To read the other's Terraform state inste
 - **Only addresses can be published.** Each kind says which values a definition of it has for others (`kind.AddressSource`), from what the
   definition says, as one with more in it can have more to publish. The names are apart from the names of the module's outputs, as
   they are a contract. An API has `url` and `arn`, and so has a queue (DD-44). A user pool has `issuer`, `login-url` and `<client>-client-id` for each client, and neither its own ID
-  or ARN, which are for managing it, nor its scopes. For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
+  or ARN, which are for managing it, nor its scopes. (Since DD-63 it also has `<login>-test-login` for a test login that other projects may use, with the pool's ID in it.) For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
   hold. A bucket, a table, a function and a model are refused: they are not entry points for others.
 - **One definition holds many addresses**, or a project would have a file for each. Its own name is not part of the address, so an
   address can move to another file. For that, one module call, `rdk_published_addresses`, has what every definition publishes, by
@@ -2823,13 +2832,13 @@ client credentials, and not a made-up person's. Test logins are off in productio
 `docs/superpowers/specs/2026-12-30-test-login-design.md`.
 
 - **`test_logins` in a `user-pool`** are apps that no person can log in to. They are apart from `clients`, in the definition and in the module's outputs, and
-  are never published.
+  are never published. (Since DD-63 one with `used_by_projects` is, for the tests of those projects.)
 - **`allow_test_logins` is on in the default policy, and off for `prod`.** Only a policy can say it, so nobody turns it on in production by writing it in a
   definition. Where it is off the app does not exist, so there is nothing to steal.
 - **No secret that works is kept.** Cognito makes a first one, and it is in Terraform's state. So straight after an apply, also a failed one, the pipeline
   gives the app another that nobody sees, and deletes the first. A run of the tests makes one, gets a token and deletes it. A failure to replace the first fails
   the deployment.
-- **Only `deploy-tests` can connect to a test login** (`test_login`). They can then name calls that take a login, which `rdk apply` refuses without a test login
+- **Only `deploy-tests` can connect to a test login** (`test_login`), and since DD-63 `browser-tests`. They can then name calls that take a login, which `rdk apply` refuses without a test login
   that has the scope. A function still cannot name one.
 - **An API takes its pool's test logins without being told**, with the same check of the scope. The function sees the same `Login`.
 - **A scope that only a test login may ask for is refused**, as before (`api-scope-no-client`): where test logins are off, nobody could make the call.
@@ -2850,7 +2859,7 @@ each run: its ID changes, and the API's check with it.
 - **A test login counts as a recent login**, as its token says that the login was when it was made.
 - **A token works for up to 15 minutes** and cannot be cancelled. It can do what its scopes allow to an app that is nobody's.
 - **Merged code can use the test login** for all that its scopes allow, as the tests are the project's own code.
-- Tests in a repository without the pool cannot log in yet.
+- Tests in a repository without the pool can log in since DD-63 if they are `browser-tests`. `deploy-tests` still cannot.
 
 ## DD-50 — What an OpenAPI document has to say
 
@@ -2994,6 +3003,47 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 - **The apply role can read any CloudWatch metric in the account** (`cloudwatch:GetMetricData`), as AWS asks for that before it starts a plan. They are
   numbers only.
 - *(Superseded by DD-65.)* **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
+
+---
+
+## DD-55 — Domain names
+
+**Decision (the user's, 2026-12-30).** `kind: dns-zone` holds a domain for each environment, and what uses it asks it for a name. The design is
+`docs/superpowers/specs/2026-12-30-domain-names-design.md`. A user pool is the first that can ask.
+
+- **A name is a connection, and a domain is a value of the deployment.** The definition says `login`. The deployment file says what the zone is, in
+  `dns_zones`, as a domain belongs to one copy of the project (DD-19).
+- **A zone is `route53`, `by-role` or `none`** in each environment. `by-role` names two roles in the deployment file, as nobody can tell their names from an
+  account number. They may be in the environment's own account, as one environment can be there while another is not.
+- **`none` leaves out the DNS parts**, which is the one exception to DD-9.
+- **A name always has a certificate**, in the Region that the using resource needs. The kind that uses the name makes it. The zone's module makes every record.
+- **Each zone has a provider of its own.** It uses the zone's role if there is one, and only that zone's module gets it. So nothing else can be made
+  with the role by mistake.
+- **A session with a role is limited to this environment's names**, and the old ones that it is to delete, as one write role can serve several environments. This stops mistakes. It does not stop someone who
+  changes the pipeline's code on purpose. Only separate roles do.
+- **The two modules use each other's outputs without a cycle.** The proofs and the addresses are two inputs of the zone's module. The order is the certificate,
+  its proof, the custom domain, and its address.
+- **No name twice, and none inside another.** The record that proves the outer one is `_x.<name>`, and the permission for it could reach the inner one's.
+- **A record that exists already is never taken over.** Terraform creates each record, and does not write over one. The pipeline looks before that, but for the
+  record that proves a certificate: its name is not known in the first plan, so Terraform may refuse it only in the deployment.
+
+**Not chosen.** One type with an optional role, as the two need different settings and different people. A certificate as a definition of its own, as nothing here
+wants a name without one. Asking AWS for the zone in `rdk apply` (rule 2).
+
+**Residual risk / still open.**
+
+- **Tried in AWS on 30 December 2026,** and the design says what it showed. Not tested: GitHub's pipeline, a login with a passkey, and `dns-roles.sh` run again after a name has gone.
+  The test cost about US$0.31.
+- **Cognito needs `cloudfront:UpdateDistribution` on a distribution of AWS's own**, which nobody knows before. The role has it for every distribution, but only when Cognito asks
+  (`aws:CalledVia`, measured), and never for one with another project's or environment's tags. CloudTrail showed every such call of the test's roles coming by way of
+  `cognito-idp.amazonaws.com`, also in a deployment with this narrowed permission.
+- **A change of a name needs `bootstrap.sh` twice**, and `dns-roles.sh` for `by-role`: before the deployment, and after it to drop the old name. The session with
+  a role gets the old names from the scripts (`leaving`), so that Terraform can delete their records.
+- **About 8 names of 30 characters fit in one `by-role` zone**, as AWS takes 2,048 characters for a session's policy. `rdk apply` refuses more, and two
+  definitions can have one domain.
+- **A definition that goes while its records exist stops the deployment**, as Terraform then has no provider for them. The README says which goes first.
+- **`rdk explain` says nothing of names.**
+- **Nothing checks roles of the owner's own for a `by-role` zone**, such as whether the one that reads can write.
 
 ---
 
@@ -3341,7 +3391,7 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 - **If the function does not answer, that sends a message too**, as nobody watches the CDN then. An error is never a 0.
 - **Answers in the 400s are a graph and no alarm**, as anyone can ask for a path that is not there.
 - **`RolesVersion` is 32.** The boundary lets a role read any number of the account (`cloudwatch:GetMetricStatistics`), as AWS has no resource for it. No connection grants it, and `access`
-  with it needs approval as before. rdk's own part of the boundary is 3,779 of 6,144 characters (was 3,683), and `roles.yaml` 42,089 of 51,200 bytes. The deploy roles have nothing new.
+  with it needs approval as before. rdk's own part of the boundary is 4,191 of 6,144 characters (was 4,095), and `roles.yaml` 43,679 of 51,200 bytes. The deploy roles have nothing new.
 
 **Not chosen.**
 
@@ -3355,6 +3405,75 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 - **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
 - **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
 - **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
+
+---
+
+## DD-63 — Tests of a site in a browser
+
+**Decision (the user's, 2026-12-30).** A new kind, `browser-tests`, connects to one `cdn`. After each deployment the pipeline opens that site in a real browser, and runs the project's own
+Playwright tests, in TypeScript. If they fail in development or stage, production is not deployed. The design is
+`docs/superpowers/specs/2026-12-30-browser-tests-design.md`. It has three parts, and all are built.
+
+**Why.** The tests of an API (DD-45) pass while the page is empty. Only a browser finds a script that is missing, an exception, or a rule of the browser (CORS, CSP) that is wrong.
+
+- **TypeScript with Playwright** (the user's). It drives a real Chromium, and the app is in the same language.
+- **The tests run in the box of DD-52, with a browser in it.** Playwright is npm code, and so is what a project could add one day. The container has no network, no credentials of AWS or GitHub, and nothing of the computer but
+  the tests and Playwright, which it cannot change.
+- **The way out is a relay in a second container,** the only one with a network. A socket in a small volume in memory joins the two, as in `typescript.sh dev`. The relay passes a connection only if its host and port are on the list, and
+  names each that it refuses in the log.
+- **The list is the site, and the `settings_allowed_addresses` of its app,** for the type of the environment. A definition has said by then where the app may send what people type, so there is no second list to keep right. A site with
+  other files, and an app without settings, get the site alone.
+- **The first test fails if the page asks for another address.** That is a fault in the app, or in the list.
+- **Nothing answers in the place of a server.** In a trial, answers from Playwright itself approved every cross-site check, which hid a mistake in the API.
+- **Chromium's own sandbox is off.** It needs rights that the container does not have. The container is the wall instead, and it opens only the project's own site.
+- **The browser is Microsoft's image, by its hash.** Playwright works only with the browser of its own version. So `scripts/update-versions.sh` raises the package and the image together, and a test holds the two to one version.
+- **One more try, with a warning.** A page over the internet fails at times for no fault of its own. A warning says so, and the deployment goes on.
+- **Text only comes out.** A trace always holds the tokens that the page used, and anyone can download it from a public repository. So there are no traces, reports or pictures in the pipeline. On a laptop `--screenshots` keeps pictures.
+- **Without a login the kind makes nothing in AWS.** With one it makes a role, by the module of `deploy-tests`: the same trust, and leave for the secrets of the pool's test logins alone (DD-49).
+- **For a login of the project's own pool the roles stay as they are.** The boundary has had that leave since DD-49.
+
+**Logging in** (the user's: the tests do not open Cognito's own pages).
+
+- **A definition may name one test login of a pool in the project.** It gets that login's real token, so the API and its check are as in real use.
+- **rdk stands in for the login pages, inside the container.** The browser's connections to the login's host end there, at a program of rdk's that answers as Cognito does for a login with a code and PKCE, for new tokens, for revoking
+  one and for logging out. It answers other sites' scripts (CORS) only where Cognito does. The app's own code runs unchanged. The relay passes nothing to that host, whatever the app may use.
+- **Not Playwright's own way to answer a request,** as that approves every cross-site check.
+- **The browser trusts the stand-in by the hash of its key,** which is made in the container for each run. Nothing else gets that trust, and nothing outside knows the key.
+- **The ID token has no signature.** Nobody but Cognito can make one, and a test login gets no ID token at all.
+- **npm code is never within reach of a token of AWS or GitHub.** The script gets the credentials outside the container, in a process of their own that ends before the tests begin. They are in no file that the container sees and in no
+  variable of the command that starts it. The access token goes in by a variable whose value is in no argument.
+- **DD-49's own code gets the token,** in a small Go program. It is a module of its own in the project, so that a project without Go code gets no `go.mod`, and the job sets up Go only if there is one.
+- **The token is taken out of all text that leaves the container,** and GitHub masks it as well. It is asked for last, just before the tests, as it is good for 15 minutes. The tests have 10.
+- **Both jobs have GitHub's token for AWS, and the GitHub environment, also where no test logs in.** A job says that before it runs. The script takes the token out of the variables of all that it starts.
+
+**Another project's login** (the third part).
+
+- **The project with the pool says who may use a test login,** in its `used_by_projects`. All those names become one tag on the pool, `rdk:test-logins-for`, and the permissions boundary of the other project's roles looks for its own name in it. So
+  leave needs a change in both projects. The environment has to have the same name.
+- **The names have a slash on both sides,** as `/acme-admin/acme-web/`, so none matches a part of another.
+- **Where test logins are off there is no tag,** and so nobody else gets in.
+- **What the tests need is published** (DD-43), as one value for each such login: the pool's ID, the app's ID and the address of the login pages, or `off`. None is secret. Other test logins are still not published.
+- **A new kind, `external-user-pool`,** reads it. A missing login stops the plan, unlike a missing address, as the role needs the pool's ARN. The module builds that with this account and Region, whatever the other project says.
+- **A list that nothing publishes is refused,** and not only warned about: both definitions are in one repository, and without the second the first does nothing.
+- **`RolesVersion` is 26,** for every repository, whether or not it uses this, as they share one template. The boundary's own part is 412 characters longer.
+- **Not for `deploy-tests` yet.** rdk refuses a call with a login token through an `external-api`, and opening that needs more than this.
+
+**Not chosen.** The real login pages, with a person made up for tests: DD-49 says why. A certificate from `openssl`: the one on macOS differs, and a key made outside would have to go in. Go with a driver for browsers: the user chose TypeScript. A network of Docker's that leads only to some hosts: Docker and Podman have none that goes by name. The runner's own Chrome, which changes when GitHub likes.
+
+**Residual risk / still open.**
+
+- **The relay cannot see a path,** so an allowed address with a path allows all of its host here.
+- **A bad version of Playwright could say that tests passed,** as it says itself how they ended. It is rdk's package, with a hash and at least 7 days old.
+- **A fault in Docker or Linux** can let code out of a container, as in DD-52. In the pipeline it would find a runner that can use the tests' role: that can get tokens of the test login, and no more.
+- **Code in the container has the access token,** and could print it in a form that nothing recognises. It is then good for the rest of 15 minutes, for what the test login may do, and by default not in production.
+- **A live test in AWS passed** on 31 December 2026, and the design lists what it showed. Not tested: a run in GitHub, and what no test of this kind can show: Cognito's own pages, passkeys, the return addresses, and an app that checks the
+  signature of its ID token.
+- **A picture that `--screenshots` keeps can show the token,** if the page does. That is on a laptop only.
+- **A project that a pool names can use all its test logins,** and not only the one that names it. AWS cannot limit the leave to one app.
+- **Any role of the named project could be given that leave** by its own Terraform, and not only the role of its tests. The review of its pull requests is the check.
+- **Any project in the account can read the pool's ID and the app's ID** of a shared login. Neither lets anyone in.
+- **One account only,** as with all that is published.
+- The rest is in the [backlog](backlog.md#tests-in-a-browser-what-is-left).
 
 ---
 
@@ -3400,9 +3519,11 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
+| — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: a change of a name needs two bootstraps |
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — A page that hears what is not for it (new) | DD-60: a check in Go for each channel, which refuses until it is written and whenever it fails; residual: it runs once, so someone who loses access hears more until the connection ends |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
+| — A page that is empty though its API works (new) | DD-63: the pipeline opens the site in a real browser after each deployment; residual: only in Chromium, and without Cognito's own login pages |
 | — A web page that may use what it should not (new) | DD-57: each page is listed in full, by type of environment, and none on the developer's own computer in `prod`; residual: CORS holds back browsers only |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |

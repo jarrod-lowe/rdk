@@ -4,74 +4,75 @@ package diag
 // than scattered per package so that uniqueness and documentation coverage are
 // both testable — see codes_test.go and docs/errors.md.
 const (
-	CodeInvalidYAML        = "invalid-yaml"
-	CodeEmptyFile          = "empty-file"
-	CodeMissingKind        = "missing-kind"
-	CodeKindNotString      = "kind-not-string"
-	CodeEmptyKind          = "empty-kind"
-	CodeUnknownKind        = "unknown-kind"
-	CodeUnknownField       = "unknown-field"
-	CodeMissingField       = "missing-field"
-	CodeFieldNotString     = "field-not-string"
-	CodeEmptyField         = "empty-field"
-	CodeFieldNotIdentifier = "field-not-identifier"
-	CodeTemplateSyntax     = "template-syntax"
-	CodeFieldNotInt        = "field-not-int"
-	CodeFieldNotBool       = "field-not-bool"
-	CodeIntOutOfRange      = "int-out-of-range"
-	CodeBadTypeRef         = "bad-type-ref"
-	CodeUnknownAWSType     = "unknown-aws-type"
-	CodeMultiDocument      = "multi-document"
-	CodeDuplicateName      = "duplicate-name"
-	CodeConfigCardinality  = "config-cardinality"
-	CodeDirInDefs          = "dir-in-defs"
-	CodeWrongExtension     = "wrong-extension"
-	CodeUnprocessableFile  = "unprocessable-file"
-	CodeSetAside           = "set-aside"
-	CodeEditorArtifact     = "editor-artifact"
-	CodeIgnoredByGit       = "ignored-by-git"
-	CodeMachineFile        = "machine-file"
-	CodeReadDefsDir        = "read-defs-dir"
-	CodeReadFile           = "read-file"
-	CodeGitInit            = "git-init"
-	CodeGitUnusable        = "git-unusable"
-	CodeWriteManagedDir    = "write-managed-dir"
-	CodePublishFailed      = "publish-failed"
-	CodeScratchNotRemoved  = "scratch-not-removed"
-	CodeScratchTarget      = "scratch-target"
-	CodeStateInManagedDir  = "state-in-managed-dir"
-	CodeUnsafePath         = "unsafe-path"
-	CodeSeedNotAFile       = "seed-not-a-file"
-	CodeSeedFailed         = "seed-failed"
-	CodeInterrupted        = "interrupted"
-	CodeApplyComplete      = "apply-complete"
-	CodeInitComplete       = "init-complete"
-	CodeVersion            = "version"
-	CodeInternal           = "internal"
-	CodeInvalidFlag        = "invalid-flag"
-	CodeApplyLocked        = "apply-locked"
-	CodeLockMismatch       = "lock-mismatch"
-	CodeLockTarget         = "lock-target"
-	CodeLockLost           = "lock-lost"
-	CodeLockNotReleased    = "lock-not-released"
-	CodeLockNotDurable     = "lock-not-durable"
-	CodeLockHeld           = "lock-held"
-	CodeUnlocked           = "unlocked"
-	CodeOutputFailed       = "output-failed"
-	CodeModulePathUnknown  = "module-path-unknown"
-	CodeModuleIgnored      = "module-ignored"
-	CodeGoModMissing       = "go-mod-missing"
-	CodeGoModInvalid       = "go-mod-invalid"
-	CodeGoModIncomplete    = "go-mod-incomplete"
-	CodeStringTooLong      = "string-too-long"
-	CodeBadLambdaName      = "bad-lambda-name"
-	CodeOrphanedHandler    = "orphaned-handler"
-	CodeHandlersUnreadable = "handlers-unreadable"
-	CodeHandlerOutdated    = "handler-outdated"
-	CodeBadDeployTestsName = "bad-deploy-tests-name"
-	CodeOrphanedDeployTest = "orphaned-deploy-tests"
-	CodeDeployTestOutdated = "deploy-tests-outdated"
-	CodeOrphanedTypeScript = "orphaned-typescript"
+	CodeInvalidYAML         = "invalid-yaml"
+	CodeEmptyFile           = "empty-file"
+	CodeMissingKind         = "missing-kind"
+	CodeKindNotString       = "kind-not-string"
+	CodeEmptyKind           = "empty-kind"
+	CodeUnknownKind         = "unknown-kind"
+	CodeUnknownField        = "unknown-field"
+	CodeMissingField        = "missing-field"
+	CodeFieldNotString      = "field-not-string"
+	CodeEmptyField          = "empty-field"
+	CodeFieldNotIdentifier  = "field-not-identifier"
+	CodeTemplateSyntax      = "template-syntax"
+	CodeFieldNotInt         = "field-not-int"
+	CodeFieldNotBool        = "field-not-bool"
+	CodeIntOutOfRange       = "int-out-of-range"
+	CodeBadTypeRef          = "bad-type-ref"
+	CodeUnknownAWSType      = "unknown-aws-type"
+	CodeMultiDocument       = "multi-document"
+	CodeDuplicateName       = "duplicate-name"
+	CodeConfigCardinality   = "config-cardinality"
+	CodeDirInDefs           = "dir-in-defs"
+	CodeWrongExtension      = "wrong-extension"
+	CodeUnprocessableFile   = "unprocessable-file"
+	CodeSetAside            = "set-aside"
+	CodeEditorArtifact      = "editor-artifact"
+	CodeIgnoredByGit        = "ignored-by-git"
+	CodeMachineFile         = "machine-file"
+	CodeReadDefsDir         = "read-defs-dir"
+	CodeReadFile            = "read-file"
+	CodeGitInit             = "git-init"
+	CodeGitUnusable         = "git-unusable"
+	CodeWriteManagedDir     = "write-managed-dir"
+	CodePublishFailed       = "publish-failed"
+	CodeScratchNotRemoved   = "scratch-not-removed"
+	CodeScratchTarget       = "scratch-target"
+	CodeStateInManagedDir   = "state-in-managed-dir"
+	CodeUnsafePath          = "unsafe-path"
+	CodeSeedNotAFile        = "seed-not-a-file"
+	CodeSeedFailed          = "seed-failed"
+	CodeInterrupted         = "interrupted"
+	CodeApplyComplete       = "apply-complete"
+	CodeInitComplete        = "init-complete"
+	CodeVersion             = "version"
+	CodeInternal            = "internal"
+	CodeInvalidFlag         = "invalid-flag"
+	CodeApplyLocked         = "apply-locked"
+	CodeLockMismatch        = "lock-mismatch"
+	CodeLockTarget          = "lock-target"
+	CodeLockLost            = "lock-lost"
+	CodeLockNotReleased     = "lock-not-released"
+	CodeLockNotDurable      = "lock-not-durable"
+	CodeLockHeld            = "lock-held"
+	CodeUnlocked            = "unlocked"
+	CodeOutputFailed        = "output-failed"
+	CodeModulePathUnknown   = "module-path-unknown"
+	CodeModuleIgnored       = "module-ignored"
+	CodeGoModMissing        = "go-mod-missing"
+	CodeGoModInvalid        = "go-mod-invalid"
+	CodeGoModIncomplete     = "go-mod-incomplete"
+	CodeStringTooLong       = "string-too-long"
+	CodeBadLambdaName       = "bad-lambda-name"
+	CodeOrphanedHandler     = "orphaned-handler"
+	CodeHandlersUnreadable  = "handlers-unreadable"
+	CodeHandlerOutdated     = "handler-outdated"
+	CodeBadDeployTestsName  = "bad-deploy-tests-name"
+	CodeOrphanedDeployTest  = "orphaned-deploy-tests"
+	CodeDeployTestOutdated  = "deploy-tests-outdated"
+	CodeOrphanedBrowserTest = "orphaned-browser-tests"
+	CodeOrphanedTypeScript  = "orphaned-typescript"
 
 	CodeFieldNotInChoices           = "field-not-in-choices"
 	CodeNotSupportedYet             = "not-supported-yet"
@@ -165,6 +166,8 @@ const (
 	CodePoolAddress                 = "pool-address"
 	CodePoolScopeUnknown            = "pool-scope-unknown"
 	CodePoolTestLoginsPolicy        = "pool-test-logins-policy"
+	CodePoolLoginOwnProject         = "pool-test-login-own-project"
+	CodePoolLoginUnpublished        = "pool-test-login-unpublished"
 	CodeTableNoCeiling              = "table-no-ceiling"
 	CodeTableProvisioned            = "table-provisioned"
 	CodeEnvironmentTypeUnknown      = "environment-type-unknown"
@@ -184,6 +187,16 @@ const (
 	CodeDeploymentEnvironmentUnknown = "deployment-environment-unknown"
 	CodeDeploymentAlarmTopicRegion   = "deployment-alarm-topic-region"
 	CodeDeploymentAlarmTopicMissing  = "deployment-alarm-topic-missing"
+	CodeDeploymentZoneMissing        = "deployment-zone-missing"
+	CodeDeploymentZoneUnknown        = "deployment-zone-unknown"
+	CodeDeploymentZoneSettings       = "deployment-zone-settings"
+	CodeDeploymentZoneRole           = "deployment-zone-role"
+	CodeDeploymentZonePartition      = "deployment-zone-partition"
+	CodeDeploymentZoneNone           = "deployment-zone-none"
+	CodeDomainNameTwice              = "domain-name-twice"
+	CodeDomainNameUnknown            = "domain-name-unknown"
+	CodeDomainNameTooLong            = "domain-name-too-long"
+	CodeDomainNamesTooMany           = "domain-names-too-many"
 	CodeDeploymentMissingForOrigin   = "deployment-missing-for-origin"
 	CodeDeploymentIDsMissing         = "deployment-ids-missing"
 	CodeFieldMoved                   = "field-moved"
@@ -308,7 +321,7 @@ var all = []string{
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
 	CodeGoModMissing, CodeGoModInvalid, CodeGoModIncomplete, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable, CodeHandlerOutdated,
-	CodeBadDeployTestsName, CodeOrphanedDeployTest, CodeDeployTestOutdated, CodeOrphanedTypeScript, CodeConnectionTargetRefused, CodeConnectionMissing,
+	CodeBadDeployTestsName, CodeOrphanedDeployTest, CodeDeployTestOutdated, CodeOrphanedTypeScript, CodeConnectionTargetRefused, CodeConnectionMissing, CodeOrphanedBrowserTest,
 	CodeFieldNotInChoices, CodeNotSupportedYet, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
@@ -325,10 +338,12 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
-	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryUnused, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodePoolAddress, CodePoolScopeUnknown, CodePoolTestLoginsPolicy, CodeTableAttributeTwice, CodeTableNoCeiling, CodeTableProvisioned, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
+	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryUnused, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodePoolAddress, CodePoolScopeUnknown, CodePoolTestLoginsPolicy, CodePoolLoginOwnProject, CodePoolLoginUnpublished, CodeTableAttributeTwice, CodeTableNoCeiling, CodeTableProvisioned, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown, CodeDeploymentAlarmTopicRegion, CodeDeploymentAlarmTopicMissing,
+	CodeDeploymentZoneMissing, CodeDeploymentZoneUnknown, CodeDeploymentZoneSettings, CodeDeploymentZoneRole, CodeDeploymentZonePartition, CodeDeploymentZoneNone,
+	CodeDomainNameTwice, CodeDomainNameUnknown, CodeDomainNameTooLong, CodeDomainNamesTooMany,
 	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown, CodeReferenceKind,
@@ -354,11 +369,12 @@ var all = []string{
 // apply. It must match the Warnings section of docs/errors.md (a test checks).
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeIgnoredByGit: true, CodeMachineFile: true,
-	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true, CodeHandlerOutdated: true, CodeOrphanedDeployTest: true, CodeDeployTestOutdated: true, CodeOrphanedTypeScript: true,
+	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true, CodeHandlerOutdated: true, CodeOrphanedDeployTest: true, CodeDeployTestOutdated: true, CodeOrphanedBrowserTest: true, CodeOrphanedTypeScript: true,
 	CodeEnvironmentSizeUnchecked: true, CodeLimitPolicyUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
 	CodeMovesUnchecked:             true,
 	CodeDeploymentMissingForOrigin: true,
+	CodeDeploymentZoneNone:         true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
 	CodeGlacierRemovedEarly: true, CodeTableProvisioned: true,

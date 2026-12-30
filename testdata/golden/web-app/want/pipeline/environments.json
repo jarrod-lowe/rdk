@@ -7,7 +7,7 @@
       "account_name": "workloads-dev",
       "state_key": "acme/dev/terraform.tfstate",
       "stack": "acme-dev-rdk-bootstrap",
-      "roles_template_sha256": "d156bb0b934f3e77e5ea6cfaf8b02059e2051fe7e955094a2132046766963d0c",
+      "roles_template_sha256": "082439a42983520e92dd42a48ce219348e3a0dc463a2f78d6be561121972c055",
       "roles_version": 32,
       "plan_role": "acme-dev-rdk-plan",
       "apply_role": "acme-dev-rdk-apply",
@@ -23,7 +23,7 @@
       "account_name": "workloads-prod",
       "state_key": "acme/prod/terraform.tfstate",
       "stack": "acme-prod-rdk-bootstrap",
-      "roles_template_sha256": "d156bb0b934f3e77e5ea6cfaf8b02059e2051fe7e955094a2132046766963d0c",
+      "roles_template_sha256": "082439a42983520e92dd42a48ce219348e3a0dc463a2f78d6be561121972c055",
       "roles_version": 32,
       "plan_role": "acme-prod-rdk-plan",
       "apply_role": "acme-prod-rdk-apply",
@@ -43,6 +43,9 @@
   ],
   "production": [
     "prod"
+  ],
+  "test_login_pools": [
+    "people"
   ],
   "published_apps": [
     {
@@ -65,6 +68,17 @@
           ]
         }
       }
+    }
+  ],
+  "browser_tests": [
+    {
+      "name": "logged-in",
+      "app": "web",
+      "login": true
+    },
+    {
+      "name": "pages",
+      "app": "web"
     }
   ]
 }

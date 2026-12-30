@@ -10,7 +10,7 @@ rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS its
 it writes files, you review and commit them, and the pipeline deploys them. The
 directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
 rdk's too: `rdk fetch` keeps copies of other projects' documents there. The code in
-`handlers/`, `typescript/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
+`handlers/`, `typescript/`, `deploy-tests/`, `browser-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
 
@@ -1351,7 +1351,8 @@ clients:
 - **No app that people use has a secret.** The app logs in with a code and PKCE. The tests after a deployment can have
   [a login of their own](#let-the-tests-log-in).
 - **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
-- **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
+- **Rename nothing once people have passkeys.** A passkey belongs to the login address. Without
+  [a name of your own](#log-in-at-a-name-of-your-own), that has the names of the
   project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
   every passkey is useless.
   - **A new name for the pool** is stopped by the pipeline while the pool has deletion protection.
@@ -1359,8 +1360,71 @@ clients:
   - **A new name for an environment is not stopped.** The new environment starts empty, with a new pool that has no
     people in it. The old environment stays in AWS with its pool, and nothing manages it.
 
-Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
+Every pool has that address, also beside a name of its own. Cognito refuses `aws`, `amazon` and `cognito` anywhere in it, and it has at most 63 characters before `.auth`.
 All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.
+
+### Log in at a name of your own
+
+People can log in at `login.example.com` in place of Cognito's address. A zone holds the domain. This is `rdk/public.yaml`:
+
+```yaml
+kind: dns-zone
+name: public
+description: Where our names live
+```
+
+The pool asks it for a name, in `rdk/people.yaml`:
+
+```yaml
+connections:
+  public: [{ name: login }]
+```
+
+The deployment file says what the zone is in each environment. A new `dns-zone` needs an entry in every one:
+
+```yaml
+environments:
+  dev:
+    region: ap-southeast-2
+    dns_zones:
+      public: { type: none }
+  test:
+    region: ap-southeast-2
+    dns_zones:
+      public: { type: route53, domain: test.example.com }
+  prod:
+    region: ap-southeast-2
+    dns_zones:
+      public:
+        type: by-role
+        domain: example.com
+        read_role: arn:aws:iam::111122223333:role/dns-read
+        write_role: arn:aws:iam::111122223333:role/dns-write
+```
+
+| Type | What it is | What it needs |
+| --- | --- | --- |
+| `route53` | A public zone of Route 53 in the environment's own account | `domain`. `zone_id` too, if the account has several zones of that name |
+| `by-role` | A zone of Route 53 that is reached through two roles, usually in another account | `domain`, `read_role` and `write_role`. `zone_id` too, if you made the roles yourself |
+| `none` | No domain. Cognito's address stays, and `rdk apply` says so each time | Nothing |
+
+- **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
+  does not fit, add `names: { login: signin.example.com }` to the zone's entry.
+- **rdk makes the certificate, the record that proves it, and the address record.** It never makes, changes or deletes the zone.
+- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. Add
+  one yourself.
+- **Choose the name before people have passkeys.** A passkey made at one address does not work at another. Cognito's address goes
+  on working beside the new name, for passwords.
+- **A record that exists already is never taken over.** The deployment stops. Find out whose it is, as another project may use it, and
+  choose another name if so.
+- **The plan uses the `read_role`, and a deployment the `write_role`,** so they cannot be the same role. Terraform asks for a session with
+  the write role that can change only this environment's names.
+- **A name can be used once,** and none can be inside another, such as `a.login.example.com` beside `login.example.com`.
+- **To change or remove a name,** change the files and run `rdk apply`. An administrator then runs `bootstrap.sh`, and `dns-roles.sh` too for
+  `by-role`, which let the pipeline use the new name, and the old one while it has a record. Deploy, and run them
+  again to drop the old name. While the pool has deletion protection the pipeline stops such a change, as people's passkeys go with the name.
+- **To remove a zone,** first remove the connections to it, and deploy. Then remove its definition, and its entries in the deployment
+  file. The other order fails, as Terraform needs the zone to delete the records in it.
 
 ### What each app has to do
 
@@ -1394,14 +1458,14 @@ The function gets these variables, with the values of the environment that it is
 | Variable | What it is |
 | --- | --- |
 | `PEOPLE_ISSUER` | Who the pool's tokens are from |
-| `PEOPLE_LOGIN_URL` | The address of the login pages, with no slash after it |
+| `PEOPLE_LOGIN_URL` | The address of the login pages, with no slash after it. It is the pool's [own name](#log-in-at-a-name-of-your-own) if it has one |
 | `PEOPLE_WEB_CLIENT_ID`, `PEOPLE_CLI_CLIENT_ID` | The ID of each app that you named |
 | `PEOPLE_WEB_SCOPES`, `PEOPLE_CLI_SCOPES` | The scopes that the app can ask for, as it sends them at a login: `openid notes/api` |
 
 - **None of this is secret,** and the function may do nothing in the pool: it cannot see people, or change anything.
 - **The names begin with the pool's.** A dash in the name of a pool or an app is an underscore.
 - **They count towards the 4 KB** that Lambda allows for all variables of a function.
-- **A function cannot have a test login.** Only [the tests after a deployment](#let-the-tests-log-in) can.
+- **A function cannot have a test login.** Only [the tests after a deployment](#let-the-tests-log-in) can, and [those in a browser](#log-in-to-the-site).
 - **A module of yours can connect in the same way,** and gets the values in `var.people`, such as `var.people.web_client_id`.
 
 ### How long a login lasts
@@ -1696,6 +1760,147 @@ refusal without a login.
 - **Each token costs less than a US cent.** A run needs one for each test login.
 - **On your own computer** your AWS login must also be allowed to add, list and delete the secrets of the pool's apps.
 
+## Test the site in a browser
+
+These tests open your site in a real browser after each deployment, with [Playwright](https://playwright.dev) and Chromium. So they find what only a
+browser shows: an empty page, a script that is not there, an API that the page may not call. `rdk/pages.yaml` names the
+[CDN](#show-a-buckets-files-as-a-website) that serves the site:
+
+```yaml
+kind: browser-tests
+name: pages
+description: Checks that the site opens after each deployment
+connections:
+  site: [{}]
+```
+
+`rdk apply` writes a first test, `browser-tests/pages/opens.spec.ts`, once, and then that file is yours. It checks that the page answers, shows
+some text and throws no error, and that all its scripts and styles load. For a page made only of pictures, change the test. Add more of your
+own, there or in other files whose names end in `.spec.ts`:
+
+```ts
+import { expect, test } from "../../rdk-managed/browser-tests/rdk.ts";
+
+test("a thread opens", async ({ page, environment, problems }) => {
+  test.skip(environment.type === "prod", "there are no invented threads in production");
+  await page.goto("/threads/a1");
+  await expect(page.getByRole("heading")).toHaveText("Hello");
+  expect(await problems()).toEqual([]);
+});
+```
+
+- **The pipeline runs them beside the [tests of the API](#test-what-was-deployed),** after it has deployed each environment. If they fail in `dev` or `stage`,
+  production is not deployed. In production a failure undoes nothing, and marks the run as failed.
+- **`rdk.ts` has all that `@playwright/test` has,** and three things more. One is for [logging in](#log-in-to-the-site). `environment` has the `name` and the `type` of the environment. `problems()` waits until
+  the page is quiet, and lists what went wrong in it. Playwright comes with rdk, and the tests can use no other package.
+- **A test that fails is tried once more.** If it then passes, the log has a warning, and the deployment goes on.
+- **They run in a container with no network, and no credentials of AWS or GitHub.** A small relay in another container passes connections to two places only: the site, and the
+  `settings_allowed_addresses` of [the app](#settings-that-differ-between-environments) that it serves. The log names every other host that was asked for.
+  Only the host and the port count, and not the path, as the relay cannot see that.
+- **Only text comes out:** what passed, and what was wrong. There are no pictures and no traces in the pipeline, as anyone can read those of a public repository.
+- **The tests of a definition have 10 minutes,** and the job has 30 for each environment. The job fails if there are no tests, or if all of them were skipped, but for
+  production, where that is allowed.
+- **`ts-lint` checks their format and their types,** and `rdk-managed/pipeline/typescript.sh format browser-tests/pages` corrects the format.
+
+They run from your own computer too, with Docker Desktop, Colima or Podman. The first time, it downloads the browser, which is about 1 GB. Your AWS
+login is used only to read the address of the site:
+
+```sh
+rdk-managed/pipeline/browser-tests.sh dev --screenshots
+```
+
+`--screenshots` keeps a picture of each failure in `.rdk/browser-tests/pages/`, which git ignores.
+
+### Log in to the site
+
+Give the user pool [a test login](#let-the-tests-log-in), and connect the tests to it too, as in `rdk/members.yaml`:
+
+```yaml
+kind: browser-tests
+name: members
+description: Checks what the site shows to someone who logs in
+connections:
+  site: [{}]
+  people: [{ test_login: tester }]
+```
+
+`rdk apply` then writes a second test, `browser-tests/members/logs-in.spec.ts`. It is skipped until you have said in it which button to press, and what the page
+shows to someone who is logged in. A comment at each place says what to change.
+
+A test that logs in asks for `login`. When the app sends the browser to Cognito's login pages, rdk answers in their place, inside the container, and sends it
+straight back. From there on all is real: your app's own code gets the token, and calls the real API with it.
+
+```ts
+test("my threads are there", async ({ page, login }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("list", { name: "Threads" })).toBeVisible();
+});
+```
+
+- **The app has to log in with a code and PKCE** (S256), as Cognito asks of an app without a secret. rdk checks what Cognito would. If it refuses something, the log says what.
+- **The access token is that of the test login.** It has its scopes, whatever the app asks for, and belongs to an app and not to a person. The API gets the same `Login` as from
+  [the other tests](#let-the-tests-log-in).
+- **The ID token has no signature,** and no name or email address. An app that checks the signature cannot be tested in this way.
+- **These are not tested:** Cognito's own pages, passkeys, and whether the app's `return_to` and `log_out_to` are right. Look at those yourself after a change.
+- **A test that asks for `login` is skipped where test logins are off,** as in production by default. The others run.
+- **The token is in the container for the tests, and good for 15 minutes.** The AWS login that gets it is not in there. rdk takes the token out of all that comes out of the container. Print it nowhere all the
+  same. **A picture of `--screenshots` can show it,** if the page does.
+- **Give these tests a login of their own.** Tests that share one wait for each other, for minutes.
+- **On your own computer** this needs Go, and an AWS login that may also add, list and delete the secrets of the pool's apps.
+
+### Log in with another project's user pool
+
+The site can be in one repository and its login in another. That project makes a test login for your tests, in
+the `rdk/people.yaml` of its pool, and says which projects may use it:
+
+```yaml
+test_logins:
+  web:
+    description: The tests of the web app
+    scopes: [api]
+    used_by_projects: [acme-web]
+```
+
+It also [publishes](#let-another-project-find-an-address) the pool, as in `rdk/who-logs-in.yaml`:
+
+```yaml
+kind: published-addresses
+name: who-logs-in
+description: Where other projects find who logs in
+addresses:
+  login: { target: people }
+```
+
+In your project, `rdk/core-people.yaml` says which pool it is:
+
+```yaml
+kind: external-user-pool
+name: core-people
+description: Where the site's people log in
+project: acme-core
+address: login
+```
+
+The tests connect to it as to a pool of your own, as in `rdk/threads-page.yaml`:
+
+```yaml
+kind: browser-tests
+name: threads-page
+description: Checks what the site shows to someone who logs in there
+connections:
+  site: [{}]
+  core-people: [{ test_login: web }]
+```
+
+- **`dev` logs in to `dev` of the other project,** and so on. A definition cannot choose another environment.
+- **Deploy the other project first.** If it does not publish the login, your plan stops, with the name that it looked for.
+- **If it does not name your project,** and does name another, your plan passes and your tests fail: AWS refuses to give them a token, and the log says so.
+- **Where the other project has its test logins off,** as in production by default, the tests that log in are skipped.
+- **Your tests can then make a token of any test login of that pool.** AWS cannot limit it to one. Nobody gets into a person's login with it.
+- **Have a login for each project.** Tests that share one wait for each other, also across projects.
+- **Only `browser-tests` can use it.** The tests of an API cannot yet.
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
@@ -1957,7 +2162,8 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   a table, a function and an AI model belong to their own project.
 - **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
-  pool publishes `issuer`, `login-url`, and `<client>-client-id` for each of its clients, such as `web-client-id`. A CDN publishes `url`, and a
+  pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. For a test
+  login with `used_by_projects` it also publishes `<login>-test-login`, which is all that [the other project's tests](#log-in-with-another-projects-user-pool) need, or `off`. A CDN publishes `url`, and a
   `live-updates` publishes `url`, `host` and `channels`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
   `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.

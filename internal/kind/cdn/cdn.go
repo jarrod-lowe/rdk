@@ -179,6 +179,31 @@ func (Kind) Publishable(map[string]any) offer.Publishable {
 	return offer.Publishable{Values: []offer.PublishableValue{{Name: "url", Output: outputURL}}}
 }
 
+// SiteURL is the name of the value that a connection gives: the CDN's address.
+const SiteURL = "site_url"
+
+// maxURL is well over the length of an address that CloudFront gives: https:// and the domain name
+// of a distribution, such as d111111abcdef8.cloudfront.net.
+const maxURL = 100
+
+// Offer describes what a connection to a CDN gives: its address, to the tests that open it.
+func (Kind) Offer() offer.Offer {
+	return offer.Offer{
+		Description: "The address of the site, for browser-tests to open. It gives no leave to do anything, as everyone may read the site.",
+		Requires:    []offer.Capability{offer.KeyValue, offer.OpensSite},
+	}
+}
+
+// Edge says what a connection means.
+func (Kind) Edge(map[string]any, map[string]any) offer.Edge {
+	return offer.Edge{Type: "opens", Description: "opens, in a browser,", Data: offer.DataToConsumer}
+}
+
+// Effects is what a connection gives.
+func (Kind) Effects(string, map[string]any, map[string]any, []string, []offer.Capability) ([]offer.Effect, error) {
+	return []offer.Effect{offer.Pair(SiteURL, offer.RefTo(outputURL, ""), offer.AtMost(maxURL))}, nil
+}
+
 // Catalogue is the README's list of CDNs.
 func (Kind) Catalogue() (title, item, text string) { return "CDNs", "CDN", catalogueText }
 

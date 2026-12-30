@@ -11,8 +11,10 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
+	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/cdnnumbers"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
@@ -1694,6 +1696,58 @@ run "no_leave" {
 `,
 }
 
+// The module of browser-tests has that of deploy-tests in it, which the tests above look at, for
+// definitions that log in. Others have nothing in AWS.
+var browserTestsModuleTests = map[string]string{
+	"role.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-pages" }
+  }
+}
+
+run "without_a_login" {
+  variables {
+    values = { RDK_SITE_URL = "https://x" }
+  }
+  assert {
+    condition     = length(module.role) == 0 && output.tests == { role_arn = null, values = tomap({ RDK_SITE_URL = "https://x" }) }
+    error_message = "there is a role, or the pipeline does not get the address"
+  }
+}
+
+run "with_a_login" {
+  variables {
+    role_name          = "demo-dev-pages"
+    role_path          = "/rdk/demo/dev/"
+    role_boundary_name = "demo-dev-boundary"
+    environment        = "dev"
+    repository         = { owner = "octo-org", owner_id = "111", name = "app", id = "222" }
+    policy_statements  = [{ effect = "Allow", actions = ["cognito-idp:AddUserPoolClientSecret"], resources = ["arn:x"] }]
+    values             = { RDK_SITE_URL = "https://x", RDK_LOGIN = "off" }
+  }
+  assert {
+    condition     = output.tests == { role_arn = "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-pages", values = tomap({ RDK_SITE_URL = "https://x", RDK_LOGIN = "off" }) }
+    error_message = "the pipeline does not get the role and the values"
+  }
+}
+`,
+}
+
+func TestBrowserTestsModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, browsertests.New().ModuleFS(), browserTestsModuleTests)
+}
+
 // TestDeployTestsModule applies the module with a mocked provider.
 func TestDeployTestsModule(t *testing.T) {
 	t.Parallel()
@@ -2017,5 +2071,54 @@ output "bucket" {
 	testModule(t, root, map[string]string{
 		"both.tftest.hcl":   mock + run("made_together", true, free) + run("charged_by_use", true, byUse) + run("free_again", true, free) + run("without_the_cdn", false, free) + run("with_it_again", true, free),
 		"before.tftest.hcl": mock + run("the_bucket_alone", false, free) + run("a_cdn_later", true, byUse) + run("then_free", true, free),
+	})
+}
+
+// A zone makes both records of each name, and nothing where there is no domain.
+func TestDNSZoneModule(t *testing.T) {
+	t.Parallel()
+	zone := func(zone, checks string) string {
+		return `
+mock_provider "aws" {
+  mock_resource "aws_route53_record" {
+    defaults = { fqdn = "_abc.login.example.com" }
+  }
+}
+
+run "zone" {
+  command = apply
+  variables {
+    asked = ["login"]
+    ` + zone + `
+  }
+` + checks + `
+}
+`
+	}
+	testModule(t, dnszone.New().ModuleFS(), map[string]string{
+		"names.tftest.hcl": zone(`zone      = { type = "route53", zone_id = "Z01", names = { login = "login.example.com" } }
+    proofs    = { login = { name = "_abc.login.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } }
+    addresses = { login = { target = "d1.cloudfront.net", zone_id = "Z02" } }`, `
+  assert {
+    condition = alltrue([for r in values(aws_route53_record.proof) : r.zone_id == "Z01" && r.name == "_abc.login.example.com" && r.type == "CNAME" &&
+    r.records == toset(["_def.acm-validations.aws."]) && r.allow_overwrite == false]) && length(aws_route53_record.proof) == 1
+    error_message = "the certificate is not proved"
+  }
+  assert {
+    condition = alltrue([for r in values(aws_route53_record.address) : r.zone_id == "Z01" && r.name == "login.example.com" && r.type == "A" &&
+    one(r.alias).name == "d1.cloudfront.net" && one(r.alias).zone_id == "Z02" && r.allow_overwrite == false]) && length(aws_route53_record.address) == 1
+    error_message = "the name leads nowhere"
+  }
+  assert {
+    condition     = output.names == { login = "login.example.com" } && output.proved == { login = "_abc.login.example.com" }
+    error_message = "what asked for the name does not get it"
+  }`),
+		"none.tftest.hcl": zone(`zone      = { type = "none", zone_id = "", names = {} }
+    proofs    = { login = null }
+    addresses = { login = null }`, `
+  assert {
+    condition     = length(aws_route53_record.proof) + length(aws_route53_record.address) == 0 && output.names == { login = "" } && output.proved == { login = "" }
+    error_message = "there is something where there is no domain"
+  }`),
 	})
 }

@@ -1,0 +1,5 @@
+kind: cdn
+name: site
+description: The web app, for everyone
+bucket: site-files
+unknown_paths: start-page

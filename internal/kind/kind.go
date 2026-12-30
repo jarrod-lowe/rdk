@@ -246,6 +246,16 @@ type RoleCreator interface {
 	CreatesRoles()
 }
 
+// ConnectedRole is an optional capability of a RoleCreator that is Named and a Consumer: only a
+// definition that connects to one of these kinds has a role. Any other gets neither names nor a place
+// for one (connect.WithoutRole), and its module makes none.
+type ConnectedRole interface {
+	RoleCreator
+	Named
+	Consumer
+	RoleForKinds() []string // sorted
+}
+
 // InputProject is the module input that receives the project's name.
 const InputProject = "project"
 
@@ -304,6 +314,43 @@ func HelpersOf(kinds []Kind) []helper.Helper {
 	}
 	slices.SortFunc(out, func(a, b helper.Helper) int { return strings.Compare(a.Name, b.Name) })
 	return slices.CompactFunc(out, func(a, b helper.Helper) bool { return a.Name == b.Name })
+}
+
+// The module inputs that the spine fills for a ZoneKeeper, and the outputs that the module of a
+// DomainUser has for it. The two inputs with records are apart as a name's address is known only
+// once its certificate is proved: in one input they would be a cycle.
+const (
+	// InputZone is the zone in this environment: an object with its type, zone_id and names, from
+	// the deployment.
+	InputZone = "zone"
+	// InputAsked is the names that are asked for, as a list. It is the same in every environment.
+	InputAsked = "asked"
+	// InputProofs and InputAddresses are, by the name asked for, the DomainUser's two outputs.
+	InputProofs    = "proofs"
+	InputAddresses = "addresses"
+	// OutputDomainProof is the record that proves the certificate, as an object with a name, a
+	// type and a value, and OutputDomainAddress what the name leads to, with a target and its
+	// zone_id. Both are null without a domain.
+	OutputDomainProof   = "domain_proof"
+	OutputDomainAddress = "domain_address"
+)
+
+// ZoneKeeper is an optional capability of an Offerer that is a Resource: its definitions are zones
+// of domain names (DD-55). Its module makes every record, and gets a provider of its own, as the
+// zone can be in another account.
+type ZoneKeeper interface {
+	Resource
+	Offerer
+	// AskedName is the name that a connection with these settings asks for.
+	AskedName(settings map[string]any) string
+}
+
+// DomainUser is what a Consumer with the capability offer.DomainName has to be: its module makes
+// the certificate, in the Region where it is needed, and has the two outputs for the records.
+type DomainUser interface {
+	Consumer
+	Resource
+	DomainUse() offer.DomainUse
 }
 
 // OutputDashboard is the output of a Shown's module. It is an object with alarms, a list of the ARNs of
@@ -401,11 +448,25 @@ type TokenIssuer interface {
 	TokenScopes(attrs map[string]any, project string) []schema.TokenScope
 }
 
+// UsedReader is an optional capability of an AddressReader that is an Offerer: what a definition
+// reads depends on what the connections to it ask for.
+type UsedReader interface {
+	AddressReader
+	Offerer
+	// WithUses returns the attributes with what the connections to the definition ask for: uses are
+	// their settings, which nobody has checked yet. rdk apply does this before all else, and
+	// Wanted then has the answer. It does not modify attrs.
+	WithUses(attrs map[string]any, uses []map[string]any) map[string]any
+}
+
 // TestLoginIssuer is an optional capability of a TokenIssuer whose definitions can have logins
 // for tests (DD-49). The pipeline replaces the first secret of each after a deployment.
 type TestLoginIssuer interface {
 	TokenIssuer
 	HasTestLogins(attrs map[string]any) bool
+	// ForProjects is the other projects whose tests may use each login too, by the login's name.
+	// The kind publishes how to log in with those (AddressSource). The resolver checks both.
+	ForProjects(attrs map[string]any) map[string][]string
 }
 
 // TokenChecker is an optional capability of a Module: what its definitions create lets in
@@ -547,7 +608,19 @@ type DeployTester interface {
 	TestsDeployments()
 }
 
-// OutputTests is the output of a DeployTester's module.
+// BrowserTester is an optional capability of a CodeGen kind whose code is tests in TypeScript, which
+// the pipeline runs in a browser against each environment after it has deployed it (DD-63). The
+// repository needs no go.mod for it. The module's output OutputTests has what the run needs, in the
+// form that package pipeline's browser-tests.sh reads.
+type BrowserTester interface {
+	Resource
+	CodeGen
+	// SiteBucket is the bucket whose files the tested site serves, for a definition that connects
+	// to these.
+	SiteBucket(links []emit.Connected) string
+}
+
+// OutputTests is the output of a DeployTester's module, and of a BrowserTester's.
 const OutputTests = "tests"
 
 // Noter is an optional capability of a Module: something about each of its resources that no

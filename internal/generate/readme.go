@@ -792,7 +792,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp, hasDashboard bool) string {
+func deploySection(envs []naming.Environment, testLoginPools []string, zones bool, published []schema.PublishedApp, hasDashboard bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -836,13 +836,24 @@ func deploySection(envs []naming.Environment, testLoginPools []string, published
 	for i, e := range envs {
 		names[i] = "`" + e.Name + "`"
 	}
+	zoneIDs, zonesArg, zonesField := "", "", ""
+	if zones {
+		b.WriteString("This project has domains. Terraform needs the ID of each zone whose `zone_id` is empty in the\n")
+		b.WriteString("deployment's JSON. For a zone of the type `route53` it is in the parameter `DnsZoneIds` of the roles\n")
+		b.WriteString("stack, and for `by-role` in the outputs of the stack that made its two roles. Put them in `zone_ids`,\n")
+		b.WriteString("such as `main=Z0123456789`, with commas between them, or leave it empty. For `by-role`, your credentials\n")
+		b.WriteString("have to be able to assume the `write_role`.\n\n")
+		b.WriteString("If you changed or removed a name since the last deployment, put the old full name in `leaving`, such as\n")
+		b.WriteString("`main=login.example.com`, so that Terraform may delete its records. Otherwise leave it empty.\n\n")
+		zoneIDs, zonesArg, zonesField = "zone_ids=<ids>\nleaving=<old names>\n", " --arg ids \"$zone_ids\" --arg leaving \"$leaving\"", zonesOfTheJSON
+	}
 	b.WriteString("Set `deployment` to the path of your deployment's JSON and `env` to one of:\n" + strings.Join(names, ", ") + ".\n\n")
 	b.WriteString("```sh\n")
 	b.WriteString("deployment=\"$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json\"\n")
-	b.WriteString("env=<environment>\n\n")
+	b.WriteString("env=<environment>\n" + zoneIDs + "\n")
 	b.WriteString("cd \"$(git rev-parse --show-toplevel)/rdk-managed/terraform\"\n")
 	b.WriteString("vars=$(mktemp -d)/deployment.tfvars.json\n")
-	b.WriteString("jq -e --arg e \"$env\" '(.repository | split(\"/\")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, " +
+	b.WriteString("jq -e --arg e \"$env\"" + zonesArg + " '(.repository | split(\"/\")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, " + zonesField +
 		"repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' \"$deployment\" >\"$vars\"\n")
 	b.WriteString("terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \\\n")
 	b.WriteString("  \"-backend-config=bucket=$(jq -er --arg e \"$env\" '.environments[$e].state_bucket' \"$deployment\")\" \\\n")
@@ -1113,6 +1124,76 @@ func deployTestsSection(envs []naming.Environment, defs []parse.Definition, grap
 	}
 	return b.String()
 }
+
+// browserTestsSection says the same of the tests in a browser.
+func browserTestsSection(envs []naming.Environment, tests []schema.BrowserTests, published []schema.PublishedApp) string {
+	if len(envs) == 0 || len(tests) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Tests in a browser\n\n")
+	b.WriteString("After the pipeline has deployed an environment, it opens the site in a real browser and runs\n")
+	b.WriteString("these tests, with Playwright and Chromium. If they fail in development or stage, production is not\n")
+	b.WriteString("deployed. In production they undo nothing, and the run is marked as failed:\n\n")
+	for _, t := range tests {
+		reach := "They reach only the site"
+		if slices.Contains(appsWithSettings(published), t.App) {
+			reach += ", and `settings_allowed_addresses` of `" + t.App + "`"
+		}
+		b.WriteString("- `browser-tests/" + t.Name + "/`, of the definition `" + t.Name + "`. " + reach + "\n")
+	}
+	b.WriteString("\n")
+	b.WriteString("Their files are yours, and those whose names end in `.spec.ts` have the tests. `rdk apply` writes\n")
+	b.WriteString("`opens.spec.ts` for each definition, and never changes it again. If it is gone it is written again,\n")
+	b.WriteString("unless another file in the directory has its test. It checks that the page answers, shows some text\n")
+	b.WriteString("and throws nothing, and that its scripts and styles load.\n\n")
+	b.WriteString("- **Import from `../../rdk-managed/browser-tests/rdk.ts`**, which has all that `@playwright/test` has.\n")
+	b.WriteString("  A test can also ask it for `environment`, with the `name` and the `type`, and for `problems`, which\n")
+	b.WriteString("  says what went wrong in the page. Other packages cannot be used.\n")
+	b.WriteString("- **A test that fails is tried once more.** If it then passes, the log has a warning, and the\n")
+	b.WriteString("  deployment goes on.\n")
+	b.WriteString("- **No tests, or only skipped ones, are a failure**, except in production.\n")
+	b.WriteString("- **An address that they may not reach** is in the log, in a line that begins with `refused:`. Only\n")
+	b.WriteString("  its host and port count, as the rest is encrypted.\n")
+	b.WriteString("- **Nothing but text comes out**, as anyone can read the log of a public repository: no pictures, and\n")
+	b.WriteString("  no traces. What your tests print is there too, so print nothing that is private.\n\n")
+	b.WriteString("The tests and the browser run in a container with no network, and no credentials of AWS or GitHub. A\n")
+	b.WriteString("small relay in another passes its connections. **Re-run failed jobs** on GitHub runs the tests again\n")
+	b.WriteString("without another deployment, and then goes on to production.\n\n")
+	b.WriteString("To run them yourself, against what is deployed now, and to correct their format:\n\n")
+	b.WriteString("```sh\nrdk-managed/pipeline/browser-tests.sh <environment>\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh format browser-tests/" + tests[0].Name + "\n```\n\n")
+	b.WriteString("The first needs Docker Desktop, Colima or Podman, running, and `jq`, `curl` and the AWS CLI. It uses\n")
+	b.WriteString("your own AWS login, to read the site's address in Terraform's state. The first time, it downloads\n")
+	b.WriteString("the browser, which is about 1 GB. `--screenshots` keeps a picture of each failure in\n")
+	b.WriteString("`.rdk/browser-tests/<name>/`, which git ignores.\n")
+	if slices.ContainsFunc(tests, func(t schema.BrowserTests) bool { return t.Login }) {
+		b.WriteString(browserLoginText)
+	}
+	return b.String()
+}
+
+const browserLoginText = `
+### Tests that log in
+
+A definition with a connection to a user pool, with ` + "`test_login`" + `, can log in as that. ` + "`rdk apply`" + ` writes
+` + "`logs-in.spec.ts`" + ` for it, once. It is skipped until you have said in it what to press, and what the page
+then shows.
+
+- **A test that logs in asks for ` + "`login`" + `** in its first argument. It is skipped where test logins are off, as
+  they are in production unless a policy says otherwise. ` + "`login.address`" + ` is where the login pages are.
+- **Nobody sees Cognito's login pages.** The browser gets an answer of rdk's in their place, as if someone had
+  logged in, and your app's own code goes on from there. The access token is a real one, and the API
+  takes it. It has the scopes of the test login, whatever the app asks for.
+- **The ID token has no signature**, and no name or email address, as a test login is no person. An
+  app that checks the signature cannot be tested so.
+- **What this does not test** is all that Cognito does itself: its pages, passkeys, and whether the app's
+  ` + "`return_to`" + ` and ` + "`log_out_to`" + ` are right. The log says what rdk refused in the place of the login pages.
+- **The token is taken out of the log**, and is good for 15 minutes. Print it nowhere all the same.
+- **Give these tests a test login of their own.** Those that share one wait for each other, for minutes.
+- **On your own computer** they also need Go, and your AWS login has to be allowed to add, list and delete the
+  secrets of the user pool's apps. A screenshot can show the token, if the page does.
+`
 
 // appsWithSettings is the names of the apps that have settings.
 func appsWithSettings(published []schema.PublishedApp) []string {
