@@ -1519,6 +1519,10 @@ firewalls and its pricing plans is in `WebPolicy` (`<project>-<environment>-rdk-
 `DeployPolicy`, whose content stays as it is. It has 2,567 of 6,144 characters at the longest names, and domain names are to
 come. `KeepRdk` names it too. This one does raise `RolesVersion`, to 17, as the statements are new (DD-54).
 
+**Decision — a third managed policy, for events (2026-12-31).** What the apply role may do with event buses and their
+subscribers is in `EventsPolicy` (`<project>-<environment>-rdk-events` by the default), as `DeployPolicy` has 320 characters left.
+It has 1,393 of 6,144 at the longest names. `KeepRdk` names it too. It raises `RolesVersion`, to 33 (DD-64).
+
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
 
@@ -2048,7 +2052,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, and 25 since DD-62). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, and 33 since DD-64). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3323,6 +3327,43 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 - **The page changes only with a deployment.** What a person changes there stays until then.
 - **A graph can have 500 metrics and expressions**, and a count takes two. So 250 functions or 125 tables fit, which rdk does not count.
 - A CDN is not on the page yet. That and the rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+
+## DD-64 — Events from a table, by an event bus
+
+**Decision (the user's, 2026-12-31).** A table says which of its rows give events, and what is in them. A queue says which events it wants. An event bus
+of Amazon EventBridge is between them, and keeps each event for some days. The design is
+`docs/superpowers/specs/2026-12-31-events-design.md`. It is built in three parts, and only the first is there: `kind: event-bus`,
+`kind: policy/event-bus`, and the permissions for all three.
+
+- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues will connect to it.
+- **A function of rdk's reads the table's stream** (part 2), and not a Pipe. It can compare the old row with the new one, and numbers. It sets aside the
+  event itself, and not only its place in the stream. The design compares the two.
+- **Nobody writes code to choose or shape an event.** The definition says it, and rdk's function carries it out.
+- **How long a bus keeps events is in a policy** (`retention_policy`, 14 days by default), as for a bucket. How long to try to deliver one is in the
+  same policy (`retries`, a day by default), as it is about the bus. A table or a queue will ask for it by name.
+- **The apply role can delete a bus only with the tag `rdk:deletable`,** as for a queue (DD-44). EventBridge has no protection of its own.
+- **All the permissions come at once,** so that people bootstrap once. `RolesVersion` is 33. The numbers from 26 to 32 are for changes that were made at
+  the same time.
+- **The apply role gets `EventsPolicy`** (DD-22). It makes and changes buses and subscribers with the project's names and tags. It can neither send an event nor
+  read one, and cannot let another account in. It may give EventBridge a role in the environment's path.
+- **The plan role reads the settings** of the same buses and subscribers. No setting shows an event.
+- **The boundary lets a role read the streams of the environment's tables, and send to its buses.** Only a policy of the role's own gives it either. No
+  definition can ask for either yet.
+- **The boundary has 4,340 characters** at the longest names, where it had 3,683, so a repository's own `access` has 1,804 left. `roles.yaml` has 44,311 of
+  51,200 bytes, where it had 41,969.
+- **Lists in `roles.yaml` are not indented any more** (DD-62 began this). With events and the old indentation it had 45,947 bytes, and rdk's test project that
+  asks for the most permissions no longer fitted, by 258 bytes. This changes nothing of what the template says, which a test checks.
+
+**Not chosen.** A Pipe with a classic bus and a rule (above). A bus that lists its senders and listeners, as then each new one changes the bus.
+
+**Residual risk / still open.**
+
+- **Nothing of this has been tried in AWS.** The design lists what a trial has to show. The permissions by tag are the most important of it.
+- **A stream does not have its table's tags,** so only the name holds the reading of it. The stream of a project whose name begins with this
+  environment's is open to a role whose own policy allows it.
+- **Merged code could read the events of a bus,** by a subscriber that puts them in a queue of the project, older ones too. Review guards that, as for all other data.
+- **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
+- The rest is in the [backlog](backlog.md#events-what-is-left).
 
 ---
 

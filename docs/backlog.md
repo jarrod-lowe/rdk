@@ -60,13 +60,13 @@ change nothing outside rdk's kinds.
 
 ## Managed policies for the apply role: what is left
 
-The first two are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
-names 5,824 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
-policies have 7,603 of 10,240. A test fails as any of them grows.
+The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
+names 5,824 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567, and `EventsPolicy` what
+event buses need (DD-64), with 1,393. The inline policies have 7,797 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
-`KeepRdk`, as these two have.
+`KeepRdk`, as these three have.
 
 ## Resource name prefixes from the naming policy
 
@@ -452,7 +452,7 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 A project publishes the addresses of its APIs, queues, user pools and own modules, and others read them (DD-43). Not done:
 
 - **A test in AWS**, with two projects that each have `test` and `prod`.
-- **Event buses as targets** (R18). A kind joins by saying what its definitions can publish (`kind.AddressSource`).
+- **An `event-bus` as a target.** There is one since DD-64, and it publishes nothing yet. It joins by saying what it can publish (`kind.AddressSource`).
 - **Projects in different AWS accounts.** Parameter Store can share only parameters that cost money.
 - **Who reads an address** is not known, so nothing warns before one is taken away that another project uses.
 - **The pull request's comment does not show the warning** for a missing address. It is in the log of the plan and of the deployment. The plan's JSON has
@@ -476,7 +476,7 @@ what keeps failing. Not done:
 
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
-- **Delay (R24), pausing (R25), and events from the table (R20).**
+- **Delay (R24) and pausing (R25).** For events from a table (R20), see [Events](#events-what-is-left).
 - **A function that serves a queue and something else**, such as a schedule (R23).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
@@ -509,7 +509,7 @@ Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions
   its own Region. So an environment would name a second topic, in that Region, in a field beside `alarm_topic`. rdk would make neither, so it needs no stack there (DD-58). Each module knows only the topic that it is given.
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
-- **Default alarms for later kinds**: the delivery of events (R17 to R20), tests in production, and canary deployments.
+- **Default alarms for later kinds**: the delivery of events, which comes with parts 2 and 3 of DD-64, tests in production, and canary deployments.
 - **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
 
 ## The dashboard: what is left
@@ -518,6 +518,7 @@ Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions
 
 - **CDNs (W17)**, as above.
 - **Graphs of `live-updates`** (DD-60), such as messages sent and pages that listen. Only their alarm is there.
+- **Event buses** (DD-64), with parts 2 and 3: what is sent, delivered and set aside.
 - **A link to the dashboard in the message of each alarm**, so that whoever gets one is a click from the graphs. The alarms' modules would need the dashboard's name, and
   not its output, as it refers to them.
 - **Graphs of the project's own**, such as what AI models cost. `kind: alarms` has such a number already, but for its limit only.
@@ -695,8 +696,27 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 41,969 of the 51,200 bytes that CloudFormation takes inline (with the dashboard, DD-62), and the rest is for what definitions ask
+- **Room in the roles' template.** It is at 44,311 (DD-64) of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
   for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
+
+## Events: what is left
+
+**Why.** Events from a table (DD-64) are built in three parts, and only the first is there: the bus, its policy and the permissions. The design is
+`docs/superpowers/specs/2026-12-31-events-design.md`.
+
+- **The trial in AWS**, which shows whether the permissions work as AWS's documentation says. The design has the list. If one is wrong, the roles change
+  again, and everyone has to bootstrap again.
+- **Part 2: the table's connection** (R17, R19). A table says which rows give events, and a function of rdk's sends them.
+- **Part 3: the queue's connection** (R20). A queue says which events it wants. The Terraform provider cannot make the subscriber, so that goes through
+  Cloud Control, as user pools do in part.
+
+And these are left out of all three:
+
+- **Queues in other repositories, and in other accounts.** The bus will publish its address for this (`kind.AddressSource`).
+- **Functions that send their own events.** The boundary allows it already.
+- **Other listeners,** such as a function without a queue.
+- **Events in strict order.**
+- **A command that sends undelivered events again.** Until then it takes a few commands by hand, which the README will have with part 3.
 
 ## TypeScript for AppSync
 
