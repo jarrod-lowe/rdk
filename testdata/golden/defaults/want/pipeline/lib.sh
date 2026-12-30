@@ -672,7 +672,7 @@ write_deployment_vars() {
 }
 
 # add_leaving <environment> <file> <terraform directory> puts in the variables file, for each
-# zone, the names whose address records are in Terraform's state and which the zone no longer has.
+# zone, the names whose address or proof is in Terraform's state and which the zone no longer has.
 # The deployment deletes those records, so it has to be allowed to. It needs an initialized
 # directory with the workspace selected. The state can hold secrets: it goes from Terraform to jq,
 # which says nothing of it if it fails.
@@ -687,7 +687,11 @@ add_leaving() {
     | with_entries(.key as $zone | .value |= if .type == "none" then [] else ([.names[]] as $names
         | [$modules[] | select(.address == "module." + $zone) | .resources[]?
             | select(.mode == "managed" and .type == "aws_route53_record") | .values
-            | select(.type | IN("A", "AAAA")) | .name | ascii_downcase | rtrimstr(".")]
+            | (.name | ascii_downcase | rtrimstr(".")) as $full
+            | if .type | IN("A", "AAAA") then $full
+              # A deployment that stopped part of the way can have left the proof alone.
+              elif .type == "CNAME" and ($full | startswith("_")) then $full | sub("^[^.]*[.]"; "")
+              else empty end]
         | unique - $names) end)' 2>/dev/null) ||
     die "cannot read Terraform's state of environment $1, so nothing says which names are on their way out. Nothing has been changed."
   jq --argjson leaving "$leaving" '.deployment.dns_zones |= with_entries(.value.leaving = $leaving[.key])' "$2" >"$2.new" ||

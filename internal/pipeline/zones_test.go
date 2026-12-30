@@ -174,7 +174,7 @@ func TestNamesThatAreLeaving(t *testing.T) {
 		fail, ids string
 		far, main []any
 	}{
-		"some":      {full, "", "main=Z0123", []any{"app.example.net", "old.example.net"}, []any{"gone.example.com"}},
+		"some":      {full, "", "main=Z0123", []any{"app.example.net", "old.example.net", "proof.example.net"}, []any{"gone.example.com"}},
 		"no state":  {"", "", "none", []any{}, []any{}},
 		"nonsense":  {`{"values": "hunter2"}`, "", "none", nil, nil},
 		"no answer": {full, "show", "main=Z0123", nil, nil},
