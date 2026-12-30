@@ -356,16 +356,16 @@ func TestLogin(settings map[string]any) string {
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
 		Description: "What an app needs to log people in: the issuer, the address of the login pages, and the ID and the scopes of each app that is named. None of it is secret, and it gives no leave to do anything. " +
-			"Or, for deploy-tests only, a login for tests, to make the calls of an API that need one. No secret is kept: each run of the tests makes one, gets a token with it, and deletes it.",
+			"Or, for deploy-tests and browser-tests only, a login for tests, to make the calls of an API that need one. No secret is kept: each run of the tests makes one, gets a token with it, and deletes it.",
 		Requires: []offer.Capability{offer.KeyValue},
 		Several:  true,
 		Settings: []schema.Field{
 			{Name: appsSetting, Type: schema.ListType, Unique: true, NotEmpty: true,
-				Description: "The apps to get the details of, by their names in the pool's clients. Needed by everything but deploy-tests, which cannot have it.",
+				Description: "The apps to get the details of, by their names in the pool's clients. Needed by everything but tests, which cannot have it.",
 				Example:     "[web, cli]",
 				Item:        &schema.Field{Type: schema.StringType, Description: "The name of one app.", Example: "web"}},
 			{Name: loginSetting, Type: schema.StringType,
-				Description: "The login, by its name in the pool's test_logins. Needed by deploy-tests, and nothing else can have it.", Example: "tester"},
+				Description: "The login, by its name in the pool's test_logins. Needed by deploy-tests and browser-tests, and nothing else can have it.", Example: "tester"},
 		},
 	}
 }
@@ -417,7 +417,7 @@ func checkApps(target string, attrs, settings map[string]any) *schema.FieldError
 	clients, _ := attrs[clientsField].(map[string]any)
 	names := strings.Join(slices.Sorted(maps.Keys(clients)), ", ")
 	if _, given := settings[loginSetting]; given {
-		return refuse(diag.CodeConnectionCapabilityMissing, loginSetting, "is for tests, and only a definition of the kind deploy-tests can log in with it",
+		return refuse(diag.CodeConnectionCapabilityMissing, loginSetting, "is for tests, and only a definition of the kind deploy-tests or browser-tests can log in with it",
 			"to get the details of the pool's apps, name them instead, as in "+appsSetting+": ["+names+"], or remove the connection")
 	}
 	apps, given := settings[appsSetting].([]string)

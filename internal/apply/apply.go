@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
+	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
@@ -293,6 +294,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	}
 
 	warnings = append(warnings, unwantedWarnings(store, defs)...)
+	dropBrowserSeeds(store, set, defs)
 	warnings = append(warnings, checkHandlers(store, set, defs, gctx.ModulePath)...)
 
 	// Before anything is published: replacing the managed dir would delete
@@ -513,6 +515,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	// mistaken for an orphan.
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
 	warnings = append(warnings, orphanedDeployTests(store, defs)...)
+	warnings = append(warnings, orphans(store, defs, browsertests.Dir, []string{browsertests.Name}, diag.CodeOrphanedBrowserTest, "directories of browser tests")...)
 	warnings = append(warnings, orphanedTypeScript(store, defs)...)
 	warnings = append(warnings, orphanedModules(store, defs)...)
 	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created, VersionChanged: versionChanged}, nil

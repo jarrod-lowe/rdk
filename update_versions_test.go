@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
   --output) out=$2; shift ;;
   --head) head=1 ;;
   --fail) fail=1 ;;
-  --proto | --proto-redir | --retry | --connect-timeout | --max-time | --write-out) shift ;;
+  --header | --proto | --proto-redir | --retry | --connect-timeout | --max-time | --write-out) shift ;;
   --*) ;;
   *) url=$1 ;;
   esac
@@ -80,6 +80,7 @@ var updatedFiles = []string{
 	"internal/pipeline/static/scripts/tools.txt", "internal/pipeline/pipeline.go", ".github/workflows/ci.yml", "internal/generate/tfjson.go",
 	"internal/generate/lockfile.go", "terraform_test.go", "internal/pipeline/static/scripts/checks/go-vuln.sh",
 	"internal/pipeline/static/scripts/packages-lib.sh", "internal/kind/typescript/tools/package.json", "internal/kind/typescript/tools/pnpm-lock.yaml",
+	"internal/kind/browsertests/runtime/package.json", "internal/kind/browsertests/runtime/pnpm-lock.yaml",
 }
 
 // newPublisher has every version that is pinned now, and no newer one.
@@ -129,6 +130,7 @@ func newPublisher(t *testing.T) *publisher {
 	for _, name := range []string{"vite", "vitest", "happy-dom"} {
 		p.npm(name, pinnedIn(t, updatedFiles[8], `"`+name+`": "(.*)"`), "", 30)
 	}
+	p.npm("@playwright/test", pinnedIn(t, updatedFiles[10], `"@playwright/test": "(.*)"`), "", 30)
 	p.node(pinnedIn(t, updatedFiles[7], `(?m)^node_version=(.*)$`), pinnedIn(t, updatedFiles[7], `(?m)^node_image=.*@sha256:(.*)$`), 30)
 	p.serve("proxy.golang.org/golang.org/x/vuln/@v/list", pinnedIn(t, updatedFiles[6], `(?m)^version=(.*)$`)+"\n", 0)
 	p.serve("pypi.org/pypi/cfn-lint/json", `{"releases": {"`+pinnedIn(t, ".github/workflows/ci.yml", `cfn-lint==(\S+)`)+`": [{"yanked": false}]}}`, 0)
@@ -527,6 +529,42 @@ func TestUpdateVersionsRaisesWhatBuildsTypeScript(t *testing.T) {
 	p.put(pnpm, "#!/bin/sh\ncd \"$2\" && echo 'x: git+https://example.com' >pnpm-lock.yaml\n", 0o755)
 	if code, out := p.run("npm-lock"); code != 1 || !strings.Contains(out, "rdk's own check refuses") || p.read(updatedFiles[9]) != was {
 		t.Errorf("exit %d:\n%s", code, out)
+	}
+}
+
+// The package and the image with its browser go together, or not at all.
+func TestUpdateVersionsRaisesPlaywright(t *testing.T) {
+	t.Parallel()
+	p := newPublisher(t)
+	now := pinnedIn(t, updatedFiles[10], `"@playwright/test": "(.*)"`)
+	pnpm := filepath.Join(p.repo, "pnpm")
+	p.put(filepath.Join(p.repo, "internal/pipeline/static/scripts/install-tool.sh"), "#!/bin/sh\n[ \"$1\" = pnpm ] && echo "+pnpm+"\n", 0o755)
+	p.put(pnpm, "#!/bin/sh\ncd \"$2\" && cat pnpm-workspace.yaml >"+p.web+"/settings\n"+
+		"printf \"lockfileVersion: '9.0'\\n\\nimporters:\\n\\n  .:\\n    dependencies:\\n      '@playwright/test':\\n        specifier: 99.0.0\\n        version: 99.0.0\\n\" >pnpm-lock.yaml\n", 0o755)
+	p.npm("@playwright/test", "99.0.0", "x", 2)
+	if code, out := p.run("playwright"); code != 0 || !strings.Contains(out, "playwright: 99.0.0 is less than a week old, so it waits") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if code, out := p.run("playwright", "--now"); code != 1 || !strings.Contains(out, "there is no image of Playwright 99.0.0 yet") {
+		t.Errorf("no image: exit %d:\n%s", code, out)
+	}
+	const image = "mcr.microsoft.com/v2/playwright/manifests/v99.0.0-noble"
+	p.serve(image, `{"manifests": [{"platform": {"os": "linux", "architecture": "amd64"}}]}`, 2)
+	if code, out := p.run("playwright", "--now"); code != 1 || !strings.Contains(out, "one for arm64") {
+		t.Errorf("an image for one platform: exit %d:\n%s", code, out)
+	}
+	p.unchanged("no image")
+	hash := p.serve(image, `{"manifests": [{"platform": {"os": "linux", "architecture": "amd64"}}, {"platform": {"os": "linux", "architecture": "arm64"}}]}`, 2)
+	if code, out := p.run("playwright", "--now"); code != 0 || !strings.Contains(out, "raised playwright from "+now+" to 99.0.0\n") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	lib := p.read(updatedFiles[7])
+	if !strings.Contains(lib, "\nplaywright_version=99.0.0\n# shellcheck disable=SC2034 # browser-tests.sh uses it\nplaywright_image=mcr.microsoft.com/playwright@sha256:"+hash+"\n") || !strings.Contains(p.read(updatedFiles[10]), `"@playwright/test": "99.0.0"`) || !strings.Contains(p.read(updatedFiles[11]), "version: 99.0.0\n") {
+		t.Errorf("not all of it was raised:\n%s", lib)
+	}
+	settings, _ := os.ReadFile(filepath.Join(p.web, "settings"))
+	if !strings.HasSuffix(string(settings), "minimumReleaseAgeExclude:\n  - '@playwright/test@99.0.0'\n  - 'playwright@99.0.0'\n  - 'playwright-core@99.0.0'\n") {
+		t.Errorf("%s", settings)
 	}
 }
 

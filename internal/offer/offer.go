@@ -109,12 +109,15 @@ const (
 	// DomainName: the consumer can be reached under a name of the project's own (DD-55). It makes
 	// the certificate for it, and says which records the name needs.
 	DomainName Capability = "domain-name"
+	// OpensSite: the consumer opens a site in a browser, as its tests do (DD-63). What a site
+	// gives is its address, which nothing else needs from a connection.
+	OpensSite Capability = "opens-site"
 )
 
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName:
+	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

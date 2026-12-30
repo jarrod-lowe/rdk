@@ -261,7 +261,7 @@ func TestScriptsAreExecutableAndActionsAreNot(t *testing.T) {
 		if !strings.HasPrefix(p, "pipeline/") {
 			continue
 		}
-		wantExec := strings.HasSuffix(p, ".sh") && !slices.Contains([]string{"lib.sh", "checks-lib.sh", "packages-lib.sh", "settings-lib.sh"}, path.Base(p))
+		wantExec := strings.HasSuffix(p, ".sh") && !slices.Contains([]string{"lib.sh", "checks-lib.sh", "packages-lib.sh", "settings-lib.sh", "tests-lib.sh"}, path.Base(p))
 		if r.executable[p] != wantExec {
 			t.Errorf("%s executable = %v, want %v", p, r.executable[p], wantExec)
 		}
@@ -360,6 +360,9 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 		// The tests are the project's own code: they get a token, for their own role, and no more.
 		"deploy-tests":            {"id-token": "write", "contents": "read"},
 		"deploy-tests-production": {"id-token": "write", "contents": "read"},
+		// The same, for getting a token of a test login: the script keeps it from the tests.
+		"browser-tests":            {"id-token": "write", "contents": "read"},
+		"browser-tests-production": {"id-token": "write", "contents": "read"},
 	}
 	if len(w.Jobs) != len(want) {
 		t.Errorf("jobs = %v", keys(w.Jobs))
@@ -377,8 +380,9 @@ func TestWorkflowJobGraph(t *testing.T) {
 	for name, want := range map[string][]string{
 		"setup": nil, "check": {"setup"}, "build": {"setup"}, "code-checks": {"setup"}, "build-typescript": {"setup"},
 		"plan": {"build", "build-typescript", "check", "setup"}, "apply": {"build", "build-typescript", "check", "code-checks", "setup"},
-		"apply-production": {"apply", "build", "build-typescript", "check", "code-checks", "deploy-tests", "setup"},
+		"apply-production": {"apply", "browser-tests", "build", "build-typescript", "check", "code-checks", "deploy-tests", "setup"},
 		"deploy-tests":     {"apply", "setup"}, "deploy-tests-production": {"apply-production", "setup"},
+		"browser-tests": {"apply", "setup"}, "browser-tests-production": {"apply-production", "setup"},
 		"rdk-checks": {"build", "build-typescript", "check", "code-checks", "plan", "setup"},
 	} {
 		if got := needs(w.Jobs[name]); !slices.Equal(got, want) {
@@ -415,9 +419,12 @@ func TestWorkflowJobGraph(t *testing.T) {
 	wantIf("apply-production", "!cancelled() && github.event_name == 'push' && needs.setup.outputs.production != '[]' && "+
 		passed+" && (needs.apply.result == 'success' || needs.apply.result == 'skipped') && "+
 		"(needs.deploy-tests.result == 'success' || (needs.deploy-tests.result == 'skipped' && "+
-		"(needs.setup.outputs.deploy_tests == '[]' || needs.setup.outputs.first_wave == '[]')))")
-	for name, of := range map[string][2]string{"deploy-tests": {"first_wave", "apply"}, "deploy-tests-production": {"production", "apply-production"}} {
-		wantIf(name, "!cancelled() && github.event_name == 'push' && needs.setup.outputs.deploy_tests != '[]' && needs.setup.outputs."+of[0]+" != '[]' && "+
+		"(needs.setup.outputs.deploy_tests == '[]' || needs.setup.outputs.first_wave == '[]'))) && "+
+		"(needs.browser-tests.result == 'success' || (needs.browser-tests.result == 'skipped' && "+
+		"(needs.setup.outputs.browser_tests == '[]' || needs.setup.outputs.first_wave == '[]')))")
+	for name, of := range map[string][3]string{"deploy-tests": {"first_wave", "apply", "deploy_tests"}, "deploy-tests-production": {"production", "apply-production", "deploy_tests"},
+		"browser-tests": {"first_wave", "apply", "browser_tests"}, "browser-tests-production": {"production", "apply-production", "browser_tests"}} {
+		wantIf(name, "!cancelled() && github.event_name == 'push' && needs.setup.outputs."+of[2]+" != '[]' && needs.setup.outputs."+of[0]+" != '[]' && "+
 			"needs.setup.result == 'success' && needs."+of[1]+".result == 'success'")
 	}
 	// Every job with a matrix has the empty guard.
@@ -436,7 +443,7 @@ func TestWorkflowJobGraph(t *testing.T) {
 func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
 	t.Parallel()
 	for name, j := range parseWorkflow(t).Jobs {
-		if strings.HasPrefix(name, "deploy-tests") {
+		if strings.HasPrefix(name, "deploy-tests") || strings.HasPrefix(name, "browser-tests") {
 			if j.Environment != "rdk-tests-${{ matrix.env }}" {
 				t.Errorf("%s environment = %q", name, j.Environment)
 			}
@@ -636,7 +643,7 @@ func TestComposedActions(t *testing.T) {
 		t.Helper()
 		var got []string
 		for _, s := range load(name).Runs.Steps {
-			for _, w := range want {
+			for _, w := range slices.Compact(slices.Clone(want)) {
 				if strings.Contains(s.Uses, w) || strings.Contains(s.Run, w) {
 					got = append(got, w)
 				}
@@ -647,8 +654,9 @@ func TestComposedActions(t *testing.T) {
 		}
 	}
 	order("plan", []string{"configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-plan", "plan.sh", "plan-comment.sh"})
-	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "upload-artifact", "post-apply"})
+	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "upload-artifact", "upload-artifact", "post-apply"})
 	order("deploy-tests", []string{"setup-go", "download-artifact", "deploy-tests.sh"})
+	order("browser-tests", []string{"download-artifact", "browser-login/go.mod", "setup-go", "browser-tests.sh"})
 	order("build", []string{"pre-build", "build.sh", "post-build", "upload-artifact"})
 	// The role comes from environments.json, through the env step.
 	for name, field := range map[string]string{"plan": "plan_role_arn", "apply": "apply_role_arn"} {
@@ -677,7 +685,7 @@ func TestComposedActions(t *testing.T) {
 	if !strings.Contains(apply[1].Run, "check-reviewers.sh") || apply[1].If != "steps.env.outputs.type != 'dev' && steps.env.outputs.type != 'stage'" {
 		t.Errorf("apply's second step = %+v", apply[1])
 	}
-	for _, o := range []string{"all", "first_wave", "production", "deploy_tests", "checks"} {
+	for _, o := range []string{"all", "first_wave", "production", "deploy_tests", "browser_tests", "checks"} {
 		if _, ok := load("setup").Outputs[o]; !ok {
 			t.Errorf("setup has no %s output", o)
 		}
@@ -686,10 +694,20 @@ func TestComposedActions(t *testing.T) {
 		}
 	}
 	// What the tests get is one file, which only a project that has tests saves.
+	saved := 0
 	for _, s := range apply {
-		if strings.Contains(s.Uses, "upload-artifact") && (s.If != "steps.apply.outputs.deploy_tests != ''" || s.With["path"] != "${{ steps.apply.outputs.deploy_tests }}" || s.With["name"] != "rdk-deploy-tests-${{ inputs.environment }}") {
+		if !strings.Contains(s.Uses, "upload-artifact") {
+			continue
+		}
+		saved++
+		if !slices.ContainsFunc([]string{"deploy", "browser"}, func(of string) bool {
+			return s.If == "steps.apply.outputs."+of+"_tests != ''" && s.With["path"] == "${{ steps.apply.outputs."+of+"_tests }}" && s.With["name"] == "rdk-"+of+"-tests-${{ inputs.environment }}"
+		}) {
 			t.Errorf("apply saves %+v", s)
 		}
+	}
+	if saved != 2 {
+		t.Errorf("apply saves %d files, want 2", saved)
 	}
 }
 
