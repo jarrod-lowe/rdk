@@ -756,10 +756,15 @@ A project with an older rdk makes it again when someone runs that project's `boo
   - create CloudWatch alarms, only under this environment's names (AWS does not show it the tags of
     a new one), and only if all that an alarm does is send to SNS topics. It cannot send to a topic
     itself, or change one, or who gets what is sent;
+  - write and delete CloudWatch dashboards, only under this environment's names, as rdk's have no tags;
   - create CloudFront distributions, only with those tags, as AWS gives them no name to hold them
     to, and their functions and firewalls (AWS WAF, always in N. Virginia), with those tags and this
     environment's names. It can also create and delete the origin access controls that let a
     distribution read a bucket, and subscribe a distribution to CloudFront's Free plan, or end that;
+  - create the APIs of live updates (AppSync Events), only with those tags, as AWS gives them no name to
+    hold them to, and their namespaces, with those tags and this environment's names. AWS has no
+    tags for the data source through which such an API asks a function, so its name alone holds it.
+    It can neither make nor see an API's key, and neither listen nor send;
   - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
@@ -786,11 +791,13 @@ A project with an older rdk makes it again when someone runs that project's `boo
   They can read the settings of a user pool only if it has both tags, and the names
   and login addresses of every pool in the account and region.
 - Both roles can read the settings of this environment's alarms, and those of the topic that they go to:
-  how many get what is sent to it, but not who.
+  how many get what is sent to it, but not who. They can read the dashboards with this environment's names too.
 - Both roles can read the settings of this environment's CloudFront distributions, functions and
   firewalls. A distribution has no name, so they can read one with neither tag too, with any secret
   header that it sends to its origin. They can also read every origin access control and pricing
   plan of the account, as AWS has no tags for those.
+- Both roles can read the settings of this environment's live updates. An API of AppSync has no name,
+  so they can read one with neither tag too, but never the keys of one.
 - Both roles can read every address that a project publishes for others in the same
   environment, in the path listed above. They can also list the names and descriptions of
   all parameters in the account and region, as AWS cannot narrow that, but not their values.
@@ -812,7 +819,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   send X-Ray traces, ask for credentials that can do less than the role itself
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
-  but never scan one, send, receive and delete messages in its queues, call HTTP APIs, and add, list
+  but never scan one, send, receive and delete messages in its queues, call HTTP APIs and this
+  environment's own functions, send its live updates, and add, list
   and delete the secrets of the apps in its user pools, for the tests of a deployment to log
   in (a list never shows a secret). It can do the last in a user pool of another project too, if that
   has the same `rdk:environment` and names this project in its tag `rdk:test-logins-for`, which only
@@ -844,9 +852,16 @@ apply job runs can use everything it may do, on purpose, and these remain:
   type in the account, the apply role can use it.
 - The apply role can set the policy of a queue, and AWS cannot limit what that says. Merged
   Terraform could let someone else send to a queue or read it.
+- AWS cannot hold the check of who may listen to live updates. rdk's module gives each namespace one, and
+  other Terraform could make a namespace without, or put one, with this environment's name, on another
+  project's API. So look for `aws_appsync_channel_namespace` in its pull requests.
+- AWS ignores tags when a function sends a live update, so the boundary holds that to the namespace's name.
+  Another project's whose name begins with this environment's is open to a role whose own policy allows it.
 - An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged
   Terraform could point one at another topic of the account that lets CloudWatch publish.
 - An alarm that something else made, with a name that fits and none of rdk's tags, can be changed.
+  So can such a dashboard, and it can be deleted too. The pipeline stops before `kind: dashboard` replaces
+  one that is there. It does not look at a dashboard in Terraform of your own.
 - AWS cannot limit origin access controls and pricing plans to a project. The apply role could delete
   another project's origin access control, but AWS refuses that while a distribution uses it, and the
   role cannot change one. It could end another project's Free plan: that site keeps working, and is

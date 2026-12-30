@@ -100,6 +100,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"alarms":              {false, false},
 		"browser-tests":       {false, true},
 		"cdn":                 {true, false},
+		"dashboard":           {false, false},
 		"deploy-tests":        {false, true},
 		"dynamodb-table":      {true, false},
 		"http-api":            {true, false},
@@ -112,6 +113,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-api":        {true, false},
 		"external-user-pool":  {true, false},
 		"queue":               {true, false},
+		"live-updates":        {true, false},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {
@@ -284,10 +286,11 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 		}
 		// These are contracts with the projects that read them, so a change breaks those.
 		if want := map[string][]string{
-			"cdn":       {"url=url"},
-			"http-api":  {"arn=execution_arn", "url=url"},
-			"queue":     {"arn=arn", "url=url"},
-			"user-pool": {"issuer=issuer", "login-url=login_url", `phone-app-client-id=client_ids["phone-app"]`, `web-client-id=client_ids["web"]`},
+			"cdn":          {"url=url"},
+			"http-api":     {"arn=execution_arn", "url=url"},
+			"live-updates": {"channels=channels", "host=host", "url=url"},
+			"queue":        {"arn=arn", "url=url"},
+			"user-pool":    {"issuer=issuer", "login-url=login_url", `phone-app-client-id=client_ids["phone-app"]`, `web-client-id=client_ids["web"]`},
 		}[k.Name()]; !slices.Equal(values, want) {
 			t.Errorf("%s publishes %q, want %q", k.Name(), values, want)
 		}
@@ -301,7 +304,7 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 		}
 	}
 	// A bucket, a table, a function or a model is not an entry point for other projects (DD-43).
-	if len(sources) != 5 || !sources["terraform"] || !sources["cdn"] || !sources["http-api"] || !sources["queue"] || !sources["user-pool"] {
+	if len(sources) != 6 || !sources["live-updates"] || !sources["terraform"] || !sources["cdn"] || !sources["http-api"] || !sources["queue"] || !sources["user-pool"] {
 		t.Errorf("the kinds that can be published are %v", sources)
 	}
 }

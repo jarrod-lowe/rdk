@@ -81,10 +81,10 @@ func (Kind) Schema() schema.Kind {
 				Description: "What this function does, at most 256 characters (Lambda's limit); feeds generated documentation.",
 				Example:     "Makes thumbnails of uploaded images"},
 			{Name: "input", Type: schema.TypeRefType, Choices: choices,
-				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. A function that answers an http-api or handles a queue has neither this nor output, as those say what it gets; any other has to have both.",
+				Description: "The Go type the handler receives: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. A function that answers an http-api, handles a queue or decides who may listen to live-updates has neither this nor output, as those say what it gets; any other has to have both.",
 				Example:     "{ type: ResizeRequest }"},
 			{Name: "output", Type: schema.TypeRefType, Choices: choices,
-				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. As for input, a function that answers an http-api or handles a queue has none.",
+				Description: "The Go type the handler returns: { aws: <Name> } for a known AWS type, or { type: <Name> } for one of your own, which rdk seeds once. As for input, a function that answers an http-api, handles a queue or decides who may listen to live-updates has none.",
 				Example:     "{ aws: APIGatewayV2HTTPResponse }"},
 			{Name: "size_policy", Type: schema.IdentifierType,
 				Description: "How much memory the function gets, by a name that a policy of yours defines. The policy can give each type of environment its own number, where memory_mb is the same everywhere. A function has one or the other.",
@@ -122,6 +122,9 @@ func (Kind) NameInputs() []string {
 
 // MakesAlarms: every function has one, for what AWS counts as an error.
 func (Kind) MakesAlarms(map[string]any) bool { return true }
+
+// ShownOnDashboard marks the module as one that says what the dashboard shows of a function.
+func (Kind) ShownOnDashboard() {}
 
 // NameNeeds is the function, its execution role, its log group and its alarm, in that
 // order. The function and role are Flat names of at most 64 characters (AWS's

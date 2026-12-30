@@ -268,6 +268,12 @@ const (
 	CodeQueueMethodClash     = "queue-method-clash"
 	CodeQueueSender          = "queue-sender"
 
+	CodeLiveUpdatesName            = "live-updates-name"
+	CodeLiveUpdatesChannel         = "live-updates-channel"
+	CodeLiveUpdatesFunctionUnknown = "live-updates-function-unknown"
+	CodeLiveUpdatesFunctionTypes   = "live-updates-function-types"
+	CodeLiveUpdatesFunctionShared  = "live-updates-function-shared"
+
 	CodeCDNBucket  = "cdn-bucket"
 	CodeCDNStorage = "cdn-storage"
 
@@ -281,6 +287,9 @@ const (
 
 	CodeAlarmTooSoon = "alarm-too-soon"
 	CodeAlarmLimit   = "alarm-limit"
+
+	CodeDashboardSecond = "dashboard-second"
+	CodeDashboardEmpty  = "dashboard-empty"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -335,10 +344,12 @@ var all = []string{
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
+	CodeLiveUpdatesName, CodeLiveUpdatesChannel, CodeLiveUpdatesFunctionUnknown, CodeLiveUpdatesFunctionTypes, CodeLiveUpdatesFunctionShared,
 	CodeCDNBucket, CodeCDNStorage,
 	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves, CodeAppAddress, CodeAppSampleMissing,
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
+	CodeDashboardSecond, CodeDashboardEmpty,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
 

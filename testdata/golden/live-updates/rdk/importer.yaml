@@ -1,0 +1,14 @@
+kind: lambda
+name: importer
+description: Imports mail into one account, and tells its pages
+input: { type: Job }
+output: { type: Result }
+connections:
+  core-table: [{ rows: ["A#*"] }]
+  live: [{ profile: send }]
+limits:
+  one-account:
+    description: The rows of the account that the job names
+    values: { account: { from: input.account } }
+    allow:
+      core-table: [{ rows: ["A#${account}#*"] }]

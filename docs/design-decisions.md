@@ -2048,7 +2048,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, and 26 since DD-63). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, and 31 since DD-63). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3239,6 +3239,93 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 
 ---
 
+## DD-60 — Live updates for open pages
+
+**Decision (the user's, 2026-12-30).** `kind: live-updates` is an API of AWS AppSync Events. Functions of the project send to it, and open pages
+listen, with a login token. A Go function in the project decides who may listen to what. The design is
+`docs/superpowers/specs/2026-12-30-live-updates-design.md`.
+
+- **The check is Go, in an ordinary function** (the user's), and not JavaScript that AppSync runs. So `limits` and everything else of a function work
+  there. It costs a start of the function now and then. The other way is in the [backlog](backlog.md#typescript-for-appsync).
+- **It fails closed.** The module makes no namespace without the check. Only an explicit `live.Allow` with no error lets someone in, and a crash, a
+  timeout or a function that cannot be called refuses. The first version of each method refuses everyone.
+- **rdk's code checks what AWS does not:** that it is an access token, with the scope, of this pool, and that the channel is one of the definition,
+  with no `*`. AWS takes ID tokens and any scope, so such a token can connect, but hears nothing.
+- **Your code never gets the token,** and neither the log nor an error has it, the person or the channel. AppSync's own log is off, as it may have the
+  token.
+- **Losing access is documented and not solved** (the user's). The check runs once, and AWS ends a connection after 24 hours at most. The README says
+  to send IDs and never content, to change the channel's value, and to close the connection at log-out.
+- **A function connects to send, or only to know the address.** Sending is in code that rdk writes, as AWS's SDK for Go has none. It tries three
+  times in 2.5 seconds, as AWS failed once in 20 in the trial.
+- **AWS cannot narrow sending to one channel,** so every limit of a function has it, as with an `ai-model`.
+- **One default alarm** (DD-47), for 5 errors of AWS's own in 5 minutes, with its limit in `policy/live-updates`.
+- **A project can publish `url`, `host` and `channels`** (DD-43).
+- **`RolesVersion` is 23.** The apply role makes and changes the project's APIs by their tags, namespaces by name and tags, and data sources by name
+  alone, as those have no tags. It may give AppSync a role in the environment's path. Neither deploy role may listen, send, or make or list an API key.
+- **The boundary lets a role call the environment's own functions,** which it did not before: the role with which AppSync asks the function has the
+  boundary too. Only a policy of the role's own gives it that. It also lets functions send, held to the namespace's name.
+- **Sizes at the longest names:** `DeployPolicy` has 5,368 of 6,144 characters, where it had 3,801. `WebPolicy` keeps its room for domain
+  names. The boundary has 3,683, where it had 3,179, so a repository's own `access` has 2,461 left. `roles.yaml` has 44,740 of 51,200 bytes, where
+  it had 40,694. The next kind with statements of its own needs a policy of its own, or a template from a bucket.
+
+**Not chosen.** A check in JavaScript that AppSync runs itself (above). A way of rdk's own to end the connection of someone who loses access.
+
+**Residual risk / still open.**
+
+- **A check that has to start takes 3 to 4 seconds** at the default 128 MB, where a running one takes half a second (measured). More memory helps, as for any function.
+- **A project's own Terraform can add a namespace or a data source to another project's API,** if it knows its ID (measured). AWS does not check that API's tags then.
+- **A project's own Terraform can make a namespace without the check.** Review guards that.
+- **A wrong value in the code tells the wrong page.** That is one more reason to send only IDs.
+- The rest is in the [backlog](backlog.md#live-updates-what-is-left).
+
+---
+
+## DD-62 — A dashboard of the project
+
+**Decision (the user's, 2026-12-30).** `kind: dashboard` makes one page in the CloudWatch console, in every environment: all the project's alarms, and graphs of its
+APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-12-30-dashboard-design.md`.
+
+- **There is nothing to choose** but a name and a description. rdk knows what the project has and what is worth a look, as for the alarms (DD-47).
+- **A project asks for it, and can have one.** It costs money, so it does not come by itself. `rdk apply` refuses a second, and one with nothing to show.
+- **Each kind's own module says what belongs on the page**, in an output: the ARNs of its alarms, and its lines for the graphs. The dashboard's module only
+  arranges them, and owns the titles and the order. So a later kind adds itself (`kind.Shown`), and no list of alarms can go out of date. A test checks that
+  every alarm is there.
+- **One graph for each question, with a line for each thing**, and not a graph for each thing. Ten functions are then as easy to look at as one.
+- **Each line has its Region**, so that a kind whose numbers are elsewhere, such as CloudFront's, can join.
+- **Names and numbers only**, as in the alarms. Nothing on the page shows a log.
+- **A count is 0 where AWS has no number**, by an expression. As it was at first, one failure on a quiet day was a dot that nobody would see (measured).
+- **A dashboard has no Region**, so its name has to be free in the account.
+- **A dashboard that exists already is never taken over.** AWS makes and changes one by the same call, and does not say that there was one, so Terraform would replace it.
+  The pipeline asks AWS first (`check-dashboards.sh`), in the plan of a pull request and in the one right before an apply, and stops if there is one that the state does
+  not have. Only AWS's answer that there is none counts as free. The message says to find out whose it is, and not to delete it. It can also be left from a deployment
+  that stopped before its state was saved. The README's steps for a deployment by hand have the check too.
+- **`RolesVersion` is 25.** Both roles may read dashboards with the environment's names, and the apply role may write and delete them. The provider in use gives
+  them no tags, so the name holds them. None may be listed. `DeployPolicy` is at 5,824 of 6,144 characters at the longest names, and `roles.yaml` at 41,969 of
+  51,200 bytes. The inline policies of the apply role and the policy for reading are as they were.
+- **`roles.yaml` is indented less.** With live updates (DD-60) and this, it was 45,523 bytes, and a project with many permissions of its own no longer fitted
+  the 51,200. One space for each deep level, and not two, takes off 3,554 bytes and changes nothing of what it says, which a test checks.
+
+**Not chosen.**
+
+- A dashboard in every project by itself: US$3 a month for each environment that nobody asked for.
+- A list of widgets in the definition: that would be CloudWatch's own format in YAML.
+- The spine or the dashboard's module working out the names of alarms and metrics: each new alarm would have to be added in two places.
+- One page for all environments, or for several projects: they can be in different accounts, and each deployment owns only its own.
+- Finding the functions with a search expression: that would show what other projects have too.
+
+**Residual risk / still open.**
+
+- **A live test passed** (30 December 2026). GitHub's pipeline, more than 100 alarms and a line from another Region are not tested.
+- **A dashboard that someone makes between the check and the apply is replaced.** That is seconds, or longer if Terraform has much to make first, as the dashboard comes last.
+- **The check does not look at Terraform of your own.** A dashboard made there replaces one of the same name.
+- **A plan needs the new roles** once a project adds its dashboard, as the check stops if it may not ask.
+- **Everyone who may see CloudWatch in the account sees the page**, with the names of the project's parts.
+- **The page changes only with a deployment.** What a person changes there stays until then.
+- **A graph can have 500 metrics and expressions**, and a count takes two. So 250 functions or 125 tables fit, which rdk does not count.
+- A CDN is not on the page yet. That and the rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+
+---
+
 ## DD-63 — Tests of a site in a browser
 
 **Decision (the user's, 2026-12-30).** A new kind, `browser-tests`, connects to one `cdn`. After each deployment the pipeline opens that site in a real browser, and runs the project's own
@@ -3286,7 +3373,7 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 - **What the tests need is published** (DD-43), as one value for each such login: the pool's ID, the app's ID and the address of the login pages, or `off`. None is secret. Other test logins are still not published.
 - **A new kind, `external-user-pool`,** reads it. A missing login stops the plan, unlike a missing address, as the role needs the pool's ARN. The module builds that with this account and Region, whatever the other project says.
 - **A list that nothing publishes is refused,** and not only warned about: both definitions are in one repository, and without the second the first does nothing.
-- **`RolesVersion` is 26,** for every repository, whether or not it uses this, as they share one template. (The numbers between belong to other work of the same days.) The boundary's own part is 412 characters longer.
+- **`RolesVersion` is 31,** for every repository, whether or not it uses this, as they share one template. (The numbers between belong to other work of the same days.) The boundary's own part is 412 characters longer.
 - **Not for `deploy-tests` yet.** rdk refuses a call with a login token through an `external-api`, and opening that needs more than this.
 
 **Not chosen.** The real login pages, with a person made up for tests: DD-49 says why. A certificate from `openssl`: the one on macOS differs, and a key made outside would have to go in. Go with a driver for browsers: the user chose TypeScript. A network of Docker's that leads only to some hosts: Docker and Podman have none that goes by name. The runner's own Chrome, which changes when GitHub likes.
@@ -3350,6 +3437,8 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
+| — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
+| — A page that hears what is not for it (new) | DD-60: a check in Go for each channel, which refuses until it is written and whenever it fails; residual: it runs once, so someone who loses access hears more until the connection ends |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
 | — A page that is empty though its API works (new) | DD-63: the pipeline opens the site in a real browser after each deployment; residual: only in Chromium, and without Cognito's own login pages |
 | — A web page that may use what it should not (new) | DD-57: each page is listed in full, by type of environment, and none on the developer's own computer in `prod`; residual: CORS holds back browsers only |

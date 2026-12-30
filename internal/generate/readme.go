@@ -232,7 +232,8 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin\n  access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
 			b.WriteString("- API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a\n  `target`. Without a check of the caller, a call is open to everybody\n")
-			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
+			b.WriteString("- AppSync Events APIs, by their tags alone, with their namespaces and data sources. A data source's\n  name has `_` where the others have `-`\n")
+			b.WriteString("- IAM roles that Lambda or AppSync uses, with `rdk`'s path and permissions boundary\n\n")
 			b.WriteString("For another service, such as SNS or EventBridge, the module's definition asks, in\n")
 			b.WriteString("`permissions`, with statements as in an IAM policy. Merging that allows nothing: an\n")
 			b.WriteString("administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until\n")
@@ -243,7 +244,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, the project's buckets, tables and queues, HTTP APIs, and models through the project's own Bedrock application\n")
+			b.WriteString("traces, the project's buckets, tables, queues, functions and live updates, HTTP APIs, and models through the project's own Bedrock application\n")
 			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
@@ -785,7 +786,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp) string {
+func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp, hasDashboard bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -842,18 +843,32 @@ func deploySection(envs []naming.Environment, testLoginPools []string, published
 	b.WriteString("  \"-backend-config=region=$(jq -er --arg e \"$env\" '.environments[$e].region' \"$deployment\")\"\n")
 	b.WriteString("terraform workspace select -or-create \"$env\"\n")
 	settings := appsWithSettings(published)
+	files, first := "\"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"", ""
 	if len(settings) > 0 {
 		b.WriteString("settings=$(mktemp -d)\n")
-		b.WriteString("../pipeline/app-settings.sh \"$env\" \"$settings\" && terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\" \\\n")
-		b.WriteString("  \"-var-file=$settings/app_settings.tfvars.json\"\n")
-	} else {
-		b.WriteString("terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"\n")
+		files += " \\\n  \"-var-file=$settings/app_settings.tfvars.json\""
+		first = "../pipeline/app-settings.sh \"$env\" \"$settings\" && "
+	}
+	if hasDashboard {
+		b.WriteString("plans=$(mktemp -d)\n")
+		b.WriteString(first + "terraform plan \"-out=$plans/plan\" " + files + " &&\n")
+		b.WriteString("  terraform show -json \"$plans/plan\" >\"$plans/plan.json\" &&\n")
+		first = "  ../pipeline/check-dashboards.sh \"$env\" \"$plans/plan.json\" && "
+	}
+	b.WriteString(first + "terraform apply " + files + "\n")
+	if hasDashboard {
+		b.WriteString("rm -r -- \"$plans\"\n")
 	}
 	b.WriteString("```\n\n")
 	if len(settings) > 0 {
 		b.WriteString("`app-settings.sh` gets the settings of the web apps, and checks them, before anything is changed.\n")
 		b.WriteString("Without the last file, Terraform forgets the settings that it keeps, and nothing else happens:\n")
 		b.WriteString("the next deployment then shows all of them as new.\n\n")
+	}
+	if hasDashboard {
+		b.WriteString("`check-dashboards.sh` stops if AWS already has a dashboard of the name that Terraform would make, as\n")
+		b.WriteString("Terraform would replace it. The plan is made for that check, and can hold sensitive values, so it is\n")
+		b.WriteString("deleted at the end. Terraform then makes another, and asks before it applies that one.\n\n")
 	}
 	b.WriteString("When it is done, go back to where you were:\n\n```sh\ncd -\n```\n")
 	if len(testLoginPools) > 0 {
@@ -1018,7 +1033,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs and roles, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates and roles, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {

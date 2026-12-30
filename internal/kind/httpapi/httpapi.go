@@ -386,6 +386,9 @@ func (Kind) NameInputs() []string { return []string{"errors_alarm_name", "log_gr
 // MakesAlarms: every API has one, for its answers in the 500s.
 func (Kind) MakesAlarms(map[string]any) bool { return true }
 
+// ShownOnDashboard marks the module as one that says what the dashboard shows of an API.
+func (Kind) ShownOnDashboard() {}
+
 // NameNeeds is the API's name, its log group's and its alarm's. AWS lets two APIs have one name, and they
 // could not be told apart then.
 func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, error) {

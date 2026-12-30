@@ -357,8 +357,12 @@ apigateway:GET open the provider manages the resource with it, and it returns a 
 appconfig:GetHostedConfigurationVersion open the provider manages the resource with it, and it returns a secret
 appsync:EvaluateCode named
 appsync:EvaluateMappingTemplate named
+appsync:GetApi settings
+appsync:GetChannelNamespace settings
+appsync:GetDataSource settings
 appsync:GraphQL refused
 appsync:ListApiKeys open the provider manages the resource with it, and it returns a secret
+appsync:ListTagsForResource settings
 athena:GetNamedQuery open the text of a query, not its result
 athena:GetQueryExecution open the text of a query, not its result
 athena:GetQueryResultStream refused
@@ -416,6 +420,7 @@ cloudtrail:GetEventDataStoreData refused
 cloudtrail:GetQueryResults refused
 cloudtrail:LookupEvents refused
 cloudwatch:DescribeAlarms settings
+cloudwatch:GetDashboard settings
 cloudwatch:GetMetricData open numbers
 cloudwatch:GetMetricStatistics open numbers
 cloudwatch:GetMetricWidgetImage open numbers

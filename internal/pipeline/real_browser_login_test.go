@@ -233,15 +233,19 @@ func ready(t *testing.T, s *sandbox, definition string) {
 	s.write(file, strings.Join(kept, ""))
 }
 
-func TestRealBrowserLogin(t *testing.T) {
-	t.Parallel()
-	pool := &realLogin{secrets: map[string]string{"first": "nobody knows it"}, off: "off"}
+// Before any test runs, as those that run side by side read site.
+func init() {
 	page := func(api string) string { return strings.Replace(loginPage, `"API"`, `"https://`+api+`:PORT/v1/me"`, 1) }
 	for _, name := range []string{"app", "seed", "off", "leaks"} {
 		site[name+".test/"] = page("api.test")
 	}
 	site["cors.test/"] = page("wrong.test")
-	site["cors.test/other"] = "hello"
+	site["cors.test/other"], site["app.test/other"] = "hello", "hello"
+}
+
+func TestRealBrowserLogin(t *testing.T) {
+	t.Parallel()
+	pool := &realLogin{secrets: map[string]string{"first": "nobody knows it"}, off: "off"}
 	s, outputs := browserRepoWith(t, pool, "app", "seed", "off", "cors", "leaks")
 	const imports = `import { readFileSync, readdirSync } from "node:fs";
 import { expect, test } from "../../rdk-managed/browser-tests/rdk.ts";
@@ -354,7 +358,6 @@ test("only the browser trusts the stand-in", async ({ page, request, login }) =>
   await expect(page.goto("https://other.test/")).rejects.toThrow("ERR_TUNNEL_CONNECTION_FAILED");
 });
 `)
-	site["app.test/other"] = "hello"
 	// What a careless test, or one that fails, says of the token.
 	s.write("browser-tests/leaks/leaks.spec.ts", imports+`
 const logIn = async (page: any): Promise<string> => {

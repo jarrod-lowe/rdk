@@ -377,8 +377,8 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
-        # The environment's alarms, and the topic that they go to, if the deployment file
-        # names one (DD-47, DD-58). The apply role has the same, in DeployPolicy. It is here and
+        # The environment's alarms and dashboard, and the topic that the alarms go to, if the deployment file
+        # names one (DD-47, DD-58, DD-62). The apply role has the same, in DeployPolicy. It is here and
         # not in ReadPolicy as what definitions add needs the room there.
         - PolicyName: alarms
           PolicyDocument:
@@ -387,14 +387,17 @@ Resources:
               # "If exists" as in ReadOwnSettings: an alarm that is gone has no tags. Terraform
               # asks for an alarm by its name, and AWS's reference has the alarm as the resource
               # of that call. Of the topic, the check needs how many get what is sent there.
-              # Who they are is in other calls, which neither role has.
+              # Who they are is in other calls, which neither role has. A dashboard has names and
+              # numbers only, and its ARN has no Region.
               - Sid: ReadAlarms
                 Effect: Allow
                 Action:
                   - cloudwatch:DescribeAlarms
+                  - cloudwatch:GetDashboard
                   - cloudwatch:ListTagsForResource
                   - sns:GetTopicAttributes
                 Resource:
+                  - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
                   - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
                 Condition:
@@ -434,6 +437,33 @@ Resources:
                   - cloudfront:GetOriginAccessControl
                   - pricingplanmanager:GetSubscription
                 Resource: "*"
+        # The environment's live updates (DD-60). The apply role has the same, in DeployPolicy.
+        - PolicyName: live-updates
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # "If exists" as in ReadOwnSettings. The ARN of an API has only an id, so the settings of
+              # one with neither tag can be read. Never ListApiKeys, which shows the keys themselves.
+              - Sid: ReadLiveUpdates
+                Effect: Allow
+                Action:
+                  - appsync:GetApi
+                  - appsync:GetChannelNamespace
+                  - appsync:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+                Condition:
+                  StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # What AppSync asks a function through. AWS has no tags for it (measured), so its name
+              # holds it, which has _ where other names have -, as AWS takes no dash there.
+              - Sid: ReadLiveSources
+                Effect: Allow
+                Action: appsync:GetDataSource
+                Resource: !Sub
+                  - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
+                  - P: !Join [_, !Split ["-", !Ref Project]]
+                    E: !Join [_, !Split ["-", !Ref Environment]]
         # What projects publish for each other (DD-43). The apply role has the same. It is here
         # and not in ReadPolicy as it is the only part with a path that is not the project's, and
         # what definitions add needs the room there.
@@ -511,20 +541,99 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # A dashboard (DD-62) belongs to the account and to no Region. The provider gives it no tags,
+          # so its name holds it, and the tags if it has any. AWS makes and changes one by the same
+          # call, and does not say that there was one.
+          - Sid: ChangeOwnDashboards
+            Effect: Allow
+            Action:
+              - cloudwatch:DeleteDashboards
+              - cloudwatch:PutDashboard
+            Resource: !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # The same as the plan role has, where it is explained. A test compares them.
           - Sid: ReadAlarms
             Effect: Allow
             Action:
               - cloudwatch:DescribeAlarms
+              - cloudwatch:GetDashboard
               - cloudwatch:ListTagsForResource
               - sns:GetTopicAttributes
             Resource:
+              - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
               - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # Live updates (DD-60). The same as the plan role has, where it is explained. A test
+          # compares them.
+          - Sid: ReadLiveUpdates
+            Effect: Allow
+            Action:
+              - appsync:GetApi
+              - appsync:GetChannelNamespace
+              - appsync:ListTagsForResource
+            Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # AWS's reference has no resource for this one, so the request must have the tags.
+          - Sid: CreateLiveUpdates
+            Effect: Allow
+            Action: appsync:CreateApi
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+          # An API's ARN has only an id, so its tags hold it. Making one, or a namespace, also needs its
+          # TagResource, for which AWS counts the tags in the request, as it does to make a
+          # namespace (measured). To ask for none would let this role take over any untagged
+          # API. Never CreateApiKey: with a key, anyone could listen or send. And never EventConnect,
+          # EventSubscribe or EventPublish: what is sent is data.
+          - Sid: ChangeOwnLiveUpdates
+            Effect: Allow
+            Action:
+              - appsync:DeleteApi
+              - appsync:TagResource
+              - appsync:UntagResource
+              - appsync:UpdateApi
+            Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # A namespace says who is asked if someone may listen. AWS judges a new one by its own tags,
+          # and not by its API's (measured), so this is held to the name as well.
+          - Sid: ChangeOwnLiveChannels
+            Effect: Allow
+            Action:
+              - appsync:CreateChannelNamespace
+              - appsync:DeleteChannelNamespace
+              - appsync:UpdateChannelNamespace
+            Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # The plan role has the reading and the resource, in ReadLiveSources.
+          - Sid: ChangeOwnLiveSources
+            Effect: Allow
+            Action:
+              - appsync:CreateDataSource
+              - appsync:DeleteDataSource
+              - appsync:GetDataSource
+              - appsync:UpdateDataSource
+            Resource: !Sub
+              - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
+              - P: !Join [_, !Split ["-", !Ref Project]]
+                E: !Join [_, !Split ["-", !Ref Environment]]
           # What a new profile is for, which AWS checks as well as the profile itself.
           # These are AWS's own, and have no tags to ask for. It makes nothing alone:
           # ChangeOwn still has to allow the profile.
@@ -935,7 +1044,7 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
-                    iam:PassedToService: lambda.amazonaws.com
+                    iam:PassedToService: [appsync.amazonaws.com, lambda.amazonaws.com]
               # Terraform's state and its lock. Terraform lists the project's prefix to find
               # its workspaces, and before the first apply asks for a state that is not there,
               # which S3 answers with "access denied" without s3:ListBucket. That question has
@@ -1219,6 +1328,23 @@ Resources:
             Effect: Allow
             Action: execute-api:Invoke
             Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+          # What connections to live updates grant (DD-60). AWS ignores tags for this one (measured), and
+          # an API's id is not known yet, so the namespace's name holds it. The function's own policy
+          # says which API.
+          - Sid: SendLiveUpdates
+            Effect: Allow
+            Action: appsync:EventPublish
+            Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
+          # AppSync asks a function if someone may listen, with a role that rdk's module makes. That
+          # role has this boundary, and a policy that names the one function.
+          - Sid: AskOwnFunctions
+            Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What tests of a deployment need to log in with a test login (DD-49): a secret for a
           # moment. AWS cannot hold this to one app. The apps that people log in to have no
           # secret, and Cognito gives none to an app that was made without. A pool's tags
@@ -1266,7 +1392,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "26"
+    Value: "31"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
