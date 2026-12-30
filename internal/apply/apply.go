@@ -18,6 +18,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -209,6 +210,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, checkTokens(defs)...)
 	all = append(all, checkAlarms(defs, given, environments(defs))...)
 	all = append(all, checkAlarmTopics(defs, given, deps)...)
+	all = append(all, checkCDNs(defs)...)
 	mds, created, err := checkUserModules(store, defs)
 	if err != nil {
 		return Result{}, err
@@ -505,6 +507,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	// mistaken for an orphan.
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
 	warnings = append(warnings, orphanedDeployTests(store, defs)...)
+	warnings = append(warnings, orphanedTypeScript(store, defs)...)
 	warnings = append(warnings, orphanedModules(store, defs)...)
 	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created, VersionChanged: versionChanged}, nil
 }
@@ -532,6 +535,11 @@ func orphanedHandlers(store repofs.Store, defs []parse.Definition) []diag.Diagno
 // orphanedDeployTests is the same for the tests of a deployment.
 func orphanedDeployTests(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
 	return orphans(store, defs, deploytests.Dir, deploytests.Name, diag.CodeOrphanedDeployTest, "directories of tests")
+}
+
+// orphanedTypeScript is the same for the TypeScript apps.
+func orphanedTypeScript(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
+	return orphans(store, defs, typescript.Dir, typescript.Name, diag.CodeOrphanedTypeScript, "directories of apps")
 }
 
 func orphans(store repofs.Store, defs []parse.Definition, top, kind, code, what string) []diag.Diagnostic {

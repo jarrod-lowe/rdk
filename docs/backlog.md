@@ -60,14 +60,13 @@ change nothing outside rdk's kinds.
 
 ## Managed policies for the apply role: what is left
 
-The first one is made (DD-22): `DeployPolicy` has some of what one service alone needs, and at the
-longest names 3,431 of IAM's 6,144 characters. The inline policies have 7,399 of 10,240. A test fails as
-either grows.
+The first two are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
+names 3,431 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
+policies have 7,577 of 10,240. A test fails as any of them grows.
 
-**What is left.** Nothing now. When one is full, first move the statements of APIs (`ChangeOwnApis`,
-`ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. Then make a second managed
-policy, with its ARN in `KeepRdk` as the first one's is. That does not raise `RolesVersion` if nothing
-else changes.
+**What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
+`ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
+`KeepRdk`, as these two have.
 
 ## Resource name prefixes from the naming policy
 
@@ -492,11 +491,20 @@ For a queue in custom Terraform, or a change to the kind:
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
 
+## CDNs: what is left
+
+`kind: cdn` (DD-54) serves the files of one bucket. Not done:
+
+- **A domain name (W8).** The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
+- **Alarms and a dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so they need a second alarm topic there.
+- **Putting files in the bucket (W2)**, and emptying the cache.
+- **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
+
 ## Alarms: what is left
 
 Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions log. Not done:
 
-- **A second Region, for a CDN.** A kind for one will need alarms in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
+- **A second Region, for a CDN.** A `cdn` (DD-54) has none yet. They have to be in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
   its own Region. So an environment would name a second topic, in that Region, in a field beside `alarm_topic`. rdk would make neither, so it needs no stack there (DD-58). Each module knows only the topic that it is given.
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
@@ -588,6 +596,25 @@ of the removal too.
 - **Types for the answers.** A test reads JSON into a type of its own. The types that rdk makes from the document are in the function's
   package, which has more than a test should import.
 - **Other targets,** such as a function without an API, or a bucket.
+
+## Web apps in TypeScript: what is left
+
+**Why.** `kind: typescript` (DD-52) checks, tests and builds an app. These are left out of its first version.
+
+- **Calls to an API from `typescript.sh dev`.** A page at `localhost` cannot call the API of an environment, unless that allows it (CORS). A relay to
+  one address that the definition names could pass them on. That gives package code its first way out, so it needs a design.
+- **The service worker in `typescript.sh dev`.** Only a build makes it.
+- **Publishing it** to a bucket, and tests in a real browser on every push. For the browser's cache, a service worker needs a list of the files that were built.
+- **Dependabot for the app's packages.** Until then a person runs `typescript.sh update`. Dependabot would have to make the lock file just as rdk's pnpm
+  does, or the check refuses it.
+- **Plugins of Vite or the linter, and more than one page in an app.** Both need settings of the project's own, and a plugin is package code
+  that runs in the build.
+- **GitHub's setting that keeps a job from its cache** (`cache-mode: none`). The build job uses no cache, but the setting would hold a package to that
+  if one got out of the container. zizmor knows the setting, and actionlint 1.7.12 refuses it.
+- **Node stays at version 24** in `scripts/update-versions.sh`, until a person raises the major version there.
+- **GitHub may warn of rdk's own packages** in a project, as it reads `rdk-managed/typescript/pnpm-lock.yaml`. Only an upgrade of rdk raises
+  them.
+- **`innerHTML =`** is reported by no linter that was tried.
 
 ## Calls to an API of another project: what is left
 

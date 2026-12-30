@@ -1,0 +1,5 @@
+kind: s3-bucket
+name: docs-files
+description: The pages of the manual
+served_by: docs
+storage_policy: ordinary

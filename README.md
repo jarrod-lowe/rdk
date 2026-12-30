@@ -10,7 +10,7 @@ rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS its
 it writes files, you review and commit them, and the pipeline deploys them. The
 directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
 rdk's too: `rdk fetch` keeps copies of other projects' documents there. The code in
-`handlers/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
+`handlers/`, `typescript/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
 
@@ -490,6 +490,75 @@ limits:
   your code returns it, the caller gets a 500.
 - **A limit can have no `values`**, as `addresses` has none. It is then the same for every caller, and its credentials can do less than all that
   the function may.
+
+## Show a bucket's files as a website
+
+A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`. `rdk/site.yaml` makes one:
+
+```yaml
+kind: cdn
+name: site
+description: The web app
+bucket: site-files
+unknown_paths: start-page
+```
+
+The bucket has to name the CDN too, in `rdk/site-files.yaml`. Without that `rdk apply` stops, so one wrong name cannot show everyone the files
+of another bucket:
+
+```yaml
+kind: s3-bucket
+name: site-files
+description: The web app's files
+served_by: site
+```
+
+- **Everyone can read every file in that bucket,** old versions excepted, so keep nothing else in it. The bucket itself stays closed: only the CDN can read it.
+- **`/` is the file `index.html`.** With `unknown_paths: start-page`, so is a path such as `/inbox/42`, for an app that has pages of its own. A path whose
+  last part has a dot, such as a missing `/app.js`, is still a 404. Without the setting, every path that is not a file is a 404.
+- **Mark your files.** The CDN keeps a file for as long as its `Cache-Control` says, and for a day if it says nothing. Upload `index.html`
+  with `Cache-Control: no-cache`, and the CDN serves an old one for a second at most.
+- **Safe headers are sent with every file.** Browsers then use HTTPS only, and no other site can show yours inside itself.
+- **rdk does not put files in the bucket.** The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
+  too, as `url`.
+- A bucket whose storage is `glacier-instant` cannot have a CDN, as each read costs much more there.
+
+### What a website costs
+
+A CDN is on CloudFront's Free plan, which costs nothing however many visitors come. AWS may slow it down after 1 million requests or 100 GB in
+a month. S3 still charges for files that are not in the cache, so a firewall refuses an address that asks for more than 2,000 in 5
+minutes (`requests_per_address`).
+
+**AWS allows three Free plans in an account**, for all its projects together, and none while the account is on the AWS Free Tier. A deployment that needs one
+more fails, and a new site stays closed. **But its CDN and firewall then exist, and are charged by use**, about US$6 a month or more. Choose the other way
+to pay, or delete the CDN. A CDN that was already open on `pay-as-you-go` stays open if AWS refuses its move to the Free plan, and the
+firewall is charged too.
+
+A policy can choose the other way to pay, by type of environment, as in `rdk/cdns.yaml`:
+
+```yaml
+kind: policy/cdn
+name: cdns
+description: How CDNs are paid for
+defaults:
+  plan: { default: pay-as-you-go, prod: free }
+```
+
+**`pay-as-you-go` has no hard limit**, and no firewall. The first 10 million requests and 1 TB in a month are free. A change of plan keeps the CDN and
+its address. Leaving the Free plan takes a minute longer, as rdk waits until CloudFront knows that the plan has ended.
+
+### Delete a CDN
+
+Every CDN has deletion protection, as its address is gone for good with it:
+
+1. Set `deletion_protection: false` in its definition, and deploy.
+2. Remove the definition, and the bucket's `served_by`, and deploy again.
+
+If you start with the second step, the pipeline stops before it changes anything. The check also covers an `aws_cloudfront_distribution` in Terraform of
+your own, which needs the tag `rdk:deletable` with the value `true` first.
+
+**If the first deployment of a CDN fails halfway**, the next may stop because it would delete that CDN. Nobody can reach the site yet, so
+disable that distribution and delete it in the CloudFront console, and deploy again.
 
 ## Keep rows in a table
 
@@ -1113,6 +1182,93 @@ its login address, in Terraform of your own.
 A deployment that fails while it makes a pool can leave one behind that rdk does not know of. The next deployment then
 stops, and gives the ID of the other pool. Check in the Cognito console that it has no users, delete it, and deploy again.
 
+## Build a web app
+
+A static web app in TypeScript is one definition, such as `rdk/web.yaml`:
+
+```yaml
+kind: typescript
+name: web
+description: The web app
+```
+
+`rdk apply` writes a small app that works, with a test, in `typescript/web/`, once. From then on the directory is yours:
+
+| | |
+| --- | --- |
+| `index.html`, `src/` | The app. It starts at `src/main.ts`, and tests are `*.test.ts` or `*.test.tsx` anywhere in `src/` |
+| `public/` | Files that are published as they are |
+| `src/service-worker.ts` | If you add it: it becomes `/service-worker.js`, one file whose name stays |
+| `package.json`, `pnpm-lock.yaml` | The app's own packages. Commit both |
+| `tsconfig.json` | For your editor. The checks use rdk's own settings |
+
+The pipeline checks, tests and builds the app on every pull request. After a merge it builds the app once, and every environment is to get
+that one build, which the run keeps as the artifact `rdk-typescript`. **Nothing publishes it yet**: rdk has no kind for that so far. The
+project needs an [environment](#start-a-project), as without one there is no pipeline and none of these commands.
+
+On your own computer:
+
+```sh
+rdk-managed/pipeline/typescript.sh add web react react-dom   # packages; also remove and update
+rdk-managed/pipeline/typescript.sh add web --dev @types/react
+rdk-managed/pipeline/typescript.sh install                   # for your editor: node_modules
+rdk-managed/pipeline/typescript.sh format                    # corrects the format
+rdk-managed/pipeline/typescript.sh test
+rdk-managed/pipeline/typescript.sh build                     # into .rdk/typescript/web/
+rdk-managed/pipeline/typescript.sh dev web                   # shows it in your browser
+```
+
+You need `jq` and `curl`, but no Node or pnpm. `test`, `build` and `dev` also need a program for containers, and it has to be running: Docker Desktop, Colima or
+Podman.
+
+rdk brings Vite, Vitest, TypeScript, the linter and the formatter, with their settings, and an upgrade of rdk raises them. An app cannot
+list them itself, or change their settings. React needs no settings: add it, and its types.
+
+### See it while you work
+
+`typescript.sh dev web` prints an address, which is `http://localhost:5173/` or the next port that is free. The page follows what you change
+in `src/`, `public/` and `index.html`. Ctrl-C stops it and removes all that it made. Run it again in another terminal for another app.
+
+- **After a change of packages, stop it and start it again.** It says so when it sees one.
+- **The service worker is not there.** Use `build` to look at that.
+- **A link in `src/` leads nowhere,** as the container has only `src/`, `public/`, `index.html` and the packages.
+- **On a Mac** Vite looks for changes twice a second, since a container there is not always told of them.
+- **It passes no calls to an API** so far.
+
+### Packages that turn bad
+
+A package can be taken over, and its next version then steals what it finds. So:
+
+- **The code of packages runs only in a container**, for the tests, for the build and for `dev`. There it has no network, no
+  tokens, and nothing of your computer but a copy of the app that it cannot change. Scripts that a package wants to run when it is
+  installed never run.
+- **Only packages of the npm registry are accepted**, each with its hash. An address, git or a directory is refused.
+- **A version has to be 7 days old**, as most bad ones are found before that. If you cannot wait, name the version in the definition, and say why:
+  `new_packages: [{ package: react@19.2.9, reason: Fixes a security hole }]`.
+
+This does not protect what the app does in a browser: code that you publish runs there with the rights of your page. That is so with `dev` too: a bad package's page in your browser can send out what you type there, and use
+cookies that other programs at `localhost` have set. So log in to it only with accounts for tests. Nor does it protect your
+editor, which may run a package's code if you give it extensions for that, such as one for Vitest. A hook of
+yours that runs a package runs it outside the container.
+
+### The checks of an app
+
+| Check | What it wants |
+| --- | --- |
+| `ts-lint` | The format, no mistakes that the linter knows, and correct types. A comment that switches a rule off names the rule, and has a reason after `--` |
+| `ts-test` | That the tests pass, and that there is one |
+| `ts-vuln` | No package with a known vulnerability. It also runs each week. It sends the names and versions of the packages to osv.dev, which is Google's |
+
+A vulnerability in a package that only the development uses is a warning. To accept another for now, add a line to `.osv-accept`, in the root
+of the repository: its id, the last day that you accept it, and the reason.
+
+```text
+GHSA-29mw-wpgm-hmr9 2027-01-31 we do not use this part of it
+```
+
+A package that is known to be malicious cannot be accepted. If the check finds one, take the computers that have run its code outside
+the container as no longer safe.
+
 ## Test what was deployed
 
 Tests of the code run before a deployment. These run after it, against the API itself, so they also find what is wrong
@@ -1432,11 +1588,11 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
 - **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
-- **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool` or a module of your own. A bucket,
+- **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn` or a module of your own. A bucket,
   a table, a function and an AI model belong to their own project.
-- **An API, a queue and a user pool need only `target`**, and have no `values` to choose. An API publishes `url` and
+- **An API, a queue, a user pool and a CDN need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
-  pool publishes `issuer`, `login-url`, and `<client>-client-id` for each of its clients, such as `web-client-id`.
+  pool publishes `issuer`, `login-url`, and `<client>-client-id` for each of its clients, such as `web-client-id`. A CDN publishes `url`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
   `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.
 

@@ -85,11 +85,11 @@ func hashOf(b []byte) string {
 // make a queue nor let a function use one (DD-44). Version 11's cannot make a call that takes a
 // login token (DD-46). Version 12's can neither make an alarm nor read one (DD-47). Versions
 // 13's and 14's can neither replace the first secret of a test login nor let the tests of a
-// deployment make one (DD-49). Version 15's cannot make the open route for an API's document (DD-48).
-// Version 16's can read the settings of rdk-alarms, which rdk no longer makes, and not those of
-// the environment's own topic for alarms (DD-58). There is no 17 to 20: other branches had taken
-// them when 21 was made. A gap does no harm, as only which one is higher counts.
-const RolesVersion = 21
+// deployment make one (DD-49). Version 15's cannot make the open route for an API's document
+// (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Nor did the topics for
+// alarms that each environment names raise it (DD-58): roles from before cannot read such a
+// topic, which only the pipeline's check of its subscribers does, and that then says so.
+const RolesVersion = 17
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
@@ -123,6 +123,8 @@ type Environment struct {
 	// DeployPolicy is the managed policy of what the apply role may do beside its inline
 	// policies, which IAM limits together.
 	DeployPolicy string
+	// WebPolicy is the managed policy of what the apply role may do for websites (DD-54).
+	WebPolicy string
 	// ParameterPath is the path of SSM parameters that is the environment's own. A
 	// definition may open what is under it to both roles.
 	ParameterPath string
@@ -141,7 +143,7 @@ func (e *Environment) FillNames(names naming.Table) error {
 	for _, f := range []struct {
 		input string
 		dst   *string
-	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}, {InputDeploy, &e.DeployPolicy}, {InputParameterPath, &e.ParameterPath},
+	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}, {InputDeploy, &e.DeployPolicy}, {InputWeb, &e.WebPolicy}, {InputParameterPath, &e.ParameterPath},
 		{InputPublishedPath, &e.PublishedPath}, {InputProjectPublishedPath, &e.ProjectPublishedPath}} {
 		name, ok := names.Get(e.Name, Resource, f.input)
 		if !ok {
@@ -297,6 +299,9 @@ func check(spec Spec) (profile, error) {
 		if e.DeployPolicy == "" {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has no deploy policy name", e.Name)
 		}
+		if e.WebPolicy == "" {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has no web policy name", e.Name)
+		}
 	}
 	return prof, nil
 }
@@ -337,6 +342,7 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 		{"RepositoryOwnerId", spec.RepositoryOwnerID},
 		{"RolePath", e.RolePath},
 		{"StateBucket", StateBucketName(spec.StatePrefix, e.Account, e.Region)},
+		{"WebPolicyName", e.WebPolicy},
 	}
 }
 

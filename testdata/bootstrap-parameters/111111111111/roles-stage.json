@@ -66,5 +66,9 @@
   {
     "ParameterKey": "StateBucket",
     "ParameterValue": "rdk-terraform-state-111111111111-ap-southeast-2-an"
+  },
+  {
+    "ParameterKey": "WebPolicyName",
+    "ParameterValue": "acme-stage-rdk-web"
   }
 ]

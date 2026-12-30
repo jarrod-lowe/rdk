@@ -60,7 +60,8 @@ CloudFront distribution. Each definition names its kind, its purpose
 definition → Terraform module call** (DD-2/DD-5): built-in kinds invoke
 rdk-shipped, versioned HCL modules; the escape hatch (`kind: terraform`) is
 the same mechanism with a user-supplied module seeded into a user-owned
-directory (DD-5).
+directory (DD-5). A kind can also make nothing in the cloud: `typescript`
+(DD-52) checks and builds a web app, for another kind to publish.
 
 Kinds that need code (lambdas) get scaffolding: a managed entrypoint imports
 a user-owned package, seeded once with a stub implementing the required
@@ -155,8 +156,9 @@ S3 + CloudFront, connections, environments, pipelines, policy support, both
 escape hatches, docs output. Built as a sequence of independently valuable
 PRs — spine first (deterministic generation, managed-dir lifecycle), then
 first resource, connections, pipeline, breadth, hardening. Deferred past v1:
-OpenAPI/GraphQL definition formats, other languages/clouds/CI, feature
-flags/selectors, improved-defaults pins, external policy sets.
+OpenAPI/GraphQL definition formats, other languages for handlers, other
+clouds/CI, feature flags/selectors, improved-defaults pins, external policy
+sets.
 
 ## Hard lines
 

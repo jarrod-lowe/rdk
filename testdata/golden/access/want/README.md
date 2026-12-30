@@ -147,6 +147,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - permissions boundary: `demo-dev-rdk-boundary`
   - read policy: `demo-dev-rdk-read`
   - deploy policy: `demo-dev-rdk-deploy`
+  - web policy: `demo-dev-rdk-web`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
@@ -158,6 +159,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - permissions boundary: `demo-stage-rdk-boundary`
   - read policy: `demo-stage-rdk-read`
   - deploy policy: `demo-stage-rdk-deploy`
+  - web policy: `demo-stage-rdk-web`
   - bootstrap stack: `demo-stage-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/stage/`
   - path of its SSM parameters: `/demo/stage/`
@@ -377,11 +379,13 @@ After that day the check fails again. A line without a date or a reason is an er
 ### The weekly run
 
 `.github/workflows/rdk-security.yml` runs every week, early on Tuesday in New Zealand, and
-when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has three
+when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has four
 jobs:
 
 - `go-vuln` is the check of that name. Vulnerabilities become known with no change to the
   code. With no Go code it passes.
+- `ts-vuln` is the check of that name, for the npm packages of TypeScript apps. With none it
+  passes.
 - `vulnerable-actions` fails if an action that a workflow uses has a known vulnerability,
   which Dependabot's alerts do not see when a hash is pinned. If the action is in a workflow
   of yours, raise it. If it is in one of rdk's files, upgrade rdk. It cannot tell for a hash
@@ -630,6 +634,8 @@ project and environment, and tagged for them. Without `permissions` that is only
 - DynamoDB tables, with their expiry, but not their backups
 - SQS queues, and the event source mappings that give their messages to this environment's
   functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`
+- CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin
+  access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`
 - Bedrock application inference profiles, by their tags alone
 - API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a
   `target`. Without a check of the caller, a call is open to everybody

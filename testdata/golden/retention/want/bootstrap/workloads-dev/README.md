@@ -241,6 +241,7 @@ Roles stack `demo-dev-rdk-bootstrap`
 | `RepositoryOwnerId` | from `environments.dev.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/demo/dev/` |
 | `StateBucket` | from `environments.dev.stack_parameters.StateBucket` in the deployment's JSON |
+| `WebPolicyName` | `demo-dev-rdk-web` |
 
 ### Console: environment `stage`
 
@@ -268,6 +269,7 @@ Roles stack `demo-stage-rdk-bootstrap`
 | `RepositoryOwnerId` | from `environments.stage.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/demo/stage/` |
 | `StateBucket` | from `environments.stage.stack_parameters.StateBucket` in the deployment's JSON |
+| `WebPolicyName` | `demo-stage-rdk-web` |
 
 ## With the AWS CLI
 
@@ -402,6 +404,7 @@ One roles stack for each environment:
   - permissions boundary (a managed policy): `demo-dev-rdk-boundary`
   - what both roles may read (a managed policy): `demo-dev-rdk-read`
   - part of what the apply role may do (a managed policy): `demo-dev-rdk-deploy`
+  - what it may do for websites (a managed policy): `demo-dev-rdk-web`
   - path of its own SSM parameters: `/demo/dev/`
   - path of the addresses that projects publish for each other: `/published/dev/`
   - path of those that this project publishes: `/published/dev/demo/`
@@ -412,6 +415,7 @@ One roles stack for each environment:
   - permissions boundary (a managed policy): `demo-stage-rdk-boundary`
   - what both roles may read (a managed policy): `demo-stage-rdk-read`
   - part of what the apply role may do (a managed policy): `demo-stage-rdk-deploy`
+  - what it may do for websites (a managed policy): `demo-stage-rdk-web`
   - path of its own SSM parameters: `/demo/stage/`
   - path of the addresses that projects publish for each other: `/published/stage/`
   - path of those that this project publishes: `/published/stage/demo/`
@@ -524,6 +528,10 @@ A project with an older rdk makes it again when someone runs that project's `boo
   - create CloudWatch alarms, only under this environment's names (AWS does not show it the tags of
     a new one), and only if all that an alarm does is send to SNS topics. It cannot send to a topic
     itself, or change one, or who gets what is sent;
+  - create CloudFront distributions, only with those tags, as AWS gives them no name to hold them
+    to, and their functions and firewalls (AWS WAF, always in N. Virginia), with those tags and this
+    environment's names. It can also create and delete the origin access controls that let a
+    distribution read a bucket, and subscribe a distribution to CloudFront's Free plan, or end that;
   - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
@@ -534,7 +542,7 @@ A project with an older rdk makes it again when someone runs that project's `boo
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
     - `stage`: path `/rdk/demo/stage/`, boundary `demo-stage-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue can be deleted only if it also has the tag `rdk:deletable`, which rdk
+    boundary. A queue or a distribution can be deleted only if it also has the tag `rdk:deletable`, which rdk
     gives it when its definition has `deletion_protection: false`;
   - pass such roles to Lambda, and to nothing else.
 
@@ -551,6 +559,10 @@ A project with an older rdk makes it again when someone runs that project's `boo
   and login addresses of every pool in the account and region.
 - Both roles can read the settings of this environment's alarms, and those of the topic that they go to:
   how many get what is sent to it, but not who.
+- Both roles can read the settings of this environment's CloudFront distributions, functions and
+  firewalls. A distribution has no name, so they can read one with neither tag too, with any secret
+  header that it sends to its origin. They can also read every origin access control and pricing
+  plan of the account, as AWS has no tags for those.
 - Both roles can read every address that a project publishes for others in the same
   environment, in the path listed above. They can also list the names and descriptions of
   all parameters in the account and region, as AWS cannot narrow that, but not their values.
@@ -601,6 +613,15 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged
   Terraform could point one at another topic of the account that lets CloudWatch publish.
 - An alarm that something else made, with a name that fits and none of rdk's tags, can be changed.
+- AWS cannot limit origin access controls and pricing plans to a project. The apply role could delete
+  another project's origin access control, but AWS refuses that while a distribution uses it, and the
+  role cannot change one. It could end another project's Free plan: that site keeps working, and is
+  then charged by use. Or it could put another project's distribution on the Free plan. It cannot
+  approve a paid plan, or change to one.
+- A CloudFront function can be created under any name that is free, as AWS's list of permissions has no
+  resource for that. Changing one needs this environment's name.
+- If a definition is allowed `cloudfront:DeleteDistribution`, the apply role can delete a
+  distribution with or without the tag `rdk:deletable`.
 - If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can
   delete every queue of it, with or without the tag `rdk:deletable`.
 - If a definition is allowed to change a table's rows, the apply role can have the

@@ -1514,6 +1514,11 @@ characters of its own: those of buckets, models, user pools and the deletion of 
   seconds what it may do, and it was never refused. CloudFormation attached `DeployPolicy` and shortened the role in the same
   second. The role then changed, deleted and made again what the moved statements allow, and was refused other projects' things.
 
+**Decision — a second managed policy, for websites (2026-12-30).** What the apply role may do with CloudFront, its
+firewalls and its pricing plans is in `WebPolicy` (`<project>-<environment>-rdk-web` by the default), and not in
+`DeployPolicy`, whose content stays as it is. It has 2,567 of 6,144 characters at the longest names, and domain names are to
+come. `KeepRdk` names it too. This one does raise `RolesVersion`, to 17, as the statements are new (DD-54).
+
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
 
@@ -1968,7 +1973,8 @@ Where it is not certain that a test is needed, it runs.
   `rdk apply` stays offline, and there is no second list to keep equal.
 - **`scripts/update-versions.sh` raises what Dependabot does not see**: the tools in `tools.txt`, Terraform, the AWS provider
   and its hashes, govulncheck and cfn-lint. It compares each download with its publisher's list of checksums, if there is one,
-  and HashiCorp's lists with their signature. It never runs a download. A person runs it, reads the change, and tests it.
+  and HashiCorp's lists with their signature. A person runs it, reads the change, and tests it. It runs no download but one: pnpm, in the
+  version that is pinned already, makes the lock file of the packages of DD-52. Those, and the image of Node, are raised here too.
 - **Terraform and its provider have to be named**, since HashiCorp's CI was broken into on 5 December 2026 (HCSEC-2026-64). A
   signature from after that day may prove nothing, until HashiCorp says that its key is safe or has another.
 - **A workflow asks each week what is behind, and keeps one issue about it** (`versions.yml`). It is the only one of rdk's that
@@ -2042,7 +2048,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, and 21 since DD-58). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, and 16 since DD-48). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2951,6 +2957,43 @@ one finding with `x-lint-ignore` and a reason.
 
 ---
 
+## DD-54 — A website from a bucket
+
+**Decision (the user's, 2026-12-30).** `kind: cdn` is a CloudFront distribution that serves the files of one bucket to everyone, over HTTPS. The
+design is `docs/superpowers/specs/2026-12-30-cdn-design.md`.
+
+- **Both definitions name each other**, `bucket` in the CDN's and `served_by` in the bucket's. One wrong name then stops `rdk apply`, and shows
+  nobody a bucket's files.
+- **The bucket's module stays the only owner of the bucket's policy.** It lets in that one distribution. The two modules use each other's outputs,
+  so the CDN gets one that does not wait for the policy.
+- **CloudFront's Free plan is the default**, as a flood then costs nothing there. A policy (`policy/cdn`) can choose pay-as-you-go by type of environment,
+  as AWS allows three Free plans in an account.
+- **A path whose last part has a dot is a file, and any other can be the start page.** A CloudFront function applies that. CloudFront's own error pages
+  would show the start page for a missing script too.
+- **The headers and the cache are AWS's own policies**, with nothing to set. The Free plan takes no others.
+- **`rdk:deletable` is the protection**, as for queues. The pipeline also stops the plan (`check-deletions.sh`), as Terraform would turn the CDN off before
+  AWS refused to delete it.
+- **`RolesVersion` is 17**, with the new managed policy `WebPolicy` (DD-22). 15 is the test login's (DD-49).
+
+**Not chosen.** A field of the bucket alone, or of the CDN alone, that opens the bucket. S3's own websites, which have no HTTPS. A firewall on
+pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
+
+**Residual risk / still open.**
+
+- **Leaving the Free plan takes a wait of 60 seconds** in the deployment. CloudFront learned after 10 to 13 seconds that a plan had ended, and Terraform
+  can't try again. If it ever takes longer, that deployment fails and the next one works.
+- **AWS cannot hold origin access controls and plans to a project.** The apply role could end another project's Free plan, and that site would then
+  be charged by use.
+- **A fourth Free plan in an account fails in the deployment**, and rdk cannot tell before. The bucket's policy waits for the plan, so a new site
+  stays closed. The CDN and its firewall exist by then, and are charged by use until the plan is changed or they are deleted. A CDN that was
+  already open on pay-as-you-go stays open if its move to the Free plan is refused.
+- **A CDN whose creation fails halfway needs a person**, who deletes it in the console. The other parts are made again by the next deployment.
+- **The apply role can read any CloudWatch metric in the account** (`cloudwatch:GetMetricData`), as AWS asks for that before it starts a plan. They are
+  numbers only.
+- **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
+
+---
+
 ## DD-58 — Each environment names its own topic for alarms
 
 **Decision (the user's, 2026-12-30).** rdk no longer makes the topic `rdk-alarms`. An environment whose alarms send messages has to name an SNS topic, as `alarm_topic` in the
@@ -2980,8 +3023,8 @@ The deploy roles and the pipeline:
 
 - **Both roles may read the attributes of the topic that the environment names**, by a parameter of the roles stack, `AlarmTopic`. With none they may read no topic.
 - **The pipeline only warns about the topic**, also when it is missing, as it is the user's and all else can be deployed. It shows no account number of a topic.
-- **`RolesVersion` is 21**, so an apply stops until an administrator bootstraps again. 17 to 20 are kept for other changes that are not merged yet, so the numbers can have a
-  gap. Roles from an older template could deploy this Terraform. But they could not see the new topic, and the bootstrap is also what finds the old one.
+- **`RolesVersion` stays**, as roles from an older template can deploy the same Terraform. Until an administrator bootstraps again the pipeline warns that they are behind, and
+  says in a notice that it could not read a topic of the user's own.
 
 **Not chosen.**
 
@@ -3043,7 +3086,57 @@ The deploy roles and the pipeline:
 | — An alarm that nobody gets (new) | DD-58: `rdk apply` refuses an environment whose alarms send and that names no topic; DD-47: the pipeline warns while the topic has no confirmed subscriber; residual: nothing looks between two runs |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
+| — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
+
+---
+
+## DD-52 — Web apps in TypeScript, and packages in a box
+
+**Decision (the user's, 2026-12-30).** `kind: typescript` is a static web app that the pipeline checks, tests and builds once, from exactly the
+packages in its lock file. The code of a package runs only in a container that has no network, no tokens and nothing to change. The
+design is `docs/superpowers/specs/2026-12-30-typescript-design.md`.
+
+**Why.** An app of this sort has dozens of packages by people whom nobody here knows, and one that is taken over looks first for tokens. In a pipeline
+that deploys, and on the computer of whoever has the AWS login, it would find them.
+
+- **rdk picks the tools, their versions and their settings** (the user's). An app that needs a plugin of Vite or the linter waits for rdk. An app cannot list
+  the tools itself, so that there is one version of each, which rdk was tested with.
+- **The kind makes nothing in AWS**, and no permission. What publishes the app is another kind's work.
+- **The box is the same on a laptop as in the pipeline**: Docker or Podman (the user's), with the image of Node by its hash. No network, no
+  privileges, no variables from outside, a copy of only the app's files that cannot be written to, and limits on memory, processes and the size of a
+  file. Only plain files and directories are copied out, once the container has gone.
+- **`typescript.sh dev` shows the app while somebody works on it** (the user's), and Vite is in the same box, with no network at all. It answers at a Unix
+  socket, in a small volume in memory. A second container has the other end and the only port, on 127.0.0.1. It holds nothing but rdk's relay. So a
+  package finds no gateway, no DNS and no address, and old versions of Docker and Podman give the same box. An internal network of Docker's was the first
+  plan. Docker closes that fully only from version 28, and Podman differently.
+- **pnpm gets the packages, and runs nothing of theirs.** It works in an empty directory with rdk's settings, since a project's own can switch off all
+  that follows. `npm ci` does not hold a lock file to the 7 days.
+- **The lock file is checked twice.** First its text: only exact versions of the npm registry, with a hash. Then pnpm makes it again from what the registry
+  says, and it has to be the same. That finds a package under the name of another, and a hash that was changed.
+- **A version has to be 7 days old**, unless the definition names it, with a reason.
+- **TypeScript itself, pnpm, oxlint, oxfmt and osv-scanner run outside the box**, as they run no package's code. They are programs with a pinned hash, like the
+  other tools (DD-32).
+- **oxlint and not Biome.** Biome did not find an unchecked `any` from `JSON.parse`, or `new Function`.
+- **`.osv-accept` works as `.govulncheck-accept` does.** A malicious package cannot be accepted, and fails even if only the development uses it. Another vulnerability there
+  is a warning, as it is not published.
+- **The build is a job of its own**, apart from that of the Go functions, with no AWS access and no cache. Plans and deployments wait for it. It is skipped if
+  no definition asks for it, and then, and only then, do they go on without it.
+- **The image comes from Docker Hub.** Node's official image is made for there, and a laptop asks for it once for each upgrade.
+- **`RolesVersion` stays as it is.**
+- **There was no live test in AWS** (the user's), as nothing of this is deployed.
+
+**Not chosen.** npm, for the reason above. Running the tests on the computer itself with a list of what is allowed (Node's permissions, or macOS's
+sandbox): neither is meant to hold code that wants out. A container for the pipeline alone: the laptop is where the login is.
+
+**Residual risk / still open.**
+
+- **What the app does in the browser.** A bad package that is published runs in the page. With `dev` that page is in the browser of whoever works on it:
+  it can send out what is typed there, and see the cookies of other programs at `localhost`, as a cookie has no port.
+- **The editor and the hooks** can run a package's code outside the box.
+- **A fault in Docker or Linux** can let code out of a container.
+- **oxfmt is not at version 1**, so an upgrade of rdk may format files differently.
+- The rest is in the [backlog](backlog.md#web-apps-in-typescript-what-is-left).

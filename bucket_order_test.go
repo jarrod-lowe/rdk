@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,16 +16,29 @@ import (
 // whatever is made with a bucket's outputs must be made after that and removed
 // before it is undone. Only an output can say so: Terraform orders by what a value
 // comes from, and these come from the bucket alone.
+//
+// One output is for the CDN that serves the bucket. The bucket's policy names that CDN, so it cannot
+// wait for the policy, and it does not need to: a CDN only reads. No definition can refer to it.
 func TestBucketOutputsWaitForAccessByTag(t *testing.T) {
 	b, err := os.ReadFile("internal/kind/s3bucket/module/outputs.tf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	blocks := regexp.MustCompile(`(?ms)^output "([^"]+)" \{\n(.*?)^\}`).FindAllStringSubmatch(string(b), -1)
-	if len(blocks) != 3 {
-		t.Fatalf("found %d outputs, want 3", len(blocks))
+	if len(blocks) != 4 {
+		t.Fatalf("found %d outputs, want 4", len(blocks))
+	}
+	const forCDN = "regional_domain_name"
+	if slices.Contains(s3bucket.New().Outputs(nil), forCDN) {
+		t.Errorf("a definition can refer to %s, which does not wait for all the settings", forCDN)
 	}
 	for _, m := range blocks {
+		if m[1] == forCDN {
+			if !strings.Contains(m[2], "= [aws_s3_bucket_abac.this, aws_s3_bucket_public_access_block.this]\n") {
+				t.Errorf("output %s does not wait for access by tag and for the bucket to be closed", m[1])
+			}
+			continue
+		}
 		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this, aws_s3_bucket_public_access_block\.this, aws_s3_bucket_policy\.this, aws_s3_bucket_versioning\.this\]$`).MatchString(m[2]) {
 			t.Errorf("output %s does not wait for the settings", m[1])
 		}

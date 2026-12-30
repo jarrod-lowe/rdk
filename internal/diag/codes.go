@@ -71,6 +71,7 @@ const (
 	CodeBadDeployTestsName = "bad-deploy-tests-name"
 	CodeOrphanedDeployTest = "orphaned-deploy-tests"
 	CodeDeployTestOutdated = "deploy-tests-outdated"
+	CodeOrphanedTypeScript = "orphaned-typescript"
 
 	CodeFieldNotInChoices           = "field-not-in-choices"
 	CodeNotSupportedYet             = "not-supported-yet"
@@ -262,6 +263,9 @@ const (
 	CodeQueueMethodClash     = "queue-method-clash"
 	CodeQueueSender          = "queue-sender"
 
+	CodeCDNBucket  = "cdn-bucket"
+	CodeCDNStorage = "cdn-storage"
+
 	CodeAlarmTooSoon = "alarm-too-soon"
 	CodeAlarmLimit   = "alarm-limit"
 )
@@ -285,7 +289,7 @@ var all = []string{
 	CodeOutputFailed, CodeModulePathUnknown, CodeModuleIgnored,
 	CodeGoModMissing, CodeGoModInvalid, CodeGoModIncomplete, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable, CodeHandlerOutdated,
-	CodeBadDeployTestsName, CodeOrphanedDeployTest, CodeDeployTestOutdated, CodeConnectionTargetRefused, CodeConnectionMissing,
+	CodeBadDeployTestsName, CodeOrphanedDeployTest, CodeDeployTestOutdated, CodeOrphanedTypeScript, CodeConnectionTargetRefused, CodeConnectionMissing,
 	CodeFieldNotInChoices, CodeNotSupportedYet, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
@@ -318,6 +322,7 @@ var all = []string{
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
+	CodeCDNBucket, CodeCDNStorage,
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
@@ -326,7 +331,7 @@ var all = []string{
 // apply. It must match the Warnings section of docs/errors.md (a test checks).
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeIgnoredByGit: true, CodeMachineFile: true,
-	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true, CodeHandlerOutdated: true, CodeOrphanedDeployTest: true, CodeDeployTestOutdated: true,
+	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true, CodeHandlerOutdated: true, CodeOrphanedDeployTest: true, CodeDeployTestOutdated: true, CodeOrphanedTypeScript: true,
 	CodeEnvironmentSizeUnchecked: true, CodeLimitPolicyUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
 	CodeMovesUnchecked:             true,

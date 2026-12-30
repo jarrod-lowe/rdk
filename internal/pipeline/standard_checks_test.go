@@ -602,7 +602,7 @@ func TestSecurityWorkflow(t *testing.T) {
 	if len(w.On.Schedule) != 1 || w.On.Schedule[0].Cron != "43 17 * * 1" || !strings.Contains(string(raw), "\n  workflow_dispatch:\n") {
 		t.Errorf("on = %+v", w.On)
 	}
-	if len(w.Permissions) != 0 || w.Concurrency != nil || len(w.Jobs) != 3 {
+	if len(w.Permissions) != 0 || w.Concurrency != nil || len(w.Jobs) != 4 {
 		t.Errorf("%+v", w)
 	}
 	for name, want := range map[string]struct {
@@ -611,6 +611,7 @@ func TestSecurityWorkflow(t *testing.T) {
 		permissions map[string]string
 	}{
 		"go-vuln":            {"code-checks", "go-vuln", map[string]string{"contents": "read"}},
+		"ts-vuln":            {"code-checks", "ts-vuln", map[string]string{"contents": "read"}},
 		"vulnerable-actions": {"vulnerable-actions", nil, map[string]string{"contents": "read"}},
 		"rdk-release":        {"rdk-release", nil, map[string]string{"contents": "read", "issues": "write"}},
 	} {

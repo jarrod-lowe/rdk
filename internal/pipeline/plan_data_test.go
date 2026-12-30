@@ -116,7 +116,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, kind := range []string{"alarms", "dynamodbtable", "lambda", "publishedaddresses", "queue", "s3bucket", "userpool"} {
+	for _, kind := range []string{"alarms", "cdn", "dynamodbtable", "lambda", "publishedaddresses", "queue", "s3bucket", "userpool"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
@@ -461,6 +461,52 @@ func TestPlanSummaryWarnsAboutTables(t *testing.T) {
 				t.Errorf("it warns of lost protection: %v, want %v\n%s", got, c.wantLoss, out)
 			}
 			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one table
+		})
+	}
+}
+
+// The address of a CDN goes with it. The pipeline goes by the same tag as for a queue.
+func TestPlanSummaryWarnsAboutCDNs(t *testing.T) {
+	const (
+		deleted = "**Warning:** this deletes or replaces a CDN, and its address is then gone for good: "
+		loses   = "**Warning:** this turns off the deletion protection of a CDN, or may do so."
+		custom  = "module.news.aws_cloudfront_distribution.x"
+	)
+	for name, c := range map[string]struct {
+		change                string
+		address               string
+		wantDeleted, wantLoss bool
+	}{
+		"deleted":                {cdnChange(cdnAddress, undeletableTags, "", "delete"), cdnAddress, true, false},
+		"deleted, not protected": {cdnChange(cdnAddress, deletableTags, "", "delete"), cdnAddress, true, false},
+		"replaced":               {cdnChange(cdnAddress, undeletableTags, undeletableTags, "delete", "create"), cdnAddress, true, false},
+		"deleted, a custom one":  {cdnChange(custom, undeletableTags, "", "delete"), custom, true, false},
+		"protection off":         {cdnChange(cdnAddress, undeletableTags, deletableTags, "update"), cdnAddress, false, true},
+		"protection on":          {cdnChange(cdnAddress, deletableTags, undeletableTags, "update"), cdnAddress, false, false},
+		"another change":         {cdnChange(cdnAddress, undeletableTags, undeletableTags, "update"), cdnAddress, false, false},
+		"new":                    {cdnChange(cdnAddress, "", deletableTags, "create"), cdnAddress, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {"news": {"source": "../../terraform/news"}}}`)
+			// The parts of rdk's own CDN go with it, and need no warning of their own.
+			parts := ""
+			if c.address == cdnAddress && c.wantDeleted {
+				for _, part := range []string{"aws_cloudfront_function", "aws_cloudfront_origin_access_control", "aws_wafv2_web_acl", "aws_pricingplanmanager_subscription"} {
+					parts += `, {"address": "module.site.` + part + `.this", "type": "` + part + `", "change": {"actions": ["delete"], "before": {}, "after": null}}`
+				}
+			}
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", `{"resource_changes": [`+c.change+parts+`]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if got := strings.Contains(out, deleted+"`"+c.address+"`."); got != c.wantDeleted || strings.Contains(out, deleted) != c.wantDeleted {
+				t.Errorf("it warns of a CDN that is deleted: %v, want %v\n%s", got, c.wantDeleted, out)
+			}
+			if got := strings.Contains(out, "gone for good: `"+c.address+"`.") && strings.Contains(out, loses); got != c.wantLoss || strings.Contains(out, loses) != c.wantLoss {
+				t.Errorf("it warns of lost protection: %v, want %v\n%s", got, c.wantLoss, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2", dataWarning)
 		})
 	}
 }

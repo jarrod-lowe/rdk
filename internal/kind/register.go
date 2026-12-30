@@ -3,6 +3,7 @@ package kind
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
+	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
@@ -16,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 )
 
@@ -33,12 +35,14 @@ var registry, regErr = buildRegistry(withPolicies(
 	s3bucket.New(),
 	dynamodbtable.New(),
 	queue.New(),
+	cdn.New(),
 	rawterraform.New(),
 	publishedaddresses.New(),
 	externaladdresses.New(),
 	externalapi.New(),
 	userpool.New(),
 	deploytests.New(),
+	typescript.New(),
 	policy.NewAlarms(),
 )...)
 

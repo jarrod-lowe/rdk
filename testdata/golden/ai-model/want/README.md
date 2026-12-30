@@ -145,6 +145,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - permissions boundary: `demo-dev-rdk-boundary`
   - read policy: `demo-dev-rdk-read`
   - deploy policy: `demo-dev-rdk-deploy`
+  - web policy: `demo-dev-rdk-web`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
@@ -369,11 +370,13 @@ After that day the check fails again. A line without a date or a reason is an er
 ### The weekly run
 
 `.github/workflows/rdk-security.yml` runs every week, early on Tuesday in New Zealand, and
-when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has three
+when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has four
 jobs:
 
 - `go-vuln` is the check of that name. Vulnerabilities become known with no change to the
   code. With no Go code it passes.
+- `ts-vuln` is the check of that name, for the npm packages of TypeScript apps. With none it
+  passes.
 - `vulnerable-actions` fails if an action that a workflow uses has a known vulnerability,
   which Dependabot's alerts do not see when a hash is pinned. If the action is in a workflow
   of yours, raise it. If it is in one of rdk's files, upgrade rdk. It cannot tell for a hash

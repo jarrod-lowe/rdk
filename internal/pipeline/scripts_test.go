@@ -1190,7 +1190,7 @@ func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 func stackDoc(status, repositoryID, hash string, params map[string]string) string {
 	p := map[string]string{
 		"AlarmTopic": "arn:aws:sns:ap-southeast-2:111111111111:on-call", "ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
-		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read", "DeployPolicyName": "acme-dev-rdk-deploy", "ParameterPath": "/acme/dev/",
+		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read", "DeployPolicyName": "acme-dev-rdk-deploy", "WebPolicyName": "acme-dev-rdk-web", "ParameterPath": "/acme/dev/",
 		"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/acme/",
 		"Project": "acme", "RepositoryId": repositoryID, "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555", "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
 	}
@@ -1437,7 +1437,7 @@ func TestBootstrapCheckTopicForAlarms(t *testing.T) {
 		return "::warning::nobody gets the alarms of environment dev: the topic " + name + " in ap-southeast-2 has no confirmed subscriber. \"Who gets the alarms\" in " + read + " says how to add one"
 	}
 	const unsure = "::notice::could not check whether anyone gets the alarms of environment dev: "
-	const denied = unsure + "AWS does not let this job read the topic on-call in ap-southeast-2, which the deployment file names as alarm_topic. See for yourself that someone does"
+	const denied = unsure + "AWS does not let this job read the topic on-call in ap-southeast-2, which the deployment file names as alarm_topic. See for yourself that someone does. If it is new there, or the roles stack is behind, an administrator can let the job read it by deploying the bootstrap stacks again (see " + read + ")"
 	for _, c := range []struct{ name, topic, answer, want string }{
 		{"someone gets them", ours, "1", quiet},
 		{"it is not there", ours, "gone", gone("on-call")},
@@ -1497,7 +1497,19 @@ func TestBootstrapCheckTopicForAlarms(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 
-	// Older roles may not read it, and what is wrong with them is said already.
+	// Roles from before a topic could be named (DD-58) deploy the same Terraform, so nothing
+	// stops: a warning says that they are behind, and a notice that they cannot read it.
+	for _, job := range []string{"plan", "apply"} {
+		s := checkBootstrap(t, nil)
+		s.setStack(strings.Replace(stackDoc("CREATE_COMPLETE", "1508062318", strings.Repeat("0", 64), nil), `"ParameterKey":"AlarmTopic"`, `"ParameterKey":"Earlier"`, 1))
+		s.set("FAKE_TOPIC=denied")
+		code, out := s.run("check-bootstrap.sh", "dev", job)
+		if code != 0 || !strings.Contains(out, "::warning::the roles stack") || !strings.Contains(out, denied) {
+			t.Errorf("exit %d in %s with roles from an older template:\n%s", code, job, out)
+		}
+	}
+
+	// Roles of an older version may not read it, and what is wrong with them is said already.
 	s := checkBootstrap(t, nil)
 	s.setStack(strings.Replace(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil), `"OutputValue":"7"`, `"OutputValue":"6"`, 1))
 	s.set("FAKE_TOPIC=denied")

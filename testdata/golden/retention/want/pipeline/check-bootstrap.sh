@@ -287,14 +287,16 @@ done
 # It is the user's own, so nothing about it stops a job (DD-58). An environment whose alarms
 # send nothing has none. AWS says how many get what is sent there, and this never asks
 # who. It can be in another account, whose number is not shown, and whose owner may not
-# let these roles read it. Older roles cannot read it, and the message above has said so.
+# let these roles read it. Roles from an older template, or from before alarm_topic was
+# changed, cannot read it either, which is only a notice. Of an older version, the message
+# above has said enough.
 if [ -n "$topic" ] && [ "$deployed_roles" -ge "$want_roles" ]; then
   topic_name=${topic##*:}
   unsure="could not check whether anyone gets the alarms of environment $name"
   if ! attributes=$(aws sns get-topic-attributes --region "$region" --topic-arn "$topic" --output json 2>"$errfile"); then
     case $(<"$errfile") in
       *NotFound*) warn "the topic for alarms, $topic_name, does not exist in $region, so nobody gets the alarms of environment $name: correct alarm_topic in rdk/deployments/$deployment_name.yaml, or make the topic (\"Who gets the alarms\" in $readme)" ;;
-      *AuthorizationError* | *AccessDenied*) notice "$unsure: AWS does not let this job read the topic $topic_name in $region, which the deployment file names as alarm_topic. See for yourself that someone does" ;;
+      *AuthorizationError* | *AccessDenied*) notice "$unsure: AWS does not let this job read the topic $topic_name in $region, which the deployment file names as alarm_topic. See for yourself that someone does. If it is new there, or the roles stack is behind, an administrator can let the job read it by deploying the bootstrap stacks again (see $readme)" ;;
       *) notice "$unsure: AWS did not answer for the topic $topic_name in $region" ;;
     esac
   else

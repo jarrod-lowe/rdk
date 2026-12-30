@@ -261,7 +261,7 @@ func TestScriptsAreExecutableAndActionsAreNot(t *testing.T) {
 		if !strings.HasPrefix(p, "pipeline/") {
 			continue
 		}
-		wantExec := strings.HasSuffix(p, ".sh") && path.Base(p) != "lib.sh" && path.Base(p) != "checks-lib.sh"
+		wantExec := strings.HasSuffix(p, ".sh") && !slices.Contains([]string{"lib.sh", "checks-lib.sh", "packages-lib.sh"}, path.Base(p))
 		if r.executable[p] != wantExec {
 			t.Errorf("%s executable = %v, want %v", p, r.executable[p], wantExec)
 		}
@@ -351,6 +351,7 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 		"check":            {"contents": "read"},
 		"build":            {"contents": "read"},
 		"code-checks":      {"contents": "read"},
+		"build-typescript": {"contents": "read"},
 		"plan-skipped":     {},
 		"plan":             {"id-token": "write", "contents": "read", "pull-requests": "write"},
 		"rdk-checks":       {},
@@ -374,11 +375,11 @@ func TestWorkflowJobGraph(t *testing.T) {
 	t.Parallel()
 	w := parseWorkflow(t)
 	for name, want := range map[string][]string{
-		"setup": nil, "check": {"setup"}, "build": {"setup"}, "code-checks": {"setup"},
-		"plan": {"build", "check", "setup"}, "apply": {"build", "check", "code-checks", "setup"},
-		"apply-production": {"apply", "build", "check", "code-checks", "deploy-tests", "setup"},
+		"setup": nil, "check": {"setup"}, "build": {"setup"}, "code-checks": {"setup"}, "build-typescript": {"setup"},
+		"plan": {"build", "build-typescript", "check", "setup"}, "apply": {"build", "build-typescript", "check", "code-checks", "setup"},
+		"apply-production": {"apply", "build", "build-typescript", "check", "code-checks", "deploy-tests", "setup"},
 		"deploy-tests":     {"apply", "setup"}, "deploy-tests-production": {"apply-production", "setup"},
-		"rdk-checks": {"build", "check", "code-checks", "plan", "setup"},
+		"rdk-checks": {"build", "build-typescript", "check", "code-checks", "plan", "setup"},
 	} {
 		if got := needs(w.Jobs[name]); !slices.Equal(got, want) {
 			t.Errorf("%s needs %v, want %v", name, got, want)
@@ -392,7 +393,14 @@ func TestWorkflowJobGraph(t *testing.T) {
 			t.Errorf("%s: if = %q, want %q", name, got, want)
 		}
 	}
-	wantIf("plan", "github.event_name == 'pull_request' && needs.setup.outputs.all != '[]' && "+
+	// With no code checks, or no TypeScript, their job is skipped, which would skip the plans and
+	// applies too, so each says what it needs. TestNothingIsDeployedUnlessEveryJobBeforePassed
+	// and TestTheBuildOfTypeScript play it out.
+	const built = "needs.setup.result == 'success' && needs.check.result == 'success' && needs.build.result == 'success' && " +
+		"(needs.build-typescript.result == 'success' || (needs.build-typescript.result == 'skipped' && needs.setup.outputs.typescript == '[]')) && "
+	const passed = built + "(needs.code-checks.result == 'success' || (needs.code-checks.result == 'skipped' && needs.setup.outputs.checks == '[]'))"
+	wantIf("build-typescript", "needs.setup.outputs.typescript != '[]'")
+	wantIf("plan", "!cancelled() && github.event_name == 'pull_request' && needs.setup.outputs.all != '[]' && "+built+
 		"github.event.pull_request.head.repo.full_name == github.repository && "+
 		"github.actor != 'dependabot[bot]'")
 	wantIf("plan-skipped", "github.event_name == 'pull_request' && "+
@@ -400,10 +408,6 @@ func TestWorkflowJobGraph(t *testing.T) {
 		"github.actor == 'dependabot[bot]')")
 	// Always: a required job that is skipped counts as passed.
 	wantIf("rdk-checks", "always() && github.event_name == 'pull_request'")
-	// With no checks their job is skipped, which would skip the applies too, so each
-	// says what it needs. TestNothingIsDeployedUnlessEveryJobBeforePassed plays it out.
-	const passed = "needs.setup.result == 'success' && needs.check.result == 'success' && needs.build.result == 'success' && " +
-		"(needs.code-checks.result == 'success' || (needs.code-checks.result == 'skipped' && needs.setup.outputs.checks == '[]'))"
 	wantIf("code-checks", "needs.setup.outputs.checks != '[]'")
 	wantIf("apply", "!cancelled() && github.event_name == 'push' && needs.setup.outputs.first_wave != '[]' && "+passed)
 	// Production runs when the first wave was skipped for being empty, not
@@ -462,16 +466,21 @@ func TestTheRequiredCheckSumsUpTheOthers(t *testing.T) {
 	if got, want := j.Steps[0].Env["CHECKS"], "${{ needs.setup.outputs.checks }}"; got != want {
 		t.Fatalf("CHECKS = %q, want %q", got, want)
 	}
+	if e := j.Steps[0].Env; e["BUILD_TYPESCRIPT"] != "${{ needs.build-typescript.result }}" || e["TYPESCRIPT"] != "${{ needs.setup.outputs.typescript }}" {
+		t.Fatalf("env = %v", e)
+	}
+	apps, built := "[]", "skipped"
 	passes := func(checks string, results ...string) {
 		t.Helper()
 		all := strings.Join(results, " ")
 		cmd := exec.Command("bash", "-e", "-c", j.Steps[0].Run)
-		cmd.Env = append(os.Environ(), "RESULTS="+all, "CHECKS="+checks)
+		cmd.Env = append(os.Environ(), "RESULTS="+all, "CHECKS="+checks, "TYPESCRIPT="+apps, "BUILD_TYPESCRIPT="+built)
 		out, err := cmd.CombinedOutput()
 		want := all == "success success success success success" || all == "success success success success skipped" ||
 			checks == "[]" && (all == "success success success skipped success" || all == "success success success skipped skipped")
+		want = want && (built == "success" || built == "skipped" && apps == "[]")
 		if (err == nil) != want {
-			t.Errorf("%s, checks %q: passed: %v\n%s", all, checks, err == nil, out)
+			t.Errorf("%s, checks %q, build-typescript %s of %q: passed: %v\n%s", all, checks, built, apps, err == nil, out)
 		}
 	}
 	ends := []string{"success", "failure", "cancelled", "skipped"}
@@ -493,6 +502,15 @@ func TestTheRequiredCheckSumsUpTheOthers(t *testing.T) {
 				passes(checks, "success", one, "success", "skipped", plan)
 				passes(checks, "success", "success", one, "skipped", plan)
 				passes(checks, "success", "success", "success", one, plan)
+			}
+		}
+	}
+	for _, apps = range []string{"[]", `["web"]`, ""} {
+		for _, built = range ends {
+			for _, plan := range ends {
+				passes(`["go-test"]`, "success", "success", "success", "success", plan)
+				passes("[]", "success", "success", "success", "skipped", plan)
+				passes("[]", "success", "success", "failure", "skipped", plan)
 			}
 		}
 	}

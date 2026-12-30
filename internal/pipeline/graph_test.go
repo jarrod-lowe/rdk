@@ -123,7 +123,7 @@ var statusFunction = regexp.MustCompile(`\b(success|failure|always|cancelled)\(\
 type scenario struct {
 	event                     string
 	first, production, checks string            // setup's outputs
-	tests                     string            // so too, and [] if not here
+	tests, typescript         string            // so too, and [] if not here
 	ends                      map[string]string // how a job ends if it runs; success if not here
 	actor, author             string            // someone, if not here
 	fork, runCancelled        bool
@@ -145,6 +145,9 @@ func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
 	}
 	if s.tests == "" {
 		s.tests = "[]"
+	}
+	if s.typescript == "" {
+		s.typescript = "[]"
 	}
 	var run func(name string) string
 	ancestors := func(name string) []string {
@@ -171,7 +174,7 @@ func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
 		for _, n := range needs(j) {
 			vars["needs."+n+".result"] = run(n)
 		}
-		outputs := map[string]string{"all": `["dev"]`, "first_wave": s.first, "production": s.production, "checks": s.checks, "deploy_tests": s.tests}
+		outputs := map[string]string{"all": `["dev"]`, "first_wave": s.first, "production": s.production, "checks": s.checks, "deploy_tests": s.tests, "typescript": s.typescript}
 		for k, v := range outputs {
 			if _, ok := w.Jobs["setup"].Outputs[k]; !ok || run("setup") != "success" {
 				v = ""
@@ -306,6 +309,48 @@ func TestTheTestsOfADeployment(t *testing.T) {
 	request := play(t, w, scenario{event: "pull_request", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, tests: `["smoke"]`})
 	if ran(lost["apply-production"]) || ran(stopped["deploy-tests"]) || ran(stopped["deploy-tests-production"]) || ran(request["deploy-tests"]) || ran(request["deploy-tests-production"]) || request["rdk-checks"] != "success" {
 		t.Errorf("lost: %v\nstopped: %v\nrequest: %v", lost, stopped, request)
+	}
+}
+
+// The build of the TypeScript apps is skipped when there are none, and nothing else is then. When
+// there are some, no plan, deployment or merge goes past a build that did not succeed, and one
+// that a runner lost is no exception.
+func TestTheBuildOfTypeScript(t *testing.T) {
+	t.Parallel()
+	w := parseWorkflow(t)
+	for _, apps := range []string{"[]", `["web"]`} {
+		for _, checks := range []string{"[]", oneCheck} {
+			for _, build := range []string{"success", "failure", "cancelled"} {
+				for _, end := range []string{"success", "failure", "cancelled", "skipped"} {
+					ends := map[string]string{"build": build, "build-typescript": end}
+					passed := build == "success" && (apps == "[]" || end == "success")
+					push := scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: checks, typescript: apps, ends: ends}
+					got := play(t, w, push)
+					if apps == "[]" && got["build-typescript"] != "skipped" {
+						t.Errorf("%+v: it was built with no app", push)
+					}
+					for _, name := range []string{"apply", "apply-production"} {
+						if ran(got[name]) != passed {
+							t.Errorf("%+v: %s is %s, want it to run: %v", push, name, got[name], passed)
+						}
+					}
+					request := push
+					request.event = "pull_request"
+					if got := play(t, w, request); ran(got["plan"]) != passed || ran(got["apply"]) || got["rdk-checks"] != "success" {
+						t.Errorf("%+v: %v, want a plan: %v", request, got, passed) // rdk-checks always runs, and TestTheRequiredCheckSumsUpTheOthers says what it finds
+					}
+				}
+			}
+		}
+	}
+	for _, s := range []scenario{
+		{event: "pull_request", checks: oneCheck, typescript: `["web"]`, fork: true},
+		{event: "pull_request", checks: oneCheck, typescript: `["web"]`, actor: "dependabot[bot]"},
+		{event: "pull_request", checks: oneCheck, typescript: `["web"]`, runCancelled: true},
+	} {
+		if got := play(t, w, s); ran(got["plan"]) || ran(got["build-typescript"]) == s.runCancelled {
+			t.Errorf("%+v: %v", s, got)
+		}
 	}
 }
 

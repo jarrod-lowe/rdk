@@ -1,0 +1,1 @@
+- **`rdk-managed/pipeline/typescript.sh dev <app>` shows a web app in your browser while you work on it.** The page follows what you change. Vite runs in a container with no network, as for a build, and a small relay passes its page to your own computer only. It needs Docker Desktop, Colima or Podman. Nothing that is deployed changes.

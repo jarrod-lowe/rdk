@@ -2489,6 +2489,9 @@ func (s *osStore) stageSeedDir(staged string, files map[string][]byte) error {
 		return err
 	}
 	for _, name := range sortedNames(files) {
+		if err := s.root.MkdirAll(path.Join(staged, path.Dir(name)), 0o755); err != nil {
+			return err
+		}
 		if err := s.root.WriteFile(path.Join(staged, name), files[name], modeFile); err != nil {
 			return err
 		}

@@ -167,6 +167,13 @@ type CodeGen interface {
 	Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error
 }
 
+// TypeScriptApp is an optional capability of a CodeGen kind whose code is an app in TypeScript,
+// and not Go: the pipeline checks and builds it, and the repository needs no go.mod for it.
+type TypeScriptApp interface {
+	CodeGen
+	TypeScriptApp(attrs map[string]any) codecheck.TypeScriptApp
+}
+
 // GoRequirer is an optional capability of a CodeGen kind: the modules its
 // generated code imports directly. Apply tells the user when go.mod lacks any
 // (it never edits go.mod).

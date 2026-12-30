@@ -148,6 +148,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - permissions boundary: `acme-dev-rdk-boundary`
   - read policy: `acme-dev-rdk-read`
   - deploy policy: `acme-dev-rdk-deploy`
+  - web policy: `acme-dev-rdk-web`
   - bootstrap stack: `acme-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/dev/`
   - path of its SSM parameters: `/acme/dev/`
@@ -159,6 +160,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - permissions boundary: `acme-prod-rdk-boundary`
   - read policy: `acme-prod-rdk-read`
   - deploy policy: `acme-prod-rdk-deploy`
+  - web policy: `acme-prod-rdk-web`
   - bootstrap stack: `acme-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/prod/`
   - path of its SSM parameters: `/acme/prod/`
@@ -170,6 +172,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - permissions boundary: `acme-stage-rdk-boundary`
   - read policy: `acme-stage-rdk-read`
   - deploy policy: `acme-stage-rdk-deploy`
+  - web policy: `acme-stage-rdk-web`
   - bootstrap stack: `acme-stage-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/acme/stage/`
   - path of its SSM parameters: `/acme/stage/`
@@ -320,11 +323,13 @@ results are the same everywhere.
 ### The weekly run
 
 `.github/workflows/rdk-security.yml` runs every week, early on Tuesday in New Zealand, and
-when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has three
+when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has four
 jobs:
 
 - `go-vuln` is the check of that name. Vulnerabilities become known with no change to the
   code. With no Go code it passes.
+- `ts-vuln` is the check of that name, for the npm packages of TypeScript apps. With none it
+  passes.
 - `vulnerable-actions` fails if an action that a workflow uses has a known vulnerability,
   which Dependabot's alerts do not see when a hash is pinned. If the action is in a workflow
   of yours, raise it. If it is in one of rdk's files, upgrade rdk. It cannot tell for a hash

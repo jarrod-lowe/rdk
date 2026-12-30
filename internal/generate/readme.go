@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -227,6 +228,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
 			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
 			b.WriteString("- SQS queues, and the event source mappings that give their messages to this environment's\n  functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
+			b.WriteString("- CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin\n  access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
 			b.WriteString("- API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a\n  `target`. Without a check of the caller, a call is open to everybody\n")
 			b.WriteString("- IAM roles that Lambda uses, with `rdk`'s path and permissions boundary\n\n")
@@ -1060,6 +1062,55 @@ func deployTestsSection(envs []naming.Environment, defs []parse.Definition, grap
 		b.WriteString("For tests that log in, it must also be allowed to add, list and delete the secrets of the apps in\n")
 		b.WriteString("the user pool.\n")
 	}
+	return b.String()
+}
+
+// typeScriptSection says how to work on the apps in typescript/, and what is kept away from the
+// code of packages. Empty when there are none, or no environment, since the scripts are part of
+// the pipeline.
+func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp) string {
+	if len(envs) == 0 || len(apps) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## TypeScript apps\n\n")
+	b.WriteString("The pipeline checks these, and builds each once, for all environments:\n\n")
+	for _, app := range apps {
+		b.WriteString("- `typescript/" + app.Name + "/`, of the definition `" + app.Name + "`\n")
+	}
+	b.WriteString("\n")
+	b.WriteString("Their files are yours: `src/`, `public/`, `index.html`, `package.json` and `pnpm-lock.yaml`.\n")
+	b.WriteString("Nothing else in the directory is part of the app. If there is a `src/service-worker.ts`, it\n")
+	b.WriteString("becomes `/service-worker.js`, one file whose name stays. All other scripts and styles have a\n")
+	b.WriteString("hash in their names. `tsconfig.json` is for your editor, and the checks do not read it. The\n")
+	b.WriteString("tools and their settings are rdk's, in `rdk-managed/typescript/`: Vite, Vitest and happy-dom\n")
+	b.WriteString("come from there, and are not in your `package.json`.\n\n")
+	b.WriteString("Use this for everything, and not npm or pnpm themselves, which run the code of packages:\n\n")
+	b.WriteString("```sh\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh add " + apps[0].Name + " react react-dom\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh add " + apps[0].Name + " --dev @types/react @types/react-dom\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh remove " + apps[0].Name + " react-dom\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh update " + apps[0].Name + "   # to the newest versions\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh install      # the packages, for your editor to read\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh format\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh test\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh build        # into .rdk/typescript/\n")
+	b.WriteString("```\n\n")
+	b.WriteString("It needs `git`, `jq` and `curl`. `test` and `build` also need Docker Desktop, Colima or Podman,\n")
+	b.WriteString("running. What they download is in `~/.cache/rdk`, which you can delete at any time.\n\n")
+	b.WriteString("### What packages can do\n\n")
+	b.WriteString("- **Only packages of the npm registry are used**, each at one version, with the hash that is in\n")
+	b.WriteString("  `pnpm-lock.yaml`. One from git, an address or a directory is refused, and so is a lock file\n")
+	b.WriteString("  that somebody changed by hand. Settings for npm or pnpm of your own are refused too.\n")
+	b.WriteString("- **A version has to be 7 days old**, as most bad ones are found within days. If you need one\n")
+	b.WriteString("  sooner, name it in `new_packages` of the definition, with the reason.\n")
+	b.WriteString("- **Their code runs only in a container**, on your computer as in the pipeline: with no network,\n")
+	b.WriteString("  no variables and no files but a copy of the app's, which it cannot change. The scripts that\n")
+	b.WriteString("  packages have for when they are installed never run. Only plain files are copied out.\n\n")
+	b.WriteString("This does not protect the app itself: a bad package that gets past the checks is in what you\n")
+	b.WriteString("publish. Nor does it protect your editor: `install` runs nothing, but an extension of the\n")
+	b.WriteString("editor may run code that it finds in `node_modules`. Leave those off for Vite, Vitest and the\n")
+	b.WriteString("like, and use the ones for TypeScript and oxc. No tool here reports `innerHTML =`.\n")
 	return b.String()
 }
 
