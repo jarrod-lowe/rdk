@@ -204,7 +204,11 @@ func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Ne
 }
 
 const (
-	profileReadOnly  = "read-only"
+	// ProfileSetting is the setting of a connection that says what the consumer may do.
+	ProfileSetting = "profile"
+	// ProfileReadOnly is the one profile that changes nothing in the bucket.
+	ProfileReadOnly = "read-only"
+
 	profileAddOnly   = "add-only"
 	profileWriteOnly = "write-only"
 	profileReadWrite = "read-write"
@@ -218,8 +222,8 @@ func (Kind) Offer() offer.Offer {
 		Requires:    []offer.Capability{offer.Principal},
 		Several:     true,
 		Settings: []schema.Field{
-			{Name: "profile", Type: schema.StringType,
-				Choices: []string{profileReadOnly, profileAddOnly, profileWriteOnly, profileReadWrite},
+			{Name: ProfileSetting, Type: schema.StringType,
+				Choices: []string{ProfileReadOnly, profileAddOnly, profileWriteOnly, profileReadWrite},
 				Default: profileReadWrite,
 				Description: "What the consumer may do: read-only (get and list objects), add-only (put new objects, and never replace or delete one: " +
 					"each upload must have the header If-None-Match: *), write-only (put, delete and abort multipart uploads) " +
@@ -238,11 +242,11 @@ func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
 
 // Edge says what each profile means.
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
-	profile, _ := settings["profile"].(string)
+	profile, _ := settings[ProfileSetting].(string)
 	folder, _ := settings[folderSetting].(string)
 	e := offer.Edge{Type: profile, Description: "reads and writes objects in", Data: offer.DataBothWays}
 	switch profile {
-	case profileReadOnly:
+	case ProfileReadOnly:
 		e.Description, e.Data = "reads objects in", offer.DataToConsumer
 	case profileWriteOnly:
 		e.Description, e.Data = "writes objects to", offer.DataToTarget
@@ -280,7 +284,7 @@ func Statements(profile, folder string) ([]offer.IdentityPolicy, error) {
 		list.Condition = condition("StringLike", "s3:prefix", folder+"/*")
 	}
 	switch profile {
-	case profileReadOnly:
+	case ProfileReadOnly:
 		return []offer.IdentityPolicy{on(nil, "s3:GetObject"), list}, nil
 	case profileAddOnly:
 		// S3 refuses an upload with If-None-Match if there is a file of that name. A large
@@ -306,7 +310,7 @@ func condition(operator, key, value string) []perm.Operator {
 // principal and, if the consumer can receive key-value data, the bucket's name
 // and ARN as bucket_name and bucket_arn.
 func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
-	profile, _ := settings["profile"].(string)
+	profile, _ := settings[ProfileSetting].(string)
 	folder, _ := settings[folderSetting].(string)
 	statements, err := Statements(profile, folder)
 	if err != nil {

@@ -82,3 +82,20 @@ func TestCodeChecksAreInTheGeneratedListAndTheReadme(t *testing.T) {
 		t.Errorf("no checks are %s, want []: %v", b, err)
 	}
 }
+
+// Only apps with a bucket are published, and the scripts' list does not follow the files' order.
+func TestThePublishedApps(t *testing.T) {
+	defs := []parse.Definition{
+		{Kind: "typescript", Name: "web", Attrs: map[string]any{"name": "web", "bucket": "web-files", "keep_old_files_days": 7}},
+		{Kind: "typescript", Name: "tool", Attrs: map[string]any{"name": "tool"}},
+		{Kind: "s3-bucket", Name: "web-files", Attrs: map[string]any{"name": "web-files"}},
+		{Kind: "typescript", Name: "admin", Attrs: map[string]any{"name": "admin", "bucket": "admin-files"}},
+	}
+	b, err := json.Marshal(publishedApps(defs))
+	if want := `[{"name":"admin","bucket":"admin-files","keep_old_files_days":30},{"name":"web","bucket":"web-files","keep_old_files_days":7}]`; err != nil || string(b) != want {
+		t.Errorf("%v: %s, want %s", err, b, want)
+	}
+	if got := publishedApps(defs[1:3]); len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+}

@@ -164,6 +164,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs)
 	pipe.Fetched, pipe.TestLoginPools, pipe.TypeScript = namesOf[kind.Fetcher](defs), testLoginPools(defs), typeScriptApps(defs)
+	pipe.PublishedApps = publishedApps(defs)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}

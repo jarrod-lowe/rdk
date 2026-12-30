@@ -265,6 +265,10 @@ const (
 	CodeCDNBucket  = "cdn-bucket"
 	CodeCDNStorage = "cdn-storage"
 
+	CodeAppBucketShared  = "app-bucket-shared"
+	CodeAppBucketWritten = "app-bucket-written"
+	CodeAppBucketRemoves = "app-bucket-removes"
+
 	CodeAlarmTooSoon = "alarm-too-soon"
 	CodeAlarmLimit   = "alarm-limit"
 )
@@ -322,6 +326,7 @@ var all = []string{
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodeCDNBucket, CodeCDNStorage,
+	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves,
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }

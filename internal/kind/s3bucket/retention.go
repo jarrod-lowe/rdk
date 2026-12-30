@@ -21,7 +21,8 @@ const (
 	retentionBlock = "retention"
 	storageBlock   = "storage"
 
-	removeAfter    = "remove_after_days"
+	// RemoveAfter is the setting that removes current files by their age.
+	RemoveAfter    = "remove_after_days"
 	removeVersions = "remove_old_versions_after_days"
 	class          = "class"
 
@@ -43,7 +44,7 @@ var oneDay, maxDays = 1, math.MaxInt32 // S3's own limits
 
 // retention is what an entry under `retention` in a policy can set.
 var retention = []schema.Field{
-	{Name: removeAfter, Type: schema.IntType, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveAfter,
+	{Name: RemoveAfter, Type: schema.IntType, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveAfter,
 		Description: "How many days after it was written a file is removed, or never. In a bucket with versions it is then an old version, and really gone when that is removed too.",
 		Example:     "90"},
 	{Name: removeVersions, Type: schema.IntType, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveVersions,
@@ -99,7 +100,7 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 	for _, folder := range names {
 		entry, _ := folders[folder].(map[string]any)
 		field := strings.Join([]string{foldersField, folder, retentionField}, ".")
-		for _, s := range []struct{ setting, what string }{{removeAfter, "files"}, {removeVersions, "old versions"}} {
+		for _, s := range []struct{ setting, what string }{{RemoveAfter, "files"}, {removeVersions, "old versions"}} {
 			// One error for each setting: the next environment would repeat it.
 			for _, v := range in {
 				own, ok := v.Get(foldersField, folder, s.setting)
@@ -158,7 +159,7 @@ func removedEarly(attrs map[string]any, folders []string, in []schema.Settings) 
 			d, _ := v.Get(append(slices.Clone(path), setting)...)
 			return days(d)
 		}
-		total := at(removeAfter)
+		total := at(RemoveAfter)
 		if on, _ := v.Get(versionsField); on == true && total < math.MaxInt {
 			old := at(removeVersions)
 			if old == math.MaxInt {
