@@ -14,8 +14,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// fakeAlarms keeps the alarms of CloudWatch in memory. The provider talks CBOR to it.
-type fakeAlarms map[string]jsonMap // by name
+// fakeAlarms keeps the alarms and dashboards of CloudWatch in memory. The provider talks CBOR to it.
+type fakeAlarms map[string]jsonMap // by name, or by dashboardKey
+
+func dashboardKey(name any) string { return fmt.Sprintf("dashboard/%v", name) }
 
 // cloudWatchAction is the action that a request asks of CloudWatch, or empty if it asks nothing of it.
 func cloudWatchAction(r *http.Request) string {
@@ -53,6 +55,24 @@ func (f fakeAlarms) answer(w http.ResponseWriter, action string, body []byte) (o
 	case "DeleteAlarms":
 		for _, name := range names("AlarmNames") {
 			delete(f, name)
+		}
+	case "PutDashboard":
+		f[dashboardKey(in["DashboardName"])] = in
+		out["DashboardValidationMessages"] = []any{}
+	case "GetDashboard":
+		d, there := f[dashboardKey(in["DashboardName"])]
+		if !there {
+			w.Header().Set("Smithy-Protocol", "rpc-v2-cbor")
+			w.Header().Set("Content-Type", "application/cbor")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write(toCBOR(nil, jsonMap{"__type": "com.amazonaws.cloudwatch#ResourceNotFound", "message": "not found"}))
+			return true
+		}
+		out["DashboardArn"] = "arn:aws:cloudwatch::123456789012:dashboard/" + d["DashboardName"].(string)
+		out["DashboardName"], out["DashboardBody"] = d["DashboardName"], d["DashboardBody"]
+	case "DeleteDashboards":
+		for _, name := range names("DashboardNames") {
+			delete(f, dashboardKey(name))
 		}
 	default:
 		w.WriteHeader(http.StatusBadRequest)

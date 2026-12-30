@@ -6,6 +6,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
+	"github.com/jarrod-lowe/rdk/internal/kind/dashboard"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
@@ -31,6 +32,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	aimodel.New(),
 	alarms.New(),
 	config.New(),
+	dashboard.New(),
 	environment.New(),
 	httpapi.New(),
 	lambda.New(),
