@@ -1,4 +1,4 @@
-- **rdk no longer makes a topic for alarms: each environment names its own, and an administrator should run `bootstrap.sh` again in every account.** `rdk apply` stops if an environment has alarms and no `alarm_topic` in the deployment file. A function, an API or a queue with a function has alarms. Until the bootstrap the pipeline still deploys. It warns that the roles are behind, and says that it could not read a topic of your own, so it cannot tell you if nobody gets the alarms.
+- **rdk no longer makes a topic for alarms: each environment names its own, and an administrator should run `bootstrap.sh` again in every account.** `rdk apply` stops if an environment has alarms and no `alarm_topic` in the deployment file. A function, an API or a queue with a function has alarms. This change alone doesn't stop the pipeline until then, but others in this release do. Without the bootstrap it warns that the roles are behind, and says that it could not read a topic of your own, so it cannot tell you if nobody gets the alarms.
 
   If you have the topic `rdk-alarms`, which rdk made before, do this in order:
 
