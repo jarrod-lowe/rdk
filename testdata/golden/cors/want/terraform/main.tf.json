@@ -1,0 +1,52 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "files": {
+      "account_local": true,
+      "cors_origins": "${var.settings[\"files\"][\"cors_origins\"]}",
+      "description": "Files that people attach in the web app",
+      "name": "${replace(replace(var.names[\"files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "pictures": {
+      "account_local": true,
+      "cors_origins": [
+        "https://app.example.com",
+        "https://admin.example.com:8443"
+      ],
+      "description": "Pictures of people",
+      "name": "${replace(replace(var.names[\"pictures\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "trials": {
+      "account_local": true,
+      "cors_origins": "${var.settings[\"trials\"][\"cors_origins\"]}",
+      "description": "Files for trying things out",
+      "name": "${replace(replace(var.names[\"trials\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    }
+  }
+}

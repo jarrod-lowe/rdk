@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/cors"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -90,6 +91,31 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 	_, block, _ := strings.Cut(text, `variable "versions" {`)
 	if block, _, _ = strings.Cut(block, "\n}"); !regexp.MustCompile(`default +=\s` + fmt.Sprint(f.OwnDefault)).MatchString(block) {
 		t.Errorf("versions is not %v in the module", f.OwnDefault)
+	}
+}
+
+// Browsers remember for as long as everywhere else in rdk, and the setting waits until the apply
+// role may change the bucket.
+func TestTheModulesWebPages(t *testing.T) {
+	b, _ := fs.ReadFile(New().ModuleFS(), "main.tf")
+	_, block, _ := strings.Cut(string(b), `resource "aws_s3_bucket_cors_configuration" "this" {`)
+	block, _, _ = strings.Cut(block, "\n}")
+	for _, want := range []string{fmt.Sprintf(`max_age_seconds = %d `, cors.MaxAgeSeconds), "depends_on = [aws_s3_bucket_abac.this]"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the module has no %s", want)
+		}
+	}
+}
+
+func TestModuleCallHasTheWebPages(t *testing.T) {
+	for _, v := range []any{[]string{"https://app.example.com"}, []string{}, "${a reference}"} {
+		inputs, err := New().ModuleCall(map[string]any{"name": "a", "cors_origins": v})
+		if want := map[string]any{"account_local": true, "cors_origins": v}; err != nil || !reflect.DeepEqual(inputs, want) {
+			t.Errorf("%v, %v", inputs, err)
+		}
+	}
+	if inputs, err := New().ModuleCall(map[string]any{"name": "a", "cors_origins": schema.ByType{"default": []string{}}}); err == nil {
+		t.Errorf("rdk has not chosen a type of environment, and the module gets %v", inputs)
 	}
 }
 

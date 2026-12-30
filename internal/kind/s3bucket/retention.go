@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/cors"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -84,18 +85,19 @@ func validate(attrs map[string]any) *schema.FieldError {
 				Hint:    "shorten it"}
 		}
 	}
-	return nil
+	return cors.Validate(attrs)
 }
 
 // CheckSettings refuses a folder that keeps files longer than what it is in, which is the
 // bucket or another folder. S3 applies the rules of both and the shorter time holds, so
 // the longer one would do nothing.
 //
-// It refuses storage that a CDN would make expensive too: see servedFromGlacier.
+// It refuses storage that a CDN would make expensive too (servedFromGlacier), and a page of the
+// developer's own computer in prod (cors.CheckProd).
 func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError {
 	folders, _ := attrs[foldersField].(map[string]any)
 	names := slices.Sorted(maps.Keys(folders))
-	out := servedFromGlacier(attrs, in)
+	out := append(servedFromGlacier(attrs, in), cors.CheckProd(attrs, in)...)
 	for _, folder := range names {
 		entry, _ := folders[folder].(map[string]any)
 		field := strings.Join([]string{foldersField, folder, retentionField}, ".")

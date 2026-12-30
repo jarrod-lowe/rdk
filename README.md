@@ -491,6 +491,34 @@ limits:
 - **A limit can have no `values`**, as `addresses` has none. It is then the same for every caller, and its credentials can do less than all that
   the function may.
 
+## Let a web page use a bucket
+
+A page can upload a file to a bucket, or read one, with a signed link that your own function gives it. A browser first
+asks S3 whether the page may, and by default no page may. `cors_origins` lists those that can, as in `rdk/attachments.yaml`:
+
+```yaml
+kind: s3-bucket
+name: attachments
+description: Files that people attach in the web app
+cors_origins:
+  dev: [https://app.test.example.com, http://localhost:5173]
+  prod: [https://app.example.com]
+```
+
+- **It is one list, or a list for each type of environment**, with the keys `dev`, `stage`, `prod` and `default`. Every environment needs a
+  list. An empty one, `[]`, is for no page.
+- **Each entry is what a browser sends**: `https://`, the host, and the port if the page's address has one. There is no path, no slash at the end
+  and no `*`. `rdk apply` refuses anything else and says what to write.
+- **`http` is only for a page on your own computer**, at `localhost`, `127.0.0.1` or `[::1]`. No address of your own computer can be in
+  production. So with one, `prod` needs a list of its own. In a list inside `{ }`, write an address with a port in quotes.
+- **A page can upload (`PUT`) and read (`GET` and `HEAD`)**, and not list or delete. It has to send the headers that the
+  link was signed with. Of the reply it can read the usual headers, `ETag`, `Content-Range`, `Accept-Ranges` and S3's checksums.
+- **This opens nothing.** The bucket stays closed, and the signed link is what protects the files. Programs that are not browsers ignore the list.
+- **It is not needed to show a picture or to download a file by a link**, and it is not for a [CDN](#show-a-buckets-files-as-a-website)'s address.
+
+Browsers remember the answer for up to 2 hours. So a page that you take out of the list may still send an upload for that long, with a
+link that still works.
+
 ## Show a bucket's files as a website
 
 A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`. `rdk/site.yaml` makes one:
