@@ -96,8 +96,8 @@ The sizes, at the longest names:
 
 | | Now | Before | Limit |
 | --- | --- | --- | --- |
-| Boundary, rdk's own part | 4,191 | 4,095 | 6,144 |
-| `roles.yaml`, without a repository's own statements | 43,679 bytes | 43,559 | 51,200 |
+| Boundary, rdk's own part | 4,572 | 4,476 | 6,144 |
+| `roles.yaml`, without a repository's own statements | 45,523 bytes | 45,415 | 51,200 |
 
 The deploy roles' policies are as they were.
 

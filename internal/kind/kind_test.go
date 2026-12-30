@@ -166,7 +166,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "browser-tests" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "browser-tests" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "secret" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}

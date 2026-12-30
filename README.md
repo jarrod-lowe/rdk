@@ -230,7 +230,7 @@ Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in
 `RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`.
 
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
-whoever can view the function in AWS sees them.
+whoever can view the function in AWS sees them. For those there is [`kind: secret`](#keep-a-secret).
 
 ## Sizes and defaults
 
@@ -444,7 +444,7 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
   as that is what ends it in the folder's name.
 - **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
 - **A bucket's `folder` can hold a value, and so can the `rows` of a table**, as [below](#let-each-caller-reach-only-their-own-rows). An `ai-model` that the function connects to is in every limit
-  already, so do not name it.
+  already, so do not name it. Nor name a `secret`: the function reads it [in another way](#read-it-in-a-function).
 
 This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
@@ -1938,6 +1938,156 @@ model's ID.
 - **A function with `limits` can use its models with the credentials of any limit**, and no limit names them. A
   model is the same for every caller, so do not write in `limits` who may use it: check that in the code.
 
+## Keep a secret
+
+A signing key, or the key of another company's API, belongs in no repository. `rdk/push-key.yaml` describes one, and
+[a function](#write-a-function), in `rdk/notify.yaml`, lists it in `connections`:
+
+```yaml
+kind: secret
+name: push-key
+description: Signs the notifications to phones
+```
+
+```yaml
+kind: lambda
+name: notify
+description: Sends notifications
+input: { type: Notification }
+output: { type: Receipt }
+connections:
+  push-key: [{}]
+```
+
+The deployment makes an empty secret in AWS Secrets Manager, in each environment. Then an administrator of the account gives it its
+value, on their own computer, in a checkout of the repository:
+
+```sh
+rdk-managed/pipeline/secret.sh set test push-key
+```
+
+It asks for the value, and does not show it. That is for one line. A value of several lines, or a long one, has to come from a pipe:
+
+```sh
+rdk-managed/pipeline/secret.sh set test push-key < key.pem
+```
+
+- **rdk never has the value.** It is not in the repository, in Terraform's state or a plan, or in a log of the pipeline. The two deploy roles
+  cannot read or replace it.
+- **Each environment has a value of its own.** Until it has one, the pipeline warns after every deployment, with the command to run.
+- **The script uses the AWS login that is active,** which has to be for the environment's account. It drops the line breaks at the end of a value, and
+  keeps all else. A value is text of up to 65,536 bytes, without Windows line breaks. Turn anything else into text first, for example with base64.
+- **Only a `lambda` can read a secret,** and only the secrets that it connects to. Tests after a deployment, modules of your own and other
+  projects cannot.
+- **`secret.sh status test push-key`** says whether there is a value, and since when. No command shows one.
+- **A secret costs US$0.40 a month in each environment,** and US$0.05 for each 10,000 reads (Sydney, December 2026). A function that is busy
+  all month reads it for about US$0.09.
+
+This is for secrets in Secrets Manager only. Those in SSM Parameter Store are something else, which rdk has no kind for yet.
+
+### Read it in a function
+
+rdk makes a package for each function, with one Go function for each secret. This signs messages, and checks signatures, in
+`handlers/notify/signature.go`:
+
+```go
+package notify
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"errors"
+
+	"github.com/acme/notes/rdk-managed/lambda/notify/secrets"
+	"github.com/acme/notes/rdk-managed/secret"
+)
+
+// sign uses the current value.
+func sign(ctx context.Context, message []byte) ([]byte, error) {
+	key, err := secrets.PushKey(ctx)
+	if errors.Is(err, secret.ErrNotSet) {
+		return nil, errors.New("nobody has set the key in this environment yet")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hash(message, key.Current), nil
+}
+
+// signed accepts the current value, and the one before it if there is one.
+func signed(ctx context.Context, message, signature []byte) (bool, error) {
+	key, err := secrets.PushKey(ctx)
+	if err != nil {
+		return false, err
+	}
+	return hmac.Equal(signature, hash(message, key.Current)) ||
+		key.Previous != nil && hmac.Equal(signature, hash(message, *key.Previous)), nil
+}
+
+func hash(message []byte, key secret.Value) []byte {
+	h := hmac.New(sha256.New, []byte(key.Reveal()))
+	h.Write(message)
+	return h.Sum(nil)
+}
+```
+
+- **Call it each time you need the value,** and do not keep the value yourself. rdk keeps it in memory for five minutes, and never writes it anywhere.
+- **Only `Reveal` gives the text.** A value that is printed by mistake, in a log, an error or JSON, shows as `[secret]`. What you do with the text is
+  up to you: do not log it.
+- **If Secrets Manager does not answer,** the function goes on with the value it has, for up to an hour, and logs a warning. If AWS says no, or the secret
+  is deleted, it stops at the end of the five minutes.
+- **With [`limits`](#let-each-caller-reach-only-what-is-theirs)** it works in the same way. A secret is the same for every caller, so check in the code who may
+  have something signed.
+- **In a test of your own,** `secret.NewValue("anything")` makes a value.
+
+A project with a function that reads a secret needs one more Go module, which `rdk apply` names.
+
+### Replace a secret
+
+`set` asks before it replaces a value. In a pipe, add `--replace`. Then:
+
+1. Functions get the new value as `Current`, and the one before it as `Previous`. Sign with `Current`, and accept both, as above.
+2. **For five minutes some copies of a function have the new value and others only the old one.** So if one function signs and another checks, a check
+   that fails should be tried again some minutes later.
+3. When nothing needs the old value any more, end it: `rdk-managed/pipeline/secret.sh end-previous test push-key`. A copy that is running
+   can have it for five minutes more.
+
+An old value has no time limit, and there is only one: another `set` ends it. If the new value is wrong, `rdk-managed/pipeline/secret.sh undo test push-key` makes the
+old one current again.
+
+**If a secret has leaked,** the old value has to go at once: first replace it where it is used, such as at the other company, then `set`, and `end-previous`.
+
+### Delete a secret
+
+The deploy role can delete a secret only when its definition allows it:
+
+1. Set `deletion_protection: false` in the definition, and deploy.
+2. Remove the definition and its connections, and deploy again.
+
+Without the first step the deployment fails, and the secret stays with its value. A new name for a secret takes the same two steps, and the new one is
+empty. The plan in the pull request warns of each.
+
+AWS keeps a deleted secret for 30 days, without cost, and until then nothing else can have its name. So a definition that comes back in that time makes the
+deployment fail. First find out why it was deleted, and whether its value is still needed. Then an administrator does one of these, with the secret's name in AWS,
+such as `notes-test-push-key`:
+
+- **To have it back with its value,** restore it, and then give it to Terraform again. For that, follow "Deploying by hand" in
+  `rdk-managed/README.md` as far as `terraform workspace select`, and then import it:
+
+  ```sh
+  aws secretsmanager restore-secret --secret-id <name>
+  terraform import "-var-file=environments/$env.tfvars.json" "-var-file=$vars" module.push-key.aws_secretsmanager_secret.this <ARN>
+  ```
+
+- **To begin with an empty one,** delete it for good. Nobody can undo that:
+
+  ```sh
+  aws secretsmanager delete-secret --secret-id <name> --force-delete-without-recovery
+  ```
+
+Then run the deployment again.
+
 ## Know when something goes wrong
 
 rdk makes alarms for every function, API, queue, CDN and `live-updates` by itself, in every environment. Each one goes to one SNS topic, and the text
@@ -2159,7 +2309,7 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
 - **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn`, a `live-updates` or a module of your own. A bucket,
-  a table, a function and an AI model belong to their own project.
+  a table, a function, a secret and an AI model belong to their own project.
 - **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
   pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. For a test

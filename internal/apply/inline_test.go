@@ -34,7 +34,7 @@ func TestTooMuchForOneRole(t *testing.T) {
 		"two policies of a function":  {both, "", 30, 30, "fn.yaml"},
 		"one policy for a module":     {"", "connections:\n  one: [{ profile: x }]\n", 60, 1, "nightly.yaml"},
 		"two for a module, two roles": {"", both, 30, 30, ""},
-		"nobody connects":             {"", "", 45, 45, ""},
+		"nobody connects":             {"", "", 43, 43, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", c.one), "rdk/two.yaml": manyActions("two", c.two),
@@ -86,11 +86,11 @@ func TestAnOutputThatAPolicyNamesMayNotBeNull(t *testing.T) {
 }
 
 // rdk's own policy for a bucket is in the same role, so it counts too.
-// (One bucket is there from the start, as the roles' template would be full before the role is.)
+// (Two buckets are there from the start, as the roles' template would be full before the role is.)
 func TestABucketCountsInTheRole(t *testing.T) {
 	apply := func(actions int, bucket string) error {
-		_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", actions), "rdk/photos.yaml": photosYAML, "rdk/films.yaml": strings.ReplaceAll(photosYAML, "photos", "films"),
-			"rdk/fn.yaml": lambdaYAMLNamed("fn") + "connections:\n  one: [{ profile: x }]\n  films: [{ profile: read-write }]\n" + bucket}), "v")
+		_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", actions), "rdk/photos.yaml": photosYAML, "rdk/films.yaml": strings.ReplaceAll(photosYAML, "photos", "films"), "rdk/books.yaml": strings.ReplaceAll(photosYAML, "photos", "books"),
+			"rdk/fn.yaml": lambdaYAMLNamed("fn") + "connections:\n  one: [{ profile: x }]\n  films: [{ profile: read-write }]\n  books: [{ profile: read-write }]\n" + bucket}), "v")
 		return err
 	}
 	most := 0

@@ -164,6 +164,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs)
 	pipe.Fetched, pipe.TestLoginPools, pipe.TypeScript = namesOf[kind.Fetcher](defs), testLoginPools(defs), typeScriptApps(defs)
+	pipe.Secrets = secretNames(defs)
 	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
@@ -249,9 +250,15 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, fmt.Errorf("%s: %w", d.File, err)
 		}
 	}
-	ctx.Limits, ctx.Callers = nil, nil
+	ctx.Limits, ctx.Callers, ctx.Connected = nil, nil, nil
 	if err := generateCalls(defs, callers, ctx, out); err != nil {
 		return nil, err
+	}
+	for _, d := range defs {
+		node, _ := graph.Node(d.Name)
+		if err := generateForConsumer(d, connectedTo(node, byName), ctx, out); err != nil {
+			return nil, fmt.Errorf("%s: %w", d.File, err)
+		}
 	}
 	return set, nil
 }
@@ -263,6 +270,27 @@ func connectedTo(node connect.Node, byName map[string]parse.Definition) []emit.C
 		out = append(out, emit.Connected{Target: l.Target, Kind: l.TargetKind, Attrs: byName[l.Target].Attrs, Settings: l.Settings})
 	}
 	return out
+}
+
+// generateForConsumer emits, once for each kind of target that has code for a function that
+// connects to it, that code for the function d.
+func generateForConsumer(d parse.Definition, connected []emit.Connected, ctx Context, out emit.Emitter) error {
+	if d.Kind != "lambda" {
+		return nil
+	}
+	targets := map[string][]emit.Connected{}
+	for _, c := range connected {
+		targets[c.Kind] = append(targets[c.Kind], c)
+	}
+	for _, name := range slices.Sorted(maps.Keys(targets)) {
+		k, _ := kind.Lookup(name)
+		if c, ok := k.(kind.CodeForConsumer); ok {
+			if err := c.GenerateForConsumer(d.Name, targets[name], ctx, out); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // generateCalls emits, once for each function that others call, the code of the kind that
@@ -334,6 +362,12 @@ func Callers(defs []parse.Definition) map[string][]Caller {
 // path. Each version is that of rdk's own go.mod, so two kinds never want different ones.
 func GoRequires(defs []parse.Definition) []emit.GoRequire {
 	var out []emit.GoRequire
+	kinds := map[string]string{}
+	for _, d := range defs {
+		if d.Kind != "config" { // its name is the project's
+			kinds[d.Name] = d.Kind
+		}
+	}
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		if r, ok := k.(kind.GoRequirer); ok {
@@ -344,6 +378,12 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 		}
 		if l, ok := k.(kind.Limiter); ok && len(d.Limits) > 0 {
 			out = append(out, l.LimitGoRequires(d.HasRowLimits())...)
+		}
+		for _, cn := range d.Connections {
+			target, _ := kind.Lookup(kinds[cn.Target])
+			if c, ok := target.(kind.CodeForConsumer); ok && d.Kind == "lambda" {
+				out = append(out, c.ConsumerGoRequires()...)
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b emit.GoRequire) int { return strings.Compare(a.Path, b.Path) })
@@ -378,6 +418,18 @@ func testLoginPools(defs []parse.Definition) []string {
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		if i, ok := k.(kind.TestLoginIssuer); ok && i.HasTestLogins(d.Attrs) {
+			out = append(out, d.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// secretNames is the names of the definitions of secrets, sorted.
+func secretNames(defs []parse.Definition) []string {
+	var out []string
+	for _, d := range defs {
+		if d.Kind == "secret" {
 			out = append(out, d.Name)
 		}
 	}
