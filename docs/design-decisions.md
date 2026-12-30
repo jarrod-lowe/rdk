@@ -3017,7 +3017,8 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 - **The two modules use each other's outputs without a cycle.** The proofs and the addresses are two inputs of the zone's module. The order is the certificate,
   its proof, the custom domain, and its address.
 - **No name twice, and none inside another.** The record that proves the outer one is `_x.<name>`, and the permission for it could reach the inner one's.
-- **A record that exists already is never taken over.** Terraform creates each record, and does not write over one.
+- **A record that exists already is never taken over.** Terraform creates each record, and does not write over one. The pipeline looks before that, but for the
+  record that proves a certificate: its name is not known in the first plan, so Terraform may refuse it only in the deployment.
 
 **Not chosen.** One type with an optional role, as the two need different settings and different people. A certificate as a definition of its own, as nothing here
 wants a name without one. Asking AWS for the zone in `rdk apply` (rule 2).
@@ -3031,6 +3032,7 @@ wants a name without one. Asking AWS for the zone in `rdk apply` (rule 2).
   definitions can have one domain.
 - **A definition that goes while its records exist stops the deployment**, as Terraform then has no provider for them. The README says which goes first.
 - **`rdk explain` says nothing of names.**
+- **Nothing checks roles of the owner's own for a `by-role` zone**, such as whether the one that reads can write.
 
 ---
 

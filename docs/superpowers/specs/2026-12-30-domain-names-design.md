@@ -1,6 +1,6 @@
 # W7: domain names (DD-55)
 
-**Status:** approved on 30 December 2026. Part 1 is being built. Nothing has been tried in AWS yet.
+**Status:** approved on 30 December 2026. Part 1 is built. Nothing has been tried in AWS yet.
 
 `kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs come in part 3, and CDNs later.
 
@@ -60,6 +60,7 @@ environments:
 - a zone that an environment doesn't describe, or an entry for a zone that no definition has
 - a full name used twice in one deployment, or one name inside another. Proving the outer one needs records like `_x.<name>`, which could reach those of the inner one
 - more names than fit in a session of a `by-role` zone, which is about 8 of 30 characters. AWS takes 2,048 characters for its policy. A second `dns-zone` can have the same domain and roles
+- more names or roles than fit in the policies of the environment's own roles
 - a login name of more than 63 characters, which is Cognito's limit
 - the same role for reading and writing, or a role that this project makes itself
 - a Region outside the `aws` partition, for a user pool's name, as `us-east-1` isn't there
@@ -86,12 +87,17 @@ For each name, in the environment's own account unless it says otherwise:
 
 ## What stops a deployment
 
-Each is an error in the plan and in the deployment, before anything changes:
+Each is an error in the plan and in the deployment, before anything changes, unless it says otherwise:
 
 - **A record that already exists,** and that Terraform's state doesn't have. rdk never takes one over, even with the right value. The message shows the record and says to investigate: someone made it, perhaps on purpose, such as another project that chose the same name. It says how to find out whose it is (CloudTrail keeps 90 days), and to choose another name if it is in use. It never says to just delete it.
 - **Adding, changing or removing the login name of a protected pool that already exists.** Everyone's passkeys would stop working. To do it on purpose, deploy `deletion_protection: false` first, as for the pool's own address.
 - **A change of a name's zone or type,** for now.
-- **Roles in another account that don't have all our names,** if rdk's template made them.
+- **Roles that don't have all our names,** in the environment's account, or in another if rdk's template made them. That is a warning in a plan. Names that are no longer needed give a notice.
+
+These only warn:
+
+- **A record that already proves a name, in a plan that makes its certificate.** AWS says what that record is called only once the certificate exists, so nothing can tell a clash from the record of another certificate. If it is a clash, Terraform refuses it in the deployment, after the certificate is made. Nothing is taken over.
+- **No address record at the name above a login name.** Cognito refuses the login name then.
 
 ## The roles
 
@@ -112,19 +118,20 @@ Each is an error in the plan and in the deployment, before anything changes:
 - **No role of the pipeline makes, changes or deletes a zone.**
 - Both roles are denied `sts:AssumeRole` since DD-34. The denial gets one exception: the roles that the deployment file names, which an administrator approves in `bootstrap.sh`.
 - With no name in use, the parameters hold values that match nothing. The roles of a `by-role` zone stay in theirs, as Terraform needs them to read and delete the records of its last name.
-- An old name stays allowed while it has a record in the zone. `bootstrap.sh` looks, and drops it when it is run after the deployment.
+- An old name stays allowed while it has a record in the zone. `bootstrap.sh` looks, and drops it when it is run after the deployment. If it can't read the zone, it keeps the name and says so. It may not read a `by-role` zone, so there it asks the internet whether the name still has an address. A wildcard record in such a zone keeps an old name in `CertificateNames` for ever, which does no harm.
 
 `bootstrap.sh` looks up the zone's ID for `route53`. It checks that the internet uses that zone, stops if several match, and shows the zone, the names and the roles before it asks. The IDs go in the stack's parameters, where the pipeline reads them.
 
 ## Zones reached by role
 
-`rdk-managed/bootstrap/` gets `dns-roles.yaml`, a CloudFormation template for the two roles, and `dns-roles.sh`. Someone with access to the zone's account runs the script. It finds the zone, shows what it will do, and deploys the template after a yes. The roles get the names in the deployment file.
+If the project has a `dns-zone`, `rdk-managed/bootstrap/` gets `dns-roles.yaml`, a CloudFormation template for the two roles, and `dns-roles.sh`. Someone with access to the zone's account runs the script. It finds the zone, shows what it will do, and deploys the template after a yes. The roles get the names in the deployment file.
 
 - The read role trusts the plan roles of the environments that name it, and the write role their apply roles. The trust names the account, with `aws:PrincipalArn` as a condition, so it doesn't matter which is made first.
 - The write role allows the names of all those environments. Terraform therefore asks for a session limited to the environment's own names, and to its old ones whose records it is to delete. If they don't all fit in the session's policy, the plan of the deployment fails and says to change fewer names at a time. That stops mistakes, and not someone who changes the pipeline's code on purpose. Separate roles stop both.
 - `dns-roles.sh` keeps an old name while it has a record in the zone, and drops it when it is run again after the deployment.
 - The read role may also read the roles' own stack. From there the pipeline takes the zone's ID, and checks the names.
-- With roles of the owner's own, the deployment file has `zone_id`. rdk can't see what those roles allow, or whether the read role can write.
+- A `by-role` zone without a `zone_id` has rdk's roles. With roles of the owner's own, the deployment file has `zone_id`, and nothing checks them: rdk can't see what they allow, or whether the read role can write.
+- `dns-roles.sh` stops if one of the roles exists and its stack didn't make it, or if a role is in two pairs. Each zone needs a pair of its own.
 
 ## Between the parts of the code
 
@@ -142,7 +149,7 @@ The deployment's JSON has, for each environment:
 
 `names` has the full name of each name in use. Every key is always there, and empty where it has no value.
 
-Terraform's `deployment` variable gets `dns_zones`, a map with `type`, `zone_id`, `role`, `names` and `leaving`. The scripts fill it in: `role` is the read role in a plan, and the write role in a deployment, which makes its own plan. `zone_id` is the one in the JSON, or the one that the stack has. `leaving` is a sorted list of full names. Each has an A or AAAA record in this environment's own Terraform state, and `names` no longer has it. It is empty in a plan, which deletes nothing, and in most deployments. A zone of type `none` has none. The variable has `dns_zones` only if the project has a `dns-zone`.
+Terraform's `deployment` variable gets `dns_zones`, a map with `type`, `zone_id`, `role`, `names` and `leaving`. The scripts fill it in: `role` is the read role in a plan, and the write role in a deployment, which makes its own plan. `zone_id` is the one in the JSON, or the one that the stack has. `leaving` is a sorted list of full names. Each has an A or AAAA record, or the CNAME that proves it, in this environment's own Terraform state, and `names` no longer has it. (A deployment that stopped part of the way can have left the proof alone.) It is empty in a plan, which deletes nothing, and in most deployments. A zone of type `none` has none. The variable has `dns_zones` only if the project has a `dns-zone`.
 
 Each `dns-zone` gets a provider of its own, which uses `role` if there is one, also when no name is in use. Only its module gets that provider, and it makes every record. What uses a name makes the certificate and gives the zone's module the records to make.
 
