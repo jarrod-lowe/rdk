@@ -165,6 +165,7 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 				{"alias": "untagged", "region": "ap-southeast-2", "access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "skip_requesting_account_id": true, "max_retries": 1},
 			}},
 			"module": jsonMap{"api": jsonMap{"source": "./api", "providers": jsonMap{"aws": "aws", "aws.untagged": "aws.untagged"}, "name": "demo-dev-api", "description": "d", "log_group_name": "l",
+				"errors_alarm_name": "demo-dev-api-errors", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
 				"functions": s.functions, "routes": s.routes, "pools": s.pools, "document_function": s.document}},
 		})
 		if err != nil {

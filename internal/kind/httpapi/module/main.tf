@@ -211,3 +211,27 @@ resource "aws_apigatewayv2_stage" "this" {
   # So the API answers nothing until every call is there and may reach its function.
   depends_on = [aws_apigatewayv2_route.this, aws_apigatewayv2_route.document, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]
 }
+
+# AWS counts the answers of the whole API, with those that it gave itself, as when a function failed.
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  alarm_name = var.errors_alarm_name
+  alarm_description = join(" ", [
+    "The API ${var.name} gave ${var.alarm.errors == 1 ? "an answer" : "${var.alarm.errors} answers or more"} in the 500s in 5 minutes.",
+    "Its log, ${var.log_group_name}, says which calls those were. Then see the log of the function that answers them.",
+  ])
+
+  namespace   = "AWS/ApiGateway"
+  metric_name = "5xx"
+  dimensions  = { ApiId = aws_apigatewayv2_api.this.id }
+  statistic   = "Sum"
+  period      = 300
+
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = var.alarm.errors
+  evaluation_periods  = 1
+  treat_missing_data  = "notBreaching"
+
+  actions_enabled = var.alarm.send
+  alarm_actions   = [var.alarm_topic]
+  ok_actions      = [var.alarm_topic]
+}

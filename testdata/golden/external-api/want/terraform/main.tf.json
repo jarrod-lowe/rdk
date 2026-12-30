@@ -35,12 +35,14 @@
       "source": "./modules/external-api"
     },
     "digest": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "CORE_URL": "${module.core.url}",
         "MAILER_URL": "${module.mailer.url}"
       },
       "description": "Sends a letter about what is new",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"digest\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"digest\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"digest\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

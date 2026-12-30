@@ -233,6 +233,15 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		if e, ok := r.(kind.EntryNamer); ok {
+			byEntry := map[string]any{}
+			for _, entry := range e.EntryNames(d.Attrs) {
+				byEntry[entry] = nameExpression(d.Name, naming.EntryInput(e.EntryNamesInput(), entry))
+			}
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{e.EntryNamesInput(): byEntry}); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		if inputs, err = mergeInputs(d.File, d.Name, inputs, readInputs(d)); err != nil {
 			return tfRoot{}, err
 		}
@@ -243,6 +252,11 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 		}
 		if _, usesProject := r.(kind.ProjectUser); usesProject {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputProject: projectOf(defs)}); err != nil {
+				return tfRoot{}, err
+			}
+		}
+		if kind.AlarmsOf(r, d.Attrs) {
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputAlarmTopic: "${var.deployment.alarm_topic}"}); err != nil {
 				return tfRoot{}, err
 			}
 		}
@@ -401,14 +415,14 @@ func nameExpression(resource, input string) string {
 
 // variablesDoc is variables.tf.json: the variables every environment's
 // variables files fill. The environment's own fields (name, type) are in
-// environments/<env>.tfvars.json; the deployment's (account, region) come from
+// environments/<env>.tfvars.json; the deployment's (account, region, topic for alarms) come from
 // the deployment's JSON, which the scripts and the README write into a variables
 // file passed after it. All are typed so a hand-edited file with a missing field
 // fails at plan time, not mid-apply.
 //
 // The deployment variable has no default and validates its fields, so the
-// provider's account guard fails closed: a missing, empty or malformed account
-// or region stops the plan at the variable, and never becomes an
+// provider's account guard fails closed: a missing, empty or malformed account,
+// region or topic stops the plan at the variable, and never becomes an
 // allowed_account_ids that allows the wrong account (or, if it were empty, any).
 // The patterns are RE2, where $ matches only at the end of the text.
 //
@@ -423,7 +437,7 @@ func variablesDoc(given settings.Table, tested bool) map[string]any {
 			"description": "The environment this stack is deployed to, from the file for it in environments/.",
 		},
 		"deployment": map[string]any{
-			"type":        "object({account=string,region=string})",
+			"type":        "object({account=string,region=string,alarm_topic=string})",
 			"description": "Where this deployment runs the environment, from the deployment's JSON (rdk-managed/deployments/). The provider refuses any other account.",
 			"validation": []any{
 				map[string]any{
@@ -433,6 +447,10 @@ func variablesDoc(given settings.Table, tested bool) map[string]any {
 				map[string]any{
 					"condition":     `${can(regex("^[a-z0-9-]+$", var.deployment.region))}`,
 					"error_message": "The deployment's region must be an AWS region name: pass the variables file written from the deployment's JSON (see the README).",
+				},
+				map[string]any{
+					"condition":     `${can(regex("^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+$", var.deployment.alarm_topic))}`,
+					"error_message": "The deployment's alarm_topic must be the ARN of a standard SNS topic: pass the variables file written from the deployment's JSON (see the README).",
 				},
 			},
 		},
@@ -447,7 +465,7 @@ func variablesDoc(given settings.Table, tested bool) map[string]any {
 	}
 	if tested {
 		deployment, _ := variables["deployment"].(map[string]any)
-		deployment["type"] = "object({account=string,region=string,repository=object({owner=string,owner_id=string,name=string,id=string})})"
+		deployment["type"] = "object({account=string,region=string,alarm_topic=string,repository=object({owner=string,owner_id=string,name=string,id=string})})"
 		checks, _ := deployment["validation"].([]any)
 		deployment["validation"] = append(checks, map[string]any{
 			"condition":     `${can(regex("^[A-Za-z0-9-]+$", var.deployment.repository.owner)) && can(regex("^[A-Za-z0-9._-]+$", var.deployment.repository.name)) && can(regex("^[0-9]+$", var.deployment.repository.owner_id)) && can(regex("^[0-9]+$", var.deployment.repository.id))}`,
@@ -502,7 +520,7 @@ func checkNames(defs []parse.Definition, graph connect.Graph, env naming.Environ
 		node, _ := graph.Node(d.Name)
 		inputs := addressNames(d, node)
 		if n, ok := namedKind(d); ok {
-			inputs = append(inputs, n.NameInputs()...)
+			inputs = append(inputs, kind.NameInputsOf(n, d.Attrs)...)
 		}
 		for _, in := range inputs {
 			if _, have := names.Get(env.Name, d.Name, in); !have {

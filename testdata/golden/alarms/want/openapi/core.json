@@ -1,0 +1,33 @@
+{
+  "components": {
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Mail",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/threads": {
+      "get": {
+        "operationId": "listThreads",
+        "responses": {
+          "200": {
+            "description": "The threads"
+          }
+        },
+        "summary": "The newest threads"
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ]
+}

@@ -25,9 +25,11 @@
   },
   "module": {
     "core": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "burst": 40,
       "description": "Everything that the app asks for",
       "document_function": "mail",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "functions": {
         "labels": "${module.labels.function_arn}",
         "mail": "${module.mail.function_arn}"
@@ -69,8 +71,10 @@
       "source": "./modules/http-api"
     },
     "labels": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Answers the calls about labels",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"labels\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"labels\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"labels\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -82,8 +86,10 @@
       "zip_path": "${path.module}/../../.rdk/build/labels.zip"
     },
     "mail": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Answers the calls about threads",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"mail\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"mail\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"mail\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -95,11 +101,13 @@
       "zip_path": "${path.module}/../../.rdk/build/mail.zip"
     },
     "nightly": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "CORE_URL": "${module.core.url}"
       },
       "description": "Labels the threads of the day",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"nightly\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"nightly\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"nightly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -150,11 +158,13 @@
       "source": "./modules/published-addresses"
     },
     "sender": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "CORE_URL": "${module.core.url}"
       },
       "description": "Sends the messages that go by email",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"sender\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"sender\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"sender\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

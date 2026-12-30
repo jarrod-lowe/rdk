@@ -25,8 +25,10 @@
   },
   "module": {
     "api": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Answers requests",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"api\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"api\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"api\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -50,12 +52,14 @@
       "source": "./modules/s3-bucket"
     },
     "thumbnailer": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "PHOTOS_BUCKET_ARN": "${module.photos.arn}",
         "PHOTOS_BUCKET_NAME": "${module.photos.name}"
       },
       "description": "Makes thumbnails of uploaded images",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"thumbnailer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

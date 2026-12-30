@@ -15,6 +15,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
@@ -29,6 +30,7 @@ const (
 	defaultRequestsPerSecond = 50
 	defaultBurst             = 100
 	defaultLogRetentionDays  = 30
+	defaultErrors            = 1
 
 	documentField = "openapi"
 	// document is where WithDocument puts what it read. No definition can have the key, as it
@@ -100,6 +102,8 @@ func (Kind) Schema() schema.Kind {
 			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
 				Description: fmt.Sprintf("How many days the log of requests is kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
+			alarm.PolicyField("the API", fmt.Sprintf("%d answer in the 500s in 5 minutes", defaultErrors), "",
+				alarm.Count("errors", defaultErrors, "answers in the 500s in 5 minutes")),
 		},
 	}
 }
@@ -296,9 +300,12 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 }
 
 // NameInputs lists the inputs NameNeeds fills.
-func (Kind) NameInputs() []string { return []string{"log_group_name", "name"} }
+func (Kind) NameInputs() []string { return []string{"errors_alarm_name", "log_group_name", "name"} }
 
-// NameNeeds is the API's name and its log group's. AWS lets two APIs have one name, and they
+// MakesAlarms: every API has one, for its answers in the 500s.
+func (Kind) MakesAlarms(map[string]any) bool { return true }
+
+// NameNeeds is the API's name, its log group's and its alarm's. AWS lets two APIs have one name, and they
 // could not be told apart then.
 func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, error) {
 	api, err := naming.AWS("http-api", env.Account, env.Region)
@@ -309,9 +316,14 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 	if err != nil {
 		return nil, err
 	}
+	failures, err := alarm.Need(env, "errors_alarm_name", "alarm for errors", "errors")
+	if err != nil {
+		return nil, err
+	}
 	return []naming.Need{
 		{Input: "name", Label: "API", Namespace: api, Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
 		{Input: "log_group_name", Label: "log group", Namespace: logs, Shape: naming.NameShape{Style: naming.Path, MinLength: 1, MaxLength: 512}},
+		failures,
 	}, nil
 }
 

@@ -133,14 +133,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-labeller`
   - execution role: `demo-dev-labeller`
   - log group: `/demo/dev/labeller`
+  - alarm for errors: `demo-dev-labeller-errors`
 - prod-eu
   - function: `demo-prod-eu-labeller`
   - execution role: `demo-prod-eu-labeller`
   - log group: `/demo/prod-eu/labeller`
+  - alarm for errors: `demo-prod-eu-labeller-errors`
 - prod-us
   - function: `demo-prod-us-labeller`
   - execution role: `demo-prod-us-labeller`
   - log group: `/demo/prod-us/labeller`
+  - alarm for errors: `demo-prod-us-labeller-errors`
 
 ### rdk
 
@@ -184,14 +187,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-reporter`
   - execution role: `demo-dev-reporter`
   - log group: `/demo/dev/reporter`
+  - alarm for errors: `demo-dev-reporter-errors`
 - prod-eu
   - function: `demo-prod-eu-reporter`
   - execution role: `demo-prod-eu-reporter`
   - log group: `/demo/prod-eu/reporter`
+  - alarm for errors: `demo-prod-eu-reporter-errors`
 - prod-us
   - function: `demo-prod-us-reporter`
   - execution role: `demo-prod-us-reporter`
   - log group: `/demo/prod-us/reporter`
+  - alarm for errors: `demo-prod-us-reporter-errors`
 
 ### sweeper
 
@@ -199,14 +205,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-sweeper`
   - execution role: `demo-dev-sweeper`
   - log group: `/demo/dev/sweeper`
+  - alarm for errors: `demo-dev-sweeper-errors`
 - prod-eu
   - function: `demo-prod-eu-sweeper`
   - execution role: `demo-prod-eu-sweeper`
   - log group: `/demo/prod-eu/sweeper`
+  - alarm for errors: `demo-prod-eu-sweeper-errors`
 - prod-us
   - function: `demo-prod-us-sweeper`
   - execution role: `demo-prod-us-sweeper`
   - log group: `/demo/prod-us/sweeper`
+  - alarm for errors: `demo-prod-us-sweeper-errors`
 
 ### thumbnailer
 
@@ -214,14 +223,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-thumbnailer`
   - execution role: `demo-dev-thumbnailer`
   - log group: `/demo/dev/thumbnailer`
+  - alarm for errors: `demo-dev-thumbnailer-errors`
 - prod-eu
   - function: `demo-prod-eu-thumbnailer`
   - execution role: `demo-prod-eu-thumbnailer`
   - log group: `/demo/prod-eu/thumbnailer`
+  - alarm for errors: `demo-prod-eu-thumbnailer-errors`
 - prod-us
   - function: `demo-prod-us-thumbnailer`
   - execution role: `demo-prod-us-thumbnailer`
   - log group: `/demo/prod-us/thumbnailer`
+  - alarm for errors: `demo-prod-us-thumbnailer-errors`
 
 ## Settings from policies
 
@@ -233,6 +245,45 @@ value in a definition comes before a default.
 - `reporter`: `memory_mb` is 1024 in every environment (from `rdk/reporter.yaml`)
 - `sweeper`: `memory_mb` is 128 in every environment (rdk's default)
 - `thumbnailer`: `memory_mb` is 384 in `dev`, 512 in `prod-eu`, 512 in `prod-us` (size `large`, from `rdk/sizes.yaml`)
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
+  for a message that waits too long (`alarm.oldest_minutes`).
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic: the `alarm_topic` of the environment in the deployment's JSON. If the deployment
+file names none, that is `rdk-alarms`, which `bootstrap.sh` makes. Every rdk project in the account and
+region has the same one, so subscribe to it once. To get the messages by email:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `labeller`: `alarm.errors` is 1 in every environment (rdk's default)
+- `reporter`: `alarm.errors` is 1 in every environment (rdk's default)
+- `sweeper`: `alarm.errors` is 1 in every environment (rdk's default)
+- `thumbnailer`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Bootstrap
 
@@ -615,7 +666,7 @@ env=<environment>
 
 cd "$(git rev-parse --show-toplevel)/rdk-managed/terraform"
 vars=$(mktemp -d)/deployment.tfvars.json
-jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
+jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
 terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"

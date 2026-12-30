@@ -1,0 +1,5 @@
+kind: policy/http-api
+name: apis
+description: When an API has failed too often
+alarms:
+  patient: { errors: { default: 10, prod: 3 } }

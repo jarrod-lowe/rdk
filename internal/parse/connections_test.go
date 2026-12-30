@@ -391,7 +391,7 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 			bad("has a PatternHint but no Pattern")
 		}
 		if f.ByType && f.Type != schema.ListType && f.Type != schema.StringType && (f.Type != schema.MapType || f.Item == nil || f.Item.Type != schema.ScalarType) {
-			bad("ByType applies only to a list, a map of scalars, a string that only rdk uses, and the settings of a list's objects, not %q", f.Type)
+			bad("ByType applies only to a list, a map of scalars, a string that only rdk uses, the settings of a list's objects, and the scalars of a map's, not %q", f.Type)
 		}
 		if f.EntriesIn != "" && len(f.Entry) == 0 {
 			bad("has EntriesIn and no Entry")
@@ -422,6 +422,14 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		case f.Type != schema.ListType && f.Type != schema.MapType && f.Item != nil:
 			bad("has an Item but type %q is neither a list nor a map", f.Type)
 		case f.Type == schema.MapType:
+			if f.Item.Type == schema.ObjectType { // a setting of its objects can be a plain value by type
+				item := *f.Item
+				item.Fields = slices.Clone(item.Fields)
+				for i := range item.Fields {
+					item.Fields[i].ByType = item.Fields[i].ByType && item.Fields[i].Type != schema.ScalarType
+				}
+				f.Item = &item
+			}
 			out = append(out, fieldProblems(owner+": field "+f.Name, []schema.Field{*f.Item})...)
 		case f.Type == schema.ListType:
 			if f.Item.Type == schema.ObjectType {

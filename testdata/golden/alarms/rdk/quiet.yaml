@@ -1,0 +1,4 @@
+kind: policy/alarms
+name: quiet
+description: Development environments send no alarms
+send: { default: true, dev: false }

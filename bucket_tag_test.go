@@ -51,7 +51,7 @@ func TestADescriptionIsATagThatS3Takes(t *testing.T) {
 		"rdk/config.yaml": "kind: config\nname: demo\n",
 		"rdk/dev.yaml":    "kind: environment\nname: dev\ndescription: \"d, \\\"e\\\"\"\ntype: dev\naccount: a\n",
 		"rdk/t.yaml":      "kind: s3-bucket\nname: template\ndescription: d\naccount_local: false\n",
-		"deployment.json": `{"deployment": {"account": "123456789012", "region": "ap-southeast-2"}}`,
+		"deployment.json": `{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}`,
 	}
 	quoted := func(s string) string {
 		b, err := json.Marshal(s) // also a YAML string

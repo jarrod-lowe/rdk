@@ -2,6 +2,7 @@ package kind
 
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
@@ -24,6 +25,7 @@ import (
 // plus its package.
 var registry, regErr = buildRegistry(withPolicies(
 	aimodel.New(),
+	alarms.New(),
 	config.New(),
 	environment.New(),
 	httpapi.New(),
@@ -37,9 +39,11 @@ var registry, regErr = buildRegistry(withPolicies(
 	externalapi.New(),
 	userpool.New(),
 	deploytests.New(),
+	policy.NewAlarms(),
 )...)
 
-// withPolicies adds the kinds of policy that the others accept. Each is about the kind
+// withPolicies adds the kinds of policy that the others accept. (policy/alarms is in the list
+// itself: it is about the alarms of every kind.) Each is about the kind
 // that names it, so two kinds cannot name the same one: that is a duplicate.
 func withPolicies(kinds ...Kind) []Kind {
 	out := kinds
