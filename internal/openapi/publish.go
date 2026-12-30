@@ -106,8 +106,14 @@ func (r *reader) public(n *node, kind fieldKind) any {
 			if item.key == anyMethodKey && r.isPathItem(n) && n.get("$ref") == nil {
 				maps.Copy(out, r.eachMethod(n, item))
 			}
-		case item.key == "security" && kind == objectFields && !r.v31 && !r.published:
-			out[item.key] = r.withoutScopes(item)
+		case item.key == "security" && kind == objectFields:
+			out[item.key] = r.publicSecurity(item)
+		case item.key == "securitySchemes" && n == r.root.get("components"):
+			if schemes, _ := r.public(item, p.kind).(map[string]any); len(schemes) > 0 {
+				out[item.key] = schemes
+			}
+		case kind == nameFields && n == r.root.get("components").get("securitySchemes") && r.schemeIsOpen(item):
+			// The calls say that they are open, and this only told rdk so.
 		case p.data:
 			out[item.key] = item.value()
 		default:

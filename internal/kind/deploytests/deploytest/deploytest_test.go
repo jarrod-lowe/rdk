@@ -247,6 +247,40 @@ func TestAnsweredAndRefused(t *testing.T) {
 	core(t).Unsigned().Send(head).Refused()
 }
 
+// Anyone may make an open call, so no client signs it, and a refusal of AWS's is asked again: the
+// deployment that opened the call may not count yet.
+func TestAnOpenCall(t *testing.T) {
+	passed := clock(t)
+	sent, signed, refusal := 0, false, answer(403, forbidden)
+	deployed(t, func(w http.ResponseWriter, r *http.Request) {
+		sent++
+		signed = signed || r.Header.Get("Authorization") != ""
+		if sent < 3 {
+			refusal(w, r)
+		}
+	})
+	open := get
+	open.Open = true
+	clients := map[string]func(testing.TB) Client{"ordinary": core, "unsigned": func(t testing.TB) Client { return core(t).Unsigned() }}
+	for name, client := range clients {
+		for status, body := range map[int]string{403: forbidden, 401: `{"message":"Unauthorized"}`} {
+			sent, refusal = 0, answer(status, body)
+			if got := run(t, func(t testing.TB) { client(t).Send(open).Answered() }); got.failed != "" || sent != 3 || signed {
+				t.Errorf("%s, %d: sent %d times, signed %t: %+v", name, status, sent, signed, got)
+			}
+		}
+	}
+	*passed = 0
+	deployed(t, answer(403, forbidden))
+	if got := run(t, func(t testing.TB) { core(t).Unsigned().Send(open).Answered() }); !strings.Contains(got.failed, "anyone may make") {
+		t.Errorf("a call that is still closed: %+v", got)
+	}
+	deployed(t, answer(429, `{"message":"Too Many Requests"}`))
+	if got := run(t, func(t testing.TB) { core(t).Unsigned().Send(open).Answered() }); !strings.Contains(got.failed, "limit of its own") {
+		t.Errorf("too many: %+v", got)
+	}
+}
+
 func TestTheBodyIsNotInTheLog(t *testing.T) {
 	deployed(t, answer(500, "a secret"))
 	got := run(t, func(t testing.TB) { core(t).Send(get).Answered() })

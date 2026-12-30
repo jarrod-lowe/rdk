@@ -68,6 +68,49 @@ func TestDeployTestsEndToEnd(t *testing.T) {
 	}
 }
 
+// A call that anyone may make is tested with a request that nobody signed, also by tests that may
+// make no other call and so have no leave at all.
+func TestDeployTestsOfAnOpenCall(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"bash", "jq"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+	work := projectThatBuilds(t, "open-call")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		signed := r.Header.Get("Authorization") != ""
+		if isOpen := strings.HasPrefix(r.URL.Path, "/clients/"); isOpen && signed || !isOpen && !signed {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"message":"Forbidden"}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotImplemented)
+		_, _ = io.WriteString(w, `{"title":"not implemented"}`)
+	}))
+	defer server.Close()
+	all := map[string]any{}
+	for _, name := range []string{"anyone", "smoke"} {
+		all[name] = map[string]any{"role_arn": "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-" + name, "values": map[string]string{"RDK_API_CORE_URL": server.URL}}
+	}
+	outputs, err := json.Marshal(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, work, map[string]string{"outputs.json": string(outputs)})
+	cmd := exec.Command("bash", filepath.Join(work, "rdk-managed", "pipeline", "deploy-tests.sh"), "dev", "--outputs", filepath.Join(work, "outputs.json"))
+	cmd.Env = append(os.Environ(), "GITHUB_ACTIONS=", "GOFLAGS=-mod=mod", "AWS_REGION=ap-southeast-2", "AWS_ACCESS_KEY_ID=ASIAFAKE", "AWS_SECRET_ACCESS_KEY=fake", "AWS_SESSION_TOKEN=fake")
+	out, err := cmd.CombinedOutput()
+	for _, want := range []string{
+		"the tests anyone passed in dev: TestCoreGetClientAnswers",
+		"the tests smoke passed in dev: TestCoreGetClientAnswers, TestCoreGetStartupAnswers, TestCoreGetStartupRefusesUnsigned. Skipped: TestCoreReportErrorAnswers",
+	} {
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("no %q: %v\n%s", want, err, out)
+		}
+	}
+}
+
 // projectThatBuilds is a golden case's project, with its Go modules.
 func projectThatBuilds(t *testing.T, name string) string {
 	t.Helper()

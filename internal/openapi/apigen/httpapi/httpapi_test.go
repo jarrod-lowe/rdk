@@ -271,6 +271,53 @@ func TestACallWithoutACheckedCallerIsRefused(t *testing.T) {
 	}
 }
 
+// Only a route that says so is open. Its request is checked like any other, and nothing is said of
+// who sent it, whoever that is.
+func TestAnOpenCallIsForAnyone(t *testing.T) {
+	var in *Input
+	open := Route{Name: "a", Auth: Open, Call: func(_ context.Context, i *Input) (Reply, error) {
+		in = i
+		return Reply{Status: 204, Schema: "reply"}, nil
+	}}
+	nobody := signed("GET /a")
+	nobody.RequestContext.Authorizer = nil
+	for name, request := range map[string]events.APIGatewayV2HTTPRequest{"nobody": nobody, "a role": signed("GET /a"), "a login": loggedIn(nil)} {
+		in = nil
+		if got, log := handle(t, project{}, plain, open, request); got.StatusCode != 204 || in == nil || in.Caller != (Caller{}) || in.Login != (Login{}) || in.Limits != nil || log != "" {
+			t.Errorf("%s: %+v, %+v\n%s", name, got, in, log)
+		}
+	}
+	in = nil
+	const strict = `"request": {"type": "object", "required": ["P"]}, "reply": {"type": "object"}`
+	if got, _ := handle(t, project{}, strict, open, nobody); got.StatusCode != 400 || in != nil {
+		t.Errorf("a wrong request: %+v", got)
+	}
+	// What cannot be open: a call for any path, whose request nobody checks, and a function with
+	// limits, which are for a caller that is known.
+	raw := Route{Name: "a", Auth: Open, Raw: func(context.Context, *Input) (events.APIGatewayV2HTTPResponse, error) {
+		t.Error("the method for any path ran")
+		return events.APIGatewayV2HTTPResponse{StatusCode: 200}, nil
+	}}
+	if got, log := handle(t, project{}, plain, raw, nobody); got.StatusCode != 403 || !strings.Contains(log, "cannot be open") {
+		t.Errorf("any path: %+v\n%s", got, log)
+	}
+	limited := project{limit: func(context.Context, events.APIGatewayV2HTTPRequest) (any, error) {
+		t.Error("the limits of nobody were asked for")
+		return "anything", nil
+	}}
+	if got, log := handle(t, limited, plain, open, nobody); got.StatusCode != 403 || in != nil || !strings.Contains(log, "has limits") {
+		t.Errorf("limits: %+v\n%s", got, log)
+	}
+	// Whatever else a route says of its caller, it is not open.
+	for _, auth := range []Auth{"", "Open", "open ", "none", "NONE", IAM, Token} {
+		route := open
+		route.Auth, route.Scope = auth, "demo/api"
+		if got, _ := handle(t, project{}, plain, route, nobody); got.StatusCode != 403 || in != nil {
+			t.Errorf("%q lets anyone in: %+v", auth, got)
+		}
+	}
+}
+
 // The limits of a caller are found before the request is looked at, and for every sort of
 // route. One that has none, or a failure, never gets as far as a method.
 func TestLimits(t *testing.T) {

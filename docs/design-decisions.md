@@ -2225,14 +2225,15 @@ environments (DD-9, DD-29).
 ## DD-39 — An HTTP API
 
 **Decision (the user's, 2026-12-29).** `kind: http-api` makes an API Gateway HTTP API from an OpenAPI document of the user's. Each
-call goes to the function that the document names, and none can be open to everybody (but for rdk's own `GET /openapi.json`, since DD-48). The design is
+call goes to the function that the document names, and none can be open to everybody (but for rdk's own `GET /openapi.json`, since DD-48, and a
+call that the document opens by name, since DD-56). The design is
 `docs/superpowers/specs/2026-12-29-http-api-design.md`.
 
 - **The routes are in the document and nowhere else**, with `x-rdk-function` and `x-rdk-auth` beside OpenAPI's own words. A project
   needs the document anyway, so each call is written once. rdk reads it itself (`internal/openapi`), as each mistake needs a line.
 - **No call is open by accident.** `rdk apply` refuses one with no `security`, with `[]` or `{}`, or with a check that it does not
   know. The Go code that makes the Terraform refuses a call whose check it cannot name, and the module any route without `AWS_IAM`, or since
-  DD-46 without a login token's check and its scope. So
+  DD-46 without a login token's check and its scope, or since DD-56 without a place in the list of open calls. So
   a fault in one of them does not open a call.
 - **There is always a throttle and a log.** `policy/http-api` changes the numbers, by type of environment. The least is 1, and
   nothing says "no limit".
@@ -2293,7 +2294,7 @@ among them. One permission for each route on a function, which would reach Lambd
 - **What the condition does not stop** (since DD-48 it does not stop any open route). AWS lets the role make an API together with an open route ("quick create", measured), which only
   Terraform of the user's own can ask for. And an approved permission for one open route opens every route of every API of that
   environment, as AWS cannot hold it to one. Review guards both.
-- **The throttle counts the whole API** (measured), so one busy caller can use it up for all.
+- **The throttle counts the whole API** (measured), so one busy caller can use it up for all. An open call has one of its own (DD-56).
 - **The log's `caller` has the role's session name**, which for a person who signs in through IAM Identity Center can be their email
   address.
 - Login tokens came with DD-46. Domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
@@ -2593,7 +2594,8 @@ call an API (DD-34).
 - **The code is split as a function's is** (DD-3). What sends, signs and tries again is in `rdk-managed/deploytest/`, and one method for each
   named call in `rdk-managed/deploy-tests/<name>/`. The tests are the user's, in `deploy-tests/<name>/`, one file for each call, so a call
   that is added gets working tests even if the user has changed all others.
-- **The tests that rdk writes ask little:** a signed request gets an answer that is no failure, and an unsigned one is refused. A 501 passes, as
+- **The tests that rdk writes ask little:** a signed request gets an answer that is no failure, and an unsigned one is refused (for an open call
+  the unsigned one gets the answer, since DD-56). A 501 passes, as
   the call may not be written yet. For a call that can change something the first is written but skipped, as only the user knows
   what is safe to send. rdk goes by the method: `GET` and `HEAD` change nothing.
 - **A test can ask for the environment's name and type** (the user's), so that one that writes can keep out of production.
@@ -2747,8 +2749,8 @@ calls an API of another project with `kind: external-api`, for which `rdk fetch`
 
 The document that every API publishes:
 
-- **Anyone can read it.** Whoever writes a client may have no access to AWS at all. So the route has no check, which is the one exception to
-  DD-39's rule. Nothing in a definition can turn it on, off or into another.
+- **Anyone can read it.** Whoever writes a client may have no access to AWS at all. So the route has no check, which was the one exception to
+  DD-39's rule until DD-56. Nothing in a definition can turn it on, off or into another.
 - **It has nothing of rdk's in it.** Every `x-` key goes, so it names no function and no user pool. A key that is a name of the user's, such
   as a header in `properties`, stays. So do descriptions and examples, and the README says to put no secrets there.
 - **It is OpenAPI that other tools know.** The security schemes are in OpenAPI's own words, whichever way the document wrote them, and a call that
@@ -2763,7 +2765,8 @@ The document that every API publishes:
   got 429 by that limit, while signed calls to another route were all answered.
 - **The deploy role may make open routes, and AWS cannot limit that to a path.** IAM is shown a route's type of check and not its path. So what
   keeps every other route closed is `rdk apply`, which refuses a call without a check, the Go code that makes the Terraform, and the module,
-  which has the one open route as a resource of its own and stops the plan for any other. For Terraform of a project's own there is only
+  which has the one open route as a resource of its own and stops the plan for any other. (Since DD-56 the document can open a call by name, and
+  the three refuse any that it does not.) For Terraform of a project's own there is only
   the review of the pull request, where DD-39 had an administrator's approval. `CUSTOM` is still refused. `RolesVersion` is 16, and the apply
   role's inline policies are at 7,406 of 10,240 characters.
 - **A connection can fix the value of a variable** (`where: { type: email }`). The call is then two routes in the search that finds what to
@@ -2939,11 +2942,11 @@ one finding with `x-lint-ignore` and a reason.
   `owasp-rate-limit`, as API Gateway sends no headers about a limit.
 - **The replies 401 and 403 are those that AWS sends.** Live tests of rdk showed them. A call that no role signed gets a 403. So does a login token
   without the scope. A missing, old or changed token gets a 401. So each call with `security` has a 403, and one with a login token has a 401 too. vacuum's
-  own rule asks for a 401 of every call, which would be false for calls that a role signs.
+  own rule asks for a 401 of every call, which would be false for calls that a role signs. An open call needs neither (DD-56).
 - **An unknown field in a request gets a 400** from rdk's code, where the document says `additionalProperties: false`. That is why the rule asks for it.
   `rdk apply` refuses it in an `allOf` of more than one, as each part would refuse the fields of the others. So `rdk-request-closed-allof`
   finds such an object in a request, and asks for one schema with all the fields.
-- **Two rules are JavaScript**, in `config/vacuum-functions`, which vacuum runs itself. vacuum's JSONPath cannot ask whether the security of a call leads to
+- **Two rules are JavaScript** (three since DD-56, with `rdk-forbidden-reply`), in `config/vacuum-functions`, which vacuum runs itself. vacuum's JSONPath cannot ask whether the security of a call leads to
   a scheme with a login token, nor whether anything uses a component. They get no line numbers, so their messages name the call or the
   component. A project's own `.vacuum.yaml` can use them too.
 - **rdk's own examples keep the rules**: the README, the golden projects and the good document of the test.
@@ -2991,6 +2994,78 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 - **The apply role can read any CloudWatch metric in the account** (`cloudwatch:GetMetricData`), as AWS asks for that before it starts a plan. They are
   numbers only.
 - **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
+
+---
+
+## DD-56 — An API route that is open on purpose, and the user pool's details for a function
+
+**Decision (the user's, 2026-12-30).** The OpenAPI document of an `http-api` can open single, named calls to anyone, each with a limit on
+requests of its own. This amends DD-39, where no definition could. The design is `docs/superpowers/specs/2026-12-30-open-route-design.md`.
+
+**Why.** An app needs some things before anyone can log in, such as the address of the login page. Until now that took Terraform of the
+project's own, which has no check by rdk, no code from the document, no limit of its own and no place in the README.
+
+- **Only the document says that a call is open** (the user's), with a security scheme that has `x-rdk-auth: open`. A second setting in the definition
+  would be one more place to look, and the document has who may make each other call already.
+- **An open call cannot come from leaving something out.** `security: []`, `{}` and no `security` are refused as before. An open scheme has to say why in
+  its `description`, cannot be for the whole document, and opens no call that takes any path or any method. It has to be `type: http` and
+  `scheme: none`, so that it does not look like a check.
+- **Four places have to agree:** `rdk apply`, the Go code that makes the Terraform, the module and the code in the function. The module gets the open calls
+  in a list of their own, and stops the plan if a route is open and not in the list, or in the list and not open. In the function the zero
+  value of a call's check refuses everybody, and only the generated route can say "open".
+- **Each open call has a throttle of its own on the stage.** It is the scheme's, or else `open_requests_per_second` and `open_burst` from the
+  definition or a policy, or else 5 and 20. A flood of an open call so leaves the others alone, as for the API's document (DD-48).
+- **An open call is in the same Terraform resource as the others,** so to open or close one changes its route in place.
+- **When an open call is taken out, its route goes first and then its limit.** AWS takes no limit for a route that is not there, but it deletes a route that has one, and
+  keeps the limit until Terraform's provider deletes it. A test takes the module through each change, with the real Terraform and provider and a stand-in that does what
+  AWS did in the live test.
+- **Routes have no `create_before_destroy`.** AWS refuses a route that differs from another only in a variable's name, so with it a new name for a variable of an open
+  call failed on every try.
+- **A new name for a path's variable takes the call away for some seconds,** as the function has its new code before the new route is there, and answers 404. The
+  same happens to `/openapi.json` when another function takes it over.
+- **The function says nothing of a caller:** the request has no `Caller`. It is still checked against the document. A function that answers open calls
+  answers no others, by the rule of one kind of caller (DD-46), and cannot have `limits`, as nobody was checked.
+- **A function cannot connect to an open call,** as there is no leave to give. `deploy-tests` can name one, of an API of this project. Its one test is that a request without a
+  signature gets an answer. Such a call needs no permission, so tests that name only open calls have a role without a policy.
+- **The README of the project lists each open call,** with the reason and the limit, so the pull request that opens one shows it there too.
+- **The published document says it in OpenAPI's own words,** `security: []`, and has no open scheme.
+- **`RolesVersion` stays.** The deploy role may make open routes since DD-48.
+
+**Not chosen.** `security: []` as the way to open a call, as it is also what a mistake looks like. A list of open calls in the definition. An
+administrator's approval, which AWS cannot hold to one path (DD-48). One throttle for all open calls together, which API Gateway does not have.
+
+**Residual risk / still open.**
+
+- **Tested in AWS on 30 December 2026,** in two environments of one account. The design has the results. Not tested: an open call through GitHub's pipeline.
+- **If only the name of a variable in a path changes** (`/a/{id}` to `/a/{name}`), the first deployment can fail, as Terraform puts no order in the old route and the
+  new one. The second works, as the old one is gone by then. This is so for every call, and was before. To have no order to get wrong, the module would have to know a route by its
+  path without the names, which would replace the routes of every API that is deployed.
+- **For a moment after a call is opened it has the API's limit** and not its own, as the stage changes after the route.
+- **AWS does not count a throttle exactly,** and an open call can use up the function's concurrency as far as its throttle lets it.
+- **Terraform of a project's own can still open any route,** which only a review sees.
+
+**The user pool's details (the user's decision too, 2026-12-30).** A function can connect to a `user-pool` of its own project and name some of its apps, as in
+`people: [{ apps: [web] }]`. It gets what such an app needs to log people in, as environment variables.
+
+**Why.** An app has to know the issuer, the login address, its own ID and its scopes, which differ in each environment. Somebody would
+otherwise copy them by hand. A function can now tell the app.
+
+- **What it gets:** `PEOPLE_ISSUER` and `PEOPLE_LOGIN_URL`, and for each app `PEOPLE_WEB_CLIENT_ID` and `PEOPLE_WEB_SCOPES`.
+- **It gets no permission.** None of the values is secret.
+- **The scopes come from the module**, as one text with `openid` first. The app's own setting in Cognito is made from the same list, so the two cannot differ.
+- **`apps` is for everything but the tests, and `test_login` for the tests alone.** Each is refused for the other, so a connection has
+  exactly one. A function still cannot log in (DD-49). A module of the user's can have `apps` too.
+- **An app that the pool does not have is refused**, and the hint lists those there are. An app's name has only small letters, digits and dashes, so no
+  two apps give one variable, and none gives the pool's own.
+- **The values count towards Lambda's limit on variables.** rdk counts the scopes exactly, with the project's name in each. For the rest it takes
+  the most that Cognito allows.
+- **An API can call a function that has its own pool's details.** The API needs both, and the pool needs neither, so Terraform has no cycle.
+
+**Residual risk / still open.**
+
+- **Tried in AWS on 30 December 2026,** in two environments of one account: the values are those that Cognito has, a login starts with them, and AWS's own
+  simulation refuses the function the pool. Nobody logged in.
+- **Many apps in one function may be refused though they would fit**, as an app's ID counts as 128 characters, and those that Cognito makes are 26.
 
 ---
 
@@ -3161,7 +3236,7 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
 | — An alarm that nobody gets (new) | DD-58: `rdk apply` refuses an environment whose alarms send and that names no topic; DD-47: the pipeline warns while the topic has no confirmed subscriber; residual: nothing looks between two runs |
-| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
+| — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
