@@ -557,7 +557,7 @@ var goodOpenAPI = []openAPIMistake{
 	{},
 	{v30: true},
 	// What looks like a schema and is only data.
-	{from: `notes: { type: object, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }, example: { a: b } }`, to: `notes: { type: object, example: { type: abc }, default: { type: integer }, x-was: { type: array }, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 9 } }`},
+	{from: `notes: { type: object, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }, example: { a: b } }`, to: `notes: { type: object, example: { type: abc }, default: { type: integer }, x-items: { type: array }, x-schema: { type: integer }, x-not: { allOf: [{ type: object }] }, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 9 } }`},
 	{from: "size: { type: integer, example: 3 }", to: "size: { type: integer, example: 3 }\n        any: { type: object, enum: [{ type: array }], example: { type: array } }"},
 	// An allOf of one is refused by a rule of its own. The other rules look into it.
 	{from: `type: [integer, "null"], minimum: 1, maximum: 5`, to: "type: integer, x-lint-ignore: no-unnecessary-combinator, allOf: [{ type: integer, minimum: 1, maximum: 5 }]"},
@@ -574,7 +574,7 @@ var goodOpenAPI = []openAPIMistake{
 	{from: `maxLength: 4 }, example: { a: b } }`, to: "maxLength: 4 }, example: { $ref: \"#/components/schemas/50%\", security: abc } }"},
 	{from: "    Problem: { type: object, description: A fault, required: [text], example: { text: No }, properties: {", to: "    Used: { type: integer, description: A number, example: 1 }\n    Problem: { type: object, description: A fault, required: [text], example: { text: No }, properties: { example: { $ref: \"#/components/schemas/Used\" },"},
 	// An extension of a path is no call, whatever is in it.
-	{from: "  /v1/threads:\n", to: "  /v1/threads:\n    x-was: { security: [{ login: [] }], parameters: [{ schema: { type: integer } }], requestBody: { content: { a: { schema: { allOf: [{ type: object }, { type: object }], properties: { n: { type: integer } } } } } }, responses: { \"200\": { description: Fine } } }\n"},
+	{from: "  /v1/threads:\n", to: "  /v1/threads:\n    x-get-was: { security: [{ login: [] }], parameters: [{ schema: { type: integer } }], requestBody: { content: { a: { schema: { allOf: [{ type: object }, { type: object }], properties: { n: { type: integer } } } } } }, responses: { \"200\": { description: Fine } } }\n"},
 	// An object in a reply that an allOf makes can have more fields.
 	{from: "from: {", to: "both: { allOf: [{ $ref: \"#/components/schemas/Problem\" }, { type: object, properties: { a: { type: boolean, example: true } } }], example: { text: No, a: true } }\n        from: {"},
 	// A call of any method that says what it answers.
