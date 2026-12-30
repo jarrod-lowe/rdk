@@ -144,11 +144,12 @@ Resources:
       - logs:List*
       - s3:Get*
       - s3:List*
+      - secretsmanager:DescribeSecret
+      - secretsmanager:GetResourcePolicy
       - sqs:Get*
       - sqs:List*
       Resource:
       - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
-      - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
       - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
       - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
@@ -157,6 +158,7 @@ Resources:
       - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
       - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
       Condition:
        StringEqualsIfExists:
@@ -356,6 +358,7 @@ Resources:
         Action:
         - acm:DescribeCertificate
         - acm:ListTagsForCertificate
+        - apigateway:GET
         - cloudfront:DescribeFunction
         - cloudfront:GetDistribution
         - cloudfront:GetFunction
@@ -364,6 +367,7 @@ Resources:
         - wafv2:ListTagsForResource
         Resource:
         - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
+        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
         - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
         - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -637,6 +641,7 @@ Resources:
       Action:
       - acm:DescribeCertificate
       - acm:ListTagsForCertificate
+      - apigateway:GET
       - cloudfront:DescribeFunction
       - cloudfront:GetDistribution
       - cloudfront:GetFunction
@@ -645,6 +650,7 @@ Resources:
       - wafv2:ListTagsForResource
       Resource:
       - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
+      - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
       - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
       - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -825,6 +831,9 @@ Resources:
         - s3:*
         - iam:TagRole
         - iam:UntagRole
+        - secretsmanager:CreateSecret
+        - secretsmanager:TagResource
+        - secretsmanager:UntagResource
         - ssm:AddTagsToResource
         - ssm:DeleteParameter
         - ssm:PutParameter
@@ -844,6 +853,7 @@ Resources:
         - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
         - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
         - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
         Condition:
@@ -924,6 +934,17 @@ Resources:
         Effect: Allow
         Action: s3:DeleteObject
         Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+      - Sid: DeleteOwnSecrets
+        Effect: Allow
+        Action: secretsmanager:DeleteSecret
+        Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+        Condition:
+         NumericEquals:
+          secretsmanager:RecoveryWindowInDays: "30"
+         StringEquals:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          aws:ResourceTag/rdk:deletable: "true"
    - PolicyName: guard-rdk
      PolicyDocument:
       Version: "2012-10-17"
@@ -1066,18 +1087,16 @@ Resources:
       - logs:CreateLogStream
       - logs:PutLogEvents
       Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-    - Sid: SendTraces
+    - Sid: NoResourceToName
       Effect: Allow
       Action:
+      - cloudwatch:GetMetricStatistics
+      - sts:GetScopedCredentials
       - xray:GetSamplingRules
       - xray:GetSamplingStatisticSummaries
       - xray:GetSamplingTargets
       - xray:PutTelemetryRecords
       - xray:PutTraceSegments
-      Resource: "*"
-    - Sid: LimitCallers
-      Effect: Allow
-      Action: sts:GetScopedCredentials
       Resource: "*"
     - Sid: UseOwnBuckets
       Effect: Allow
@@ -1123,6 +1142,15 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ReadOwnSecrets
+      Effect: Allow
+      Action: secretsmanager:GetSecretValue
+      Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        secretsmanager:VersionStage: [AWSCURRENT, AWSPREVIOUS]
     - Sid: UseOwnModels
       Effect: Allow
       Action:
@@ -1205,4 +1233,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "419eac5e3c6851578a99a5a7e98379695ef72b97c9c7ea63212f18791d6e42ca"
+  Value: "3df1f3e6e07f3249033da48216d5e4e31fbc891fbf215318f86130b6862a7bb8"

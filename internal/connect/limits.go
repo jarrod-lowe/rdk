@@ -414,6 +414,12 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 	t := r.byName[cn.Target]
 	tk, _ := r.lookup(t.Kind)
 	target, off, _ := kind.OfferOf(tk, t.Attrs) // it is connected, so it has an offer
+	if slices.Contains(off.Requires, offer.Secret) {
+		r.fail(diag.CodeLimitTargetCannotNarrow, at,
+			fmt.Sprintf("%q cannot be in a limit: %q reads a secret by itself, and it is the same for all callers", cn.Target, r.c.Name),
+			"remove it from allow, and keep the connection: the code that rdk writes reads the secret, and the credentials of a limit cannot")
+		return nil, nil, false
+	}
 	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
 		r.fail(diag.CodeLimitTargetCannotNarrow, at,
 			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),

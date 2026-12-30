@@ -120,9 +120,9 @@ func DNSRolesStack(readRole string) string {
 // counts them. IAM takes maxManaged characters of a managed policy, and maxInline of a role's
 // inline ones together.
 const (
-	webOwn   = 4691
-	planOwn  = 3723
-	applyOwn = 8308
+	webOwn   = 4762
+	planOwn  = 3794
+	applyOwn = 8909
 
 	maxManaged = 6144
 	maxInline  = 10240

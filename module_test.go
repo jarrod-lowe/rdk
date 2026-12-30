@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
 	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
+	"github.com/jarrod-lowe/rdk/internal/kind/cdnnumbers"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
@@ -20,6 +21,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/secret"
 )
 
 // s3ModuleTests are run by `terraform test` against the s3-bucket module, with a
@@ -711,6 +713,46 @@ run "cross_region" {
 func TestAIModelModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, aimodel.New().ModuleFS(), aiModelTests)
+}
+
+// secretTests, likewise.
+var secretTests = map[string]string{
+	"secret.tftest.hcl": `
+mock_provider "aws" {}
+
+run "protected" {
+  variables {
+    name        = "demo-dev-push-key"
+    description = "Signs what goes to phones, größer first"
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.this.tags == tomap({ Purpose = "Signs what goes to phones größer first" })
+    error_message = "the tag is not the description in letters that AWS takes, or the secret can be deleted"
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.this.name == "demo-dev-push-key" && aws_secretsmanager_secret.this.recovery_window_in_days == 30
+    error_message = "it has another name, or AWS keeps it for another time"
+  }
+}
+
+run "not_protected" {
+  variables {
+    name                = "demo-dev-push-key"
+    description         = "***"
+    deletion_protection = false
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.this.tags == tomap({ Purpose = "demo-dev-push-key", "rdk:deletable" = "true" })
+    error_message = "with nothing left of the description the tag is not the name, or the secret cannot be deleted"
+  }
+}
+`,
+}
+
+// TestSecretModule applies the module with a mocked provider.
+func TestSecretModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, secret.New().ModuleFS(), secretTests)
 }
 
 // httpAPITest is one test of the http-api module, with two providers as rdk gives it. The one
@@ -1827,6 +1869,9 @@ variables {
   description        = "The web app, for all"
   bucket_domain_name = "demo-dev-files.s3.ap-southeast-2.amazonaws.com"
   unknown_paths      = "not-found"
+  errors_alarm_name  = "demo-dev-site-errors"
+  alarm_topic        = "arn:aws:sns:ap-southeast-2:123456789012:on-call"
+  helper_function    = "demo-dev-rdk-cdn-numbers"
 }
 
 run "cdn" {
@@ -1928,12 +1973,118 @@ var cdnModuleTests = map[string]string{
     error_message = "requests_per_address is not used"
   }
 `),
+	"alarm.tftest.hcl": cdnTest("", `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-site-errors" && one(aws_cloudwatch_metric_alarm.errors.metric_query).expression == "FIRST(LAMBDA('demo-dev-rdk-cdn-numbers', 'E1'))" && one(aws_cloudwatch_metric_alarm.errors.metric_query).period == 60 && one(aws_cloudwatch_metric_alarm.errors.metric_query).return_data
+    error_message = "the alarm does not ask the function about this CDN"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.comparison_operator == "GreaterThanOrEqualToThreshold" && aws_cloudwatch_metric_alarm.errors.threshold == 5 && aws_cloudwatch_metric_alarm.errors.evaluation_periods == 1 && aws_cloudwatch_metric_alarm.errors.treat_missing_data == "notBreaching"
+    error_message = "the alarm does not go off for 5 errors"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.actions_enabled && alltrue([for a in [aws_cloudwatch_metric_alarm.errors.alarm_actions, aws_cloudwatch_metric_alarm.errors.ok_actions, aws_cloudwatch_metric_alarm.errors.insufficient_data_actions] : a == toset([var.alarm_topic])])
+    error_message = "the alarm does not send when it goes off, when it is over, and when the function does not answer"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "The CDN E1 (d1.cloudfront.net) gave answers in the 500s, 5 or more within 5 minutes.") && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "the function demo-dev-rdk-cdn-numbers does not answer")
+    error_message = "the message does not say what happened: ${aws_cloudwatch_metric_alarm.errors.alarm_description}"
+  }
+  assert {
+    condition     = output.dashboard.alarms == [aws_cloudwatch_metric_alarm.errors.arn] && alltrue([for lines in output.dashboard.lines : one(lines).region == "us-east-1" && one(lines).dimensions == { DistributionId = "E1", Region = "Global" }])
+    error_message = "the dashboard gets ${jsonencode(output.dashboard)}"
+  }
+}
+
+run "changed" {
+  variables {
+    alarm = { errors = 1, send = false }
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.threshold == 1 && !aws_cloudwatch_metric_alarm.errors.actions_enabled && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "gave answers in the 500s within 5 minutes.")
+    error_message = "the settings of the alarm are not used"
+  }
+}
+
+run "no_topic" {
+  variables {
+    alarm_topic = ""
+    alarm       = { errors = null, send = false }
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.errors.threshold == 5 && length(coalesce(aws_cloudwatch_metric_alarm.errors.alarm_actions, [])) + length(coalesce(aws_cloudwatch_metric_alarm.errors.ok_actions, [])) + length(coalesce(aws_cloudwatch_metric_alarm.errors.insufficient_data_actions, [])) == 0
+    error_message = "an alarm without a topic sends somewhere, or null is a number"
+  }
+`),
 }
 
 // TestCDNModule applies the module with a mocked provider.
 func TestCDNModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, quickCDN(t, "0"), cdnModuleTests)
+}
+
+// cdnNumbersTests, likewise: the function that the alarms of CDNs ask for their number.
+var cdnNumbersTests = map[string]string{
+	"numbers.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::123456789012:role/rdk/demo/dev/demo-dev-rdk-cdn-numbers" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/rdk/cdn-numbers" }
+  }
+}
+
+variables {
+  name               = "demo-dev-rdk-cdn-numbers"
+  role_name          = "demo-dev-rdk-cdn-numbers"
+  log_group_name     = "/demo/dev/rdk/cdn-numbers"
+  role_path          = "/rdk/demo/dev/"
+  role_boundary_name = "demo-dev-rdk-boundary"
+}
+
+run "function" {
+  assert {
+    condition     = aws_lambda_function.this.function_name == var.name && aws_lambda_function.this.handler == "cdn_numbers.handler" && aws_lambda_function.this.timeout == 4 && aws_lambda_function.this.role == aws_iam_role.this.arn && aws_lambda_function.this.source_code_hash == filebase64sha256(aws_lambda_function.this.filename)
+    error_message = "the function is not the one in the file, or an alarm would not wait for it"
+  }
+  assert {
+    condition     = one(aws_lambda_function.this.logging_config).log_group == "/demo/dev/rdk/cdn-numbers" && aws_cloudwatch_log_group.this.retention_in_days == 30
+    error_message = "the log is elsewhere, or is kept for ever"
+  }
+  assert {
+    condition     = aws_iam_role.this.path == "/rdk/demo/dev/" && aws_iam_role.this.permissions_boundary == "arn:aws-cn:iam::123456789012:policy/demo-dev-rdk-boundary"
+    error_message = "the deployment may not make this role"
+  }
+  assert {
+    condition     = [for s in data.aws_iam_policy_document.numbers.statement : "${join(",", s.actions)} ${join(",", s.resources)}"] == ["cloudwatch:GetMetricStatistics *", "logs:CreateLogStream,logs:PutLogEvents arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/rdk/cdn-numbers:*"]
+    error_message = "the function may do something else than read numbers and write its log"
+  }
+  assert {
+    condition     = aws_lambda_permission.alarms.principal == "lambda.datasource.cloudwatch.amazonaws.com" && aws_lambda_permission.alarms.source_account == "123456789012" && aws_lambda_permission.alarms.action == "lambda:InvokeFunction" && aws_lambda_permission.alarms.function_name == var.name
+    error_message = "somebody else than this account's alarms may call it, or they may not"
+  }
+  assert {
+    condition     = output.function_name == var.name
+    error_message = "the alarms get another name"
+  }
+}
+`,
+}
+
+func TestCDNNumbersModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, cdnnumbers.New().Module, cdnNumbersTests)
 }
 
 // The CDN needs the bucket's domain name, and the bucket's policy the CDN's ARN. Terraform must find
@@ -1968,6 +2119,9 @@ module "site" {
   unknown_paths      = "not-found"
   plan               = var.plan
   bucket_domain_name = module.files.regional_domain_name
+  errors_alarm_name  = "demo-dev-site-errors"
+  alarm_topic        = ""
+  helper_function    = "demo-dev-rdk-cdn-numbers"
 }
 
 # Whatever writes to the bucket still waits for all its settings, the policy among them.

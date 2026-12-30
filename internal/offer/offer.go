@@ -112,12 +112,16 @@ const (
 	// OpensSite: the consumer opens a site in a browser, as its tests do (DD-63). What a site
 	// gives is its address, which nothing else needs from a connection.
 	OpensSite Capability = "opens-site"
+	// Secret: the consumer's code can read a secret's value itself, while it runs (DD-61). Tests of
+	// a deployment never have it, as they run in the pipeline, and nor does a module of the user's,
+	// which could put the value in Terraform's state.
+	Secret Capability = "secret"
 )
 
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite:
+	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

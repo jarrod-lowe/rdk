@@ -73,11 +73,13 @@ AWS warns against [two certificates for one name in a Region][regional], such as
 | --- | --- | --- |
 | Apply, inline `ChangeOwn` | `/domainnames`: create, if tagged | about 50 |
 | Apply, inline `ChangeOwnApis` | `/domainnames/*`: change, map, delete, by tags | about 55 |
-| `ReadPolicy`, both roles | `/domainnames/*` | about 52 |
-| `DeployPolicy` (5,824), `WebPolicy` (4,691) | Nothing | 0 |
+| Plan, inline `websites`, and `WebPolicy`: `ReadWebsites` | `apigateway:GET` on `/domainnames/*`, by tags | 71 in each |
+| `ReadPolicy` (5,245), `DeployPolicy` (5,824) | Nothing | 0 |
 
-- `roles.yaml` grows by 243 bytes, to 49,475 of 51,200 in the largest golden project. The apply role's inline policies went from 8,200 to 8,308
-  characters at the longest, of 10,240, and `ReadPolicy` from 5,079 to 5,138, of 6,144.
+- `roles.yaml` grows by 370 bytes, to 50,947 of 51,200 in the largest golden project. At their longest, the apply role's inline policies went from 8,801 to
+  8,909 characters and the plan role's from 3,723 to 3,794, both of 10,240. `WebPolicy` went from 4,691 to 4,762, of 6,144.
+- **Reading a name is not in `ReadPolicy`**, as this design first had it. The definitions' own permissions need the room there. With secrets (DD-61) and 59
+  characters more, the golden project `parameters` no longer fitted, and nor would a user's project like it.
 - The reference also lists `AddCertificateToDomain` for creation, though it describes it as for mutual TLS **[M]**. If needed, about 90 characters more in `ChangeOwn`.
 - **The build takes it that tags hold for a mapping too [M]**, as they do for the parts of an API. If they don't, `ChangeOwnApis` no longer gives leave for
   mappings. Then `WebPolicy` gets a statement for `/domainnames/<name>/apimappings*` that lists the names, from a new parameter of the roles stack: about 250 characters, and

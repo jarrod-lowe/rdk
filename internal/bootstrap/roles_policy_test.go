@@ -97,6 +97,8 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 			switch op {
 			case "StringEquals":
 				ok = present && slices.Contains(want, have[0])
+			case "NumericEquals":
+				ok = present && slices.Contains(want, have[0])
 			case "StringEqualsIfExists":
 				ok = !present || slices.Contains(want, have[0])
 			case "StringNotEquals": // true when the key is missing
@@ -352,7 +354,9 @@ const (
 	sourceARN    = liveARN + "/datasources/"
 	tableARN     = "arn:aws:dynamodb:us-east-1:111111111111:table/"
 	queueARN     = "arn:aws:sqs:us-east-1:111111111111:"
-	alarmARN     = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
+	// secretARN is a secret's, but for the end that AWS chooses, which has six characters.
+	secretARN = "arn:aws:secretsmanager:us-east-1:111111111111:secret:"
+	alarmARN  = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
 	// AWS's ARN of a dashboard has no Region.
 	dashboardARN = "arn:aws:cloudwatch::111111111111:dashboard/"
 	topicARN     = "arn:aws:sns:us-east-1:111111111111:"
@@ -428,7 +432,7 @@ func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
 	// (measured), whoever's the API is. A name of an API's own is taken to be as an API (not measured).
 	api := r.action == "apigateway:POST" && (r.resource == apisARN || r.resource == apiNamesARN || strings.HasSuffix(r.resource, "/stages"))
-	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter"}, r.action) {
+	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter", "secretsmanager:CreateSecret"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -483,6 +487,10 @@ const (
 // deleting it.
 const queueChanges = "sqs:SetQueueAttributes"
 
+// secretValues is every action that reads, sets or brings back a secret's value, or says who may.
+const secretValues = "secretsmanager:GetSecretValue secretsmanager:BatchGetSecretValue secretsmanager:PutSecretValue secretsmanager:UpdateSecret " +
+	"secretsmanager:UpdateSecretVersionStage secretsmanager:RotateSecret secretsmanager:ReplicateSecretToRegions secretsmanager:PutResourcePolicy secretsmanager:DeleteResourcePolicy secretsmanager:RestoreSecret"
+
 // messages is every action that sends, shows, moves or deletes what is in a queue.
 const messages = "sqs:SendMessage sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:PurgeQueue sqs:StartMessageMoveTask sqs:CancelMessageMoveTask"
 
@@ -517,6 +525,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
 	opens := keys{"aws:RequestTag/rdk:test-logins-for": {"/other/"}, "aws:TagKeys": {"rdk:test-logins-for"}}
 	deletable := keys{"aws:ResourceTag/rdk:deletable": {"true"}}
+	thirtyDays := keys{"secretsmanager:RecoveryWindowInDays": {"30"}}
 	toOurs, toTheirs := keys{"lambda:FunctionArn": {fnARN + "acme-dev-worker"}}, keys{"lambda:FunctionArn": {fnARN + "acme-prod-worker"}}
 	none := keys{}
 	via := func(service string) keys { return keys{"aws:CalledVia": {service}} }
@@ -628,6 +637,11 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"say that a queue may go", true, "sqs:TagQueue", queueARN + "acme-dev-jobs", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
 		{"take that back", true, "sqs:UntagQueue", queueARN + "acme-dev-jobs", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
 		{"delete a queue that may go", true, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(own, deletable)},
+		{"read the settings of a secret", true, "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", own},
+		{"create a secret", true, "secretsmanager:CreateSecret secretsmanager:TagResource", secretARN + "acme-dev-push-key", made},
+		{"say that a secret may go", true, "secretsmanager:TagResource", secretARN + "acme-dev-push-key-AbCdEf", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
+		{"take that back, of a secret", true, "secretsmanager:UntagResource", secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
+		{"delete a secret that may go", true, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable, thirtyDays)},
 		{"give a queue to its function", true, "lambda:CreateEventSourceMapping lambda:TagResource", feedARN, merge(made, toOurs)},
 		{"change how its function gets messages", true, "lambda:UpdateEventSourceMapping", feedARN, merge(own, toOurs)},
 		{"take a queue from its function", true, "lambda:DeleteEventSourceMapping", feedARN, merge(own, toOurs)},
@@ -932,6 +946,17 @@ func applyCases() (applyCases, guardCases []policyCase) {
 
 		// Queues: the settings and never the messages. One goes only once it says that it may.
 		{"touch the messages of a queue", false, messages, queueARN + "acme-dev-jobs", merge(own, deletable)},
+		{"read or set a secret, or say who may", false, secretValues, secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable)},
+		{"delete a secret that does not say it may go", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(own, thirtyDays)},
+		{"delete a secret at once", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable, keys{"secretsmanager:ForceDeleteWithoutRecovery": {"true"}})},
+		{"delete a secret sooner", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable, keys{"secretsmanager:RecoveryWindowInDays": {"7"}})},
+		{"delete another project's secret that may go", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-x-key-AbCdEf", merge(other, deletable, thirtyDays)},
+		{"delete another environment's secret that may go", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(sibling, deletable, thirtyDays)},
+		{"delete a secret by its tags alone", false, "secretsmanager:DeleteSecret secretsmanager:TagResource secretsmanager:UntagResource", secretARN + "payroll-AbCdEf", merge(own, deletable, thirtyDays)},
+		{"create a secret untagged", false, "secretsmanager:CreateSecret", secretARN + "acme-dev-push-key", none},
+		{"create a secret with another name", false, "secretsmanager:CreateSecret secretsmanager:TagResource", secretARN + "acme-prod-push-key", made},
+		{"take an untagged secret", false, "secretsmanager:TagResource", secretARN + "acme-dev-push-key-AbCdEf", send},
+		{"change the tags of another project's secret", false, "secretsmanager:TagResource secretsmanager:UntagResource", secretARN + "acme-dev-x-key-AbCdEf", other},
 		{"delete a queue that does not say it may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", own},
 		{"delete a queue that says it may not", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(own, keys{"aws:ResourceTag/rdk:deletable": {"false"}})},
 		{"delete another project's queue that may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-x-jobs", merge(other, deletable)},
@@ -1377,7 +1402,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 				continue // that a tag is not there: this limits further, and compares nothing
 			}
 			for key, v := range block.(map[string]any) {
-				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues and DeleteOwnCdns ask for that beside them
+				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues, DeleteOwnSecrets and DeleteOwnCdns ask for that beside them
 					both[tag]++
 					if want := map[string]string{TagProject: "${Project}", TagEnvironment: "${Environment}"}[tag]; v != want {
 						t.Errorf("%s compares %s with %v, want %s", sid, key, v, want)
@@ -1453,9 +1478,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
 	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.
 	// Domain names (DD-55) took it to 8,200: three denials, of every role but those of zones, and of
-	// others' CDNs, as Cognito needs a permission that has no resource to name. Names for APIs (DD-69) took it
-	// to 8,308, with two ARNs.)
-	if total > 8500 {
+	// others' CDNs, as Cognito needs a permission that has no resource to name. Secrets (DD-61) took it to
+	// 8,801: DeployPolicy had no room for DeleteOwnSecrets, so that is here. Names for APIs (DD-69) took
+	// it to 8,909, with two ARNs.)
+	if total > 9000 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
@@ -1464,12 +1490,13 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// whose name can have 256 characters: 3,801. Live updates (DD-60) took it to 5,368: AWS holds an API, a
 	// namespace and a data source in three ways, and WebPolicy's room is for domain names.
 	// The dashboard (DD-62) took it to 5,824, with a statement of its own, as its ARN has no Region and it has no tags.
+	// DeleteOwnSecrets (DD-61) would take it over the limit, so that is inline.
 	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("deploy policy %d", managed)
 	if managed > 5900 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
-	// It began at 2,567. Domain names (DD-55) took it to 4,691, without a name: records and
+	// It began at 2,567. Domain names (DD-55) took it to 4,691, and reading the names of APIs (DD-69) to 4,762, without a name: records and
 	// certificates have no name in their ARN, so each needs its conditions. The rest is for the
 	// names themselves, about four times the length of each: CheckZones counts them.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
@@ -1481,8 +1508,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
-	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 43,559. It was 44,045 when that was merged, and names for APIs (DD-69) to 44,288. The rest of the 51,200 is for what the definitions add: their permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
+	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three. Names for APIs (DD-69) took it to 45,760.
+	// The rest of the 51,200 is for what the definitions add: their permissions, their access, and who asks for each.
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 46000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1495,7 +1523,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 36, "419eac5e3c6851578a99a5a7e98379695ef72b97c9c7ea63212f18791d6e42ca"
+	const version, hash = 36, "3df1f3e6e07f3249033da48216d5e4e31fbc891fbf215318f86130b6862a7bb8"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1515,6 +1543,11 @@ func boundaryCases() []policyCase {
 	other := keys{"aws:ResourceTag/rdk:project": {"acme-dev"}, "aws:ResourceTag/rdk:environment": {"x"}}
 	sibling := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}
 	none := keys{}
+	labelled := func(k keys, label string) keys {
+		out := maps.Clone(k)
+		out["secretsmanager:VersionStage"] = []string{label}
+		return out
+	}
 	// lets is the tags of another project's pool, whose test logins are for the projects in value too.
 	lets := func(environment, value string) keys {
 		return keys{"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {environment}, "aws:ResourceTag/rdk:test-logins-for": {value}}
@@ -1526,6 +1559,9 @@ func boundaryCases() []policyCase {
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
 		{"ask for credentials that can do less", true, "sts:GetScopedCredentials", "*", none},
+		{"read numbers, whose they are being no matter", true, "cloudwatch:GetMetricStatistics", "*", none},
+		{"read them in the way that costs from the first, or find out which there are", false, "cloudwatch:GetMetricData cloudwatch:ListMetrics cloudwatch:GetMetricWidgetImage", "*", own},
+		{"change alarms, dashboards or numbers", false, "cloudwatch:PutMetricAlarm cloudwatch:DeleteAlarms cloudwatch:DisableAlarmActions cloudwatch:SetAlarmState cloudwatch:PutDashboard cloudwatch:PutMetricData", "*", own},
 		{"use its buckets' objects", true, objects, bucketARN + "acme-dev-photos/a/b", own},
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},
@@ -1539,6 +1575,17 @@ func boundaryCases() []policyCase {
 		{"use another environment's queue", false, handle, queueARN + "acme-prod-jobs", sibling},
 		{"use a queue with another name, by its tags alone", false, handle, queueARN + "payroll", own},
 		{"change a queue, empty it, or move its messages", false, "sqs:SetQueueAttributes sqs:DeleteQueue sqs:TagQueue sqs:PurgeQueue sqs:StartMessageMoveTask sqs:AddPermission", queueARN + "acme-dev-jobs", own},
+
+		{"read its secrets, by the label in use and the one before", true, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSCURRENT")},
+		{"read the value before", true, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSPREVIOUS")},
+		{"read a value with another label", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSPENDING")},
+		{"read a value without a label, or by its id", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", own},
+		{"read a secret with no tags", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(none, "AWSCURRENT")},
+		{"read a secret with one of the tags", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(keys{"aws:ResourceTag/rdk:project": {"acme"}}, "AWSCURRENT")},
+		{"read another project's secret whose name overlaps", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-x-key-AbCdEf", labelled(other, "AWSCURRENT")},
+		{"read another environment's secret", false, "secretsmanager:GetSecretValue", secretARN + "acme-prod-push-key-AbCdEf", labelled(sibling, "AWSCURRENT")},
+		{"read a secret with another name, by its tags alone", false, "secretsmanager:GetSecretValue", secretARN + "payroll-AbCdEf", labelled(own, "AWSCURRENT")},
+		{"set a secret, or say who may read it", false, strings.TrimPrefix(secretValues, "secretsmanager:GetSecretValue ") + " secretsmanager:DeleteSecret secretsmanager:TagResource", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSCURRENT")},
 
 		// AWS ignores tags for this one (measured), so the name alone holds it.
 		{"send live updates", true, "appsync:EventPublish", namespaceARN + "acme-dev-changes", none},
@@ -1670,10 +1717,10 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN, "external-user-pool": poolARN}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "secret": secretARN + "acme-dev-photos-AbCdEf", "user-pool": poolARN, "external-user-pool": poolARN}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
-	tags := map[string]keys{"dynamodb-table": own, "queue": own, "user-pool": own,
+	tags := map[string]keys{"dynamodb-table": own, "queue": own, "secret": own, "user-pool": own,
 		"external-user-pool": {"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
 	documents := map[string][]request{"ai-model": {
@@ -1736,9 +1783,20 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 				for _, action := range p.Actions {
 					for _, res := range p.Resources {
 						granted++
-						r := request{action: action, resource: res.Render(func(_, suffix string) string { return arn + suffix }), keys: tags[k.Name()]}
-						if allow, deny := verdict(t, statements, r); !allow || deny {
-							t.Errorf("%s %v grants %s on %s, which the boundary refuses", k.Name(), settings, r.action, r.resource)
+						on := res.Render(func(_, suffix string) string { return arn + suffix })
+						calls := []request{{action: action, resource: on, keys: tags[k.Name()]}}
+						if k.Name() == "secret" { // the boundary asks for the label that the connection's condition has
+							calls = nil
+							for _, label := range p.Condition[0].Keys[0].Values {
+								with := maps.Clone(own)
+								with[p.Condition[0].Keys[0].Name] = []string{label}
+								calls = append(calls, request{action: action, resource: on, keys: with})
+							}
+						}
+						for _, r := range calls {
+							if allow, deny := verdict(t, statements, r); !allow || deny {
+								t.Errorf("%s %v grants %s on %s, which the boundary refuses", k.Name(), settings, r.action, r.resource)
+							}
 						}
 					}
 				}

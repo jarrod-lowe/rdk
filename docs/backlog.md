@@ -61,8 +61,8 @@ change nothing outside rdk's kinds.
 ## Managed policies for the apply role: what is left
 
 The first two are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
-names 5,824 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
-policies have 7,603 of 10,240. A test fails as any of them grows.
+names 5,824 of IAM's 6,144 characters. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,691. The inline
+policies have 8,801 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -322,6 +322,9 @@ tests themselves then shows before it reaches production.
 AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm for a
 failure, which goes to the environment's topic as the others do (DD-47). Policies, for how often they run in each type of environment.
 
+**It is also what finds a website that nobody can reach.** The alarm of a `cdn` (DD-65) counts answers in the 500s. A site that nobody can reach has no visits to count, and if the
+CDN may not read its bucket, that is a 403. So one of these tests should visit the site from outside AWS's own network, or as near to that as it can.
+
 **Open questions.**
 
 - Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
@@ -496,8 +499,7 @@ For a queue in custom Terraform, or a change to the kind:
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
 - **A domain name (W8).** It is to come from a [`dns-zone`](#domain-names-what-is-left). The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
-- **Alarms, and a place on the dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so its alarms need a second topic there. The
-  dashboard (DD-62) can show another Region already: the module of a `cdn` needs the output `dashboard`, and the dashboard's module a row for it.
+- **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#in-prod-testing-tests-that-run-all-the-time).
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 
@@ -525,10 +527,8 @@ An `http-api` can have a name (DD-69). Not done:
 
 ## Alarms: what is left
 
-Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions log. Not done:
+Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs and CDNs, and for what functions log. Not done:
 
-- **A second Region, for a CDN.** A `cdn` (DD-54) has none yet. They have to be in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
-  its own Region. So an environment would name a second topic, in that Region, in a field beside `alarm_topic`. rdk would make neither, so it needs no stack there (DD-58). Each module knows only the topic that it is given.
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
 - **Default alarms for later kinds**: the delivery of events (R17 to R20), tests in production, and canary deployments.
@@ -536,9 +536,8 @@ Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions
 
 ## The dashboard: what is left
 
-`kind: dashboard` (DD-62) shows the alarms, APIs, functions, queues and tables of one project. Not done:
+`kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues and tables of one project. Not done:
 
-- **CDNs (W17)**, as above.
 - **Graphs of `live-updates`** (DD-60), such as messages sent and pages that listen. Only their alarm is there.
 - **A link to the dashboard in the message of each alarm**, so that whoever gets one is a click from the graphs. The alarms' modules would need the dashboard's name, and
   not its output, as it refers to them.
@@ -723,6 +722,15 @@ hold the same values.
 - **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
   it to `GET /openapi.json` and the calls that the API's document opens (DD-56).
 
+## Warn when a secret is old
+
+**Why.** A `kind: secret` keeps its value until a person sets another (DD-61). Nothing says that one was set years ago, or that a value that was replaced
+was never ended, so functions still accept it.
+
+**What it touches.** The pipeline looks at the settings of each secret after a deployment (`check-secrets.sh`), and those have the dates. What is to be decided: from when
+a secret is old, whether that is a policy by type of environment, and who is told. A deployment can be months away, so the daily run is a better place, but it
+has no login to AWS today.
+
 ## Live updates: what is left
 
 **Why.** `kind: live-updates` (DD-60) tells open pages that something happened. These are left out of its first version.
@@ -734,8 +742,8 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 43,559 of the 51,200 bytes that CloudFormation takes inline (with the dashboard, DD-62, and domain names, DD-55), and the rest is for what definitions ask
-  for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
+- **Room in the roles' template.** It is at 45,390 of the 51,200 bytes that CloudFormation takes inline (with secrets, DD-61, and the alarm of a CDN, DD-65), so what definitions ask for has 5,810. The next kinds
+  take from that. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## TypeScript for AppSync
 

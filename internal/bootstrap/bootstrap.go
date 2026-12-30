@@ -133,8 +133,10 @@ func hashOf(b []byte) string {
 // that sends one (DD-60). Version 23's can neither make a dashboard nor read one (DD-62). Those of
 // versions before 26 do not let the tests in a browser log in with another project's test login (DD-63). Version
 // 26's know nothing of domain names: no certificate, no record and no role that reaches a zone
-// elsewhere (DD-55). Version 29's cannot give an API a name of its own (DD-69). Nothing here has
-// the numbers from 18 to 22, 24, 27, 28, and from 30 to 35.
+// elsewhere (DD-55). Version 29's can neither make a secret nor let a function read one (DD-61).
+// Version 30's boundary refuses rdk's own function the numbers of CDNs (DD-65). Version 32's cannot
+// give an API a name of its own (DD-69). Nothing here has the numbers from 18 to 22, 24, 27, 28, 31,
+// and from 33 to 35.
 const RolesVersion = 36
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
