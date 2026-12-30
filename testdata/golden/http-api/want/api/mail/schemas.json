@@ -23,6 +23,17 @@
     "reply.CountThreads403": {
       "type": "object"
     },
+    "reply.CountThreads429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "reply.GetThread200": {
       "properties": {
         "Body": {
@@ -34,7 +45,21 @@
       ],
       "type": "object"
     },
+    "reply.GetThread403": {
+      "type": "object"
+    },
     "reply.GetThread404": {
+      "type": "object"
+    },
+    "reply.GetThread429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
       "type": "object"
     },
     "reply.ListThreads200": {
@@ -54,16 +79,52 @@
     "reply.ListThreads403": {
       "type": "object"
     },
+    "reply.ListThreads429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "reply.ModifyThreads204": {
       "type": "object"
     },
     "reply.ModifyThreads403": {
       "type": "object"
     },
+    "reply.ModifyThreads429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "reply.PrepareMessage204": {
       "type": "object"
     },
+    "reply.PrepareMessage403": {
+      "type": "object"
+    },
     "reply.PrepareMessage404": {
+      "type": "object"
+    },
+    "reply.PrepareMessage429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
       "type": "object"
     },
     "request.CountThreads": {
@@ -73,6 +134,7 @@
       "properties": {
         "Id": {
           "maxLength": 64,
+          "pattern": "^[0-9a-f]+$",
           "type": "string"
         }
       },
@@ -119,10 +181,12 @@
       "type": "object"
     },
     "schema.Change": {
+      "additionalProperties": false,
       "properties": {
         "ids": {
           "items": {
             "maxLength": 64,
+            "pattern": "^[0-9a-f]+$",
             "type": "string"
           },
           "maxItems": 100,
@@ -134,9 +198,22 @@
       ],
       "type": "object"
     },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
     "schema.Thread": {
       "properties": {
         "subject": {
+          "pattern": "^.*$",
           "type": "string"
         }
       },

@@ -34,7 +34,7 @@ type PrepareMessageRequest struct {
 	Acct string
 }
 
-// PrepareMessageReply is an answer to POST /types/{type}/accounts/{acct}/messages:prepare: PrepareMessage204 or PrepareMessage403.
+// PrepareMessageReply is an answer to POST /types/{type}/accounts/{acct}/messages:prepare: PrepareMessage204, PrepareMessage403 or PrepareMessage429.
 type PrepareMessageReply interface {
 	replyPrepareMessage() httpapi.Reply
 }
@@ -54,7 +54,7 @@ func (r PrepareMessage204) replyPrepareMessage() httpapi.Reply {
 
 // PrepareMessage403 is the answer 403 to POST /types/{type}/accounts/{acct}/messages:prepare.
 //
-// You may not
+// You may not make this call
 type PrepareMessage403 struct {
 }
 
@@ -65,6 +65,21 @@ func (r PrepareMessage403) replyPrepareMessage() httpapi.Reply {
 	}
 }
 
+// PrepareMessage429 is the answer 429 to POST /types/{type}/accounts/{acct}/messages:prepare.
+//
+// Too many calls at once. Try again later
+type PrepareMessage429 struct {
+	Body Message
+}
+
+func (r PrepareMessage429) replyPrepareMessage() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.PrepareMessage429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
 // ResolveAddressesRequest is a request to POST /types/{type}/addresses:resolve, checked against the API's document.
 type ResolveAddressesRequest struct {
 	Caller httpapi.Caller `json:"-"`
@@ -72,7 +87,7 @@ type ResolveAddressesRequest struct {
 	Type string
 }
 
-// ResolveAddressesReply is an answer to POST /types/{type}/addresses:resolve: ResolveAddresses204 or ResolveAddresses403.
+// ResolveAddressesReply is an answer to POST /types/{type}/addresses:resolve: ResolveAddresses204, ResolveAddresses403 or ResolveAddresses429.
 type ResolveAddressesReply interface {
 	replyResolveAddresses() httpapi.Reply
 }
@@ -92,7 +107,7 @@ func (r ResolveAddresses204) replyResolveAddresses() httpapi.Reply {
 
 // ResolveAddresses403 is the answer 403 to POST /types/{type}/addresses:resolve.
 //
-// You may not
+// You may not make this call
 type ResolveAddresses403 struct {
 }
 
@@ -100,5 +115,20 @@ func (r ResolveAddresses403) replyResolveAddresses() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ResolveAddresses403",
 		Status: 403,
+	}
+}
+
+// ResolveAddresses429 is the answer 429 to POST /types/{type}/addresses:resolve.
+//
+// Too many calls at once. Try again later
+type ResolveAddresses429 struct {
+	Body Message
+}
+
+func (r ResolveAddresses429) replyResolveAddresses() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.ResolveAddresses429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
 	}
 }

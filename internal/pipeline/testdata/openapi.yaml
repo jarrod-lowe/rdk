@@ -1,88 +1,139 @@
 # A document with nothing for the check to find. The tests make one mistake at a time in it, so a
 # line here is often one that a test looks for.
 openapi: 3.1.0
-info: { title: Mail, version: "1" }
+info:
+  title: Mail
+  version: "1"
+  description: Mail for the clients of it
+  contact: { name: Support, url: "https://mail.test/help", email: help@mail.test }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://mail.test", description: Production }]
 x-rdk-function: api
 security: [{ aws: [] }]
-tags: [{ name: threads, description: Threads }]
+tags: [{ name: others, description: The rest }, { name: threads, description: Threads }]
 paths:
   /v1/threads:
     parameters:
-      - { name: x-trace, in: header, description: A trace, schema: { type: string, maxLength: 10 } }
+      - { name: x-trace, in: header, description: A trace, schema: { type: string, pattern: "^[a-z]+$", maxLength: 10 }, example: abc }
     get:
       operationId: listThreads
       summary: The newest threads
       tags: [threads]
       parameters:
-        - { name: size, in: query, description: How many, schema: { type: integer, minimum: 1, maximum: 9 } }
-        - { name: score, in: query, description: The least score, schema: { type: number } }
-        - { name: state, in: query, description: Only these, schema: { type: integer, enum: [1, 2] } }
-        - { name: after, in: query, description: A word or nothing, schema: { type: [string, "null"], maxLength: 9 } }
+        - { name: size, in: query, description: How many, schema: { type: integer, minimum: 1, maximum: 9 }, example: 2 }
+        - { name: score, in: query, description: The least score, schema: { type: number }, example: 0.5 }
+        - { name: state, in: query, description: Only these, schema: { type: integer, enum: [1, 2] }, example: 1 }
+        - { name: after, in: query, description: A word or nothing, schema: { type: [string, "null"], pattern: "^[a-z]*$", maxLength: 9 }, example: abc }
       responses:
         "200": { $ref: "#/components/responses/Threads" }
-        4XX: { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
     head:
       operationId: headThreads
       summary: Whether there are threads
+      tags: [threads]
       responses:
         "200": { description: A HEAD has no body }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
         default: { $ref: "#/components/responses/Problem" }
     post:
       operationId: makeThread
       summary: Make a thread
+      tags: [threads]
       requestBody: { $ref: "#/components/requestBodies/Change" }
       responses:
-        "201": { description: Made, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
-        "400": { $ref: "#/components/responses/Problem" }
-  /v1/threads:modify:
-    post:
-      operationId: modifyThreads
-      summary: Label threads
-      requestBody: { $ref: "#/components/requestBodies/Change" }
-      responses:
-        "204": { description: Done }
-        "404": { description: There is no such thread }
+        "201": { description: Made, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" }, example: { subject: Hi } } } }
+        4XX: { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
   /v1/threads/{id}:
     get:
       operationId: getThread
       summary: One thread
-      parameters: [{ name: id, in: path, required: true, description: Its id, schema: { type: string, maxLength: 20 }, example: a }]
+      tags: [threads]
+      parameters: [{ name: id, in: path, required: true, description: Its id, schema: { type: string, pattern: "^[a-z]+$", maxLength: 20 }, example: a }]
       responses:
-        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
-        "404": { description: There is no such thread }
+        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" }, example: { subject: Hi } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  # The rule for names knows no such path, and rdk takes it.
+  /v1/threads:modify:
+    x-lint-ignore: paths-kebab-case
+    post:
+      operationId: modifyThreads
+      summary: Label threads
+      tags: [threads]
+      requestBody: { $ref: "#/components/requestBodies/Change" }
+      responses:
+        "204": { description: Done }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  # A person, with a login token.
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: Who is logged in
+      tags: [others]
+      security: [{ login: [api] }]
+      responses:
+        "204": { description: Somebody is }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  # Open to anyone.
+  /v1/health:
+    get:
+      operationId: getHealth
+      summary: Whether it works
+      tags: [others]
+      security: []
+      responses:
+        "204": { description: It works }
+        "429": { $ref: "#/components/responses/Problem" }
   /v1/{path+}:
     x-rdk-function: old
+    parameters: [{ $ref: "#/components/parameters/Rest" }]
     x-amazon-apigateway-any-method: { operationId: other }
 components:
+  parameters:
+    # Only a call of any method uses it.
+    Rest: { name: path, in: path, required: true, description: The rest of the path, schema: { type: string, pattern: "^[a-z/]+$", maxLength: 99 }, example: a/b }
   requestBodies:
     Change:
       description: What to change
       required: true
-      content: { application/json: { schema: { $ref: "#/components/schemas/Change" } } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Change" }, example: { ids: [a] } } }
   responses:
-    Threads: { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }
-    Problem: { description: What went wrong, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+    Threads: { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } }, example: [{ subject: Hi }] } } }
+    Problem: { description: What went wrong, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" }, example: { text: No } } } }
   schemas:
     Change:
       type: object
+      description: The threads and what becomes of them
+      additionalProperties: false
       required: [ids]
+      example: { ids: [a] }
       properties:
-        ids: { type: array, maxItems: 5, items: { type: string, maxLength: 20 } }
-        priority: { type: [integer, "null"], minimum: 1, maximum: 5 }
-        words: { type: [array, "null"], maxItems: 3, items: { $ref: "#/components/schemas/Word" } }
-        type: { type: string, enum: [array, integer] }
-        notes: { type: object, additionalProperties: { type: string, maxLength: 4 } }
+        ids: { type: array, maxItems: 5, items: { type: string, pattern: "^[a-z]+$", maxLength: 20 }, example: [a] }
+        priority: { type: [integer, "null"], minimum: 1, maximum: 5, example: 1 }
+        words: { type: [array, "null"], maxItems: 3, items: { $ref: "#/components/schemas/Word" }, example: [red] }
+        type: { type: string, enum: [array, integer], example: array }
+        notes: { type: object, additionalProperties: { type: string, pattern: "^[a-z]*$", maxLength: 4 }, example: { a: b } }
     # Nothing here has a limit, as it is only in replies.
     Thread:
       type: object
+      description: One conversation
       required: [subject]
+      example: { subject: Hi }
       properties:
-        subject: { type: string }
-        size: { type: integer }
-        labels: { type: array, items: { type: string } }
-        kind: { const: mail }
-        from: { oneOf: [{ type: string }, { type: integer }] }
-    Problem: { type: object, required: [text], properties: { text: { type: string } } }
-    Word: { type: string, enum: [red, blue] }
+        subject: { type: string, pattern: "^[^\\n]*$", example: Hi }
+        size: { type: integer, example: 3 }
+        labels: { type: array, items: { type: string, format: uuid }, example: [123e4567-e89b-12d3-a456-426614174000] }
+        kind: { const: mail, example: mail }
+        from: { oneOf: [{ type: string, format: email }, { type: integer }], example: 1 }
+    Problem: { type: object, description: A fault, required: [text], example: { text: No }, properties: { text: { type: string, pattern: "^[^\\n]*$", example: No } } }
+    Word: { type: string, description: A colour, enum: [red, blue], example: red }
   securitySchemes:
-    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by an AWS role }
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people, description: The access token of a person }
