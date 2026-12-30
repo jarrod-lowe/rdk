@@ -3102,7 +3102,8 @@ For an `http-api`:
   has nothing to reach any more.
 - **An `options` call is an error**, as it would take the browser's check. So is a call for any method that has nothing but `OPTIONS` left.
 - **The new routes are made before the old ones go,** when the field is added and when it is taken out. Terraform keeps that order only through something that depends on all the routes
-  and changes as well. So the stage has a description that is there only with the field. A test applies both changes with the real provider, and fails without it.
+  and changes as well. So the stage has a description, which is another one with the field. It is there without the field too, as AWS keeps the old text if it is told to
+  have none (measured in the live test), and each plan after that had the change again. A test applies both changes with the real provider.
 
 **Not chosen.** Fields for methods, headers or the time, as rdk can work them out. A pattern such as `https://*.example.com`, which S3 would take.
 

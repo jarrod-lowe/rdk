@@ -94,6 +94,9 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		part[k] = v
 	}
 	for k, v := range in {
+		if k == "description" && v == "" {
+			continue // AWS keeps the old one, and says nothing (measured with a stage)
+		}
 		part[k] = v
 	}
 	switch r.Method {
