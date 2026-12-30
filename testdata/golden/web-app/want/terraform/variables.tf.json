@@ -1,5 +1,10 @@
 {
   "variable": {
+    "app_settings": {
+      "default": {},
+      "description": "What the settings of each web app are now: app, field, then value, from app-settings.sh. Terraform only remembers them, so that the next plan says what changed.",
+      "type": "map(map(string))"
+    },
     "deployment": {
       "description": "Where this deployment runs the environment, from the deployment's JSON (rdk-managed/deployments/). The provider refuses any other account.",
       "type": "object({account=string,region=string,alarm_topic=string})",
