@@ -160,6 +160,11 @@ An empty `values: {}` is an error, so that there is one way to write it.
 
 **Nothing new is deployed for it.** The role of any function with `limits` has what it needs, so `RolesVersion` stays.
 
+**Live test, 30 December 2026,** through a real HTTP API, with calls that a role signed. A call for account `a` wrote and read `a`'s rows and files, and
+AWS refused `b`'s, also with the two calls mixed and at once, and `1` did not reach `12`. `addresses:resolve`, with no account, read the addresses by a limit
+with no values, and nothing else. An escaped `#`, `$` and `*` got a 403, so AWS does decode the path before the function gets it. An escaped `/`
+matched no call at all.
+
 ## In the function
 
 1. Lambda starts `bootstrap`, a small program with none of the user's code. It takes the credentials out of the
