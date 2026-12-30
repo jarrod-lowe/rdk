@@ -10,7 +10,7 @@ rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS its
 it writes files, you review and commit them, and the pipeline deploys them. The
 directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
 rdk's too: `rdk fetch` keeps copies of other projects' documents there. The code in
-`handlers/`, `typescript/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
+`handlers/`, `typescript/`, `deploy-tests/`, `browser-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
 
@@ -1543,6 +1543,59 @@ refusal without a login.
 - **After an apply by hand,** run `rdk-managed/pipeline/replace-secrets.sh <environment>`, as the pipeline does.
 - **Each token costs less than a US cent.** A run needs one for each test login.
 - **On your own computer** your AWS login must also be allowed to add, list and delete the secrets of the pool's apps.
+
+## Test the site in a browser
+
+These tests open your site in a real browser after each deployment, with [Playwright](https://playwright.dev) and Chromium. So they find what only a
+browser shows: an empty page, a script that is not there, an API that the page may not call. `rdk/pages.yaml` names the
+[CDN](#show-a-buckets-files-as-a-website) that serves the site:
+
+```yaml
+kind: browser-tests
+name: pages
+description: Checks that the site opens after each deployment
+connections:
+  site: [{}]
+```
+
+`rdk apply` writes a first test, `browser-tests/pages/opens.spec.ts`, once, and then that file is yours. It checks that the page answers, shows
+some text and throws no error, and that all its scripts and styles load. For a page made only of pictures, change the test. Add more of your
+own, there or in other files whose names end in `.spec.ts`:
+
+```ts
+import { expect, test } from "../../rdk-managed/browser-tests/rdk.ts";
+
+test("a thread opens", async ({ page, environment, problems }) => {
+  test.skip(environment.type === "prod", "there are no invented threads in production");
+  await page.goto("/threads/a1");
+  await expect(page.getByRole("heading")).toHaveText("Hello");
+  expect(await problems()).toEqual([]);
+});
+```
+
+- **The pipeline runs them beside the [tests of the API](#test-what-was-deployed),** after it has deployed each environment. If they fail in `dev` or `stage`,
+  production is not deployed. In production a failure undoes nothing, and marks the run as failed.
+- **`rdk.ts` has all that `@playwright/test` has,** and two things more. `environment` has the `name` and the `type` of the environment. `problems()` waits until
+  the page is quiet, and lists what went wrong in it. Playwright comes with rdk, and the tests can use no other package.
+- **A test that fails is tried once more.** If it then passes, the log has a warning, and the deployment goes on.
+- **They run in a container with no network and no credentials.** A small relay in another container passes connections to two places only: the site, and the
+  `settings_allowed_addresses` of [the app](#settings-that-differ-between-environments) that it serves. The log names every other host that was asked for.
+  Only the host and the port count, and not the path, as the relay cannot see that.
+- **Only text comes out:** what passed, and what was wrong. There are no pictures and no traces in the pipeline, as anyone can read those of a public repository.
+- **They have 15 minutes for each environment.** The job fails if there are no tests, or if all of them were skipped, but for
+  production, where that is allowed.
+- **`ts-lint` checks their format and their types,** and `rdk-managed/pipeline/typescript.sh format browser-tests/pages` corrects the format.
+
+They cannot log in yet. That is being built.
+
+They run from your own computer too, with Docker Desktop, Colima or Podman. The first time, it downloads the browser, which is about 1 GB. Your AWS
+login is used only to read the address of the site:
+
+```sh
+rdk-managed/pipeline/browser-tests.sh dev --screenshots
+```
+
+`--screenshots` keeps a picture of each failure in `.rdk/browser-tests/pages/`, which git ignores.
 
 ## Use an AI model
 

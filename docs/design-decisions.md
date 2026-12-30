@@ -3208,6 +3208,41 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 
 ---
 
+## DD-63 — Tests of a site in a browser
+
+**Decision (the user's, 2026-12-30).** A new kind, `browser-tests`, connects to one `cdn`. After each deployment the pipeline opens that site in a real browser, and runs the project's own
+Playwright tests, in TypeScript. If they fail in development or stage, production is not deployed. The design is
+`docs/superpowers/specs/2026-12-30-browser-tests-design.md`. It has three parts, and this describes the first: no logins yet.
+
+**Why.** The tests of an API (DD-45) pass while the page is empty. Only a browser finds a script that is missing, an exception, or a rule of the browser (CORS, CSP) that is wrong.
+
+- **TypeScript with Playwright** (the user's). It drives a real Chromium, and the app is in the same language.
+- **The tests run in the box of DD-52, with a browser in it.** Playwright is npm code, and so is what a project could add one day. The container has no network, no credentials and nothing of the computer but
+  the tests and Playwright, which it cannot change.
+- **The way out is a relay in a second container,** the only one with a network. A socket in a small volume in memory joins the two, as in `typescript.sh dev`. The relay passes a connection only if its host and port are on the list, and
+  names each that it refuses in the log.
+- **The list is the site, and the `settings_allowed_addresses` of its app,** for the type of the environment. A definition has said by then where the app may send what people type, so there is no second list to keep right. A site with
+  other files, and an app without settings, get the site alone.
+- **The first test fails if the page asks for another address.** That is a fault in the app, or in the list.
+- **Nothing answers in the place of a server.** In a trial, answers from Playwright itself approved every cross-site check, which hid a mistake in the API.
+- **Chromium's own sandbox is off.** It needs rights that the container does not have. The container is the wall instead, and it opens only the project's own site.
+- **The browser is Microsoft's image, by its hash.** Playwright works only with the browser of its own version. So `scripts/update-versions.sh` raises the package and the image together, and a test holds the two to one version.
+- **One more try, with a warning.** A page over the internet fails at times for no fault of its own. A warning says so, and the deployment goes on.
+- **Text only comes out.** A trace always holds the tokens that the page used, and anyone can download it from a public repository. So there are no traces, reports or pictures in the pipeline. On a laptop `--screenshots` keeps pictures.
+- **The job has no token for AWS and no GitHub environment,** as these tests need no role. The kind makes nothing in AWS.
+- **`RolesVersion` stays as it is.**
+
+**Not chosen.** Go with a driver for browsers: the user chose TypeScript. A network of Docker's that leads only to some hosts: Docker and Podman have none that goes by name. The runner's own Chrome, which changes when GitHub likes.
+
+**Residual risk / still open.**
+
+- **The relay cannot see a path,** so an allowed address with a path allows all of its host here.
+- **A bad version of Playwright could say that tests passed,** as it says itself how they ended. It is rdk's package, with a hash and at least 7 days old.
+- **A fault in Docker or Linux** can let code out of a container, as in DD-52. In the pipeline it would find a runner with a token that can only read the repository.
+- The rest is in the [backlog](backlog.md#tests-in-a-browser-what-is-left).
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3251,6 +3286,7 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
+| — A page that is empty though its API works (new) | DD-63: the pipeline opens the site in a real browser after each deployment; residual: only in Chromium, and not logged in yet |
 | — A web page that may use what it should not (new) | DD-57: each page is listed in full, by type of environment, and none on the developer's own computer in `prod`; residual: CORS holds back browsers only |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
