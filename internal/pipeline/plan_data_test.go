@@ -516,6 +516,37 @@ func TestPlanSummaryWarnsAboutCDNs(t *testing.T) {
 	}
 }
 
+// A new name for a CDN that is there takes over its old address at once, and works a little later.
+func TestPlanSummaryWarnsAboutTheNameOfACDN(t *testing.T) {
+	const (
+		gets, loses = "**Warning:** this gives a CDN that exists a domain name that it did not have: `", "**Warning:** this changes or removes a domain name of a CDN: `"
+		app, www    = "app.example.com", "www.example.com"
+		custom      = "module.news.aws_cloudfront_distribution.x"
+	)
+	for name, c := range map[string]struct {
+		change, address string
+		gets, loses     bool
+	}{
+		"added":                 {cdnNamed(cdnAddress, undeletableTags, "", app, "update"), cdnAddress, true, false},
+		"changed":               {cdnNamed(cdnAddress, undeletableTags, app, www, "update"), cdnAddress, true, true},
+		"removed":               {cdnNamed(cdnAddress, undeletableTags, app, "", "update"), cdnAddress, false, true},
+		"new":                   {cdnNamed(cdnAddress, undeletableTags, "-", app, "create"), cdnAddress, false, false},
+		"deleted":               {cdnNamed(cdnAddress, undeletableTags, app, "-", "delete"), cdnAddress, false, false},
+		"another change":        {cdnNamed(cdnAddress, undeletableTags, app, "App.example.com", "update"), cdnAddress, false, false},
+		"added to a custom one": {cdnNamed(custom, undeletableTags, "", app, "update"), custom, false, false},
+		"a custom one loses it": {cdnNamed(custom, undeletableTags, app, "", "update"), custom, false, true},
+	} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", `{"module": {"site": {"source": "./modules/cdn"}, "news": {"source": "../../terraform/news"}}}`)
+		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", planOf(c.change)))
+		if code != 0 || strings.Contains(out, gets+c.address+"`.") != c.gets || strings.Contains(out, loses+c.address+"`.") != c.loses ||
+			strings.Contains(out, gets) != c.gets || strings.Contains(out, loses) != c.loses {
+			t.Errorf("%s: exit %d, gets one: %v, loses one: %v\n%s", name, code, c.gets, c.loses, out)
+		}
+		mustNotContain(t, name, out, "hunter2", app, www, dataWarning)
+	}
+}
+
 // A secret goes with its value. The pipeline goes by the same tag as for a queue, and the rest of
 // what counts as losing protection is tested there.
 func TestPlanSummaryWarnsAboutSecrets(t *testing.T) {

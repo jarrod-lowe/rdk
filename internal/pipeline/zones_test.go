@@ -440,6 +440,7 @@ func TestCheckRecords(t *testing.T) {
 			[]string{"::warning::", "_0f." + signIn}, []string{"::error::"}},
 		"records that cannot be read": {[]string{makes("A")}, "", nil, true, []string{"cannot read the records of the zone Z0123", "Nothing has been changed"}, nil},
 		"another zone now":            {[]string{change(recordAt, rr, has("Z0OLD", "A"), has("Z0123", "A"), "delete", "create")}, recordsDoc(), nil, true, []string{moved, signIn + " A, which is " + recordAt, "takes two deployments"}, nil},
+		"from a login to a site":      {[]string{change("module.main.aws_route53_record.address[\"app\"]", rr, has("Z0123", "A"), nil, "delete"), change("module.main.aws_route53_record.site[\"app\"]", rr, nil, has("Z0123", "A"), "create")}, recordsDoc(alias), nil, true, []string{moved, "a different kind", "takes two deployments"}, nil},
 		"no domain now":               {[]string{change(recordAt, rr, has("Z0123", "A"), nil, "delete")}, "", ref(noZone()), true, []string{moved}, nil},
 		"the name goes":               {[]string{change(recordAt, rr, has("Z0123", "A"), nil, "delete")}, "", ref(ownZone("Z0123")), false, nil, []string{"::"}},
 		"the name goes, and no id":    {[]string{change(recordAt, rr, has("Z0123", "A"), nil, "delete")}, "", ref(ownZone("")), false, nil, []string{"::"}},
@@ -509,21 +510,44 @@ func TestCheckRecordsLooksAboveALoginName(t *testing.T) {
 	login := func(domain string) string {
 		return change(loginDomain, "aws_cognito_user_pool_domain", nil, map[string]any{"domain": domain}, "create")
 	}
+	record := func(resource, name, typ string, actions ...string) []string {
+		var before, after map[string]any
+		if actions[0] != "create" {
+			before = recordOf("Z0123", name, typ)
+		}
+		if actions[0] != "delete" {
+			after = recordOf("Z0123", name, typ)
+		}
+		return []string{change("module."+resource+"[\"app\"]", "aws_route53_record", before, after, actions...)}
+	}
+	const site, none, warned = "main.aws_route53_record.site", "example.org 192.0.2.1\n", "::warning::example.com has no A record"
 	for n, c := range map[string]struct {
 		domain, dns string
 		want        string
+		more        []string
 	}{
-		"there":         {signIn, "example.com 192.0.2.1\n", ""},
-		"not there":     {signIn, "example.org 192.0.2.1\n", "::warning::example.com has no A record"},
-		"nobody says":   {signIn, "", "::notice::nobody could say whether example.com"},
-		"Cognito's own": {"acme-dev-people", "example.org 192.0.2.1\n", ""},
+		"there":         {signIn, "example.com 192.0.2.1\n", "", nil},
+		"not there":     {signIn, "example.org 192.0.2.1\n", warned, nil},
+		"nobody says":   {signIn, "", "::notice::nobody could say whether example.com", nil},
+		"Cognito's own": {"acme-dev-people", "example.org 192.0.2.1\n", "", nil},
+		// The pool waits for the record of a site of its own zone, and for no other.
+		"a new site above it":         {signIn, none, "", record(site, "example.com", "A", "create")},
+		"a site above it, there":      {signIn, none, "", record(site, "Example.com.", "A", "no-op")},
+		"a site above it, that goes":  {signIn, none, warned, record(site, "example.com", "A", "delete")},
+		"a site beside it":            {signIn, none, warned, record(site, "www.example.com", "A", "create")},
+		"a site further up":           {"login.app.example.com", none, "::warning::app.example.com has no A record", record(site, "example.com", "A", "create")},
+		"only IPv6 above it":          {signIn, none, warned, record(site+"_ipv6", "example.com", "AAAA", "create")},
+		"a login name above it":       {signIn, none, warned, record("main.aws_route53_record.address", "example.com", "A", "create")},
+		"a site above it, other zone": {signIn, none, warned, record("other.aws_route53_record.site", "example.com", "A", "create")},
+		"a record of the user's own":  {signIn, none, warned, record("mine.aws_route53_record.x", "example.com", "A", "create")},
 	} {
 		s := newSandbox(t, sample())
-		s.setZones(map[string]depZone{"main": ownZone("Z0123", signIn)})
+		s.setZones(map[string]depZone{"main": ownZone("Z0123", signIn, "example.com", "login.app.example.com"), "other": ownZone("Z0123")})
+		s.set("FAKE_RECORDS=" + s.write("records.json", recordsDoc()))
 		if c.dns != "" {
 			s.set("FAKE_DNS=" + s.write("dns", c.dns))
 		}
-		s.set("FAKE_PLAN_JSON=" + s.write("p.json", planOf(login(c.domain))))
+		s.set("FAKE_PLAN_JSON=" + s.write("p.json", planOf(append([]string{login(c.domain)}, c.more...)...)))
 		code, out := s.run("apply.sh", "dev")
 		if code != 0 || c.want == "" && strings.Contains(out, "::") || !strings.Contains(out, c.want) {
 			t.Errorf("%s: exit %d, want %q:\n%s", n, code, c.want, out)
