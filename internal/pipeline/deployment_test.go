@@ -23,7 +23,18 @@ type depEnv struct {
 	StateBucket  string   `json:"state_bucket"`
 	// StackParameters is the roles stack's parameters, which the bootstrap
 	// check compares with the deployed stack's.
-	StackParameters map[string]string `json:"stack_parameters"`
+	StackParameters map[string]string  `json:"stack_parameters"`
+	DNSZones        map[string]depZone `json:"dns_zones,omitempty"`
+}
+
+// depZone is what a dns-zone is in one environment. Every key is always there.
+type depZone struct {
+	Type      string            `json:"type"`
+	Domain    string            `json:"domain"`
+	ZoneID    string            `json:"zone_id"`
+	ReadRole  string            `json:"read_role"`
+	WriteRole string            `json:"write_role"`
+	Names     map[string]string `json:"names"`
 }
 
 type depDoc struct {

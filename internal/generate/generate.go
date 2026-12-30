@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -115,10 +115,10 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err := set.Bytes(repofs.Managed("terraform/.terraform.lock.hcl"), []byte(providerLockFile())); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, trustsRepository(defs), haveSettings(publishedApps(defs)))); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, trustsRepository(defs), len(zonesOf(defs)) > 0, haveSettings(publishedApps(defs)))); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs))); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs), zonesOf(defs))); err != nil {
 		return nil, err
 	}
 	// One variables file per environment definition (not per environment that
@@ -450,7 +450,7 @@ func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, envs [
 	if err != nil {
 		return bootstrap.Spec{}, err
 	}
-	spec := bootstrap.Spec{Project: projectOf(defs), Profile: deployment.DefaultStateProfile, Permissions: policy}
+	spec := bootstrap.Spec{Project: projectOf(defs), Profile: deployment.DefaultStateProfile, Permissions: policy, DNSZones: len(zonesOf(defs)) > 0}
 	for _, dep := range deps {
 		if dep.StateProfile != "" && dep.StateProfile != spec.Profile {
 			return spec, fmt.Errorf("internal error: the deployment %s asks for the state profile %q, and only %q is generated", dep.Path, dep.StateProfile, spec.Profile)

@@ -54,8 +54,8 @@ func TestLoadParsesAFile(t *testing.T) {
 		StateProfile: "standard",
 		Accounts:     map[string]string{"workloads-dev": "111111111111", "workloads-prod": "111111111112"},
 		Environments: map[string]Environment{
-			"dev":  {Region: "ap-southeast-2", Reviewers: []string{}},
-			"prod": {Region: "us-east-1", Reviewers: []string{"alice", "acme-org/platform"}},
+			"dev":  {Region: "ap-southeast-2", Reviewers: []string{}, DNSZones: map[string]DNSZone{}},
+			"prod": {Region: "us-east-1", Reviewers: []string{"alice", "acme-org/platform"}, DNSZones: map[string]DNSZone{}},
 		},
 	}}
 	if !reflect.DeepEqual(files, want) {
@@ -279,6 +279,40 @@ func TestLoadAlarmTopic(t *testing.T) {
 	} {
 		if _, err := load(bad); err == nil {
 			t.Errorf("%q was taken", bad)
+		}
+	}
+}
+
+func TestLoadZones(t *testing.T) {
+	load := func(zone string) ([]File, error) {
+		files, _, err := Load(memWith(t, map[string]string{"github.com/acme/a.yaml": "environments:\n  dev: {region: ap-southeast-2, dns_zones: { main: " + zone + " }}\n"}), dir)
+		return files, err
+	}
+	files, err := load("{ type: by-role, domain: test.example.com, zone_id: " + aZoneID + ", read_role: \"" + readRole + "\", write_role: \"" + writeRole + "\", names: { login: signin.example.com } }")
+	want := DNSZone{ZoneByRole, "test.example.com", aZoneID, readRole, writeRole, map[string]string{"login": "signin.example.com"}}
+	if err != nil || !reflect.DeepEqual(files[0].Environments["dev"].DNSZones, map[string]DNSZone{"main": want}) {
+		t.Errorf("files = %+v, %v", files, err)
+	}
+	for bad, code := range map[string]string{
+		"{ domain: example.com }":                                 diag.CodeMissingField,
+		"{ type: managed, domain: example.com }":                  diag.CodeFieldNotInChoices,
+		"{ type: route53, domain: Example.com }":                  diag.CodeFieldBadFormat,
+		"{ type: route53, domain: example.com. }":                 diag.CodeFieldBadFormat,
+		"{ type: route53, domain: com }":                          diag.CodeFieldBadFormat,
+		"{ type: route53, domain: '*.example.com' }":              diag.CodeFieldBadFormat,
+		"{ type: route53, domain: https://example.com }":          diag.CodeFieldBadFormat,
+		"{ type: route53, zone_id: /hostedzone/Z01 }":             diag.CodeFieldBadFormat,
+		"{ type: by-role, read_role: dns-read }":                  diag.CodeFieldBadFormat,
+		"{ type: by-role, write_role: 'arn:aws:iam::1:role/x' }":  diag.CodeFieldBadFormat,
+		"{ type: route53, names: { login: signin } }":             diag.CodeFieldBadFormat,
+		"{ type: route53, names: { Login: signin.example.com } }": diag.CodeFieldNotIdentifier,
+		"{ type: route53, ttl: 5 }":                               diag.CodeUnknownField,
+	} {
+		_, err := load(bad)
+		if err == nil {
+			t.Errorf("%s was taken", bad)
+		} else if d := diagOf(t, err); d.Code != code {
+			t.Errorf("%s: %s, want %s (%s)", bad, d.Code, code, d.Summary)
 		}
 	}
 }
