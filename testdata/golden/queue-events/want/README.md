@@ -435,8 +435,8 @@ aws eventsv2 create-subscriber --name <the queue's name in AWS>-replay --event-b
   `2026-12-31T01:00:00Z`. The last one has to be over.
 - The name has to be that one, as EventBridge may use the queue's role for no other. It is the queue's name, and not that of
   the queue with the records.
-- A filter has room for about 90 ids. For more, do it again.
-- Events of two entries of the queue, or of two buses, each need a subscriber of their own, one after the other.
+- A filter has room for about 100 ids. For more, do it again.
+- Events of two buses need a subscriber on each. The name can be the same.
 
 The events come within a minute or so. See that they are in the queue, or that the function's log has them. Then delete
 the subscriber, with the ARN that `create-subscriber` gave, and delete the records:
