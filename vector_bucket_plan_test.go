@@ -26,6 +26,19 @@ type fakeVectors struct {
 	calls   map[string]bool // the name of each
 }
 
+func (f *fakeVectors) setIndexes(names ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.indexes = names
+}
+
+// has says whether the bucket is there.
+func (f *fakeVectors) has() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bucket != nil
+}
+
 func (f *fakeVectors) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -106,9 +119,7 @@ func TestAVectorBucketWithIndexes(t *testing.T) {
 	if out, err := run("apply", "-auto-approve"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	fake.mu.Lock()
-	fake.indexes = []string{"notes"} // a function makes one
-	fake.mu.Unlock()
+	fake.setIndexes("notes") // a function makes one
 	if out, err := run("plan", "-detailed-exitcode"); err != nil {
 		t.Errorf("an index is a change: %v\n%s", err, out)
 	}
@@ -116,13 +127,11 @@ func TestAVectorBucketWithIndexes(t *testing.T) {
 	if out, err := run("apply", "-auto-approve"); err != nil || !strings.Contains(out, "0 added, 1 changed, 0 destroyed") {
 		t.Errorf("want one change in place: %v\n%s", err, out)
 	}
-	if out, err := run("destroy", "-auto-approve"); err == nil || !strings.Contains(out, "not empty") || fake.bucket == nil {
+	if out, err := run("destroy", "-auto-approve"); err == nil || !strings.Contains(out, "not empty") || !fake.has() {
 		t.Errorf("want it refused: %v\n%s", err, out)
 	}
-	fake.mu.Lock()
-	fake.indexes = nil
-	fake.mu.Unlock()
-	if out, err := run("destroy", "-auto-approve"); err != nil || fake.bucket != nil {
+	fake.setIndexes()
+	if out, err := run("destroy", "-auto-approve"); err != nil || fake.has() {
 		t.Errorf("without an index: %v\n%s", err, out)
 	}
 	// What the roles have, in internal/bootstrap/static/roles.yaml.
