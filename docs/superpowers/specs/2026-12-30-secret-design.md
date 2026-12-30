@@ -101,8 +101,8 @@ a deployment.
 - **The permissions boundary** allows reading only secrets with the project's and environment's names and tags, and only by the two stages.
 - **The key is AWS's own** (`aws/secretsmanager`), which is free and needs no permission.
 
-- **What the apply role needs for secrets alone** is in an inline policy of its own, `secrets`. `DeployPolicy` has no room for it (DD-60, DD-62), and `WebPolicy`'s is for domain
-  names. The sizes are in DD-61.
+- **Reading the settings** is in the policy that both deploy roles have, with the settings of the other kinds. Deleting is a statement in the apply role's inline policy. The sizes are
+  in DD-61.
 
 `RolesVersion` is 30, so an administrator bootstraps again in each account.
 
@@ -144,7 +144,7 @@ In AWS, in an account for tests:
 The live test `w16a1230` ran in Sydney on 30 December 2026 (UTC), with two environments, test and prod, and the real deploy roles. All its checks passed.
 
 - **Before there was a value,** the deployment succeeded, the pipeline warned, and the function got `ErrNotSet`.
-- **A change reached the functions after 131 to 312 seconds,** which is the five minutes in memory and the time of a call.
+- **A change reached the functions after 131 to 312 seconds,** as each keeps a value for up to five minutes.
 - **Two more deployments,** one with another description, left the value and its date as they were.
 - **`undo` moves `AWSPREVIOUS` by itself:** AWS puts it on the version that was current. So the script does not have to.
 - **No KMS permission is needed** to read a secret that AWS's own key encrypts.
@@ -156,8 +156,8 @@ The live test `w16a1230` ran in Sydney on 30 December 2026 (UTC), with two envir
 - **CloudTrail has none of the values:** it hides them.
 - **It cost US$0.28:** 88 changes that AWS Config recorded, at US$0.003 each, and under two cents for the rest. It used no GitHub Actions minutes.
 
-**Changed since:** the roles had version 24 in the test, with the apply role's two statements for secrets in `DeployPolicy`. The statements moved to the inline policy `secrets` when live updates (DD-60) were merged,
-word for word, and were not tried again in AWS. `roles.yaml` is indented less since then, too (DD-62), and says the same.
+**Changed since:** the roles had version 24 in the test. The apply role's right to delete was in `DeployPolicy`, and reading the settings was a statement of its own in each role. They moved when live
+updates (DD-60) and the dashboard (DD-62) were merged. What they allow, and their conditions, are the same, but this was not tried again in AWS. `roles.yaml` is indented less since then, too (DD-62).
 
 Not covered: rdk's own S3 state and a pipeline on GitHub, as the test deployed from a computer with the state in a file.
 

@@ -62,7 +62,7 @@ change nothing outside rdk's kinds.
 
 The first two are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
 names 5,824 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
-policies have 8,570 of 10,240, with those for secrets (DD-61), as `DeployPolicy` had no room for them. A test fails as any of them grows.
+policies have 8,204 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -704,7 +704,7 @@ has no login to AWS today.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 44,421 of the 51,200 bytes that CloudFormation takes inline, so what definitions ask for has 6,779. The next kinds
+- **Room in the roles' template.** It is at 43,442 of the 51,200 bytes that CloudFormation takes inline, so what definitions ask for has 7,758. The next kinds
   take from that. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## TypeScript for AppSync

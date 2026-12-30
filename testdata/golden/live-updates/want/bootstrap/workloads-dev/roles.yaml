@@ -116,6 +116,8 @@ Resources:
           - logs:List*
           - s3:Get*
           - s3:List*
+          - secretsmanager:DescribeSecret
+          - secretsmanager:GetResourcePolicy
           - sqs:Get*
           - sqs:List*
          Resource:
@@ -128,6 +130,7 @@ Resources:
           - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
           - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
           - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
           - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
          Condition:
           StringEqualsIfExists:
@@ -315,20 +318,6 @@ Resources:
              - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
              - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
-            Condition:
-             StringEqualsIfExists:
-              aws:ResourceTag/rdk:project: !Sub ${Project}
-              aws:ResourceTag/rdk:environment: !Sub ${Environment}
-      - PolicyName: secrets
-        PolicyDocument:
-         Version: "2012-10-17"
-         Statement:
-          - Sid: ReadSecretSettings
-            Effect: Allow
-            Action:
-             - secretsmanager:DescribeSecret
-             - secretsmanager:GetResourcePolicy
-            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
             Condition:
              StringEqualsIfExists:
               aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -824,6 +813,17 @@ Resources:
             Effect: Allow
             Action: s3:DeleteObject
             Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+          - Sid: DeleteOwnSecrets
+            Effect: Allow
+            Action: secretsmanager:DeleteSecret
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+             NumericEquals:
+              secretsmanager:RecoveryWindowInDays: "30"
+             StringEquals:
+              aws:ResourceTag/rdk:project: !Sub ${Project}
+              aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              aws:ResourceTag/rdk:deletable: "true"
       - PolicyName: guard-rdk
         PolicyDocument:
          Version: "2012-10-17"
@@ -899,31 +899,6 @@ Resources:
              "Null":
               aws:RequestTag/rdk:project: "true"
               aws:RequestTag/rdk:environment: "true"
-      - PolicyName: secrets
-        PolicyDocument:
-         Version: "2012-10-17"
-         Statement:
-          - Sid: DeleteOwnSecrets
-            Effect: Allow
-            Action: secretsmanager:DeleteSecret
-            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
-            Condition:
-             NumericEquals:
-              secretsmanager:RecoveryWindowInDays: "30"
-             StringEquals:
-              aws:ResourceTag/rdk:project: !Sub ${Project}
-              aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              aws:ResourceTag/rdk:deletable: "true"
-          - Sid: ReadSecretSettings
-            Effect: Allow
-            Action:
-             - secretsmanager:DescribeSecret
-             - secretsmanager:GetResourcePolicy
-            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
-            Condition:
-             StringEqualsIfExists:
-              aws:ResourceTag/rdk:project: !Sub ${Project}
-              aws:ResourceTag/rdk:environment: !Sub ${Environment}
       - PolicyName: published-addresses
         PolicyDocument:
          Version: "2012-10-17"
@@ -1101,4 +1076,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "2930e5472089dd05e67cad0eaf4cd54a74d65b91aa7c04fbe088a25581a69a92"
+    Value: "4d4746866408be276d8412d5874c3f26286c5d459e5df3175b34ff4916fa828d"

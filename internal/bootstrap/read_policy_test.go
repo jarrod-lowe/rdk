@@ -301,17 +301,6 @@ func TestBothRolesReadTheSameOfAlarms(t *testing.T) {
 	}
 }
 
-// And this, in a policy of the same name in each role.
-func TestBothRolesReadTheSameOfSecrets(t *testing.T) {
-	t.Parallel()
-	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
-	plan := inlinePolicy(t, doc, "PlanRole", "secrets", f)
-	apply := slices.DeleteFunc(inlinePolicy(t, doc, "ApplyRole", "secrets", f), func(s map[string]any) bool { return s["Sid"] != "ReadSecretSettings" })
-	if len(plan) != 1 || !reflect.DeepEqual(plan, apply) {
-		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
-	}
-}
-
 // And so is this, in the plan role and in WebPolicy.
 func TestBothRolesReadTheSameOfWebsites(t *testing.T) {
 	t.Parallel()
@@ -352,7 +341,6 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
 	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "alarms", f)...)
-	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "secrets", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "websites", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "live-updates", f)...)
 	refused, calls := readRefused(), readCalls()

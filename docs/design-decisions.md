@@ -3212,14 +3212,15 @@ variable that everyone who can see the function can see.
 - **A deployment succeeds without a value,** and the pipeline then warns with the command to run. A function has to be there before a person can know that it wants a key.
 - **Only a `lambda` connects.** `deploy-tests` runs with what a pull request says, and a custom module would put the value in the state.
 - **AWS's own key** (`aws/secretsmanager`) encrypts it, which costs nothing and needs no permission.
-- **The permissions of both roles changed, so `RolesVersion` is 30.** What the apply role needs for secrets alone is in an inline policy of its own, `secrets`. Live updates (DD-60)
-  and the dashboard (DD-62) left no room for it in `DeployPolicy`, and `WebPolicy`'s is for domain names.
-- **Sizes at the longest names:** the apply role's inline policies have 8,570 of 10,240 characters, where they had 7,603, and the plan role's 3,551. `DeployPolicy` stays at 5,824 of 6,144,
-  and the policy for reading is as it was. rdk's own part of the boundary has 4,064 of 6,144, where it had 3,683, so a repository's own `access` has 2,080 left. rdk's own `roles.yaml`
-  has 44,421 of 51,200 bytes, where it had 41,969. So 6,779 are left for all that definitions ask for.
+- **The permissions of both roles changed, so `RolesVersion` is 30.** Reading the settings of a secret is in the policy that both roles have, in the statement for the other kinds.
+  `DeleteOwnSecrets` is in the apply role's inline policy, as live updates (DD-60) and the dashboard (DD-62) left no room in `DeployPolicy`, and `WebPolicy`'s is for domain names.
+- **Sizes at the longest names:** the apply role's inline policies have 8,204 of 10,240 characters, where they had 7,603. The plan role's own and `DeployPolicy` are as they were.
+  The policy for reading has 5,262 of 6,144, where it had 5,096, so what definitions add to it has 882 left. rdk's own part of the boundary has 4,064 of 6,144, where it had 3,683, so a
+  repository's own `access` has 2,080 left. rdk's own `roles.yaml` has 43,442 of 51,200 bytes, where it had 41,969, so 7,758 are left for all that definitions ask for.
 - **The live test in AWS passed** on 2026-12-30, in two environments, with the real deploy roles, and the design lists what it showed. A new value reached the functions after 131 to 312
   seconds. `undo` moves `AWSPREVIOUS` by itself. No KMS permission is needed. The function's policy and the boundary each hold a read to the two stages, alone too.
-  The roles had version 24 then, with the two statements of `secrets` in `DeployPolicy`. The statements moved afterwards, word for word, and were not tried again in AWS.
+  The roles had version 24 then, with `DeleteOwnSecrets` in `DeployPolicy`, and reading the settings in a statement of its own in each role. Both moved afterwards. What they allow, and
+  their conditions, are the same, but this was not tried again in AWS.
 
 **Not chosen.**
 

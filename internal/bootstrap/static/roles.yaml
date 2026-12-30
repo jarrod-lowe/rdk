@@ -137,6 +137,8 @@ Resources:
           # The ARN of a model's profile, an API or an event source mapping has only an id, so
           # the tags hold it. The settings of one that has neither tag can be read.
           # apigateway:GET reads the keys of REST APIs too, but not below /apis.
+          # A secret's settings say when there was a value, which the pipeline looks at after a
+          # deployment, and never the value (DD-61). Its own policy is one that rdk never makes.
           - Sid: ReadOwnSettings
             Effect: Allow
             Action:
@@ -153,6 +155,8 @@ Resources:
               - logs:List*
               - s3:Get*
               - s3:List*
+              - secretsmanager:DescribeSecret
+              - secretsmanager:GetResourcePolicy
               - sqs:Get*
               - sqs:List*
             Resource:
@@ -165,6 +169,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
               - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
             Condition:
               StringEqualsIfExists:
@@ -400,25 +405,6 @@ Resources:
                   - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
                   - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-        # The settings of the environment's secrets, and never a value, which ReadPolicy refuses
-        # (DD-61). The apply role has the same, in its own policy of this name.
-        - PolicyName: secrets
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # "If exists" as in ReadOwnSettings: one that is gone has no tags. The settings say
-              # when there was a value, which the pipeline looks at after a deployment. Terraform
-              # asks for the secret's own policy too, which rdk never makes.
-              - Sid: ReadSecretSettings
-                Effect: Allow
-                Action:
-                  - secretsmanager:DescribeSecret
-                  - secretsmanager:GetResourcePolicy
-                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
                 Condition:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1098,6 +1084,21 @@ Resources:
                 Effect: Allow
                 Action: s3:DeleteObject
                 Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+              # Secrets Manager has no protection from deletion either, so the tag is it, as for a queue
+              # (DeleteOwnQueues). AWS keeps a secret for the days that the request says, and an
+              # administrator can restore it until then. So the request has to say 30, which is the most.
+              # One to delete it at once says none, and is refused. (DD-61. DeployPolicy has no room for it.)
+              - Sid: DeleteOwnSecrets
+                Effect: Allow
+                Action: secretsmanager:DeleteSecret
+                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+                Condition:
+                  NumericEquals:
+                    secretsmanager:RecoveryWindowInDays: "30"
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                    aws:ResourceTag/rdk:deletable: "true"
         # Whatever the statements above, or another policy, allow.
         - PolicyName: guard-rdk
           PolicyDocument:
@@ -1200,38 +1201,6 @@ Resources:
                   "Null":
                     aws:RequestTag/rdk:project: "true"
                     aws:RequestTag/rdk:environment: "true"
-        # What secrets alone need (DD-61), beside their lines in ChangeOwn. It is here and not in
-        # DeployPolicy, which has no room for it. WebPolicy's is for domain names.
-        - PolicyName: secrets
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # Secrets Manager has no protection from deletion either, so the tag is it, as for a queue
-              # (DeleteOwnQueues). AWS keeps a secret for the days that the request says, and an
-              # administrator can restore it until then. So the request has to say 30, which is the most.
-              # One to delete it at once says none, and is refused.
-              - Sid: DeleteOwnSecrets
-                Effect: Allow
-                Action: secretsmanager:DeleteSecret
-                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
-                Condition:
-                  NumericEquals:
-                    secretsmanager:RecoveryWindowInDays: "30"
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                    aws:ResourceTag/rdk:deletable: "true"
-              # The same as the plan role has, where it is explained. A test compares them.
-              - Sid: ReadSecretSettings
-                Effect: Allow
-                Action:
-                  - secretsmanager:DescribeSecret
-                  - secretsmanager:GetResourcePolicy
-                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
         # The same as the plan role has, where it is explained. A test compares them.
         - PolicyName: published-addresses
           PolicyDocument:

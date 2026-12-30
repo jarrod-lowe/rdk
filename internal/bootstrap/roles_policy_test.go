@@ -1058,7 +1058,6 @@ func TestEveryActionIsTested(t *testing.T) {
 	own := append(inlinePolicy(t, rolesDoc(t), "ApplyRole", "deploy-rdk", f), inlinePolicy(t, rolesDoc(t), "ApplyRole", "guard-rdk", f)...)
 	own = append(own, deployStatements(t, rolesDoc(t), f)...)
 	own = append(own, webStatements(t, rolesDoc(t), f)...)
-	own = append(own, inlinePolicy(t, rolesDoc(t), "ApplyRole", "secrets", f)...)
 	own = slices.DeleteFunc(own, func(s map[string]any) bool {
 		sid, _ := s["Sid"].(string)
 		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates"}, sid)
@@ -1229,13 +1228,12 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"ChangeUntaggedParts": "the same, and TestThePlansThatCostMoneyAreNobodys has what is not allowed",
 	}
 	seen := map[string]bool{}
-	var managed []map[string]any // and one inline policy
+	var managed []map[string]any
 	for _, policy := range []string{"DeployPolicy", "WebPolicy"} {
 		for _, s := range at(t, rolesDoc(t), "Resources."+policy+".Properties.PolicyDocument.Statement").([]any) {
 			managed = append(managed, s.(map[string]any))
 		}
 	}
-	managed = append(managed, statements(t, rolesDoc(t), "ApplyRole", "secrets")...)
 	for _, s := range append(managed, statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk")...) {
 		sid, _ := s["Sid"].(string)
 		if s["Effect"] != "Allow" {
@@ -1332,8 +1330,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
 	// WebPolicy, in KeepRdk, took it to 7,577, that AppSync gets a role too (DD-60) to 7,603, and secrets (DD-61)
-	// to 8,570: DeployPolicy had no room for what they alone need, so that is in a policy of its own here.)
-	if total > 8700 {
+	// to 8,204: DeployPolicy had no room for DeleteOwnSecrets, so that is here.)
+	if total > 8400 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
@@ -1342,7 +1340,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// whose name can have 256 characters: 3,801. Live updates (DD-60) took it to 5,368: AWS holds an API, a
 	// namespace and a data source in three ways, and WebPolicy's room is for domain names.
 	// The dashboard (DD-62) took it to 5,824, with a statement of its own, as its ARN has no Region and it has no tags.
-	// Secrets (DD-61) would take it over the limit, so theirs are inline.
+	// DeleteOwnSecrets (DD-61) would take it over the limit, so that is inline.
 	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("deploy policy %d", managed)
 	if managed > 5900 {
@@ -1357,9 +1355,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
-	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Secrets (DD-61) took it to 44,421. The rest of the 51,200 is for what the definitions add: their
+	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Secrets (DD-61) took it to 43,442. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 44000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1372,7 +1370,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 30, "2930e5472089dd05e67cad0eaf4cd54a74d65b91aa7c04fbe088a25581a69a92"
+	const version, hash = 30, "4d4746866408be276d8412d5874c3f26286c5d459e5df3175b34ff4916fa828d"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

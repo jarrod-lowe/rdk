@@ -6,4 +6,4 @@
 
   A deployment cannot delete a secret until you have deployed `deletion_protection: false`, and AWS then keeps it for 30 days. The plan in the pull request warns of secrets that would go, and of protection that is turned off. A secret costs US$0.40 a month in each environment.
 
-  rdk's part of the permissions boundary is 381 characters longer, and the roles' template 2,452 bytes. A repository whose modules ask for a lot in `access` or `permissions` may now have too much: `rdk apply` then says so, and by how much.
+  rdk's part of the permissions boundary is 381 characters longer, the policy of what both deploy roles may read 166, and the roles' template 1,473 bytes. A repository whose modules ask for a lot in `access` or `permissions` may now have too much: `rdk apply` then says so, and by how much.
