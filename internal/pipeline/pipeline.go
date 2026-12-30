@@ -19,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // TerraformVersion is the Terraform release the pipeline installs. The S3
@@ -119,6 +120,9 @@ type Spec struct {
 	// Secrets is the names of the definitions of secrets, sorted (DD-61): secret.sh and
 	// check-secrets.sh look at those.
 	Secrets []string
+	// PublishedApps is the apps that are published to a bucket, sorted by name (DD-59):
+	// publish.sh does that.
+	PublishedApps []schema.PublishedApp
 }
 
 // DeployTestsOutput is the output of the root module that deploy-tests.sh gets what it needs
@@ -229,6 +233,8 @@ type document struct {
 	TestLoginPools []string `json:"test_login_pools,omitempty"`
 	// Secrets too.
 	Secrets []string `json:"secrets,omitempty"`
+	// PublishedApps too.
+	PublishedApps []schema.PublishedApp `json:"published_apps,omitempty"`
 }
 
 type environmentJSON struct {
@@ -263,7 +269,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:

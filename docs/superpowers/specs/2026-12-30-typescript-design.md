@@ -4,7 +4,7 @@
 [shows the app while you work](#while-you-work). It was not tried in AWS, which was agreed: see [What was tested](#what-was-tested).
 
 `kind: typescript` compiles a static web app once, from exactly the packages in its lock file. The code of a package runs only in a container with
-no network, no tokens, and no way to change your files. Publishing the app is for another kind.
+no network, no tokens, and no way to change your files. `2026-12-30-publish-design.md` has how it is published (DD-59).
 
 ## The definition
 
@@ -73,6 +73,7 @@ browser -> 127.0.0.1:5173 -> relay container -> socket in a volume -> Vite's con
 - **Vite is in the box as for a build:** no network, no privileges, no variables from outside, nothing that it can write to but its own memory.
 - **It sees `src/` and `public/` as they are now,** and cannot write to them. It sees no other file of the project, such as `.env`. A link in them is followed
   inside the container, so it leads to nothing of the computer. If there is one at the start, the command stops, as a build does.
+- **An app with settings has its `settings.sample.json` there too,** and no other file more. It is copied like `index.html`, whose marks it fills in (`2026-12-30-publish-design.md`).
 - **`index.html` is copied** once a second if it changed. Many editors put a new file in the place of the old one, and a container goes on
   with the old one.
 - **The relay has the only network,** a new one for each run, and the only port, which only 127.0.0.1 has. It is as closed as the other container otherwise. It has only

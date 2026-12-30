@@ -52,8 +52,9 @@ func (v Variable) IsText() bool {
 	return true
 }
 
-// OnlyForRdk reports whether no module gets it: where a file is to fetch from (DD-48). It is a
-// text of the definition itself, and rdk works with what is in the file.
+// OnlyForRdk reports whether no module gets it: where a file is to fetch from (DD-48), or an app's
+// settings, and the addresses that may be in them (DD-59). It is a field of the definition itself,
+// and rdk or its pipeline works with it.
 func (v Variable) OnlyForRdk() bool { return v.onlyForRdk }
 
 // InReadmeList reports whether the README has it in its list of what differs between environments.
@@ -117,7 +118,7 @@ func givenByType(fields []schema.Field, attrs map[string]any) []given {
 	var out []given
 	for _, f := range fields {
 		if value, ok := attrs[f.Name]; ok && f.ByType && (f.Type == schema.StringType || f.Type == schema.ListType) {
-			out = append(out, given{[]string{f.Name}, f.Name, value, f.Type == schema.StringType})
+			out = append(out, given{[]string{f.Name}, f.Name, value, f.Type == schema.StringType || f.OnlyForRdk})
 			continue
 		}
 		if f.Item == nil {

@@ -544,10 +544,10 @@ served_by: site
 - **Everyone can read every file in that bucket,** old versions excepted, so keep nothing else in it. The bucket itself stays closed: only the CDN can read it.
 - **`/` is the file `index.html`.** With `unknown_paths: start-page`, so is a path such as `/inbox/42`, for an app that has pages of its own. A path whose
   last part has a dot, such as a missing `/app.js`, is still a 404. Without the setting, every path that is not a file is a 404.
-- **Mark your files.** The CDN keeps a file for as long as its `Cache-Control` says, and for a day if it says nothing. Upload `index.html`
-  with `Cache-Control: no-cache`, and the CDN serves an old one for a second at most.
+- **The CDN keeps a file for as long as its `Cache-Control` says,** and for a day if it says nothing. rdk marks the files of a
+  [web app](#publish-it). If you upload others yourself, give `index.html` `Cache-Control: no-cache`, and the CDN serves an old one for a second at most.
 - **Safe headers are sent with every file.** Browsers then use HTTPS only, and no other site can show yours inside itself.
-- **rdk does not put files in the bucket.** The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
+- **To put a web app in the bucket,** [name the bucket in the app](#publish-it). The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
   too, as `url`.
 - A bucket whose storage is `glacier-instant` cannot have a CDN, as each read costs much more there.
 
@@ -1304,8 +1304,8 @@ description: The web app
 | `package.json`, `pnpm-lock.yaml` | The app's own packages. Commit both |
 | `tsconfig.json` | For your editor. The checks use rdk's own settings |
 
-The pipeline checks, tests and builds the app on every pull request. After a merge it builds the app once, and every environment is to get
-that one build, which the run keeps as the artifact `rdk-typescript`. **Nothing publishes it yet**: rdk has no kind for that so far. The
+The pipeline checks, tests and builds the app on every pull request. After a merge it builds the app once, and every environment gets
+that one build, which the run keeps as the artifact `rdk-typescript`. Until the definition has a `bucket`, that is all. The
 project needs an [environment](#start-a-project), as without one there is no pipeline and none of these commands.
 
 On your own computer:
@@ -1326,14 +1326,85 @@ Podman.
 rdk brings Vite, Vitest, TypeScript, the linter and the formatter, with their settings, and an upgrade of rdk raises them. An app cannot
 list them itself, or change their settings. React needs no settings: add it, and its types.
 
+### Publish it
+
+Name a bucket at the end of `rdk/web.yaml`. The pipeline then puts the app there in each deployment, straight after Terraform:
+
+```yaml
+bucket: site-files
+keep_old_files_days: 30 # the default
+```
+
+To show it to people, put a [CDN](#show-a-buckets-files-as-a-website) in front of that bucket.
+
+- **The bucket is the app's alone.** The pipeline deletes in time whatever else is there. So `rdk apply` refuses a bucket that two apps
+  name, that a function or a module of yours may write to, or whose retention removes files by age. And the first deployment stops if there are already files
+  in it: somebody may have put them there on purpose, so find out what they are.
+- **`index.html` is uploaded last,** and makes the new version live. If an upload before it fails, visitors keep the version that they had.
+- **Files of older versions stay for `keep_old_files_days`** (1 to 365) after a newer version replaced them, as a page that is still open can ask
+  for them. A later deployment then deletes them. So nothing is deleted while nobody deploys.
+- **To go back to an earlier version,** revert its commit in a pull request (`git revert <commit>`), and merge that. The pipeline builds and publishes the app as it was.
+- **Browsers keep what is in `assets/` for a year,** as each of those files has a hash in its name. They ask again for every other file, each time they need it. So `public/assets/` is
+  refused, and so is `public/.rdk/`, which is where rdk's own marks are in the bucket. Those marks are empty, but the names of old files can be read there.
+- **A file whose ending rdk does not know** is published as one to download, with a warning.
+- **If the deployment says that old files could not be marked or deleted,** the new version is live. Deploy again.
+- **After an apply by hand,** build the app and publish it, with the AWS login of that environment's account:
+
+  ```sh
+  rdk-managed/pipeline/typescript.sh build
+  rdk-managed/pipeline/publish.sh dev
+  ```
+
+If you take `bucket` out of the definition, the app stays in the bucket as it is.
+
+### Settings that differ between environments
+
+An app is built once, for all environments. What differs, such as the address of its API, is in a JSON file that each deployment downloads and publishes beside
+the JavaScript. Say where that file is, and which addresses may be in it, at the end of `rdk/web.yaml`:
+
+```yaml
+settings_source:
+  default: https://core.dev.example.com/web-settings.json
+  prod: https://core.example.com/web-settings.json
+settings_allowed_addresses:
+  default: [https://core.dev.example.com/v1, https://login.dev.example.com]
+  prod: [https://core.example.com/v1, https://login.example.com]
+```
+
+Each can also be one value for every [type of environment](#settings-of-its-own). Then write
+`typescript/web/settings.sample.json`, with every field that the app needs, and invented values. A new app gets an empty one:
+
+```json
+{ "api": "https://api.example.com/v1", "login": { "client_id": "abc123", "scopes": ["openid"] } }
+```
+
+In `index.html`, marks are filled in as the app is published:
+
+```html
+<meta name="settings" content="{{settings_file}}" />
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' {{settings.api}}" />
+```
+
+- **`{{settings_file}}`** becomes the address of the settings, such as `/settings.1a2b3c4d5e6f7a8b.json`. The app reads it from there, and gets the file with `fetch`.
+- **`{{settings.api}}`** becomes that value: a text, or a list of texts with spaces between. An address becomes its origin, `https://api.example.com`, as a browser's rule with
+  the path `/v1` does not allow `/v1/threads`. Other text may have only letters, digits, `.`, `-` and `_`. `ts-lint` refuses a mark that the sample cannot fill in.
+- **The settings are checked before anything is changed,** in a pull request too. They need every field of the sample, with the same type, and an address where the sample has one. Every address
+  in them has to be https or wss, and one of `settings_allowed_addresses` or below it. So whoever can change that file cannot send your visitors' data elsewhere by an address.
+- **An address without its `https://` is not seen as one.** An app that puts one together from parts of the settings has to check it.
+- **The file has to be there before the app is deployed.** The download takes no login, follows no redirect, and gives up at 64 KB or after three tries.
+- **What changed** is in the summary of the plan in a pull request, and in the deployment's log. If only the settings change, deploy again to publish them.
+- **Everyone can read them,** so never put a secret there.
+
+`typescript.sh dev` shows the app with the sample, and follows its changes.
+
 ### See it while you work
 
 `typescript.sh dev web` prints an address, which is `http://localhost:5173/` or the next port that is free. The page follows what you change
-in `src/`, `public/` and `index.html`. Ctrl-C stops it and removes all that it made. Run it again in another terminal for another app.
+in `src/`, `public/`, `index.html` and `settings.sample.json`. Ctrl-C stops it and removes all that it made. Run it again in another terminal for another app.
 
 - **After a change of packages, stop it and start it again.** It says so when it sees one.
 - **The service worker is not there.** Use `build` to look at that.
-- **A link in `src/` leads nowhere,** as the container has only `src/`, `public/`, `index.html` and the packages.
+- **A link in `src/` leads nowhere,** as the container has only `src/`, `public/`, `index.html`, `settings.sample.json` and the packages.
 - **On a Mac** Vite looks for changes twice a second, since a container there is not always told of them.
 - **It passes no calls to an API** so far.
 

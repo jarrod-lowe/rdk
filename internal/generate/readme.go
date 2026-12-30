@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
@@ -785,7 +786,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment, testLoginPools []string) string {
+func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -841,14 +842,36 @@ func deploySection(envs []naming.Environment, testLoginPools []string) string {
 	b.WriteString("  \"-backend-config=bucket=$(jq -er --arg e \"$env\" '.environments[$e].state_bucket' \"$deployment\")\" \\\n")
 	b.WriteString("  \"-backend-config=region=$(jq -er --arg e \"$env\" '.environments[$e].region' \"$deployment\")\"\n")
 	b.WriteString("terraform workspace select -or-create \"$env\"\n")
-	b.WriteString("terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"\n")
+	settings := appsWithSettings(published)
+	if len(settings) > 0 {
+		b.WriteString("settings=$(mktemp -d)\n")
+		b.WriteString("../pipeline/app-settings.sh \"$env\" \"$settings\" && terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\" \\\n")
+		b.WriteString("  \"-var-file=$settings/app_settings.tfvars.json\"\n")
+	} else {
+		b.WriteString("terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"\n")
+	}
 	b.WriteString("```\n\n")
+	if len(settings) > 0 {
+		b.WriteString("`app-settings.sh` gets the settings of the web apps, and checks them, before anything is changed.\n")
+		b.WriteString("Without the last file, Terraform forgets the settings that it keeps, and nothing else happens:\n")
+		b.WriteString("the next deployment then shows all of them as new.\n\n")
+	}
 	b.WriteString("When it is done, go back to where you were:\n\n```sh\ncd -\n```\n")
 	if len(testLoginPools) > 0 {
 		b.WriteString("\nThen replace the first secret of each new test login, which is in Terraform's state until you\n")
 		b.WriteString("do. The pipeline does this after every deployment. It changes nothing if there is none to\n")
 		b.WriteString("replace, so run it after an apply that failed too:\n\n")
 		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/replace-secrets.sh\" \"$env\"\n```\n")
+	}
+	if len(published) > 0 {
+		b.WriteString("\nThen build the web apps and publish them, as the pipeline does. Leave this out if the apply\n")
+		b.WriteString("failed, as a new version may need what is not there yet:\n\n")
+		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/typescript.sh\" build\n")
+		b.WriteString("\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/publish.sh\" \"$env\"")
+		if len(settings) > 0 {
+			b.WriteString(" --settings \"$settings\"")
+		}
+		b.WriteString("\n```\n")
 	}
 	return b.String()
 }
@@ -1071,10 +1094,41 @@ func deployTestsSection(envs []naming.Environment, defs []parse.Definition, grap
 	return b.String()
 }
 
+// appsWithSettings is the names of the apps that have settings.
+func appsWithSettings(published []schema.PublishedApp) []string {
+	var out []string
+	for _, p := range published {
+		if p.Settings != nil {
+			out = append(out, p.Name)
+		}
+	}
+	return out
+}
+
+// settingsText says how the settings of apps work, for whoever has one.
+func settingsText(apps []string) string {
+	return "### The settings of an app\n\n" +
+		"These have settings, which differ between environments: `" + strings.Join(apps, "`, `") + "`. The build is the same for\n" +
+		"all. Each deployment downloads the file at `settings_source`, checks it, and publishes it as\n" +
+		"`settings.<hash>.json`. It does so before Terraform, and in a pull request too. If the file cannot be\n" +
+		"had, or is not right, nothing is changed.\n\n" +
+		"- **`settings.sample.json` in the app's directory is yours**: a JSON object with every field that the app\n" +
+		"  needs, with invented values. The settings need all its fields, with values of the same type. They\n" +
+		"  may have others. `typescript.sh dev` shows the app with the sample.\n" +
+		"- **Every address in the settings** has to be https or wss, and under one of\n" +
+		"  `settings_allowed_addresses`: the same scheme, host and port, and the same path or one below it.\n" +
+		"- **Marks in `index.html`** are filled in as it is published. `{{settings_file}}` is the address of the\n" +
+		"  settings, such as in `<meta name=\"settings\" content=\"{{settings_file}}\" />`. `{{settings.login.url}}` is the\n" +
+		"  value of that field: text or a list of texts. An address becomes its origin, without the path, as in the rules\n" +
+		"  of a Content-Security-Policy.\n" +
+		"- **Everyone can read the settings.** Never put a secret there. What changed is in the summary\n" +
+		"  of the plan in a pull request, and in the deployment's log.\n\n"
+}
+
 // typeScriptSection says how to work on the apps in typescript/, and what is kept away from the
 // code of packages. Empty when there are none, or no environment, since the scripts are part of
 // the pipeline.
-func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp) string {
+func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp, published []schema.PublishedApp) string {
 	if len(envs) == 0 || len(apps) == 0 {
 		return ""
 	}
@@ -1082,7 +1136,13 @@ func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp
 	b.WriteString("\n## TypeScript apps\n\n")
 	b.WriteString("The pipeline checks these, and builds each once, for all environments:\n\n")
 	for _, app := range apps {
-		b.WriteString("- `typescript/" + app.Name + "/`, of the definition `" + app.Name + "`\n")
+		to := ", which is not published, as its definition names no `bucket`"
+		for _, p := range published {
+			if p.Name == app.Name {
+				to = ", published to the bucket `" + p.Bucket + "`. `keep_old_files_days` is " + strconv.Itoa(p.KeepOldFilesDays)
+			}
+		}
+		b.WriteString("- `typescript/" + app.Name + "/`, of the definition `" + app.Name + "`" + to + "\n")
 	}
 	b.WriteString("\n")
 	b.WriteString("Their files are yours: `src/`, `public/`, `index.html`, `package.json` and `pnpm-lock.yaml`.\n")
@@ -1104,6 +1164,20 @@ func typeScriptSection(envs []naming.Environment, apps []codecheck.TypeScriptApp
 	b.WriteString("```\n\n")
 	b.WriteString("It needs `git`, `jq` and `curl`. `test` and `build` also need Docker Desktop, Colima or Podman,\n")
 	b.WriteString("running. What they download is in `~/.cache/rdk`, which you can delete at any time.\n\n")
+	if len(published) > 0 {
+		b.WriteString("### How an app is published\n\n")
+		b.WriteString("Each deployment runs `rdk-managed/pipeline/publish.sh` straight after Terraform. It uploads\n")
+		b.WriteString("`index.html` last, which makes the new version live. If something fails before that, visitors keep\n")
+		b.WriteString("the version that they had.\n\n")
+		b.WriteString("- **The bucket is the app's alone.** Whatever else is there is deleted in time. The first deployment\n")
+		b.WriteString("  stops if there are files already. Somebody may have put them there on purpose: find out what they are.\n")
+		b.WriteString("- **Files of older versions stay for a while**, for pages that are still open. A later deployment\n")
+		b.WriteString("  deletes them. rdk's own marks for this are empty files in `.rdk/` in the bucket.\n")
+		b.WriteString("- **To go back to an earlier version**, revert its commit in a pull request, and merge that.\n\n")
+	}
+	if with := appsWithSettings(published); len(with) > 0 {
+		b.WriteString(settingsText(with))
+	}
 	b.WriteString("### What packages can do\n\n")
 	b.WriteString("- **Only packages of the npm registry are used**, each at one version, with the hash that is in\n")
 	b.WriteString("  `pnpm-lock.yaml`. One from git, an address or a directory is refused, and so is a lock file\n")

@@ -61,7 +61,8 @@ definition → Terraform module call** (DD-2/DD-5): built-in kinds invoke
 rdk-shipped, versioned HCL modules; the escape hatch (`kind: terraform`) is
 the same mechanism with a user-supplied module seeded into a user-owned
 directory (DD-5). A kind can also make nothing in the cloud: `typescript`
-(DD-52) checks and builds a web app, for another kind to publish.
+(DD-52, DD-59) checks and builds a web app, and publishes it to a bucket of
+another definition.
 
 Kinds that need code (lambdas) get scaffolding: a managed entrypoint imports
 a user-owned package, seeded once with a stub implementing the required

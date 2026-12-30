@@ -594,7 +594,8 @@ Each CDN serves the files of one bucket to everyone, over HTTPS. Its address end
 find it, open **Distributions** in the CloudFront console, and look for the description.
 
 A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.
-So upload `index.html`, and whatever else changes under the same name, with `Cache-Control: no-cache`.
+The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give
+`index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.
 
 AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the
 AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its

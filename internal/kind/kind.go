@@ -123,11 +123,11 @@ type AddressReader interface {
 	Wanted(attrs map[string]any) offer.Wanted
 }
 
-// Referrer is an optional capability of a Module: inputs that take another
-// definition's output. The resolver checks each and the spine writes the
-// Terraform.
+// Referrer is an optional capability of a kind: what takes another definition's
+// output. For a Module that is an input, and the spine writes the Terraform. For a
+// TypeScriptApp it is the bucket that the pipeline publishes it to. The resolver checks each.
 type Referrer interface {
-	Module
+	Kind
 	References(attrs map[string]any) []offer.Reference
 }
 
@@ -172,6 +172,9 @@ type CodeGen interface {
 type TypeScriptApp interface {
 	CodeGen
 	TypeScriptApp(attrs map[string]any) codecheck.TypeScriptApp
+	// PublishedApp is where the pipeline publishes the app after a deployment (DD-59). ok is false
+	// for one that is only checked and built.
+	PublishedApp(attrs map[string]any) (app schema.PublishedApp, ok bool)
 }
 
 // GoRequirer is an optional capability of a CodeGen kind: the modules its

@@ -1,0 +1,15 @@
+kind: typescript
+name: web
+description: The web app
+bucket: site-files
+keep_old_files_days: 14
+settings_source:
+  default: https://core.dev.example.com/web-settings.json
+  prod: https://core.example.com/web-settings.json
+settings_allowed_addresses:
+  default:
+    - https://core.dev.example.com/v1
+    - https://login.dev.example.com
+  prod:
+    - https://core.example.com/v1
+    - https://login.example.com

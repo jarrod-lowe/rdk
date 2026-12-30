@@ -261,8 +261,8 @@ request, and merge that: the deployment carries on from there.
 
 The pipeline checks these, and builds each once, for all environments:
 
-- `typescript/admin/`, of the definition `admin`
-- `typescript/web/`, of the definition `web`
+- `typescript/admin/`, of the definition `admin`, which is not published, as its definition names no `bucket`
+- `typescript/web/`, of the definition `web`, which is not published, as its definition names no `bucket`
 
 Their files are yours: `src/`, `public/`, `index.html`, `package.json` and `pnpm-lock.yaml`.
 Nothing else in the directory is part of the app. If there is a `src/service-worker.ts`, it
