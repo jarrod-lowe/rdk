@@ -39,7 +39,15 @@ import (
 {{- end}}
 )
 
-{{if .Reads -}}
+{{if and .Reads .Login -}}
+// The request has a token of a test login. It gets past AWS, and the function does not fail. Its answer
+// can be any other, such as the 501 of a call that is not written yet: to check more, use reply.Status
+// and reply.JSON.
+func Test{{.Base}}Answers(t *testing.T) {
+	reply := {{.Definition.Package}}.{{.Func}}(t).LoggedInAs({{.Definition.Package}}.{{.Login}}(t)).{{.Method}}({{template "request" .}})
+	reply.Answered()
+}
+{{- else if .Reads -}}
 // The request gets past AWS, and the function does not fail. Its answer can be any other, such as
 // the 501 of a call that is not written yet: to check more, use reply.Status and reply.JSON.
 func Test{{.Base}}Answers(t *testing.T) {
@@ -54,13 +62,18 @@ func Test{{.Base}}Answers(t *testing.T) {
 		t.Skip("this test writes, so it doesn't run in prod")
 	}
 	t.Skip("fill in the request, then delete this line")
-	reply := {{.Definition.Package}}.{{.Func}}(t).{{.Method}}({{template "request" .}})
+	reply := {{.Definition.Package}}.{{.Func}}(t){{if .Login}}.LoggedInAs({{.Definition.Package}}.{{.Login}}(t)){{end}}.{{.Method}}({{template "request" .}})
 	reply.Answered()
 }
 {{- end}}
 
+{{if .Login -}}
+// AWS refuses a request that has no login token, and the function never gets it.
+func Test{{.Base}}RefusesNoLogin(
+{{- else -}}
 // AWS refuses a request that is not signed, and the function never gets it.
-func Test{{.Base}}RefusesUnsigned(t *testing.T) {
+func Test{{.Base}}RefusesUnsigned(
+{{- end}}t *testing.T) {
 	reply := {{.Definition.Package}}.{{.Func}}(t).Unsigned().{{.Method}}({{template "request" .}})
 	reply.Refused()
 }

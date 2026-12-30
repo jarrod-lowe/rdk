@@ -148,12 +148,10 @@ func (a API) Named(settings map[string]any) ([]openapi.Call, error) {
 // Asked is the operationIds that a connection with these settings names.
 func Asked(settings map[string]any) []string { return asked(settings) }
 
-// refusal is why a role cannot make the call, though the document has it, or nil. A call of this
-// project's has one of the two checks. Another's can have anything.
+// refusal is why what connects cannot make the call, though the document has it. A call of this
+// project's has one of two checks. Another's can have anything.
 func (a API) refusal(c openapi.Call, file, may string) *schema.FieldError {
 	switch {
-	case c.Auth.Check == openapi.AuthIAM:
-		return nil
 	case c.Auth.Check == openapi.AuthToken:
 		return &schema.FieldError{Code: diag.CodeConnectionCallToken,
 			Summary: fmt.Sprintf("is %q, which takes a login token, and what connects here signs with a role and has none", c.OperationID),
@@ -173,23 +171,39 @@ func (a API) refusal(c openapi.Call, file, may string) *schema.FieldError {
 		Hint:    may + "; what rdk can meet is a signed request, which a document has as a scheme with type: http and scheme: aws4-hmac-sha256"}
 }
 
-// known checks that every copy has the calls, and that a role can make them.
-func (a API) known(calls []string) *schema.FieldError {
+// logsIn reports whether what connects can have a login for this API: tests can, with a test
+// login of the project's own user pool (DD-49).
+func (a API) logsIn(consumer []offer.Capability) bool {
+	return !a.Theirs && offer.Has(consumer, offer.TestLogin)
+}
+
+// known checks that every copy has the calls, and that a role can make them, or a login if what
+// connects can have one.
+func (a API) known(calls []string, logsIn bool) *schema.FieldError {
+	can := func(c openapi.Call) bool {
+		return c.Auth.Check == openapi.AuthIAM || logsIn && c.Auth.Check == openapi.AuthToken
+	}
 	for _, copied := range a.Copies {
 		var ids []string
 		for _, c := range copied.Document.Calls {
-			if c.Auth.Check == openapi.AuthIAM {
+			if can(c) {
 				ids = append(ids, short(c.OperationID))
 			}
 		}
 		slices.Sort(ids)
 		may := "the calls that a role can make are " + strings.Join(ids, ", ")
+		if logsIn {
+			may = "the calls are " + strings.Join(ids, ", ")
+		}
 		if len(ids) == 0 {
 			may = a.change("every call of this API takes a login token, so a role can make none", "no call of this API takes a signed request, so a role can make none")
 		}
 		for i, id := range calls {
 			var fe *schema.FieldError
 			if at := slices.IndexFunc(copied.Document.Calls, func(c openapi.Call) bool { return c.OperationID == id }); at >= 0 {
+				if can(copied.Document.Calls[at]) {
+					continue
+				}
 				fe = a.refusal(copied.Document.Calls[at], copied.File, may)
 			} else {
 				fe = &schema.FieldError{Code: diag.CodeConnectionCallUnknown, Summary: fmt.Sprintf("is %q, and no call in %s has that operationId", id, copied.File),
@@ -245,9 +259,9 @@ func (a API) misfit(calls []string, where map[string]string) *misfit {
 
 // Check refuses calls that the API does not have, and those that a role cannot be given without
 // others.
-func (a API) Check(target string, settings map[string]any) *schema.FieldError {
+func (a API) Check(target string, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
 	calls := asked(settings)
-	if fe := a.known(calls); fe != nil {
+	if fe := a.known(calls, a.logsIn(consumer)); fe != nil {
 		return fe
 	}
 	if fe := a.same(calls); fe != nil {
@@ -324,7 +338,7 @@ func (a access) size() int {
 // and the API's address.
 func (a API) Effects(target string, settings map[string]any, consumer []offer.Capability) ([]offer.Effect, error) {
 	calls := asked(settings)
-	if fe := a.known(calls); fe != nil {
+	if fe := a.known(calls, a.logsIn(consumer)); fe != nil {
 		return nil, fmt.Errorf("%s of the connection to %q %s", fe.Field, target, fe.Summary)
 	}
 	where := Where(settings)
@@ -338,7 +352,11 @@ func (a API) Effects(target string, settings map[string]any, consumer []offer.Ca
 	if stopped != nil {
 		return nil, fmt.Errorf("the calls %v of %q cannot be told from %q", calls, target, stopped.other)
 	}
-	if len(may.allow) == 0 {
+	// A token gives leave for the others that are named, and no policy.
+	login := slices.ContainsFunc(a.Copies[0].Document.Calls, func(c openapi.Call) bool {
+		return c.Auth.Check == openapi.AuthToken && slices.Contains(calls, c.OperationID)
+	})
+	if len(may.allow) == 0 && !login {
 		return nil, fmt.Errorf("none of the calls %v is one of %q", calls, target)
 	}
 	statement := func(effect string, on []string) offer.Effect {
@@ -348,7 +366,10 @@ func (a API) Effects(target string, settings map[string]any, consumer []offer.Ca
 		}
 		return offer.Policy(effect, []string{"execute-api:Invoke"}, resources)
 	}
-	effects := []offer.Effect{statement("Allow", may.allow)}
+	var effects []offer.Effect
+	if len(may.allow) > 0 {
+		effects = append(effects, statement("Allow", may.allow))
+	}
 	if len(may.deny) > 0 {
 		effects = append(effects, statement("Deny", may.deny))
 	}

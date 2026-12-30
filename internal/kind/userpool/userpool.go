@@ -43,6 +43,9 @@ const (
 	logoutField     = "log_out_to"
 	loginDaysField  = "login_days"
 	protectionField = "deletion_protection"
+	testsField      = "test_logins"
+	allowField      = "allow_test_logins" // only in a policy
+	loginSetting    = "test_login"        // of a connection
 
 	// The defaults are also in the module's variables.tf. A test compares the two.
 	defaultLoginDays  = 30
@@ -70,6 +73,13 @@ const (
 	// maxClients is how many looks one pool can have, and each client needs one for its
 	// login pages to work.
 	maxClients = 20
+	// maxTestLogins keeps a pool well below the clients that it can have.
+	maxTestLogins      = 20
+	maxTestLoginScopes = 50 // a client's limit: there is no openid here
+	maxTestLoginName   = maxClientName - len(testClientPrefix)
+	defaultAllowed     = true
+	defaultAllowedProd = false
+	testClientPrefix   = "rdk-test-login-" // the pipeline finds the clients by it: replace-secrets.sh
 )
 
 // Name is the kind's name as written in a definition file's `kind:` field.
@@ -118,6 +128,24 @@ func (Kind) Schema() schema.Kind {
 							Description: "The scopes that this app can ask for, by their names in the pool. All of them if it is left out.",
 							Example:     "[api]"},
 					}}},
+			{Name: testsField, Type: schema.MapType,
+				Description: "Logins for the tests that run after a deployment, by a name for each: no person is there, so an app logs in as itself. Only a definition of the kind deploy-tests can use one, with a connection. " +
+					"No secret that works is kept between two runs. " +
+					"In environments of the type prod there is none, unless a policy says so with allow_test_logins.",
+				Example: "{ tester: { description: The tests after a deployment, scopes: [api] } }",
+				Item: &schema.Field{Type: schema.ObjectType, Description: "One login.",
+					Example: "{ description: The tests after a deployment, scopes: [api] }",
+					Fields: []schema.Field{
+						{Name: "description", Type: schema.StringType, Required: true, Description: "What the login is for.", Example: "The tests after a deployment"},
+						{Name: scopesField, Type: schema.ListType, Unique: true, NotEmpty: true, MaxItems: maxTestLoginScopes,
+							Item:        &schema.Field{Type: schema.StringType, Description: "The name of one of the pool's scopes.", Example: "api"},
+							Description: "The scopes that its tokens have, by their names in the pool. All of them if it is left out.",
+							Example:     "[api]"},
+					}}},
+			{Name: allowField, Type: schema.BoolType, Needs: testsField, RdkDefault: defaultAllowed, RdkDefaultIn: map[string]any{naming.TypeProd: defaultAllowedProd},
+				Description: "Whether the pool has its test logins. Only a policy can say it, so that it is said for a type of environment: a definition's own value would hold in all of them. " +
+					"The default policy is true, and false for the type prod. Where it is false the logins are not made, and the tests that need one are skipped.",
+				Example: "true"},
 			{Name: loginDaysField, Type: schema.IntType, Min: &one, Max: &tenYears, RdkDefault: defaultLoginDays,
 				Description: "How many days someone stays logged in. It counts from the login, and using the app does not extend it. Default 30. Another number is for logins from then on.",
 				Example:     "30"},
@@ -164,6 +192,51 @@ func validate(attrs map[string]any) *schema.FieldError {
 			return fe
 		}
 	}
+	return validateTestLogins(attrs, names)
+}
+
+func validateTestLogins(attrs map[string]any, scopes []string) *schema.FieldError {
+	if _, given := attrs[allowField]; given {
+		return refuse(diag.CodePoolTestLoginsPolicy, allowField, fmt.Sprintf("%q is not for a definition, as it would then hold in every environment, production too", allowField),
+			"remove it, and say it in a policy/user-pool: defaults: { "+allowField+": { default: true, prod: false } }")
+	}
+	v, given := attrs[testsField]
+	if !given {
+		return nil
+	}
+	logins, _ := v.(map[string]any)
+	if len(logins) == 0 {
+		return refuse(diag.CodeEmptyField, testsField, fmt.Sprintf("field %q is empty", testsField), "add one, such as tester, with a description, or remove the field")
+	}
+	if n := len(logins); n > maxTestLogins {
+		return refuse(diag.CodeListTooLong, testsField, fmt.Sprintf("field %q has %d items; the limit is %d", testsField, n, maxTestLogins), "remove some")
+	}
+	for _, name := range slices.Sorted(maps.Keys(logins)) {
+		login, _ := logins[name].(map[string]any)
+		at := schema.SettingName(testsField, name)
+		if fe := tooLong(at, "test login", name, maxTestLoginName); fe != nil {
+			return fe
+		}
+		if fe := validateScopes(at, "test login", login, scopes, maxTestLoginScopes); fe != nil {
+			return fe
+		}
+	}
+	return nil
+}
+
+// validateScopes checks the scopes that a client or a test login asks for.
+func validateScopes(at, what string, of map[string]any, scopes []string, limit int) *schema.FieldError {
+	asks, given := of[scopesField].([]string)
+	for i, scope := range asks {
+		if !slices.Contains(scopes, scope) {
+			return refuse(diag.CodePoolScopeUnknown, fmt.Sprintf("%s.%s[%d]", at, scopesField, i),
+				fmt.Sprintf("the pool has no scope %q", scope), "the scopes are "+strings.Join(scopes, ", ")+". Add it to the pool's scopes, or correct the name")
+		}
+	}
+	if !given && len(scopes) > limit {
+		return refuse(diag.CodeListTooLong, at, fmt.Sprintf("the %s can ask for all %d scopes of the pool; the limit is %d", what, len(scopes), limit),
+			"list the ones that it needs in "+scopesField)
+	}
 	return nil
 }
 
@@ -179,16 +252,8 @@ func validateClient(name string, client map[string]any, scopes []string) *schema
 	if fe := tooLong(at, "client", name, maxClientName); fe != nil {
 		return fe
 	}
-	asks, given := client[scopesField].([]string)
-	for i, scope := range asks {
-		if !slices.Contains(scopes, scope) {
-			return refuse(diag.CodePoolScopeUnknown, fmt.Sprintf("%s.%s[%d]", at, scopesField, i),
-				fmt.Sprintf("the pool has no scope %q", scope), "the scopes are "+strings.Join(scopes, ", ")+". Add it to the pool's scopes, or correct the name")
-		}
-	}
-	if !given && len(scopes) > maxClientScopes {
-		return refuse(diag.CodeListTooLong, at, fmt.Sprintf("the client can ask for all %d scopes of the pool; the limit is %d", len(scopes), maxClientScopes),
-			"list the ones that it needs in "+scopesField)
+	if fe := validateScopes(at, "client", client, scopes, maxClientScopes); fe != nil {
+		return fe
 	}
 	for _, field := range []string{returnField, logoutField} {
 		lists, ok := client[field].(schema.ByType)
@@ -235,7 +300,15 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		clients[name] = map[string]any{returnField: client[returnField], logoutField: client[logoutField], scopesField: asks}
 	}
 	inputs := map[string]any{"description": attrs["description"], scopesField: maps.Clone(scopes), clientsField: clients}
-	for _, name := range []string{loginDaysField, protectionField} {
+	if logins, _ := attrs[testsField].(map[string]any); len(logins) > 0 {
+		tests := make(map[string]any, len(logins))
+		for name, v := range logins {
+			login, _ := v.(map[string]any)
+			tests[name] = map[string]any{scopesField: scopesOf(login, scopes)}
+		}
+		inputs[testsField] = tests
+	}
+	for _, name := range []string{allowField, loginDaysField, protectionField} {
 		if v, ok := attrs[name]; ok { // left to the module if nobody says
 			inputs[name] = v
 		}
@@ -249,6 +322,83 @@ func scopesOf(client, scopes map[string]any) []string {
 		return slices.Sorted(slices.Values(asks))
 	}
 	return slices.Sorted(maps.Keys(scopes))
+}
+
+// HasTestLogins reports whether a pool with these attributes has a login for tests, in some
+// environment.
+func (Kind) HasTestLogins(attrs map[string]any) bool {
+	logins, _ := attrs[testsField].(map[string]any)
+	return len(logins) > 0
+}
+
+// TestLoginScopes is the scopes that the tokens of a connection's test login have, by their
+// names in the pool, sorted. The connection has these settings.
+func TestLoginScopes(attrs, settings map[string]any) []string {
+	logins, _ := attrs[testsField].(map[string]any)
+	login, ok := logins[TestLogin(settings)].(map[string]any)
+	if !ok {
+		return nil
+	}
+	scopes, _ := attrs[scopesField].(map[string]any)
+	return scopesOf(login, scopes)
+}
+
+// TestLogin is the name of the test login that a connection with these settings is to.
+func TestLogin(settings map[string]any) string {
+	name, _ := settings[loginSetting].(string)
+	return name
+}
+
+// Offer describes what a connection to a pool gives: one of its logins for tests.
+func (Kind) Offer() offer.Offer {
+	return offer.Offer{
+		Description: "A login for tests, to make the calls of an API that need one. Only deploy-tests can have it. No secret is kept: each run of the tests makes one, gets a token with it, and deletes it.",
+		Requires:    []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin},
+		Several:     true,
+		Settings: []schema.Field{
+			{Name: loginSetting, Type: schema.StringType, Required: true,
+				Description: "The login, by its name in the pool's test_logins.", Example: "tester"},
+		},
+	}
+}
+
+// Edge says what a connection means.
+func (Kind) Edge(_, _ map[string]any) offer.Edge {
+	return offer.Edge{Type: "test-login", Description: "logs in, for tests, to", Data: offer.DataToConsumer}
+}
+
+// CheckConnection refuses a test login that the pool does not have.
+func (Kind) CheckConnection(target string, attrs, settings map[string]any, _ []offer.Capability) *schema.FieldError {
+	logins, _ := attrs[testsField].(map[string]any)
+	name := TestLogin(settings)
+	if _, ok := logins[name]; ok {
+		return nil
+	}
+	hint := "the test logins of " + target + " are " + strings.Join(slices.Sorted(maps.Keys(logins)), ", ")
+	if len(logins) == 0 {
+		hint = "add it to " + target + ": " + testsField + ": { " + name + ": { description: The tests after a deployment } }"
+	}
+	return refuse(diag.CodeConnectionTestLoginUnknown, loginSetting, fmt.Sprintf("is %q, and %q has no test login of that name", name, target), hint)
+}
+
+// LoginValue is the name of the value with what a test needs to log in with a test login.
+func LoginValue(name string) string { return "test_login_" + strings.ReplaceAll(name, "-", "_") }
+
+// maxTestLoginValue is well over the pool's ID, the client's and the login address, in JSON.
+const maxTestLoginValue = 400
+
+// SecretActions are what the tests may do in the pool: make a secret for a client that has
+// secrets, and delete it. No action here shows the value of a secret that is there already.
+var SecretActions = []string{"cognito-idp:AddUserPoolClientSecret", "cognito-idp:DeleteUserPoolClientSecret", "cognito-idp:ListUserPoolClientSecrets"}
+
+// Effects is what a connection gives. AWS cannot hold these actions to one client. The
+// people's clients have no secret, and Cognito gives none to a client that was made without.
+func (Kind) Effects(_ string, _, settings map[string]any, _ []string, _ []offer.Capability) ([]offer.Effect, error) {
+	name := TestLogin(settings)
+	return []offer.Effect{
+		offer.Policy("Allow", SecretActions, []offer.Value{offer.RefTo("test_logins_arn", "")}),
+		offer.Pair(LoginValue(name), offer.RefTo(fmt.Sprintf("test_logins[%q]", name), ""), offer.AtMost(maxTestLoginValue)),
+	}, nil
 }
 
 // TokenScopes is the pool's scopes. InToken is what the module's output scopes has.
@@ -317,7 +467,7 @@ func (Kind) Publishable(attrs map[string]any) offer.Publishable {
 func (Kind) Catalogue() (title, item, text string) {
 	return "User pools", "user pool", "People log in on Amazon Cognito's own pages, with their email address and a passkey, or a password and\n" +
 		"a code from an authenticator app. Only an administrator can add someone, or let in someone who lost\n" +
-		"their password. An access token is good for 15 minutes. No app has a secret.\n" +
+		"their password. An access token is good for 15 minutes. No app that people use has a secret.\n" +
 		"\n" +
 		"**Each app has to log out of the login page as soon as it has its tokens.** The page for adding a\n" +
 		"passkey reuses a login in the browser. Whoever uses that browser next could add a passkey of their\n" +
@@ -338,6 +488,12 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 		for _, f := range []struct{ field, says string }{{returnField, "goes back to"}, {logoutField, "after logging out, goes to"}} {
 			facts = append(facts, addresses("Client `"+name+"` "+f.says, client[f.field])...)
 		}
+	}
+	logins, _ := attrs[testsField].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(logins)) {
+		login, _ := logins[name].(map[string]any)
+		facts = append(facts, schema.Fact{Name: "Test login `" + name + "`", Value: fmt.Sprint(login["description"])},
+			schema.Fact{Name: "Test login `" + name + "` has the scopes", Value: strings.Join(scopesOf(login, scopes), ", "), Code: true})
 	}
 	return facts
 }

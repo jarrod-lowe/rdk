@@ -33,9 +33,10 @@ type blocked struct {
 // does more is not made.
 //
 // A call that takes a login token lets no role in, whatever its policy says, and the API's own
-// document is for anyone. So neither needs a denial, and neither can be asked for. Both still
-// have their part in which call a request goes to. The same goes for an open call of another
-// project's API. One that asks for something else may let a role in, so it is denied.
+// document is for anyone. So neither needs a denial. Tests may ask for the first, and get no
+// permission for it: they have a token (DD-49). Both still have their part in which call a
+// request goes to. The same goes for an open call of another project's API. One that asks for
+// something else may let a role in, so it is denied.
 //
 // A variable that where has a value for has that text in the permission. Such a call is two
 // routes here: one with the text, which was asked for, and one with any value, which was not.

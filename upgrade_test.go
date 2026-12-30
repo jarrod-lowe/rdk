@@ -53,6 +53,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"queue":               "the kinds `queue` and `policy/queue` are new",
 	"deploy-tests":        "the kind `deploy-tests` is new, and so is `http-api`",
 	"external-api":        "the kinds `external-api` and `deploy-tests` are new",
+	"test-login":          "the kinds `deploy-tests`, `http-api` and `user-pool` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

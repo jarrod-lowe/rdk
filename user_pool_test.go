@@ -25,6 +25,12 @@ mock_provider "aws" {
   mock_data "aws_region" {
     defaults = { region = "ap-southeast-2" }
   }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
   mock_data "aws_default_tags" {
     defaults = { tags = { "a:project" = "demo" } }
   }
@@ -131,6 +137,43 @@ var userPoolModuleTests = map[string]string{
   assert {
     condition     = output.passkey_addresses["web"] == "https://demo-dev-people.auth.ap-southeast-2.amazoncognito.com/passkeys/add?client_id=abc123&redirect_uri=https%3A%2F%2Fapp.example.com%2Fa%3Fb%3Dc"
     error_message = "the page for adding a passkey is wrong"
+  }
+  assert {
+    condition     = length(aws_cognito_user_pool_client.test_login) == 0 && output.test_client_ids == {} && output.test_logins == {} && endswith(output.test_logins_arn, ":userpool/test-logins-are-off")
+    error_message = "a pool without test logins has some"
+  }`),
+	"test_logins.tftest.hcl": userPoolTest("apply", `description = "d"
+    allow_test_logins = true
+    test_logins       = { tester = { scopes = ["api"] } }`, `
+  assert {
+    condition = alltrue([for c in [aws_cognito_user_pool_client.test_login["tester"]] :
+      c.name == "rdk-test-login-tester" && c.generate_secret && c.allowed_oauth_flows_user_pool_client && c.allowed_oauth_flows == toset(["client_credentials"]) &&
+      c.allowed_oauth_scopes == toset(["demo/api"]) && c.explicit_auth_flows == toset(["ALLOW_REFRESH_TOKEN_AUTH"]) &&
+      c.access_token_validity == 15 && c.token_validity_units[0].access_token == "minutes"
+    ])
+    error_message = "a test login is not as every one should be"
+  }
+  assert {
+    condition     = output.client_ids == { web = "abc123" } && output.test_client_ids == { tester = "abc123" } && length(aws_cognito_managed_login_branding.this) == 1
+    error_message = "a test login is among what people log in to"
+  }
+  assert {
+    condition     = jsondecode(output.test_logins["tester"]) == { pool_id = "ap-southeast-2_ours", client_id = "abc123", login_url = "https://demo-dev-people.auth.ap-southeast-2.amazoncognito.com" }
+    error_message = "the tests do not get what they need"
+  }
+  assert {
+    condition     = output.test_logins_arn == "arn:aws:cognito-idp:ap-southeast-2:123456789012:userpool/ap-southeast-2_ours"
+    error_message = "the ARN is not the pool's"
+  }`),
+	"test_logins_off.tftest.hcl": userPoolTest("apply", `description = "d"
+    test_logins = { tester = { scopes = ["api"] } }`, `
+  assert {
+    condition     = length(aws_cognito_user_pool_client.test_login) == 0 && output.test_client_ids == {}
+    error_message = "there is a test login where they are off"
+  }
+  assert {
+    condition     = output.test_logins == { tester = "off" } && output.test_logins_arn == "arn:aws:cognito-idp:ap-southeast-2:123456789012:userpool/test-logins-are-off"
+    error_message = "the tests are not told that it is off, or their role can still do something"
   }`),
 	"settings.tftest.hcl": userPoolTest("plan", `description = "it@example.com's + \"tests\""
     deletion_protection = false

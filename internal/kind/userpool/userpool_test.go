@@ -107,6 +107,27 @@ func TestValidate(t *testing.T) {
 			t.Errorf("%s: %+v", name, fe)
 		}
 	}
+	tests := func(logins any) map[string]any {
+		p := pool(api, web)
+		p["test_logins"] = logins
+		return p
+	}
+	login := map[string]any{"description": "Tests"}
+	asking := func(scopes ...string) map[string]any {
+		return map[string]any{"tester": map[string]any{"description": "Tests", "scopes": scopes}}
+	}
+	for name, attrs := range map[string]map[string]any{
+		"all scopes":      tests(map[string]any{"tester": login}),
+		"one scope":       tests(asking("api")),
+		"several logins":  tests(many(20, login)),
+		"the longest one": tests(map[string]any{strings.Repeat("t", 113): login}),
+	} {
+		if fe := validate(attrs); fe != nil {
+			t.Errorf("a test login: %s: %+v", name, fe)
+		}
+	}
+	own := tests(asking("api"))
+	own["allow_test_logins"] = true
 	bad := []string{good[0], "http://app.example.com/"}
 	for name, tt := range map[string]struct {
 		attrs       map[string]any
@@ -123,6 +144,11 @@ func TestValidate(t *testing.T) {
 		"a bad address":       {pool(api, map[string]any{"web": client(bad, good)}), diag.CodePoolAddress, "clients.web.return_to[1]"},
 		"one after logout":    {pool(api, map[string]any{"web": client(good, bad)}), diag.CodePoolAddress, "clients.web.log_out_to[1]"},
 		"one for a type":      {pool(api, map[string]any{"web": client(schema.ByType{"default": good, "prod": bad}, good)}), diag.CodePoolAddress, "clients.web.return_to.prod[1]"},
+		"no test login":       {tests(map[string]any{}), diag.CodeEmptyField, "test_logins"},
+		"21 test logins":      {tests(many(21, login)), diag.CodeListTooLong, "test_logins"},
+		"a long test login":   {tests(map[string]any{strings.Repeat("t", 114): login}), diag.CodeStringTooLong, "test_logins." + strings.Repeat("t", 114)},
+		"a test's scope":      {tests(asking("api", "apy")), diag.CodePoolScopeUnknown, "test_logins.tester.scopes[1]"},
+		"allowed by itself":   {own, diag.CodePoolTestLoginsPolicy, "allow_test_logins"},
 		"one for the default": {pool(api, map[string]any{"web": client(good, schema.ByType{"default": bad})}), diag.CodePoolAddress, "clients.web.log_out_to.default[1]"},
 	} {
 		if fe := validate(tt.attrs); fe == nil || fe.Code != tt.code || fe.Field != tt.field || fe.Summary == "" || fe.Hint == "" {
@@ -145,6 +171,10 @@ func TestModuleCall(t *testing.T) {
 		}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
+	}
+	in["test_logins"] = map[string]any{"all": map[string]any{"description": "d"}, "one": map[string]any{"description": "d", "scopes": []string{"api"}}}
+	if got, _ := New().ModuleCall(in); !reflect.DeepEqual(got["test_logins"], map[string]any{"all": map[string]any{"scopes": []string{"api", "read"}}, "one": map[string]any{"scopes": []string{"api"}}}) {
+		t.Errorf("test logins: %v", got["test_logins"])
 	}
 	if got["scopes"].(map[string]any)["api"] = "changed"; in["scopes"].(map[string]any)["api"] != "a" || cli["scopes"].([]string)[0] != "read" {
 		t.Error("it changed the caller's map")
@@ -170,6 +200,68 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 		if block, _, _ = strings.Cut(block, "\n}"); f.RdkDefault == nil || !regexp.MustCompile(`default +=\s`+fmt.Sprint(f.RdkDefault)+"\n").MatchString(block) {
 			t.Errorf("%s is not %v in the module", name, f.RdkDefault)
 		}
+	}
+}
+
+// The module cannot know the type of the environment, so it is off unless it is told, and rdk
+// tells it: on, but for production.
+func TestTestLoginsAreOffInProductionByDefault(t *testing.T) {
+	f, _ := New().Schema().Field("allow_test_logins")
+	if f.RdkDefault != true || !reflect.DeepEqual(f.RdkDefaultIn, map[string]any{"prod": false}) || f.Needs != "test_logins" {
+		t.Errorf("%+v", f)
+	}
+	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, block, _ := strings.Cut(string(b), `variable "allow_test_logins" {`); !regexp.MustCompile(`^[^}]*default +=\sfalse\n`).MatchString(block) {
+		t.Error("the module has test logins when nobody says")
+	}
+}
+
+func TestAConnectionToATestLogin(t *testing.T) {
+	attrs := pool(map[string]any{"read": "r", "api": "a"}, map[string]any{"web": client(good, good)})
+	settings := map[string]any{"test_login": "load-tester"}
+	if fe := New().CheckConnection("people", attrs, settings, nil); fe == nil || fe.Code != diag.CodeConnectionTestLoginUnknown || !strings.Contains(fe.Hint, "add it to people") {
+		t.Errorf("%+v", fe)
+	}
+	if New().HasTestLogins(attrs) || TestLoginScopes(attrs, settings) != nil {
+		t.Error("a pool without test logins has one")
+	}
+	attrs["test_logins"] = map[string]any{"load-tester": map[string]any{"scopes": []string{"api"}}, "tester": map[string]any{}}
+	if fe := New().CheckConnection("people", attrs, settings, nil); fe != nil || !New().HasTestLogins(attrs) {
+		t.Errorf("%+v", fe)
+	}
+	if fe := New().CheckConnection("people", attrs, map[string]any{"test_login": "web"}, nil); fe == nil || !strings.Contains(fe.Hint, "load-tester, tester") {
+		t.Errorf("a client that people use is a test login: %+v", fe)
+	}
+	if got := TestLoginScopes(attrs, settings); !reflect.DeepEqual(got, []string{"api"}) {
+		t.Errorf("%v", got)
+	}
+	if got := TestLoginScopes(attrs, map[string]any{"test_login": "tester"}); !reflect.DeepEqual(got, []string{"api", "read"}) {
+		t.Errorf("%v", got)
+	}
+	effects, err := New().Effects("people", attrs, settings, nil, nil)
+	if err != nil || len(effects) != 2 {
+		t.Fatalf("%v, %v", effects, err)
+	}
+	policy, _ := effects[0].Policy()
+	if output, suffix, _ := policy.Resources[0].Ref(); policy.Effect != "Allow" || len(policy.Resources) != 1 || output != "test_logins_arn" || suffix != "" || !reflect.DeepEqual(policy.Actions, SecretActions) {
+		t.Errorf("%+v", policy)
+	}
+	pair, _ := effects[1].Pair()
+	if output, _, _ := pair.Value.Ref(); pair.Key != "test_login_load_tester" || output != `test_logins["load-tester"]` {
+		t.Errorf("%+v", pair)
+	}
+}
+
+// Nobody else can have a test login: it is not among what others may refer to or publish, and
+// what a person's app needs has no word of it.
+func TestTestLoginsAreNotPublished(t *testing.T) {
+	attrs := pool(api, map[string]any{"web": client(good, good)})
+	attrs["test_logins"] = map[string]any{"tester": map[string]any{"description": "d"}}
+	if out := fmt.Sprint(New().Outputs(attrs), New().Publishable(attrs), New().TokenScopes(attrs, "demo")); strings.Contains(out, "test") {
+		t.Error(out)
 	}
 }
 

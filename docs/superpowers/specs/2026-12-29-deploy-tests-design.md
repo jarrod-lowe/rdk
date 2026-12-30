@@ -16,7 +16,7 @@ connections:
   core: [{ calls: [getStartup] }]
 ```
 
-- `connections` can name only an `http-api` (or an `external-api`, since DD-48), and has to name one. Anything else stops `rdk apply` (`connection-target-refused`,
+- `connections` can name only an `http-api` (or an `external-api`, since DD-48), and has to name one. (Since DD-49 also a test login of a `user-pool`.) Anything else stops `rdk apply` (`connection-target-refused`,
   `connection-missing`).
 - The name is also a Go package, a directory and part of a role's name, so it is held to the same letters as a function's
   (`bad-deploy-tests-name`).
@@ -116,4 +116,5 @@ pipeline. Sending a request again, when AWS does not know a permission yet, was 
 
 ## Left for later
 
-A login for tests, another repository's API, types for the answers, and other targets than an API: see the backlog.
+Another repository's API, types for the answers, and other targets than an API: see the backlog. [The login for
+tests](2026-12-30-test-login-design.md) has been built since.

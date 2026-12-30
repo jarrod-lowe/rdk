@@ -124,6 +124,10 @@ func read(t *testing.T, fields string, files map[string][]byte) map[string]any {
 
 func calls(names ...string) map[string]any { return map[string]any{"calls": names} }
 
+// everything is what tests can have: a test login is for a user pool of this project's, so it opens no
+// call of another's.
+var everything = []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin}
+
 // What the document says of a call decides if it can be named.
 func TestWhichCallsCanBeNamed(t *testing.T) {
 	k := externalapi.New()
@@ -136,8 +140,8 @@ func TestWhichCallsCanBeNamed(t *testing.T) {
 		"key": {diag.CodeConnectionCallSecurity, "rdk does not know"}, "either": {diag.CodeConnectionCallSecurity, "several schemes"}, "both": {diag.CodeConnectionCallSecurity, "several schemes"},
 		"gone": {diag.CodeConnectionCallUnknown, "rdk-fetched/core/openapi.json"},
 	} {
-		fe := k.CheckConnection("core", attrs, calls(call))
-		_, err := k.Effects("core", attrs, calls(call), nil, nil)
+		fe := k.CheckConnection("core", attrs, calls(call), everything)
+		_, err := k.Effects("core", attrs, calls(call), nil, everything)
 		if want.code == "" {
 			if fe != nil || err != nil {
 				t.Errorf("%s: %+v, %v", call, fe, err)
@@ -148,7 +152,7 @@ func TestWhichCallsCanBeNamed(t *testing.T) {
 			t.Errorf("%s: %+v, %v", call, fe, err)
 		}
 	}
-	if fe := k.CheckConnection("core", read(t, one, map[string][]byte{"openapi.json": document(get("/c", "open", `, "security": []`))}), calls("open")); fe == nil || !strings.Contains(fe.Hint, "a role can make none") {
+	if fe := k.CheckConnection("core", read(t, one, map[string][]byte{"openapi.json": document(get("/c", "open", `, "security": []`))}), calls("open"), nil); fe == nil || !strings.Contains(fe.Hint, "a role can make none") {
 		t.Errorf("%+v", fe)
 	}
 }
@@ -181,7 +185,7 @@ func TestThePolicyForSeveralCopies(t *testing.T) {
 		"openapi.default.json": document(thread + "," + get("/threads/count", "count", "")),
 		"openapi.prod.json":    document(thread + "," + get("/threads/open", "open", `, "security": []`) + "," + get("/threads/key", "key", `, "security": [{"key": []}]`)),
 	})
-	if fe := externalapi.New().CheckConnection("core", attrs, calls("getThread")); fe != nil {
+	if fe := externalapi.New().CheckConnection("core", attrs, calls("getThread"), nil); fe != nil {
 		t.Fatalf("%+v", fe)
 	}
 	const at = "execution_arn/$default/GET/threads/"
@@ -189,12 +193,12 @@ func TestThePolicyForSeveralCopies(t *testing.T) {
 	if !slices.Equal(allow, []string{at + "*"}) || !slices.Equal(deny, []string{at + "*/*", at + "count", at + "key", "execution_arn/$default/*%2F*", "execution_arn/$default/*%2f*"}) {
 		t.Errorf("allow %q, deny %q", allow, deny)
 	}
-	if fe := externalapi.New().CheckConnection("core", attrs, calls("count")); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || !strings.Contains(fe.Summary, "rdk-fetched/core/openapi.prod.json") {
+	if fe := externalapi.New().CheckConnection("core", attrs, calls("count"), nil); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || !strings.Contains(fe.Summary, "rdk-fetched/core/openapi.prod.json") {
 		t.Errorf("a call that is not in prod: %+v", fe)
 	}
 	// Every request with this value goes to an open call in one of them.
 	where := map[string]any{"calls": []string{"getThread"}, "where": map[string]any{"id": "open"}}
-	if fe := externalapi.New().CheckConnection("core", attrs, where); fe == nil || fe.Code != diag.CodeConnectionCallsOverlap || !strings.Contains(fe.Summary, `"open"`) {
+	if fe := externalapi.New().CheckConnection("core", attrs, where, nil); fe == nil || fe.Code != diag.CodeConnectionCallsOverlap || !strings.Contains(fe.Summary, `"open"`) {
 		t.Errorf("%+v", fe)
 	}
 	where["where"] = map[string]any{"id": "a"}
@@ -204,12 +208,12 @@ func TestThePolicyForSeveralCopies(t *testing.T) {
 
 	changed := strings.Replace(thread, `"schema": {"type": "string"}`, `"schema": {"type": "integer"}`, 1)
 	attrs = read(t, byType, map[string][]byte{"openapi.default.json": document(thread), "openapi.prod.json": document(changed)})
-	if fe := externalapi.New().CheckConnection("core", attrs, calls("getThread")); fe == nil || fe.Code != diag.CodeConnectionCallDiffers || !strings.Contains(fe.Summary, "its parameters") {
+	if fe := externalapi.New().CheckConnection("core", attrs, calls("getThread"), nil); fe == nil || fe.Code != diag.CodeConnectionCallDiffers || !strings.Contains(fe.Summary, "its parameters") {
 		t.Errorf("%+v", fe)
 	}
 	described := strings.Replace(thread, `"description": "d"`, `"description": "e"`, 1)
 	attrs = read(t, byType, map[string][]byte{"openapi.default.json": document(thread), "openapi.prod.json": document(described)})
-	if fe := externalapi.New().CheckConnection("core", attrs, calls("getThread")); fe != nil {
+	if fe := externalapi.New().CheckConnection("core", attrs, calls("getThread"), nil); fe != nil {
 		t.Errorf("%+v", fe)
 	}
 }
@@ -218,12 +222,12 @@ func TestThePolicyForSeveralCopies(t *testing.T) {
 func TestTheDocumentsOwnAddressCounts(t *testing.T) {
 	attrs := read(t, one, map[string][]byte{"openapi.json": document(get("/{name}", "file", ""))})
 	settings := map[string]any{"calls": []string{"file"}, "where": map[string]any{"name": "openapi.json"}}
-	if fe := externalapi.New().CheckConnection("core", attrs, settings); fe == nil || fe.Code != diag.CodeConnectionCallsOverlap {
+	if fe := externalapi.New().CheckConnection("core", attrs, settings, nil); fe == nil || fe.Code != diag.CodeConnectionCallsOverlap {
 		t.Errorf("%+v", fe)
 	}
 	// One that has the call itself, and is not rdk's, says who can make it.
 	attrs = read(t, one, map[string][]byte{"openapi.json": document(get("/openapi.json", "document", ""))})
-	if fe := externalapi.New().CheckConnection("core", attrs, calls("document")); fe != nil {
+	if fe := externalapi.New().CheckConnection("core", attrs, calls("document"), nil); fe != nil {
 		t.Errorf("%+v", fe)
 	}
 }

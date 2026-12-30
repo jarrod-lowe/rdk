@@ -284,7 +284,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		}
 		routes[c.RouteKey()] = route
 		if pool := c.Auth.Pool; pool != "" {
-			pools[pool] = map[string]any{"issuer": "${module." + pool + ".issuer}", "client_ids": "${module." + pool + ".client_ids}"}
+			pools[pool] = map[string]any{"issuer": "${module." + pool + ".issuer}", "client_ids": "${module." + pool + ".client_ids}", "test_client_ids": "${module." + pool + ".test_client_ids}"}
 		}
 	}
 	inputs := map[string]any{"description": attrs["description"], "functions": functions, "routes": routes, "document_function": doc.PublishedBy}
@@ -353,20 +353,21 @@ func (Kind) API(attrs map[string]any) (API, error) {
 
 // Offer is the leave to make some of the API's calls, and its address.
 func (Kind) Offer() offer.Offer {
-	return ConnectionOffer("Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token cannot be named, as a role has none. With where, only the calls with one value of a variable in the path, such as one type of notification.")
+	return ConnectionOffer("Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token can be named only by tests that also connect to a test login of its user pool. With where, only the calls with one value of a variable in the path, such as one type of notification.")
 }
 
 // Edge says what a connection means.
 func (Kind) Edge(_, _ map[string]any) offer.Edge { return ConnectionEdge() }
 
 // CheckConnection refuses calls that the API does not have, and those that a role cannot be
-// given without others.
-func (k Kind) CheckConnection(target string, attrs, settings map[string]any) *schema.FieldError {
+// given without others. A call that takes a login token is only for tests, as they can have a
+// login: their own kind checks that they do.
+func (k Kind) CheckConnection(target string, attrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
 	api, err := k.API(attrs)
 	if err != nil {
 		return &schema.FieldError{Code: diag.CodeInternal, Summary: err.Error(), Hint: "this is an rdk bug: report it"}
 	}
-	return api.Check(target, settings)
+	return api.Check(target, settings, consumer)
 }
 
 // Effects is what a connection gives: see API.Effects.

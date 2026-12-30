@@ -290,12 +290,12 @@ func (Kind) Edge(_, _ map[string]any) offer.Edge { return httpapi.ConnectionEdge
 
 // CheckConnection refuses calls that the API does not have, those that no role can make, and those
 // that a role cannot be given without others.
-func (k Kind) CheckConnection(target string, attrs, settings map[string]any) *schema.FieldError {
+func (k Kind) CheckConnection(target string, attrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
 	api, err := k.API(attrs)
 	if err != nil {
 		return &schema.FieldError{Code: diag.CodeInternal, Summary: err.Error(), Hint: "this is an rdk bug: report it"}
 	}
-	return api.Check(target, settings)
+	return api.Check(target, settings, consumer)
 }
 
 // Effects is what a connection gives: see httpapi.API.Effects.

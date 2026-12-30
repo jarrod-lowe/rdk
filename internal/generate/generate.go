@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs))+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -162,7 +162,8 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err != nil {
 		return nil, err
 	}
-	pipe.Checks, pipe.OpenAPI, pipe.DeployTests, pipe.Fetched = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs), namesOf[kind.Fetcher](defs)
+	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs)
+	pipe.Fetched, pipe.TestLoginPools = namesOf[kind.Fetcher](defs), testLoginPools(defs)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}
@@ -348,6 +349,19 @@ func namesOf[Can any](defs []parse.Definition) []string {
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		if _, ok := k.(Can); ok {
+			out = append(out, d.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// testLoginPools is the names of the definitions with logins for tests, sorted.
+func testLoginPools(defs []parse.Definition) []string {
+	var out []string
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if i, ok := k.(kind.TestLoginIssuer); ok && i.HasTestLogins(d.Attrs) {
 			out = append(out, d.Name)
 		}
 	}
