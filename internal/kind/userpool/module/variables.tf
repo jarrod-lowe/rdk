@@ -41,10 +41,11 @@ variable "deletion_protection" {
 
 variable "test_logins" {
   type = map(object({
-    scopes = list(string)
+    scopes           = list(string)
+    used_by_projects = optional(list(string), [])
   }))
   default     = {}
-  description = "The logins for the tests that run after a deployment, by name: the scopes that the tokens of each have."
+  description = "The logins for the tests that run after a deployment, by name: the scopes that the tokens of each have, and the other projects whose tests may use it."
 }
 
 variable "allow_test_logins" {
