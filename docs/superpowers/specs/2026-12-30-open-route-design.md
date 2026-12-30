@@ -73,7 +73,11 @@ the routes. For what is made or changed, Terraform then does the routes first, w
 | Close an open call | Route in place, then stage | The same |
 | Remove an open call, the last one too, and its function | Stage, then route, then integration | The same. It fails without `create_before_destroy` |
 | Destroy everything | Stage, then routes | The same |
-| Rename only a variable of a path | New route, then stage, then the old route goes | Reasoned only |
+| Rename only a variable of an open call's path | New route, then stage, then the old route goes | A run of the live test's scripts with a stand-in for AWS |
+| Rename only a variable of a signed call's path | Either route first, or both at once: Terraform orders a route's replacement, and not two keys of `for_each` | The same |
+
+**The function changes before the routes.** Its new code knows only the new name of a path, and only the calls that are still its own. So a call whose path's variable is renamed answers
+404 until its new route is there, and so does `/openapi.json` when another function takes it over. With the stand-in that was about 10 seconds.
 
 The test uses the real Terraform and the real provider. The stand-in refuses what AWS is said to refuse, so the test shows the order and not what AWS does.
 

@@ -3019,6 +3019,9 @@ project's own, which has no check by rdk, no code from the document, no limit of
 - **A route is now made before an old one goes** (`create_before_destroy`). AWS refuses to delete a route that the stage has settings for, and
   Terraform would do that first. With this, the stage changes first. A test takes the module through each change, with the real Terraform and provider and
   a stand-in for AWS that refuses what AWS is said to refuse. Without the setting it fails.
+  Only the stage puts them in order, so a signed route that gets another key may be deleted before, after or while the new one is made.
+- **A new name for a path's variable takes the call away for some seconds,** as the function has its new code before the new route is there, and answers 404. The
+  same happens to `/openapi.json` when another function takes it over.
 - **The function says nothing of a caller:** the request has no `Caller`. It is still checked against the document. A function that answers open calls
   answers no others, by the rule of one kind of caller (DD-46), and cannot have `limits`, as nobody was checked.
 - **A function cannot connect to an open call,** as there is no leave to give. `deploy-tests` can name one, of an API of this project. Its one test is that a request without a

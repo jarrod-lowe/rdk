@@ -1,0 +1,129 @@
+{
+  "account_stacks": {
+    "workloads-dev": {
+      "ap-southeast-2": {
+        "with_oidc_provider": {
+          "CreateOIDCProvider": "true",
+          "StatePrefix": "rdk-terraform-state"
+        },
+        "without_oidc_provider": {
+          "CreateOIDCProvider": "false",
+          "StatePrefix": "rdk-terraform-state"
+        }
+      }
+    },
+    "workloads-prod": {
+      "ap-southeast-2": {
+        "with_oidc_provider": {
+          "CreateOIDCProvider": "true",
+          "StatePrefix": "rdk-terraform-state"
+        },
+        "without_oidc_provider": {
+          "CreateOIDCProvider": "false",
+          "StatePrefix": "rdk-terraform-state"
+        }
+      }
+    }
+  },
+  "accounts": {
+    "workloads-dev": "123456789012",
+    "workloads-prod": "210987654321"
+  },
+  "environments": {
+    "dev": {
+      "account": "123456789012",
+      "account_name": "workloads-dev",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:555555555555:on-call",
+      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
+      "region": "ap-southeast-2",
+      "reviewers": [],
+      "stack_parameters": {
+        "AlarmTopic": "arn:aws:sns:ap-southeast-2:555555555555:on-call",
+        "ApplyRoleName": "demo-dev-rdk-apply",
+        "BoundaryPolicyName": "demo-dev-rdk-boundary",
+        "DeployPolicyName": "demo-dev-rdk-deploy",
+        "Environment": "dev",
+        "ParameterPath": "/demo/dev/",
+        "PlanRoleName": "demo-dev-rdk-plan",
+        "Project": "demo",
+        "ProjectPublishedPath": "/published/dev/demo/",
+        "PublishedPath": "/published/dev/",
+        "ReadPolicyName": "demo-dev-rdk-read",
+        "RepositoryId": "1508062318",
+        "RepositoryName": "pool-details",
+        "RepositoryOwner": "acme-org",
+        "RepositoryOwnerId": "41766555",
+        "RolePath": "/rdk/demo/dev/",
+        "StateBucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
+        "WebPolicyName": "demo-dev-rdk-web"
+      },
+      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+    },
+    "prod": {
+      "account": "210987654321",
+      "account_name": "workloads-prod",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:555555555555:on-call",
+      "apply_role_arn": "arn:aws:iam::210987654321:role/demo-prod-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::210987654321:role/demo-prod-rdk-plan",
+      "region": "ap-southeast-2",
+      "reviewers": [],
+      "stack_parameters": {
+        "AlarmTopic": "arn:aws:sns:ap-southeast-2:555555555555:on-call",
+        "ApplyRoleName": "demo-prod-rdk-apply",
+        "BoundaryPolicyName": "demo-prod-rdk-boundary",
+        "DeployPolicyName": "demo-prod-rdk-deploy",
+        "Environment": "prod",
+        "ParameterPath": "/demo/prod/",
+        "PlanRoleName": "demo-prod-rdk-plan",
+        "Project": "demo",
+        "ProjectPublishedPath": "/published/prod/demo/",
+        "PublishedPath": "/published/prod/",
+        "ReadPolicyName": "demo-prod-rdk-read",
+        "RepositoryId": "1508062318",
+        "RepositoryName": "pool-details",
+        "RepositoryOwner": "acme-org",
+        "RepositoryOwnerId": "41766555",
+        "RolePath": "/rdk/demo/prod/",
+        "StateBucket": "rdk-terraform-state-210987654321-ap-southeast-2-an",
+        "WebPolicyName": "demo-prod-rdk-web"
+      },
+      "state_bucket": "rdk-terraform-state-210987654321-ap-southeast-2-an"
+    },
+    "stage": {
+      "account": "123456789012",
+      "account_name": "workloads-dev",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:555555555555:on-call",
+      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-apply",
+      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-stage-rdk-plan",
+      "region": "ap-southeast-2",
+      "reviewers": [],
+      "stack_parameters": {
+        "AlarmTopic": "arn:aws:sns:ap-southeast-2:555555555555:on-call",
+        "ApplyRoleName": "demo-stage-rdk-apply",
+        "BoundaryPolicyName": "demo-stage-rdk-boundary",
+        "DeployPolicyName": "demo-stage-rdk-deploy",
+        "Environment": "stage",
+        "ParameterPath": "/demo/stage/",
+        "PlanRoleName": "demo-stage-rdk-plan",
+        "Project": "demo",
+        "ProjectPublishedPath": "/published/stage/demo/",
+        "PublishedPath": "/published/stage/",
+        "ReadPolicyName": "demo-stage-rdk-read",
+        "RepositoryId": "1508062318",
+        "RepositoryName": "pool-details",
+        "RepositoryOwner": "acme-org",
+        "RepositoryOwnerId": "41766555",
+        "RolePath": "/rdk/demo/stage/",
+        "StateBucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
+        "WebPolicyName": "demo-stage-rdk-web"
+      },
+      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+    }
+  },
+  "owner_id": "41766555",
+  "repository": "acme-org/pool-details",
+  "repository_id": "1508062318",
+  "state_prefix": "rdk-terraform-state",
+  "state_profile": "standard@1"
+}
