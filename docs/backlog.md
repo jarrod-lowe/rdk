@@ -600,7 +600,7 @@ There is no rule for all kinds, and nothing looks for a secret in state.
 - **Raw Terraform.** A module can make or read any secret: a password, an API key, an encrypted parameter. `rdk apply` warns
   only when its `permissions` name `cognito-idp`.
 
-**What it touches.** The kind for a secret (jmail-web's W16) is to keep its own value out of state, and is work of its own. This
+**What it touches.** A kind for a secret, which is being designed, is to keep its own value out of state, and is work of its own. This
 entry is for the rest: every other kind's module, raw Terraform, the state bucket and who may read it, and the plan, as a saved one can
 hold the same values.
 
