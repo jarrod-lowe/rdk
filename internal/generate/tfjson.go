@@ -320,6 +320,7 @@ func withSettings(d parse.Definition, base map[string]any, given []settings.Sett
 // sees one value. As in withSettings, one that differs is a reference. d is not modified.
 func withVariables(d parse.Definition, variables []settings.Variable) map[string]any {
 	attrs := maps.Clone(d.Attrs)
+	variables = slices.DeleteFunc(slices.Clone(variables), settings.Variable.OnlyForRdk)
 	given := make([]settings.Setting, len(variables))
 	for i, v := range variables {
 		given[i] = v.Setting

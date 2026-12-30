@@ -19,7 +19,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
-	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -67,13 +66,11 @@ func (Kind) CodeChecks() []codecheck.Name { return []codecheck.Name{codecheck.Op
 
 // ExplainNote says who gets in, as no setting does.
 func (Kind) ExplainNote() string {
-	return "Every call needs a caller that AWS has checked, and no setting changes that: a role that signs the request (`x-rdk-auth: iam`), or a person with a login token\n" +
-		"of a user pool in this project, for one scope (`x-rdk-auth: token`). The deploy role is refused a route without such a check.\n" +
-		"A route that is open on purpose is made by a module of your own (kind: terraform), which asks for it in `permissions`:\n" +
-		"  - Effect: Allow\n" +
-		"    Action: [\"apigateway:POST\", \"apigateway:PATCH\", \"apigateway:DELETE\"]\n" +
-		"    Resource: [\"arn:aws:apigateway:${region}::/apis/*/routes\", \"arn:aws:apigateway:${region}::/apis/*/routes/*\"]\n" +
-		"An administrator approves it. It then lets the deploy role open any route of any API of this project, in every environment."
+	return "Every call in your document needs a caller that AWS has checked, and no setting changes that: a role that signs the request (`x-rdk-auth: iam`), or a person\n" +
+		"with a login token of a user pool in this project, for one scope (`x-rdk-auth: token`). `rdk apply` and the API's Terraform module both refuse any other.\n" +
+		"rdk adds one call that anyone can make, GET " + openapi.PublishedPath + ". It answers with your document without its x- keys, so put no secrets in the descriptions and examples.\n" +
+		"Another route that is open on purpose is made by a module of your own (kind: terraform), and needs no `permissions`. The deploy role may make open routes, as AWS\n" +
+		"cannot limit that to a path, so only the review of the pull request guards those."
 }
 
 func intp(n int) *int { return &n }
@@ -154,13 +151,14 @@ var codes = map[openapi.Rule]string{
 	openapi.RuleToken:       diag.CodeAPICallToken,
 	openapi.RuleCallers:     diag.CodeFunctionCallersMixed,
 	openapi.RulePath:        diag.CodeAPIPath,
+	openapi.RuleReserved:    diag.CodeAPIPathReserved,
 	openapi.RuleOperation:   diag.CodeAPIOperation,
 	openapi.RuleUnsupported: diag.CodeAPIUnsupported,
 	openapi.RuleName:        diag.CodeAPIName,
 }
 
-// diagnostics is what is wrong with a document, with the documented codes.
-func diagnostics(file string, problems openapi.Problems) []diag.Diagnostic {
+// Diagnostics is what is wrong with a document, with the documented codes.
+func Diagnostics(file string, problems openapi.Problems) []diag.Diagnostic {
 	var out []diag.Diagnostic
 	for _, p := range problems {
 		code, ok := codes[p.Rule]
@@ -186,12 +184,12 @@ func (k Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []
 		if !errors.As(err, &problems) || len(problems) == 0 {
 			return nil, []diag.Diagnostic{{Code: diag.CodeInternal, File: file, Summary: "reading the document: " + err.Error(), Hint: "this is an rdk bug: report it"}}
 		}
-		return nil, diagnostics(file, problems)
+		return nil, Diagnostics(file, problems)
 	}
 	if problems, err := checkTypes(doc); err != nil {
 		return nil, []diag.Diagnostic{{Code: diag.CodeInternal, File: file, Summary: "making Go types of the document: " + err.Error(), Hint: "this is an rdk bug: report it"}}
 	} else if len(problems) > 0 {
-		return nil, diagnostics(file, problems)
+		return nil, Diagnostics(file, problems)
 	}
 	out := make(map[string]any, len(attrs)+1)
 	for name, v := range attrs {
@@ -269,6 +267,9 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if doc.PublishedBy == "" || len(doc.Published) == 0 {
+		return nil, errors.New("http-api: there is no document to publish")
+	}
 	functions, routes, pools := map[string]any{}, map[string]any{}, map[string]any{}
 	for _, name := range doc.Functions() {
 		functions[name] = "${module." + name + ".function_arn}"
@@ -286,7 +287,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 			pools[pool] = map[string]any{"issuer": "${module." + pool + ".issuer}", "client_ids": "${module." + pool + ".client_ids}", "test_client_ids": "${module." + pool + ".test_client_ids}"}
 		}
 	}
-	inputs := map[string]any{"description": attrs["description"], "functions": functions, "routes": routes}
+	inputs := map[string]any{"description": attrs["description"], "functions": functions, "routes": routes, "document_function": doc.PublishedBy}
 	if len(pools) > 0 {
 		inputs["pools"] = pools
 	}
@@ -327,8 +328,8 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 }
 
 const (
-	outputARN = "execution_arn"
-	outputURL = "url"
+	outputARN = OutputARN
+	outputURL = OutputURL
 )
 
 // Outputs lists what other definitions may refer to. Neither gives any access.
@@ -340,171 +341,57 @@ func (Kind) Publishable(map[string]any) offer.Publishable {
 	return offer.Publishable{Values: []offer.PublishableValue{{Name: "arn", Output: outputARN}, {Name: "url", Output: outputURL}}}
 }
 
-const callsSetting = "calls"
-
-// ValueURL is the offer's name for the API's address.
-const ValueURL = "url"
+// API is what a connection has to know of the API.
+func (Kind) API(attrs map[string]any) (API, error) {
+	doc, err := documentOf(attrs)
+	if err != nil {
+		return API{}, err
+	}
+	file, _ := attrs[documentField].(string)
+	return API{Copies: []Copy{{File: file, Document: doc}}, MaxURL: maxURL}, nil
+}
 
 // Offer is the leave to make some of the API's calls, and its address.
 func (Kind) Offer() offer.Offer {
-	return offer.Offer{
-		Description: "Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token can be named only by tests that also connect to a test login of its user pool.",
-		Requires:    []offer.Capability{offer.Principal},
-		Settings: []schema.Field{
-			{Name: callsSetting, Type: schema.ListType, Required: true, Unique: true, NotEmpty: true,
-				Description: "The calls, by the operationId that each has in the API's OpenAPI document.",
-				Example:     "[listThreads, modifyThreads]",
-				Item:        &schema.Field{Type: schema.StringType, Description: "The operationId of one call.", Example: "listThreads"}},
-		},
-	}
+	return ConnectionOffer("Leave to make the calls that are named and no other, and the API's address. The function or the tests sign their requests with a role of their own, as for any AWS service. A call that takes a login token can be named only by tests that also connect to a test login of its user pool. With where, only the calls with one value of a variable in the path, such as one type of notification.")
 }
 
 // Edge says what a connection means.
-func (Kind) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "call", Description: "makes calls to", Data: offer.DataBothWays}
-}
-
-func asked(settings map[string]any) []string {
-	calls, _ := settings[callsSetting].([]string)
-	return calls
-}
-
-// NamedCalls is the calls that a connection with these settings may make, in the document's
-// order, and the document itself, for a kind that generates code for them.
-func NamedCalls(attrs, settings map[string]any) ([]openapi.Call, *openapi.Document, error) {
-	doc, err := documentOf(attrs)
-	if err != nil {
-		return nil, nil, err
-	}
-	named := asked(settings)
-	calls := slices.DeleteFunc(slices.Clone(doc.Calls), func(c openapi.Call) bool { return !slices.Contains(named, c.OperationID) })
-	if len(calls) != len(named) {
-		return nil, nil, fmt.Errorf("http-api: the document has %d of the calls %v", len(calls), named)
-	}
-	return calls, doc, nil
-}
+func (Kind) Edge(_, _ map[string]any) offer.Edge { return ConnectionEdge() }
 
 // CheckConnection refuses calls that the API does not have, and those that a role cannot be
 // given without others. A call that takes a login token is only for tests, as they can have a
 // login: their own kind checks that they do.
-func (Kind) CheckConnection(target string, attrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
-	doc, err := documentOf(attrs)
+func (k Kind) CheckConnection(target string, attrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
+	api, err := k.API(attrs)
 	if err != nil {
 		return &schema.FieldError{Code: diag.CodeInternal, Summary: err.Error(), Hint: "this is an rdk bug: report it"}
 	}
-	file, _ := attrs[documentField].(string)
-	var ids, logins []string
-	for _, c := range doc.Calls {
-		if c.Auth.Check == openapi.AuthToken && !offer.Has(consumer, offer.TestLogin) {
-			logins = append(logins, c.OperationID)
-		} else {
-			ids = append(ids, c.OperationID)
-		}
-	}
-	slices.Sort(ids)
-	may := "the calls that a role can make are " + strings.Join(ids, ", ")
-	if offer.Has(consumer, offer.TestLogin) {
-		may = "the calls are " + strings.Join(ids, ", ")
-	}
-	if len(ids) == 0 {
-		may = "every call of this API takes a login token, so a role can make none"
-	}
-	calls := asked(settings)
-	for i, id := range calls {
-		if slices.Contains(logins, id) {
-			return &schema.FieldError{Code: diag.CodeConnectionCallToken, Field: fmt.Sprintf("%s[%d]", callsSetting, i),
-				Summary: fmt.Sprintf("is %q, which takes a login token, and what connects here signs with a role and has none", id),
-				Hint:    may + "; for the same work, add a call to " + file + " with x-rdk-auth: iam and another function, which can share Go packages"}
-		}
-		if !slices.Contains(ids, id) {
-			return &schema.FieldError{Code: diag.CodeConnectionCallUnknown, Field: fmt.Sprintf("%s[%d]", callsSetting, i),
-				Summary: fmt.Sprintf("is %q, and no call in %s has that operationId", id, file),
-				Hint:    may}
-		}
-	}
-	leave, stopped := accessTo(doc.Calls, calls)
-	if stopped != nil {
-		return &schema.FieldError{Code: diag.CodeConnectionCallsOverlap, Field: callsSetting,
-			Summary: fmt.Sprintf("would also allow the call %q of %q, as AWS compares paths by pattern, and denying it would block some requests for %q", stopped.other, target, stopped.call),
-			Hint:    fmt.Sprintf("name %q too, if it may make that call; or change one of the two paths in %s, so that they differ in a part that is not a variable", stopped.other, file)}
-	}
-	if n := leave.size(); n > perm.MaxInline {
-		return &schema.FieldError{Code: diag.CodePermissionsTooLarge, Field: callsSetting,
-			Summary: fmt.Sprintf("needs a policy of about %d characters, and IAM takes %d for all of a role's own policies together", n, perm.MaxInline),
-			Hint:    "name fewer calls, or give a part of them to another function; one call that takes any method counts as seven"}
-	}
-	return nil
+	return api.Check(target, settings, consumer)
 }
 
-// size is about how many characters the policy has, with the longest ARN of an API.
-func (a access) size() int {
-	n := 200 // what is around the resources
-	for _, r := range slices.Concat(a.allow, a.deny) {
-		n += len(`"arn:aws-us-gov:execute-api::123456789012:abcdefghij//",`) + naming.MaxRegionLength + len(stage) + len(r)
-	}
-	return n
-}
-
-// Effects is what a connection gives: the calls, a denial of what those would reach besides,
-// and the API's address.
-func (Kind) Effects(target string, attrs, settings map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
-	doc, err := documentOf(attrs)
+// Effects is what a connection gives: see API.Effects.
+func (k Kind) Effects(target string, attrs, settings map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
+	api, err := k.API(attrs)
 	if err != nil {
 		return nil, err
 	}
-	calls := asked(settings)
-	logins := 0 // the calls that a token gives leave for, and no policy
-	for _, c := range doc.Calls {
-		if c.Auth.Check != openapi.AuthToken || !slices.Contains(calls, c.OperationID) {
-			continue
-		}
-		if !offer.Has(consumer, offer.TestLogin) {
-			return nil, fmt.Errorf("http-api: the call %q of %q takes a login token, which no role has", c.OperationID, target)
-		}
-		logins++
-	}
-	may, stopped := accessTo(doc.Calls, calls)
-	if stopped != nil {
-		return nil, fmt.Errorf("http-api: the calls %v of %q cannot be told from %q", calls, target, stopped.other)
-	}
-	if len(may.allow) == 0 && logins == 0 {
-		return nil, fmt.Errorf("http-api: none of the calls %v is one of %q", calls, target)
-	}
-	statement := func(effect string, on []string) offer.Effect {
-		var resources []offer.Value
-		for _, r := range on {
-			resources = append(resources, offer.RefTo(outputARN, "/"+stage+"/"+r))
-		}
-		return offer.Policy(effect, []string{"execute-api:Invoke"}, resources)
-	}
-	var effects []offer.Effect
-	if len(may.allow) > 0 {
-		effects = append(effects, statement("Allow", may.allow))
-	}
-	if len(may.deny) > 0 {
-		effects = append(effects, statement("Deny", may.deny))
-	}
-	if offer.Has(consumer, offer.KeyValue) {
-		effects = append(effects, offer.Pair(ValueURL, offer.RefTo(outputURL, ""), offer.AtMost(maxURL)))
-	}
-	return effects, nil
+	return api.Effects(target, settings, consumer)
 }
 
-const (
-	// stage is the name of the API's one stage, whose calls have no prefix in their address.
-	stage = "$default"
-	// maxURL is well over https://<10 characters>.execute-api.<region>.amazonaws.com.
-	maxURL = 100
-)
+// maxURL is well over https://<10 characters>.execute-api.<region>.amazonaws.com.
+const maxURL = 100
 
 // Catalogue is the README's list of APIs.
 func (Kind) Catalogue() (title, item, text string) {
 	return "APIs", "API", "Each call goes to one function, and AWS lets in only a request that is signed by a role which may\n" +
 		"make that call. A person's or another project's role needs a policy that says so, with the action\n" +
 		"`execute-api:Invoke`. A function gets its own by a connection. A call for a login lets in a person\n" +
-		"instead, with an access token of the user pool that has the scope. The log says for each request when,\n" +
-		"which call, the answer's status, how long it took, the role and its session, or the ID of the person and\n" +
-		"of the app, and the address it came from. It has no path or query as sent, and no token."
+		"instead, with an access token of the user pool that has the scope. Only `GET /openapi.json` is open to\n" +
+		"anyone: it answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json`\n" +
+		"has too. The log says for each request when, which call, the answer's status, how long it took, the role\n" +
+		"and its session, or the ID of the person and of the app, and the address it came from. It has no path or\n" +
+		"query as sent, and no token."
 }
 
 // CatalogueItem is what the README says of one API.

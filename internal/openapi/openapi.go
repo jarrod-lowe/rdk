@@ -21,6 +21,12 @@ type Document struct {
 	// Schemas are those of components/schemas that a call uses, by name. A Schema's Ref
 	// leads here, so that schemas can contain each other.
 	Schemas map[string]*Schema
+
+	// Published is the document that the API gives to anyone, at PublishedPath: standard OpenAPI,
+	// as JSON, without the document's x- keys. PublishedBy is the function that answers there,
+	// which is that of the first call in the file.
+	Published   []byte
+	PublishedBy string
 }
 
 // Functions are the names of the functions that the calls go to, sorted.
@@ -97,9 +103,24 @@ type Auth struct {
 	// calls of a document have the same Pool.
 	Pool, Scope     string
 	PoolAt, ScopeAt Place
+	// Unknown is only of a document that an API publishes: why there is no Check.
+	Unknown Unknown
 }
 
-// AuthCheck names a way to check the caller. The empty one is none, which no call has.
+// Unknown is what a published document asks of a caller that is neither of the two checks.
+type Unknown string
+
+const (
+	// UnknownOpen is for a call that asks for nothing.
+	UnknownOpen Unknown = "open"
+	// UnknownSeveral is for a call with several schemes, together or to choose from.
+	UnknownSeveral Unknown = "several"
+	// UnknownScheme is for a call with a scheme that rdk does not know.
+	UnknownScheme Unknown = "scheme"
+)
+
+// AuthCheck names a way to check the caller. The empty one is none, which only a call of a
+// published document has.
 type AuthCheck string
 
 // AuthIAM is AWS's own check of a request that is signed with a role's credentials.
@@ -169,34 +190,92 @@ type Header struct {
 	At          Place
 }
 
-// maxCalls is how many routes AWS lets an HTTP API have, unless one asks for more.
-const maxCalls = 300
+// maxCalls is how many routes AWS lets an HTTP API have, unless one asks for more, without the
+// one for PublishedPath.
+const maxCalls = 300 - 1
 
 // Parse reads a document. File is its name, for the errors, and says by .json whether it
 // is JSON. The error is always Problems, with everything that is wrong, and there is no
 // Document then.
-func Parse(raw []byte, file string) (*Document, error) {
+func Parse(raw []byte, file string) (*Document, error) { return parse(raw, file, false) }
+
+// ParsePublished reads a document that an API publishes, which has none of rdk's own keys. So a
+// Call has no Function, and its Auth is what OpenAPI's own words say: see publishedAuth. Such a
+// document can also be somebody else's, and nothing of it is a promise of this project's.
+func ParsePublished(raw []byte, file string) (*Document, error) { return parse(raw, file, true) }
+
+// Canonical reads the document of somebody else's API, and writes it in one way: the same bytes
+// for the same content, without x- keys, as an API of rdk's publishes its own. The Document is
+// read from those bytes, which are its Published.
+func Canonical(raw []byte, file string) (*Document, error) {
 	root, err := readNodes(raw, file)
 	if err != nil {
-		p := Problem{Rule: RuleSyntax, File: file, Summary: err.Error()}
-		var s *syntaxError
-		if errors.As(err, &s) {
-			p.Line, p.Hint = s.line, s.hint
-		}
-		return nil, Problems{p}
+		return nil, syntaxProblem(err, file)
 	}
-	r := &reader{file: file, root: root, schemas: map[string]*Schema{}, budget: maxSchemas}
+	r := newReader(file, root, true)
+	if r.read(); len(r.found) > 0 {
+		return nil, r.problems()
+	}
+	text := r.publish()
+	if len(r.found) > 0 {
+		return nil, r.problems()
+	}
+	doc, err := ParsePublished(text, file+".json")
+	if err != nil {
+		return nil, err
+	}
+	doc.File, doc.Published = file, text
+	return doc, nil
+}
+
+// JSON is a YAML or JSON document as JSON, whether rdk can use it or not.
+func JSON(raw []byte, file string) ([]byte, error) {
+	root, err := readNodes(raw, file)
+	if err != nil {
+		return nil, syntaxProblem(err, file)
+	}
+	return []byte(root.json()), nil
+}
+
+func syntaxProblem(err error, file string) Problems {
+	p := Problem{Rule: RuleSyntax, File: file, Summary: err.Error()}
+	var s *syntaxError
+	if errors.As(err, &s) {
+		p.Line, p.Hint = s.line, s.hint
+	}
+	return Problems{p}
+}
+
+func parse(raw []byte, file string, published bool) (*Document, error) {
+	root, err := readNodes(raw, file)
+	if err != nil {
+		return nil, syntaxProblem(err, file)
+	}
+	r := newReader(file, root, published)
 	doc := r.read()
+	if len(r.found) == 0 && !published {
+		doc.Published, doc.PublishedBy = r.publish(), r.first
+	}
 	if len(r.found) > 0 {
 		return nil, r.problems()
 	}
 	return doc, nil
 }
 
+func newReader(file string, root *node, published bool) *reader {
+	r := &reader{file: file, root: root, schemas: map[string]*Schema{}, budget: maxSchemas, published: published}
+	if published {
+		r.budget *= len(Methods) // a call with any method is there once for each
+	}
+	return r
+}
+
 type reader struct {
 	file string
 	root *node
 	v31  bool
+	// published is true for a document that an API publishes, which has no keys of rdk's.
+	published bool
 
 	found      []finding
 	structural []*node // where the specification's own schema found something
@@ -204,6 +283,7 @@ type reader struct {
 	schemas map[string]*Schema
 	ids     map[string]*node // of the operationIds, by their names in Go
 	inside  []*node          // the inline $refs that are being followed
+	first   string           // the function of the first call in the file
 	pool    *node            // the user pool of the first call that takes a login token
 	budget  int              // of schemas still to read
 	spent   bool             // the budget was used up, and that has been reported

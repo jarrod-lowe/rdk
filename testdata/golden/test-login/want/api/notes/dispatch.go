@@ -56,6 +56,11 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 				return reply.replyStartup(), nil
 			},
 		},
+		// Anyone can read this, before any check and any method.
+		"GET /openapi.json": {
+			Name:     "openapi.json",
+			Document: document,
+		},
 	}, nil)
 }
 
@@ -63,3 +68,8 @@ func New(calls Calls) (*httpapi.Dispatcher, error) {
 //
 //go:embed schemas.json
 var schemas []byte
+
+// document is what the API publishes: its calls, and nothing of how rdk makes them.
+//
+//go:embed openapi.json
+var document []byte

@@ -15,6 +15,10 @@ import (
 // runtimeDir is where apigen's runtime goes, below rdk-managed/.
 const runtimeDir = "httpapi"
 
+// publishedDir is where the document that each API publishes goes, below rdk-managed/, for
+// another project to read there.
+const publishedDir = "openapi"
+
 // limitsFrom is where a function's limits can take a value from, by how its callers are
 // checked: a role has no token, and a login has no role. A path is what the caller asks for, and
 // not who they are, so it is only for roles, which may make the call for any value (DD-51).
@@ -50,8 +54,9 @@ func (Kind) CallGoRequires() []emit.GoRequire {
 }
 
 // GenerateCalls makes the Go code for one function that a document names: its types, checks
-// and dispatcher, and once, a file for each call in the user's own package. The type Handler
-// and the function's main are the lambda kind's.
+// and dispatcher, and once, a file for each call in the user's own package. For one function of
+// each API it also writes the document that the API publishes, where another project can read it.
+// The type Handler and the function's main are the lambda kind's.
 func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Context, out emit.Emitter) error {
 	if len(callers) != 1 {
 		return fmt.Errorf("http-api: %d APIs call the function %q, and it can belong to one", len(callers), function)
@@ -84,6 +89,15 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 	}
 	for _, f := range files {
 		if err := out.Managed(path.Join(packageOf(function), f.Name), f.Content); err != nil {
+			return err
+		}
+	}
+	if function == doc.PublishedBy {
+		name, _ := callers[0]["name"].(string)
+		if name == "" {
+			return errors.New("http-api: the API has no name to publish its document by")
+		}
+		if err := out.Managed(path.Join(publishedDir, name+".json"), doc.Published); err != nil {
 			return err
 		}
 	}

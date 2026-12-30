@@ -31,12 +31,15 @@ const (
 	RuleCallers Rule = "callers"
 	// RulePath is for a path that an AWS HTTP API cannot have.
 	RulePath Rule = "path"
+	// RuleReserved is for a call where every API answers with its own document.
+	RuleReserved Rule = "reserved"
 	// RuleOperation is for the calls themselves: their methods, ids and number.
 	RuleOperation Rule = "operation"
 	// RuleUnsupported is for OpenAPI that is right, but that rdk cannot check or make a
 	// Go type for. It is refused, since a rule that is skipped looks like one that is kept.
 	RuleUnsupported Rule = "unsupported"
-	// RuleName is for names that become the same name in Go, or none.
+	// RuleName is for names that become the same name in Go, or none. An operationId also has to
+	// be one of its own in the document that the API publishes.
 	RuleName Rule = "name"
 )
 

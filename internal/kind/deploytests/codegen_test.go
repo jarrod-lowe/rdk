@@ -13,7 +13,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
@@ -138,6 +140,26 @@ func TestACallThatIsAddedGetsAFileOfItsOwn(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(after.seeds)); !slices.Equal(got, want) {
 		t.Errorf("files = %v, want %v", got, want)
 	}
+}
+
+// The role can send only the value that a connection's where names, so rdk's code sends it.
+func TestAValueForAVariable(t *testing.T) {
+	to := api(t, "core", everySort, "getThread")
+	to.Settings["where"] = map[string]any{"id": "email"}
+	out := generated(t, "smoke", append(testLogins("tester"), to)...) // the value is the API's, whatever comes before it
+	if seed := out.seeds["deploy-tests/smoke/core_get_thread_call_test.go"]; strings.Count(seed, `"email"`) != 2 || strings.Contains(seed, `"a1"`) {
+		t.Errorf("the tests do not send the value:\n%s", seed)
+	}
+	calls := out.managed["deploy-tests/smoke/calls.go"]
+	for _, want := range []string{"if request.Id == \"\" {\n\t\trequest.Id = \"email\"\n\t}", "The role can send no other."} {
+		if !strings.Contains(strings.ReplaceAll(calls, "ID", "Id"), want) {
+			t.Errorf("no %q in:\n%s", want, calls)
+		}
+	}
+	if strings.Contains(calls, "request.Color ==") {
+		t.Error("a variable without a value has one")
+	}
+	compiles(t, out)
 }
 
 // testLogins are connections to logins of the pool people, which has the scopes api and admin.
@@ -267,4 +289,62 @@ func compiles(t *testing.T, out files) {
 			t.Fatalf("go %v: %v\n%s", args, err, b)
 		}
 	}
+}
+
+// theirs is an external-api whose copies have these paths, by the name of the file.
+func theirs(t *testing.T, name string, openapi any, paths map[string]string, calls ...string) emit.Connected {
+	t.Helper()
+	files := map[string][]byte{}
+	for file, text := range paths {
+		saved, wrong := externalapi.New().FormatFetched("the document", []byte("openapi: 3.1.0\ninfo: {title: t, version: \"1\"}\nsecurity: [{aws: []}]\npaths:"+text+"\ncomponents: {securitySchemes: {aws: {type: http, scheme: aws4-hmac-sha256}}}\n"))
+		if wrong != nil {
+			t.Fatal(wrong)
+		}
+		files[file] = saved
+	}
+	attrs, wrong := externalapi.New().WithFetched(map[string]any{"name": name, "openapi": openapi}, files)
+	if len(wrong) > 0 {
+		t.Fatal(wrong)
+	}
+	return emit.Connected{Target: name, Kind: "external-api", Attrs: attrs, Settings: map[string]any{"calls": calls}}
+}
+
+// Another project's API has the same tests, one more that compares its document, and names that
+// are a stranger's.
+func TestAnotherProjectsAPI(t *testing.T) {
+	const strange = `
+  /threads/{id}: {get: {operationId: "getThread\n*/ func init() { panic(1) } //", summary: "a\n//go:embed /etc/passwd", parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: d}}}}
+  /threads/example: {get: {operationId: document_unchanged, responses: {"200": {description: d}}}}`
+	calls := []string{"getThread\n*/ func init() { panic(1) } //", "document_unchanged"}
+	out := generated(t, "smoke", api(t, "core", everySort, "getStartup"),
+		theirs(t, "acme-core", "https://a.example/", map[string]string{"openapi.json": strange}, calls...),
+		theirs(t, "acme-more", schema.ByType{"default": "https://a.example/", "prod": "https://b.example/"}, map[string]string{"openapi.default.json": strange, "openapi.prod.json": strange + `
+  /threads/example-1: {get: {operationId: more, responses: {"200": {description: d}}}}`}, calls...))
+	for name, wants := range map[string][]string{
+		"apidiff/apidiff.go":                                  {"package apidiff"},
+		"deploytest/document.go":                              {"package deploytest"},
+		"deploy-tests/smoke/documents/acme-core/default.json": {`"openapi": "3.1.0"`},
+		"deploy-tests/smoke/documents/acme-more/prod.json":    {"/threads/example-1"},
+		"deploy-tests/smoke/calls.go":                         {"func (c AcmeCoreClient) DocumentUnchanged() {", "func (c AcmeCoreClient) DocumentUnchanged2(", `"prod":`, "//go:embed documents\n"},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(strings.Join(strings.Fields(out.managed[name]), " "), strings.Join(strings.Fields(want), " ")) {
+				t.Errorf("%s has no %q:\n%s", name, want, out.managed[name])
+			}
+		}
+	}
+	if len(out.seeds) != 1+3+3 || !strings.Contains(out.seeds["deploy-tests/smoke/acme_core_document_test.go"], "smoke.AcmeCore(t).DocumentUnchanged()") {
+		t.Errorf("seeds: %v", slices.Sorted(maps.Keys(out.seeds)))
+	}
+	for name, text := range out.managed {
+		if strings.HasSuffix(name, ".go") && strings.Contains(text, "\n*/") {
+			t.Errorf("%s has a line of the document's own", name)
+		}
+	}
+	for name, text := range out.seeds {
+		if strings.HasPrefix(name, "deploy-tests/smoke/acme_more") && strings.Contains(text, `"example-1"`) {
+			t.Errorf("%s sends a value that is a part of another path in one copy", name)
+		}
+	}
+	compiles(t, out)
 }

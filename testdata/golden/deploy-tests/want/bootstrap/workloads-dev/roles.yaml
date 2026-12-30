@@ -646,7 +646,7 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
                 Condition:
                   ForAllValues:StringEquals:
-                    apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT]
+                    apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
@@ -940,4 +940,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "88a8d33bd3940cef5f2979e67a2f81339200355d9c49ee150b18f6d44d40248f"
+    Value: "a8c02e771d820e56a3b9e6a61aa23a9b490b61e9df42770a7d42aa0bbc0a2606"

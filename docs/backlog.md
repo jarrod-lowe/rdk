@@ -62,7 +62,7 @@ change nothing outside rdk's kinds.
 
 The first two are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
 names 3,431 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
-policies have 7,570 of 10,240. A test fails as any of them grows.
+policies have 7,577 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -565,7 +565,28 @@ of the removal too.
 **What it touches.**
 
 - **A login for tests whose user pool is in another repository.** In the pool's own repository they have one (DD-49).
-- **Another repository's API**, once connections can cross repositories.
+- **Another repository's API**, with the second part of DD-48.
 - **Types for the answers.** A test reads JSON into a type of its own. The types that rdk makes from the document are in the function's
   package, which has more than a test should import.
 - **Other targets,** such as a function without an API, or a bucket.
+
+## Calls to an API of another project: what is left
+
+**Why.** A project can call an API of another project (DD-48), with requests that its own code signs.
+
+**What it touches.**
+
+- **A file in a private repository, and the check in a real pull request,** which the live test did not cover.
+- **A login for the check on pull requests,** so that it can read a document in another private repository. The job has no secrets on purpose, as
+  it runs what a pull request says.
+- **Branch names with a slash** in an address on github.com. The address does not say where the name ends.
+- **Schemes of AWS's older kind** (`x-amazon-apigateway-authtype: awsSigv4`). A document with one has to say `type: http` and
+  `scheme: aws4-hmac-sha256`.
+- **A ready-made client,** which signs its requests, and types for the answers.
+- **Calls with a login token,** for a function that acts for a person.
+- **Projects in other accounts.** The API itself would have to let them in, or a role there.
+- **A list of who may call,** kept by the API's owner. Today any project in the account can give itself a call that takes signed requests, and
+  only its own pull request shows it.
+- **Different `where` values in one connection.** An `http-api` takes one entry for each target, and so one value for all its calls.
+- **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
+  it to `GET /openapi.json`.

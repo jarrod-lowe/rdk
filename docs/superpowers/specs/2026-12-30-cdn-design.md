@@ -168,7 +168,7 @@ that rdk allows:
 | Policy | Characters | Before | AWS's limit |
 | --- | --- | --- | --- |
 | `WebPolicy` | 2,567 | None | 6,144 |
-| The apply role's inline policies | 7,570 | 7,399 | 10,240 |
+| The apply role's inline policies | 7,577 | 7,406 | 10,240 |
 | The plan role's inline policies | 2,304 | 1,572 | 10,240 |
 | `DeployPolicy` | 3,431 | 3,431 | 6,144 |
 | What both deploy roles may read | 5,136 | 5,136 | 6,144 |

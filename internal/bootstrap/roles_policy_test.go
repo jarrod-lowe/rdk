@@ -588,18 +588,24 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change its calls", true, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("AWS_IAM"))},
 		{"change and delete them, with nothing of who checks", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/routes/abc", own},
 		{"change its integrations", true, "apigateway:PATCH apigateway:DELETE", apiARN + "/integrations/abc", own},
-		// For a new route that does not say who checks it, AWS has a value that is not
-		// AWS_IAM, as it was refused in the live test: its default is NONE.
-		{"make an open call, or one that does not say", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("NONE"))},
-		{"open a call that is there", false, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("NONE"))},
+		// Each API has one open route, for its document (DD-48), and AWS shows IAM no path. So
+		// nothing here holds the role to that one: rdk apply and the module do. For a new route
+		// that does not say who checks it, AWS has a value that is not AWS_IAM, as it was refused
+		// in the live test of DD-39: its default is NONE.
+		{"make an open call, or one that does not say", true, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("NONE"))},
+		{"open a call that is there", true, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("NONE"))},
+		{"make an open call in another project's API", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(other, checkedBy("NONE"))},
+		{"make an open call in another environment's API", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(sibling, checkedBy("NONE"))},
+		{"make an open call in an untagged API", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", checkedBy("NONE")},
 		{"make a call that takes a login token", true, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("JWT"))},
 		{"change a call to take a login token", true, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("JWT"))},
 		{"make, change and delete the check of login tokens", true, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiARN + "/authorizers/abc", own},
 		{"make the check of login tokens in another project's API", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiARN + "/authorizers", other},
 		{"make a call with a login token in another project's API", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(other, checkedBy("JWT"))},
-		{"make a call with a login token together with an open one", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("JWT", "NONE"))},
+		{"make a call with a login token together with an open one", true, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("JWT", "NONE"))},
 		{"make a call that a function of the user's checks", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(own, checkedBy("CUSTOM"))},
-		{"make many calls, of which one is open", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("AWS_IAM", "NONE"))},
+		{"make an open call together with one that a function of the user's checks", false, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("NONE", "CUSTOM"))},
+		{"make many calls, of which one is open", true, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("AWS_IAM", "NONE"))},
 		// AWS makes such an API with an open route, and let the role do it in the live test.
 		{"create an API together with an open call, which nothing here stops", true, "apigateway:POST", apisARN, send},
 		{"make a checked call in another project's API", false, "apigateway:POST apigateway:PATCH", apiARN + "/routes", merge(other, checkedBy("AWS_IAM"))},
@@ -1229,7 +1235,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// what definitions add. Queues (DD-44) took it to 9,626: a queue goes only with a tag that says
 	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
-	// took it to 7,232, and alarms (DD-47) to 7,399. The name of WebPolicy, in KeepRdk, took it to 7,570.)
+	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
+	// WebPolicy, in KeepRdk, took it to 7,577.)
 	if total > 7700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1264,7 +1271,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 17, "88a8d33bd3940cef5f2979e67a2f81339200355d9c49ee150b18f6d44d40248f"
+	const version, hash = 17, "a8c02e771d820e56a3b9e6a61aa23a9b490b61e9df42770a7d42aa0bbc0a2606"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1412,7 +1419,7 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
 	tags := map[string]keys{"dynamodb-table": own, "queue": own, "user-pool": own}
@@ -1434,6 +1441,17 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 			var ds []diag.Diagnostic
 			if attrs, ds = r.WithDocument(nil, []byte(anAPI)); len(ds) > 0 {
 				t.Fatal(ds)
+			}
+		}
+		if f, ok := k.(kind.Fetcher); ok { // the same, of another project
+			given := map[string]any{"name": "photos", "openapi": "https://example.com/openapi.json"}
+			text, fe := f.FormatFetched("the document", []byte(anAPI))
+			if fe != nil {
+				t.Fatal(fe)
+			}
+			var wrong []schema.FieldError
+			if attrs, wrong = f.WithFetched(given, map[string][]byte{f.Fetches(given)[0].Name: text}); len(wrong) > 0 {
+				t.Fatal(wrong)
 			}
 		}
 		for _, settings := range everySetting(t, o.Offer().Settings) {
@@ -1509,7 +1527,7 @@ func TestBoundaryAllowsWhatLimitsNeed(t *testing.T) {
 // anAPI has the call that the example of a connection to an http-api names.
 const anAPI = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "x-rdk-function": "api", "security": [{"aws": []}],
 "components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256", "x-rdk-auth": "iam"}}},
-"paths": {"/threads": {"get": {"operationId": "listThreads", "responses": {"200": {"description": "d"}}}}}}`
+"paths": {"/{type}/threads": {"get": {"operationId": "listThreads", "parameters": [{"name": "type", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "d"}}}}}}`
 
 // everySetting is every combination of the values the settings may have.
 func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
@@ -1528,6 +1546,8 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 			if !f.Required {
 				values = append(values, []string(nil))
 			}
+		case f.Type == schema.MapType: // left out, or with the example of an entry
+			values = []any{nil, map[string]any{"type": f.Item.Example}}
 		case len(values) == 0:
 			values = []any{f.Example}
 		}
@@ -1535,7 +1555,9 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 		for _, m := range out {
 			for _, c := range values {
 				n := maps.Clone(m)
-				n[f.Name] = c
+				if c != nil {
+					n[f.Name] = c
+				}
 				next = append(next, n)
 			}
 		}

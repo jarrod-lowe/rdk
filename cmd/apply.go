@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/gitremote"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/spf13/cobra"
 )
 
@@ -219,7 +220,7 @@ func (a *app) applyCmd() *cobra.Command {
 	return cmd
 }
 
-// ignoredByGit warns of what apply wrote that a .gitignore hides from git, so that it would
+// ignoredByGit warns of what rdk wrote that a .gitignore hides from git, so that it would
 // be missing from the commit. rdk-managed/ has a .gitignore of its own that prevents this
 // inside it, but not when the whole directory is ignored. It says nothing without git, or
 // outside a repository.
@@ -229,6 +230,7 @@ func ignoredByGit(root string) []diag.Diagnostic {
 		// git takes changes to committed files, but in this directory it would miss new ones.
 		// Without --no-index it says nothing of a directory with committed files.
 		{"--no-index", apply.ManagedDir + "/"},
+		{"--no-index", schema.FetchedDir + "/"},
 		{pipeline.WorkflowPath},
 	} {
 		path := args[len(args)-1]

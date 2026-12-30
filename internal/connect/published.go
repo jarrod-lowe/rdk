@@ -160,30 +160,43 @@ func publishable(d parse.Definition, lookup func(string) (kind.Kind, bool)) offe
 }
 
 // checkReaders checks what the definitions that read another project's addresses say together:
-// none reads this project, and no two read the same one.
+// none reads this project, no two read all that they want of the same one, and no two are about the
+// same address of it.
 func checkReaders(defs []parse.Definition, lookup func(string) (kind.Kind, bool), project string) []diag.Diagnostic {
 	var ds []diag.Diagnostic
-	readers := map[string]string{} // project to the file that reads it
+	readers := map[string]string{} // project, or address of one, to the file that reads it
 	for _, d := range defs {
 		k, _ := lookup(d.Kind)
 		r, ok := k.(kind.AddressReader)
 		if !ok {
 			continue
 		}
-		from := r.Wanted(d.Attrs).Project
-		if from == project {
+		from := r.Wanted(d.Attrs)
+		if from.Project == project {
 			ds = append(ds, diag.Diagnostic{Code: diag.CodeExternalOwnProject, File: d.File, Field: "project",
-				Summary: fmt.Sprintf("%q is this project itself", from),
+				Summary: fmt.Sprintf("%q is this project itself", from.Project),
 				Hint:    "connect to the definition here that has the address, and remove this one"})
 			continue
 		}
-		if first, dup := readers[from]; dup {
+		if from.One && len(from.Values) > 0 {
+			address := from.Values[0].Address
+			key := from.Project + "/" + address // neither has a slash
+			if first, dup := readers[key]; dup {
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeExternalAPIDuplicate, File: d.File, Field: "address",
+					Summary: fmt.Sprintf("the address %q of the project %q is in %s already", address, from.Project, first),
+					Hint:    "keep one definition, and connect to that, as many times as you like"})
+				continue
+			}
+			readers[key] = d.File
+			continue
+		}
+		if first, dup := readers[from.Project]; dup {
 			ds = append(ds, diag.Diagnostic{Code: diag.CodeExternalProjectDuplicate, File: d.File, Field: "project",
-				Summary: fmt.Sprintf("the addresses of the project %q are read in %s already", from, first),
+				Summary: fmt.Sprintf("the addresses of the project %q are read in %s already", from.Project, first),
 				Hint:    "put all that you want of one project in one definition, and connect to that"})
 			continue
 		}
-		readers[from] = d.File
+		readers[from.Project] = d.File
 	}
 	return ds
 }
