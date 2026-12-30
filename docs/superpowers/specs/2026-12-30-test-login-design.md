@@ -1,6 +1,6 @@
 # A login for tests (DD-49)
 
-**Status:** approved on 30 December 2026, and built. It was not tried in AWS yet: see [The live test](#the-live-test). It builds on the
+**Status:** approved on 30 December 2026, and built. [The live test](#the-live-test) in AWS passed the same day. It builds on the
 `user-pool` kind (DD-42), the tests after a deployment (DD-45) and login tokens on the HTTP API (DD-46).
 
 The tests after a deployment can call an API with a login token, though no person is there. The token comes from an app of its own in the
@@ -24,6 +24,7 @@ connections:
 ---
 kind: policy/user-pool
 name: logins
+description: Tests log in everywhere but in production
 defaults:
   allow_test_logins: { default: true, prod: false }   # the default policy
 ```
@@ -56,14 +57,15 @@ AWS gives the value of an added one once. [It shows only the first, until that i
 | Straight after `terraform apply`, even one that failed | The pipeline adds another, whose value it throws away, and deletes the first | Nobody |
 | Between runs | One secret is there | Nobody |
 | A run of the tests | It adds one, gets a token, and deletes it at once | That run, in its memory |
-| A run that dies halfway | Its secret stays until a later run deletes it, after 4 minutes at the earliest | Nobody |
+| A run that dies halfway | Its secret stays until a later run deletes it, after 6 minutes at the earliest | Nobody |
 
-- **One gap is left: the seconds until the first secret is replaced.** If that fails, the deployment fails and says so.
+- **One gap is left: until the first secret is replaced,** which took 25 seconds for two logins. If somebody has used it by then, Cognito goes on taking it for up to about
+  two minutes. If the replacement fails, the deployment fails and says so.
 - **It can be repeated.** `replace-secrets.sh` leaves a login alone that has lost its first secret, and goes on where an earlier run stopped. After an
   apply by hand, the person runs it, as the generated README says.
 - **If the plan fails, nothing is replaced**, as nothing was made. A first secret that an earlier run left is replaced by the next deployment that gets as
   far as the apply.
-- **Two runs at once take turns**, for up to 5 minutes.
+- **Two runs at once take turns**, for up to 7 minutes. A run that starts within about two minutes of another waits for Cognito to know its new secret.
 - **A token works for up to 15 minutes, and cannot be cancelled.** One is used for each login and run, and a longer run gets another. No secret or token is
   printed, and an error has none of what Cognito answered.
 
@@ -79,8 +81,8 @@ A request that AWS refuses for its token is tried again, as one that is signed i
 
 **Where test logins are off**, the tests that log in are skipped and the others run.
 
-**The function gets the same `Login` as for a person.** `Subject` and `Client` are the app's ID, which stays the same. `LoggedInAt` is probably the zero time,
-which counts as too long ago. So code that asks for a recent login refuses a test, which is right.
+**The function gets the same `Login` as for a person.** `Subject` and `Client` are the app's ID, which stays the same. `LoggedInAt` is when the token
+was made. So code that asks for a recent login lets a test login in.
 
 **On a laptop** the command is the same, with the person's own AWS login.
 
@@ -110,16 +112,25 @@ US$1,200 an hour, which is one more reason to keep none.
 
 ## The live test
 
-**Not done yet.** It has to show:
+It ran on 30 December 2026 in an account for tests, as the project `dd49a1230` with `dev` and `prod`. A copy of the real apply role deployed `dev`. rdk's own
+scripts and tests ran unchanged, with the compiled tests in a function in AWS.
 
-1. How soon a new secret works, and how soon a deleted one stops.
-2. That the next plan is empty once the first secret is gone.
-3. Whether CloudTrail hides the secrets.
-4. An answer from the calls, and a refusal without the right scope.
-5. That `dev`'s token is refused in `prod`, and that no app is made there.
-6. That the plan role cannot get a secret that works.
-7. That a copy of the apply role can make, change and delete all of it.
-8. Whether the token says when the login was.
+1. **Cognito can take about two minutes to know a new secret, or that one is gone.** It seems to keep what it knows of an app for that long after a login. After a
+   quiet time, a new secret worked at once. Soon after another login it took 47, 52, 100 and 112 seconds. A deleted secret worked for 116 seconds more, and not after 127. So
+   a run waits for up to four minutes, where it was two before the test.
+2. **The next plan was empty**, with the first secret and without it.
+3. **CloudTrail hides the secrets**, in `CreateUserPoolClient` and `AddUserPoolClientSecret`.
+4. **A test login got an answer from its own calls**, and 403 from a call with another scope.
+5. **`dev`'s token got 401 in `prod`**, where no app of a test login was made. The tests that log in were skipped there, and the others passed.
+6. **The copy of the plan role** could log in with the first secret until it was replaced, as expected. After that it saw no secret, and was refused listing or adding one. A
+   first secret that nobody had used was refused straight after it was replaced.
+7. **The copy of the apply role** made, changed and deleted all of it. It replaced the first secrets, also one where an earlier replacement had stopped halfway.
+8. **The token says when the login was:** when the token was made. So a call that asks for a recent login lets a test login in.
+9. **The tests' role** was refused `prod`'s pool, the list of people, and reading an app. Cognito refused a secret for the app that people log in to.
+10. **Two runs at once** both passed, and so did one after a run that had died. Each time one secret was left, the one that nobody knows.
+
+Not tested: the pipeline in GitHub, with its own sign-in to the tests' role, and a real bootstrap. The longer waits, and the merge with alarms (DD-47), came after
+the live test, and only the tests in this repository cover them.
 
 ## Not chosen
 

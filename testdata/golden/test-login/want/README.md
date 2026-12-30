@@ -126,9 +126,11 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - API: `demo-dev-core`
   - log group: `/demo/dev/core`
+  - alarm for errors: `demo-dev-core-errors`
 - prod
   - API: `demo-prod-core`
   - log group: `/demo/prod/core`
+  - alarm for errors: `demo-prod-core-errors`
 
 ### notes
 
@@ -136,10 +138,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-notes`
   - execution role: `demo-dev-notes`
   - log group: `/demo/dev/notes`
+  - alarm for errors: `demo-dev-notes-errors`
 - prod
   - function: `demo-prod-notes`
   - execution role: `demo-prod-notes`
   - log group: `/demo/prod/notes`
+  - alarm for errors: `demo-prod-notes-errors`
 
 ### people
 
@@ -179,10 +183,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-reports`
   - execution role: `demo-dev-reports`
   - log group: `/demo/dev/reports`
+  - alarm for errors: `demo-dev-reports-errors`
 - prod
   - function: `demo-prod-reports`
   - execution role: `demo-prod-reports`
   - log group: `/demo/prod/reports`
+  - alarm for errors: `demo-prod-reports-errors`
 
 ### smoke
 
@@ -198,6 +204,44 @@ means in each type of environment, and what holds where a definition says nothin
 value in a definition comes before a default.
 
 - `people`: `allow_test_logins` is true in `dev`, false in `prod` (rdk's default)
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
+  for a message that waits too long (`alarm.oldest_minutes`).
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic: the `alarm_topic` of the environment in the deployment's JSON. If the deployment
+file names none, that is `rdk-alarms`, which `bootstrap.sh` makes. Every rdk project in the account and
+region has the same one, so subscribe to it once. To get the messages by email:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `core`: `alarm.errors` is 1 in every environment (rdk's default)
+- `notes`: `alarm.errors` is 1 in every environment (rdk's default)
+- `reports`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Bootstrap
 
@@ -341,6 +385,9 @@ it, and delete the secret at once. Nothing prints the secret or the token. A tok
 to 15 minutes and cannot be cancelled. In an environment where the user pool has no test logins,
 which is production unless a policy says otherwise, the tests that log in are skipped. The ones
 that expect a refusal without a login still run.
+
+A run that starts within about two minutes of another waits until Cognito knows its new secret, so
+it can take two minutes longer.
 
 To run them yourself, against what is deployed now:
 
@@ -626,7 +673,7 @@ env=<environment>
 
 cd "$(git rev-parse --show-toplevel)/rdk-managed/terraform"
 vars=$(mktemp -d)/deployment.tfvars.json
-jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
+jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
 terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"

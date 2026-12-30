@@ -1,7 +1,9 @@
 package kind
 
 import (
+	"fmt"
 	"io/fs"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -161,7 +163,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "deploy-tests" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}
@@ -217,6 +219,99 @@ func TestEveryRoleInAModuleHasThePathAndTheBoundary(t *testing.T) {
 	}
 }
 
+// Every alarm in every kind's module sends to the topic that the spine gives, both when it goes off
+// and when it is over, unless policy/alarms says that alarms do not send. And no numbers is no
+// alarm, as AWS gives none for what is not used. But for set-aside messages it changes nothing: they
+// are still there when SQS gives no numbers.
+func TestEveryAlarmInAModuleSends(t *testing.T) {
+	resource := regexp.MustCompile(`(?ms)^resource "aws_cloudwatch_metric_alarm" "([^"]*)" \{\n(.*?)^\}`)
+	found := 0
+	for _, k := range All() {
+		r, ok := k.(Resource)
+		if !ok {
+			continue
+		}
+		files, err := fs.Glob(r.ModuleFS(), "*.tf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var text strings.Builder
+		for _, name := range files {
+			b, err := fs.ReadFile(r.ModuleFS(), name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text.Write(b)
+		}
+		alarms := resource.FindAllStringSubmatch(text.String(), -1)
+		if n := strings.Count(text.String(), `resource "aws_cloudwatch_`); n-strings.Count(text.String(), `resource "aws_cloudwatch_log_`) != len(alarms) {
+			t.Errorf("%s has an alarm that this test cannot read", k.Name())
+		}
+		if _, makes := k.(Alarmer); makes != (len(alarms) > 0) {
+			t.Errorf("%s: Alarmer is %v, and its module has %d alarms", k.Name(), makes, len(alarms))
+		}
+		for _, m := range alarms {
+			found++
+			body := strings.Join(strings.Fields(m[2]), " ")
+			missing := "notBreaching"
+			if m[1] == "set_aside" {
+				missing = "ignore"
+			}
+			for _, want := range []string{
+				"actions_enabled = var." + InputAlarm + "." + AlarmSend + " ", "alarm_actions = [var." + InputAlarmTopic + "]", "ok_actions = [var." + InputAlarmTopic + "]",
+				`treat_missing_data = "` + missing + `"`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s: want %s in\n%s", k.Name(), want, m[0])
+				}
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no kind's module has an alarm, so this tested nothing")
+	}
+}
+
+// The numbers of the default policy are in the module and in the schema, which rdk explain and the
+// documentation go by.
+func TestTheDefaultPolicyForAlarmsIsTheModules(t *testing.T) {
+	want := map[string]map[string]any{
+		"queue":    {"set_aside": 1, "oldest_minutes": 15},
+		"lambda":   {"errors": 1},
+		"http-api": {"errors": 1},
+	}
+	for _, k := range All() {
+		f, has := k.Schema().Field("alarm_policy")
+		if has != (want[k.Name()] != nil) {
+			t.Errorf("%s has alarm_policy: %v", k.Name(), has)
+		}
+		if !has {
+			continue
+		}
+		b, err := fs.ReadFile(k.(Resource).ModuleFS(), "variables.tf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, block, _ := strings.Cut(strings.Join(strings.Fields(string(b)), " "), `variable "alarm" { `)
+		got := map[string]any{}
+		for _, s := range f.Entry {
+			got[s.Name] = s.RdkDefault
+			if text := fmt.Sprintf("%s = optional(number, %v)", s.Name, s.RdkDefault); !strings.Contains(block, text) {
+				t.Errorf("%s: the module does not have %s", k.Name(), text)
+			}
+			if s.Min == nil || *s.Min != 1 {
+				t.Errorf("%s: %s could be less than 1, which is always an alarm", k.Name(), s.Name)
+			}
+		}
+		if !reflect.DeepEqual(got, want[k.Name()]) {
+			t.Errorf("%s: the default policy is %v, want %v", k.Name(), got, want[k.Name()])
+		}
+		if !strings.Contains(block, "send = optional(bool, true)") {
+			t.Errorf("%s: alarms do not send by default", k.Name())
+		}
+	}
+}
+
 // A kind says which policies it accepts, and each of those exists, about that kind.
 func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 	accepted := map[string]bool{}
@@ -232,6 +327,7 @@ func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 			}
 		}
 	}
+	accepted[policy.Alarms] = true // about the alarms of every kind
 	for _, k := range All() {
 		if policy.Is(k.Name()) != accepted[k.Name()] {
 			t.Errorf("%s is a policy, or is accepted, and not both", k.Name())

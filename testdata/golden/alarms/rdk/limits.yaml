@@ -1,0 +1,9 @@
+kind: policy/queue
+name: limits
+description: Summaries can wait
+alarms:
+  relaxed:
+    set_aside: { default: 1 }
+    oldest_minutes: { default: 60, prod: 30 }
+  strict:
+    set_aside: { default: 1 }

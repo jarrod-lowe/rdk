@@ -154,7 +154,7 @@ func TestTerraformChecksTheRepositoryThatTestsTrust(t *testing.T) {
 	runTerraform(t, tf, dir, "workspace", "select", "-or-create", "dev")
 	vars := func(repository string) string {
 		p := filepath.Join(t.TempDir(), "deployment.tfvars.json")
-		if err := os.WriteFile(p, []byte(`{"deployment": {"account": "123456789012", "region": "ap-southeast-2"`+repository+`}}`), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(`{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"`+repository+`}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -162,6 +162,10 @@ func TestTerraformChecksTheRepositoryThatTestsTrust(t *testing.T) {
 	const good = `, "repository": {"owner": "acme-org", "owner_id": "111", "name": "my.app", "id": "222"}`
 	if got := terraformConsole(t, tf, dir, "var.deployment.repository.id", "environments/dev.tfvars.json", vars(good)); got != `"222"` {
 		t.Errorf("the repository's id is %s", got)
+	}
+	// Terraform drops what the type of the variable does not have, and says nothing.
+	if got := terraformConsole(t, tf, dir, "var.deployment.alarm_topic", "environments/dev.tfvars.json", vars(good)); got != `"arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"` {
+		t.Errorf("the alarms go to %s", got)
 	}
 	for name, bad := range map[string]string{
 		"none":          "",

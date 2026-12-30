@@ -36,6 +36,7 @@ const previousRdk = "v0.4.10"
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
 	"ai-model":            "the kind `ai-model` is new",
+	"alarms":              "the kinds `alarms` and `policy/alarms` are new, and so is `alarm_policy`",
 	"external-addresses":  "the kind `external-addresses` is new",
 	"defaults":            "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
 	"limits":              "a function's `limits`, and a bucket's `folder`, are new",
@@ -235,7 +236,19 @@ func changedFiles(prefix string, before, after map[string]string) []string {
 // acceptedChanges are problems, as the test prints them, that the next release has on
 // purpose, or that change nothing in AWS, each with the reason. The release notes must
 // say the first. Empty it after a release.
-var acceptedChanges = map[string]string{}
+var acceptedChanges = map[string]string{
+	newAlarmName("archiver"):    aNewAlarm,
+	newAlarmName("thumbnailer"): aNewAlarm,
+	newAlarmName("worker"):      aNewAlarm,
+}
+
+const aNewAlarm = "it is the name of an alarm that is new, and nothing that is deployed has it"
+
+// newAlarmName is what replacements says of a function that gets its first alarm (DD-47).
+func newAlarmName(function string) string {
+	is := fmt.Sprintf(`"${replace(replace(var.names[\"%s\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"`, function)
+	return fmt.Sprintf("terraform: module.%s errors_alarm_name was %q and is %q: Terraform may replace it", function, "", is)
+}
 
 // replacements says what in one generated tree would make Terraform lose or replace
 // something that an earlier one deployed.

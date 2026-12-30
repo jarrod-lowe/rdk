@@ -1506,7 +1506,8 @@ characters of its own: those of buckets, models, user pools and the deletion of 
 - **Denials stay inline**, in `guard-rdk`, and so do the statements that most kinds share.
 - **The naming policy names it** (`<project>-<environment>-rdk-deploy` by the default), as it names the boundary. The
   plan role does not have it.
-- **The inline policies are at 7,224 characters, and the new one at 2,611.** `roles.yaml` is 306 bytes longer.
+- **The inline policies are at 7,224 characters, and the new one at 2,611.** `roles.yaml` is 306 bytes longer. (Since DD-47 they are
+  at 7,399 and 3,431, with the 8 of DD-46.)
 - **`RolesVersion` stays at 11.** Roles from the older template can deploy the same Terraform, so an apply goes on. The pipeline warns
   until an administrator bootstraps again.
 - **Measured in AWS (2026-12-30):** a stack that was already deployed was updated while the apply role was asked every few
@@ -2041,7 +2042,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, and 15 since DD-49). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, and 15 since DD-49). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2193,7 +2194,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42) and the limits in `kind: alarms` (DD-47): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -2568,8 +2569,6 @@ as two queues of one function have different messages. A check that stops the pl
 - **A role with broad rights to SQS can send** without being named, such as an administrator's.
 - **If a protected queue's definition is removed**, the deployment fails, and has already disconnected the function.
 
----
-
 ## DD-45 — Tests of what was deployed
 
 **Decision (the user's, 2026-12-29).** `kind: deploy-tests` is tests in Go that the pipeline runs against each environment after it has
@@ -2660,6 +2659,75 @@ function, as anyone could then make it run.
 
 ---
 
+## DD-47 — Alarms, and where they go
+
+**Decision (the user's, 2026-12-30).** rdk makes alarms for every queue with a function, function and API by itself, and `kind: alarms` adds others. All go
+to one SNS topic for each environment: `alarm_topic` in the deployment file, or else `rdk-alarms`, which `bootstrap.sh` makes in each account and region where an
+environment uses it. The design is `docs/superpowers/specs/2026-12-29-alarm-design.md`.
+
+The alarms:
+
+- **Each alarm is in the module of what it is about**, so it comes and goes with that. A later kind adds its own in the same way
+  (`kind.Alarmer`). A module of the user's gets none.
+- **An alarm cannot be left out, but its limit can be raised**, by name, with `alarm_policy` (DD-29). `policy/alarms` can stop the messages by type of
+  environment, and the alarms stay.
+- **`rdk apply` refuses an `oldest_minutes` that an ordinary message would reach.** AWS counts a message's age until its third try, so the limit is held against
+  two waits and three runs. With the defaults, a queue's function can have a timeout of 179 seconds.
+- **A queue's alarms are over after five good minutes**, as looking at the set-aside queue hides its messages for a moment.
+- **With no numbers from AWS, nothing is wrong**, but for set-aside messages. SQS gives none for a queue that nothing touches, and the messages are still
+  there, so that alarm stays as it is.
+- **An error that the code returns behind an API or a queue does not count as the function's.** The API's alarm and the queue's report it, and a message that
+  works on a later try sends nothing.
+- **An alarm of the user's own counts lines of one function's log, or takes a number from them.** Its limits are in the definition, by type of environment, which
+  widens DD-38: such a limit means something for that alarm only.
+- **An alarm sends names and numbers only**, never a line of the log.
+
+The topic:
+
+- **It has a stack of its own**, `rdk-alarms`, as every project in the account shares it. An account that sends its alarms elsewhere
+  has no such stack.
+- **CloudWatch may publish to it, for alarms of the same account only**, and nothing may without TLS.
+- **It stays when its stack is deleted**, and so do its subscribers. `bootstrap.sh` then imports it into a new stack.
+- **rdk never knows who gets the alarms.** An administrator subscribes by hand, so that no address is in a repository. The commands
+  confirm with `--authenticate-on-unsubscribe true`, as otherwise anyone who is forwarded an alarm can end the subscription.
+- **The pipeline checks it.** If rdk's own is missing, an apply stops and a plan warns, as for other parts of the bootstrap. No
+  confirmed subscriber is a warning. A topic of the user's own that the job cannot read is a notice, as its owner decides who reads it.
+- **Each module knows only the topic that it is given**, so an alarm can name another later.
+
+The deploy roles:
+
+- **The apply role may make, change, tag and delete the alarms** whose names begin with `<project>-<environment>-`. To change or delete one
+  it also needs both tags, but see below. An alarm's actions may only be SNS topics, so no alarm can stop a server or run a function.
+- **Both roles may read** those alarms, their tags, and the attributes of `rdk-alarms`. This is not in the shared policy for reading:
+  that is measured with the longest names, and a repository that is near the limit today would have been refused.
+- **`RolesVersion` is 13.** (12 is DD-46.) At the longest names the inline policies are at 7,399 of
+  10,240 characters, `DeployPolicy` at 3,431 of 6,144, and the plan role's at 1,572. The policy for reading and the boundary are as
+  they were. `roles.yaml` is at 34,347 of 51,200 bytes, without a repository's own statements.
+
+**Not chosen.**
+
+- All alarms in `kind: alarms`: a project would have to know which it needs. An alarm for a queue that nothing handles, as its messages are meant to wait.
+- An email address in a definition or the deployment file, or as a parameter of the stack: many have a place of their own for alarms, and the address would be in the
+  repository.
+- The topic in the stack `rdk-account`, which every account has, also one whose alarms go elsewhere. A topic for each project, as someone would have to subscribe to each.
+- Reading alarms on `*`: if AWS needs it, the live test fails and says so, but nothing would show that it was never needed.
+
+**Residual risk / still open.**
+
+- **An alarm on a log can stay on after its hour or day**, while the function logs nothing at all (measured). AWS then keeps to the last number that it has.
+- **Not tested in AWS:** a window of a day, a topic in another account, and a set-aside queue that SQS gives no more numbers for. The design says what the live test showed.
+- **An alarm that stays on sends nothing new.**
+- **The tests after a deployment (DD-45) set off the API's alarm** where a call is not written yet: they let a 501 pass, and AWS counts it with the 500s.
+- **rdk cannot check that the code logs the line of an alarm.** A message that is spelled differently is an alarm that never goes off.
+- **AWS allows 100 metric filters for a log group**, which rdk does not count.
+- **An alarm with a fitting name and no tags can be changed.** AWS does not show the tags of an alarm that is being made, so the role may write
+  one whose tags AWS does not show. It cannot delete it.
+- **An alarm can go to any SNS topic**, also in another account, if that topic lets it. Merged Terraform decides that, and the review guards it.
+- **Any project in the account can send alarms to `rdk-alarms`**, as they share it.
+- **A subscriber can be gone later.** The check runs only when the pipeline does.
+
+---
+
 ## DD-49 — A login for tests
 
 **Decision (the user's, 2026-12-30).** The tests after a deployment (DD-45) can call an API with a login token. The token is an app's own, by Cognito's
@@ -2687,8 +2755,11 @@ each run: its ID changes, and the API's check with it.
 
 **Residual risk / still open.**
 
-- **There was no live test yet.** The design lists what it has to show.
-- **For some seconds after the first deployment** a secret that works is in Terraform's state.
+- **The live test in AWS passed** on 2026-12-30, and the design lists what it showed. Not tested: a whole run of the pipeline in GitHub.
+- **For some seconds after the first deployment** a secret that works is in Terraform's state. If somebody uses it then, it works for up to about two minutes after
+  it is replaced, as Cognito keeps what it knows of an app for that long.
+- **A run soon after another takes up to two minutes longer**, for the same reason.
+- **A test login counts as a recent login**, as its token says that the login was when it was made.
 - **A token works for up to 15 minutes** and cannot be cancelled. It can do what its scopes allow to an app that is nobody's.
 - **Merged code can use the test login** for all that its scopes allow, as the tests are the project's own code.
 - Tests in a repository without the pool cannot log in yet.
@@ -2733,6 +2804,7 @@ each run: its ID changes, and the API's check with it.
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; residual: code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
+| — An alarm that nobody gets (new) | DD-47: `bootstrap.sh` makes the topic, and the pipeline warns while it has no confirmed subscriber; residual: nothing looks between two runs |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |

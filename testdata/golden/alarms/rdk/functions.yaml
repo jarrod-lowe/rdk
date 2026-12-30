@@ -1,0 +1,5 @@
+kind: policy/lambda
+name: functions
+description: When a function has failed too often
+alarms:
+  patient: { errors: { default: 5 } }

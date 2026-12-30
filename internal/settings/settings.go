@@ -52,6 +52,33 @@ type Source struct {
 	Unused string
 }
 
+// Says is where the value came from, in words. dir is where the definitions are.
+func (s Source) Says(dir string) string {
+	switch {
+	case s == Source{}:
+		return "rdk's own default"
+	case s.Unused != "":
+		return "not used while " + s.Unused
+	case s.Entry != "":
+		return fmt.Sprintf("%s %q in %s/%s", s.Field, s.Entry, dir, s.File)
+	case s.Key != "":
+		return fmt.Sprintf("a default in %s/%s", dir, s.File)
+	}
+	return "from " + dir + "/" + s.File
+}
+
+// ByDefault is, for a value of an entry that a default names, which default: words to put after
+// Says. It is empty for any other.
+func (s Source) ByDefault(dir string) string {
+	switch s.Chosen {
+	case "":
+		return ""
+	case s.File:
+		return ", by a default"
+	}
+	return ", by a default in " + dir + "/" + s.Chosen
+}
+
 // Value is one setting's value in one environment.
 type Value struct {
 	Value  any // nil if an entry has none for the type, which Resolve refuses once an environment has it
@@ -143,6 +170,9 @@ type item struct {
 	// field that names the entry is under, if it is in a map. Both are empty for a setting that is a field.
 	entry, folder string
 	beside        []schema.Field // the settings of the same entry, this one too
+	// from is the kind of policy that gives the setting to the whole project (policy.Alarms). No
+	// definition has a say in it. It is empty for every other setting.
+	from string
 }
 
 func (i item) name() string { return schema.SettingName(i.path...) }
@@ -187,6 +217,9 @@ func itemsOf(d parse.Definition) []item {
 				}
 			}
 		}
+	}
+	if kind.AlarmsOf(k, d.Attrs) {
+		out = append(out, item{path: []string{kind.InputAlarm, kind.AlarmSend}, field: policy.SendField(), from: policy.Alarms})
 	}
 	return out
 }
@@ -300,6 +333,13 @@ func (r rules) says(d parse.Definition, i item, typ string) []Value {
 		return r.entrySays(d, i, typ)
 	}
 	f := i.field
+	if i.from != "" {
+		var out []Value
+		if v, ok := r.defaults[i.from][f.Name].in(typ); ok {
+			out = append(out, v)
+		}
+		return append(out, Value{Value: f.RdkDefault})
+	}
 	var out []Value
 	if v, ok := d.Attrs[f.Name]; ok {
 		out = append(out, Value{Value: v, Source: Source{File: d.File}})
@@ -639,8 +679,8 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 		}
 		k, _ := kind.Lookup(d.Kind)
 		for _, block := range k.Schema().Fields {
-			if block.Type != schema.MapType {
-				continue // name, description and the defaults
+			if block.Type != schema.MapType || block.Item.Type != schema.ObjectType {
+				continue // name, description, the defaults, and what holds for the whole project
 			}
 			field := entryName(d.Kind, block.Name)
 			if out[d.Kind][field] == nil {
@@ -814,7 +854,8 @@ func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
 }
 
 // readDefaults collects the defaults of every policy, by its kind and the setting. Several
-// policies can each say something of one setting, but not for the same key.
+// policies can each say something of one setting, but not for the same key. What policy.Alarms
+// says of every alarm is here too, though it has no block of defaults.
 func readDefaults(defs []parse.Definition, envs []naming.Environment) (map[string]map[string]byType, []diag.Diagnostic) {
 	out := map[string]map[string]byType{}
 	var ds []diag.Diagnostic
@@ -823,9 +864,14 @@ func readDefaults(defs []parse.Definition, envs []naming.Environment) (map[strin
 			continue
 		}
 		bySetting, _ := d.Attrs["defaults"].(map[string]any)
+		in := "defaults."
+		if d.Kind == policy.Alarms {
+			send := policy.SendField().Name
+			bySetting, in = map[string]any{send: d.Attrs[send]}, ""
+		}
 		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
 			values, _ := bySetting[setting].(map[string]any)
-			field := "defaults." + setting
+			field := in + setting
 			ds = append(ds, checkKeys(d.File, field, values, envs)...)
 			if out[d.Kind] == nil {
 				out[d.Kind] = map[string]byType{}

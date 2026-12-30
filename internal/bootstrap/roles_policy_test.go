@@ -285,6 +285,8 @@ const (
 	bucketARN = "arn:aws:s3:::"
 	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
 	queueARN  = "arn:aws:sqs:us-east-1:111111111111:"
+	alarmARN  = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
+	topicARN  = "arn:aws:sns:us-east-1:111111111111:"
 	// feedARN is an event source mapping, whose ARN has only an id.
 	feedARN = "arn:aws:lambda:us-east-1:111111111111:event-source-mapping:x"
 	// noARN is where AWS checks a call on nothing in particular, which only "*" matches.
@@ -438,6 +440,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	toOurs, toTheirs := keys{"lambda:FunctionArn": {fnARN + "acme-dev-worker"}}, keys{"lambda:FunctionArn": {fnARN + "acme-prod-worker"}}
 	none := keys{}
 	via := func(service string) keys { return keys{"aws:CalledVia": {service}} }
+	acting := func(actions ...string) keys { return keys{"cloudwatch:AlarmActions": actions} }
+	toTopic := acting(topicARN+"rdk-alarms", "arn:aws:sns:us-east-1:222222222222:on-call")
 	checkedBy := func(types ...string) keys { return keys{"apigateway:Request/RouteAuthorizationType": types} }
 	const account = "arn:aws:logs:us-east-1:111111111111:*"
 	const delivery = "logs:CreateLogDelivery logs:DeleteLogDelivery logs:GetLogDelivery logs:ListLogDeliveries logs:UpdateLogDelivery"
@@ -468,6 +472,16 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"give a queue to its function", true, "lambda:CreateEventSourceMapping lambda:TagResource", feedARN, merge(made, toOurs)},
 		{"change how its function gets messages", true, "lambda:UpdateEventSourceMapping", feedARN, merge(own, toOurs)},
 		{"take a queue from its function", true, "lambda:DeleteEventSourceMapping", feedARN, merge(own, toOurs)},
+		// AWS shows IAM no tags for a new alarm, neither its own nor the request's (measured, in
+		// DD-26's spec). Tagging it is a check of its own, which counts them.
+		{"create an alarm", true, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", toTopic},
+		{"tag it as it is created", true, "cloudwatch:TagResource", alarmARN + "acme-dev-api-errors", made},
+		{"create one that tells nobody", true, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", none},
+		{"change an alarm", true, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", merge(own, toTopic)},
+		{"delete an alarm", true, "cloudwatch:DeleteAlarms", alarmARN + "acme-dev-api-errors", own},
+		{"change an alarm's description tag", true, "cloudwatch:TagResource", alarmARN + "acme-dev-api-errors", merge(own, purpose)},
+		{"take a tag off an alarm", true, "cloudwatch:UntagResource", alarmARN + "acme-dev-api-errors", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"count the errors in a log", true, "logs:PutMetricFilter logs:DeleteMetricFilter", logARN + "/acme/dev/api:*", own},
 		{"change a table's description tag", true, "dynamodb:TagResource", tableARN + "acme-dev-main", merge(own, purpose)},
 		{"create a role", true, "iam:CreateRole iam:TagRole", ownRole + "acme-dev-api", merge(made, bounded)},
 		{"change a role", true, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateAssumeRolePolicy iam:DetachRolePolicy iam:DeleteRolePolicy iam:UpdateRole iam:UpdateRoleDescription iam:DeleteRole", ownRole + "acme-dev-api", merge(own, bounded)},
@@ -743,6 +757,24 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"feed its function untagged", false, "lambda:CreateEventSourceMapping", feedARN, toOurs},
 		{"change another project's mapping", false, "lambda:UpdateEventSourceMapping lambda:DeleteEventSourceMapping", feedARN, merge(other, toOurs)},
 
+		// Alarms. One can also restart or end a machine, run a function or start a runbook, and
+		// only what tells people is allowed.
+		{"make an alarm that does more than tell", false, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", acting(topicARN+"rdk-alarms", "arn:aws:automate:us-east-1:ec2:terminate")},
+		{"make an alarm that runs a function", false, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", acting(fnARN + "acme-dev-api")},
+		{"make its own alarm do more than tell", false, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", merge(own, acting("arn:aws:ssm:us-east-1:111111111111:opsitem:1"))},
+		{"create an alarm with another name", false, "cloudwatch:PutMetricAlarm", alarmARN + "acme-prod-api-errors", toTopic},
+		{"create an alarm in another region", false, "cloudwatch:PutMetricAlarm", "arn:aws:cloudwatch:eu-west-1:111111111111:alarm:acme-dev-api-errors", toTopic},
+		{"change another project's alarm whose name overlaps", false, "cloudwatch:PutMetricAlarm cloudwatch:DeleteAlarms cloudwatch:TagResource cloudwatch:UntagResource", alarmARN + "acme-dev-x-errors", other},
+		{"change another environment's alarm", false, "cloudwatch:PutMetricAlarm cloudwatch:DeleteAlarms cloudwatch:TagResource cloudwatch:UntagResource", alarmARN + "acme-dev-api-errors", sibling},
+		{"change an alarm with only another project's tag", false, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", keys{"aws:ResourceTag/rdk:project": {"acme-dev"}}},
+		{"change an alarm with only another environment's tag", false, "cloudwatch:PutMetricAlarm", alarmARN + "acme-dev-api-errors", keys{"aws:ResourceTag/rdk:environment": {"x"}}},
+		{"change an alarm by its tags alone", false, "cloudwatch:PutMetricAlarm cloudwatch:DeleteAlarms cloudwatch:TagResource", alarmARN + "payroll", own},
+		{"delete or take an untagged alarm", false, "cloudwatch:DeleteAlarms cloudwatch:TagResource", alarmARN + "acme-dev-api-errors", send},
+		{"silence an alarm, or set it off", false, "cloudwatch:DisableAlarmActions cloudwatch:EnableAlarmActions cloudwatch:SetAlarmState cloudwatch:PutCompositeAlarm cloudwatch:PutAlarmMuteRule", alarmARN + "acme-dev-api-errors", own},
+		{"count the errors in another's log", false, "logs:PutMetricFilter logs:DeleteMetricFilter", logARN + "/acme-dev/x/api:*", other},
+		// The topic that every project's alarms go to is bootstrap.sh's to make and change.
+		{"change the topic for alarms, or who gets them", false, "sns:Publish sns:Subscribe sns:Unsubscribe sns:ConfirmSubscription sns:SetTopicAttributes sns:SetSubscriptionAttributes sns:AddPermission sns:RemovePermission sns:CreateTopic sns:DeleteTopic sns:TagResource sns:UntagResource", topicARN + "rdk-alarms", merge(own, send)},
+
 		{"publish an address untagged", false, "ssm:PutParameter", publishedARN + "dev/acme/api/url", none},
 		{"change an address that is not tagged", false, addressChanges, publishedARN + "dev/acme/api/url", none},
 		{"take one that is not tagged", false, "ssm:AddTagsToResource", publishedARN + "dev/acme/api/url", send},
@@ -848,6 +880,7 @@ func TestEveryActionIsTested(t *testing.T) {
 	// But for what both roles have, which TestEveryActionOfTheReadPolicyIsTested has.
 	own := append(inlinePolicy(t, rolesDoc(t), "ApplyRole", "deploy-rdk", f), inlinePolicy(t, rolesDoc(t), "ApplyRole", "guard-rdk", f)...)
 	own = append(own, deployStatements(t, rolesDoc(t), f)...)
+	own = slices.DeleteFunc(own, func(s map[string]any) bool { return s["Sid"] == "ReadAlarms" })
 	statements := append(slices.Clone(own), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
 	everyActionMatters(t, own, func() bool {
@@ -1106,20 +1139,23 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// them, and the rest is what both roles have, which is here to leave the read policy's room to
 	// what definitions add. Queues (DD-44) took it to 9,626: a queue goes only with a tag that says
 	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
-	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46) took it to 7,232.)
+	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
+	// took it to 7,232, and alarms (DD-47) to 7,399.)
 	if total > 7700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
-	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there.
+	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
+	// it to 3,431: to make one is a statement, and to read them, which is here and not in the read
+	// policy, to leave that one's room to what definitions add.
 	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("deploy policy %d", managed)
-	if managed > 3200 {
+	if managed > 4000 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
-	// DeployPolicy it is 32,138. The rest of the 51,200 is for what the definitions add: their
+	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 33000 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 35500 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1132,7 +1168,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 15, "36ae7f6fdbe9e2c771d0da87b72e1705f9a2fa0c4bfd31d15f5f805b0d2400bb"
+	const version, hash = 15, "93859aa3c4676ab63a1f084e758bb4ce2264bd1f525bb96c4f9699221195eea8"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

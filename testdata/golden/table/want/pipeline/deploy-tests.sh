@@ -176,7 +176,7 @@ tests() {
   fi
   # go says in JSON which tests ran. It prints some of what goes wrong as plain text.
   # -count=1 so that it does not take the last result for this one.
-  (cd "$repo_root" && go test -json -count=1 -timeout=10m "./deploy-tests/$definition/..." 2>&1 </dev/null) |
+  (cd "$repo_root" && go test -json -count=1 -timeout=13m "./deploy-tests/$definition/..." 2>&1 </dev/null) |
     tee -- "$work/events" |
     jq -Rrj --unbuffered '. as $line | (try fromjson catch null) as $e | if ($e | type) != "object" then $line + "\n" else $e.Output // empty end' ||
     status=1

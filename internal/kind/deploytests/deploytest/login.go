@@ -104,12 +104,14 @@ const (
 	// leaveLimit is for new permissions of the role to count.
 	leaveLimit = 2 * time.Minute
 	// secretLimit is for a new secret to count, and with it the login address of a new pool.
-	secretLimit = 2 * time.Minute
+	// Cognito keeps what it knows of an app for about two minutes after a login (measured), so
+	// a run that comes that soon after another waits for the rest of them.
+	secretLimit = 4 * time.Minute
 	// staleAfter is more than any run keeps its secret: secretLimit, with the last request and
 	// the deletion.
-	staleAfter = 4 * time.Minute
+	staleAfter = 6 * time.Minute
 	// turnLimit is more than that, so that a run which died does not fail the next.
-	turnLimit    = 5 * time.Minute
+	turnLimit    = 7 * time.Minute
 	deletionTime = 40 * time.Second
 )
 

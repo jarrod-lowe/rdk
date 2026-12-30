@@ -253,7 +253,7 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 
 func TestNameNeeds(t *testing.T) {
 	needs, err := New().NameNeeds(nil, naming.Environment{Name: "dev", Account: "123456789012", Region: "ap-southeast-2"})
-	if err != nil || len(needs) != 2 || needs[0].Input != "name" || needs[1].Input != "log_group_name" {
+	if err != nil || len(needs) != 3 || needs[0].Input != "name" || needs[1].Input != "log_group_name" || needs[2].Input != "errors_alarm_name" || needs[2].Qualifier != "errors" {
 		t.Errorf("%+v, %v", needs, err)
 	}
 }

@@ -82,7 +82,7 @@ func readCalls() []policyCase {
 	const (
 		role  = "iam:GetRole iam:GetRolePolicy iam:ListRolePolicies iam:ListAttachedRolePolicies iam:ListInstanceProfilesForRole"
 		fn    = "lambda:GetFunction lambda:GetFunctionCodeSigningConfig lambda:GetFunctionConfiguration lambda:GetPolicy lambda:ListVersionsByFunction lambda:ListTags"
-		group = "logs:ListTagsForResource logs:DescribeSubscriptionFilters"
+		group = "logs:ListTagsForResource logs:DescribeSubscriptionFilters logs:DescribeMetricFilters"
 		// HeadBucket is s3:ListBucket.
 		bucket = "s3:ListBucket s3:GetBucketPolicy s3:GetBucketAcl s3:GetBucketCORS s3:GetBucketWebsite s3:GetBucketVersioning s3:GetBucketRequestPayment " +
 			"s3:GetBucketLogging s3:GetBucketTagging s3:GetBucketPublicAccessBlock s3:GetBucketAbac s3:GetBucketObjectLockConfiguration " +
@@ -96,6 +96,7 @@ func readCalls() []policyCase {
 		{"log group", group, logARN + "/acme/dev/api", logARN + "/aws/lambda/payroll"},
 		{"bucket", bucket, bucketARN + "acme-dev-photos-111111111111-us-east-1-an", bucketARN + "payroll"},
 		{"table", table, tableARN + "acme-dev-main", tableARN + "payroll"},
+		{"alarm", "cloudwatch:DescribeAlarms cloudwatch:ListTagsForResource", alarmARN + "acme-dev-api-errors", alarmARN + "payroll"},
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
 	} {
 		out = append(out,
@@ -161,6 +162,13 @@ func readCalls() []policyCase {
 		policyCase{"its own stack, by its name", true, "cloudformation:DescribeStacks", stackARN + "acme-dev-rdk-bootstrap/*", nil},
 		policyCase{"another stack", false, "cloudformation:DescribeStacks cloudformation:GetTemplate", stackARN + "acme-dev-rdk-bootstrap-2/6f0d", nil},
 		policyCase{"the state bucket's profile", true, "s3:GetBucketTagging", stateARN, nil},
+		// Whether anyone gets the alarms, but not who.
+		policyCase{"the topic for alarms", true, "sns:GetTopicAttributes", topicARN + "rdk-alarms", nil},
+		policyCase{"who gets the alarms", false, "sns:ListSubscriptions sns:ListSubscriptionsByTopic sns:GetSubscriptionAttributes sns:ListTopics", topicARN + "rdk-alarms", nil},
+		policyCase{"another topic", false, "sns:GetTopicAttributes", topicARN + "rdk-alarms-2", ownTags},
+		policyCase{"the topic of another region", false, "sns:GetTopicAttributes", "arn:aws:sns:eu-west-1:111111111111:rdk-alarms", nil},
+		policyCase{"the topic of another account", false, "sns:GetTopicAttributes", "arn:aws:sns:us-east-1:222222222222:rdk-alarms", nil},
+		policyCase{"other things in CloudWatch", false, "cloudwatch:DescribeAlarmHistory cloudwatch:DescribeAlarmsForMetric cloudwatch:GetMetricData cloudwatch:GetMetricStatistics cloudwatch:ListMetrics cloudwatch:GetDashboard", alarmARN + "acme-dev-api-errors", ownTags},
 		policyCase{"the tracing layer", true, "lambda:GetLayerVersion", "arn:aws:lambda:ap-southeast-2:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4", nil},
 		policyCase{"another layer", false, "lambda:GetLayerVersion", "arn:aws:lambda" + acct + "layer:payroll:1", nil},
 		policyCase{"what other services have", false, "ec2:DescribeInstances sqs:GetQueueAttributes kinesis:DescribeStream ssm:DescribeDocument", "*", ownTags})
@@ -242,10 +250,22 @@ func TestBothRolesHaveTheSameForAddresses(t *testing.T) {
 	}
 }
 
+// It is written twice too, in the plan role and in the apply role's managed policy.
+func TestBothRolesReadTheSameOfAlarms(t *testing.T) {
+	t.Parallel()
+	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
+	plan := inlinePolicy(t, doc, "PlanRole", "alarms", f)
+	apply := slices.DeleteFunc(deployStatements(t, doc, f), func(s map[string]any) bool { return s["Sid"] != "ReadAlarms" })
+	if len(plan) != 1 || !reflect.DeepEqual(plan, apply) {
+		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+	}
+}
+
 // Each action is there for a case, so that none is lost by accident.
 func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	t.Parallel()
-	statements := readStatements(t, rolesDoc(t), byDefault(t, "acme", "dev"))
+	f := byDefault(t, "acme", "dev")
+	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "alarms", f)...)
 	refused, calls := readRefused(), readCalls()
 	everyActionMatters(t, statements, func() bool {
 		return slices.ContainsFunc(refused, func(c policyCase) bool {

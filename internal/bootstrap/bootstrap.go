@@ -54,6 +54,16 @@ func withoutComments(source []byte) []byte {
 //go:embed static/account.yaml.tmpl
 var accountTemplate string
 
+// alarmsTemplate is the stack for the SNS topic that alarms go to, one for each account and
+// region (DD-47). It is the same for every project.
+//
+//go:embed static/alarms.yaml
+var alarmsTemplate []byte
+
+// AlarmsVersion is the version of alarmsTemplate: its AlarmsVersion output. bootstrap.sh
+// never deploys an older one over a newer.
+const AlarmsVersion = 1
+
 // templateHashPlaceholder stands, in the embedded roles.yaml, for the hash of
 // that file. Hashing the source with the placeholder in it means the hash does
 // not depend on itself.
@@ -83,8 +93,9 @@ func hashOf(b []byte) string {
 // HTTP API nor let a function call one (DD-39). Version 8's cannot make a user pool (DD-42).
 // Version 9's can neither publish an address nor read one (DD-43). Version 10's can neither
 // make a queue nor let a function use one (DD-44). Version 11's cannot make a call that takes a
-// login token (DD-46). Versions 12's to 14's can neither replace the first secret of a test
-// login nor let the tests of a deployment make one (DD-49).
+// login token (DD-46). Version 12's can neither make an alarm nor read one (DD-47). Versions
+// 13's and 14's can neither replace the first secret of a test login nor let the tests of a
+// deployment make one (DD-49).
 const RolesVersion = 15
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
@@ -98,7 +109,7 @@ func ProfileTag(name string) (string, bool) {
 }
 
 // Dir is where bootstrap files go, relative to the managed directory. One
-// subdirectory per account name follows: it holds the two templates, the
+// subdirectory per account name follows: it holds the three templates, the
 // script and the README, and no deployment data (an account's number, regions
 // and the stacks' parameters are in the deployment's JSON).
 const Dir = "bootstrap"
@@ -206,6 +217,9 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			return err
 		}
 		if err := set.Bytes(file("roles.yaml"), rolesYAML); err != nil {
+			return err
+		}
+		if err := set.Bytes(file("alarms.yaml"), alarmsTemplate); err != nil {
 			return err
 		}
 		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, acct))); err != nil {

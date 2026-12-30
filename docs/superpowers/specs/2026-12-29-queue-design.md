@@ -199,7 +199,7 @@ sender in EventBridge that found the queue by its published address.
 
 ## Left for later
 
-- Delay (R24), pausing (R25), alarms (R15) and events from the table (R20). Each can be added to a queue that exists.
+- Delay (R24), pausing (R25) and events from the table (R20). (Alarms, R15, came with DD-47.) Each can be added to a queue that exists.
 - Strict order (FIFO queues), an encryption key of your own, and senders in other accounts.
 - A way for code to set a message aside at once, without using up its tries.
 - One function that serves both a queue and something else, such as a schedule. R23 will need to decide this, as jmail's `jobs` wants it.

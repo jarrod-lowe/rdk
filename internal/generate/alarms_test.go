@@ -1,0 +1,38 @@
+package generate
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/settings"
+)
+
+// What a policy says of alarms is with the alarms, and not among the other settings.
+func TestTheReadmeSaysWhenAlarmsGoOff(t *testing.T) {
+	defs := []parse.Definition{
+		envDef("dev", "dev"), envDef("prod", "prod"),
+		{Kind: "queue", Name: "store", File: "store.yaml", Attrs: map[string]any{"name": "store"}},
+		{Kind: "queue", Name: "jobs", File: "jobs.yaml", Attrs: map[string]any{"name": "jobs", "function": "api", "alarm_policy": "slow"}},
+		{Kind: "policy/queue", Name: "q", File: "q.yaml", Attrs: map[string]any{"alarms": map[string]any{"slow": map[string]any{"oldest_minutes": map[string]any{"default": 60, "prod": 30}}}}},
+		{Kind: "policy/alarms", Name: "quiet", File: "quiet.yaml", Attrs: map[string]any{"send": map[string]any{"dev": false}}},
+	}
+	envs := environmentsOf(defs)
+	given, ds := settings.Resolve(defs)
+	if len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	got := alarmsSection(defs, envs, given)
+	want := "Whether alarms send messages: false in `dev` (a default, from `rdk/quiet.yaml`), true in `prod` (rdk's default).\n\nWhen each goes off:\n\n" +
+		"- `jobs`: `alarm.set_aside` is 1 in every environment (rdk's default)\n" +
+		"- `jobs`: `alarm.oldest_minutes` is 60 in `dev`, 30 in `prod` (alarm `slow`, from `rdk/q.yaml`)\n"
+	if !strings.HasSuffix(got, "\n\n"+want) || !strings.Contains(got, "`rdk-alarms`") {
+		t.Errorf("%s", got)
+	}
+	if got := settingsSection(defs, envs, given); got != "" {
+		t.Errorf("they are here too:\n%s", got)
+	}
+	if got := alarmsSection(defs[:3], envs, given); got != "" {
+		t.Errorf("without an alarm there is a section:\n%s", got)
+	}
+}

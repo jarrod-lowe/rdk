@@ -103,7 +103,7 @@ func TestDeployTestsInThePipeline(t *testing.T) {
 		"::add-mask::the.jobs.token\n", "::add-mask::fake-secret\n", "::add-mask::fake-session\n", "::stop-commands::")
 	calls := s.log()
 	mustContain(t, "calls", calls,
-		"go test -json -count=1 -timeout=10m ./deploy-tests/smoke/... in "+s.repo,
+		"go test -json -count=1 -timeout=13m ./deploy-tests/smoke/... in "+s.repo,
 		"--role-arn arn:aws:iam::111111111111:role/rdk/acme/dev/acme-dev-smoke --role-session-name rdk-deploy-tests",
 		"--role-arn arn:aws:iam::111111111111:role/rdk/acme/dev/acme-dev-writes",
 		"https://token.example.com/?v=1&audience=sts.amazonaws.com")

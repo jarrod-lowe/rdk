@@ -25,7 +25,9 @@
   },
   "module": {
     "core": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "The notes",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "functions": {
         "notes": "${module.notes.function_arn}",
         "reports": "${module.reports.function_arn}"
@@ -64,8 +66,10 @@
       "source": "./modules/http-api"
     },
     "notes": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Answers the calls of whoever is logged in",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"notes\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"notes\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"notes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -109,8 +113,10 @@
       }
     },
     "reports": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Answers the calls of other functions",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"reports\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"reports\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"reports\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
