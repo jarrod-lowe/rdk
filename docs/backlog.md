@@ -495,7 +495,7 @@ For a queue in custom Terraform, or a change to the kind:
 
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
-- **A domain name (W8).** It is to come from a [`dns-zone`](#domain-names-what-is-left). The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
+- **A domain name (W8, part 2 of DD-66).** It is to come from a [`dns-zone`](#domain-names-what-is-left). The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
 - **Alarms, and a place on the dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so its alarms need a second topic there. The
   dashboard (DD-62) can show another Region already: the module of a `cdn` needs the output `dashboard`, and the dashboard's module a row for it.
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
