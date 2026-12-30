@@ -174,19 +174,21 @@ func TestWhatAnotherProjectPublishesIsATestLogin(t *testing.T) {
 		"a-client-like-a-flag": with(`"abc123"`, `"--x"`),
 		"two-lines":            with(`"abc123"`, `"abc123\nx"`),
 		"no-https":             with("https:", "http:"),
-		"a-host-elsewhere":     with("amazoncognito.com", "amazoncognito.com.marker.example"),
+		"a-port":               with("amazoncognito.com", "amazoncognito.com:8443"),
+		"no-host":              with("acme-dev-people.auth.ap-southeast-2.amazoncognito.com", "marker"),
 		"a-host-before":        with("https://", "https://marker.example/"),
 		"a-login-in-it":        with("https://", "https://x@"),
 		"a-path":               with("amazoncognito.com", "amazoncognito.com/marker"),
 		"url-elsewhere":        with("auth.ap-southeast-2", "auth.us-east-1"),
 	}
-	run := externalPoolProject(t, tf, server.URL, nil, append(slices.Sorted(maps.Keys(bad)), "encrypted", "right", "none")...)
+	run := externalPoolProject(t, tf, server.URL, nil, append(slices.Sorted(maps.Keys(bad)), "encrypted", "right", "own-name", "none")...)
 	at := func(project string) string { return "/published/dev/" + project + "/login/web-test-login" }
 	for project, value := range bad {
 		fake.set(at(project), "String", value)
 	}
 	fake.set(at("encrypted"), "SecureString", good)
 	fake.set(at("right"), "String", good)
+	fake.set(at("own-name"), "String", with("acme-dev-people.auth.ap-southeast-2.amazoncognito.com", "login.example.com"))
 	fake.set(at("none"), "String", "off")
 
 	out, err := run("plan")
@@ -202,7 +204,7 @@ func TestWhatAnotherProjectPublishesIsATestLogin(t *testing.T) {
 	if !strings.Contains(out, wrong) || !strings.Contains(out, "These of the project encrypted are not: "+at("encrypted")+" (SecureString)") {
 		t.Errorf("no message, or the encrypted one passed:\n%s", out)
 	}
-	if strings.Contains(out, "marker") || strings.Contains(out, at("right")) || strings.Contains(out, at("none")) {
+	if strings.Contains(out, "marker") || strings.Contains(out, at("right")) || strings.Contains(out, at("own-name")) || strings.Contains(out, at("none")) {
 		t.Errorf("it shows a value, or refuses a good one:\n%s", out)
 	}
 

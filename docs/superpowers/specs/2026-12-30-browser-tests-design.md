@@ -236,7 +236,7 @@ connections:
 ### The project with the tests
 
 - **The module looks up the logins that connections use,** and no others. A definition that nothing connects to stops no plan.
-- **The plan stops if one is not there,** and names it. It also stops unless the pool is one of this Region and the address is that of Cognito's own login pages there, with nothing else in the value. The message names the parameter and never shows the value.
+- **The plan stops if one is not there,** and names it. It also stops unless the pool is one of this Region and the address is `https` and a host, with nothing after it: Cognito's own there, or a domain name of that project's own. Nothing else may be in the value. The message names the parameter and never shows the value.
 - **The role** gets the three actions for secrets on that pool. The account in the ARN is always this one.
 - **From there all is as for a pool of its own:** the same variable, program, stand-in and first test. The first test does not list the scopes, as only the other project knows them.
 - **Two definitions for the same address of the same project are refused** (`external-api-duplicate`), and so is the project itself (`external-own-project`).

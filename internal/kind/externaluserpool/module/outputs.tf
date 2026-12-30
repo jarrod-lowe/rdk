@@ -22,7 +22,7 @@ output "test_logins" {
 
   precondition {
     condition     = !local.is_read || length(local.wrong) == 0
-    error_message = "This has to be a test login of a user pool in the Region ${local.region}, as rdk publishes it: the pool's ID, the login's client ID and the address of Cognito's login pages, or the word off:${local.start_line}${join(local.start_line, [for login in local.wrong : local.name[login]])}"
+    error_message = "This has to be a test login of a user pool in the Region ${local.region}, as rdk publishes it: the pool's ID, the login's client ID and the address of its login pages, or the word off:${local.start_line}${join(local.start_line, [for login in local.wrong : local.name[login]])}"
   }
 }
 
