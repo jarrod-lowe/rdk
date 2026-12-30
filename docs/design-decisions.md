@@ -1514,6 +1514,11 @@ characters of its own: those of buckets, models, user pools and the deletion of 
   seconds what it may do, and it was never refused. CloudFormation attached `DeployPolicy` and shortened the role in the same
   second. The role then changed, deleted and made again what the moved statements allow, and was refused other projects' things.
 
+**Decision — a second managed policy, for websites (2026-12-30).** What the apply role may do with CloudFront, its
+firewalls and its pricing plans is in `WebPolicy` (`<project>-<environment>-rdk-web` by the default), and not in
+`DeployPolicy`, whose content stays as it is. It has 2,567 of 6,144 characters at the longest names, and domain names are to
+come. `KeepRdk` names it too. This one does raise `RolesVersion`, to 17, as the statements are new (DD-54).
+
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
 
@@ -2948,6 +2953,43 @@ one finding with `x-lint-ignore` and a reason.
 
 ---
 
+## DD-54 — A website from a bucket
+
+**Decision (the user's, 2026-12-30).** `kind: cdn` is a CloudFront distribution that serves the files of one bucket to everyone, over HTTPS. The
+design is `docs/superpowers/specs/2026-12-30-cdn-design.md`.
+
+- **Both definitions name each other**, `bucket` in the CDN's and `served_by` in the bucket's. One wrong name then stops `rdk apply`, and shows
+  nobody a bucket's files.
+- **The bucket's module stays the only owner of the bucket's policy.** It lets in that one distribution. The two modules use each other's outputs,
+  so the CDN gets one that does not wait for the policy.
+- **CloudFront's Free plan is the default**, as a flood then costs nothing there. A policy (`policy/cdn`) can choose pay-as-you-go by type of environment,
+  as AWS allows three Free plans in an account.
+- **A path whose last part has a dot is a file, and any other can be the start page.** A CloudFront function applies that. CloudFront's own error pages
+  would show the start page for a missing script too.
+- **The headers and the cache are AWS's own policies**, with nothing to set. The Free plan takes no others.
+- **`rdk:deletable` is the protection**, as for queues. The pipeline also stops the plan (`check-deletions.sh`), as Terraform would turn the CDN off before
+  AWS refused to delete it.
+- **`RolesVersion` is 17**, with the new managed policy `WebPolicy` (DD-22). 15 is the test login's (DD-49).
+
+**Not chosen.** A field of the bucket alone, or of the CDN alone, that opens the bucket. S3's own websites, which have no HTTPS. A firewall on
+pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
+
+**Residual risk / still open.**
+
+- **Leaving the Free plan takes a wait of 60 seconds** in the deployment. CloudFront learned after 10 to 13 seconds that a plan had ended, and Terraform
+  can't try again. If it ever takes longer, that deployment fails and the next one works.
+- **AWS cannot hold origin access controls and plans to a project.** The apply role could end another project's Free plan, and that site would then
+  be charged by use.
+- **A fourth Free plan in an account fails in the deployment**, and rdk cannot tell before. The bucket's policy waits for the plan, so a new site
+  stays closed. The CDN and its firewall exist by then, and are charged by use until the plan is changed or they are deleted. A CDN that was
+  already open on pay-as-you-go stays open if its move to the Free plan is refused.
+- **A CDN whose creation fails halfway needs a person**, who deletes it in the console. The other parts are made again by the next deployment.
+- **The apply role can read any CloudWatch metric in the account** (`cloudwatch:GetMetricData`), as AWS asks for that before it starts a plan. They are
+  numbers only.
+- **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
+
+---
+
 ## DD-56 — An API route that is open on purpose, and the user pool's details for a function
 
 **Decision (the user's, 2026-12-30).** A function can connect to a `user-pool` of its own project and name some of its apps, as in
@@ -3015,6 +3057,7 @@ otherwise copy them by hand. A function can now tell the app.
 | — An alarm that nobody gets (new) | DD-47: `bootstrap.sh` makes the topic, and the pipeline warns while it has no confirmed subscriber; residual: nothing looks between two runs |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
+| — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |

@@ -26,7 +26,7 @@ func TestABucketsRulesAreKnownInThePlan(t *testing.T) {
 	writeFiles(t, work, map[string]string{".rdk/build/importer.zip": "not really a zip"})
 	dir := filepath.Join(work, apply.ManagedDir, "terraform")
 	writeFiles(t, dir, map[string]string{
-		"test_override.tf.json": strings.ReplaceAll(sizesOverride, "ENDPOINT", server.URL),
+		"test_override.tf.json": sizesOverride,
 		"deployment.json":       `{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}`,
 	})
 	initTerraform(t, tf, dir)
@@ -44,7 +44,9 @@ func TestABucketsRulesAreKnownInThePlan(t *testing.T) {
 	for env, old := range map[string]int{"dev": 7, "prod": 30} {
 		runTerraform(t, tf, dir, "workspace", "new", env)
 		plan := "p-" + env + ".tfplan"
-		runTerraform(t, tf, dir, "plan", "-input=false", "-refresh=false", "-out="+plan, "-var-file=environments/"+env+".tfvars.json", "-var-file=deployment.json")
+		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-refresh=false", "-out="+plan, "-var-file=environments/"+env+".tfvars.json", "-var-file=deployment.json"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
 		out, err := terraformOutput(terraformCommand(tf, dir, "show", "-json", plan))
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)

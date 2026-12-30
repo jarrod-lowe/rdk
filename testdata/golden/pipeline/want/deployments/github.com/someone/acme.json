@@ -54,7 +54,8 @@
         "RepositoryOwner": "someone",
         "RepositoryOwnerId": "9200000002",
         "RolePath": "/rdk/acme/dev/",
-        "StateBucket": "someone-state-333333333333-eu-west-1-an"
+        "StateBucket": "someone-state-333333333333-eu-west-1-an",
+        "WebPolicyName": "acme-dev-rdk-web"
       },
       "state_bucket": "someone-state-333333333333-eu-west-1-an"
     },
@@ -84,7 +85,8 @@
         "RepositoryOwner": "someone",
         "RepositoryOwnerId": "9200000002",
         "RolePath": "/rdk/acme/prod/",
-        "StateBucket": "someone-state-444444444444-eu-west-2-an"
+        "StateBucket": "someone-state-444444444444-eu-west-2-an",
+        "WebPolicyName": "acme-prod-rdk-web"
       },
       "state_bucket": "someone-state-444444444444-eu-west-2-an"
     },
@@ -112,7 +114,8 @@
         "RepositoryOwner": "someone",
         "RepositoryOwnerId": "9200000002",
         "RolePath": "/rdk/acme/stage/",
-        "StateBucket": "someone-state-333333333333-eu-west-1-an"
+        "StateBucket": "someone-state-333333333333-eu-west-1-an",
+        "WebPolicyName": "acme-stage-rdk-web"
       },
       "state_bucket": "someone-state-333333333333-eu-west-1-an"
     }

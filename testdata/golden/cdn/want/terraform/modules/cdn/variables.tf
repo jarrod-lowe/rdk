@@ -1,0 +1,47 @@
+variable "function_name" {
+  type        = string
+  description = "Name of the CloudFront function that says what a path means."
+}
+
+variable "access_name" {
+  type        = string
+  description = "Name of the origin access control, with which the CDN signs what it asks of the bucket."
+}
+
+variable "firewall_name" {
+  type        = string
+  description = "Start of the firewall's name (AWS WAF), of up to 101 characters. There is one only on the Free plan."
+}
+
+variable "description" {
+  type        = string
+  description = "What this CDN is for."
+}
+
+variable "bucket_domain_name" {
+  type        = string
+  description = "The bucket's own domain name, in its Region."
+}
+
+variable "unknown_paths" {
+  type        = string
+  description = "What a path that is not a file gets: not-found or start-page."
+}
+
+variable "plan" {
+  type        = string
+  default     = "free"
+  description = "How the CDN is paid for: free or pay-as-you-go."
+}
+
+variable "requests_per_address" {
+  type        = number
+  default     = 2000
+  description = "The most requests that one address may make in 5 minutes. On the Free plan only."
+}
+
+variable "deletion_protection" {
+  type        = bool
+  default     = true
+  description = "Whether a deployment that would delete the CDN is refused."
+}
