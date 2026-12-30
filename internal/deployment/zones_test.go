@@ -46,6 +46,10 @@ func TestCheckZones(t *testing.T) {
 		return map[string]DNSZone{"main": z}
 	}
 	const dev = " environments.dev.dns_zones.main"
+	bare := func(z *DNSZone) { z.Names = map[string]string{"site": "example.com"} }
+	twoNames := func(first, second string) []ViewName {
+		return []ViewName{loginOf("people", first), loginOf("others", second)}
+	}
 	many := func(n int) (out []ViewName) {
 		for i := range n {
 			out = append(out, loginOf(fmt.Sprintf("p%d", i), fmt.Sprintf("a-name-of-thirty-letters-or-so%d", i)))
@@ -77,11 +81,14 @@ func TestCheckZones(t *testing.T) {
 		"a role of another partition": {dev: role(func(z *DNSZone) { z.ReadRole = strings.Replace(readRole, "aws", "aws-cn", 1) }), prod: none, want: []string{diag.CodeDeploymentZoneRole + dev + ".read_role"}, says: "aws-cn"},
 		"a full name that nothing asks for": {dev: one(func(z *DNSZone) { z.Names = map[string]string{"signin": "signin.example.net"} }), prod: none,
 			want: []string{diag.CodeDomainNameUnknown + dev + ".names.signin"}, says: "it is asked for login"},
-		"one name in two environments": {dev: one(func(*DNSZone) {}), prod: one(func(*DNSZone) {}), want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: `and so is the name "login" of the zone "main" in "dev"`},
-		"inside another": {dev: one(func(*DNSZone) {}), prod: one(func(z *DNSZone) { z.Domain = "login.example.com" }),
-			want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: "is login.login.example.com, which is inside login.example.com"},
-		"around another": {dev: one(func(z *DNSZone) { z.Domain = "login.example.com" }), prod: one(func(*DNSZone) {}),
-			want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: "is inside it"},
+		"one name in two environments":              {dev: one(func(*DNSZone) {}), prod: one(func(*DNSZone) {}), want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: `and so is the name "login" of the zone "main" in "dev"`},
+		"inside another's, in the next environment": {dev: one(func(*DNSZone) {}), prod: one(func(z *DNSZone) { z.Domain = "login.example.com" })},
+		"around another's, in the next environment": {dev: one(func(z *DNSZone) { z.Domain = "login.example.com" }), prod: one(func(*DNSZone) {})},
+		"one inside the other, in one environment":  {uses: twoNames("site", "login"), dev: one(bare), prod: none},
+		"the other way round":                       {uses: twoNames("login", "site"), dev: one(bare), prod: none},
+		"one inside the other, by role":             {uses: twoNames("site", "login"), dev: role(bare), prod: none},
+		"twice, with one inside it": {uses: append(twoNames("site", "login"), loginOf("staff", "staff")), dev: one(func(z *DNSZone) { z.Names = map[string]string{"site": "example.com", "staff": "example.com"} }), prod: none,
+			want: []string{diag.CodeDomainNameTwice + dev}, says: `the name "staff" of the zone "main" in "dev" is example.com, and so is the name "site"`},
 		"the same end, and not inside": {dev: one(func(*DNSZone) {}), prod: one(func(z *DNSZone) { z.Names = map[string]string{"login": "prod-login.example.com"} })},
 		"63 characters":                {dev: one(func(z *DNSZone) { z.Domain = strings.Repeat("a", 53) + ".com"; z.Names = nil }), prod: none},
 		"64 characters": {dev: one(func(z *DNSZone) { z.Domain = strings.Repeat("a", 54) + ".com" }), prod: none,
@@ -117,6 +124,30 @@ func TestCheckZones(t *testing.T) {
 				t.Errorf("want %q in %+v", tt.says, got[0])
 			}
 		})
+	}
+}
+
+// Two zones can have names inside each other, in whichever order, and still no name twice.
+func TestCheckTwoZonesWithOneInsideTheOther(t *testing.T) {
+	uses := []ViewZone{{Name: "main", Uses: []ViewName{loginOf("people", "login")}}, {Name: "other", Uses: []ViewName{loginOf("staff", "login")}}}
+	zone := func(full string) DNSZone {
+		z := ours()
+		z.Names = map[string]string{"login": full}
+		return z
+	}
+	for _, c := range []struct {
+		main, other string
+		want        []string
+	}{
+		{"example.com", "login.example.com", nil},
+		{"login.example.com", "example.com", nil},
+		{"example.com", "example.com", []string{diag.CodeDomainNameTwice + " environments.dev.dns_zones.other"}},
+	} {
+		none := DNSZone{Type: ZoneNone}
+		f := zoneFile(map[string]DNSZone{"main": zone(c.main), "other": zone(c.other)}, map[string]DNSZone{"main": none, "other": none})
+		if got := Check(f, View{Environments: checkView.Environments, Zones: uses}); !reflect.DeepEqual(codes(got), c.want) {
+			t.Errorf("%s and %s: %+v, want %q", c.main, c.other, got, c.want)
+		}
 	}
 }
 

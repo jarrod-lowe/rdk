@@ -1417,7 +1417,8 @@ environments:
   choose another name if so.
 - **The plan uses the `read_role`, and a deployment the `write_role`,** so they cannot be the same role. Terraform asks for a session with
   the write role that can change only this environment's names.
-- **A name can be used once,** and none can be inside another, such as `a.login.example.com` beside `login.example.com`.
+- **A name can be used once,** in all environments together. One name can be inside another: production can have `example.com`, and development
+  `dev.example.com`, in one zone or in two.
 - **To change or remove a name,** change the files and run `rdk apply`. An administrator then runs `bootstrap.sh`, and `dns-roles.sh` too for
   `by-role`, which let the pipeline use the new name, and the old one while it has a record. Deploy, and run them
   again to drop the old name. While the pool has deletion protection the pipeline stops such a change, as people's passkeys go with the name.

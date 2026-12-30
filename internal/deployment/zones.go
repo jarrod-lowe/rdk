@@ -210,30 +210,23 @@ func zoneSettings(z DNSZone) []wrongSetting {
 // madeName is a full name that this deployment makes.
 type madeName struct{ full, env, zone, asked, field string }
 
-// clashes reports each full name that is there twice, or inside another. The records that prove a
-// name are _x.<name>, so the one who may make those of the outer name could reach the inner one.
+// clashes reports each full name that is there twice. One name may be inside another: see
+// bootstrap.ProofPrefix.
 func clashes(file string, made []madeName) []diag.Diagnostic {
 	var out []diag.Diagnostic
 	says := func(m madeName) string {
 		return fmt.Sprintf("the name %q of the zone %q in %q", m.asked, m.zone, m.env)
 	}
-	for i, m := range made {
-		for _, first := range made[:i] {
-			summary := ""
-			switch {
-			case m.full == first.full:
-				summary = fmt.Sprintf("%s is %s, and so is %s", says(m), m.full, says(first))
-			case strings.HasSuffix(m.full, "."+first.full):
-				summary = fmt.Sprintf("%s is %s, which is inside %s, %s", says(m), m.full, first.full, says(first))
-			case strings.HasSuffix(first.full, "."+m.full):
-				summary = fmt.Sprintf("%s is %s, and %s, %s, is inside it", says(m), m.full, first.full, says(first))
-			default:
-				continue
-			}
-			out = append(out, diag.Diagnostic{Code: diag.CodeDomainNameTwice, File: file, Field: m.field, Summary: summary,
-				Hint: fmt.Sprintf("each name has to be its own, and not inside another: give one of them another domain, or names: { %s: <full name> }", m.asked)})
-			break
+	seen := map[string]madeName{}
+	for _, m := range made {
+		first, twice := seen[m.full]
+		if !twice {
+			seen[m.full] = m
+			continue
 		}
+		out = append(out, diag.Diagnostic{Code: diag.CodeDomainNameTwice, File: file, Field: m.field,
+			Summary: fmt.Sprintf("%s is %s, and so is %s", says(m), m.full, says(first)),
+			Hint:    fmt.Sprintf("each name has to be its own: give one of them another domain, or names: { %s: <full name> }", m.asked)})
 	}
 	return out
 }
