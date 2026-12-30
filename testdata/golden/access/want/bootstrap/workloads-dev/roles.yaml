@@ -407,6 +407,28 @@ Resources:
         Effect: Deny
         Action: sts:AssumeRole
         NotResource: !Ref DnsReadRoles
+   - PolicyName: live-updates
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+      - Sid: ReadLiveUpdates
+        Effect: Allow
+        Action:
+        - appsync:GetApi
+        - appsync:GetChannelNamespace
+        - appsync:ListTagsForResource
+        Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+        Condition:
+         StringEqualsIfExists:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - Sid: ReadLiveSources
+        Effect: Allow
+        Action: appsync:GetDataSource
+        Resource: !Sub
+        - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
+        - P: !Join [_, !Split ["-", !Ref Project]]
+          E: !Join [_, !Split ["-", !Ref Environment]]
    - PolicyName: published-addresses
      PolicyDocument:
       Version: "2012-10-17"
@@ -473,6 +495,59 @@ Resources:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ReadLiveUpdates
+      Effect: Allow
+      Action:
+      - appsync:GetApi
+      - appsync:GetChannelNamespace
+      - appsync:ListTagsForResource
+      Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+      Condition:
+       StringEqualsIfExists:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: CreateLiveUpdates
+      Effect: Allow
+      Action: appsync:CreateApi
+      Resource: "*"
+      Condition:
+       StringEquals:
+        aws:RequestTag/rdk:project: !Sub ${Project}
+        aws:RequestTag/rdk:environment: !Sub ${Environment}
+    - Sid: ChangeOwnLiveUpdates
+      Effect: Allow
+      Action:
+      - appsync:DeleteApi
+      - appsync:TagResource
+      - appsync:UntagResource
+      - appsync:UpdateApi
+      Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ChangeOwnLiveChannels
+      Effect: Allow
+      Action:
+      - appsync:CreateChannelNamespace
+      - appsync:DeleteChannelNamespace
+      - appsync:UpdateChannelNamespace
+      Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ChangeOwnLiveSources
+      Effect: Allow
+      Action:
+      - appsync:CreateDataSource
+      - appsync:DeleteDataSource
+      - appsync:GetDataSource
+      - appsync:UpdateDataSource
+      Resource: !Sub
+      - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
+      - P: !Join [_, !Split ["-", !Ref Project]]
+        E: !Join [_, !Split ["-", !Ref Environment]]
     - Sid: ProfileModels
       Effect: Allow
       Action: bedrock:CreateInferenceProfile
@@ -1094,6 +1169,18 @@ Resources:
       Effect: Allow
       Action: execute-api:Invoke
       Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+    - Sid: SendLiveUpdates
+      Effect: Allow
+      Action: appsync:EventPublish
+      Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
+    - Sid: AskOwnFunctions
+      Effect: Allow
+      Action: lambda:InvokeFunction
+      Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: LogInTests
       Effect: Allow
       Action:
@@ -1136,7 +1223,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "18"
+  Value: "29"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1150,7 +1237,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "c3e371773a01e83b7e23ba0f61da608948138b5c0efd2f1a93d4c67ac1dca4c6"
+  Value: "32caa34de04aab6f914ad148208cb25adc9d7f4666e7f1389f3cc88b27970512"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1158,6 +1245,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "3df6c18ec777b969a6289077530bed2ff3486efd5744bcf091127451a12e7e95"
+  Value: "c222348ba68389ef0807d083dd2489d4923a4d4089de70b46a6725ab7e001ed9"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

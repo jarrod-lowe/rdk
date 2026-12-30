@@ -1194,6 +1194,126 @@ Without the first step the deployment fails, and both queues stay with their mes
 definition back and deploy, and it goes on. A new name for a queue takes the same two steps, and so does removing its `function`, as that deletes
 the set-aside queue. The plan in the pull request warns of each.
 
+## Tell open pages what changed
+
+An open web page can hear at once that something happened, without asking again and again. `rdk/live.yaml` makes an address of AWS
+AppSync Events, which pages connect to and functions send to:
+
+```yaml
+kind: live-updates
+name: live
+description: Tells open pages which notes changed
+user_pool: people
+scope: api
+function: may-listen
+channels:
+  notes:
+    description: Notes that changed, of one person
+    values: [person]
+    message: { type: NotesChanged }
+```
+
+And `rdk/may-listen.yaml` is the function that decides who may listen:
+
+```yaml
+kind: lambda
+name: may-listen
+description: Decides who may hear of whose notes
+```
+
+- **A listener needs a login token** of a [`user-pool`](#let-people-log-in) in the same project, with the one `scope` that you name.
+- **`values` says whose updates a channel has,** in one to three names. Here each person has a channel of their own.
+- **One definition makes one address,** so a page needs one connection for all its channels.
+- **The function has no `input` or `output`,** and nothing else can call it: no API, no queue and no other `live-updates`.
+- **The name in AWS,** `<project>-<environment>-<name>`, can have 50 characters, and `rdk apply` refuses a longer one.
+
+### Decide who may listen
+
+Each channel has a method, in a file that rdk makes once, and that is then yours. Until you write it, it refuses everyone. In
+`handlers/may-listen/`, this is `notes_channel.go`:
+
+```go
+package maylisten
+
+import (
+	"context"
+
+	"github.com/acme/notes/rdk-managed/channels/may-listen"
+	"github.com/acme/notes/rdk-managed/live"
+)
+
+func (h *Handler) Notes(ctx context.Context, l live.Listener[channels.NotesChannel]) (live.Answer, error) {
+	if l.Channel.Person == l.Login.Subject {
+		return live.Allow, nil
+	}
+	return live.Refuse, nil
+}
+```
+
+- **`l.Login` is who asks,** with the same fields as [in an API](#let-people-in-with-a-login-token). AWS and rdk have checked the token, which your
+  code never gets.
+- **`l.Channel` is what they ask for.** They chose it, so compare it with what is theirs.
+- **An error refuses too,** and so does a crash or a timeout. Each sets off the function's alarm. The log has the text of your error, so
+  leave the person and the channel out of it.
+- **With [`limits`](#let-each-caller-reach-only-what-is-theirs),** the method has one more argument, and a value can come from the token, or
+  [from the caller's own rows](#let-each-caller-reach-only-their-own-rows).
+
+### Send a message
+
+You write what a message has. In `handlers/live/`, this is `notes_changed_type.go`:
+
+```go
+package live
+
+type NotesChanged struct {
+	IDs []string `json:"ids"`
+}
+```
+
+A function that has `live: [{ profile: send }]` under `connections` can send. rdk writes a client for it, in the package
+`rdk-managed/live-updates/live`:
+
+- In `New`, `live.NewFromConfig(cfg)` makes it, of the same `cfg` as AWS's own clients.
+- Then `client.SendNotes(ctx, person, live.NotesChanged{IDs: ids})` sends to everyone who listens to that person's channel.
+- **It tries up to three times, for about two seconds.** An error means that the message may not have arrived. Mostly it is best to log that
+  and go on.
+- **A message can be lost, come twice, or come out of order.** So a page also has to catch up by itself, such as when it connects again.
+- **A value has 1 to 50 letters, digits and dashes.** Anything else is refused before it is sent.
+- **A function with `limits` can send to every channel of the definition,** whoever its caller is. AWS cannot narrow that to one channel. So no
+  limit names `live`, and your code must give the right value. Make the client there of the `cfg` that a limit gives, for one call.
+
+### Listen in a page
+
+`profile: address` under `connections` gives a function the address and nothing more, to pass on to a page. Both profiles give three
+variables: `LIVE_URL` is where a page connects, `LIVE_HOST` is the name that its token is for, and `LIVE_CHANNELS` is how each
+channel begins. A page listens to that, then `/notes/`, and then the person. `kind: published-addresses` can publish the same three. AWS
+describes [the messages of the WebSocket](https://docs.aws.amazon.com/appsync/latest/eventapi/event-api-websocket-protocol.html).
+rdk writes no code for the page.
+
+A page sends its access token when it connects, and again for each channel. An ID token can connect, but hears nothing. Nobody can listen
+with a `*`, or send with a login token.
+
+To start listening takes about half a second, and 3 to 4 seconds if the function that decides was idle and has to start, at the default
+memory. If that is too slow, give the function more memory.
+
+### Losing access
+
+**Your method runs once, when a page starts to listen.** Someone who loses access, logs out, or whose token expires keeps getting
+messages for as long as the connection stays open. AWS ends it after 24 hours at most. So:
+
+- **Send only what does little harm if someone sees it late,** such as IDs, and never content. The page gets the content from your API, which
+  checks again.
+- **When someone loses access, change the value in the channel's name,** and send to the new one from then on.
+- **Close the connection when the person logs out.** That is for the code of the page to do.
+
+Keep an eye on Terraform of your own, too. AWS lets a project that knows the ID of another project's API add a namespace to it, but not
+change or read what is there.
+
+### What live updates cost
+
+AWS charges for use, with nothing fixed. A million operations cost US$1, and a million minutes of connection US$0.08. An operation is a
+connection, a request to listen, a check, or a message in or out. A page that is open all month costs less than US$0.01.
+
 ## Let people log in
 
 `rdk/people.yaml` makes a user pool of Amazon Cognito's, with the apps that people log in to:
@@ -1677,7 +1797,7 @@ model's ID.
 
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API and queue by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue and `live-updates` by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -1685,6 +1805,7 @@ of each has names and numbers only.
 | A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
 | An API | It gives one answer in the 500s in 5 minutes |
 | A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
+| Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 
 - **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
   sends nothing new, until that queue is empty again. A new alarm also sends one that says OK, which can take longer for the one
@@ -1745,7 +1866,7 @@ alarms:
     oldest_minutes: { default: 60, prod: 30 }
 ```
 
-A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda` or a `policy/http-api` the limit is `errors`, how many in 5
+A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, a `policy/http-api` or a `policy/live-updates` the limit is `errors`, how many in 5
 minutes. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
@@ -1856,11 +1977,12 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
 - **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
-- **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn` or a module of your own. A bucket,
+- **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn`, a `live-updates` or a module of your own. A bucket,
   a table, a function and an AI model belong to their own project.
-- **An API, a queue, a user pool and a CDN need only `target`**, and have no `values` to choose. An API publishes `url` and
+- **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
-  pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. A CDN publishes `url`.
+  pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. A CDN publishes `url`, and a
+  `live-updates` publishes `url`, `host` and `channels`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
   `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.
 

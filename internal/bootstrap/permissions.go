@@ -71,15 +71,15 @@ const (
 	// others comes, in the policy that both have.
 	everyParameter  = parameterDenial + "                  - ssm:GetParameter\n"
 	parameterDenial = "              - Sid: NeverReadUnpublished\n                Effect: Deny\n                Action:\n"
-	// onlyToLambda goes from PassOwnRoles when there are permissions: whichever service a
+	// onlyToOurs, the services that rdk's kinds give a role to, goes from PassOwnRoles when there are permissions: whichever service a
 	// module gives a role to, making the thing that uses it takes a statement that an
 	// administrator approved. The role has the boundary as before.
-	onlyToLambda = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: lambda.amazonaws.com\n"
+	onlyToOurs = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: [appsync.amazonaws.com, lambda.amazonaws.com]\n"
 )
 
 // BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
 // environment with the longest names. A test counts them.
-const BoundaryOwn = 3179
+const BoundaryOwn = 3683
 
 // BoundarySize is the length of the boundary with the access, in that environment.
 func BoundarySize(access perm.Access) (int, error) {
@@ -126,7 +126,7 @@ func templateWith(policy perm.Policy) ([]byte, error) {
 		return rolesTemplate, nil
 	}
 	text := string(rolesTemplate)
-	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToLambda, afterRead} {
+	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToOurs, afterRead} {
 		if strings.Count(text, at) != 1 {
 			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
 		}
@@ -140,7 +140,7 @@ func templateWith(policy perm.Policy) ([]byte, error) {
 			return nil, err
 		}
 		text = strings.Replace(text, beforeBoundary, own+beforeBoundary, 1)
-		text = strings.Replace(text, onlyToLambda, "", 1)
+		text = strings.Replace(text, onlyToOurs, "", 1)
 		reads := "          # What this repository's definitions add, by their permissions. Both roles have it.\n"
 		for _, s := range policy.Reads() {
 			statement, err := s.Template("          ")

@@ -101,7 +101,7 @@ These only warn:
 
 ## The roles
 
-`RolesVersion` 18. New permissions of the apply role go in `WebPolicy`, and those of the plan role in its inline policy.
+`RolesVersion` 29. New permissions of the apply role go in `WebPolicy`, and those of the plan role in its inline policy.
 
 | Who | May | On |
 | --- | --- | --- |

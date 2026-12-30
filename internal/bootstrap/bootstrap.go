@@ -126,13 +126,14 @@ func hashOf(b []byte) string {
 // login token (DD-46). Version 12's can neither make an alarm nor read one (DD-47). Versions
 // 13's and 14's can neither replace the first secret of a test login nor let the tests of a
 // deployment make one (DD-49). Version 15's cannot make the open route for an API's document
-// (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Version 17's know nothing
-// of domain names: no certificate, no record and no role that reaches a zone elsewhere (DD-55).
-//
-// The topics for alarms that each environment names did not raise it (DD-58): roles from before
-// cannot read such a topic, which only the pipeline's check of its subscribers does, and that then
-// says so.
-const RolesVersion = 18
+// (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Nor did the topics for
+// alarms that each environment names raise it (DD-58): roles from before cannot read such a
+// topic, which only the pipeline's check of its subscribers does, and that then says so.
+// Version 17's can neither make live updates nor read them, and its boundary refuses a function
+// that sends one (DD-60). Version 23's know nothing of domain names: no certificate, no record
+// and no role that reaches a zone elsewhere (DD-55). Nothing here has the numbers from 18 to 22,
+// and from 24 to 28.
+const RolesVersion = 29
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

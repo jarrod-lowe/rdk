@@ -117,7 +117,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "dnszone", "dynamodbtable", "lambda", "publishedaddresses", "queue", "s3bucket", "userpool"} {
+	for _, kind := range []string{"alarms", "cdn", "dnszone", "dynamodbtable", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "userpool"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
@@ -133,6 +133,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 		}
 	}
 	slices.Sort(want)
+	want = slices.Compact(want) // more than one kind has a role, and an alarm
 	_, list, _ := strings.Cut(string(b), "def rdks: [")
 	list, _, _ = strings.Cut(list, "]")
 	var got []string

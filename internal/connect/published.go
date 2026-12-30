@@ -75,7 +75,7 @@ func Published(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (
 			}
 			from := publishable(t, lookup)
 			if from.Empty() {
-				hint := "publish an entry point that you mean for other projects, such as an http-api, a queue, a user-pool, a cdn, or an output of a module of your own (kind: terraform)"
+				hint := "publish an entry point that you mean for other projects, such as an http-api, a queue, live-updates, a user-pool, a cdn, or an output of a module of your own (kind: terraform)"
 				if len(sources) > 0 {
 					hint += "; what can be a target here: " + strings.Join(sources, ", ")
 				}
