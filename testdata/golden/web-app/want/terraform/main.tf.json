@@ -13,6 +13,9 @@
   },
   "resource": {
     "terraform_data": {
+      "app_settings_web": {
+        "input": "${try(var.app_settings[\"web\"], null)}"
+      },
       "workspace_guard": {
         "lifecycle": {
           "precondition": {
