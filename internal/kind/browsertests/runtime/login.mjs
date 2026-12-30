@@ -197,13 +197,14 @@ export const standIn = (address, token, { now = Date.now, say = console.log } = 
   const pages = { "/oauth2/authorize": authorize, "/logout": logout };
   const calls = { "/oauth2/token": exchange, "/oauth2/revoke": revoke };
   // As Cognito has it, for scripts of any site. A page has none, so a script cannot read one.
-  const cors = { "access-control-allow-origin": "*" };
+  // It names the site that asks, and lets it send cookies.
+  const cors = ({ origin }) => origin && { "access-control-allow-origin": origin, "access-control-allow-credentials": "true", vary: "Origin" };
 
   const answer = async (request, response) => {
     const { pathname, searchParams } = new URL(request.url, address);
     const page = Object.hasOwn(pages, pathname) && pages[pathname];
     const call = Object.hasOwn(calls, pathname) && calls[pathname];
-    const headers = { "cache-control": "no-store", ...(call && cors) };
+    const headers = { "cache-control": "no-store", ...(call && cors(request.headers)) };
     const send = (status, more = {}, body = "") => response.writeHead(status, { ...headers, ...more }).end(body);
     try {
       if (call && request.method === "OPTIONS") {
