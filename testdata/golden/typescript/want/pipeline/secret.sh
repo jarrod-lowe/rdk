@@ -127,7 +127,7 @@ set_on() {
 # read_value sets value to the new value as a string of JSON in ASCII, so that bash keeps all
 # of it, and checks it.
 read_value() {
-  local typed='' bad
+  local typed='' bad more=
   if [ -t 0 ]; then
     # Before the question, and not with read -s: that would show what comes in between.
     terminal=$(stty -g) || stop "could not keep the terminal from showing the value: use a pipe"
@@ -135,9 +135,14 @@ read_value() {
     stty -echo || stop "could not keep the terminal from showing the value: use a pipe"
     printf 'The value of %s in %s (it does not show what you type or paste): ' "$secret" "$name" >&2
     IFS= read -r typed || true
+    # That is one line. The others of a paste have to go before the terminal shows things again:
+    # the shell would run them as commands, and remember them. Half a second without any is the end.
+    stty -icanon min 0 time 5 || stop "could not see whether there is more than one line: use a pipe. Close this terminal now: it can still have a part of the value"
+    while [ "$(dd bs=4096 count=1 2>/dev/null | wc -c)" -gt 0 ]; do more=yes; done
     stty "$terminal"
     trap - EXIT
     echo >&2
+    [ -z "$more" ] || stop "that was more than one line: use a pipe, as in $this set $options < file. Nothing is changed"
     value=$(printf '%s' "$typed" | as_json) || stop "could not read the value"
     # A terminal gives a program no more than that of one line, and drops the rest.
     [ "$(printf '%s' "$value" | jq utf8bytelength)" -lt 1000 ] ||

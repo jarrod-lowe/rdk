@@ -49,6 +49,8 @@ account.
   history that the CLI can keep of what it sends at `/dev/null`.
 - **Line breaks at the end are dropped, and all else is kept.** The value is text of up to 65,536 bytes. One that is empty or not text is refused. So is one with Windows line breaks,
   which the AWS CLI would change when it reads the pipe.
+- **A paste of several lines at a terminal is refused,** and what is left of it is thrown away. Else the shell would run the other lines as commands, and
+  keep them in its history.
 - **A terminal gives a program about 1,000 bytes for a line,** so a longer one has to come from a pipe.
 - **`set` asks before it replaces a value,** and says if an old one would be lost. In a pipe it wants `--replace`.
 - **No command reads the value.**

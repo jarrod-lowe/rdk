@@ -1609,7 +1609,7 @@ value, on their own computer, in a checkout of the repository:
 rdk-managed/pipeline/secret.sh set test push-key
 ```
 
-It asks for the value, and does not show it. Or it takes the value from a pipe, for one of several lines or a long one:
+It asks for the value, and does not show it. That is for one line. A value of several lines, or a long one, has to come from a pipe:
 
 ```sh
 rdk-managed/pipeline/secret.sh set test push-key < key.pem

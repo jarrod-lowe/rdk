@@ -267,7 +267,8 @@ func TestSecretScriptAtATerminal(t *testing.T) {
 		t.Helper()
 		// script gives the terminal's text as it comes, and exits as the command does.
 		line := s.command(nil, "set", "dev", "push-key")
-		cmd := exec.Command("script", "-qec", "'"+strings.Join(line.Args, "' '")+"'", "/dev/null")
+		// What the script leaves in the terminal, a shell would run and show.
+		cmd := exec.Command("script", "-qec", "'"+strings.Join(line.Args, "' '")+"'; code=$?; stty -icanon -echo min 0 time 5; [ -z \"$(dd bs=4096 count=1 2>/dev/null)\" ] || echo LEFT-OVER; exit $code", "/dev/null")
 		cmd.Env = line.Env
 		in, err := cmd.StdinPipe()
 		if err != nil {
@@ -286,7 +287,7 @@ func TestSecretScriptAtATerminal(t *testing.T) {
 			n, err := shown.Read(b)
 			out.Write(b[:n])
 			if len(talk) > 0 && strings.Contains(out.String(), talk[0].prompt) {
-				if _, err := in.Write([]byte(talk[0].types + "\n")); err != nil {
+				if _, err := in.Write([]byte(talk[0].types)); err != nil {
 					t.Fatal(err)
 				}
 				talk = talk[1:]
@@ -296,22 +297,34 @@ func TestSecretScriptAtATerminal(t *testing.T) {
 			}
 		}
 		_ = cmd.Wait()
-		mustNotContain(t, "terminal", out.String(), "made-up")
+		mustNotContain(t, "terminal", out.String(), "made-up", "LEFT-OVER")
 		return cmd.ProcessState.ExitCode(), out.String()
 	}
 	const value = "(it does not show what you type or paste): "
-	if code, out := run(said{value, " made-up one\\ "}); code != 0 || s.values() != [2]string{" made-up one\\ ", ""} {
+	if code, out := run(said{value, " made-up one\\ \n"}); code != 0 || s.values() != [2]string{" made-up one\\ ", ""} {
 		t.Fatalf("%d, %q\n%s", code, s.values(), out)
 	}
-	if code, out := run(said{"Type yes: ", "no"}); code == 0 || s.values()[1] != "" || !strings.Contains(out, "nothing is changed") {
+	if code, out := run(said{"Type yes: ", "no\n"}); code == 0 || s.values()[1] != "" || !strings.Contains(out, "nothing is changed") {
 		t.Errorf("no: %d, %q\n%s", code, s.values(), out)
 	}
-	if code, out := run(said{"Type yes: ", "yes"}, said{value, "made-up two"}); code != 0 || s.values() != [2]string{"made-up two", " made-up one\\ "} {
+	if code, out := run(said{"Type yes: ", "yes\n"}, said{value, "made-up two\n"}); code != 0 || s.values() != [2]string{"made-up two", " made-up one\\ "} {
 		t.Errorf("yes: %d, %q\n%s", code, s.values(), out)
 	}
-	code, out := run(said{"Type yes: ", "yes"}, said{value, strings.Repeat("x", 1100)})
+	code, out := run(said{"Type yes: ", "yes\n"}, said{value, strings.Repeat("x", 1100) + "\n"})
 	if code == 0 || s.values()[0] != "made-up two" || !strings.Contains(out, "use a pipe") {
 		t.Errorf("too long for a terminal: %d, %q\n%s", code, s.values(), out)
+	}
+	// Only the first line of a paste would be the value, and the shell would get the others.
+	for name, paste := range map[string]string{
+		"several lines":                   "made-up a\nmade-up b\nmade-up c\n",
+		"no line break at the end":        "made-up a\nmade-up b",
+		"an empty line first":             "\nmade-up b\n",
+		"more than the terminal can hold": "made-up a\n" + strings.Repeat("made-up b\n", 300),
+	} {
+		code, out := run(said{"Type yes: ", "yes\n"}, said{value, paste})
+		if code == 0 || s.values()[0] != "made-up two" || !strings.Contains(out, "more than one line") {
+			t.Errorf("%s: %d, %q\n%s", name, code, s.values(), out)
+		}
 	}
 	mustContain(t, "terminal", out, "The old one that there is now, set on 2026-12-31 10:20, is then lost.")
 }
