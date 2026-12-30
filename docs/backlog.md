@@ -491,6 +491,17 @@ For a queue in custom Terraform, or a change to the kind:
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
 
+## Vector buckets: what is left
+
+`kind: vector-bucket` (DD-67) makes the bucket, and functions make the indexes. Not done:
+
+- **Indexes in YAML**, for a project that knows them beforehand. Terraform cannot set the fields for text search yet
+  (hashicorp/terraform-provider-aws, issue 51094 and pull request 51465). Most of an index's settings cannot be changed, so a changed
+  definition would delete it with its vectors, and that needs protection first.
+- **An encryption key of the project's own.** It has to be chosen when the bucket is made, and the functions, and S3 Vectors itself, need
+  to use it.
+- **Access logs**, which say who searched and changed what.
+
 ## CDNs: what is left
 
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
@@ -712,7 +723,7 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 41,969 of the 51,200 bytes that CloudFormation takes inline (with the dashboard, DD-62), and the rest is for what definitions ask
+- **Room in the roles' template.** It is at 43,705 of the 51,200 bytes that CloudFormation takes inline (with vector buckets, DD-67), and the rest is for what definitions ask
   for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## TypeScript for AppSync

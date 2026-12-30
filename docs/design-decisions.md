@@ -2048,7 +2048,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, and 26 since DD-63). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, and 35 since DD-67). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3395,6 +3395,41 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 
 ---
 
+## DD-67 — Vector buckets
+
+**Decision (the user's, 2026-12-30).** `kind: vector-bucket` makes an S3 Vectors bucket, for searches by meaning. Terraform makes the bucket, and the project's functions make,
+fill, search and delete the indexes in it. The design is `docs/superpowers/specs/2026-12-30-vector-bucket-design.md`.
+
+**Why.** It costs only what is used, with no server that runs all the time. Projects often need an index for each user or model, which only running code knows.
+
+- **There is nothing to choose** but a name and a description. S3's own encryption key is free. There is no `force_destroy`, as it deletes all vectors.
+- **Five profiles, and none is the default:** `search`, `fill`, `make-indexes`, `delete-indexes` and `list-indexes`. None is the obvious one, and an entry that lacks it is refused with all five
+  in the message.
+- **`search` can read vectors.** AWS asks for `GetVectors` when a search has a filter or returns what is stored with a vector.
+- **`index` holds a profile to one index, or to those whose names start so,** and works in `limits` (DD-37). It takes no variable of IAM's, and no `*` but at the end. AWS checks `ListIndexes` on
+  the bucket, so `rdk apply` refuses `index` with `list-indexes`, and `list-indexes` in a limit.
+- **A kind can now refuse a limit's entry** (`kind.LimitEntryChecker`), as the check of a connection did not see those.
+- **The apply role gets no action on an index.** IAM's `*` matches a slash, so the pattern for the project's buckets covers the indexes in them too. The four actions that it has are written out, and a test
+  tries each that is about an index. So no Terraform of rdk's can delete vectors.
+- **The boundary goes by the tags of the bucket,** `s3vectors:VectorBucketTag/<key>`, and not by `aws:ResourceTag`. An index that a function makes has no tags. Functions may not add any: whoever sets tags could pass one
+  thing off as another's.
+- **Neither deploy role reads a vector** (DD-34), nor the name of an index.
+- **`RolesVersion` is 35,** for every repository, as they share one template. The numbers from 27 to 34 were taken by other changes. At the longest names the boundary's own part is 560 characters longer
+  (4,655), the policy for reading 154 (5,250 of 6,144) and the inline policies of the apply role 201 (7,804 of 10,240). `roles.yaml` is at 43,705 of 51,200 bytes.
+
+**Not chosen.** Indexes in YAML: Terraform cannot set the fields for text search yet, and most changes to an index would replace it. OpenSearch Serverless, which is charged while nobody searches. Deletion
+protection by a tag, as for a queue: AWS refuses to delete a bucket with an index anyway.
+
+**Residual risk / still open.**
+
+- **The live test is still to come.** AWS documents the bucket's tags as a condition for each of these actions, and nothing here has measured it.
+- **AWS has no backups of vectors.** A function with `delete-indexes` or `fill` can lose them. The README says to keep what they were made from.
+- **An empty bucket goes with its definition,** without a second step.
+- **Nobody is told of an index that is no longer used.** It costs its storage until a function or a person deletes it.
+- No alarms, no graphs on the dashboard, and no connection from `deploy-tests`. What else is left is in the [backlog](backlog.md#vector-buckets-what-is-left).
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3438,6 +3473,7 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
+| — One person's search that finds another's things (new) | DD-67: `limits` hold a caller to an index of their own, and none may list the indexes; residual: only where the definition has a limit |
 | — A page that hears what is not for it (new) | DD-60: a check in Go for each channel, which refuses until it is written and whenever it fails; residual: it runs once, so someone who loses access hears more until the connection ends |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
 | — A page that is empty though its API works (new) | DD-63: the pipeline opens the site in a real browser after each deployment; residual: only in Chromium, and without Cognito's own login pages |

@@ -90,6 +90,7 @@
     "unmarshaler",
     "userhandler",
     "userpool",
+    "vectorbucket",
     "Winglang",
     "xrayconfig",
     "Yeoman"
