@@ -1482,13 +1482,36 @@ pass, and any one item in a field's list is enough. A field inside another is wr
 - **A queue gets events from the time that it connects,** and not older ones. With a new table, bus and queue, the table sends its first event only once the queue is ready.
 - **A filter can change 24 times in 24 hours,** which is AWS's limit.
 
-The function gets the message as from any queue, and `m.Body` is your type with the event's fields. Four more say where it came from:
+The function gets the message as from any queue, and `m.Body` is your type with the event's fields. In `handlers/review/`, this is `order_to_review_type.go`:
 
 ```go
-// Reviews handles one message of the queue reviews.
+package review
+
+type OrderToReview struct {
+	OrderID string `json:"orderId"`
+	Country string `json:"country"`
+	Total   struct {
+		Now float64 `json:"now"`
+		Was float64 `json:"was"`
+	} `json:"total"`
+}
+```
+
+Four more values say where the message came from, as here in `reviews_queue.go`:
+
+```go
+package review
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/acme/notes/rdk-managed/queue"
+)
+
 func (h *Handler) Reviews(ctx context.Context, m queue.Message[OrderToReview]) error {
 	slog.InfoContext(ctx, "to review", "event", m.Event, "change", m.Change, "id", m.EventID, "happened", m.HappenedAt)
-	return h.ask(ctx, m.Body.OrderID)
+	return nil
 }
 ```
 
