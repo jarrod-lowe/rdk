@@ -140,6 +140,7 @@ Another project makes these, under the names that this project's naming policy g
   - permissions boundary: `demo-dev-rdk-boundary`
   - read policy: `demo-dev-rdk-read`
   - deploy policy: `demo-dev-rdk-deploy`
+  - web policy: `demo-dev-rdk-web`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`

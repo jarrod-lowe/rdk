@@ -406,6 +406,11 @@ cloudformation:GetResource open it reads with the permissions of the role that a
 cloudformation:GetResourceRequestStatus settings
 cloudfront-keyvaluestore:GetKey open the provider manages the resource with it, and it returns a secret
 cloudfront-keyvaluestore:ListKeys open the provider manages the resource with it, and it returns a secret
+cloudfront:DescribeFunction settings
+cloudfront:GetDistribution open the provider manages the resource with it, and it returns a secret, if there is a header of one's own for the origin
+cloudfront:GetFunction open a function's code, which rdk's own module reads
+cloudfront:GetOriginAccessControl settings
+cloudfront:ListTagsForResource settings
 cloudfront:VerifyDnsConfiguration named
 cloudtrail:GetEventDataStoreData refused
 cloudtrail:GetQueryResults refused
@@ -603,6 +608,7 @@ omics:GetReadSet refused
 omics:GetReference refused
 opensearch:GetDirectQueryResult refused
 osis:ValidatePipeline named
+pricingplanmanager:GetSubscription settings
 profile:BatchGetProfile refused
 profile:GetProfileHistoryRecord refused
 profile:ListProfileObjects refused
@@ -723,6 +729,8 @@ transcribe:GetMedicalTranscriptionJob refused
 transcribe:GetTranscriptionJob refused
 wafv2:CheckCapacity named
 wafv2:GetSampledRequests refused
+wafv2:GetWebACL settings
+wafv2:ListTagsForResource settings
 wafv2:ValidateNetworkSecurityManagerRuleConfiguration named
 wafv2:ValidateNetworkSecurityManagerWebACLConfiguration named
 workdocs:GetDocumentVersion refused

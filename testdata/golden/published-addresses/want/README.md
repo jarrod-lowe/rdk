@@ -135,6 +135,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - permissions boundary: `demo-dev-rdk-boundary`
   - read policy: `demo-dev-rdk-read`
   - deploy policy: `demo-dev-rdk-deploy`
+  - web policy: `demo-dev-rdk-web`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`

@@ -162,6 +162,8 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 			"has ReadPolicyName for the environment dev that is not acme-dev-rdk-read"},
 		"the deploy policy is not the one rdk names": {func(d map[string]any) { param(d, "DeployPolicyName", "AdministratorAccess") },
 			"has DeployPolicyName for the environment dev that is not acme-dev-rdk-deploy"},
+		"the web policy is not the one rdk names": {func(d map[string]any) { param(d, "WebPolicyName", "AdministratorAccess") },
+			"has WebPolicyName for the environment dev that is not acme-dev-rdk-web"},
 		"the parameters' path is not the one rdk names": {func(d map[string]any) { param(d, "ParameterPath", "/payroll/") },
 			"has ParameterPath for the environment dev that is not /acme/dev/"},
 		"the addresses' path is not the one rdk names": {func(d map[string]any) { param(d, "PublishedPath", "/") },
@@ -228,7 +230,7 @@ func TestScriptTakesTheRoleNamesFromThePolicy(t *testing.T) {
 		e.PlanRole, e.ApplyRole = "reader-"+e.Name, "writer-"+e.Name
 	}
 	text := file(t, render(t, spec), "workloads-dev/bootstrap.sh")
-	if want := `ROLE_NAMES='{"dev":{"plan":"reader-dev","apply":"writer-dev","path":"/rdk/acme/dev/","boundary":"acme-dev-rdk-boundary","read":"acme-dev-rdk-read","deploy":"acme-dev-rdk-deploy","parameters":"/acme/dev/","published":"/published/dev/","project_published":"/published/dev/acme/"},"stage":{"plan":"reader-stage","apply":"writer-stage","path":"/rdk/acme/stage/","boundary":"acme-stage-rdk-boundary","read":"acme-stage-rdk-read","deploy":"acme-stage-rdk-deploy","parameters":"/acme/stage/","published":"/published/stage/","project_published":"/published/stage/acme/"}}'`; !strings.Contains(text, want) {
+	if want := `ROLE_NAMES='{"dev":{"plan":"reader-dev","apply":"writer-dev","path":"/rdk/acme/dev/","boundary":"acme-dev-rdk-boundary","read":"acme-dev-rdk-read","deploy":"acme-dev-rdk-deploy","web":"acme-dev-rdk-web","parameters":"/acme/dev/","published":"/published/dev/","project_published":"/published/dev/acme/"},"stage":{"plan":"reader-stage","apply":"writer-stage","path":"/rdk/acme/stage/","boundary":"acme-stage-rdk-boundary","read":"acme-stage-rdk-read","deploy":"acme-stage-rdk-deploy","web":"acme-stage-rdk-web","parameters":"/acme/stage/","published":"/published/stage/","project_published":"/published/stage/acme/"}}'`; !strings.Contains(text, want) {
 		t.Errorf("the script lacks %s", want)
 	}
 	for _, shape := range []string{"-rdk-plan", "-rdk-apply"} {

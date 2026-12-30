@@ -4,6 +4,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -98,6 +99,8 @@ func readCalls() []policyCase {
 		{"table", table, tableARN + "acme-dev-main", tableARN + "payroll"},
 		{"alarm", "cloudwatch:DescribeAlarms cloudwatch:ListTagsForResource", alarmARN + "acme-dev-api-errors", alarmARN + "payroll"},
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
+		{"function of a CDN", "cloudfront:DescribeFunction cloudfront:GetFunction cloudfront:ListTagsForResource", edgeARN + "acme-dev-site", edgeARN + "payroll"},
+		{"firewall", "wafv2:GetWebACL wafv2:ListTagsForResource", wallARN + "acme-dev-site/0f", wallARN + "payroll/0f"},
 	} {
 		out = append(out,
 			policyCase{"its " + own.name, true, own.actions, own.arn, ownTags},
@@ -139,6 +142,14 @@ func readCalls() []policyCase {
 		policyCase{"one of those that is gone", true, "lambda:GetEventSourceMapping", noARN, nil},
 		policyCase{"another project's", false, "lambda:GetEventSourceMapping lambda:ListTags", feedARN, otherTags},
 		policyCase{"another environment's", false, "lambda:GetEventSourceMapping lambda:ListTags", feedARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		// Terraform asks for a CDN again until it is gone.
+		policyCase{"its CDN", true, "cloudfront:GetDistribution cloudfront:ListTagsForResource", cdnARN, ownTags},
+		policyCase{"a CDN with no tags, or that is gone", true, "cloudfront:GetDistribution cloudfront:ListTagsForResource", cdnARN, nil},
+		policyCase{"another project's CDN", false, "cloudfront:GetDistribution cloudfront:ListTagsForResource", cdnARN, otherTags},
+		policyCase{"another environment's CDN", false, "cloudfront:GetDistribution", cdnARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"how a CDN signs", true, "cloudfront:GetOriginAccessControl", accessARN, nil},
+		policyCase{"how a CDN is paid for", true, "pricingplanmanager:GetSubscription", noARN, nil},
+		policyCase{"what else CloudFront and its firewalls have", false, "cloudfront:ListDistributions cloudfront:GetPublicKey cloudfront:GetRealtimeLogConfig wafv2:ListWebACLs wafv2:GetIPSet wafv2:GetSampledRequests pricingplanmanager:ListSubscriptions", "*", nil},
 		policyCase{"its API", true, "apigateway:GET", apiARN, ownTags},
 		policyCase{"what is in its API", true, "apigateway:GET", apiARN + "/stages/$default", ownTags},
 		policyCase{"an API that is gone", true, "apigateway:GET", apiARN, nil},
@@ -261,11 +272,23 @@ func TestBothRolesReadTheSameOfAlarms(t *testing.T) {
 	}
 }
 
+// And so is this, in the plan role and in WebPolicy.
+func TestBothRolesReadTheSameOfWebsites(t *testing.T) {
+	t.Parallel()
+	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
+	plan := inlinePolicy(t, doc, "PlanRole", "websites", f)
+	apply := slices.DeleteFunc(webStatements(t, doc, f), func(s map[string]any) bool { return !strings.HasPrefix(s["Sid"].(string), "Read") })
+	if len(plan) != 2 || !reflect.DeepEqual(plan, apply) {
+		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+	}
+}
+
 // Each action is there for a case, so that none is lost by accident.
 func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
 	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "alarms", f)...)
+	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "websites", f)...)
 	refused, calls := readRefused(), readCalls()
 	everyActionMatters(t, statements, func() bool {
 		return slices.ContainsFunc(refused, func(c policyCase) bool {

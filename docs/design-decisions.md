@@ -1514,6 +1514,11 @@ characters of its own: those of buckets, models, user pools and the deletion of 
   seconds what it may do, and it was never refused. CloudFormation attached `DeployPolicy` and shortened the role in the same
   second. The role then changed, deleted and made again what the moved statements allow, and was refused other projects' things.
 
+**Decision — a second managed policy, for websites (2026-12-30).** What the apply role may do with CloudFront, its
+firewalls and its pricing plans is in `WebPolicy` (`<project>-<environment>-rdk-web` by the default), and not in
+`DeployPolicy`, whose content stays as it is. It has 2,540 of 6,144 characters at the longest names, and domain names are to
+come. `KeepRdk` names it too. This one does raise `RolesVersion`, to 17, as the statements are new (DD-54).
+
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
 

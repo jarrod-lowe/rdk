@@ -72,6 +72,11 @@ Parameters:
     Description: The name of the policy with the rest of what the apply role may do, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  WebPolicyName:
+    Type: String
+    Description: The name of the policy of what the apply role may do for websites, which this stack creates.
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+    MaxLength: 128
 
 Resources:
   ReadPolicy:
@@ -339,6 +344,33 @@ Resources:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        - PolicyName: websites
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadWebsites
+                Effect: Allow
+                Action:
+                  - cloudfront:DescribeFunction
+                  - cloudfront:GetDistribution
+                  - cloudfront:GetFunction
+                  - cloudfront:ListTagsForResource
+                  - wafv2:GetWebACL
+                  - wafv2:ListTagsForResource
+                Resource:
+                  - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+                  - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+                Condition:
+                  StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              - Sid: ReadUntaggedParts
+                Effect: Allow
+                Action:
+                  - cloudfront:GetOriginAccessControl
+                  - pricingplanmanager:GetSubscription
+                Resource: "*"
         - PolicyName: published-addresses
           PolicyDocument:
             Version: "2012-10-17"
@@ -477,6 +509,94 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
+  WebPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Ref WebPolicyName
+      Description: What the apply role of this environment may do for websites, beside its other policies.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadWebsites
+            Effect: Allow
+            Action:
+              - cloudfront:DescribeFunction
+              - cloudfront:GetDistribution
+              - cloudfront:GetFunction
+              - cloudfront:ListTagsForResource
+              - wafv2:GetWebACL
+              - wafv2:ListTagsForResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ReadUntaggedParts
+            Effect: Allow
+            Action:
+              - cloudfront:GetOriginAccessControl
+              - pricingplanmanager:GetSubscription
+            Resource: "*"
+          - Sid: CreateCdns
+            Effect: Allow
+            Action:
+              - cloudfront:CreateDistribution
+              - cloudfront:CreateFunction
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+          - Sid: CreateFirewalls
+            Effect: Allow
+            Action: wafv2:CreateWebACL
+            Resource: !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+          - Sid: ChangeOwnWebsites
+            Effect: Allow
+            Action:
+              - cloudfront:DeleteFunction
+              - cloudfront:PublishFunction
+              - cloudfront:TagResource
+              - cloudfront:UntagResource
+              - cloudfront:UpdateDistribution
+              - cloudfront:UpdateFunction
+              - wafv2:DeleteWebACL
+              - wafv2:TagResource
+              - wafv2:UntagResource
+              - wafv2:UpdateWebACL
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: DeleteOwnCdns
+            Effect: Allow
+            Action: cloudfront:DeleteDistribution
+            Resource: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:deletable: "true"
+          - Sid: ChangeUntaggedParts
+            Effect: Allow
+            Action:
+              - cloudfront:CreateOriginAccessControl
+              - cloudfront:DeleteOriginAccessControl
+              - pricingplanmanager:CancelSubscription
+              - pricingplanmanager:CreateSubscription
+            Resource: "*"
+
   ApplyRole:
     Type: AWS::IAM::Role
     Properties:
@@ -496,6 +616,7 @@ Resources:
       ManagedPolicyArns:
         - !Ref ReadPolicy
         - !Ref DeployPolicy
+        - !Ref WebPolicy
       Policies:
         - PolicyName: deploy-rdk
           PolicyDocument:
@@ -643,6 +764,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${BoundaryPolicyName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ReadPolicyName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployPolicyName}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${WebPolicyName}
                   - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
               - Sid: Never
                 Effect: Deny
@@ -902,7 +1024,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "13"
+    Value: "17"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -914,13 +1036,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "05147c58551c38d079c148b4b87159d75121181eb976fda1bce42800f86f14de"
+    Value: "e2c3ada78244c949e14a75df9aec090c7f60246716da475e0740e6d223840acd"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "ea89ed901f1ca14f3570aa277a3c6d91b6dc7336315a0e1ce0820476964718df"
+    Value: "e2c3b59a08383216fe8ec743a7f8a20a891789f07e059d54146d852a731cbee9"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7
