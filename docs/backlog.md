@@ -322,6 +322,9 @@ tests themselves then shows before it reaches production.
 AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm for a
 failure, which goes to the environment's topic as the others do (DD-47). Policies, for how often they run in each type of environment.
 
+**It is also what finds a website that nobody can reach.** The alarm of a `cdn` (DD-65) counts answers in the 500s. A site that nobody can reach has no visits to count, and if the
+CDN may not read its bucket, that is a 403. So one of these tests should visit the site from outside AWS's own network, or as near to that as it can.
+
 **Open questions.**
 
 - Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
@@ -496,17 +499,14 @@ For a queue in custom Terraform, or a change to the kind:
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
 - **A domain name (W8).** The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
-- **Alarms, and a place on the dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so its alarms need a second topic there. The
-  dashboard (DD-62) can show another Region already: the module of a `cdn` needs the output `dashboard`, and the dashboard's module a row for it.
+- **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#in-prod-testing-tests-that-run-all-the-time).
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 
 ## Alarms: what is left
 
-Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions log. Not done:
+Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs and CDNs, and for what functions log. Not done:
 
-- **A second Region, for a CDN.** A `cdn` (DD-54) has none yet. They have to be in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
-  its own Region. So an environment would name a second topic, in that Region, in a field beside `alarm_topic`. rdk would make neither, so it needs no stack there (DD-58). Each module knows only the topic that it is given.
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
 - **Default alarms for later kinds**: the delivery of events (R17 to R20), tests in production, and canary deployments.
@@ -514,9 +514,8 @@ Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions
 
 ## The dashboard: what is left
 
-`kind: dashboard` (DD-62) shows the alarms, APIs, functions, queues and tables of one project. Not done:
+`kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues and tables of one project. Not done:
 
-- **CDNs (W17)**, as above.
 - **A link to the dashboard in the message of each alarm**, so that whoever gets one is a click from the graphs. The alarms' modules would need the dashboard's name, and
   not its output, as it refers to them.
 - **Graphs of the project's own**, such as what AI models cost. `kind: alarms` has such a number already, but for its limit only.

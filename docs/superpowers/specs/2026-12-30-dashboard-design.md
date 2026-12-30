@@ -30,6 +30,7 @@ A row is there only if the project has such a thing. Each graph answers one ques
 | --- | --- |
 | Heading | The project, the environment, and that the next deployment undoes a change made in the console |
 | Alarms | Every alarm of the project, with those of `kind: alarms`. Those that are on come first |
+| CDNs | Visits, and answers in the 500s and in the 400s, in percent. Added since, by DD-65 |
 | APIs | Calls, answers in the 500s, and the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, and the time taken |
 | Queues | Messages that wait, the age of the oldest, and messages that were set aside |
@@ -38,9 +39,9 @@ A row is there only if the project has such a thing. Each graph answers one ques
 - **It opens on the last 24 hours.** The console can show other times.
 - **The times are those that 95% are faster than** (p95). An average hides a slow few.
 - **Names and numbers only.** No part of it shows a log.
-- **A count is 0 where AWS has no number**, so that a single failure is a line that goes up. A time has a dot there, as 0 would be wrong.
+- **A count, or a percentage, is 0 where AWS has no number**, so that a single failure is a line that goes up. A time has a dot there, as 0 would be wrong.
 - **An alarm widget takes 100 alarms**, so more alarms get another widget.
-- **Not shown:** buckets, user pools, AI models and modules of your own (`kind: terraform`). A `cdn` comes with its alarms (W17).
+- **Not shown:** buckets, user pools, AI models and modules of your own (`kind: terraform`).
 
 ## How it works
 
@@ -93,7 +94,7 @@ On 30 December 2026, with two environments in one account, deployed with rdk's o
 
 ## Left for later
 
-- A `cdn` on the page, with its alarms (W17).
+- A `cdn` on the page, with its alarms (W17). Done since, in `2026-12-31-cdn-alarm-design.md` (DD-65).
 - A link to the page in the message of each alarm.
 - Graphs of the project's own, such as what AI models cost.
 - One page for several projects.

@@ -211,7 +211,7 @@ The last is tested against an imitation of AWS only.
 ## Left for later
 
 - A domain name (W8), which can be added without a new CDN.
-- Alarms and a dashboard (W17). CloudFront's numbers are only in `us-east-1`, so they need a second alarm topic there.
+- Alarms and a dashboard (W17). Done since, in `2026-12-31-cdn-alarm-design.md` (DD-65), with no second alarm topic.
 - Putting files in the bucket (W2). Done since, in `2026-12-30-publish-design.md` (DD-59), with no need to empty the cache.
 - More than one bucket, or an API behind the same address.
 
