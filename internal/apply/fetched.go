@@ -1,0 +1,149 @@
+package apply
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/settings"
+)
+
+// readFetched reads the copies that rdk fetch keeps of files that are somewhere else, and puts
+// what is in each with its definition, as readDocuments does (DD-48). An apply never gets one, and
+// never writes one or deletes one. defs is not modified.
+func readFetched(store repofs.Store, defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) {
+	if ds := settings.CheckOnlyForRdk(defs); len(ds) > 0 {
+		return defs, ds
+	}
+	out := slices.Clone(defs)
+	var ds []diag.Diagnostic
+	for i, d := range out {
+		k, _ := kind.Lookup(d.Kind)
+		f, ok := k.(kind.Fetcher)
+		if !ok {
+			continue
+		}
+		copies := map[string][]byte{}
+		failed := false
+		for _, want := range f.Fetches(d.Attrs) {
+			file := schema.FetchedPath(d.Name, want.Name)
+			raw, err := store.ReadFile(file)
+			if err != nil {
+				failed = true
+				says := diag.Diagnostic{Code: diag.CodeFetchedMissing, File: d.File, Field: want.Field,
+					Summary: fmt.Sprintf("there is no %s, the copy of %s that rdk works with", file, want.Shown()),
+					Hint:    "run rdk fetch " + d.Name + ", and commit the file that it writes"}
+				if !errors.Is(err, fs.ErrNotExist) {
+					says.Code, says.Summary = diag.CodeFetchedUnusable, fmt.Sprintf("cannot read %s: %v", file, err)
+					says.Hint = "check that it is a file, and not a directory or a link, and that you may read it"
+				}
+				ds = append(ds, says)
+				continue
+			}
+			copies[want.Name] = raw
+		}
+		if failed {
+			continue
+		}
+		attrs, wrong := f.WithFetched(d.Attrs, copies)
+		for _, w := range wrong {
+			ds = append(ds, diag.Diagnostic{Code: w.Code, File: d.File, Field: w.Field, Summary: w.Summary, Hint: w.Hint})
+		}
+		out[i].Attrs = attrs
+	}
+	return out, ds
+}
+
+// Unwanted lists the copies that no definition wants, sorted. Each copy is a file in a directory of
+// rdk-fetched/ with the name of a definition: anything else there is the user's.
+func Unwanted(store repofs.Store, defs []parse.Definition) ([]string, error) {
+	wanted := map[string]bool{}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if f, ok := k.(kind.Fetcher); ok {
+			for _, want := range f.Fetches(d.Attrs) {
+				wanted[schema.FetchedPath(d.Name, want.Name)] = true
+			}
+		}
+	}
+	directories, err := store.ReadDir(schema.FetchedDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, dir := range directories {
+		if !dir.IsDir {
+			continue
+		}
+		files, err := store.ReadDir(path.Join(schema.FetchedDir, dir.Name))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			name := schema.FetchedPath(dir.Name, f.Name)
+			if !f.IsDir && !strings.HasPrefix(f.Name, ".") && !wanted[name] {
+				out = append(out, name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func unwantedWarnings(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
+	files, err := Unwanted(store, defs)
+	if err != nil {
+		return []diag.Diagnostic{{Code: diag.CodeFetchedUnwanted, File: schema.FetchedDir,
+			Summary: fmt.Sprintf("could not look for copies that no definition wants: %v", err),
+			Hint:    "check that you may read the directory; this apply did not need it"}}
+	}
+	var ds []diag.Diagnostic
+	for _, name := range files {
+		ds = append(ds, diag.Diagnostic{Code: diag.CodeFetchedUnwanted, File: name,
+			Summary: "no definition wants this copy",
+			Hint:    "run rdk fetch, which deletes it, or delete it yourself"})
+	}
+	return ds
+}
+
+// Uses is the settings of the project's connections to each definition, by its name, for rdk
+// fetch: they say what of a copy the project uses. The error is all that rdk apply would say of
+// the copies and the connections.
+func Uses(store repofs.Store, defs []parse.Definition) (map[string][]map[string]any, error) {
+	defs, wrong := readDocuments(store, defs)
+	defs, missing := readFetched(store, defs)
+	if err := connect.Error(append(wrong, missing...)); err != nil {
+		return nil, err
+	}
+	defs, _ = giveTypes(defs)
+	names, _ := NameTable(defs, naming.Default{})
+	var envs []string
+	for _, e := range environments(defs) {
+		envs = append(envs, e.Name)
+	}
+	graph, ds := connect.Resolve(defs, connect.Names{Table: names, Environments: envs})
+	if err := connect.Error(ds); err != nil {
+		return nil, err
+	}
+	out := map[string][]map[string]any{}
+	for _, d := range defs {
+		node, _ := graph.Node(d.Name)
+		for _, link := range node.Out {
+			out[link.Target] = append(out[link.Target], link.Settings)
+		}
+	}
+	return out, nil
+}

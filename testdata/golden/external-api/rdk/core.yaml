@@ -1,0 +1,8 @@
+kind: external-api
+name: core
+description: Where the threads are
+project: acme-core
+address: api
+openapi:
+  default: https://github.com/acme-org/acme-core/blob/main/rdk-managed/openapi/core.json
+  prod: https://github.com/acme-org/acme-core/blob/production/rdk-managed/openapi/core.json

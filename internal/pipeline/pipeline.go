@@ -110,6 +110,9 @@ type Spec struct {
 	DeployTests []string
 	// TypeScript is the apps of the typescript definitions, sorted by name (DD-52).
 	TypeScript []codecheck.TypeScriptApp
+	// Fetched is the names of the definitions that want a copy of a file from somewhere else,
+	// sorted: the check of a pull request looks whether these have changed (DD-48).
+	Fetched []string
 	// TestLoginPools is the names of the definitions of user pools that have test logins, sorted
 	// (DD-49): replace-secrets.sh looks in those.
 	TestLoginPools []string
@@ -217,6 +220,8 @@ type document struct {
 	Permissions []Permission `json:"permissions,omitempty"`
 	// DeployTests is left out in the same way.
 	DeployTests []string `json:"deploy_tests,omitempty"`
+	// Fetched too.
+	Fetched []string `json:"fetched,omitempty"`
 	// TestLoginPools too.
 	TestLoginPools []string `json:"test_login_pools,omitempty"`
 }
@@ -253,7 +258,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, TestLoginPools: spec.TestLoginPools}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:

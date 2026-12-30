@@ -583,14 +583,16 @@ of the removal too.
 
 ## Calls to an API of another project: what is left
 
-**Why.** Every API publishes its document, and a connection can fix the value of a variable (DD-48). A function still cannot connect to an
-API of another project.
+**Why.** A project can call an API of another project (DD-48), with requests that its own code signs.
 
 **What it touches.**
 
-- **The second part of DD-48,** which is designed: `kind: external-api`, `rdk fetch` and its copies in `rdk-fetched/`, the check on each pull
-  request that a copy is the latest, and tests against the API that is deployed. `openapi.ParsePublished` reads such a document already.
-  The spec is `docs/superpowers/specs/2026-12-30-external-apis-design.md`.
+- **A file in a private repository, and the check in a real pull request,** which the live test did not cover.
+- **A login for the check on pull requests,** so that it can read a document in another private repository. The job has no secrets on purpose, as
+  it runs what a pull request says.
+- **Branch names with a slash** in an address on github.com. The address does not say where the name ends.
+- **Schemes of AWS's older kind** (`x-amazon-apigateway-authtype: awsSigv4`). A document with one has to say `type: http` and
+  `scheme: aws4-hmac-sha256`.
 - **A ready-made client,** which signs its requests, and types for the answers.
 - **Calls with a login token,** for a function that acts for a person.
 - **Projects in other accounts.** The API itself would have to let them in, or a role there.

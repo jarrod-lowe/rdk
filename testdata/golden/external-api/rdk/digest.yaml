@@ -1,0 +1,11 @@
+kind: lambda
+name: digest
+description: Sends a letter about what is new
+input: { type: DigestRequest }
+output: { type: DigestResult }
+connections:
+  core:
+    - calls: [getThread]
+      where: { id: inbox }
+  mailer:
+    - calls: [sendLetter]

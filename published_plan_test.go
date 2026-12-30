@@ -17,6 +17,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // fakeParameters is SSM Parameter Store, as far as rdk's modules ask it anything. Its pages are
@@ -168,7 +169,7 @@ func newDeployedProject(t *testing.T, tf, api, project string, files map[string]
 			"  accounts:\n    workloads-dev: \"123456789012\"\nenvironments:\n  dev: {region: ap-southeast-2}\n",
 	}, map[string]string{}
 	for name, text := range files {
-		if strings.HasPrefix(name, "rdk/") {
+		if strings.HasPrefix(name, "rdk/") || strings.HasPrefix(name, schema.FetchedDir+"/") {
 			definitions[name] = text
 		} else {
 			modules[name] = text

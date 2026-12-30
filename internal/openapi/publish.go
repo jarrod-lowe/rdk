@@ -213,35 +213,46 @@ const (
 	schemeToken = "bearer"
 )
 
-// publishedAuth is what a published document says of op's caller, in OpenAPI's own words. The
-// Auth is empty for anything but the two checks that rdk knows, a call that is open among them:
-// what to do about those is for whoever reads the document. A token's Pool is not known.
+// publishedAuth is what a published document says of op's caller, in OpenAPI's own words. It has
+// no Check for anything but the two that rdk knows, and then says why: what to do about those is
+// for whoever reads the document. A token's Pool is not known.
 func (r *reader) publishedAuth(op *node) Auth {
 	security := op.get("security")
 	if security == nil {
 		security = r.root.get("security")
 	}
-	if !security.is(listNode) || len(security.items) != 1 || !security.items[0].is(mapNode) || len(security.items[0].items) != 1 {
-		return Auth{}
+	if security == nil || security.is(listNode) && len(security.items) == 0 {
+		return Auth{Unknown: UnknownOpen}
 	}
-	use := security.items[0].items[0]
+	if !security.is(listNode) {
+		return Auth{Unknown: UnknownScheme}
+	}
+	way := security.items[0]
+	switch {
+	case len(security.items) > 1 || len(way.keys()) > 1:
+		return Auth{Unknown: UnknownSeveral}
+	case way.is(mapNode) && len(way.items) == 0:
+		return Auth{Unknown: UnknownOpen}
+	case !way.is(mapNode):
+		return Auth{Unknown: UnknownScheme}
+	}
+	use := way.items[0]
 	scheme := r.resolve(r.root.get("components").get("securitySchemes").get(use.key))
-	if scheme.textOf("type") != "http" || !use.is(listNode) {
-		return Auth{}
-	}
-	switch strings.ToLower(scheme.textOf("scheme")) {
-	case schemeIAM:
-		if len(use.items) == 0 {
-			return Auth{Check: AuthIAM}
+	if scheme.textOf("type") == "http" && use.is(listNode) {
+		switch strings.ToLower(scheme.textOf("scheme")) {
+		case schemeIAM:
+			if len(use.items) == 0 {
+				return Auth{Check: AuthIAM}
+			}
+		case schemeToken:
+			auth := Auth{Check: AuthToken}
+			if len(use.items) == 1 && use.items[0].is(stringNode) {
+				auth.Scope, auth.ScopeAt = use.items[0].text, place(use.items[0])
+			}
+			return auth
 		}
-	case schemeToken:
-		auth := Auth{Check: AuthToken}
-		if len(use.items) == 1 && use.items[0].is(stringNode) {
-			auth.Scope, auth.ScopeAt = use.items[0].text, place(use.items[0])
-		}
-		return auth
 	}
-	return Auth{}
+	return Auth{Unknown: UnknownScheme}
 }
 
 // tokens is the place of n, as at follows it.

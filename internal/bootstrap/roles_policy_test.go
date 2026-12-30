@@ -1322,7 +1322,7 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
 	tags := map[string]keys{"dynamodb-table": own, "queue": own, "user-pool": own}
@@ -1344,6 +1344,17 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 			var ds []diag.Diagnostic
 			if attrs, ds = r.WithDocument(nil, []byte(anAPI)); len(ds) > 0 {
 				t.Fatal(ds)
+			}
+		}
+		if f, ok := k.(kind.Fetcher); ok { // the same, of another project
+			given := map[string]any{"name": "photos", "openapi": "https://example.com/openapi.json"}
+			text, fe := f.FormatFetched("the document", []byte(anAPI))
+			if fe != nil {
+				t.Fatal(fe)
+			}
+			var wrong []schema.FieldError
+			if attrs, wrong = f.WithFetched(given, map[string][]byte{f.Fetches(given)[0].Name: text}); len(wrong) > 0 {
+				t.Fatal(wrong)
 			}
 		}
 		for _, settings := range everySetting(t, o.Offer().Settings) {
