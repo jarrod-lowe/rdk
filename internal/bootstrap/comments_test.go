@@ -12,7 +12,8 @@ import (
 )
 
 // A repository's template has no explanations, and says what the commented one says. The
-// parser drops CloudFormation's tags (!Sub), so the tokens are compared too.
+// parser drops CloudFormation's tags (!Sub), so the tokens are compared too, but for where they
+// are on a line, as the template is indented less (narrow).
 func TestTheTemplateWithoutCommentsSaysTheSame(t *testing.T) {
 	t.Parallel()
 	got, err := RolesTemplate(perm.Policy{})

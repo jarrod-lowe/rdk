@@ -294,6 +294,9 @@ const (
 
 	CodeAlarmTooSoon = "alarm-too-soon"
 	CodeAlarmLimit   = "alarm-limit"
+
+	CodeDashboardSecond = "dashboard-second"
+	CodeDashboardEmpty  = "dashboard-empty"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -355,6 +358,7 @@ var all = []string{
 	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves, CodeAppAddress, CodeAppSampleMissing,
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
+	CodeDashboardSecond, CodeDashboardEmpty,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
 

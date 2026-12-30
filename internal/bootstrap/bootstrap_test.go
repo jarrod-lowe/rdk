@@ -1151,9 +1151,9 @@ func TestRolesTemplateCarriesItsHash(t *testing.T) {
 
 func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
 	t.Parallel()
-	was := hashOf(indentLess(rolesTemplate))
-	changed := append(indentLess(rolesTemplate), []byte("# changed\n")...)
-	if hashOf(changed) == was {
+	was := BaseTemplateSHA256()
+	changed := append(slices.Clone(rolesTemplate), []byte("# changed\n")...)
+	if hashOf(indentLess(changed)) == was {
 		t.Error("changing the template did not change its hash")
 	}
 	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != was {

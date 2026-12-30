@@ -317,6 +317,31 @@ type DomainUser interface {
 	DomainUse() offer.DomainUse
 }
 
+// OutputDashboard is the output of a Shown's module. It is an object with alarms, a list of the ARNs of
+// all its alarms, and lines, a map from the name of a graph to a list of the module's lines in it.
+// Each line has the namespace, metric and dimensions of a metric, its region, and a part if the
+// module has more than one line in the graph. Either can be left out. The graphs, with their titles,
+// their order and what is worked out of the numbers, are in the module of the kind dashboard alone.
+const OutputDashboard = "dashboard"
+
+// Shown is an optional capability of a Resource: what its definitions make is on the project's
+// dashboard (DD-62). A kind that makes alarms has it (Alarmer). A test over the registry checks
+// that every alarm is in the output, and that every line is for a graph that there is.
+type Shown interface {
+	Resource
+	ShownOnDashboard()
+}
+
+// InputShown is a Dashboard's module input that has the OutputDashboard of every definition that is
+// Shown, by the definition's name. The spine fills it.
+const InputShown = "shown"
+
+// Dashboard is an optional capability of a Resource: its module shows the whole project.
+type Dashboard interface {
+	Resource
+	ShowsProject()
+}
+
 // UntaggedCreator is an optional capability of a Resource: its module creates something
 // that must have no tags. The provider puts the project's tags on everything, so the module
 // also gets one that does not, as aws.untagged. AWS judges a change to an untagged thing by

@@ -2,7 +2,7 @@
 # plan.sh <environment>: plans one environment and writes a summary of the
 # changes (never the plan itself, which can hold sensitive values) to
 # $RUNNER_TEMP/rdk-plan-<environment>.md. After that, it fails if a deployment would
-# refuse the plan (check-records.sh and check-deletions.sh).
+# refuse the plan (check-records.sh, check-dashboards.sh and check-deletions.sh).
 #
 # Before all that, it gets the settings of the web apps, and checks them (app-settings.sh). So a
 # pull request fails if a deployment could not have them.
@@ -85,8 +85,9 @@ run_terraform -chdir="$tf" plan -input=false -no-color -lock=false \
   "${var_files[@]}" "-out=$plan"
 terraform -chdir="$tf" show -json "$plan" >"$plan_json"
 "$here/plan-summary.sh" "$name" "$first_plan" "$plan_json" >"$tmp/rdk-plan-$name.md"
-# Both, so that one run says all that is wrong.
+# All three, so that one run says all that is wrong.
 stopped=0
 "$here/check-records.sh" "$name" "$plan_json" "$deployment_vars" || stopped=1
+"$here/check-dashboards.sh" "$name" "$plan_json" || stopped=1
 "$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
 [ "$stopped" -eq 0 ] || exit 1

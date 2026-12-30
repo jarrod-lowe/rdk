@@ -410,8 +410,8 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
-        # The environment's alarms, and the topic that they go to, if the deployment file
-        # names one (DD-47, DD-58). The apply role has the same, in DeployPolicy. It is here and
+        # The environment's alarms and dashboard, and the topic that the alarms go to, if the deployment file
+        # names one (DD-47, DD-58, DD-62). The apply role has the same, in DeployPolicy. It is here and
         # not in ReadPolicy as what definitions add needs the room there.
         - PolicyName: alarms
           PolicyDocument:
@@ -420,14 +420,17 @@ Resources:
               # "If exists" as in ReadOwnSettings: an alarm that is gone has no tags. Terraform
               # asks for an alarm by its name, and AWS's reference has the alarm as the resource
               # of that call. Of the topic, the check needs how many get what is sent there.
-              # Who they are is in other calls, which neither role has.
+              # Who they are is in other calls, which neither role has. A dashboard has names and
+              # numbers only, and its ARN has no Region.
               - Sid: ReadAlarms
                 Effect: Allow
                 Action:
                   - cloudwatch:DescribeAlarms
+                  - cloudwatch:GetDashboard
                   - cloudwatch:ListTagsForResource
                   - sns:GetTopicAttributes
                 Resource:
+                  - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
                   - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
                 Condition:
@@ -602,14 +605,29 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # A dashboard (DD-62) belongs to the account and to no Region. The provider gives it no tags,
+          # so its name holds it, and the tags if it has any. AWS makes and changes one by the same
+          # call, and does not say that there was one.
+          - Sid: ChangeOwnDashboards
+            Effect: Allow
+            Action:
+              - cloudwatch:DeleteDashboards
+              - cloudwatch:PutDashboard
+            Resource: !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # The same as the plan role has, where it is explained. A test compares them.
           - Sid: ReadAlarms
             Effect: Allow
             Action:
               - cloudwatch:DescribeAlarms
+              - cloudwatch:GetDashboard
               - cloudwatch:ListTagsForResource
               - sns:GetTopicAttributes
             Resource:
+              - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
               - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
             Condition:

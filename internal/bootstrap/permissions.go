@@ -115,13 +115,14 @@ func ReadSize(policy perm.Policy) (int, error) {
 // bootstrap.sh knows that what it shows was made with the template.
 const listHashComment = "The SHA-256 of ../permissions.json, which bootstrap.sh shows: "
 
-// rolesSource is the template before its hash is in it.
+// rolesSource is the roles template before its hash is in it.
 func rolesSource(policy perm.Policy) ([]byte, error) {
-	text, err := templateWith(policy)
-	return indentLess(text), err
+	source, err := wideRoles(policy)
+	return indentLess(source), err
 }
 
-func templateWith(policy perm.Policy) ([]byte, error) {
+// wideRoles is rolesSource, with the indentation of rdk's own copy.
+func wideRoles(policy perm.Policy) ([]byte, error) {
 	if policy.Empty() {
 		return rolesTemplate, nil
 	}

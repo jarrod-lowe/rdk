@@ -1,0 +1,3 @@
+kind: s3-bucket
+name: files
+description: Attachments, which the dashboard does not show

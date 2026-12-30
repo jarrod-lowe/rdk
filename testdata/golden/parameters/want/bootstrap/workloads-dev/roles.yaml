@@ -364,9 +364,11 @@ Resources:
         Effect: Allow
         Action:
         - cloudwatch:DescribeAlarms
+        - cloudwatch:GetDashboard
         - cloudwatch:ListTagsForResource
         - sns:GetTopicAttributes
         Resource:
+        - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
         - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
         Condition:
@@ -496,13 +498,25 @@ Resources:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ChangeOwnDashboards
+      Effect: Allow
+      Action:
+      - cloudwatch:DeleteDashboards
+      - cloudwatch:PutDashboard
+      Resource: !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
+      Condition:
+       StringEqualsIfExists:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: ReadAlarms
       Effect: Allow
       Action:
       - cloudwatch:DescribeAlarms
+      - cloudwatch:GetDashboard
       - cloudwatch:ListTagsForResource
       - sns:GetTopicAttributes
       Resource:
+      - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
       - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
       Condition:
@@ -1234,13 +1248,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "dafd0b2ca54f1219dddc35f55210b5b6018677e430eff7017ea105fc9d0fafc4"
+  Value: "83cf29c8febf4eb9a4dffbef1da19c256b7388f8e023b599211d4e4d95fc2142"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "c222348ba68389ef0807d083dd2489d4923a4d4089de70b46a6725ab7e001ed9"
+  Value: "5a522d76cdb2803846a2f13f1d4cd5044ca0e228f8787b9d8c340982e6447f0f"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

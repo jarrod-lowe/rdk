@@ -422,6 +422,7 @@ cloudtrail:GetEventDataStoreData refused
 cloudtrail:GetQueryResults refused
 cloudtrail:LookupEvents refused
 cloudwatch:DescribeAlarms settings
+cloudwatch:GetDashboard settings
 cloudwatch:GetMetricData open numbers
 cloudwatch:GetMetricStatistics open numbers
 cloudwatch:GetMetricWidgetImage open numbers

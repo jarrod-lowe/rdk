@@ -1924,6 +1924,39 @@ for its number in the CloudWatch console, under **All metrics**, in a namespace 
 
 In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number.
 
+## See how it is doing
+
+A dashboard is one page in the CloudWatch console. `rdk/health.yaml` makes one in every environment:
+
+```yaml
+kind: dashboard
+name: health
+description: Whether the project is well
+```
+
+It has all the project's alarms, those that are on first, and graphs of the last 24 hours. Each graph has one line for each thing, called by the name in
+its definition:
+
+| For | Graphs |
+| --- | --- |
+| APIs | Calls, answers in the 500s, the time to answer |
+| Functions | Runs, failures, runs refused as too many were going, the time taken |
+| Queues | Messages that wait, the age of the oldest, messages that were set aside |
+| Tables | Reads and writes, and those refused for lack of capacity |
+
+- **There is nothing to keep up to date.** What you add to the project is on the page after the same deployment.
+- **To open it,** see "Dashboard" in `rdk-managed/README.md`, which has its name in each environment.
+- **Do not change it in the console,** as the next deployment undoes that. Save a copy under another name there.
+- **A dashboard that exists already is never taken over.** If AWS has one with that name, the deployment stops. Find out whose it is, as another project
+  or a person may use it, and choose another name if so.
+- **It has names and numbers only,** and nothing of what your code logs. Whoever may see CloudWatch in the account can see it.
+- **Live updates have their alarm there,** and no graph.
+- **It does not show** buckets, CDNs, user pools, AI models or modules of your own.
+- **A project can have one.** `rdk apply` refuses a second, and one in a project that has nothing to show.
+
+AWS charges US$3 a month for each dashboard, by the hour, so for each environment. The first three in an AWS organisation are free if each has at most
+50 metrics. About 8 functions, 4 queues, an API and a table are just more than that.
+
 ## Let another project find an address
 
 Projects in one AWS account can tell each other where their entry points are. Nobody has to copy a URL, or an ARN
