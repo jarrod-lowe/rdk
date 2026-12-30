@@ -77,6 +77,7 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 		if out, err := terraformAt(server.URL, tf, dir, "plan", "-detailed-exitcode", "-input=false", "-no-color"); err != nil {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
+		fake.mu.Lock() // the server may still be in its last answer
 		settings := settingsOf(fake.parts["stages"]["$default"])
 		if len(settings) != len(s.open)+1 || settings[document] == nil {
 			t.Errorf("%s: the limits are %v", s.name, settings)
@@ -100,6 +101,7 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 				t.Errorf("%s: %s is %v", s.name, key, r)
 			}
 		}
+		fake.mu.Unlock()
 	}
 	out, err := terraformAt(server.URL, tf, dir, "destroy", "-auto-approve", "-input=false", "-no-color")
 	calls, _ := fake.seen()
@@ -107,6 +109,8 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 		t.Fatalf("destroy: %v\n%s\n%v", err, out, calls)
 	}
 	apiCallsInOrder(t, "destroy", calls, []string{"DELETE stages", "DELETE routes", "DELETE integrations", "DELETE apis"})
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
 	for name, parts := range fake.parts {
 		if len(parts) > 0 {
 			t.Errorf("destroy leaves %s: %v", name, parts)

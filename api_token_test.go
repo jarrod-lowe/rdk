@@ -259,6 +259,7 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
 		open := 0
+		fake.mu.Lock() // the server may still be in its last answer
 		for _, r := range fake.parts["routes"] {
 			if r["routeKey"] == "GET /openapi.json" {
 				target, _ := r["target"].(string)
@@ -279,5 +280,6 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 		if open != 1 || len(fake.parts["routes"]) != len(s.routes)+1 || len(fake.parts["authorizers"]) != len(s.pools) || len(fake.parts["integrations"]) != len(s.functions) {
 			t.Errorf("%s: something is missing or left over: %v", s.name, fake.parts)
 		}
+		fake.mu.Unlock()
 	}
 }
