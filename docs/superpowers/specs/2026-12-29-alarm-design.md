@@ -3,6 +3,9 @@
 **Status:** approved on 30 December 2026 (DD-47), and built. Its live test passed the same day. It builds on policies
 (`2026-12-27-policies-design.md`), queues (`2026-12-29-queue-design.md`) and HTTP APIs (`2026-12-29-http-api-design.md`).
 
+**Superseded in part by DD-58:** rdk makes no topic `rdk-alarms` any more. Each environment names its own, and `rdk apply` stops if one is missing. The
+points about `rdk-alarms` below, and `RolesVersion` 13, are how it was, and so is what the live test showed of them.
+
 rdk makes alarms for every queue, function and API by itself, and sends them to one SNS topic for each environment. Users add alarms of their
 own with `kind: alarms`.
 
@@ -95,13 +98,13 @@ A project can have several of these. Each entry makes a metric filter on the log
   `prod: { region: ap-southeast-2, alarm_topic: "arn:aws:sns:ap-southeast-2:111111111111:on-call" }`. It is in the environment's Region, and can be
   in another account. Its owner has to let CloudWatch in this account publish. If it is encrypted, it needs a key of its owner's, as AWS's default key for SNS
   doesn't work with alarms.
-- **Otherwise it is `rdk-alarms`**, which `bootstrap.sh` makes. CloudWatch may send to it for alarms of the same account only. There is one for each account and Region, which every rdk project there shares, so people
+- *(Superseded by DD-58.)* **Otherwise it is `rdk-alarms`**, which `bootstrap.sh` makes. CloudWatch may send to it for alarms of the same account only. There is one for each account and Region, which every rdk project there shares, so people
   subscribe once.
-- **The topic is in a CloudFormation stack of its own**, so an older rdk in another repository can't remove it. If the stack is deleted, the topic and its
+- *(Superseded by DD-58.)* **The topic is in a CloudFormation stack of its own**, so an older rdk in another repository can't remove it. If the stack is deleted, the topic and its
   subscribers stay, and `bootstrap.sh` takes the topic into a new stack.
 - **No deployment can change the topic, or see who subscribes.** The README has the commands to subscribe by email. They also stop anyone who gets a forwarded alarm
   from ending the subscription with the link in it.
-- **The pipeline looks at the topic before each deployment**, and sees how many subscribers it has, not who. If `rdk-alarms` is missing, the deployment fails, and a plan warns. If nobody
+- **The pipeline looks at the topic before each deployment**, and sees how many subscribers it has, not who. If `rdk-alarms` is missing, the deployment fails, and a plan warns. *(Since DD-58 a missing topic is only a warning.)* If nobody
   subscribes, both warn. If it may not look at a topic of your own, it says that it couldn't check.
 
 ## What you are sent
@@ -122,7 +125,7 @@ Every environment needs a new bootstrap (`RolesVersion` 13).
 | Functions | Nothing new | |
 
 - **AWS doesn't count the tags of a new alarm** (measured for DD-23). So making one is held by the project's name, and changing one also by the tags, if it has any.
-- **A role may ask about `rdk-alarms` only.** So the check of a topic of your own ends in a notice, unless its owner lets the deploy roles read it.
+- *(Superseded by DD-58: it may ask about the topic that the environment names.)* **A role may ask about `rdk-alarms` only.** So the check of a topic of your own ends in a notice, unless its owner lets the deploy roles read it.
 - **The gap:** merged Terraform could point an alarm at another topic in the account. Reviewing the pull request is what guards against it.
 
 ## Cost

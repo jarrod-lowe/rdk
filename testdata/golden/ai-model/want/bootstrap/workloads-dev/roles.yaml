@@ -77,6 +77,14 @@ Parameters:
     Description: The name of the policy of what the apply role may do for websites, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  AlarmTopic:
+    Type: String
+    Default: ""
+    Description: The ARN of the SNS topic that this environment's alarms go to, or nothing.
+    AllowedPattern: ^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+)?$
+
+Conditions:
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopic, ""]]
 
 Resources:
   ReadPolicy:
@@ -304,7 +312,7 @@ Resources:
                   - sns:GetTopicAttributes
                 Resource:
                   - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+                  - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
                 Condition:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -397,7 +405,7 @@ Resources:
               - sns:GetTopicAttributes
             Resource:
               - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+              - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -940,4 +948,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "a8c02e771d820e56a3b9e6a61aa23a9b490b61e9df42770a7d42aa0bbc0a2606"
+    Value: "5c744c54a4bb6b78ad9b649748d14e7a692e03b9b043829a1aa20a48e43fbd6f"

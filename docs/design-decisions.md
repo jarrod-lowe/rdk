@@ -2671,6 +2671,9 @@ function, as anyone could then make it run.
 
 ## DD-47 — Alarms, and where they go
 
+**Changed by DD-58:** rdk makes no topic any more, and each environment names its own. What is said below of `rdk-alarms`, its stack, who may read it and a missing one
+is how it was.
+
 **Decision (the user's, 2026-12-30).** rdk makes alarms for every queue with a function, function and API by itself, and `kind: alarms` adds others. All go
 to one SNS topic for each environment: `alarm_topic` in the deployment file, or else `rdk-alarms`, which `bootstrap.sh` makes in each account and region where an
 environment uses it. The design is `docs/superpowers/specs/2026-12-29-alarm-design.md`.
@@ -2692,7 +2695,7 @@ The alarms:
   widens DD-38: such a limit means something for that alarm only.
 - **An alarm sends names and numbers only**, never a line of the log.
 
-The topic:
+The topic (superseded by DD-58, but for the last three points):
 
 - **It has a stack of its own**, `rdk-alarms`, as every project in the account shares it. An account that sends its alarms elsewhere
   has no such stack.
@@ -2700,7 +2703,7 @@ The topic:
 - **It stays when its stack is deleted**, and so do its subscribers. `bootstrap.sh` then imports it into a new stack.
 - **rdk never knows who gets the alarms.** An administrator subscribes by hand, so that no address is in a repository. The commands
   confirm with `--authenticate-on-unsubscribe true`, as otherwise anyone who is forwarded an alarm can end the subscription.
-- **The pipeline checks it.** If rdk's own is missing, an apply stops and a plan warns, as for other parts of the bootstrap. No
+- **The pipeline checks it.** (Since DD-58 a missing one is a warning too.) If rdk's own is missing, an apply stops and a plan warns, as for other parts of the bootstrap. No
   confirmed subscriber is a warning. A topic of the user's own that the job cannot read is a notice, as its owner decides who reads it.
 - **Each module knows only the topic that it is given**, so an alarm can name another later.
 
@@ -2708,7 +2711,7 @@ The deploy roles:
 
 - **The apply role may make, change, tag and delete the alarms** whose names begin with `<project>-<environment>-`. To change or delete one
   it also needs both tags, but see below. An alarm's actions may only be SNS topics, so no alarm can stop a server or run a function.
-- **Both roles may read** those alarms, their tags, and the attributes of `rdk-alarms`. This is not in the shared policy for reading:
+- **Both roles may read** those alarms, their tags, and the attributes of `rdk-alarms` (since DD-58, of the topic that the environment names). This is not in the shared policy for reading:
   that is measured with the longest names, and a repository that is near the limit today would have been refused.
 - **`RolesVersion` is 13.** (12 is DD-46.) At the longest names the inline policies are at 7,399 of
   10,240 characters, `DeployPolicy` at 3,431 of 6,144, and the plan role's at 1,572. The policy for reading and the boundary are as
@@ -2733,7 +2736,7 @@ The deploy roles:
 - **An alarm with a fitting name and no tags can be changed.** AWS does not show the tags of an alarm that is being made, so the role may write
   one whose tags AWS does not show. It cannot delete it.
 - **An alarm can go to any SNS topic**, also in another account, if that topic lets it. Merged Terraform decides that, and the review guards it.
-- **Any project in the account can send alarms to `rdk-alarms`**, as they share it.
+- **Any project in the account can send alarms to `rdk-alarms`**, as they share it. (Gone with DD-58.)
 - **A subscriber can be gone later.** The check runs only when the pipeline does.
 
 ---
@@ -3063,6 +3066,57 @@ otherwise copy them by hand. A function can now tell the app.
 
 ---
 
+## DD-58 — Each environment names its own topic for alarms
+
+**Decision (the user's, 2026-12-30).** rdk no longer makes the topic `rdk-alarms`. An environment whose alarms send messages has to name an SNS topic, as `alarm_topic` in the
+deployment file, and rdk removes the old topic where nothing uses it. This supersedes what DD-47 says of the topic. The alarms stay as they are.
+
+Why: who gets the alarms is the account owner's to decide, and often there is a place for them already. rdk's topic belonged to every project of the account
+and to none, so no project could look after it.
+
+- **`rdk apply` stops when a topic is missing**, with `deployment-alarm-topic-missing`, if anything in the project has alarms and `policy/alarms` lets them send for
+  that type of environment. It reports every such environment. There are two ways out, and a person has to choose: name a topic, or say that nobody is told.
+- **By default alarms still send.** So a new project with a function needs a topic, or a policy, before its first `rdk apply` works.
+- **An environment without a topic has an empty `alarm_topic`** in all that is generated, and its alarms have no actions.
+- **The old topic can be named like any other.** Its ARN is valid, and rdk then treats it as the user's.
+- **rdk's texts have the commands** to make a topic that CloudWatch in the account may publish to, and to subscribe. rdk does not run them.
+
+The old topic, which `bootstrap.sh` looks for in each region that it deploys to:
+
+- **It is removed only after a yes**, and only if it is as rdk made it, no alarm in the account and region sends to it, and this deployment does not name it. The question shows
+  how many confirmed subscribers it has, and never who.
+- **While alarms use it, it stays**, and the script lists them. They can be another project's, with an older rdk.
+- **As rdk made it** means that its policy is the one that rdk gave it, and that its stack, if there, has the output `AlarmsVersion`. Anything else is
+  left alone, with a word of advice.
+- **Nothing about it stops a bootstrap.** After a no, without a terminal, or when AWS does not answer, it stays and all else goes on.
+- **It is looked at again just before it goes**, as the question can be open for long. The stack goes first, and then the topic, which outlives its stack.
+
+The deploy roles and the pipeline:
+
+- **Both roles may read the attributes of the topic that the environment names**, by a parameter of the roles stack, `AlarmTopic`. With none they may read no topic.
+- **The pipeline only warns about the topic**, also when it is missing, as it is the user's and all else can be deployed. It shows no account number of a topic.
+- **`RolesVersion` stays**, as roles from an older template can deploy the same Terraform. Until an administrator bootstraps again the pipeline warns that they are behind, and
+  says in a notice that it could not read a topic of the user's own.
+
+**Not chosen.**
+
+- A topic of rdk's for each project: someone would have to subscribe to each, and it would still be rdk's choice of place.
+- A warning instead of an error for a missing topic: alarms that go nowhere look like alarms.
+- Alarms that are silent until a topic is named: nobody would notice.
+- Removing the old topic without a question, or an option that says yes in a script: its subscribers may be used for something that rdk cannot see.
+- `describe-alarms --action-prefix`: AWS does not say that it finds a topic that is only told when an alarm is over, and it would find `rdk-alarms-2` too. So the script reads
+  every alarm of the region.
+
+**Residual risk / still open.**
+
+- **Only alarms are looked at.** Something else in the account that publishes to the old topic is not seen. The question says so.
+- **An older rdk makes the old topic again** when someone runs that project's `bootstrap.sh`.
+- **A topic whose tags name another rdk project or environment cannot be read** by the roles, as for all that they read. The pipeline then says that it could not check.
+- **An AWS CLI that does not know alarms on logs (`LogAlarm`)** refuses the call, or leaves them out. In the first case the topic stays.
+- **A region that no environment uses any more is not looked at.** The removal steps in the account's README have the commands.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3101,7 +3155,7 @@ otherwise copy them by hand. A function can now tell the app.
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; DD-51: or of what its path names; residual: a role that names another account, code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
-| — An alarm that nobody gets (new) | DD-47: `bootstrap.sh` makes the topic, and the pipeline warns while it has no confirmed subscriber; residual: nothing looks between two runs |
+| — An alarm that nobody gets (new) | DD-58: `rdk apply` refuses an environment whose alarms send and that names no topic; DD-47: the pipeline warns while the topic has no confirmed subscriber; residual: nothing looks between two runs |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |

@@ -418,7 +418,7 @@ run "role" {
     zip_path           = "function.zip"
     environment        = { name = "live", type = "prod" }
     errors_alarm_name  = "demo-dev-api-errors"
-    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:rdk-alarms"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
   }
   assert {
     condition     = aws_iam_role.this.path == "/teams/dev/" && aws_iam_role.this.name == "demo-dev-api"
@@ -471,12 +471,34 @@ run "alarm" {
     zip_path           = "function.zip"
     environment        = { name = "live", type = "prod" }
     errors_alarm_name  = "demo-dev-api-errors"
-    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:rdk-alarms"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
     alarm              = { errors = 7, send = false }
   }
   assert {
     condition     = aws_cloudwatch_metric_alarm.errors.threshold == 7 && !aws_cloudwatch_metric_alarm.errors.actions_enabled && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "7 ")
     error_message = "the settings of the alarm are not used"
+  }
+}
+
+run "no_topic" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = ""
+    alarm              = { send = false }
+  }
+  assert {
+    condition     = length(coalesce(aws_cloudwatch_metric_alarm.errors.alarm_actions, [])) + length(coalesce(aws_cloudwatch_metric_alarm.errors.ok_actions, [])) == 0
+    error_message = "an alarm without a topic sends somewhere"
   }
 }
 `,
@@ -660,7 +682,7 @@ variables {
   log_group_name = "/rdk/demo/core"
 
   errors_alarm_name = "demo-dev-core-errors"
-  alarm_topic       = "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"
+  alarm_topic       = "arn:aws:sns:ap-southeast-2:123456789012:on-call"
 
   functions      = { mail = "arn:aws:lambda:ap-southeast-2:123456789012:function:mail", old = "arn:aws:lambda:ap-southeast-2:123456789012:function:old" }
   routes = {
@@ -961,6 +983,18 @@ var httpAPITests = map[string]string{
 	// Nor can the document's own path be a call of the project's, with a check or without.
 	"documentget.tftest.hcl": reservedPath("GET"),
 	"documentany.tftest.hcl": reservedPath("ANY"),
+	// Without a topic, as in an environment whose alarms send nothing (DD-58).
+	"notopic.tftest.hcl": httpAPITest(`
+  variables {
+    alarm_topic = ""
+    alarm       = { send = false }
+  }
+`, `
+  assert {
+    condition     = length(coalesce(aws_cloudwatch_metric_alarm.errors.alarm_actions, [])) + length(coalesce(aws_cloudwatch_metric_alarm.errors.ok_actions, [])) == 0
+    error_message = "an alarm without a topic sends somewhere"
+  }
+`),
 	"nolimit.tftest.hcl": httpAPITest(`
   command = plan
   variables {
@@ -1018,7 +1052,7 @@ variables {
 
   set_aside_alarm_name = "demo-dev-jobs-set-aside"
   waiting_alarm_name   = "demo-dev-jobs-waiting"
-  alarm_topic          = "arn:aws-cn:sns:cn-north-1:123456789012:rdk-alarms"
+  alarm_topic          = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
 }
 
 run "queue" {
@@ -1087,6 +1121,14 @@ var queueModuleTests = map[string]string{
   assert {
     condition     = output.for_function == { name = "demo-dev-jobs", waits_seconds = tolist([60, 300, 900, 3600]) }
     error_message = "the function is not told the waits"
+  }
+`),
+	"notopic.tftest.hcl": queueTest(aFunction+`
+    alarm_topic              = ""
+    alarm                    = { send = false }`, `
+  assert {
+    condition     = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0]] : length(coalesce(a.alarm_actions, [])) + length(coalesce(a.ok_actions, [])) == 0])
+    error_message = "an alarm without a topic sends somewhere"
   }
 `),
 	"alarms.tftest.hcl": queueTest(aFunction, `
@@ -1214,7 +1256,7 @@ run "alarms" {
   variables {
     project     = "demo"
     environment = "dev"
-    alarm_topic = "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"
+    alarm_topic = "arn:aws:sns:ap-southeast-2:123456789012:on-call"
     alarm_names = { month = "demo-dev-spending-month", tokens = "demo-dev-spending-tokens", refused = "demo-dev-spending-refused" }
     logs = {
       month   = { description = "AI spending so far this month, in US$", function = "enrich", log_group_name = "/demo/dev/enrich", message = "monthly AI spending", field = "cost_usd", highest_over = "2.5", within = "day" }
@@ -1229,6 +1271,12 @@ run "alarms" {
 }
 
 var alarmsModuleTests = map[string]string{
+	"notopic.tftest.hcl": strings.Replace(alarmsTest("    alarm = { send = false }", `
+  assert {
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.this : length(coalesce(a.alarm_actions, [])) + length(coalesce(a.ok_actions, [])) == 0])
+    error_message = "an alarm without a topic sends somewhere"
+  }
+`), `"arn:aws:sns:ap-southeast-2:123456789012:on-call"`, `""`, 1),
 	"alarms.tftest.hcl": alarmsTest("", `
   assert {
     condition     = aws_cloudwatch_log_metric_filter.this["month"].pattern == "{ ($.msg = \"monthly AI spending\") && ($.cost_usd = *) }" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].value == "$.cost_usd" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].namespace == "rdk/demo/dev" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].name == "demo-dev-spending-month" && aws_cloudwatch_log_metric_filter.this["month"].metric_transformation[0].default_value == "0"

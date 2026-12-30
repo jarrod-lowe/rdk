@@ -96,7 +96,7 @@ func Schema() schema.Kind {
 						{Name: "alarm_topic", Type: schema.StringType,
 							Pattern:     alarmTopicPattern,
 							PatternHint: "the ARN of a standard SNS topic, such as arn:aws:sns:ap-southeast-2:111111111111:on-call; a FIFO topic cannot get alarms",
-							Description: "The ARN of the SNS topic that this environment's alarms go to, if you have one already. It must be a standard topic in the environment's own region, and can be in another account, whose owner then has to let CloudWatch in this account publish to it. Without it, alarms go to rdk-alarms, which bootstrap.sh makes in each account and region.",
+							Description: "The ARN of the SNS topic that this environment's alarms go to. It must be a standard topic in the environment's own region, and can be in another account, whose owner then has to let CloudWatch in this account publish to it. rdk makes no topic: the README.md of the account in rdk-managed/bootstrap/ has the commands. It is needed if the project has alarms, unless a policy/alarms stops their messages for this type of environment.",
 							Example:     "arn:aws:sns:ap-southeast-2:111111111111:on-call"},
 					}}},
 		},

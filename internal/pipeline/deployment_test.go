@@ -43,12 +43,12 @@ func sampleDeployment() depDoc {
 		}
 		return depEnv{
 			Account: account, AccountName: accountName, Region: region, Reviewers: reviewers,
-			AlarmTopic:   "arn:aws:sns:" + region + ":" + account + ":rdk-alarms",
+			AlarmTopic:   "arn:aws:sns:" + region + ":" + account + ":on-call",
 			PlanRoleARN:  "arn:aws:iam::" + account + ":role/acme-" + name + "-rdk-plan",
 			ApplyRoleARN: "arn:aws:iam::" + account + ":role/acme-" + name + "-rdk-apply",
 			StateBucket:  "rdk-terraform-state-" + account + "-" + region + "-an",
 			StackParameters: map[string]string{
-				"ApplyRoleName": "acme-" + name + "-rdk-apply", "Environment": name, "PlanRoleName": "acme-" + name + "-rdk-plan",
+				"AlarmTopic": "arn:aws:sns:" + region + ":" + account + ":on-call", "ApplyRoleName": "acme-" + name + "-rdk-apply", "Environment": name, "PlanRoleName": "acme-" + name + "-rdk-plan",
 				"RolePath": "/rdk/acme/" + name + "/", "BoundaryPolicyName": "acme-" + name + "-rdk-boundary", "ReadPolicyName": "acme-" + name + "-rdk-read", "DeployPolicyName": "acme-" + name + "-rdk-deploy", "WebPolicyName": "acme-" + name + "-rdk-web", "ParameterPath": "/acme/" + name + "/",
 				"PublishedPath": "/published/" + name + "/", "ProjectPublishedPath": "/published/" + name + "/acme/",
 				"Project": "acme", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555",

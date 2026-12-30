@@ -268,7 +268,7 @@ func changeQueue(t *testing.T, tf string, steps []queueStep) *fakeQueues {
 	for i, s := range steps {
 		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
-"module":{"jobs":{"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "set_aside_alarm_name": "demo-dev-jobs-set-aside", "waiting_alarm_name": "demo-dev-jobs-waiting", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms", "description": "Jobs"%s}}}`, s.inputs)})
+"module":{"jobs":{"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "set_aside_alarm_name": "demo-dev-jobs-set-aside", "waiting_alarm_name": "demo-dev-jobs-waiting", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call", "description": "Jobs"%s}}}`, s.inputs)})
 		if i == 0 {
 			initTerraform(t, tf, dir)
 		}
