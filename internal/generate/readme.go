@@ -1108,6 +1108,51 @@ func deployTestsSection(envs []naming.Environment, defs []parse.Definition, grap
 	return b.String()
 }
 
+// browserTestsSection says the same of the tests in a browser.
+func browserTestsSection(envs []naming.Environment, tests []schema.BrowserTests, published []schema.PublishedApp) string {
+	if len(envs) == 0 || len(tests) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n## Tests in a browser\n\n")
+	b.WriteString("After the pipeline has deployed an environment, it opens the site in a real browser and runs\n")
+	b.WriteString("these tests, with Playwright and Chromium. If they fail in development or stage, production is not\n")
+	b.WriteString("deployed. In production they undo nothing, and the run is marked as failed:\n\n")
+	for _, t := range tests {
+		reach := "They reach only the site"
+		if slices.Contains(appsWithSettings(published), t.App) {
+			reach += ", and `settings_allowed_addresses` of `" + t.App + "`"
+		}
+		b.WriteString("- `browser-tests/" + t.Name + "/`, of the definition `" + t.Name + "`. " + reach + "\n")
+	}
+	b.WriteString("\n")
+	b.WriteString("Their files are yours, and those whose names end in `.spec.ts` have the tests. `rdk apply` writes\n")
+	b.WriteString("`opens.spec.ts` for each definition, and never changes it again. If it is gone it is written again,\n")
+	b.WriteString("unless another file in the directory has its test. It checks that the page answers, shows some text\n")
+	b.WriteString("and throws nothing, and that its scripts and styles load.\n\n")
+	b.WriteString("- **Import from `../../rdk-managed/browser-tests/rdk.ts`**, which has all that `@playwright/test` has.\n")
+	b.WriteString("  A test can also ask it for `environment`, with the `name` and the `type`, and for `problems`, which\n")
+	b.WriteString("  says what went wrong in the page. Other packages cannot be used.\n")
+	b.WriteString("- **A test that fails is tried once more.** If it then passes, the log has a warning, and the\n")
+	b.WriteString("  deployment goes on.\n")
+	b.WriteString("- **No tests, or only skipped ones, are a failure**, except in production.\n")
+	b.WriteString("- **An address that they may not reach** is in the log, in a line that begins with `refused:`. Only\n")
+	b.WriteString("  its host and port count, as the rest is encrypted.\n")
+	b.WriteString("- **Nothing but text comes out**, as anyone can read the log of a public repository: no pictures, and\n")
+	b.WriteString("  no traces. What your tests print is there too, so print nothing that is private.\n\n")
+	b.WriteString("The tests and the browser run in a container with no network and no credentials. A small relay in\n")
+	b.WriteString("another passes its connections. **Re-run failed jobs** on GitHub runs the tests again without\n")
+	b.WriteString("another deployment, and then goes on to production.\n\n")
+	b.WriteString("To run them yourself, against what is deployed now, and to correct their format:\n\n")
+	b.WriteString("```sh\nrdk-managed/pipeline/browser-tests.sh <environment>\n")
+	b.WriteString("rdk-managed/pipeline/typescript.sh format browser-tests/" + tests[0].Name + "\n```\n\n")
+	b.WriteString("The first needs Docker Desktop, Colima or Podman, running, and `jq`, `curl` and the AWS CLI. It uses\n")
+	b.WriteString("your own AWS login, to read the site's address in Terraform's state. The first time, it downloads\n")
+	b.WriteString("the browser, which is about 1 GB. `--screenshots` keeps a picture of each failure in\n")
+	b.WriteString("`.rdk/browser-tests/<name>/`, which git ignores.\n")
+	return b.String()
+}
+
 // appsWithSettings is the names of the apps that have settings.
 func appsWithSettings(published []schema.PublishedApp) []string {
 	var out []string

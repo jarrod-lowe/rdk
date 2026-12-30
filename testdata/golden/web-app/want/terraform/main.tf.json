@@ -27,6 +27,12 @@
     }
   },
   "module": {
+    "pages": {
+      "source": "./modules/browser-tests",
+      "values": {
+        "RDK_SITE_URL": "${module.site.url}"
+      }
+    },
     "site": {
       "access_name": "${replace(replace(var.names[\"site\"][\"access_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "bucket_domain_name": "${module.site-files.regional_domain_name}",
@@ -42,6 +48,14 @@
       "description": "The web app's files",
       "name": "${replace(replace(var.names[\"site-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
+    }
+  },
+  "output": {
+    "rdk_browser_tests": {
+      "description": "For rdk's pipeline, which runs these tests in a browser after the deployment: for each definition, the environment variables.",
+      "value": {
+        "pages": "${module.pages.tests}"
+      }
     }
   }
 }

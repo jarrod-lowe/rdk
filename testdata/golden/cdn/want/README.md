@@ -612,12 +612,14 @@ deploy again. Its address is then gone for good.
 - Description: The manual
 - Bucket: `docs-files`
 - A path that is not a file: a 404
+- Connected from: nothing
 
 ### site CDN
 
 - Description: The web app, for everyone
 - Bucket: `site-files`
 - A path that is not a file: index.html, unless the last part has a dot in it: that is a 404
+- Connected from: nothing
 
 ## Addresses for other projects
 

@@ -2,7 +2,8 @@
 # update-versions.sh raises the versions that rdk pins and Dependabot does not see: the tools
 # of the code checks, Terraform, its AWS provider, govulncheck and cfn-lint (DD-33), and what
 # tests and builds TypeScript: Vite, Vitest and happy-dom, with the lock file of all that they
-# use, and the image of Node (DD-52).
+# use, and the image of Node (DD-52). And what tests a deployment in a browser: Playwright, with its
+# lock file, and Microsoft's image of the same version, which has its browser (DD-63).
 #
 #   scripts/update-versions.sh --check [<name>...]   what is behind, a line for each
 #   scripts/update-versions.sh [<name>...]           raises them, in the files
@@ -10,7 +11,7 @@
 #   --now   also a version that is less than a week old, such as one that corrects a
 #           vulnerability. A bad release is usually found out in its first week.
 #
-# npm-lock, which has to be named, makes that lock file again with the same three, for a
+# npm-lock, which has to be named, makes those lock files again with the same versions, for a
 # correction in a package that they use.
 #
 # Terraform and its AWS provider are raised only if they are named. HashiCorp's CI was
@@ -39,6 +40,7 @@ go_vuln=internal/pipeline/static/scripts/checks/go-vuln.sh
 
 packages_lib=internal/pipeline/static/scripts/packages-lib.sh
 npm_tools=internal/kind/typescript/tools
+browser_tools=internal/kind/browsertests/runtime
 
 hashicorp=https://releases.hashicorp.com
 # HashiCorp's key, by which it signs its lists: https://www.hashicorp.com/en/trust/security
@@ -84,7 +86,7 @@ stays_at() { # <name>
   esac
 }
 
-all="$(awk '!/^#/ && !seen[$1]++ { printf "%s ", $1 }' "$tools_txt")aws-provider govulncheck cfn-lint vite vitest happy-dom node-image"
+all="$(awk '!/^#/ && !seen[$1]++ { printf "%s ", $1 }' "$tools_txt")aws-provider govulncheck cfn-lint vite vitest happy-dom node-image playwright"
 for name in $names; do
   case " $all npm-lock " in *" $name "*) ;; *) die "there is no $name here. There are: $all npm-lock" ;; esac
 done
@@ -147,6 +149,7 @@ npm_package() { # <name> [<platform>]
     pnpm) echo "@pnpm/exe.$on" ;;
     tsgolint) echo "@oxlint-tsgolint/$on" ;;
     typescript) echo "@typescript/typescript-$on" ;;
+    playwright) echo @playwright/test ;;
     *) case $npm_packages in *" $1 "*) echo "$1" ;; esac ;;
   esac
 }
@@ -176,6 +179,10 @@ current() { # <name>
       printf '%s\n' "$version"
       return 0
       ;;
+    playwright)
+      version=$(jq -r '.dependencies["@playwright/test"]' "$browser_tools/package.json")
+      [ "$(only "$packages_lib" 's/^playwright_version=(.*)$/\1/p')" = "$version" ] || die "the image in $packages_lib is not for Playwright $version, which $browser_tools/package.json has"
+      ;;
     vite | vitest | happy-dom) version=$(jq -r --arg n "$1" '.dependencies[$n]' "$npm_tools/package.json") ;;
     *) version=$(awk -v name="$1" '$1 == name && !seen[$2]++ { print $2 }' "$tools_txt") ;;
   esac
@@ -198,7 +205,7 @@ versions() { # <name>
       fetch https://nodejs.org/dist/index.json "$work/node"
       jq -r '.[].version' "$work/node" >"$work/tags"
       ;;
-    pnpm | tsgolint | typescript | vite | vitest | happy-dom)
+    pnpm | tsgolint | typescript | vite | vitest | happy-dom | playwright)
       fetch "https://registry.npmjs.org/$npm" "$work/npm"
       jq -r '.versions | to_entries[] | select(.value.deprecated | not) | .key' "$work/npm" >"$work/tags"
       ;;
@@ -223,7 +230,7 @@ published() { # <name> <current version> <version>
   local url code
   seconds=
   case $1 in
-    pnpm | tsgolint | typescript | vite | vitest | happy-dom)
+    pnpm | tsgolint | typescript | vite | vitest | happy-dom | playwright)
       seconds=$(jq -r --arg v "$3" '.time[$v] | .[:19] + "Z" | fromdate' "$work/npm")
       ;;
     cfn-lint) seconds=$(jq -r --arg v "$3" '.releases[$v] | map(.upload_time[:19] + "Z" | fromdate) | max' "$work/pypi") ;;
@@ -426,14 +433,16 @@ raise_provider() { # <current version> <version>
 
 # npm_lock makes the lock file of rdk's npm packages from nothing, with rdk's own settings for
 # pnpm: only the registry, nothing that is less than 7 days old, and no scripts.
-npm_lock() { # <package.json> [<package that may be newer>]
-  local dir=$work/npm-lock pnpm variable keep
+npm_lock() { # <package.json> [<package that may be newer>...]
+  local dir=$work/npm-lock pnpm variable keep package
   pnpm=$(internal/pipeline/static/scripts/install-tool.sh pnpm) || die "could not install pnpm"
   rm -rf -- "$dir"
   mkdir -- "$dir" "$dir/home"
   cp "$1" "$dir/package.json"
   cat "$npm_tools/pnpm-workspace.yaml" >"$dir/pnpm-workspace.yaml"
-  [ -z "${2:-}" ] || printf "minimumReleaseAgeExclude:\n  - '%s'\n" "$2" >>"$dir/pnpm-workspace.yaml"
+  shift
+  [ $# -eq 0 ] || echo "minimumReleaseAgeExclude:" >>"$dir/pnpm-workspace.yaml"
+  for package in "$@"; do printf "  - '%s'\n" "$package" >>"$dir/pnpm-workspace.yaml"; done
   keep=(PATH=/usr/bin:/bin "HOME=$dir/home" CI=true NO_COLOR=1)
   for variable in HTTPS_PROXY https_proxy NO_PROXY no_proxy SSL_CERT_FILE NODE_EXTRA_CA_CERTS; do
     [ -z "${!variable:-}" ] || keep+=("$variable=${!variable}")
@@ -450,11 +459,32 @@ raise_npm() { # <name> <version>
   cat "$work/npm-lock/pnpm-lock.yaml" >"$npm_tools/pnpm-lock.yaml"
 }
 
+# raise_playwright raises the package and the image together, as a browser works only with its own
+# version of Playwright. The hash of an image is that of the list of its platforms.
+raise_playwright() { # <version>
+  local image="https://mcr.microsoft.com/v2/playwright/manifests/v$1-noble" old new too=()
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 4 --connect-timeout 20 --max-time 60 \
+    --header 'Accept: application/vnd.oci.image.index.v1+json' --output "$work/index" "$image" || die "there is no image of Playwright $1 yet: $image"
+  jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null' "$work/index" >/dev/null 2>&1 ||
+    die "$image is not a list with an image for amd64 and one for arm64"
+  new=$(sha256 <"$work/index")
+  old=$(only "$packages_lib" 's/^playwright_image=.*@sha256:([0-9a-f]{64})$/\1/p')
+  [ -n "$old" ] || die "cannot find the image of Playwright in $packages_lib"
+  jq --arg v "$1" '.dependencies["@playwright/test"] = $v' "$browser_tools/package.json" >"$work/package.json"
+  [ "$now" = no ] || too=("@playwright/test@$1" "playwright@$1" "playwright-core@$1")
+  npm_lock "$work/package.json" ${too[@]+"${too[@]}"}
+  cat "$work/package.json" >"$browser_tools/package.json"
+  cat "$work/npm-lock/pnpm-lock.yaml" >"$browser_tools/pnpm-lock.yaml"
+  replace "$packages_lib" "playwright_version=$(only "$packages_lib" 's/^playwright_version=(.*)$/\1/p')" "playwright_version=$1"
+  replace "$packages_lib" "$old" "$new"
+}
+
 raise() { # <name> <current version> <version>
   case $1 in
     aws-provider) raise_provider "$2" "$3" ;;
     cfn-lint) replace "$ci_yml" "cfn-lint==$2" "cfn-lint==$3" ;;
     vite | vitest | happy-dom) raise_npm "$1" "$3" ;;
+    playwright) raise_playwright "$3" ;;
     node-image)
       replace "$packages_lib" "node_version=${2%@*}" "node_version=${3%@*}"
       replace "$packages_lib" "${2#*@}" "${3#*@}"
@@ -514,7 +544,9 @@ done <<<"$behind"
 if [[ " $named" == *" npm-lock "* ]]; then
   npm_lock "$npm_tools/package.json"
   cat "$work/npm-lock/pnpm-lock.yaml" >"$npm_tools/pnpm-lock.yaml"
-  echo "made $npm_tools/pnpm-lock.yaml again"
+  npm_lock "$browser_tools/package.json"
+  cat "$work/npm-lock/pnpm-lock.yaml" >"$browser_tools/pnpm-lock.yaml"
+  echo "made $npm_tools/pnpm-lock.yaml and $browser_tools/pnpm-lock.yaml again"
   raised=yes
 fi
 [ "$raised" = yes ] || exit 0

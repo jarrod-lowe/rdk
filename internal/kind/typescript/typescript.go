@@ -186,6 +186,21 @@ func (Kind) Generate(attrs map[string]any, _ emit.Context, out emit.Emitter) err
 	return out.SeedDir(path.Join(Dir, app), files)
 }
 
+// ShareCheckSettings gives the project the settings of the tools that check TypeScript, and of pnpm,
+// which a kind with other code in TypeScript needs too.
+func ShareCheckSettings(out emit.Emitter) error {
+	for _, name := range []string{"oxfmtrc.json", "oxlintrc.json", "pnpm-workspace.yaml"} {
+		content, err := toolsFS.ReadFile("tools/" + name)
+		if err != nil {
+			return err
+		}
+		if err := out.Shared(path.Join(Dir, name), content); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func each(files embed.FS, root string, do func(name string, content []byte) error) error {
 	return fs.WalkDir(files, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
