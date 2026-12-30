@@ -637,6 +637,20 @@ of the removal too.
 - **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
   it to `GET /openapi.json`.
 
+## Live updates: what is left
+
+**Why.** `kind: live-updates` (DD-60) tells open pages that something happened. These are left out of its first version.
+
+- **A domain name of the project's own,** in place of AWS's. The address is AWS's own, and changes if the definition gets another name.
+- **Sending from another repository.** `published-addresses` publishes where to send, but no other project's boundary allows it. An `external-api`
+  is the model: a definition that names the other project's channels, and a client for them.
+- **Cutting off a listener.** The check runs once, and AWS has no call that ends somebody's connection. If it gets one, a function could use it when
+  someone loses access.
+- **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
+- **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
+- **Room in the roles' template.** It is at 44,740 of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
+  for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
+
 ## TypeScript for AppSync
 
 **Why.** The user asked for it (2026-12-30), with the design of live updates (W15, DD-60). There, a Go function decides who may listen to
