@@ -9,6 +9,18 @@
       "minimum": -9223372036854775808
     },
     "reply.CountNotes200": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.CountNotes403": {
       "type": "object"
     },
     "request.CountNotes": {

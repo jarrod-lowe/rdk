@@ -18,7 +18,20 @@
         "operationId": "listThreads",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
             "description": "The threads"
+          },
+          "403": {
+            "description": "You may not"
           }
         },
         "summary": "The newest threads"

@@ -31,7 +31,7 @@ type ListNotesRequest struct {
 	Caller httpapi.Login `json:"-"`
 }
 
-// ListNotesReply is an answer to GET /v1/notes: ListNotes200.
+// ListNotesReply is an answer to GET /v1/notes: ListNotes200 or ListNotes403.
 type ListNotesReply interface {
 	replyListNotes() httpapi.Reply
 }
@@ -40,11 +40,26 @@ type ListNotesReply interface {
 //
 // The notes
 type ListNotes200 struct {
+	Body []string
 }
 
 func (r ListNotes200) replyListNotes() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.ListNotes200",
-		Status: 200,
+		Schema:      "reply.ListNotes200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// ListNotes403 is the answer 403 to GET /v1/notes.
+//
+// You may not
+type ListNotes403 struct {
+}
+
+func (r ListNotes403) replyListNotes() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.ListNotes403",
+		Status: 403,
 	}
 }

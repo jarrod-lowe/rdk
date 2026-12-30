@@ -24,7 +24,7 @@ type CountNotesRequest struct {
 	Caller httpapi.Caller `json:"-"`
 }
 
-// CountNotesReply is an answer to GET /v1/notes/count: CountNotes200.
+// CountNotesReply is an answer to GET /v1/notes/count: CountNotes200 or CountNotes403.
 type CountNotesReply interface {
 	replyCountNotes() httpapi.Reply
 }
@@ -33,11 +33,26 @@ type CountNotesReply interface {
 //
 // The number
 type CountNotes200 struct {
+	Body int64
 }
 
 func (r CountNotes200) replyCountNotes() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.CountNotes200",
-		Status: 200,
+		Schema:      "reply.CountNotes200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// CountNotes403 is the answer 403 to GET /v1/notes/count.
+//
+// You may not
+type CountNotes403 struct {
+}
+
+func (r CountNotes403) replyCountNotes() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.CountNotes403",
+		Status: 403,
 	}
 }

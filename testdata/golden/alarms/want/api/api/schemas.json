@@ -9,6 +9,20 @@
       "minimum": -9223372036854775808
     },
     "reply.ListThreads200": {
+      "properties": {
+        "Body": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.ListThreads403": {
       "type": "object"
     },
     "request.ListThreads": {

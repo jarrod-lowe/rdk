@@ -22,11 +22,13 @@
         "operationId": "closeAccount",
         "parameters": [
           {
+            "description": "The account",
             "example": "a1",
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
+              "maxLength": 64,
               "type": "string"
             }
           }
@@ -34,6 +36,9 @@
         "responses": {
           "204": {
             "description": "Closed"
+          },
+          "404": {
+            "description": "There is no such account"
           }
         },
         "security": [
@@ -81,7 +86,20 @@
         "operationId": "listNotes",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
             "description": "The notes"
+          },
+          "403": {
+            "description": "You may not"
           }
         },
         "summary": "Your own notes"
@@ -92,7 +110,17 @@
         "operationId": "countNotes",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "description": "The number"
+          },
+          "403": {
+            "description": "You may not"
           }
         },
         "security": [

@@ -17,3 +17,8 @@ const (
 	PrepareMessageTypeEmail PrepareMessageType = "email"
 	PrepareMessageTypePush  PrepareMessageType = "push"
 )
+
+// Thread is components.schemas.Thread in the API's document.
+type Thread struct {
+	Subject string `json:"subject"`
+}

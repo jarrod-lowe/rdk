@@ -22,10 +22,11 @@ type Calls interface {
 // CloseAccountRequest is a request to DELETE /v1/accounts/{id}, checked against the API's document.
 type CloseAccountRequest struct {
 	Caller httpapi.Login `json:"-"`
-	Id     string
+	// The account
+	Id string
 }
 
-// CloseAccountReply is an answer to DELETE /v1/accounts/{id}: CloseAccount204.
+// CloseAccountReply is an answer to DELETE /v1/accounts/{id}: CloseAccount204 or CloseAccount404.
 type CloseAccountReply interface {
 	replyCloseAccount() httpapi.Reply
 }
@@ -40,5 +41,18 @@ func (r CloseAccount204) replyCloseAccount() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.CloseAccount204",
 		Status: 204,
+	}
+}
+
+// CloseAccount404 is the answer 404 to DELETE /v1/accounts/{id}.
+//
+// There is no such account
+type CloseAccount404 struct {
+}
+
+func (r CloseAccount404) replyCloseAccount() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.CloseAccount404",
+		Status: 404,
 	}
 }
