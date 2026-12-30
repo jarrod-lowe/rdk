@@ -520,6 +520,7 @@ func (r rules) checkAsked(d parse.Definition) []diag.Diagnostic {
 // there are none.
 func (r rules) together(d parse.Definition, envs []naming.Environment) []schema.Settings {
 	where := func(e naming.Environment) string { return "in " + e.Name }
+	there := len(envs) > 0
 	if len(envs) == 0 {
 		for _, typ := range Types {
 			envs = append(envs, naming.Environment{Type: typ})
@@ -529,6 +530,9 @@ func (r rules) together(d parse.Definition, envs []naming.Environment) []schema.
 	var out []schema.Settings
 	for _, e := range envs {
 		s := schema.Settings{Where: where(e), Values: map[string]any{}, Origins: map[string]schema.Origin{}}
+		if there {
+			s.Type = e.Type
+		}
 		for _, i := range itemsOf(d) {
 			v := r.says(d, i, e.Type)[0]
 			if v.Value != nil {

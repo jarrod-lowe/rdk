@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"slices"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/cors"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -85,6 +86,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: ServedByField, Type: schema.IdentifierType,
 				Description: "The cdn that serves the bucket's files to everyone who asks. The CDN's own definition has to name this bucket too. The bucket itself stays closed. A bucket with storage of glacier-instant cannot have one.",
 				Example:     "site"},
+			cors.OriginsField("upload files to the bucket, and read them, with a signed link that a program of yours gives them"),
 		},
 	}
 }
@@ -136,6 +138,11 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		case "name", retentionField, storageField, foldersField:
 		case ServedByField:
 			inputs["cdn_arn"] = fmt.Sprintf("${module.%s.arn}", v)
+		case cors.Field:
+			if err := cors.Chosen("s3-bucket", v); err != nil {
+				return nil, err
+			}
+			inputs[k] = v
 		default:
 			inputs[k] = v
 		}

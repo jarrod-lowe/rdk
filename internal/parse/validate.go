@@ -646,12 +646,16 @@ func checkString(file string, f schema.Field, v any) error {
 		})
 	}
 	if !isStr {
+		hint := "example: " + f.Example
+		if address, ok := splitAddress(v); ok {
+			hint = fmt.Sprintf("write it in quotes, as %q: in a list inside { }, the : before the port is read as that of a mapping", address)
+		}
 		return diag.New(diag.Diagnostic{
 			Code:    diag.CodeFieldNotString,
 			File:    file,
 			Field:   f.Name,
 			Summary: fmt.Sprintf("field %q must be a string, got %s", f.Name, yamlType(v)),
-			Hint:    "example: " + f.Example,
+			Hint:    hint,
 		})
 	}
 	if slices.Contains(f.PlannedChoices, s) {
@@ -720,6 +724,22 @@ func checkString(file string, f schema.Field, v any) error {
 		}
 	}
 	return nil
+}
+
+// splitAddress is the address of a web page that the YAML library split at its port, as it does
+// in { prod: [http://localhost:5173] } and not outside the braces: a mapping of http://localhost
+// to 5173.
+func splitAddress(v any) (string, bool) {
+	m, _ := v.(map[string]any)
+	if len(m) != 1 {
+		return "", false
+	}
+	for host, port := range m {
+		if isNumber(port) && (strings.HasPrefix(host, "http://") || strings.HasPrefix(host, "https://")) {
+			return fmt.Sprintf("%s:%v", host, port), true
+		}
+	}
+	return "", false
 }
 
 func isNumber(v any) bool {

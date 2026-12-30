@@ -47,7 +47,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
     "aws_iam_role_policy.handle",
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
     "aws_lambda_event_source_mapping.this", "aws_lambda_function.this", "aws_pricingplanmanager_subscription.this",
-    "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
+    "aws_s3_bucket.this", "aws_s3_bucket_abac.this", "aws_s3_bucket_cors_configuration.this",
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
     "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this",
     "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue_policy.senders",
@@ -57,7 +57,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
   def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or startswith("random_") or IN(
     "terraform_data", "null_resource", "aws_iam_role", "aws_iam_instance_profile", "aws_lambda_function", "aws_lambda_alias",
     "aws_lambda_layer_version", "aws_cloudwatch_metric_alarm", "aws_s3_bucket_versioning",
-    "aws_s3_bucket_lifecycle_configuration", "aws_apigatewayv2_authorizer", "aws_apigatewayv2_integration",
+    "aws_s3_bucket_lifecycle_configuration", "aws_s3_bucket_cors_configuration", "aws_apigatewayv2_authorizer", "aws_apigatewayv2_integration",
     "aws_apigatewayv2_route", "aws_apigatewayv2_stage", "aws_security_group", "aws_vpc", "aws_subnet",
     "aws_route", "aws_route_table", "aws_network_acl", "aws_internet_gateway", "aws_nat_gateway", "aws_vpc_endpoint",
     "aws_cognito_managed_login_branding", "aws_cognito_resource_server", "aws_cognito_user_pool_client",

@@ -38,6 +38,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"cdn":        "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
 	"typescript": "the kind `typescript` is new",
 	"web-app":    "the kinds `typescript` and `cdn` are new",
+	"cors":       "a bucket's `cors_origins` is new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

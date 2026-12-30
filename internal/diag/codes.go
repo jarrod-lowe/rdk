@@ -270,6 +270,8 @@ const (
 	CodeAppBucketWritten = "app-bucket-written"
 	CodeAppBucketRemoves = "app-bucket-removes"
 
+	CodeCORSOrigin = "cors-origin"
+
 	CodeAlarmTooSoon = "alarm-too-soon"
 	CodeAlarmLimit   = "alarm-limit"
 )
@@ -328,6 +330,7 @@ var all = []string{
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodeCDNBucket, CodeCDNStorage,
 	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves,
+	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }

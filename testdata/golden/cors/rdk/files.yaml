@@ -1,0 +1,6 @@
+kind: s3-bucket
+name: files
+description: Files that people attach in the web app
+cors_origins:
+  default: [https://app.test.example.com, http://localhost:5173]
+  prod: [https://app.example.com]
