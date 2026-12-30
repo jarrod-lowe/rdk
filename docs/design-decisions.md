@@ -3400,14 +3400,14 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 **Decision (the user's, 2026-12-31).** A table says which of its rows give events, and what is in them. A queue says which events it wants. An event bus
 of Amazon EventBridge is between them, and keeps each event for some days. The design is
 `docs/superpowers/specs/2026-12-31-events-design.md`. It is built in three parts. The first is `kind: event-bus`,
-`kind: policy/event-bus`, and the permissions for all three. The second is the table's connection. The queue's is not there yet.
+`kind: policy/event-bus`, and the permissions for all three. The second is the table's connection, and the third the queue's.
 
-- **The bus is a definition of its own,** and does not list who sends or listens. Tables connect to it, and queues will.
+- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues connect to it.
 - **A function of rdk's reads the table's stream**, the relay, and not a Pipe. It can compare the old row with the new one, and numbers. It sets aside the
   event itself, and not only its place in the stream. The design compares the two.
 - **Nobody writes code to choose or shape an event.** The definition says it, and rdk's function carries it out.
 - **How long a bus keeps events is in a policy** (`retention_policy`, 14 days by default), as for a bucket. How long to try to deliver one is in the
-  same policy (`retries`, a day by default), as it is about the bus. A table asks for it by name, and a queue will.
+  same policy (`retries`, a day by default), as it is about the bus. A table and a queue ask for it by name.
 - **The apply role can delete a bus only with the tag `rdk:deletable`,** as for a queue (DD-44). EventBridge has no protection of its own.
 - **All the permissions come at once,** so that people bootstrap once. `RolesVersion` is 33. The numbers from 27 to 32 are for changes that were made at
   the same time.
@@ -3428,7 +3428,15 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **What a bus refuses waits, whatever the reason.** AWS's answer that an event is not valid may be about rdk or a permission too, and to wait loses nothing.
 - **Nothing of a row is in a log, an error or an alarm.** A change that the relay cannot read leaves a note of its place in the stream only.
 
-**Not chosen.** A Pipe with a classic bus and a rule (above). A bus that lists its senders and listeners, as then each new one changes the bus.
+- **A queue has a subscriber for each entry of its connection,** and one role for them all. The role trusts only subscribers with this queue's names, and may only send to
+  the queue and to its `-undelivered` queue. Cloud Control makes the subscribers, as the Terraform provider cannot.
+- **The queue gets the event itself as the message.** What is beside it (its name, the change, the ID and the time) comes as attributes of the message.
+- **Subscribers of one bus are a chain in the root module,** as AWS makes and deletes one at a time (measured). A chain cannot order what is deleted beside what is made or changed,
+  so then `apply.sh` has Terraform do one thing at a time.
+- **A table's relay is made, and changed, after the subscribers of its buses,** so that a queue gets the first event. This makes no loop, as a subscriber needs neither a function nor a table.
+- **`rdk apply` holds a queue's filter against the `reshape` of each event that it names.** It refuses what can never pass, and an event in two entries of one queue.
+
+**Not chosen.** Trying again when AWS refuses a second subscriber: a saved plan can be applied only once, and the provider does not try again. A Pipe with a classic bus and a rule (above). A bus that lists its senders and listeners, as then each new one changes the bus.
 
 **Residual risk / still open.**
 
@@ -3441,7 +3449,9 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **Merged code could read the events of a bus,** by a subscriber that puts them in a queue of the project, older ones too. Review guards that, as for all other data.
 - **A change that the relay has not read after 24 hours is lost.** AWS keeps it no longer. An alarm goes off after 15 minutes. If AWS cannot call the
   relay at all, it may give no numbers, and then no alarm goes off.
-- **The table's connection has not been in AWS yet.** The design lists what its live test has to show.
+- **Neither connection has been in AWS yet.** The design lists what the live test has to show.
+- **rdk does not compare the type in the function's code with the event.** If they do not agree, the message fails, and is set aside.
+- **Whoever runs Terraform by hand** has to add `-parallelism=1` for a change that takes subscribers away beside others, or run it again.
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
 - The rest is in the [backlog](backlog.md#events-what-is-left).
 

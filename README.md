@@ -1316,7 +1316,7 @@ connection, a request to listen, a check, or a message in or out. A page that is
 
 ## Keep events on a bus
 
-An event bus takes events from whatever sends them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
+An event bus takes events from tables, gives them to the queues that ask for them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
 Bus of Amazon EventBridge:
 
 ```yaml
@@ -1325,8 +1325,7 @@ name: events
 description: What happens in the shop
 ```
 
-Tables [send events to it](#send-events-from-a-table). Queues that get them come in a later version. That needs no other bootstrap, as the roles have the
-permissions already.
+Tables [send events to it](#send-events-from-a-table), and queues [get them](#get-events-in-a-queue). The bus does not list either.
 
 - **It keeps each event for 14 days,** if no policy says otherwise.
 - **The name in AWS** is `<project>-<environment>-<name>`. A new name makes a new bus, without the events of the old one.
@@ -1355,8 +1354,8 @@ defaults:
 ```
 
 - **`days`** is 1 to 365. A bus can ask for its own with `retention_policy: short`. With fewer days, AWS deletes the events that are older.
-- **`keep_trying_minutes`** is 1 to 1,440, which is a day. It is for the [events of tables](#send-events-from-a-table), and will be for the queues that
-  get them too.
+- **`keep_trying_minutes`** is 1 to 1,440, which is a day. It is for the way from a [table](#send-events-from-a-table) to the bus, and
+  for the way from the bus to a [queue](#get-events-in-a-queue).
 
 ### Send events from a table
 
@@ -1444,6 +1443,73 @@ command that sends them again.
 
 It costs about US$0.75 a month for each table that sends, mostly for the alarms. A million events of 1 KB cost about US$0.30 for the bus, and a few cents to US$0.20
 for the relay.
+
+### Get events in a queue
+
+A queue connects to the same bus, and names the events that it wants. This is `rdk/reviews.yaml`:
+
+```yaml
+kind: queue
+name: reviews
+description: Orders that a person should look at
+function: review
+message: { type: OrderToReview }
+connections:
+  events:
+    - events: [order-needs-review]
+      filter: # which events this queue gets
+        total:
+          now: [{ above: 200 }]
+```
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `events` | Required | The names of the events that it wants. A table has to send each of them to the bus |
+| `filter` | All of them | Tests on the fields of the event, as `reshape` wrote it, so without `new` or `old`. AWS does them |
+| `retry_policy` | The default policy's | How long AWS keeps trying to put an event in the queue |
+| `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All the entries of a queue share one |
+
+The tests are a plain value, `starts_with`, `ends_with`, `not`, `exists`, `has_item`, `above`, `at_least`, `below` and `at_most`. As for a table, every field must
+pass, and any one item in a field's list is enough. A field inside another is written the same way, as `total` is above.
+
+- **`rdk apply` refuses** an event that nothing sends, a field that the event does not have, a test that can never pass, such as `above` on a fixed text, and
+  a filter that is over 4,096 bytes for AWS.
+- **One filter is for all the events of its entry,** so each of them needs all its fields. Give an event with other fields an entry of its own. An event can be in only
+  one entry of a queue, and a queue can have 10 entries. Add a new entry at the end: AWS sees the others as changed when their places change.
+- **A list in the event passes if any item does,** also for a plain value. If two fields are tested inside the items of a list, one item has to pass both.
+- **`not` passes a value of any other type too,** and needs the field to be there. `exists` does not see an empty list, or a field that only has others in it.
+- **AWS compares numbers up to 9,007,199,254,740,992.** Send a longer one, such as an ID, as a text.
+- **A queue gets events from the time that it connects,** and not older ones. With a new table, bus and queue, the table sends its first event only once the queue is ready.
+- **A filter can change 24 times in 24 hours,** which is AWS's limit.
+
+The function gets the message as from any queue, and `m.Body` is your type with the event's fields. Four more say where it came from:
+
+```go
+// Reviews handles one message of the queue reviews.
+func (h *Handler) Reviews(ctx context.Context, m queue.Message[OrderToReview]) error {
+	slog.InfoContext(ctx, "to review", "event", m.Event, "change", m.Change, "id", m.EventID, "happened", m.HappenedAt)
+	return h.ask(ctx, m.Body.OrderID)
+}
+```
+
+| Value | What it is |
+| --- | --- |
+| `m.Event` | The event's name, for a queue that takes several |
+| `m.Change` | `added`, `changed`, `removed` or `expired` |
+| `m.EventID` | The same each time that this event arrives, so that your code can spot a repeat. `m.ID` is not |
+| `m.HappenedAt` | When the row changed |
+
+All four are empty in a message that was sent to the queue in another way, such as by a function. rdk does not compare your type with the event's `reshape`, so
+change them together. A queue without a function can connect too, and then only holds the events.
+
+**If an event can't reach the queue,** AWS tries for `keep_trying_minutes`. Then a record of it goes to the queue `<queue>-undelivered`, for 14 days, and an alarm goes
+off. The record has the event's ID and not what is in it. The event itself is still on the bus, and `rdk-managed/README.md` has the commands that send it again. A
+second alarm goes off if AWS cannot write the record. If your function fails on a message, that is as for [any queue](#when-a-message-fails).
+
+It costs US$0.20 a month for the two alarms, and US$0.10 more for each entry after the first.
+
+**When you run Terraform yourself:** AWS makes and deletes one subscriber of a bus at a time. For a change that takes one away and makes or changes another, run
+`terraform apply -parallelism=1`. The pipeline does so by itself.
 
 ### Delete an event bus
 
@@ -2024,6 +2090,7 @@ of each has names and numbers only.
 | A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 | A table that sends events | An event was not sent, events have waited 15 minutes for the bus, the relay is 15 minutes behind, or it crashes |
+| A queue that gets events | An event did not reach the queue, or AWS could not even leave a record of one |
 
 - **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
   sends nothing new, until that queue is empty again. A new alarm also sends one that says OK, which can take longer for the one
@@ -2085,8 +2152,8 @@ alarms:
 ```
 
 A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, a `policy/http-api` or a `policy/live-updates` the limit is `errors`, how many in 5
-minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and the
-connection asks for it. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
+minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
+a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
 default waits, that is so for the default 15 minutes until a function's `timeout_seconds` is 180. From there, give the queue a higher
