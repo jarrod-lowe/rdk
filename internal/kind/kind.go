@@ -270,6 +270,43 @@ func AlarmsOf(k Kind, attrs map[string]any) bool {
 	return ok && a.MakesAlarms(attrs)
 }
 
+// The module inputs that the spine fills for a ZoneKeeper, and the outputs that the module of a
+// DomainUser has for it. The two inputs with records are apart as a name's address is known only
+// once its certificate is proved: in one input they would be a cycle.
+const (
+	// InputZone is the zone in this environment: an object with its type, zone_id and names, from
+	// the deployment.
+	InputZone = "zone"
+	// InputAsked is the names that are asked for, as a list. It is the same in every environment.
+	InputAsked = "asked"
+	// InputProofs and InputAddresses are, by the name asked for, the DomainUser's two outputs.
+	InputProofs    = "proofs"
+	InputAddresses = "addresses"
+	// OutputDomainProof is the record that proves the certificate, as an object with a name, a
+	// type and a value, and OutputDomainAddress what the name leads to, with a target and its
+	// zone_id. Both are null without a domain.
+	OutputDomainProof   = "domain_proof"
+	OutputDomainAddress = "domain_address"
+)
+
+// ZoneKeeper is an optional capability of an Offerer that is a Resource: its definitions are zones
+// of domain names (DD-55). Its module makes every record, and gets a provider of its own, as the
+// zone can be in another account.
+type ZoneKeeper interface {
+	Resource
+	Offerer
+	// AskedName is the name that a connection with these settings asks for.
+	AskedName(settings map[string]any) string
+}
+
+// DomainUser is what a Consumer with the capability offer.DomainName has to be: its module makes
+// the certificate, in the Region where it is needed, and has the two outputs for the records.
+type DomainUser interface {
+	Consumer
+	Resource
+	DomainUse() offer.DomainUse
+}
+
 // UntaggedCreator is an optional capability of a Resource: its module creates something
 // that must have no tags. The provider puts the project's tags on everything, so the module
 // also gets one that does not, as aws.untagged. AWS judges a change to an untagged thing by

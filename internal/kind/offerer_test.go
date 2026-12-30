@@ -105,7 +105,8 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"s3-bucket":           {true, false},
 		"lambda":              {true, true},
 		"terraform":           {false, true},
-		"user-pool":           {true, false},
+		"user-pool":           {true, true},
+		"dns-zone":            {true, false},
 		"published-addresses": {false, false},
 		"external-addresses":  {true, false},
 		"queue":               {true, false},
@@ -233,6 +234,9 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 					if p, ok := e.Permission(); ok {
 						vals = append(vals, offer.RefTo(p.Output, "")) // its Source is the consumer's
 					}
+					if d, ok := e.Domain(); ok {
+						vals = append(vals, d.Name, d.Proof)
+					}
 					for _, v := range vals {
 						out, _, ok := v.Ref()
 						out, _, _ = strings.Cut(out, "[") // an entry of an output that is a map
@@ -246,6 +250,50 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Error("no effects checked: the test is vacuous")
+	}
+}
+
+// The spine wires a zone's module and the module of what uses a name to each other by these inputs
+// and outputs, so each kind has to have its half.
+func TestZonesAndWhatUsesTheirNamesFitTogether(t *testing.T) {
+	has := func(k Resource, file, block string, names ...string) {
+		t.Helper()
+		b, err := fs.ReadFile(k.ModuleFS(), file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			if !strings.Contains(string(b), "\n"+block+" \""+name+"\" {") && !strings.HasPrefix(string(b), block+" \""+name+"\" {") {
+				t.Errorf("the module of %s has no %s %q", k.Name(), block, name)
+			}
+		}
+	}
+	users, zones := 0, 0
+	for _, k := range All() {
+		if c, ok := k.(Consumer); ok && offer.Has(c.Capabilities(), offer.DomainName) {
+			users++
+			u, ok := k.(DomainUser)
+			if !ok {
+				t.Errorf("%s can have a domain name, and is no DomainUser", k.Name())
+				continue
+			}
+			has(u, "outputs.tf", "output", OutputDomainProof, OutputDomainAddress)
+			if use := u.DomainUse(); use.What == "" || use.MaxLength < 0 {
+				t.Errorf("%s: %+v", k.Name(), use)
+			}
+		} else if _, ok := k.(DomainUser); ok {
+			t.Errorf("%s is a DomainUser, and cannot have a domain name", k.Name())
+		}
+		if z, ok := k.(ZoneKeeper); ok {
+			zones++
+			has(z, "variables.tf", "variable", InputZone, InputAsked, InputProofs, InputAddresses)
+			if got := z.AskedName(map[string]any{"name": "login"}); got != "login" {
+				t.Errorf("%s asks for %q", k.Name(), got)
+			}
+		}
+	}
+	if users == 0 || zones == 0 {
+		t.Errorf("%d kinds use names, of %d kinds of zone", users, zones)
 	}
 }
 

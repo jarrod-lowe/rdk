@@ -6,6 +6,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
@@ -34,6 +35,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	dynamodbtable.New(),
 	queue.New(),
 	cdn.New(),
+	dnszone.New(),
 	rawterraform.New(),
 	publishedaddresses.New(),
 	externaladdresses.New(),

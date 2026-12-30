@@ -342,3 +342,29 @@ func TestAPolicyKeepsItsCondition(t *testing.T) {
 		}
 	}
 }
+
+func TestADomainNeedsItsCapabilityAndBothValues(t *testing.T) {
+	ref := func(output, suffix string) string { return "${module.main." + output + "}" + suffix }
+	e := DomainEffect(Domain{Name: RefTo("names", ""), Proof: RefTo("proved", "")})
+	if e.Needs() != DomainName || DomainName.Valid() != nil {
+		t.Errorf("it needs %q", e.Needs())
+	}
+	r, err := e.Render(ref)
+	if err != nil || r.Valid() != nil {
+		t.Fatal(err)
+	}
+	if d, ok := r.WithSource("main").Domain(); !ok || d != (RenderedDomain{"${module.main.names}", "${module.main.proved}"}) {
+		t.Errorf("%+v", d)
+	}
+	if _, ok := r.Pair(); ok {
+		t.Error("it is a pair too")
+	}
+	for name, d := range map[string]Domain{"no name": {Proof: RefTo("proved", "")}, "no proof": {Name: RefTo("names", "")}} {
+		if DomainEffect(d).Valid() == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	if _, ok := Pair("K", Literal("v"), UnknownLength()).Domain(); ok {
+		t.Error("a pair is a domain")
+	}
+}
