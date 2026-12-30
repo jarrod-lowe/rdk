@@ -161,14 +161,15 @@ check_packages() {
   check_package_json "$app"
   [ -f "$lock" ] && [ ! -L "$lock" ] || stop "there is no file $lock, which says exactly which packages the app uses. rdk-managed/pipeline/typescript.sh update $app makes one"
   if ! quietly awk -f "$checks_lib_dir/typescript/pnpm-lock.awk" "$lock"; then
-    stop "$lock has something in it that rdk does not accept: see above. Change the packages with rdk-managed/pipeline/typescript.sh and not by hand. A package that is only in git, at an address or in a directory cannot be used"
+    stop "$lock has something in it that rdk does not accept: see above. A package that is only in git, at an address or in a directory cannot be used. Change the packages with rdk-managed/pipeline/typescript.sh and not by hand: update $app makes the file new"
   fi
   while IFS= read -r name; do [ -z "$name" ] || new+=("$name"); done <<<"$(new_packages "$app")"
   pnpm_directory "$dir" "typescript/$app/package.json" ${new[@]+"${new[@]}"}
   cp "$lock" "$dir/pnpm-lock.yaml"
-  # Whoever changed the file by hand could give a package the name of another. So pnpm makes it
-  # again, from what the registry says. It keeps the versions, and refuses those that are too new.
-  if ! try_pnpm "$dir" install --lockfile-only --no-frozen-lockfile --no-prefer-frozen-lockfile --ignore-scripts; then
+  # Whoever changed the file by hand could give a package the name or the hash of another. So
+  # pnpm makes it again, from what the registry says. It keeps the versions, and refuses those
+  # that are too new.
+  if ! try_pnpm "$dir" install --lockfile-only --no-frozen-lockfile --no-prefer-frozen-lockfile --update-checksums --ignore-scripts; then
     stop "the packages of $app cannot be used: see above. If a version is less than 7 days old, wait, or use an older one. If you need it now, as for a security hole, list it in new_packages in the definition $app, with the reason"
   fi
   if ! quietly diff "$lock" "$dir/pnpm-lock.yaml"; then
@@ -245,7 +246,7 @@ find_box() {
     fi
   done
   [ -n "$seen" ] || stop "there is no docker or podman here. The code of packages runs only in a container, where it finds nothing of this computer. Install Docker Desktop, Colima with the docker command, or Podman, and start it"
-  [ -n "$box_tool" ] || stop "$seen is installed and does not work. The code of packages runs only in a container. Start Docker Desktop, or run colima start or podman machine start, and try again. It says: $(printf '%s' "$said" | tail -n 1)"
+  [ -n "$box_tool" ] || stop "$seen did not answer. The code of packages runs only in a container. Start Docker Desktop, or run colima start or podman machine start, and try again. It says: $(printf '%s' "$said" | tail -n 1)"
   if "$box_tool" image inspect "$node_image" >/dev/null 2>&1; then return 0; fi
   echo "getting the image of Node $node_version, once"
   for try in 1 2 3; do
@@ -321,7 +322,8 @@ copy_out() {
 
 # test_app <app> runs its tests, in the box.
 test_app() {
-  mkdir -- "$work/test-out"
-  box "$work/app-$1" "$work/test-out" no node_modules/vitest/vitest.mjs run --config vite.config.mjs --configLoader native
   rm -rf -- "$work/test-out"
+  mkdir -- "$work/test-out"
+  # The last command, as whoever calls this wants to know how it ended.
+  box "$work/app-$1" "$work/test-out" no node_modules/vitest/vitest.mjs run --config vite.config.mjs --configLoader native
 }
