@@ -175,6 +175,23 @@ func TestWhatAQueuesFilterCannotSay(t *testing.T) {
 	}
 }
 
+func TestTheNamesAloneCanBeTooLong(t *testing.T) {
+	names := func(n int) map[string]any {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("e%063d", i))
+		}
+		return map[string]any{EventsField: out}
+	}
+	if _, err := ParseHeard(names(60)); err != nil {
+		t.Errorf("60 names fit: %+v", err)
+	}
+	_, err := ParseHeard(names(62))
+	if err == nil || err.Code != diag.CodeEventFilterTooLarge || err.Field != EventsField || !strings.Contains(err.Summary, "4096") || err.Hint == "" {
+		t.Errorf("62 names: %+v", err)
+	}
+}
+
 // AWS counts both filters together, in bytes.
 func TestTheSizeOfAQueuesFilter(t *testing.T) {
 	const beside = len(`{"event":["e"]}`) + len(`{"a":[""]}`)

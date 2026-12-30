@@ -61,20 +61,24 @@ func ParseHeard(settings map[string]any) (Heard, *schema.FieldError) {
 	h.Events, _ = settings[EventsField].([]string)
 	h.Retry, _ = settings[RetryField].(string)
 	h.Alarm, _ = settings[AlarmField].(string)
-	raw, given := settings[filterField]
-	if !given {
-		return h, nil
+	if raw, given := settings[filterField]; given {
+		fields, err := fieldsOf(filterField, raw, queueBlock)
+		if err != nil {
+			return Heard{}, err
+		}
+		if err := checkNumbers(filterField, fields); err != nil {
+			return Heard{}, err
+		}
+		h.Filter = fields
 	}
-	fields, err := fieldsOf(filterField, raw, queueBlock)
-	if err != nil {
-		return Heard{}, err
-	}
-	if err := checkNumbers(filterField, fields); err != nil {
-		return Heard{}, err
-	}
-	h.Filter = fields
 	names, data := h.Patterns()
-	if size := len(names) + len(data); size > MaxPattern {
+	switch size := len(names) + len(data); {
+	case size <= MaxPattern:
+	case data == "":
+		return Heard{}, &schema.FieldError{Code: diag.CodeEventFilterTooLarge, Field: EventsField,
+			Summary: fmt.Sprintf("comes to %d bytes for AWS, and the limit is %d", size, MaxPattern),
+			Hint:    "name fewer events, and put the others in another entry"}
+	default:
 		return Heard{}, &schema.FieldError{Code: diag.CodeEventFilterTooLarge, Field: filterField,
 			Summary: fmt.Sprintf("comes to %d bytes for AWS, with the names of the events, and the limit is %d", size, MaxPattern),
 			Hint:    "make it shorter. A field in the event that says what the long list says is best: the table's reshape can have it"}
