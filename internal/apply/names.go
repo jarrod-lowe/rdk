@@ -134,7 +134,7 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 		for _, d := range resources {
 			k, _ := lookup(d.Kind)
 			named, ok := k.(kind.Named)
-			if !ok {
+			if !ok || connect.WithoutRole(d, defs, lookup) {
 				continue
 			}
 			needs, err := named.NameNeeds(d.Attrs, env)

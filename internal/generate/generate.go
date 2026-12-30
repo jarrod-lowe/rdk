@@ -115,7 +115,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err := set.Bytes(repofs.Managed("terraform/.terraform.lock.hcl"), []byte(providerLockFile())); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, len(namesOf[kind.DeployTester](defs)) > 0, haveSettings(publishedApps(defs)))); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, trustsRepository(defs), haveSettings(publishedApps(defs)))); err != nil {
 		return nil, err
 	}
 	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs))); err != nil {
@@ -355,6 +355,15 @@ func namesOf[Can any](defs []parse.Definition) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// trustsRepository reports whether there is a role that the pipeline's jobs for tests use.
+func trustsRepository(defs []parse.Definition) bool {
+	return len(namesOf[kind.DeployTester](defs)) > 0 || slices.ContainsFunc(defs, func(d parse.Definition) bool {
+		k, _ := kind.Lookup(d.Kind)
+		_, tests := k.(kind.BrowserTester)
+		return tests && !connect.WithoutRole(d, defs, kind.Lookup)
+	})
 }
 
 // testLoginPools is the names of the definitions with logins for tests, sorted.

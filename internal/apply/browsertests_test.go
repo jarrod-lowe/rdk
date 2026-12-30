@@ -8,9 +8,16 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
 const pagesYAML = "kind: browser-tests\nname: pages\ndescription: d\nconnections: { site: [{}] }\n"
+
+// loginYAML is the tests with a login of the pool peopleYAML.
+const loginYAML = "kind: browser-tests\nname: pages\ndescription: d\nconnections: { site: [{}], people: [{ test_login: tester }] }\n"
+
+const peopleYAML = "kind: user-pool\nname: people\ndescription: d\nscopes: { api: Use it, admin: Change it }\nclients: { web: { description: d, return_to: [\"https://a.example.com/\"], log_out_to: [\"https://a.example.com/\"] } }\n" +
+	"test_logins: { tester: { description: d, scopes: [api] }, other: { description: d } }\n"
 
 // siteFiles is a repository with a site, tests that open it, and these files. "" leaves one out.
 func siteFiles(more map[string]string) map[string]string {
@@ -112,6 +119,9 @@ func TestTheFirstBrowserTestComesAndGoes(t *testing.T) {
 	if apply(); !has(m, opens) {
 		t.Error("another file, without the test, keeps it away")
 	}
+	if !has(m, opens) || has(m, "browser-tests/pages/logs-in.spec.ts") || has(m, "rdk-managed/browser-login/main.go") {
+		t.Error("there is something for a login, and no login")
+	}
 	delete(m.Files(), "rdk/pages.yaml")
 	ds := apply()
 	if len(ds) != 1 || ds[0].Code != diag.CodeOrphanedBrowserTest || ds[0].File != "browser-tests/pages/" || !has(m, opens) || has(m, "rdk-managed/browser-tests/rdk.ts") {
@@ -127,9 +137,16 @@ func TestWhatBrowserTestsConnectTo(t *testing.T) {
 		more       map[string]string
 		code, says string
 	}{
-		"nothing":            {map[string]string{"rdk/pages.yaml": "kind: browser-tests\nname: pages\ndescription: d\n"}, diag.CodeConnectionMissing, "site"},
-		"a bucket":           {map[string]string{"rdk/pages.yaml": tests("{ files: [{}] }")}, diag.CodeConnectionTargetRefused, "cdn"},
-		"twice":              {map[string]string{"rdk/pages.yaml": tests("{ site: [{}, {}] }")}, diag.CodeConnectionMultiple, "site"},
+		"nothing":      {map[string]string{"rdk/pages.yaml": "kind: browser-tests\nname: pages\ndescription: d\n"}, diag.CodeConnectionMissing, "site"},
+		"a bucket":     {map[string]string{"rdk/pages.yaml": tests("{ files: [{}] }")}, diag.CodeConnectionTargetRefused, "cdn"},
+		"twice":        {map[string]string{"rdk/pages.yaml": tests("{ site: [{}, {}] }")}, diag.CodeConnectionMultiple, "site"},
+		"only a login": {map[string]string{"rdk/pages.yaml": tests("{ people: [{ test_login: tester }] }"), "rdk/people.yaml": peopleYAML}, diag.CodeConnectionMissing, "no site"},
+		"two logins":   {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{ test_login: tester }, { test_login: other }] }"), "rdk/people.yaml": peopleYAML}, diag.CodeConnectionMultiple, "more than one login"},
+		"two pools": {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{ test_login: tester }], staff: [{ test_login: tester }] }"), "rdk/people.yaml": peopleYAML,
+			"rdk/staff.yaml": strings.Replace(peopleYAML, "name: people", "name: staff", 1)}, diag.CodeConnectionKeyCollision, `"people" and "staff"`},
+		"an unknown login":   {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{ test_login: nobody }] }"), "rdk/people.yaml": peopleYAML}, diag.CodeConnectionTestLoginUnknown, "other, tester"},
+		"an app":             {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{ apps: [web] }] }"), "rdk/people.yaml": peopleYAML}, diag.CodeConnectionAppsRefused, "test_login: other"},
+		"no login named":     {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{}] }"), "rdk/people.yaml": peopleYAML}, diag.CodeMissingField, "test_login"},
 		"a setting":          {map[string]string{"rdk/pages.yaml": tests("{ site: [{ path: /x }] }")}, "", "path"},
 		"a name too long":    {map[string]string{"rdk/pages.yaml": strings.Replace(pagesYAML, "pages", strings.Repeat("a", 33), 1)}, diag.CodeStringTooLong, "32"},
 		"a name with a dash": {map[string]string{"rdk/pages.yaml": strings.Replace(pagesYAML, "name: pages", "name: pages-", 1)}, "", "pages-"},
@@ -165,5 +182,69 @@ func TestTwoBrowserTestsOfASite(t *testing.T) {
 	}
 	if !has(m, "browser-tests/more/opens.spec.ts") || !has(m, "browser-tests/pages/opens.spec.ts") {
 		t.Error("a definition has no test")
+	}
+}
+
+// With a login there is a role, with the leave to get a token and no more, and what gets one. Without,
+// nothing of that is there, not even a name for the role.
+func TestBrowserTestsThatLogIn(t *testing.T) {
+	read := func(files map[string]string) (*repofs.Mem, map[string]any, string) {
+		m := repoOf(t, files)
+		if _, err := Run(m, "v"); err != nil {
+			t.Fatal(err)
+		}
+		var main struct{ Module map[string]map[string]any }
+		if err := json.Unmarshal([]byte(fileText(t, m, "rdk-managed/terraform/main.tf.json")), &main); err != nil {
+			t.Fatal(err)
+		}
+		return m, main.Module["pages"], fileText(t, m, "rdk-managed/terraform/variables.tf.json")
+	}
+
+	m, module, variables := read(siteFiles(map[string]string{"rdk/pages.yaml": loginYAML, "rdk/people.yaml": peopleYAML}))
+	raw, _ := json.Marshal(module)
+	for _, want := range []string{`"actions":["cognito-idp:AddUserPoolClientSecret","cognito-idp:DeleteUserPoolClientSecret","cognito-idp:ListUserPoolClientSecrets"]`,
+		`"resources":["${module.people.test_logins_arn}"]`, `"RDK_LOGIN":"${module.people.test_logins[\"tester\"]}"`, `"RDK_SITE_URL":"${module.site.url}"`,
+		`"repository":"${var.deployment.repository}"`, `"environment":"${var.environment.name}"`, `"role_name":`, `"role_path":"${var.roles.path}"`, `"role_boundary_name":"${var.roles.boundary}"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the module does not get %s:\n%s", want, raw)
+		}
+	}
+	if n := strings.Count(string(raw), `"effect"`); n != 1 {
+		t.Errorf("the role may do %d things", n)
+	}
+	if !strings.Contains(variables, "repository=object(") || !strings.Contains(fileText(t, m, "rdk-managed/terraform/environments/dev.tfvars.json"), `"acme-dev-pages"`) {
+		t.Error("the role has no repository to trust, or no name")
+	}
+	if !strings.Contains(fileText(t, m, "rdk-managed/pipeline/environments.json"), `"login": true`) {
+		t.Error("the pipeline does not know of the login")
+	}
+	if !strings.Contains(fileText(t, m, "rdk-managed/terraform/modules/browser-tests/role/main.tf"), "rdk-tests-${var.environment}") {
+		t.Error("the role is not made as that of deploy-tests")
+	}
+	for _, file := range []string{"main.go", "go.mod", "go.sum", "deploytest/login.go", "deploytest/token.go"} {
+		if !has(m, "rdk-managed/browser-login/"+file) {
+			t.Errorf("there is no %s", file)
+		}
+	}
+	if has(m, "go.mod") || has(m, "rdk-managed/deploytest/token.go") {
+		t.Error("the project has Go code of its own for it")
+	}
+
+	// The second test comes and goes as the first does.
+	const seed, moved = "browser-tests/pages/logs-in.spec.ts", "browser-tests/pages/all.spec.ts"
+	text := fileText(t, m, seed)
+	if !strings.Contains(text, "the test login tester of people.") || !strings.Contains(text, "the token has these scopes: api.") || strings.Contains(text, "@") {
+		t.Errorf("it does not say what it logs in to:\n%s", text)
+	}
+	m.Files()[moved] = []byte(text)
+	delete(m.Files(), seed)
+	if _, err := Run(m, "v"); err != nil || has(m, seed) || !has(m, "browser-tests/pages/opens.spec.ts") {
+		t.Errorf("%v, or the test is there twice, or the other is gone", err)
+	}
+
+	m, module, variables = read(siteFiles(map[string]string{"rdk/people.yaml": peopleYAML}))
+	if len(module) != 2 || strings.Contains(variables, "repository") || strings.Contains(fileText(t, m, "rdk-managed/terraform/environments/dev.tfvars.json"), "acme-dev-pages") ||
+		strings.Contains(fileText(t, m, "rdk-managed/pipeline/environments.json"), `"login"`) {
+		t.Errorf("there is something of a role without a login: %v", module)
 	}
 }

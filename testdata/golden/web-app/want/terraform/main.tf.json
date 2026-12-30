@@ -27,10 +27,65 @@
     }
   },
   "module": {
+    "logged-in": {
+      "environment": "${var.environment.name}",
+      "policy_statements": [
+        {
+          "actions": [
+            "cognito-idp:AddUserPoolClientSecret",
+            "cognito-idp:DeleteUserPoolClientSecret",
+            "cognito-idp:ListUserPoolClientSecrets"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.people.test_logins_arn}"
+          ]
+        }
+      ],
+      "repository": "${var.deployment.repository}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"logged-in\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/browser-tests",
+      "values": {
+        "RDK_LOGIN": "${module.people.test_logins[\"browser\"]}",
+        "RDK_SITE_URL": "${module.site.url}"
+      }
+    },
     "pages": {
       "source": "./modules/browser-tests",
       "values": {
         "RDK_SITE_URL": "${module.site.url}"
+      }
+    },
+    "people": {
+      "allow_test_logins": "${var.settings[\"people\"][\"allow_test_logins\"]}",
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://www.example.com/"
+          ],
+          "return_to": [
+            "https://www.example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Everyone who can use the web app, by invitation",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "acme",
+      "scopes": {
+        "api": "Read and change your own things"
+      },
+      "source": "./modules/user-pool",
+      "test_logins": {
+        "browser": {
+          "scopes": [
+            "api"
+          ]
+        }
       }
     },
     "site": {
@@ -52,8 +107,9 @@
   },
   "output": {
     "rdk_browser_tests": {
-      "description": "For rdk's pipeline, which runs these tests in a browser after the deployment: for each definition, the environment variables.",
+      "description": "For rdk's pipeline, which runs these tests in a browser after the deployment: for each definition, the address of the site, and for those that log in, how to and with which role.",
       "value": {
+        "logged-in": "${module.logged-in.tests}",
         "pages": "${module.pages.tests}"
       }
     }

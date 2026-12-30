@@ -640,10 +640,12 @@ hold the same values.
 
 ## Tests in a browser: what is left
 
-**Why.** `kind: browser-tests` (DD-63) opens a deployed site in Chromium. Its design has three parts, and the first is built.
+**Why.** `kind: browser-tests` (DD-63) opens a deployed site in Chromium. Its design has three parts, and two are built.
 
-- **Logging in with a test login of the project's own user pool.** This is the second part of the design.
 - **Logging in with the pool of another project.** This is the third part, and it needs a new version of the deploy roles.
+- **An app that checks the signature of its ID token.** rdk gives it one without, as only Cognito has the key. rdk could make a key, and answer for the pool's list of keys too.
+- **What only Cognito's own pages can show:** the pages, passkeys, and whether the return addresses are right. rdk could compare the address that the app asks for with `return_to`, though not Cognito's own copy.
+- **`go-vuln` for the program that gets the token.** It is a Go module of its own in `rdk-managed/browser-login/`, so a project's check does not look at it. rdk's own does, at the same versions, and GitHub's alerts do.
 - **Tests in a browser on every push,** against a stand-in for the API. They could use the same container.
 - **The engines of Safari and Firefox.** The image has them. Each needs its own way through the relay.
 - **Other npm packages in the tests,** such as checks for people who use a screen reader. They need a `package.json` and a lock file of the project's own, as an app has.

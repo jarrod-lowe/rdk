@@ -360,9 +360,9 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 		// The tests are the project's own code: they get a token, for their own role, and no more.
 		"deploy-tests":            {"id-token": "write", "contents": "read"},
 		"deploy-tests-production": {"id-token": "write", "contents": "read"},
-		// These have no role, so no token either.
-		"browser-tests":            {"contents": "read"},
-		"browser-tests-production": {"contents": "read"},
+		// The same, for getting a token of a test login: the script keeps it from the tests.
+		"browser-tests":            {"id-token": "write", "contents": "read"},
+		"browser-tests-production": {"id-token": "write", "contents": "read"},
 	}
 	if len(w.Jobs) != len(want) {
 		t.Errorf("jobs = %v", keys(w.Jobs))
@@ -443,7 +443,7 @@ func TestWorkflowJobGraph(t *testing.T) {
 func TestEnvironmentIsOnTheApplyJobsOnly(t *testing.T) {
 	t.Parallel()
 	for name, j := range parseWorkflow(t).Jobs {
-		if strings.HasPrefix(name, "deploy-tests") {
+		if strings.HasPrefix(name, "deploy-tests") || strings.HasPrefix(name, "browser-tests") {
 			if j.Environment != "rdk-tests-${{ matrix.env }}" {
 				t.Errorf("%s environment = %q", name, j.Environment)
 			}
@@ -656,7 +656,7 @@ func TestComposedActions(t *testing.T) {
 	order("plan", []string{"configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-plan", "plan.sh", "plan-comment.sh"})
 	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "upload-artifact", "upload-artifact", "post-apply"})
 	order("deploy-tests", []string{"setup-go", "download-artifact", "deploy-tests.sh"})
-	order("browser-tests", []string{"download-artifact", "browser-tests.sh"})
+	order("browser-tests", []string{"download-artifact", "browser-login/go.mod", "setup-go", "browser-tests.sh"})
 	order("build", []string{"pre-build", "build.sh", "post-build", "upload-artifact"})
 	// The role comes from environments.json, through the env step.
 	for name, field := range map[string]string{"plan": "plan_role_arn", "apply": "apply_role_arn"} {

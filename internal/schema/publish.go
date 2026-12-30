@@ -22,6 +22,8 @@ type BrowserTests struct {
 	// App is the published app that the site serves. The tests reach the addresses that its
 	// settings may have. It is empty for a site with files of another kind.
 	App string `json:"app,omitempty"`
+	// Login says that the tests can log in, with a test login that Terraform's output names.
+	Login bool `json:"login,omitempty"`
 }
 
 // AppSettings is where the settings of an app are, and which addresses may be in them, by type of

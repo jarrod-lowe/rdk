@@ -39,7 +39,8 @@ export default class {
   onTestEnd(test, result) {
     const again = result.retry > 0 ? ", when it was tried again" : "";
     if (result.status === "skipped") {
-      say(`skipped  ${nameOf(test)}`);
+      const why = result.annotations.find((a) => a.type === "skip" && a.description)?.description;
+      say(`skipped  ${nameOf(test)}${why ? `: ${why}` : ""}`);
     } else if (result.status === test.expectedStatus) {
       say(`passed   ${nameOf(test)} (${result.duration} ms)${again}`);
     } else {

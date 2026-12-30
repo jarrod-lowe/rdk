@@ -83,7 +83,7 @@ func browserTests(defs []parse.Definition, graph connect.Graph) []schema.Browser
 			continue
 		}
 		node, _ := graph.Node(d.Name)
-		bucket, tests := t.SiteBucket(connectedTo(node, byName)), schema.BrowserTests{Name: d.Name}
+		bucket, tests := t.SiteBucket(connectedTo(node, byName)), schema.BrowserTests{Name: d.Name, Login: !connect.WithoutRole(d, defs, kind.Lookup)}
 		for _, app := range publishedApps(defs) {
 			if app.Bucket == bucket {
 				tests.App = app.Name // a bucket has one at most

@@ -254,9 +254,10 @@ jobs:
         with:
           environment: ${{ matrix.env }}
 
-  # The project's own tests in a browser (browser-tests/), beside those, if there are any. They have
-  # no role, so this job gets no token for AWS and is in no GitHub environment. The code of npm
-  # packages runs here, in a container with no network (browser-tests.sh).
+  # The project's own tests in a browser (browser-tests/), beside those, if there are any. Tests that
+  # log in have a role too, for getting a token of their test login and no more. The code of npm
+  # packages runs here, in a container with no network. The script that starts it uses GitHub's token
+  # for AWS outside, and neither that nor what AWS gives for it is in there (browser-tests.sh).
   browser-tests:
     needs: [setup, apply]
     if: >-
@@ -266,8 +267,10 @@ jobs:
       && needs.setup.result == 'success'
       && needs.apply.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    environment: rdk-tests-${{ matrix.env }}
     permissions:
+      id-token: write
       contents: read
     strategy:
       fail-fast: false
@@ -361,8 +364,10 @@ jobs:
       && needs.setup.result == 'success'
       && needs.apply-production.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    environment: rdk-tests-${{ matrix.env }}
     permissions:
+      id-token: write
       contents: read
     strategy:
       fail-fast: false

@@ -29,7 +29,7 @@ defaults:
   allow_test_logins: { default: true, prod: false }   # the default policy
 ```
 
-- **A pool can have several test logins.** Only `deploy-tests` can connect to one. A function cannot. (Since DD-56 it can connect to the pool for the details of its apps.)
+- **A pool can have several test logins.** Only `deploy-tests` can connect to one, and since DD-63 `browser-tests`. A function cannot. (Since DD-56 it can connect to the pool for the details of its apps.)
 - **Only a policy can say `allow_test_logins`.** In a definition it would hold in every environment, production too.
 - **Test logins are never published**, and are not in the module's `client_ids`.
 - **An API that takes the pool's logins takes its test logins too**, with the same checks. Its definition does not change.

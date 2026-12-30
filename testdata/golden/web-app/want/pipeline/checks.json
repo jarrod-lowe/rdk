@@ -16,6 +16,7 @@
     }
   ],
   "browser_tests": [
+    "logged-in",
     "pages"
   ]
 }

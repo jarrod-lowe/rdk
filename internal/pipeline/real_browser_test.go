@@ -57,6 +57,12 @@ var site = map[string]string{
 // no way in for tests, so a docker in front of the real one adds both.
 func browserRepo(t *testing.T, names ...string) (s *sandbox, outputs string) {
 	t.Helper()
+	return browserRepoWith(t, nil, names...)
+}
+
+// browserRepoWith is browserRepo whose definitions can log in, in that way, if there is one.
+func browserRepoWith(t *testing.T, pool *realLogin, names ...string) (s *sandbox, outputs string) {
+	t.Helper()
 	needBox(t)
 	needTools(t, "pnpm")
 	docker, err := exec.LookPath("docker")
@@ -68,14 +74,23 @@ func browserRepo(t *testing.T, names ...string) (s *sandbox, outputs string) {
 		missing(t, "curl", err.Error())
 	}
 
-	hosts := []string{"api.test", "other.test"}
+	hosts := []string{"api.test", "other.test", "wrong.test"}
+	if pool != nil {
+		hosts = append(hosts, realLoginHost, realCognitoHost)
+	}
 	for _, name := range names {
 		hosts = append(hosts, name+".test")
 	}
 	certificate, spki := certificateFor(t, hosts)
 	var port string
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, _ := net.SplitHostPort(r.Host)
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		if pool != nil && pool.answer(w, r, host) {
+			return
+		}
 		body, ok := site[host+r.URL.Path]
 		if !ok {
 			http.Error(w, "gone", http.StatusNotFound)
@@ -101,19 +116,27 @@ func browserRepo(t *testing.T, names ...string) (s *sandbox, outputs string) {
 
 	spec := sample()
 	spec.PublishedApps = []schema.PublishedApp{{Name: "web", Bucket: "files", KeepOldFilesDays: 30, Settings: &schema.AppSettings{
-		Source: map[string]string{"default": "https://api.test/settings.json"}, AllowedAddresses: map[string][]string{"default": {"https://api.test:" + port + "/v1"}, "prod": {"https://api.example.com"}}}}}
+		Source: map[string]string{"default": "https://api.test/settings.json"}, AllowedAddresses: map[string][]string{"default": {"https://api.test:" + port + "/v1", "https://wrong.test:" + port, "https://" + realLoginHost}, "prod": {"https://api.example.com"}}}}}
 	values := map[string]any{}
 	for _, name := range names {
-		spec.BrowserTests = append(spec.BrowserTests, schema.BrowserTests{Name: name, App: "web"})
-		values[name] = map[string]any{"values": map[string]string{"RDK_SITE_URL": "https://" + name + ".test:" + port}}
+		spec.BrowserTests = append(spec.BrowserTests, schema.BrowserTests{Name: name, App: "web", Login: pool != nil})
+		vars := map[string]string{"RDK_SITE_URL": "https://" + name + ".test:" + port}
+		if pool != nil {
+			vars["RDK_LOGIN"] = pool.how(name)
+		}
+		values[name] = map[string]any{"role_arn": "arn:aws:iam::" + account + ":role/x", "values": vars}
 	}
 	raw, err := json.Marshal(values)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s = newSandbox(t, spec)
+	links := []emit.Connected{{Target: "site", Kind: "cdn"}}
+	if pool != nil {
+		links = append(links, emit.Connected{Target: "people", Kind: "user-pool", Settings: map[string]any{"test_login": "tester"}})
+	}
 	for _, name := range names {
-		if err := browsertests.New().Generate(map[string]any{"name": name}, emit.Context{Connected: []emit.Connected{{Target: "site", Kind: "cdn"}}}, intoRepo{s}); err != nil {
+		if err := browsertests.New().Generate(map[string]any{"name": name}, emit.Context{Connected: links}, intoRepo{s}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -132,7 +155,7 @@ if [ "$1" = run ]; then
       type=bind,src=*,dst=/w,readonly*)
         config=${a#type=bind,src=}
         config=${config%%,*}/rdk-managed/browser-tests/playwright.config.mjs
-        sed 's|chromiumSandbox: false|&, args: ["--ignore-certificate-errors-spki-list=` + spki + `"]|' "$config" >"$config.new" && cat "$config.new" >"$config"
+        sed 's|args: .*|args: ["--ignore-certificate-errors-spki-list=` + spki + `" + (RDK_LOGIN_HASH ? "," + RDK_LOGIN_HASH : "")],|' "$config" >"$config.new" && cat "$config.new" >"$config"
         ;;
     esac
   done
@@ -150,6 +173,9 @@ esac
 		if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if pool != nil {
+		pool.inFrontOfGo(t, s, server.Listener.Addr().(*net.TCPAddr).Port, ca)
 	}
 	s.set("RUNNER_TEMP=")
 	return s, s.write("outputs.json", string(raw))
@@ -294,7 +320,8 @@ func TestRealChecksOfBrowserTests(t *testing.T) {
 	t.Parallel()
 	needTools(t, "osv-scanner", "oxfmt", "oxlint", "pnpm", "tsgolint", "typescript")
 	s := realRepo(t, nil)
-	if err := browsertests.New().Generate(map[string]any{"name": "pages"}, emit.Context{}, intoRepo{s}); err != nil {
+	if err := browsertests.New().Generate(map[string]any{"name": "pages"}, emit.Context{Connected: []emit.Connected{{Target: "site", Kind: "cdn"},
+		{Target: "people", Kind: "user-pool", Settings: map[string]any{"test_login": "tester"}}}}, intoRepo{s}); err != nil {
 		t.Fatal(err)
 	}
 	s.write("rdk-managed/pipeline/checks.json", `{"checks": ["ts-lint", "ts-vuln"], "browser_tests": ["pages"]}`)
