@@ -64,7 +64,7 @@ is empty, make one, with a `README.md` for example, and push it.
 
    [Write a function](#write-a-function) adds one that uses the bucket.
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
-   region of `dev`. If `rdk init` could not look up GitHub's ids of the repository, they are
+   region of `dev`. A function, an API or a queue also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
    needed too. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, commit everything, and push the branch.
 5. **Before you open the pull request**, an administrator of each AWS account prepares it,
@@ -1286,7 +1286,7 @@ In `index.html`, marks are filled in as the app is published:
 - **`{{settings_file}}`** becomes the address of the settings, such as `/settings.1a2b3c4d5e6f7a8b.json`. The app reads it from there, and gets the file with `fetch`.
 - **`{{settings.api}}`** becomes that value: a text, or a list of texts with spaces between. An address becomes its origin, `https://api.example.com`, as a browser's rule with
   the path `/v1` does not allow `/v1/threads`. Other text may have only letters, digits, `.`, `-` and `_`. `ts-lint` refuses a mark that the sample cannot fill in.
-- **The settings are checked before anything is changed,** in a pull request too. They need every field of the sample, with the same type. Every address
+- **The settings are checked before anything is changed,** in a pull request too. They need every field of the sample, with the same type, and an address where the sample has one. Every address
   in them has to be https or wss, and one of `settings_allowed_addresses` or below it. So whoever can change that file cannot send your visitors' data elsewhere by an address.
 - **An address without its `https://` is not seen as one.** An app that puts one together from parts of the settings has to check it.
 - **The file has to be there before the app is deployed.** The download takes no login, follows no redirect, and gives up at 64 KB or after three tries.
@@ -1500,16 +1500,39 @@ of each has names and numbers only.
 
 ### Get the alarms
 
-They go to `rdk-alarms`, a topic that `bootstrap.sh` makes. All rdk projects in the same account and Region share it, so subscribe
-once. `rdk-managed/bootstrap/<account name>/README.md` says how, under "Who gets the alarms": by email, or in another way. Use its commands and not
-the link in AWS's email, and nobody who is sent an alarm can end your subscription. Until someone subscribes, the pipeline warns.
+They go to an SNS topic of yours, which you name in the deployment file for each environment:
 
-If you have a topic already, such as one for the people on call, name it in the deployment file, for each environment that
-is to use it: `alarm_topic: arn:aws:sns:ap-southeast-2:111111111111:on-call`.
+```yaml
+environments:
+  dev:
+    region: ap-southeast-2
+    alarm_topic: arn:aws:sns:ap-southeast-2:111111111111:on-call
+```
 
-- It has to be in the environment's Region. It can be in another account.
+`rdk apply` stops if an environment has alarms and no topic, as nobody would get them. If that is what you want,
+[make them silent](#change-when-they-go-off).
+
+- It has to be in the environment's Region. It can be in another account, and many projects can use it.
 - Its own policy has to let CloudWatch in the environment's account publish to it.
 - If it is encrypted, it needs a key of your own that CloudWatch may use. AWS's default key for SNS does not work with alarms.
+
+If you have none, an administrator of the account makes one, once for each Region:
+
+```sh
+region=<the environment's region>
+name=on-call
+identity=$(aws sts get-caller-identity --query Arn --output text)
+partition=$(cut -d: -f2 <<<"$identity")
+account=$(cut -d: -f5 <<<"$identity")
+attributes=$(jq -n --arg account "$account" --arg topic "arn:$partition:sns:$region:$account:$name" '{Policy: ({Version: "2012-10-17",
+  Statement: [{Sid: "AlarmsOfThisAccount", Effect: "Allow", Principal: {Service: "cloudwatch.amazonaws.com"}, Action: "sns:Publish",
+    Resource: $topic, Condition: {StringEquals: {"aws:SourceAccount": $account}}}]} | tostring)}')
+aws sns create-topic --region "$region" --name "$name" --attributes "$attributes" --query TopicArn --output text
+```
+
+The last line shows its ARN. **Nobody gets the alarms until someone subscribes.** `rdk-managed/bootstrap/<account name>/README.md` says how, under
+"Who gets the alarms": by email, or in another way. Use its commands and not the link in AWS's email, and nobody who is sent an alarm can end your
+subscription. Until someone does, the pipeline warns.
 
 ### Change when they go off
 

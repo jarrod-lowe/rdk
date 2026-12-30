@@ -256,7 +256,7 @@ type ProjectUser interface {
 // The module inputs that an Alarmer has. The spine fills both.
 const (
 	// InputAlarmTopic is where the alarms send: the ARN of the environment's SNS topic, from the
-	// deployment file.
+	// deployment file, or empty. Without one they have no actions (DD-58).
 	InputAlarmTopic = "alarm_topic"
 	// InputAlarm is an object. Its send says whether the alarms send at all, and comes from
 	// policy/alarms. The rest of it is the kind's own, from its alarm_policy.

@@ -298,7 +298,8 @@ get it wrong or leave it out, and a change of place means a change in all of the
 
 **What it does.** A policy says where alarms go. An organisation sets it once, and every repository that takes its policies follows.
 
-**What it touches.** `alarm_topic` in the deployment file (DD-47), which each repository sets for itself. It waits for the external policies above, as a
+**What it touches.** `alarm_topic` in the deployment file (DD-58), which each repository has to set for itself: rdk makes no topic to fall back on, and `rdk apply` stops
+without one. A place from a policy would do instead. It waits for the external policies above, as a
 policy that each repository has to copy would not solve this.
 
 **Open questions.**
@@ -501,10 +502,10 @@ For a queue in custom Terraform, or a change to the kind:
 
 ## Alarms: what is left
 
-Alarms (DD-47) are for queues, functions and APIs, and for what functions log. Not done:
+Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions log. Not done:
 
-- **A second Region, for a CDN.** A kind for one will need alarms in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
-  its own Region. So an environment would need a second topic, in that Region. It can be a field beside `alarm_topic`, and each module knows only the topic that it is given.
+- **A second Region, for a CDN.** A `cdn` (DD-54) has none yet. They have to be in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
+  its own Region. So an environment would name a second topic, in that Region, in a field beside `alarm_topic`. rdk would make neither, so it needs no stack there (DD-58). Each module knows only the topic that it is given.
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
 - **Default alarms for later kinds**: the delivery of events (R17 to R20), tests in production, and canary deployments.
@@ -607,7 +608,7 @@ of the removal too.
 - **A list of the files that were built,** for a service worker that puts them in the browser's cache.
 - **An app whose settings change gets them only when somebody deploys.** Nothing looks at the address in between.
 - **Settings from a place that needs a login,** such as SSM or a private bucket. They come only from an https address that everyone can read (DD-59).
-- **Hosts without a scheme in an app's settings.** `evil.example` alone is no address by rdk's rule, and could still end up in one that the app puts together.
+- **Hosts without a scheme in an app's settings.** Where the sample has an address, `evil.example` is refused. In another field it is no address by rdk's rule, and could still end up in one that the app puts together.
 - **Other files in the bucket of an app.** It is the app's alone. A list of folders to leave alone could let in files that people upload.
 - **Going back without a new build.** It is a revert in a pull request, so it takes as long as any deployment.
 - **Dependabot for the app's packages.** Until then a person runs `typescript.sh update`. Dependabot would have to make the lock file just as rdk's pnpm

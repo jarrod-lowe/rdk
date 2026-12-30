@@ -55,7 +55,8 @@ settings_defs='
 
   def kind_of: {"object": "an object", "array": "a list", "string": "a text", "number": "a number", "boolean": "true or false", "null": "null"}[type];
   # unlike says where settings are not as the sample. An item of a list has to be like one of those
-  # of the list in the sample.
+  # of the list in the sample. A host without a scheme is not seen as an address (leads_somewhere),
+  # and could get into a rule for browsers, so what is an address in the sample has to be one.
   def unlike($sample; $at):
     if type != ($sample | type) then "\($at | path_text | cut(200)) is \(kind_of), and in the sample it is \($sample | kind_of)"
     elif type == "object" then
@@ -64,6 +65,7 @@ settings_defs='
     elif type == "array" and ($sample | length) > 0 then
       . as $here | range(length) as $i
       | [$sample[] as $one | [$here[$i] | unlike($one; $at + [$i])]] | min_by(length) | .[]
+    elif type == "string" and ($sample | leads_somewhere) and (leads_somewhere | not) then "\($at | path_text | cut(200)) is no address, and in the sample it is one"
     else empty end;
 
   # values is every value by the name of its field, as text that is safe to print.

@@ -88,6 +88,16 @@ Parameters:
     Description: The name of the policy of what the apply role may do for websites, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  # The deployment's, and not from the naming policy. It is empty if the environment's alarms
+  # send nothing. It can be in another account (DD-58).
+  AlarmTopic:
+    Type: String
+    Default: ""
+    Description: The ARN of the SNS topic that this environment's alarms go to, or nothing.
+    AllowedPattern: ^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+)?$
+
+Conditions:
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopic, ""]]
 
 Resources:
   # What the two roles below may read, and what neither may, whatever else allows
@@ -367,8 +377,8 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
-        # The environment's alarms, and the topic that they go to if the deployment file
-        # names no other (DD-47). The apply role has the same, in DeployPolicy. It is here and
+        # The environment's alarms, and the topic that they go to, if the deployment file
+        # names one (DD-47, DD-58). The apply role has the same, in DeployPolicy. It is here and
         # not in ReadPolicy as what definitions add needs the room there.
         - PolicyName: alarms
           PolicyDocument:
@@ -386,7 +396,7 @@ Resources:
                   - sns:GetTopicAttributes
                 Resource:
                   - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+                  - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
                 Condition:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -510,7 +520,7 @@ Resources:
               - sns:GetTopicAttributes
             Resource:
               - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+              - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}

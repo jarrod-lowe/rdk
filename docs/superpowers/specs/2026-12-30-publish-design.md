@@ -104,7 +104,7 @@ again. More than 64 KB is refused, also if the server does not say the size firs
   `. _ ~ @ + = -`. No part of the path is `.` or `..`. `rdk apply` holds the definition to the same rule, and a test compares the two.
 - **It has to be under an allowed one:** the same scheme, host and port, and the same path or one below it. `/v1` allows `/v1/x`, and not `/v10`. A `/` at the end and the port 443 make no difference.
 - **The name of a field may not have an address in it.**
-- **Every field of `typescript/<app>/settings.sample.json` is there,** with a value of the same type. An item of a list has to be like one of those in the sample's list. An empty list in the sample takes any. Other
+- **Every field of `typescript/<app>/settings.sample.json` is there,** with a value of the same type, and an address where the sample has one. An item of a list has to be like one of those in the sample's list. An empty list in the sample takes any. Other
   fields are fine, and are published.
 - **The marks in `index.html` can be filled in.**
 

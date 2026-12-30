@@ -46,7 +46,7 @@ func docFor(spec Spec) map[string]any {
 			"stack_parameters": stringMap(RolesParametersMap(spec, e)),
 			"state_bucket":     StateBucketName(spec.StatePrefix, e.Account, e.Region),
 			"reviewers":        []any{},
-			"alarm_topic":      "arn:aws:sns:" + e.Region + ":" + e.Account + ":rdk-alarms",
+			"alarm_topic":      e.AlarmTopic,
 		}
 		byName, _ := stacks[e.AccountName].(map[string]any)
 		if byName == nil {
@@ -110,7 +110,7 @@ func aCopy(t *testing.T) fakeDeployment {
 	spec.Repository, spec.RepositoryID, spec.RepositoryOwnerID = "someone/acme", "777", "888"
 	spec.Environments = slices.Clone(spec.Environments)
 	for i := range spec.Environments {
-		spec.Environments[i].Region = "eu-west-1"
+		spec.Environments[i].Region, spec.Environments[i].AlarmTopic = "eu-west-1", ""
 		if spec.Environments[i].AccountName == "workloads-dev" {
 			spec.Environments[i].Account = "333333333333"
 		} else {
@@ -186,7 +186,7 @@ func runWith(t *testing.T, o options, rules ...rule) result {
 echo "$*" >> "$AWS_CALLS"
 for a in "$@"; do
   case $a in
-    roles.yaml | account.yaml | alarms.yaml | */roles.yaml | */account.yaml | */alarms.yaml) cat "$a" >> "$AWS_KEPT/$(basename "$a")" ;;
+    roles.yaml | account.yaml | */roles.yaml | */account.yaml) cat "$a" >> "$AWS_KEPT/$(basename "$a")" ;;
     file://*)
       f=${a#file://}
       dirname "$f" >> "$AWS_DIRS"
@@ -201,9 +201,10 @@ case "$*" in
 	rules = append(rules, rule{match: "accessanalyzer validate-policy", out: `{"findings":[]}`},
 		rule{match: "sts get-caller-identity", out: o.caller},
 		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"},
-		// Unless a test says otherwise, no stack exists yet. Nor does the topic for alarms, until
-		// its stack is deployed.
-		rule{match: "sns get-topic-attributes", err: noTopic, rc: 255, do: "grep -q -- '--stack-name rdk-alarms --template-file' \"$AWS_CALLS\" && { echo 0; exit 0; }"},
+		// Unless a test says otherwise, no stack exists yet. Nor does the topic for alarms that
+		// older versions of rdk made.
+		rule{match: oldStack, err: missing, rc: 254},
+		rule{match: "sns get-topic-attributes", err: noTopic, rc: 255},
 		rule{match: "Stacks[0].StackStatus", err: missing, rc: 254})
 	for _, r := range rules {
 		fmt.Fprintf(&fake, "*%s*) ", shq(r.match))

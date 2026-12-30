@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -174,11 +175,12 @@ func readCalls() []policyCase {
 		policyCase{"another stack", false, "cloudformation:DescribeStacks cloudformation:GetTemplate", stackARN + "acme-dev-rdk-bootstrap-2/6f0d", nil},
 		policyCase{"the state bucket's profile", true, "s3:GetBucketTagging", stateARN, nil},
 		// Whether anyone gets the alarms, but not who.
-		policyCase{"the topic for alarms", true, "sns:GetTopicAttributes", topicARN + "rdk-alarms", nil},
-		policyCase{"who gets the alarms", false, "sns:ListSubscriptions sns:ListSubscriptionsByTopic sns:GetSubscriptionAttributes sns:ListTopics", topicARN + "rdk-alarms", nil},
-		policyCase{"another topic", false, "sns:GetTopicAttributes", topicARN + "rdk-alarms-2", ownTags},
-		policyCase{"the topic of another region", false, "sns:GetTopicAttributes", "arn:aws:sns:eu-west-1:111111111111:rdk-alarms", nil},
-		policyCase{"the topic of another account", false, "sns:GetTopicAttributes", "arn:aws:sns:us-east-1:222222222222:rdk-alarms", nil},
+		policyCase{"the topic for alarms, in another account", true, "sns:GetTopicAttributes", onCallARN, nil},
+		policyCase{"who gets the alarms", false, "sns:ListSubscriptions sns:ListSubscriptionsByTopic sns:GetSubscriptionAttributes sns:ListTopics", onCallARN, nil},
+		policyCase{"another topic", false, "sns:GetTopicAttributes", onCallARN + "-2", ownTags},
+		policyCase{"the topic that rdk made before", false, "sns:GetTopicAttributes", topicARN + "rdk-alarms", ownTags},
+		policyCase{"the topic of another region", false, "sns:GetTopicAttributes", "arn:aws:sns:eu-west-1:222222222222:on-call", nil},
+		policyCase{"a topic of that name in this account", false, "sns:GetTopicAttributes", topicARN + "on-call", nil},
 		policyCase{"other things in CloudWatch", false, "cloudwatch:DescribeAlarmHistory cloudwatch:DescribeAlarmsForMetric cloudwatch:GetMetricData cloudwatch:GetMetricStatistics cloudwatch:ListMetrics cloudwatch:GetDashboard", alarmARN + "acme-dev-api-errors", ownTags},
 		policyCase{"the tracing layer", true, "lambda:GetLayerVersion", "arn:aws:lambda:ap-southeast-2:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4", nil},
 		policyCase{"another layer", false, "lambda:GetLayerVersion", "arn:aws:lambda" + acct + "layer:payroll:1", nil},
@@ -269,6 +271,16 @@ func TestBothRolesReadTheSameOfAlarms(t *testing.T) {
 	apply := slices.DeleteFunc(deployStatements(t, doc, f), func(s map[string]any) bool { return s["Sid"] != "ReadAlarms" })
 	if len(plan) != 1 || !reflect.DeepEqual(plan, apply) {
 		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+	}
+	// Without a topic there is none to read, and the alarms are as before.
+	f.topic = ""
+	for _, s := range inlinePolicy(t, doc, "PlanRole", "alarms", f) {
+		if on := list(s["Resource"]); len(on) != 1 || on[0] != alarmARN+"acme-dev-*" {
+			t.Errorf("without a topic, the roles read %v", on)
+		}
+	}
+	if got := fmt.Sprint(at(t, doc, "Conditions.HasAlarmTopic")); got != "[[AlarmTopic ]]" {
+		t.Errorf("there is a topic if %s", got)
 	}
 }
 

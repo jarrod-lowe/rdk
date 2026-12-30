@@ -430,8 +430,8 @@ func TestAPlainAddressIsTheSameForBoth(t *testing.T) {
 func TestSettingsHaveWhatTheSampleHas(t *testing.T) {
 	t.Parallel()
 	s := newSandbox(t, sample())
-	const example = `{"text": "a", "number": 1, "flag": true, "nothing": null, "one": {"two": {"three": "x"}}, "list": ["a"], "any": [], "rows": [{"id": 1, "kind": "a"}, "b"]}`
-	good := map[string]any{"text": "", "number": 0, "flag": false, "nothing": nil, "one": map[string]any{"two": map[string]any{"three": ""}}, "list": []any{}, "any": []any{1, "a"}, "rows": []any{"x", map[string]any{"id": 2, "kind": "b", "more": 1}}, "extra": 1}
+	const example = `{"text": "a", "number": 1, "flag": true, "nothing": null, "one": {"two": {"three": "x"}}, "list": ["a"], "any": [], "site": "https://sample.example.com", "sites": ["wss://sample.example.com/a"], "rows": [{"id": 1, "kind": "a"}, "b"]}`
+	good := map[string]any{"text": "", "number": 0, "flag": false, "nothing": nil, "one": map[string]any{"two": map[string]any{"three": ""}}, "list": []any{}, "any": []any{1, "a"}, "site": "https://api.example.com", "sites": []any{"https://api.example.com"}, "rows": []any{"x", map[string]any{"id": 2, "kind": "b", "more": 1}}, "extra": 1}
 	if got := s.check(jsonText(t, good), example); got != "" {
 		t.Errorf("%q", got)
 	}
@@ -442,6 +442,8 @@ func TestSettingsHaveWhatTheSampleHas(t *testing.T) {
 		"text":    {{1, "text is a number, and in the sample it is a text"}, {nil, "text is null, and in the sample it is a text"}},
 		"number":  {{"1", "number is a text, and in the sample it is a number"}},
 		"flag":    {{0, "flag is a number, and in the sample it is true or false"}},
+		"site":    {{"evil.example", "site is no address, and in the sample it is one"}, {"", "site is no address, and in the sample it is one"}},
+		"sites":   {{[]any{"https://api.example.com", "evil.example"}, "sites[1] is no address, and in the sample it is one"}},
 		"nothing": {{"x", "nothing is a text, and in the sample it is null"}},
 		"one": {{[]any{}, "one is a list, and in the sample it is an object"}, {map[string]any{}, "one.two is not there, and the sample has it"},
 			{map[string]any{"two": map[string]any{"three": 3}}, "one.two.three is a number, and in the sample it is a text"}},
