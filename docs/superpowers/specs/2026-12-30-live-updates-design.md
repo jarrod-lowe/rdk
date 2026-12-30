@@ -176,6 +176,8 @@ The live test `w15a1230` ran in Sydney on 30 December 2026, with rdk as it was a
 - **The log** had no token, person or channel in it. The function's alarm went off for an error of the method, and not for people who were refused.
 - **Listening took 0.5 seconds with a function that runs, and 3 to 4 seconds when it had to start,** at the default 128 MB with `from: rows`.
 
+It cost about US$0.45, of which AWS Config's 130 or so records were US$0.40.
+
 Not covered: rdk's own S3 state and a pipeline on GitHub, as the test deployed from a computer, and the alarm for AWS's own errors, which cannot be made to happen.
 
 ## Left for later
