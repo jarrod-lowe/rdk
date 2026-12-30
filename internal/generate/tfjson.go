@@ -254,7 +254,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			maps.Copy(modules, calls)
 			maps.Copy(outputs, rootOutputs(u, d, inPolicies[d.Name]))
 			data = map[string]any{"aws_partition": map[string]any{"current": map[string]any{}}}
-		} else if n, isNamed := namedKind(d); isNamed {
+		} else if n, isNamed := namedKind(d, defs); isNamed {
 			if inputs, err = withNameInputs(d.File, d.Name, inputs, n.NameInputs()); err != nil {
 				return tfRoot{}, err
 			}
@@ -271,7 +271,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 		if inputs, err = mergeInputs(d.File, d.Name, inputs, readInputs(d)); err != nil {
 			return tfRoot{}, err
 		}
-		if _, createsRoles := r.(kind.RoleCreator); createsRoles {
+		if _, createsRoles := r.(kind.RoleCreator); createsRoles && !connect.WithoutRole(d, defs, kind.Lookup) {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, roleInputs()); err != nil {
 				return tfRoot{}, err
 			}
@@ -301,7 +301,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 	}
 	if len(opened) > 0 {
 		outputs[pipeline.BrowserTestsOutput] = map[string]any{"value": opened,
-			"description": "For rdk's pipeline, which runs these tests in a browser after the deployment: for each definition, the environment variables."}
+			"description": "For rdk's pipeline, which runs these tests in a browser after the deployment: for each definition, the address of the site, and for those that log in, how to and with which role."}
 	}
 	if len(tested) > 0 {
 		outputs[pipeline.DeployTestsOutput] = map[string]any{"value": tested,
@@ -377,10 +377,10 @@ func roleInputs() map[string]any {
 	return map[string]any{kind.InputRolePath: "${var.roles.path}", kind.InputRoleBoundaryName: "${var.roles.boundary}"}
 }
 
-// namedKind returns d's kind as a Named, if it is one.
-func namedKind(d parse.Definition) (kind.Named, bool) {
+// namedKind returns d's kind as a Named, if it is one, and d has names.
+func namedKind(d parse.Definition, defs []parse.Definition) (kind.Named, bool) {
 	k, ok := kind.Lookup(d.Kind)
-	if !ok {
+	if !ok || connect.WithoutRole(d, defs, kind.Lookup) {
 		return nil, false
 	}
 	n, ok := k.(kind.Named)
@@ -461,7 +461,7 @@ func nameExpression(resource, input string) string {
 //
 // The settings variable is there only when a setting, or a variable of a function,
 // differs between environments. The deployment's repository is there only for tests of a
-// deployment (kind.DeployTester), whose role trusts it. The file always has it, and
+// deployment whose role trusts it (trustsRepository). The file always has it, and
 // Terraform leaves out what the type does not have.
 //
 // The variable for the settings of apps is there only if an app has some. It has a default, so that
@@ -562,7 +562,7 @@ func checkNames(defs []parse.Definition, graph connect.Graph, env naming.Environ
 	for _, d := range defs {
 		node, _ := graph.Node(d.Name)
 		inputs := addressNames(d, node)
-		if n, ok := namedKind(d); ok {
+		if n, ok := namedKind(d, defs); ok {
 			inputs = append(inputs, kind.NameInputsOf(n, d.Attrs)...)
 		}
 		for _, in := range inputs {

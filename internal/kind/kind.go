@@ -243,6 +243,16 @@ type RoleCreator interface {
 	CreatesRoles()
 }
 
+// ConnectedRole is an optional capability of a RoleCreator that is Named and a Consumer: only a
+// definition that connects to one of these kinds has a role. Any other gets neither names nor a place
+// for one (connect.WithoutRole), and its module makes none.
+type ConnectedRole interface {
+	RoleCreator
+	Named
+	Consumer
+	RoleForKinds() []string // sorted
+}
+
 // InputProject is the module input that receives the project's name.
 const InputProject = "project"
 

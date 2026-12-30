@@ -4,7 +4,7 @@
 import process from "node:process";
 import { defineConfig } from "@playwright/test";
 
-const { RDK_TESTS, RDK_SITE_URL, RDK_SCREENSHOTS } = process.env;
+const { RDK_TESTS, RDK_SITE_URL, RDK_SCREENSHOTS, RDK_LOGIN_HASH } = process.env;
 const screenshots = RDK_SCREENSHOTS === "yes";
 
 export default defineConfig({
@@ -18,6 +18,7 @@ export default defineConfig({
   workers: 1,
   retries: 1,
   timeout: 30_000,
+  // The token of a login is good for 15 minutes from just before the container starts.
   globalTimeout: 10 * 60_000,
   use: {
     browserName: "chromium",
@@ -28,6 +29,10 @@ export default defineConfig({
     // The only way out, which inside.mjs has the near end of.
     proxy: { server: "http://127.0.0.1:3128" },
     // The container is the wall. Chromium's own sandbox needs rights that it does not have.
-    launchOptions: { chromiumSandbox: false },
+    launchOptions: {
+      chromiumSandbox: false,
+      // The one certificate that no authority signed and the browser trusts: login.mjs made it.
+      args: RDK_LOGIN_HASH ? [`--ignore-certificate-errors-spki-list=${RDK_LOGIN_HASH}`] : [],
+    },
   },
 });
