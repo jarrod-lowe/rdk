@@ -27,6 +27,7 @@
     "core": {
       "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "What other services call",
+      "document_function": "ingest",
       "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "functions": {
         "ingest": "${module.ingest.function_arn}"

@@ -714,9 +714,10 @@ components:
 
 - **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
   A more exact call wins. AWS answers 404 to what is in no call.
-- **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call, or one with
+- **No call of yours can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call, or one with
   [a login token](#let-people-in-with-a-login-token).
-  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
+  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know. The one open call is rdk's own,
+  for [the document itself](#let-others-read-the-document).
 - **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
   document has them.
 - **Mistakes in the document stop `rdk apply`,** with the file and the line.
@@ -792,6 +793,22 @@ components:
 - **A 401 or a 403 can be AWS's own,** with a short body that is not in your format. Let the app go by the status.
 - **If you rename a scope,** people are refused until their app asks for the new one.
 
+### Let others read the document
+
+Every API answers one more call, `GET /openapi.json`, with its own document. You write nothing for it. Whoever writes a client can read
+it, also without a login or any access to AWS.
+
+- **It has nothing of rdk's in it.** Every `x-*` key is taken out, so it does not name your functions or user pools. **Descriptions and
+  examples stay, so put no secrets in them.**
+- **It is plain OpenAPI.** A call that takes any method is there once for each method, as `otherGet`, `otherPost` and so on. A signed call
+  has the scheme `aws4-hmac-sha256`, and a call for logins `bearer`, with its scope. OpenAPI 3.0
+  has no place for that scope, so there the call's description says it. Only `{path+}` is AWS's own, as OpenAPI has no word for the rest
+  of a path.
+- **The same file is in your repository,** as `rdk-managed/openapi/<name of the API>.json`.
+- **It takes 1 request a second,** and 10 at one moment, so a flood of requests for it does not use up what the API takes. rdk's code
+  answers it in the function of the document's first call, before any of your code gets the request.
+- **The path is taken.** `rdk apply` refuses a document with a `GET /openapi.json` of its own. A call such as `/{path+}` is fine.
+
 ### Who may make which calls
 
 A function names the calls that it makes, by their `operationId`, as in `rdk/nightly.yaml`:
@@ -813,12 +830,15 @@ It gets the API's address in `CORE_URL`, and leave to make those calls and no ot
   `GET /threads/{id}/messages` too. rdk denies each call that was not named. Where a denial would also block a call that was named,
   `rdk apply` stops and says which two are too alike.
 - **A `/` inside a variable's value does not work here,** nor `%2F`.
+- **`where` allows one value of a variable**, in calls that a role signs: `core: [{ calls: [prepareMessage], where: { type: email } }]`. If the path is
+  `/v1/messages/{type}`, the function may send `/v1/messages/email`, and AWS refuses any other type. Every call that is named must
+  have the variable. A value is one part of a path, with letters, digits and `- . _ ~`, and `{path+}` cannot have one.
 - Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
 
 ### Open a route on purpose
 
-No definition of an API can open a call, and the deploy role is refused a route without AWS's check of the caller. For a route that is
-meant to be open, write a Terraform module of your own, and ask for it. This is `rdk/status-route.yaml`:
+No definition of an API can open a call. For a route that is meant to be open, write a Terraform module of your own. This is
+`rdk/status-route.yaml`:
 
 ```yaml
 kind: terraform
@@ -826,21 +846,19 @@ name: status-route
 description: Lets anyone ask whether the app is up
 inputs:
   url: { ref: core.url }
-permissions:
-  - Effect: Allow
-    Action: ["apigateway:POST", "apigateway:PATCH", "apigateway:DELETE"]
-    Resource: ["arn:aws:apigateway:${region}::/apis/*/routes", "arn:aws:apigateway:${region}::/apis/*/routes/*"]
 ```
 
-`rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`. A route
-that a function of yours checks (`CUSTOM`) needs the same. One that checks a token (`JWT`) needs no permission, so in Terraform of your own
-make sure that it has a scope: without one, AWS also lets in ID tokens.
+`rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`.
 
-- **An administrator approves it,** by running `bootstrap.sh` again. Until then the deployment is refused.
-- **It opens more than one route.** AWS cannot hold it to the route that you mean, so with it the deploy role can open any route of any
-  API of this project, in every environment. Look for that in reviews.
-- **Without it, one way is left:** AWS lets the role make a new API together with an open route (`target` in `aws_apigatewayv2_api`).
-  No definition of rdk's does that, and only a module of yours can.
+- **Nobody has to approve it but the reviewer of the pull request.** The deploy role may make open routes, as each API has one for
+  `/openapi.json`, and AWS cannot limit that to a path. So with Terraform of your own it can open any route of this project's APIs in that
+  environment. Look in reviews for `NONE`, and for a route without `authorization_type`, which is open too.
+- **What keeps all other routes closed** is that `rdk apply` refuses a document with an open call, and that rdk's module for an API stops
+  the deployment if any route but `/openapi.json` would be open.
+- **A route that checks a token (`JWT`)** needs a scope: without one, AWS also lets in ID tokens.
+- **A route that a function of yours checks (`CUSTOM`)** is refused until the definition asks for it, and an administrator approves that
+  by running `bootstrap.sh` again. In `permissions` it is a statement with the actions `apigateway:POST`, `apigateway:PATCH` and
+  `apigateway:DELETE`, on `arn:aws:apigateway:${region}::/apis/*/routes` and `arn:aws:apigateway:${region}::/apis/*/routes/*`.
 
 ### Floods, and the log
 
@@ -1176,7 +1194,8 @@ func TestCoreGetThreadAnswers(t *testing.T) {
   `if deploytest.EnvironmentType(t) == deploytest.Prod { t.Skip("this test writes") }`. The package is
   `rdk-managed/deploytest`.
 - **They may make the calls that you name and no others,** with a role of their own. For a call that takes a login token they need
-  [a login](#let-the-tests-log-in). No other branch, repository or job can use it.
+  [a login](#let-the-tests-log-in). No other branch, repository or job can use it. With
+  [`where`](#who-may-make-which-calls), the tests send the one value that is allowed.
 - **Another call gets a file of its own,** and your other files stay as they are. If you no longer name a call, `rdk apply` says which
   file to delete. For no tests of a call, leave only the `package` line in its file.
 - **They have 15 minutes for each environment.** The job fails if there are no tests, or if all of them were skipped, but for

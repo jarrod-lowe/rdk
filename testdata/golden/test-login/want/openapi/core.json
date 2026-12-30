@@ -1,0 +1,89 @@
+{
+  "components": {
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      },
+      "login": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Notes",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/notes": {
+      "post": {
+        "operationId": "addNote",
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "4XX": {
+            "description": "Refused"
+          }
+        },
+        "summary": "Add one of your own"
+      }
+    },
+    "/v1/notes/count": {
+      "get": {
+        "operationId": "countNotes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The number"
+          },
+          "4XX": {
+            "description": "Refused"
+          }
+        },
+        "security": [
+          {
+            "aws": []
+          }
+        ],
+        "summary": "How many notes there are"
+      }
+    },
+    "/v1/startup": {
+      "get": {
+        "operationId": "startup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "4XX": {
+            "description": "Refused"
+          }
+        },
+        "summary": "What the app needs when it starts"
+      }
+    }
+  },
+  "security": [
+    {
+      "login": [
+        "api"
+      ]
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/openapi"
 )
 
 const (
@@ -181,6 +182,75 @@ func TestAnAPI(t *testing.T) {
 	}
 }
 
+// The document that the API publishes is in the repository for other projects, without rdk's words,
+// and the function that answers with it has the same bytes.
+func TestTheDocumentThatAnAPIPublishes(t *testing.T) {
+	const file = "rdk-managed/openapi/core.json"
+	m := repoOf(t, apiFiles(nil))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	published := fileText(t, m, file)
+	if published != fileText(t, m, "rdk-managed/api/mail/openapi.json") {
+		t.Error("the function has another document than the file")
+	}
+	if strings.Contains(published, "x-") || !strings.Contains(published, `"scheme": "aws4-hmac-sha256"`) || !strings.HasSuffix(published, "}\n") {
+		t.Error(published)
+	}
+	if _, err := openapi.ParsePublished([]byte(published), file); err != nil {
+		t.Error(err)
+	}
+	if got := moduleInputs(t, m.ReadFile, "core")["document_function"]; got != "mail" {
+		t.Errorf("%v answers with it", got)
+	}
+	// It goes by the API's name, and with the API.
+	delete(m.Files(), "rdk/core.yaml")
+	m.Files()["rdk/notes.yaml"] = []byte(strings.Replace(apiYAML, "name: core", "name: notes", 1))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if has(m, file) || fileText(t, m, "rdk-managed/openapi/notes.json") != published {
+		t.Error("the file did not follow the API's name")
+	}
+}
+
+// messages is apiText with a call that has a type in its path.
+var messages = apiText + `  /messages/{type}:
+    post: { operationId: prepareMessage, parameters: [{ name: type, in: path, required: true, schema: { type: string } }], responses: { "200": { description: d } } }
+`
+
+func TestAConnectionToOneValue(t *testing.T) {
+	const reader = "rdk/reader.yaml"
+	connect := func(entry string) map[string]string {
+		return apiFiles(map[string]string{"api/openapi.yaml": messages, reader: lambdaYAMLNamed("reader") + "connections:\n  core:\n    - " + entry + "\n"})
+	}
+	m := repoOf(t, connect("{ calls: [prepareMessage], where: { type: email } }"))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(moduleInputs(t, m.ReadFile, "reader")); !strings.Contains(got, "${module.core.execution_arn}/$default/POST/messages/email") || strings.Contains(got, "/messages/*") {
+		t.Error(got)
+	}
+	for name, tt := range map[string]struct{ entry, code, field string }{
+		"another variable":    {"{ calls: [prepareMessage], where: { kind: email } }", diag.CodeConnectionWhereVariable, "where.kind"},
+		"a call without it":   {"{ calls: [prepareMessage, listThreads], where: { type: email } }", diag.CodeConnectionWhereVariable, "where.type"},
+		"a wildcard":          {`{ calls: [prepareMessage], where: { type: "e*" } }`, diag.CodeFieldBadFormat, "where.type"},
+		"two parts":           {"{ calls: [prepareMessage], where: { type: a/b } }", diag.CodeFieldBadFormat, "where.type"},
+		"the directory above": {"{ calls: [prepareMessage], where: { type: .. } }", diag.CodeFieldBadFormat, "where.type"},
+		"IAM's own variable":  {`{ calls: [prepareMessage], where: { type: "${aws:username}" } }`, "", "where.type"},
+		"a list":              {"{ calls: [prepareMessage], where: { type: [email] } }", diag.CodeFieldNotString, "where.type"},
+		"nothing in it":       {"{ calls: [prepareMessage], where: {} }", diag.CodeEmptyField, "where"},
+		"no value":            {`{ calls: [prepareMessage], where: { type: "" } }`, "", "where.type"},
+		"not a mapping":       {"{ calls: [prepareMessage], where: email }", diag.CodeFieldNotObject, "where"},
+	} {
+		_, err := Run(repoOf(t, connect(tt.entry)), "v")
+		var d *diag.Error
+		if !errors.As(err, &d) || tt.code != "" && d.Code != tt.code || d.Field != "connections.core[0]."+tt.field || d.Hint == "" {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
+}
+
 func TestMistakesInAnAPI(t *testing.T) {
 	for name, tt := range map[string]struct {
 		files       map[string]string
@@ -188,16 +258,18 @@ func TestMistakesInAnAPI(t *testing.T) {
 		line        int
 		field, hint string
 	}{
-		"no document":     {map[string]string{"rdk/core.yaml": strings.Replace(apiYAML, "openapi.yaml", "other.yaml", 1)}, diag.CodeAPIDocumentUnreadable, "core.yaml", 0, "openapi", "create the file"},
-		"an open call":    {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "listThreads,", "listThreads, security: [],", 1)}, diag.CodeAPICallOpen, "api/openapi.yaml", 8, "", ""},
-		"no function":     {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "function: mail", "function: mial", 1)}, diag.CodeAPIFunctionUnknown, "api/openapi.yaml", 8, "", `"mail"`},
-		"another kind":    {map[string]string{"rdk/mail.yaml": "kind: s3-bucket\nname: mail\ndescription: d\n"}, diag.CodeAPIFunctionUnknown, "api/openapi.yaml", 8, "", "kind: lambda"},
-		"two APIs":        {map[string]string{"rdk/zoo.yaml": strings.Replace(apiYAML, "core", "zoo", 1)}, diag.CodeAPIFunctionShared, "api/openapi.yaml", 8, "", "a function each"},
-		"its own input":   {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "input: { type: In }\n"}, diag.CodeAPIFunctionTypes, "mail.yaml", 0, "input", "remove input"},
-		"AWS's output":    {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "output: { aws: APIGatewayV2HTTPResponse }\n"}, diag.CodeAPIFunctionTypes, "mail.yaml", 0, "output", "remove output"},
-		"not in the API":  {map[string]string{"rdk/other.yaml": behindAnAPI("other") + "output: { type: Out }\n"}, diag.CodeMissingField, "other.yaml", 0, "input", "x-rdk-function: other"},
-		"no Go type":      {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "listThreads,", "listThreads, parameters: [{ name: a-b, in: query, schema: { type: string } }, { name: a_b, in: query, schema: { type: string } }],", 1)}, diag.CodeAPIName, "api/openapi.yaml", 8, "", "change one"},
-		"a token's limit": {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("token.sub")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},
+		"no document":         {map[string]string{"rdk/core.yaml": strings.Replace(apiYAML, "openapi.yaml", "other.yaml", 1)}, diag.CodeAPIDocumentUnreadable, "core.yaml", 0, "openapi", "create the file"},
+		"an open call":        {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "listThreads,", "listThreads, security: [],", 1)}, diag.CodeAPICallOpen, "api/openapi.yaml", 8, "", ""},
+		"the document's path": {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "/threads:", "/openapi.json:", 1)}, diag.CodeAPIPathReserved, "api/openapi.yaml", 8, "", "another path"},
+		"a name that is made": {map[string]string{"api/openapi.yaml": apiText + "  /rest/{path+}:\n    get: { operationId: restPut }\n    x-amazon-apigateway-any-method: { operationId: rest }\n  /x: { get: { operationId: restPost, responses: { \"200\": { description: d } } } }\n"}, diag.CodeAPIName, "api/openapi.yaml", 12, "", ""},
+		"no function":         {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "function: mail", "function: mial", 1)}, diag.CodeAPIFunctionUnknown, "api/openapi.yaml", 8, "", `"mail"`},
+		"another kind":        {map[string]string{"rdk/mail.yaml": "kind: s3-bucket\nname: mail\ndescription: d\n"}, diag.CodeAPIFunctionUnknown, "api/openapi.yaml", 8, "", "kind: lambda"},
+		"two APIs":            {map[string]string{"rdk/zoo.yaml": strings.Replace(apiYAML, "core", "zoo", 1)}, diag.CodeAPIFunctionShared, "api/openapi.yaml", 8, "", "a function each"},
+		"its own input":       {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "input: { type: In }\n"}, diag.CodeAPIFunctionTypes, "mail.yaml", 0, "input", "remove input"},
+		"AWS's output":        {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "output: { aws: APIGatewayV2HTTPResponse }\n"}, diag.CodeAPIFunctionTypes, "mail.yaml", 0, "output", "remove output"},
+		"not in the API":      {map[string]string{"rdk/other.yaml": behindAnAPI("other") + "output: { type: Out }\n"}, diag.CodeMissingField, "other.yaml", 0, "input", "x-rdk-function: other"},
+		"no Go type":          {map[string]string{"api/openapi.yaml": strings.Replace(apiText, "listThreads,", "listThreads, parameters: [{ name: a-b, in: query, schema: { type: string } }, { name: a_b, in: query, schema: { type: string } }],", 1)}, diag.CodeAPIName, "api/openapi.yaml", 8, "", "change one"},
+		"a token's limit":     {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("token.sub")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},
 		"rows by a token": {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/main.yaml": "kind: dynamodb-table\nname: main\ndescription: d\n",
 			"rdk/mail.yaml": strings.NewReplacer("photos: [{}] }", "photos: [{}], main: [{}] }").Replace(limitedMail(`rows, in: main, partition: "LOGIN#${token.sub}", sort: "ID#${user}"`))}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.partition", "caller.role"},
 		"an input's limit": {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("input.id")}, diag.CodeLimitInputMismatch, "mail.yaml", 0, "limits.own.values.user.from", "caller.role"},

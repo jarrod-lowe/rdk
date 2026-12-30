@@ -44,6 +44,23 @@ func send(t *testing.T, r events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HT
 	return out, h.last, log.String()
 }
 
+// Anyone can read the document, and no method of the Handler has a part in it.
+func TestTheDocument(t *testing.T) {
+	r := request("GET /openapi.json")
+	r.RequestContext.Authorizer = nil
+	out, last, log := send(t, r)
+	var doc struct {
+		Info  struct{ Title string }
+		Paths map[string]any
+	}
+	if err := json.Unmarshal([]byte(out.Body), &doc); err != nil || out.StatusCode != 200 || out.Headers["content-type"] != "application/json" || doc.Info.Title != "Mail" || len(doc.Paths) != 6 || strings.Contains(out.Body, "x-rdk") {
+		t.Errorf("%v: %+v", err, out)
+	}
+	if last != nil || log != "" {
+		t.Errorf("a method ran: %+v\n%s", last, log)
+	}
+}
+
 func TestListThreads(t *testing.T) {
 	r := request("GET /threads")
 	r.RawQueryString = "label=inbox&state=open&state=on%20hold&after=2026-01-02T03:04:05Z"
