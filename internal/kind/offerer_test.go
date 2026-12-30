@@ -111,6 +111,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"published-addresses": {false, false},
 		"external-addresses":  {true, false},
 		"external-api":        {true, false},
+		"external-user-pool":  {true, false},
 		"queue":               {true, false},
 		"live-updates":        {true, false},
 	} {
@@ -312,7 +313,7 @@ func TestWhichKindsPublishAndReadAddresses(t *testing.T) {
 	for _, k := range All() {
 		_, publishes := k.(AddressPublisher)
 		_, reads := k.(AddressReader)
-		if publishes != (k.Name() == "published-addresses") || reads != (k.Name() == "external-addresses" || k.Name() == "external-api") {
+		if publishes != (k.Name() == "published-addresses") || reads != (k.Name() == "external-addresses" || k.Name() == "external-api" || k.Name() == "external-user-pool") {
 			t.Errorf("%s: publishes %v, reads %v", k.Name(), publishes, reads)
 		}
 	}

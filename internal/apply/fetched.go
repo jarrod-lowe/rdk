@@ -64,6 +64,30 @@ func readFetched(store repofs.Store, defs []parse.Definition) ([]parse.Definitio
 	return out, ds
 }
 
+// withUses gives each definition whose addresses depend on what connects to it the settings of those
+// connections (kind.UsedReader), before the names are made. Whatever is wrong with them, the resolver
+// says. defs is not modified.
+func withUses(defs []parse.Definition) []parse.Definition {
+	out := slices.Clone(defs)
+	for i, d := range out {
+		k, _ := kind.Lookup(d.Kind)
+		r, ok := k.(kind.UsedReader)
+		if !ok {
+			continue
+		}
+		var uses []map[string]any
+		for _, from := range defs {
+			for _, c := range from.Connections {
+				if c.Target == d.Name {
+					uses = append(uses, c.Settings)
+				}
+			}
+		}
+		out[i].Attrs = r.WithUses(d.Attrs, uses)
+	}
+	return out
+}
+
 // Unwanted lists the copies that no definition wants, sorted. Each copy is a file in a directory of
 // rdk-fetched/ with the name of a definition: anything else there is the user's.
 func Unwanted(store repofs.Store, defs []parse.Definition) ([]string, error) {
@@ -128,7 +152,7 @@ func Uses(store repofs.Store, defs []parse.Definition) (map[string][]map[string]
 	if err := connect.Error(append(wrong, missing...)); err != nil {
 		return nil, err
 	}
-	defs, _ = giveTypes(defs)
+	defs, _ = giveTypes(withUses(defs))
 	names, _ := NameTable(defs, naming.Default{})
 	var envs []string
 	for _, e := range environments(defs) {

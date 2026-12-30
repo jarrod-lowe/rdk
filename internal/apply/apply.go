@@ -171,7 +171,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	if err := connect.Error(append(wrong, missing...)); err != nil {
 		return Result{}, err
 	}
-	defs, tds := giveTypes(defs)
+	defs, tds := giveTypes(withUses(defs))
 	// The deployment files say where the definitions run. Each is validated
 	// as it is read; how they fit the definitions, and one another, is
 	// checked below with every other error, so one run shows them all.

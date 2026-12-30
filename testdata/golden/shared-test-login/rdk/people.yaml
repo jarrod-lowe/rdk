@@ -1,0 +1,18 @@
+kind: user-pool
+name: people
+description: Everyone who can use the app, by invitation
+scopes:
+  api: Read and change your own things
+clients:
+  web:
+    description: The web app, which is another project
+    return_to: [https://www.example.com/callback]
+    log_out_to: [https://www.example.com/]
+test_logins:
+  web:
+    description: The tests of the web app, in a browser
+    scopes: [api]
+    used_by_projects: [acme-web, acme-admin]
+  smoke:
+    description: The tests of this project, after a deployment
+    scopes: [api]

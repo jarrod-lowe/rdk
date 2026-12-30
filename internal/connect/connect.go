@@ -289,6 +289,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 	}
 	ds = append(ds, checkReaders(consumers, lookup, pn.project)...)
+	ds = append(ds, checkSharedLogins(consumers, lookup, pn.project)...)
 
 	g := Graph{}
 	for _, n := range nodes {

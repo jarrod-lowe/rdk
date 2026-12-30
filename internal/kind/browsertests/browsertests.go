@@ -19,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/externaluserpool"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -134,7 +135,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
 		Description: "Tests in TypeScript that the pipeline runs in a real browser, with Playwright, against each environment after it has deployed it. If they fail in a development or stage environment, production is not deployed. " +
-			"`connections:` to one cdn names the site that they open. Another to a user-pool names one of its test_logins: rdk then answers in the place of the login pages, with a token of that login. " +
+			"`connections:` to one cdn names the site that they open. Another to a user-pool, or to an external-user-pool, names one of its test_logins: rdk then answers in the place of the login pages, with a token of that login. " +
 			"They run in a container that reaches only the site, and the addresses in settings_allowed_addresses of its app. rdk writes a test that opens the page to browser-tests/<name>/, and one that logs in if there is a login. Each is written once, and yours from then on.",
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true, MaxLen: 32,
@@ -169,8 +170,11 @@ const (
 	poolKind = "user-pool"
 )
 
+// isPool reports whether a kind has logins for tests: this project's pools, and those of others.
+func isPool(kind string) bool { return kind == poolKind || kind == externaluserpool.Name }
+
 // TargetKinds is what the tests can connect to: the site, and a login to use on it.
-func (Kind) TargetKinds() []string { return []string{siteKind, poolKind} }
+func (Kind) TargetKinds() []string { return []string{siteKind, externaluserpool.Name, poolKind} }
 
 // Capabilities lists what the tests can receive: the address of a site, and a login with the
 // permissions that getting a token of it takes.
@@ -183,7 +187,7 @@ func (Kind) CreatesRoles() {}
 
 // RoleForKinds is what a definition has to connect to for that role. Without a login there is
 // nothing to do in AWS, and so no role.
-func (Kind) RoleForKinds() []string { return []string{poolKind} }
+func (Kind) RoleForKinds() []string { return []string{externaluserpool.Name, poolKind} }
 
 // NameInputs lists the inputs NameNeeds fills.
 func (Kind) NameInputs() []string { return deploytests.Kind{}.NameInputs() }
@@ -198,7 +202,7 @@ func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Ne
 func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 	logins := 0
 	for _, l := range links {
-		if l.Kind == poolKind {
+		if isPool(l.Kind) {
 			logins++
 		}
 	}
@@ -208,7 +212,7 @@ func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 			Summary: "the connections name a login and no site to use it on, so there is nothing to open",
 			Hint:    "connect to a " + siteKind + " too, as in site: [{}]"}
 	case logins > 1:
-		return &schema.FieldError{Code: diag.CodeConnectionMultiple, Field: "connections." + links[slices.IndexFunc(links, func(l emit.Connected) bool { return l.Kind == poolKind })].Target,
+		return &schema.FieldError{Code: diag.CodeConnectionMultiple, Field: "connections." + links[slices.IndexFunc(links, func(l emit.Connected) bool { return isPool(l.Kind) })].Target,
 			Summary: "the connections name more than one login, and these tests can use one",
 			Hint:    "keep one, and write another " + Name + " for each of the others"}
 	}
@@ -273,10 +277,15 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	}
 	site, login, scopes := "", "", ""
 	for _, l := range ctx.Connected {
-		if l.Kind == poolKind {
+		switch l.Kind {
+		case poolKind:
 			login = userpool.TestLogin(l.Settings) + " of " + l.Target
-			scopes = strings.Join(userpool.TestLoginScopes(l.Attrs, l.Settings), ", ")
-		} else {
+			scopes = "Whatever the app asks for, the token has these scopes: " + strings.Join(userpool.TestLoginScopes(l.Attrs, l.Settings), ", ") + "."
+		case externaluserpool.Name:
+			login = userpool.TestLogin(l.Settings) + " of " + l.Target
+			project, _ := l.Attrs["project"].(string)
+			scopes = "Whatever the app asks for, the token has the scopes that the project " + project + " gives the login."
+		default:
 			site = l.Target
 		}
 	}

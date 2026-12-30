@@ -1360,6 +1360,23 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # The same in another project's pool, for tests in a browser (DD-63), if that project
+          # says so: rdk:test-logins-for has the names of the projects that it lets in, each
+          # with a / on both sides, so none matches a part of another. Only the pool's own apply
+          # role can set the tag (ChangeOwnPools), and only on its own pools. A * in a tag is
+          # only a letter. The same environment always, so dev's tests get nowhere near prod.
+          - Sid: LogInTestsElsewhere
+            Effect: Allow
+            Action:
+              - cognito-idp:AddUserPoolClientSecret
+              - cognito-idp:DeleteUserPoolClientSecret
+              - cognito-idp:ListUserPoolClientSecrets
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              StringLike:
+                aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
           # Its name is the deployment's choice, so it could fit the names above.
           # (So could a state bucket in another region, which this does not name.)
           - Sid: NeverTheState
@@ -1375,7 +1392,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "25"
+    Value: "26"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:

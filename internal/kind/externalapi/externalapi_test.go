@@ -44,7 +44,7 @@ func TestADefinition(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := externalapi.New()
-	want := offer.Wanted{Project: "acme-core", One: true, Values: []offer.WantedValue{{Address: "api", Value: "arn"}, {Address: "api", Value: "url"}}}
+	want := offer.Wanted{Project: "acme-core", Address: "api", Values: []offer.WantedValue{{Address: "api", Value: "arn"}, {Address: "api", Value: "url"}}}
 	if got := k.Wanted(attrs); !reflect.DeepEqual(got, want) {
 		t.Errorf("wanted = %+v", got)
 	}

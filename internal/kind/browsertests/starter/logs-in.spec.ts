@@ -3,7 +3,7 @@
 //
 // Nobody sees Cognito's login pages here. When the app sends the browser there, rdk answers in their
 // place, and sends it straight back. The app then gets a real token, with which it calls the real API.
-// Whatever the app asks for, the token has these scopes: @SCOPES@.
+// @SCOPES@
 // It belongs to no person, so there is no name and no email address in it. Where test logins are off, as
 // they are in production unless a policy says otherwise, a test that asks for `login` is skipped.
 //
