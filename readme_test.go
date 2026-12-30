@@ -51,6 +51,10 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["rdk/core.yaml"] += text
 			continue
 		}
+		if text == "connections:\n  public: [{ name: app }]\n" { // the site's name
+			files["rdk/site.yaml"] += text
+			continue
+		}
 		if strings.HasPrefix(text, "test_logins:\n") || strings.HasPrefix(text, "connections:\n  public:") {
 			if strings.Contains(files["rdk/people.yaml"], "\ntest_logins:\n") { // one more
 				text = strings.TrimPrefix(text, "test_logins:\n")
