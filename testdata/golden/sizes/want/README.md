@@ -264,9 +264,9 @@ An alarm sends one message when it goes off, and one when it is over, and nothin
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
 new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
 
-They go to an SNS topic: the `alarm_topic` of the environment in the deployment's JSON. If the deployment
-file names none, that is `rdk-alarms`, which `bootstrap.sh` makes. Every rdk project in the account and
-region has the same one, so subscribe to it once. To get the messages by email:
+They go to an SNS topic of your own: the `alarm_topic` of the environment in the deployment file. rdk makes
+none, and "Who gets the alarms" in the `README.md` of each account, in `bootstrap/`, has the commands to make
+one. To get the messages by email, with the ARN of the topic:
 
 ```sh
 aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>

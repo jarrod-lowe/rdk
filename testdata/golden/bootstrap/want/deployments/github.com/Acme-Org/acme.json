@@ -33,13 +33,14 @@
     "dev": {
       "account": "111111111111",
       "account_name": "workloads-dev",
-      "alarm_topic": "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::111111111111:role/acme-dev-rdk-apply",
       "dns_zones": {},
       "plan_role_arn": "arn:aws:iam::111111111111:role/acme-dev-rdk-plan",
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "acme-dev-rdk-apply",
         "BoundaryPolicyName": "acme-dev-rdk-boundary",
         "CertificateNames": "none.invalid",
@@ -70,7 +71,7 @@
     "prod": {
       "account": "222222222222",
       "account_name": "workloads-prod",
-      "alarm_topic": "arn:aws:sns:us-east-1:222222222222:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-apply",
       "dns_zones": {},
       "plan_role_arn": "arn:aws:iam::222222222222:role/acme-prod-rdk-plan",
@@ -79,6 +80,7 @@
         "Acme-Org/platform"
       ],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "acme-prod-rdk-apply",
         "BoundaryPolicyName": "acme-prod-rdk-boundary",
         "CertificateNames": "none.invalid",
@@ -109,13 +111,14 @@
     "stage": {
       "account": "111111111111",
       "account_name": "workloads-dev",
-      "alarm_topic": "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::111111111111:role/acme-stage-rdk-apply",
       "dns_zones": {},
       "plan_role_arn": "arn:aws:iam::111111111111:role/acme-stage-rdk-plan",
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "acme-stage-rdk-apply",
         "BoundaryPolicyName": "acme-stage-rdk-boundary",
         "CertificateNames": "none.invalid",

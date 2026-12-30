@@ -33,7 +33,7 @@
     "dev": {
       "account": "123456789012",
       "account_name": "workloads-dev",
-      "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
       "dns_zones": {
         "internal": {
@@ -65,6 +65,7 @@
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "demo-dev-rdk-apply",
         "BoundaryPolicyName": "demo-dev-rdk-boundary",
         "CertificateNames": "none.invalid",
@@ -95,7 +96,7 @@
     "prod": {
       "account": "210987654321",
       "account_name": "workloads-prod",
-      "alarm_topic": "arn:aws:sns:ap-southeast-2:210987654321:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::210987654321:role/demo-prod-rdk-apply",
       "dns_zones": {
         "internal": {
@@ -131,6 +132,7 @@
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "demo-prod-rdk-apply",
         "BoundaryPolicyName": "demo-prod-rdk-boundary",
         "CertificateNames": "login.example.com,signin.example.net",
@@ -161,7 +163,7 @@
     "test": {
       "account": "123456789012",
       "account_name": "workloads-dev",
-      "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-test-rdk-apply",
       "dns_zones": {
         "internal": {
@@ -197,6 +199,7 @@
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "demo-test-rdk-apply",
         "BoundaryPolicyName": "demo-test-rdk-boundary",
         "CertificateNames": "login.test.example.com,staff-login.test.example.net",

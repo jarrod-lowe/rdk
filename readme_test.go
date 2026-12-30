@@ -56,7 +56,12 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			continue
 		}
 		if strings.HasPrefix(text, "environments:\n") { // of a deployment file, whose environments the README only names
-			files["rdk/deployments/github.com/acme/notes.yaml"] = "github: { repository_id: \"2\", owner_id: \"1\" }\naws: { accounts: { workloads-dev: \"123456789012\", workloads-prod: \"210987654321\" } }\n" + text
+			deployment := "rdk/deployments/github.com/acme/notes.yaml"
+			if topic := regexp.MustCompile(`(?m)^    alarm_topic: .*\n`).FindString(text); topic != "" { // what every environment has as well
+				files[deployment] = strings.ReplaceAll(files[deployment], "    region: ap-southeast-2\n", "    region: ap-southeast-2\n"+topic)
+				continue
+			}
+			files[deployment] = "github: { repository_id: \"2\", owner_id: \"1\" }\naws: { accounts: { workloads-dev: \"123456789012\", workloads-prod: \"210987654321\" } }\n" + text
 			for env, kind := range map[string]string{"test": "stage", "prod": "prod"} {
 				files["rdk/"+env+".yaml"] = "kind: environment\nname: " + env + "\ndescription: d\ntype: " + kind + "\naccount: workloads-prod\n"
 			}

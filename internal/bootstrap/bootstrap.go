@@ -94,16 +94,6 @@ func indentLess(source []byte) []byte {
 //go:embed static/account.yaml.tmpl
 var accountTemplate string
 
-// alarmsTemplate is the stack for the SNS topic that alarms go to, one for each account and
-// region (DD-47). It is the same for every project.
-//
-//go:embed static/alarms.yaml
-var alarmsTemplate []byte
-
-// AlarmsVersion is the version of alarmsTemplate: its AlarmsVersion output. bootstrap.sh
-// never deploys an older one over a newer.
-const AlarmsVersion = 1
-
 // templateHashPlaceholder stands, in the embedded roles.yaml, for the hash of
 // that file. Hashing the source with the placeholder in it means the hash does
 // not depend on itself.
@@ -138,6 +128,10 @@ func hashOf(b []byte) string {
 // deployment make one (DD-49). Version 15's cannot make the open route for an API's document
 // (DD-48). Version 16's can neither make a CDN nor read one (DD-54). Version 17's know nothing
 // of domain names: no certificate, no record and no role that reaches a zone elsewhere (DD-55).
+//
+// The topics for alarms that each environment names did not raise it (DD-58): roles from before
+// cannot read such a topic, which only the pipeline's check of its subscribers does, and that then
+// says so.
 const RolesVersion = 18
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
@@ -151,7 +145,7 @@ func ProfileTag(name string) (string, bool) {
 }
 
 // Dir is where bootstrap files go, relative to the managed directory. One
-// subdirectory per account name follows: it holds the three templates, the
+// subdirectory per account name follows: it holds the two templates, the
 // script and the README, and no deployment data (an account's number, regions
 // and the stacks' parameters are in the deployment's JSON).
 const Dir = "bootstrap"
@@ -184,6 +178,9 @@ type Environment struct {
 	// Zones is what the dns-zone definitions are here (DD-55), in any order. It is the
 	// deployment's, as Account and Region are, so Add does not look at it.
 	Zones []Zone
+	// AlarmTopic is the ARN of the SNS topic that the environment's alarms go to, which both
+	// roles may read the settings of, or empty if there is none (DD-58). The deployment gives it.
+	AlarmTopic string
 }
 
 // FillNames sets e's names from the naming table, where the naming run put them
@@ -275,9 +272,6 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			return err
 		}
 		if err := set.Bytes(file("roles.yaml"), rolesYAML); err != nil {
-			return err
-		}
-		if err := set.Bytes(file("alarms.yaml"), alarmsTemplate); err != nil {
 			return err
 		}
 		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, acct))); err != nil {
@@ -388,6 +382,7 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 	owner, name, _ := strings.Cut(spec.Repository, "/")
 	// Sorted by key, so the file does not depend on how it was assembled.
 	params := []parameter{
+		{"AlarmTopic", e.AlarmTopic},
 		{"ApplyRoleName", e.ApplyRole},
 		{"BoundaryPolicyName", e.Boundary},
 		{"DeployPolicyName", e.DeployPolicy},

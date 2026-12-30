@@ -519,13 +519,16 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 	initTerraform(t, tf, tfDir)
 	runTerraform(t, tf, tfDir, "workspace", "select", "-or-create", "dev")
 	// From here each case has a copy of the directory, so that they can run at once.
-	deployment := func(account, region string) string {
+	deploymentTo := func(account, region, topic string) string {
 		p := filepath.Join(t.TempDir(), "deployment.tfvars.json")
-		b, _ := json.Marshal(map[string]any{"deployment": map[string]string{"account": account, "region": region, "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}})
+		b, _ := json.Marshal(map[string]any{"deployment": map[string]string{"account": account, "region": region, "alarm_topic": topic}})
 		if err := os.WriteFile(p, b, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return p
+	}
+	deployment := func(account, region string) string {
+		return deploymentTo(account, region, "arn:aws:sns:ap-southeast-2:123456789012:on-call")
 	}
 	planArgs := func(extra ...string) []string {
 		return append([]string{"plan", "-input=false", "-refresh=false", "-lock=false", "-no-color", "-var-file=environments/dev.tfvars.json"}, extra...)
@@ -542,6 +545,7 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 		{"non-numeric account", planArgs("-var-file=" + deployment("12345678901a", "ap-southeast-2")), "twelve digits"},
 		{"empty region", planArgs("-var-file=" + deployment("123456789012", "")), "region"},
 		{"region with a space", planArgs("-var-file=" + deployment("123456789012", "eu west-1")), "region"},
+		{"a topic that is no ARN", planArgs("-var-file=" + deploymentTo("123456789012", "ap-southeast-2", "on-call")), "topic"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -638,7 +642,7 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 			t.Fatalf("want the vars= and jq -e lines of the README, got %q", lines)
 		}
 		dep := filepath.Join(t.TempDir(), "d.json")
-		if err := os.WriteFile(dep, []byte(`{"repository":"acme/app","repository_id":"222","owner_id":"111","environments":{"dev":{"account":"123456789012","region":"ap-southeast-2","alarm_topic":"arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}}`), 0o644); err != nil {
+		if err := os.WriteFile(dep, []byte(`{"repository":"acme/app","repository_id":"222","owner_id":"111","environments":{"dev":{"account":"123456789012","region":"ap-southeast-2","alarm_topic":"arn:aws:sns:ap-southeast-2:123456789012:on-call"}}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		script := "set -e\ndeployment=" + dep + "\nenv=dev\n" + strings.Join(lines, "\n") + "\nprintf %s \"$vars\"\n"
@@ -666,6 +670,10 @@ func TestTerraformRefusesAMissingOrMalformedDeployment(t *testing.T) {
 		t.Parallel()
 		if got := terraformConsole(t, tf, cloneTerraform(t, tfDir), "var.deployment.account", "environments/dev.tfvars.json", deployment("123456789012", "ap-southeast-2")); got != `"123456789012"` {
 			t.Errorf("a valid deployment was refused: %s", got)
+		}
+		// An environment whose alarms send nothing has no topic (DD-58).
+		if got := terraformConsole(t, tf, cloneTerraform(t, tfDir), "var.deployment.alarm_topic", "environments/dev.tfvars.json", deploymentTo("123456789012", "ap-southeast-2", "")); got != `""` {
+			t.Errorf("a deployment without a topic was refused: %s", got)
 		}
 	})
 }

@@ -105,6 +105,14 @@ Parameters:
   Type: String
   Description: The id of each zone in DnsZoneArns by the name of its definition, as main=Z0123,other=Z0456.
   AllowedPattern: ^(none|[a-z][a-z0-9-]*=Z[A-Z0-9]+(,[a-z][a-z0-9-]*=Z[A-Z0-9]+)*)$
+ AlarmTopic:
+  Type: String
+  Default: ""
+  Description: The ARN of the SNS topic that this environment's alarms go to, or nothing.
+  AllowedPattern: ^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+)?$
+
+Conditions:
+ HasAlarmTopic: !Not [!Equals [!Ref AlarmTopic, ""]]
 
 Resources:
  ReadPolicy:
@@ -345,7 +353,7 @@ Resources:
         - sns:GetTopicAttributes
         Resource:
         - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+        - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
         Condition:
          StringEqualsIfExists:
           aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -460,7 +468,7 @@ Resources:
       - sns:GetTopicAttributes
       Resource:
       - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-      - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+      - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
       Condition:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1140,7 +1148,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "1ba8a1eda7703ec4e098469e6192b97875c8b10bc7269256ce6e8e09b92b72bb"
+  Value: "007f44dbafb6cf7df769dc86e0c14a3b0e329e982a6686b6a0709183bcb533ab"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1148,6 +1156,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "455185f79d9fcd756e358b5dd6f14c395220c000eddb87674b61d819cdff605a"
+  Value: "6a120e556871fefaa3dad5941468c7edad27142f2f8f39d1faf3f1822b275ea0"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

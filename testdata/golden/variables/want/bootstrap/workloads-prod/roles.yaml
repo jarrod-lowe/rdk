@@ -105,6 +105,14 @@ Parameters:
   Type: String
   Description: The id of each zone in DnsZoneArns by the name of its definition, as main=Z0123,other=Z0456.
   AllowedPattern: ^(none|[a-z][a-z0-9-]*=Z[A-Z0-9]+(,[a-z][a-z0-9-]*=Z[A-Z0-9]+)*)$
+ AlarmTopic:
+  Type: String
+  Default: ""
+  Description: The ARN of the SNS topic that this environment's alarms go to, or nothing.
+  AllowedPattern: ^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+)?$
+
+Conditions:
+ HasAlarmTopic: !Not [!Equals [!Ref AlarmTopic, ""]]
 
 Resources:
  ReadPolicy:
@@ -331,7 +339,7 @@ Resources:
         - sns:GetTopicAttributes
         Resource:
         - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-        - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+        - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
         Condition:
          StringEqualsIfExists:
           aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -446,7 +454,7 @@ Resources:
       - sns:GetTopicAttributes
       Resource:
       - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-      - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+      - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
       Condition:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1078,4 +1086,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "455185f79d9fcd756e358b5dd6f14c395220c000eddb87674b61d819cdff605a"
+  Value: "6a120e556871fefaa3dad5941468c7edad27142f2f8f39d1faf3f1822b275ea0"

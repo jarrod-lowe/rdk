@@ -96,3 +96,58 @@ func TestMistakesWithAlarms(t *testing.T) {
 		}
 	}
 }
+
+// rdk makes no topic, so alarms that send need one of the deployment's (DD-58).
+func TestAlarmsNeedATopic(t *testing.T) {
+	const topic = `region: ap-southeast-2, alarm_topic: "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms"`
+	quiet := func(send string) map[string]string {
+		return map[string]string{"rdk/quiet.yaml": "kind: policy/alarms\nname: quiet\ndescription: d\nsend: " + send + "\n"}
+	}
+	noAlarms := map[string]string{"rdk/spending.yaml": "kind: s3-bucket\nname: spending\ndescription: d\n", "rdk/enrich.yaml": "kind: s3-bucket\nname: enrich\ndescription: d\n"}
+	for name, c := range map[string]struct {
+		files     map[string]string
+		dev, prod string
+		want      []string // the environments that are reported
+	}{
+		"both have one":                     {nil, topic, topic, nil},
+		"neither has":                       {nil, sydney, sydney, []string{"dev", "prod"}},
+		"one has none":                      {nil, topic, sydney, []string{"prod"}},
+		"the one without sends none":        {quiet("{ default: true, dev: false }"), sydney, topic, nil},
+		"the one with a topic sends none":   {quiet("{ default: true, dev: false }"), topic, sydney, []string{"prod"}},
+		"none sends":                        {quiet("{ default: false }"), sydney, sydney, nil},
+		"a queue without a function":        {map[string]string{"rdk/spending.yaml": "kind: queue\nname: spending\ndescription: d\n", "rdk/enrich.yaml": noAlarms["rdk/enrich.yaml"]}, sydney, sydney, nil},
+		"nothing has an alarm":              {noAlarms, sydney, sydney, nil},
+		"only alarms that rdk makes itself": {map[string]string{"rdk/spending.yaml": noAlarms["rdk/spending.yaml"]}, sydney, topic, []string{"dev"}},
+	} {
+		files := alarmFiles(c.files)
+		files[oneDep] = depFile(map[string]string{"dev": "111111111111", "prod": "222222222222"}, map[string]string{"dev": c.dev, "prod": c.prod}, "")
+		_, err := Run(repoOf(t, files), "v")
+		var got []string
+		for _, d := range diagsOf(err) {
+			env := strings.TrimSuffix(strings.TrimPrefix(d.Field, "environments."), ".alarm_topic")
+			got = append(got, env)
+			if d.Code != diag.CodeDeploymentAlarmTopicMissing || d.File != oneDep || !strings.Contains(d.Hint, "add alarm_topic") || !strings.Contains(d.Hint, "send: { default: true, "+env+": false }") {
+				t.Errorf("%s: %+v", name, d)
+			}
+		}
+		if diff := cmp.Diff(c.want, got); diff != "" {
+			t.Errorf("%s: %s\n%v", name, diff, err)
+		}
+	}
+}
+
+// diagsOf is every diagnostic joined into err.
+func diagsOf(err error) []diag.Diagnostic {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		var out []diag.Diagnostic
+		for _, e := range j.Unwrap() {
+			out = append(out, diagsOf(e)...)
+		}
+		return out
+	}
+	var d *diag.Error
+	if errors.As(err, &d) {
+		return []diag.Diagnostic{d.Diagnostic}
+	}
+	return nil
+}
