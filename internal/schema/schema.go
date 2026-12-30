@@ -242,6 +242,9 @@ type Field struct {
 	// It also marks a ScalarType setting of the objects in such a map, such as the limit of an
 	// alarm: one value, or a value for each type. It reaches ModuleCall as text, or a reference.
 	//
+	// It also marks a kind's own StringType field, or its own ListType field of texts, which no
+	// module gets: rdk or its pipeline chooses the one text or list (DD-48, DD-59).
+	//
 	// It is also for a StringType setting of the objects in a kind's own ListType field, whose
 	// value is then one text, or a text for each type of environment. ModuleCall gets such a
 	// list as a map of the objects, by their place in the list ("0", "1"), so that each value has a

@@ -247,7 +247,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 			if !f.ByType {
 				continue
 			}
-			if f.Type == schema.StringType { // no module gets it: only rdk has a use for it
+			if f.Type == schema.StringType || f.Type == schema.ListType { // no module gets it: only rdk has a use for it
 				if !strings.Contains(f.Description, "type of environment") {
 					t.Errorf("%s: the description of %s does not say that it can be by type", k.Name(), f.Name)
 				}

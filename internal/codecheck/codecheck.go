@@ -62,4 +62,7 @@ type TypeScriptApp struct {
 	// NewPackages are versions, such as react@19.2.9, that may be used before they are 7
 	// days old.
 	NewPackages []string `json:"new_packages,omitempty"`
+	// Settings says that the app gets settings when it is published, so that it needs a sample of
+	// them, and that index.html may have marks for them (DD-59).
+	Settings bool `json:"settings,omitempty"`
 }
