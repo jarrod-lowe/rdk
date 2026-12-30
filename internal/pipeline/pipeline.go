@@ -116,6 +116,9 @@ type Spec struct {
 	// TestLoginPools is the names of the definitions of user pools that have test logins, sorted
 	// (DD-49): replace-secrets.sh looks in those.
 	TestLoginPools []string
+	// Secrets is the names of the definitions of secrets, sorted (DD-61): secret.sh and
+	// check-secrets.sh look at those.
+	Secrets []string
 }
 
 // DeployTestsOutput is the output of the root module that deploy-tests.sh gets what it needs
@@ -224,6 +227,8 @@ type document struct {
 	Fetched []string `json:"fetched,omitempty"`
 	// TestLoginPools too.
 	TestLoginPools []string `json:"test_login_pools,omitempty"`
+	// Secrets too.
+	Secrets []string `json:"secrets,omitempty"`
 }
 
 type environmentJSON struct {
@@ -258,7 +263,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:
