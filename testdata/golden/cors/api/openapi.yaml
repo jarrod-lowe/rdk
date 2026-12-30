@@ -1,0 +1,71 @@
+openapi: 3.1.0
+info:
+  title: Core
+  version: "1"
+  description: Everything that the web app asks for
+  contact: { name: Acme, url: "https://acme.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://core.acme.test" }]
+x-rdk-function: app
+security: [{ login: [api] }]
+tags: [{ name: notes, description: What people wrote }]
+paths:
+  /v1/notes/{id}:
+    parameters: [{ name: id, in: path, required: true, description: The note, schema: { type: string, pattern: "^[0-9a-f]+$", maxLength: 64 }, example: a1 }]
+    get:
+      operationId: getNote
+      tags: [notes]
+      summary: One note
+      responses:
+        "200":
+          description: The note as it is now
+          headers: { ETag: { $ref: "#/components/headers/Version" } }
+          content: { application/json: { schema: { type: string, pattern: "^.*$" }, example: Buy milk } }
+        "401": { $ref: "#/components/responses/NoLogin" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: There is no such note }
+        "429": { $ref: "#/components/responses/TooMany" }
+    delete:
+      operationId: deleteNote
+      tags: [notes]
+      summary: Remove a note that nobody else has changed
+      parameters: [{ name: If-Match, in: header, required: true, description: The version that you saw, schema: { type: string, pattern: "^[0-9a-f]+$", maxLength: 64 }, example: b2 }]
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/NoLogin" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "412": { description: Somebody has changed it }
+        "429": { $ref: "#/components/responses/TooMany" }
+  # A route for each method but GET, which has a call of its own, and OPTIONS, which is AWS's.
+  /v1/{path+}:
+    parameters: [{ name: path, in: path, required: true, description: What it is about, schema: { type: string, pattern: "^.+$", maxLength: 500 }, example: a/b }]
+    get:
+      operationId: readOther
+      tags: [notes]
+      summary: Read anything else
+      responses:
+        "200": { description: What it is, headers: { X-Pages-Left: { $ref: "#/components/headers/PagesLeft" } }, content: { text/plain: { example: Hello } } }
+        "401": { $ref: "#/components/responses/NoLogin" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+    x-amazon-apigateway-any-method:
+      operationId: changeOther
+      tags: [notes]
+      summary: Change anything else
+components:
+  headers:
+    PagesLeft: { description: How many more pages there are, schema: { type: integer }, example: 3 }
+    Version: { description: The version of the note, schema: { type: string, pattern: "^[0-9a-f]+$" }, example: b2 }
+  responses:
+    Forbidden: { description: You may not make this call }
+    NoLogin: { description: There is no login token or it is too old }
+    TooMany: { description: Too many calls at once. Try again later, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Too Many Requests } } } }
+  schemas:
+    Message:
+      type: object
+      description: What AWS answers by itself
+      required: [message]
+      example: { message: Too Many Requests }
+      properties: { message: { type: string, pattern: "^.*$", example: Too Many Requests } }
+  securitySchemes:
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people, description: The login of a person }

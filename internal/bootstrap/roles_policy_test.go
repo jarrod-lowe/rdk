@@ -595,6 +595,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"create an API", true, "apigateway:POST", apisARN, send},
 		{"tag it, which AWS checks here too", true, "apigateway:POST apigateway:PUT apigateway:DELETE", apiTags, none},
 		{"change an API", true, "apigateway:PATCH apigateway:DELETE", apiARN, own},
+		{"say that no web page may make an API's calls any more", true, "apigateway:DELETE", apiARN + "/cors", own},
+		{"say that of another project's API", false, "apigateway:DELETE", apiARN + "/cors", other},
 		{"make its calls", true, "apigateway:POST", apiARN + "/routes", merge(own, checkedBy("AWS_IAM"))},
 		{"make its integrations", true, "apigateway:POST", apiARN + "/integrations", own},
 		{"change its calls", true, "apigateway:PATCH", apiARN + "/routes/abc", merge(own, checkedBy("AWS_IAM"))},

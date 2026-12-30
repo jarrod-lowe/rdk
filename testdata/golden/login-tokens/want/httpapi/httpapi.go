@@ -107,10 +107,21 @@ func New(problems Problems, schemas []byte, routes map[string]Route, limit Limit
 	return &Dispatcher{routes, compiled, problems, limit}, nil
 }
 
+// route finds the call of a request. A call that takes any method can have one route in the API, such
+// as ANY /files/{path+}, or one for each method, such as GET /files/{path+}. The document has it once.
+func (d *Dispatcher) route(key string) (Route, bool) {
+	if route, ok := d.routes[key]; ok {
+		return route, true
+	}
+	_, path, _ := strings.Cut(key, " ")
+	route, ok := d.routes["ANY "+path]
+	return route, ok
+}
+
 // Handle answers one request. The error is always nil, as Lambda would show its text to
 // the caller as a bare 500: every failure is logged, and becomes an answer.
 func (d *Dispatcher) Handle(ctx context.Context, request events.APIGatewayV2HTTPRequest) (response events.APIGatewayV2HTTPResponse, _ error) {
-	route, ok := d.routes[request.RouteKey]
+	route, ok := d.route(request.RouteKey)
 	if !ok {
 		slog.WarnContext(ctx, "the API's document has no such call", "route_key", request.RouteKey)
 		return d.problem(ctx, Problem{Status: http.StatusNotFound, Detail: "There is no such call."}), nil
