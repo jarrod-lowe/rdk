@@ -552,6 +552,10 @@ func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
 		"PlanRoleName": "acme-prod-rdk-plan", "ApplyRoleName": "acme-prod-rdk-apply",
 		"RolePath": "/rdk/acme/prod/", "BoundaryPolicyName": "acme-prod-rdk-boundary", "ReadPolicyName": "acme-prod-rdk-read", "DeployPolicyName": "acme-prod-rdk-deploy", "WebPolicyName": "acme-prod-rdk-web", "ParameterPath": "/acme/prod/",
 		"PublishedPath": "/published/prod/", "ProjectPublishedPath": "/published/prod/acme/",
+		// Without domain names, what matches nothing.
+		"CertificateNames": "none.invalid", "DnsNames": "none.invalid", "DnsProofNames": "_none.none.invalid", "DnsZoneIds": "none",
+		"DnsZoneArns":  "arn:aws:route53:::hostedzone/NONE",
+		"DnsReadRoles": "arn:aws:iam::000000000000:role/none", "DnsWriteRoles": "arn:aws:iam::000000000000:role/none",
 	}
 	if len(roles) != len(want) {
 		t.Errorf("roles parameters = %v", roles)
@@ -1019,7 +1023,10 @@ func TestReadmeTablesListEveryParameter(t *testing.T) {
 	t.Parallel()
 	spec := sample()
 	text := file(t, render(t, spec), "workloads-dev/README.md")
-	data := map[string]bool{"RepositoryId": true, "RepositoryName": true, "RepositoryOwner": true, "RepositoryOwnerId": true, "StateBucket": true, "StatePrefix": true}
+	data := map[string]bool{"StatePrefix": true}
+	for _, k := range deploymentParameters {
+		data[k] = true
+	}
 	for _, p := range append(rolesParameters(spec, spec.Environments[1]), accountParameters(spec, false)...) {
 		rows := tableRows(text, p.ParameterKey)
 		if len(rows) == 0 {
@@ -1134,8 +1141,8 @@ func TestRolesTemplateCarriesItsHash(t *testing.T) {
 
 func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
 	t.Parallel()
-	was := hashOf(rolesTemplate)
-	changed := append(slices.Clone(rolesTemplate), []byte("# changed\n")...)
+	was := hashOf(indentLess(rolesTemplate))
+	changed := append(indentLess(rolesTemplate), []byte("# changed\n")...)
 	if hashOf(changed) == was {
 		t.Error("changing the template did not change its hash")
 	}

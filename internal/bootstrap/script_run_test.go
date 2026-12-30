@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -139,6 +141,7 @@ type options struct {
 	permissions perm.Policy
 	answers     string                 // typed at a terminal; "" is no terminal
 	spoil       func(dir string) error // changes the files before the run
+	dns         map[string]string      // what dig answers, by "<name> <type>"; nil is no dig
 }
 
 // runScript runs account workloads-dev's bootstrap.sh with a fake aws first on
@@ -201,27 +204,17 @@ case "$*" in
 	rules = append(rules, rule{match: "accessanalyzer validate-policy", out: `{"findings":[]}`},
 		rule{match: "sts get-caller-identity", out: o.caller},
 		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"},
+		rule{match: "--query Stacks[0].Parameters --output json", out: "[]"},
 		// Unless a test says otherwise, no stack exists yet. Nor does the topic for alarms, until
 		// its stack is deployed.
 		rule{match: "sns get-topic-attributes", err: noTopic, rc: 255, do: "grep -q -- '--stack-name rdk-alarms --template-file' \"$AWS_CALLS\" && { echo 0; exit 0; }"},
 		rule{match: "Stacks[0].StackStatus", err: missing, rc: 254})
-	for _, r := range rules {
-		fmt.Fprintf(&fake, "*%s*) ", shq(r.match))
-		if r.do != "" {
-			fake.WriteString(r.do + "; ")
-		}
-		if r.out != "" {
-			fmt.Fprintf(&fake, "printf '%%s\\n' %s; ", shq(r.out))
-		}
-		if r.err != "" {
-			fmt.Fprintf(&fake, "printf '%%s\\n' %s >&2; ", shq(r.err))
-		}
-		fmt.Fprintf(&fake, "exit %d ;;\n", r.rc)
-	}
+	fake.WriteString(arms(rules))
 	fake.WriteString("esac\nexit 0\n")
 	if err := testfile.Write(filepath.Join(bin, "aws"), []byte(fake.String()), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeDig(t, bin, o.dns)
 	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "bootstrap.sh")}, o.args...)...)
 	if o.answers != "" {
 		script, err := exec.LookPath("script")
@@ -256,6 +249,52 @@ case "$*" in
 		res.params[e.Name()] = string(b)
 	}
 	return res
+}
+
+// arms is the rules as the arms of a shell's case.
+func arms(rules []rule) string {
+	var fake strings.Builder
+	for _, r := range rules {
+		fmt.Fprintf(&fake, "*%s*) ", shq(r.match))
+		if r.do != "" {
+			fake.WriteString(r.do + "; ")
+		}
+		if r.out != "" {
+			fmt.Fprintf(&fake, "printf '%%s\\n' %s; ", shq(r.out))
+		}
+		if r.err != "" {
+			fmt.Fprintf(&fake, "printf '%%s\\n' %s >&2; ", shq(r.err))
+		}
+		fmt.Fprintf(&fake, "exit %d ;;\n", r.rc)
+	}
+	return fake.String()
+}
+
+// writeDig writes a fake dig into bin that knows these answers, one value a line, and says
+// NXDOMAIN to the rest. An answer that is a status, such as SERVFAIL, is given as that. With
+// none, there is one that fails, so that a test never asks the internet.
+func writeDig(t *testing.T, bin string, dns map[string]string) {
+	t.Helper()
+	fake := "#!/bin/sh\n# dig +noall +comments +answer +time=3 +tries=2 NAME. TYPE\nname=$6 type=$7\ncase \"$name $type\" in\n"
+	for _, q := range slices.Sorted(maps.Keys(dns)) {
+		name, kind, _ := strings.Cut(q, " ")
+		status, lines := "NOERROR", ""
+		if regexp.MustCompile("^[A-Z]+$").MatchString(dns[q]) {
+			status = dns[q]
+		} else {
+			for _, v := range strings.Fields(dns[q]) {
+				lines += name + ".\t300\tIN\t" + kind + "\t" + v + "\n"
+			}
+		}
+		fake += shq(name+". "+kind) + ") printf '%s\\n' " + shq(";; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: "+status+", id: 1\n"+lines) + " ;;\n"
+	}
+	fake += "*) echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 1' ;;\nesac\n"
+	if dns == nil {
+		fake = "#!/bin/sh\necho ';; connection timed out; no servers could be reached'\nexit 9\n"
+	}
+	if err := testfile.Write(filepath.Join(bin, "dig"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 const (

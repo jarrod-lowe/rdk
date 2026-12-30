@@ -19,21 +19,20 @@ func TestTheTemplateWithoutCommentsSaysTheSame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.ReplaceAll(string(got), hashOf(rolesTemplate), templateHashPlaceholder)
+	text := strings.ReplaceAll(string(got), BaseTemplateSHA256(), templateHashPlaceholder)
 	if !reflect.DeepEqual(parseYAML(t, text), parseYAML(t, string(commentedRoles))) {
 		t.Error("the two do not parse to the same")
 	}
 	type tok struct {
 		kind  token.Type
 		value string
-		col   int
 	}
 	tokens := func(text string) (all []tok, comments []string) {
 		for _, tk := range lexer.Tokenize(text) {
 			if tk.Type == token.CommentType {
 				comments = append(comments, tk.Value)
 			} else {
-				all = append(all, tok{tk.Type, tk.Value, tk.Position.Column})
+				all = append(all, tok{tk.Type, tk.Value})
 			}
 		}
 		return all, comments
@@ -48,6 +47,20 @@ func TestTheTemplateWithoutCommentsSaysTheSame(t *testing.T) {
 	}
 	if !strings.HasPrefix(text, "# ") || !strings.Contains(strings.SplitN(text, "\n", 3)[1], "internal/bootstrap/static/roles.yaml") {
 		t.Errorf("it does not begin with where the explanations are: %.200s", text)
+	}
+}
+
+// The tokens above say nothing of how far in each is, and what they parse to does.
+func TestIndentation(t *testing.T) {
+	t.Parallel()
+	const source = "a:\n  b:\n    # of the item\n    - c: 1\n      d:\n        - x\n        - y\n      e:\n        f: 2\n\n    - g\n  h: >-\n    some\n    text\n# last\ni: 3\n  # end\n"
+	const want = "a:\n b:\n # of the item\n - c: 1\n   d:\n   - x\n   - y\n   e:\n    f: 2\n\n - g\n h: >-\n  some\n  text\n# last\ni: 3\n# end\n"
+	got := string(indentLess([]byte(source)))
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if !reflect.DeepEqual(parseYAML(t, got), parseYAML(t, source)) {
+		t.Error("the two do not parse to the same")
 	}
 }
 

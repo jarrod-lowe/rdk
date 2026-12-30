@@ -21,7 +21,7 @@ import (
 // byte, what the parameter files that used to be generated held for the same
 // definitions and deployment: testdata/bootstrap-parameters has those files.
 // (RolePath and BoundaryPolicyName, DD-22, ReadPolicyName and ParameterPath, DD-34,
-// PublishedPath and ProjectPublishedPath, DD-43, DeployPolicyName, and WebPolicyName, DD-54, were added to them by hand since.)
+// PublishedPath and ProjectPublishedPath, DD-43, DeployPolicyName, WebPolicyName, DD-54, and CertificateNames and the ones that begin with Dns, DD-55, were added to them by hand since.)
 // This is the one test that joins the real generator to the real script.
 func TestBootstrapScriptDeploysWithTheParametersItAlwaysDid(t *testing.T) {
 	caseDir := filepath.Join("testdata", "golden", "bootstrap")

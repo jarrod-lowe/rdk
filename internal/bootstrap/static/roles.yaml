@@ -88,6 +88,40 @@ Parameters:
     Description: The name of the policy of what the apply role may do for websites, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  # Domain names (DD-55), from the deployment file. bootstrap.sh finds the zones' ids, and an
+  # administrator approves all of it there. A deployment without names has a value in each that
+  # matches nothing: a list may not be empty, and this file has no conditions. A wildcard would
+  # change what the permissions mean, so the patterns let none in, but for the first label of a
+  # proof.
+  DnsZoneArns:
+    Type: CommaDelimitedList
+    Description: The Route 53 zones in this account that this environment's names are in.
+    AllowedPattern: ^arn:aws[a-z-]*:route53:::hostedzone/[A-Z0-9]+$
+  DnsNames:
+    Type: CommaDelimitedList
+    Description: This environment's full names in those zones.
+    AllowedPattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+$
+  DnsProofNames:
+    Type: CommaDelimitedList
+    Description: Where the records that prove those names to AWS are, as _*.<name> for each.
+    AllowedPattern: ^_(\*|none)(\.[a-z0-9-]+){2,}$
+  CertificateNames:
+    Type: CommaDelimitedList
+    Description: This environment's full names in every zone, for certificates.
+    AllowedPattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+$
+  DnsReadRoles:
+    Type: CommaDelimitedList
+    Description: The roles that the plan role may take on, to read zones that are reached by role.
+    AllowedPattern: ^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_/-]+$
+  DnsWriteRoles:
+    Type: CommaDelimitedList
+    Description: The roles that the apply role may take on, to change records in those zones.
+    AllowedPattern: ^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_/-]+$
+  # The pipeline reads it back from the stack.
+  DnsZoneIds:
+    Type: String
+    Description: The id of each zone in DnsZoneArns by the name of its definition, as main=Z0123,other=Z0456.
+    AllowedPattern: ^(none|[a-z][a-z0-9-]*=Z[A-Z0-9]+(,[a-z][a-z0-9-]*=Z[A-Z0-9]+)*)$
 
 Resources:
   # What the two roles below may read, and what neither may, whatever else allows
@@ -296,14 +330,13 @@ Resources:
               - cognito-idp:ListUsers*
               - identitystore:DescribeUser
               - identitystore:ListUsers
-              # Someone else's access: a function's answer, or another role. A role
-              # that the apply role makes could trust it, and then needs no Allow here.
-              # A durable execution keeps what went into a function and came out.
+              # Someone else's access: a function's answer. A durable execution keeps
+              # what went into a function and came out. For another role, each deploy
+              # role has a denial of its own (OnlyRolesOfZones).
               - execute-api:Invoke
               - lambda:CheckpointDurableExecution
               - lambda:GetDurableExecution*
               - lambda:Invoke*
-              - sts:AssumeRole
             Resource: "*"
           # A service decrypts as whoever calls it: Lambda a function's settings, or
           # DynamoDB for a table with a key of its own. So only a direct call, which has
@@ -398,10 +431,13 @@ Resources:
             Version: "2012-10-17"
             Statement:
               # "If exists" as in ReadOwnSettings: Terraform asks for a CDN again until it is gone. A
-              # CDN's ARN has only an id, so the settings of one with neither tag can be read.
+              # CDN's ARN has only an id, so the settings of one with neither tag can be read. So it is
+              # with a certificate, in any region, as this file names none.
               - Sid: ReadWebsites
                 Effect: Allow
                 Action:
+                  - acm:DescribeCertificate
+                  - acm:ListTagsForCertificate
                   - cloudfront:DescribeFunction
                   - cloudfront:GetDistribution
                   - cloudfront:GetFunction
@@ -409,6 +445,7 @@ Resources:
                   - wafv2:GetWebACL
                   - wafv2:ListTagsForResource
                 Resource:
+                  - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
                   - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
                   - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -417,13 +454,40 @@ Resources:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # AWS has no tags for these, and for a plan no resource. They show how a CDN signs what it
-              # asks of a bucket, and how it is paid for.
+              # asks of a bucket, how it is paid for, and whether a change of DNS records is done.
               - Sid: ReadUntaggedParts
                 Effect: Allow
                 Action:
                   - cloudfront:GetOriginAccessControl
                   - pricingplanmanager:GetSubscription
+                  - route53:GetChange
                 Resource: "*"
+        # The environment's domain names (DD-55): their zones, and the roles through which zones
+        # elsewhere are read. The apply role has the first, in WebPolicy.
+        # It is here and not in ReadPolicy as the names are the deployment's: rdk apply has to know
+        # how much room what definitions add has there.
+        - PolicyName: domain-names
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # AWS cannot limit reading a zone to some of its names, so this shows all of its records.
+              - Sid: ReadZones
+                Effect: Allow
+                Action:
+                  - route53:GetHostedZone
+                  - route53:ListResourceRecordSets
+                Resource: !Ref DnsZoneArns
+              # The only roles that this one may take on, and only to read. Each trusts it too.
+              - Sid: ReachZones
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Ref DnsReadRoles
+              # A role that the apply role makes could trust this one, and then it needs no Allow
+              # here. So every other role is denied (DD-34), those with which to write included.
+              - Sid: OnlyRolesOfZones
+                Effect: Deny
+                Action: sts:AssumeRole
+                NotResource: !Ref DnsReadRoles
         # What projects publish for each other (DD-43). The apply role has the same. It is here
         # and not in ReadPolicy as it is the only part with a path that is not the project's, and
         # what definitions add needs the room there.
@@ -609,7 +673,7 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
-  # What the apply role may do for websites (DD-54): CDNs, and later domain names. It is a
+  # What the apply role may do for websites (DD-54): CDNs, and domain names (DD-55). It is a
   # policy of its own as DeployPolicy has no room for both. All that is said of that one holds
   # for this one: only Allows, and KeepRdk stops the role from changing or detaching it.
   #
@@ -628,6 +692,8 @@ Resources:
           - Sid: ReadWebsites
             Effect: Allow
             Action:
+              - acm:DescribeCertificate
+              - acm:ListTagsForCertificate
               - cloudfront:DescribeFunction
               - cloudfront:GetDistribution
               - cloudfront:GetFunction
@@ -635,6 +701,7 @@ Resources:
               - wafv2:GetWebACL
               - wafv2:ListTagsForResource
             Resource:
+              - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
               - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
               - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -647,6 +714,7 @@ Resources:
             Action:
               - cloudfront:GetOriginAccessControl
               - pricingplanmanager:GetSubscription
+              - route53:GetChange
             Resource: "*"
           # AWS's reference has no resource for either, so the request must have the tags. A
           # function's name is held from then on: the statement after next has every change of it.
@@ -671,10 +739,14 @@ Resources:
           # A CDN's ARN has only an id, so the tags hold it. Making one of these also needs its
           # TagResource. This expects AWS to count the tags in the request then, as it does for the
           # other kinds. AWS does not say so. To ask for none would let this role take over any
-          # untagged CDN, so if AWS does not, making one is refused, and nothing is open.
+          # untagged CDN, so if AWS does not, making one is refused, and nothing is open. The same
+          # goes for a certificate of a domain name.
           - Sid: ChangeOwnWebsites
             Effect: Allow
             Action:
+              - acm:AddTagsToCertificate
+              - acm:DeleteCertificate
+              - acm:RemoveTagsFromCertificate
               - cloudfront:DeleteFunction
               - cloudfront:PublishFunction
               - cloudfront:TagResource
@@ -686,6 +758,7 @@ Resources:
               - wafv2:UntagResource
               - wafv2:UpdateWebACL
             Resource:
+              - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
               - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
               - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -717,6 +790,72 @@ Resources:
               - pricingplanmanager:CancelSubscription
               - pricingplanmanager:CreateSubscription
             Resource: "*"
+          # Domain names (DD-55). The plan role has this too. A test compares them.
+          - Sid: ReadZones
+            Effect: Allow
+            Action:
+              - route53:GetHostedZone
+              - route53:ListResourceRecordSets
+            Resource: !Ref DnsZoneArns
+          # Records have no tags, so the exact names hold these. "Null" is there as ForAllValues lets
+          # through a request that lacks the key. The zone can hold others' names, email's too: no
+          # MX or TXT record, and no other name.
+          - Sid: ChangeOwnNames
+            Effect: Allow
+            Action: route53:ChangeResourceRecordSets
+            Resource: !Ref DnsZoneArns
+            Condition:
+              ForAllValues:StringEquals:
+                route53:ChangeResourceRecordSetsNormalizedRecordNames: !Ref DnsNames
+                route53:ChangeResourceRecordSetsRecordTypes: [A, AAAA]
+              "Null":
+                route53:ChangeResourceRecordSetsNormalizedRecordNames: "false"
+                route53:ChangeResourceRecordSetsRecordTypes: "false"
+          # The records that prove the names to AWS. It chooses the first label. (* matches a dot
+          # too, so rdk apply refuses one name inside another.)
+          - Sid: ProveOwnNames
+            Effect: Allow
+            Action: route53:ChangeResourceRecordSets
+            Resource: !Ref DnsZoneArns
+            Condition:
+              ForAllValues:StringLike:
+                route53:ChangeResourceRecordSetsNormalizedRecordNames: !Ref DnsProofNames
+              ForAllValues:StringEquals:
+                route53:ChangeResourceRecordSetsRecordTypes: CNAME
+              "Null":
+                route53:ChangeResourceRecordSetsNormalizedRecordNames: "false"
+                route53:ChangeResourceRecordSetsRecordTypes: "false"
+          # AWS has no resource for this one.
+          - Sid: RequestCertificates
+            Effect: Allow
+            Action: acm:RequestCertificate
+            Resource: "*"
+            Condition:
+              ForAllValues:StringEquals:
+                acm:DomainNames: !Ref CertificateNames
+              "Null":
+                acm:DomainNames: "false"
+              StringEquals:
+                acm:ValidationMethod: DNS
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+          # Cognito serves a login name from a distribution of AWS's own, and changes that with this
+          # role's permissions. AWS's guide asks for "*" (to be measured). Only where there is a
+          # name: the role's own tag says so. guard-rdk denies what has others' tags.
+          - Sid: LetCognitoServeNames
+            Effect: Allow
+            Action: cloudfront:UpdateDistribution
+            Resource: "*"
+            Condition:
+              StringNotEquals:
+                aws:PrincipalTag/rdk:domain-name: none.invalid
+              "Null":
+                aws:PrincipalTag/rdk:domain-name: "false"
+          # The zones that are reached by role. guard-rdk denies every other role.
+          - Sid: ReachZones
+            Effect: Allow
+            Action: sts:AssumeRole
+            Resource: !Ref DnsWriteRoles
 
   # Assumed by workflows that run in this environment's GitHub environment, so
   # a production environment's reviewers gate its use. It can read what the plan
@@ -1003,6 +1142,31 @@ Resources:
                 Condition:
                   ArnNotLike:
                     lambda:FunctionArn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+              # The roles that change zones elsewhere, and no other. See the plan role's.
+              - Sid: OnlyRolesOfZones
+                Effect: Deny
+                Action: sts:AssumeRole
+                NotResource: !Ref DnsWriteRoles
+              # LetCognitoServeNames has every distribution, so these take out those that another
+              # project or environment made. One without tags is still open to it.
+              - Sid: NotOthersCdns
+                Effect: Deny
+                Action: cloudfront:UpdateDistribution
+                Resource: "*"
+                Condition:
+                  StringNotEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                  "Null":
+                    aws:ResourceTag/rdk:project: "false"
+              - Sid: NotOtherEnvironmentsCdns
+                Effect: Deny
+                Action: cloudfront:UpdateDistribution
+                Resource: "*"
+                Condition:
+                  StringNotEquals:
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                  "Null":
+                    aws:ResourceTag/rdk:environment: "false"
               # The tags, in every action whose service shows them to IAM (aws:RequestTag,
               # and aws:TagKeys for removal). Not all do, so check each new kind's. A change
               # sends only the tags that change, so ChangeOwn cannot ask for these two.
@@ -1069,6 +1233,9 @@ Resources:
           Value: !Ref Project
         - Key: rdk:environment
           Value: !Ref Environment
+        # Its first name, or none.invalid. See LetCognitoServeNames.
+        - Key: rdk:domain-name
+          Value: !Select [0, !Ref CertificateNames]
 
   # The permissions boundary of every role that rdk's modules create: the most one
   # may do, whatever is attached to it. The apply role can create no role without
@@ -1230,7 +1397,9 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "17"
+    Value: "18"
+  DnsZoneIds:
+    Value: !Ref DnsZoneIds
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
