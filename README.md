@@ -787,7 +787,7 @@ components:
   not say, so treat it as too long ago.
 - **In a call that takes any path,** `httpapi.LoginOf(request)` gives the same.
 - **A function has one kind of caller.** Put calls for logins and calls for roles in two functions, which can share Go packages. One API can have both.
-- **Another function cannot make such a call,** as it has a role and no login. Nor can [the tests of what was deployed](#test-what-was-deployed).
+- **Another function cannot make such a call,** as it has a role and no login. The tests of what was deployed can, with [a login of their own](#let-the-tests-log-in).
 - **Logging out is not instant.** An access token works until it expires, up to 15 minutes later.
 - **A 401 or a 403 can be AWS's own,** with a short body that is not in your format. Let the app go by the status.
 - **If you rename a scope,** people are refused until their app asks for the new one.
@@ -999,7 +999,8 @@ clients:
   [asks for one](#let-people-in-with-a-login-token).
 - **`return_to` and `log_out_to` are where the pages may send people.** Each is one list, or a list for each type of
   environment. An address starts with `https://`, or is on the person's own computer, such as `http://localhost:8765/callback`.
-- **No app has a secret.** The app logs in with a code and PKCE.
+- **No app that people use has a secret.** The app logs in with a code and PKCE. The tests after a deployment can have
+  [a login of their own](#let-the-tests-log-in).
 - **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
 - **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
   project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
@@ -1100,8 +1101,8 @@ func TestCoreGetThreadAnswers(t *testing.T) {
 - **To keep a test out of production,** or out of any other type of environment, ask for the type:
   `if deploytest.EnvironmentType(t) == deploytest.Prod { t.Skip("this test writes") }`. The package is
   `rdk-managed/deploytest`.
-- **They may make the calls that you name and no others,** with a role of their own. So they cannot name a call that takes
-  [a login token](#let-people-in-with-a-login-token). No other branch, repository or job can use it.
+- **They may make the calls that you name and no others,** with a role of their own. For a call that takes a login token they need
+  [a login](#let-the-tests-log-in). No other branch, repository or job can use it.
 - **Another call gets a file of its own,** and your other files stay as they are. If you no longer name a call, `rdk apply` says which
   file to delete. For no tests of a call, leave only the `package` line in its file.
 - **They have 15 minutes for each environment.** The job fails if there are no tests, or if all of them were skipped, but for
@@ -1112,6 +1113,49 @@ They run from your own computer too, against what is deployed now, with your own
 ```sh
 rdk-managed/pipeline/deploy-tests.sh dev
 ```
+
+### Let the tests log in
+
+Tests of a call that takes [a login token](#let-people-in-with-a-login-token) need a login, and no person is there. Give the user pool a
+test login, in `rdk/people.yaml`:
+
+```yaml
+test_logins:
+  tester:
+    description: The tests after a deployment
+    scopes: [api]                   # all of the pool's if left out
+```
+
+Then connect the tests to it, in `rdk/smoke.yaml`:
+
+```yaml
+connections:
+  core: [{ calls: [getThread, listMyThreads] }]
+  people: [{ test_login: tester }]
+```
+
+The test that rdk writes for the call then logs in: `smoke.Core(t).LoggedInAs(smoke.PeopleTester(t)).ListMyThreads(…)`. Another one expects a
+refusal without a login.
+
+- **It logs in as an app, and not as a person.** The function gets it as any login. `Subject` is always the same, so its data can be told apart.
+  `LoggedInAt` is when the token was made, so a call that asks for a recent login lets it in.
+- **A run within about two minutes of another can take two minutes longer,** as Cognito needs that long to know the new secret.
+- **There is none in production** in the default policy. Tests that log in are skipped there, and the others run. A policy can turn it on,
+  as in `rdk/test-logins.yaml`:
+
+  ```yaml
+  kind: policy/user-pool
+  name: test-logins
+  description: Tests log in everywhere
+  defaults:
+    allow_test_logins: { default: true }
+  ```
+
+- **No secret that works is kept.** Each run makes one, gets a token with it, and deletes it. The first one, which Cognito makes with the login, is
+  replaced straight after the deployment.
+- **After an apply by hand,** run `rdk-managed/pipeline/replace-secrets.sh <environment>`, as the pipeline does.
+- **Each token costs less than a US cent.** A run needs one for each test login.
+- **On your own computer** your AWS login must also be allowed to add, list and delete the secrets of the pool's apps.
 
 ## Use an AI model
 

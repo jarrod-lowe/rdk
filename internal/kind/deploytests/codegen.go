@@ -2,6 +2,7 @@ package deploytests
 
 import (
 	"bytes"
+	"cmp"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
+	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
 	"github.com/jarrod-lowe/rdk/internal/openapi/apigen"
 	"github.com/jarrod-lowe/rdk/internal/ownmod"
@@ -54,7 +56,19 @@ type packageData struct {
 	Name, Package string
 	Runtime, Own  string // import paths
 	APIs          []*apiData
+	Logins        []*loginData
 }
+
+// loginData is one test login that the definition connects to.
+type loginData struct {
+	Pool, Name string
+	Func       string // makes the login, such as PeopleTester
+	Variable   string // that says how to log in
+	scopes     []string
+}
+
+// Label names the login in a message.
+func (l *loginData) Label() string { return l.Name + " of " + l.Pool }
 
 // apiData is one API that the definition connects to.
 type apiData struct {
@@ -63,6 +77,11 @@ type apiData struct {
 	Client   string // the client's type
 	Variable string // that has the address
 	Calls    []*callData
+}
+
+// TakesLogin reports whether any of the calls takes a login token.
+func (a *apiData) TakesLogin() bool {
+	return slices.ContainsFunc(a.Calls, func(c *callData) bool { return c.Login != "" })
 }
 
 // callData is one call that the definition names.
@@ -80,6 +99,8 @@ type callData struct {
 	Query       []valueOf
 	Header      []valueOf
 	ContentType string // of the body; "" if the call takes none
+	Pool, Scope string // of the login token that the call takes, if it takes one
+	Login       string // the Func of a test login that may make the call; "" if it takes no token
 }
 
 // variable is one of the path's.
@@ -163,7 +184,12 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 	d := &packageData{Name: name, Package: packageOf(name),
 		Runtime: path.Join(ctx.ModulePath, "rdk-managed", runtimeDir), Own: path.Join(ctx.ModulePath, "rdk-managed", Dir, name)}
 	names := taken{}
+	var apis []emit.Connected
 	for _, c := range ctx.Connected {
+		if c.Kind == poolKind {
+			continue
+		}
+		apis = append(apis, c)
 		if slices.ContainsFunc(d.APIs, func(a *apiData) bool { return a.Target == c.Target }) {
 			return nil, fmt.Errorf("deploy-tests: %q has two connections to %q", name, c.Target)
 		}
@@ -171,11 +197,11 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 		d.APIs = append(d.APIs, &apiData{Target: c.Target, Func: f, Client: f + "Client", Variable: Kind{}.DeliveredKey(c.Target, httpapi.ValueURL)})
 	}
 	for i, api := range d.APIs {
-		calls, doc, err := httpapi.NamedCalls(ctx.Connected[i].Attrs, ctx.Connected[i].Settings)
+		calls, doc, err := httpapi.NamedCalls(apis[i].Attrs, apis[i].Settings)
 		if err != nil {
 			return nil, fmt.Errorf("deploy-tests: %q: %w", api.Target, err)
 		}
-		methods := taken{"unsigned": true, "withoutretry": true} // the client's own
+		methods := taken{"unsigned": true, "withoutretry": true, "loggedinas": true} // the client's own
 		for _, call := range calls {
 			c := describeCall(call, doc)
 			c.apiData, c.Definition = api, d
@@ -183,7 +209,34 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 			api.Calls = append(api.Calls, c)
 		}
 	}
+	// After the calls, whose names are in files that are the user's.
+	for _, c := range ctx.Connected {
+		if c.Kind != poolKind {
+			continue
+		}
+		name := userpool.TestLogin(c.Settings)
+		d.Logins = append(d.Logins, &loginData{Pool: c.Target, Name: name, Func: names.take(openapi.GoName(c.Target)+openapi.GoName(name), ""),
+			Variable: Kind{}.DeliveredKey(c.Target, userpool.LoginValue(name)), scopes: userpool.TestLoginScopes(c.Attrs, c.Settings)})
+	}
+	slices.SortFunc(d.Logins, func(a, b *loginData) int { return cmp.Or(cmp.Compare(a.Pool, b.Pool), cmp.Compare(a.Name, b.Name)) })
+	for _, api := range d.APIs {
+		for _, c := range api.Calls {
+			if c.Pool == "" {
+				continue
+			}
+			i := slices.IndexFunc(d.Logins, func(l *loginData) bool { return l.may(c.Pool, c.Scope) })
+			if i < 0 {
+				return nil, fmt.Errorf("deploy-tests: %q has no test login for the call %q of %q", d.Name, c.Name, api.Target)
+			}
+			c.Login = d.Logins[i].Func
+		}
+	}
 	return d, nil
+}
+
+// may reports whether the login's tokens are good for a call that takes this pool's, with this scope.
+func (l *loginData) may(pool, scope string) bool {
+	return l.Pool == pool && slices.Contains(l.scopes, scope)
 }
 
 // taken is the names that are in use, in lower case, as two files whose names differ only by
@@ -211,6 +264,9 @@ func (t taken) take(name string, endings ...string) string {
 
 func describeCall(call openapi.Call, doc *openapi.Document) *callData {
 	c := &callData{Name: call.OperationID, Verb: call.Method, Path: call.Path, Route: call.RouteKey(), Description: call.Description}
+	if call.Auth.Check == openapi.AuthToken {
+		c.Pool, c.Scope = call.Auth.Pool, call.Auth.Scope
+	}
 	c.Reads = call.Method == "GET" || call.Method == "HEAD"
 	if call.Method == openapi.AnyMethod {
 		c.Any, c.Verb = true, aMethodFor(call, doc)

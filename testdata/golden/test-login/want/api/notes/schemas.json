@@ -1,0 +1,40 @@
+{
+  "$defs": {
+    "int32": {
+      "maximum": 2147483647,
+      "minimum": -2147483648
+    },
+    "int64": {
+      "maximum": 9223372036854775807,
+      "minimum": -9223372036854775808
+    },
+    "reply.AddNote204": {
+      "type": "object"
+    },
+    "reply.AddNote4XX": {
+      "type": "object"
+    },
+    "reply.Startup200": {
+      "properties": {
+        "Body": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.Startup4XX": {
+      "type": "object"
+    },
+    "request.AddNote": {
+      "type": "object"
+    },
+    "request.Startup": {
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
