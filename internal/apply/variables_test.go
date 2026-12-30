@@ -29,3 +29,27 @@ func TestApplyRefusesAVariableWithNoValueAndWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The kind checks what an origin looks like, and only with the environments can rdk tell that a
+// list with localhost reaches production.
+func TestApplyRefusesAWebPageThatIsWrong(t *testing.T) {
+	const bucket = "kind: s3-bucket\nname: attachments\ndescription: d\ncors_origins: "
+	for name, tt := range map[string]struct{ value, field string }{
+		"a slash at the end": {"[https://app.example.com/]", "cors_origins[0]"},
+		"localhost for prod": {"{ dev: [], prod: [\"http://localhost:5173\"] }", "cors_origins.prod[0]"},
+		"localhost for all":  {"[\"http://localhost:5173\"]", "cors_origins[0]"},
+	} {
+		m := movesRepo(t)
+		m.Files()["rdk/attachments.yaml"] = []byte(bucket + tt.value + "\n")
+		_, err := applyMoves(m, false)
+		wantCodes(t, err, diag.CodeCORSOrigin)
+		var de *diag.Error
+		if !errors.As(err, &de) || de.Field != tt.field || de.Hint == "" {
+			t.Errorf("%s: %+v", name, err)
+		}
+		m.Files()["rdk/attachments.yaml"] = []byte(bucket + "{ default: [\"http://localhost:5173\"], prod: [https://app.example.com] }\n")
+		if _, err := applyMoves(m, false); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -485,5 +486,18 @@ senders[0].rule       test-rule  live       from rdk/jobs.yaml`: {
 		if diff := cmp.Diff(strings.TrimPrefix(want, "\n"), got.Text.Summary); diff != "" {
 			t.Error(diff)
 		}
+	}
+}
+
+// So are the web pages that may use a bucket. An empty list, for no page, is not a missing one.
+func TestAnOwnListByType(t *testing.T) {
+	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod,
+		"files.yaml": "kind: s3-bucket\nname: files\ndescription: d\ncors_origins: { dev: [https://a.example.com, \"http://localhost:1\"], prod: [] }\n"}
+	got, _, err := resource(t, "files", "", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^cors_origins +https://a\.example\.com http://localhost:1 +"" +from rdk/files\.yaml$`).MatchString(got.Text.Summary) {
+		t.Errorf("got\n%s", got.Text.Summary)
 	}
 }

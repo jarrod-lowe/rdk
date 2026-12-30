@@ -97,6 +97,8 @@ const (
 	CodeConnectionTestLoginUnknown  = "connection-test-login-unknown"
 	CodeConnectionTestLoginMissing  = "connection-test-login-missing"
 	CodeConnectionNoCalls           = "connection-no-calls"
+	CodeConnectionAppUnknown        = "connection-app-unknown"
+	CodeConnectionAppsRefused       = "connection-apps-refused"
 	CodeLimitsNotAccepted           = "limits-not-accepted"
 	CodeBadLimits                   = "bad-limits"
 	CodeLimitSourceUnknown          = "limit-source-unknown"
@@ -272,6 +274,8 @@ const (
 	CodeCDNBucket  = "cdn-bucket"
 	CodeCDNStorage = "cdn-storage"
 
+	CodeCORSOrigin = "cors-origin"
+
 	CodeAlarmTooSoon = "alarm-too-soon"
 	CodeAlarmLimit   = "alarm-limit"
 )
@@ -323,13 +327,14 @@ var all = []string{
 	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate, CodeExternalAPIDuplicate,
 	CodeFetchedMissing, CodeFetchedUnusable, CodeFetchedUnwanted, CodeFetchFailed, CodeFetchNameUnknown, CodeFetchWrite, CodeFetchChanged, CodeFetchOutdated, CodeFetchUnchecked, CodeFetchedFile, CodeFetchComplete,
 	CodeAccessEmpty,
-	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionWhereVariable, CodeConnectionCallOpen, CodeConnectionCallSecurity, CodeConnectionCallDiffers, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls,
+	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionWhereVariable, CodeConnectionCallOpen, CodeConnectionCallSecurity, CodeConnectionCallDiffers, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls, CodeConnectionAppUnknown, CodeConnectionAppsRefused,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodeLiveUpdatesName, CodeLiveUpdatesChannel, CodeLiveUpdatesFunctionUnknown, CodeLiveUpdatesFunctionTypes, CodeLiveUpdatesFunctionShared,
 	CodeCDNBucket, CodeCDNStorage,
+	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }

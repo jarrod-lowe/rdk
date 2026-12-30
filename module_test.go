@@ -247,6 +247,71 @@ run "cdn" {
   }
 }
 `,
+	// The web pages that may use the bucket, and what they can do. With nothing said there are none.
+	"cors.tftest.hcl": `
+mock_provider "aws" {}
+
+variables {
+  name          = "demo-dev-files-123456789012"
+  description   = "d"
+  account_local = false
+}
+
+run "none" {
+  command = plan
+  assert {
+    condition     = length(aws_s3_bucket_cors_configuration.this) == 0
+    error_message = "a web page may use a bucket that lists none"
+  }
+}
+
+run "empty" {
+  command = plan
+  variables {
+    cors_origins = []
+  }
+  assert {
+    condition     = length(aws_s3_bucket_cors_configuration.this) == 0
+    error_message = "an empty list is not for no page"
+  }
+}
+
+run "listed" {
+  command = plan
+  variables {
+    cors_origins = ["https://app.example.com", "http://localhost:5173"]
+  }
+  assert {
+    condition     = aws_s3_bucket_cors_configuration.this[0].bucket == "demo-dev-files-123456789012" && length(aws_s3_bucket_cors_configuration.this[0].cors_rule) == 1
+    error_message = "there is not one rule for the bucket"
+  }
+  assert {
+    condition     = one(aws_s3_bucket_cors_configuration.this[0].cors_rule).allowed_origins == toset(["https://app.example.com", "http://localhost:5173"])
+    error_message = "the pages are not those that are listed"
+  }
+  assert {
+    condition     = one(aws_s3_bucket_cors_configuration.this[0].cors_rule).allowed_methods == toset(["GET", "HEAD", "PUT"])
+    error_message = "a page cannot upload and read, or can do more"
+  }
+  assert {
+    condition     = one(aws_s3_bucket_cors_configuration.this[0].cors_rule).allowed_headers == toset(["*"])
+    error_message = "a page cannot send every header that a link is signed for"
+  }
+  assert {
+    condition = toset(one(aws_s3_bucket_cors_configuration.this[0].cors_rule).expose_headers) == toset(concat(["ETag", "Content-Range", "Accept-Ranges"],
+    [for c in ["crc32", "crc32c", "crc64nvme", "md5", "sha1", "sha256", "sha512", "type", "xxhash128", "xxhash3", "xxhash64"] : "x-amz-checksum-${c}"]))
+    error_message = "a page cannot read the headers that it needs, or can read others"
+  }
+  assert {
+    condition     = one(aws_s3_bucket_cors_configuration.this[0].cors_rule).max_age_seconds == 7200
+    error_message = "browsers do not remember the check for 2 hours"
+  }
+  assert {
+    condition     = aws_s3_bucket_public_access_block.this.block_public_policy && aws_s3_bucket_public_access_block.this.restrict_public_buckets
+    error_message = "a web page opens the bucket itself"
+  }
+}
+`,
 	"global.tftest.hcl": `
 mock_provider "aws" {
   mock_resource "aws_s3_bucket" {

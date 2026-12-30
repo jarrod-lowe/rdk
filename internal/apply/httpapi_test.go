@@ -131,7 +131,7 @@ func TestMistakesWithLoginTokens(t *testing.T) {
 		"its other pool":      {map[string]string{"rdk/people.yaml": testedPool, "rdk/staff.yaml": strings.Replace(testedPool, "name: people", "name: staff", 1), "rdk/smoke.yaml": loggedIn("staff", "me")}, diag.CodeConnectionTestLoginMissing, "smoke.yaml", 0, "connections.core", "connect to people"},
 		"a login of no name":  {map[string]string{"rdk/smoke.yaml": loggedIn("people", "me")}, diag.CodeConnectionTestLoginUnknown, "smoke.yaml", 0, "connections.people[0].test_login", "test_logins"},
 		"nothing to call":     {map[string]string{"rdk/people.yaml": testedPool, "rdk/smoke.yaml": "kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { people: [{ test_login: tester }] }\n"}, diag.CodeConnectionNoCalls, "smoke.yaml", 0, "connections", "http-api"},
-		"a function's login":  {map[string]string{"rdk/people.yaml": testedPool, "rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections: { people: [{ test_login: tester }] }\n"}, diag.CodeConnectionCapabilityMissing, "reader.yaml", 0, "connections.people", "remove the connection"},
+		"a function's login":  {map[string]string{"rdk/people.yaml": testedPool, "rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections: { people: [{ test_login: tester }] }\n"}, diag.CodeConnectionCapabilityMissing, "reader.yaml", 0, "connections.people[0].test_login", "remove the connection"},
 		"only tests' scope":   {map[string]string{"rdk/people.yaml": strings.Replace(testedPool, "scopes: [api], ", "", 1), "api/openapi.yaml": strings.Replace(loginText, "login: [api]", "login: [spare]", 1)}, diag.CodeAPIScopeNoClient, "api/openapi.yaml", 10, "", "rdk/people.yaml"},
 		"on by definition":    {map[string]string{"rdk/people.yaml": testedPool + "allow_test_logins: true\n"}, diag.CodePoolTestLoginsPolicy, "people.yaml", 0, "allow_test_logins", "policy/user-pool"},
 	} {
@@ -338,6 +338,75 @@ func TestTestsWithALogin(t *testing.T) {
 		if text := fileText(t, m, "rdk-managed/terraform/environments/"+env+".tfvars.json"); !strings.Contains(text, want) {
 			t.Errorf("%s: no %s in\n%s", env, want, text)
 		}
+	}
+}
+
+// What a function gets of a user pool that it connects to: values, and no leave to do anything.
+func TestAFunctionWithTheDetailsOfAUserPool(t *testing.T) {
+	m := repoOf(t, loginFiles(map[string]string{"rdk/me.yaml": behindAnAPI("me") + "connections: { people: [{ apps: [web] }] }\n"}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	var main struct {
+		Module map[string]map[string]any
+	}
+	if err := json.Unmarshal([]byte(fileText(t, m, "rdk-managed/terraform/main.tf.json")), &main); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(main.Module["me"]["connection_values"]); got != `map[PEOPLE_ISSUER:${module.people.issuer} PEOPLE_LOGIN_URL:${module.people.login_url} PEOPLE_WEB_CLIENT_ID:${module.people.client_ids["web"]} PEOPLE_WEB_SCOPES:${module.people.client_scopes["web"]}]` {
+		t.Errorf("the function gets %s", got)
+	}
+	for _, input := range []string{"policy_statements", "access_policies"} {
+		if got, given := main.Module["me"][input]; given {
+			t.Errorf("the function has %s: %v", input, got)
+		}
+	}
+}
+
+func TestMistakesWithAppsOfAUserPool(t *testing.T) {
+	reader := func(settings string) map[string]string {
+		return map[string]string{"rdk/people.yaml": testedPool, "rdk/reader.yaml": lambdaYAMLNamed("reader") + "connections: { people: " + settings + " }\n"}
+	}
+	for name, tt := range map[string]struct {
+		files             map[string]string
+		code, field, hint string
+	}{
+		"no such app":     {reader("[{ apps: [web, wbe] }]"), diag.CodeConnectionAppUnknown, "connections.people[0].apps[1]", "the apps of people are web"},
+		"none":            {reader("[{ apps: [] }]"), diag.CodeEmptyField, "connections.people[0].apps", ""},
+		"nothing said":    {reader("[{}]"), diag.CodeMissingField, "connections.people[0].apps", "web"},
+		"one twice":       {reader("[{ apps: [web, web] }]"), diag.CodeListDuplicate, "connections.people[0].apps[1]", ""},
+		"both":            {reader("[{ apps: [web], test_login: tester }]"), diag.CodeConnectionCapabilityMissing, "connections.people[0].test_login", "apps: [web]"},
+		"apps for tests":  {map[string]string{"rdk/people.yaml": testedPool, "rdk/smoke.yaml": strings.Replace(loggedIn("people", "me"), "test_login: tester", "apps: [web]", 1)}, diag.CodeConnectionAppsRefused, "connections.people[0].apps", "test_login: tester"},
+		"a name for two":  {map[string]string{"rdk/people.yaml": strings.Replace(poolYAML, "  web:", "  web_app:", 1)}, diag.CodeFieldNotIdentifier, "clients.web_app", "dashes"}, // so no two apps give one variable
+		"its own of that": {map[string]string{"rdk/reader.yaml": lambdaYAMLNamed("reader") + "variables: { PEOPLE_ISSUER: x }\nconnections: { people: [{ apps: [web] }] }\n"}, diag.CodeConnectionKeyCollision, "variables.PEOPLE_ISSUER", ""},
+	} {
+		_, err := Run(repoOf(t, loginFiles(tt.files)), "v")
+		all := everyMistake(err)
+		if len(all) != 1 || all[0].Code != tt.code || all[0].Field != tt.field || !strings.Contains(all[0].Hint, tt.hint) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The values count towards Lambda's limit on a function's variables, with the project's name in
+// each scope.
+func TestTheDetailsOfAUserPoolCountTowardsTheLimit(t *testing.T) {
+	long := strings.Repeat("s", 190)
+	files := func(scopes int) map[string]string {
+		text := "scopes: { api: Read your notes, spare: Not used"
+		for i := range scopes {
+			text += fmt.Sprintf(", %s%02d: d", long, i)
+		}
+		pool := strings.Replace(strings.Replace(poolYAML, "scopes: { api: Read your notes, spare: Not used", text, 1), ", scopes: [api]", "", 1)
+		return loginFiles(map[string]string{"rdk/people.yaml": pool, "rdk/me.yaml": behindAnAPI("me") + "connections: { people: [{ apps: [web] }] }\n"})
+	}
+	if _, err := Run(repoOf(t, files(15)), "v"); err != nil {
+		t.Errorf("what fits is refused: %v", err)
+	}
+	_, err := Run(repoOf(t, files(21)), "v")
+	wantCodes(t, err, diag.CodeEnvironmentTooLarge)
+	if !strings.Contains(err.Error(), "will exceed") || !strings.Contains(err.Error(), "people: ") {
+		t.Error(err)
 	}
 }
 

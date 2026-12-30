@@ -166,10 +166,10 @@ func newDeployedProject(t *testing.T, tf, api, project string, files map[string]
 		"rdk/config.yaml": "kind: config\nname: " + project + "\n",
 		"rdk/dev.yaml":    "kind: environment\nname: dev\ndescription: Development\ntype: dev\naccount: workloads-dev\n",
 		"rdk/deployments/github.com/acme-org/" + project + ".yaml": "github:\n  repository_id: \"1508062318\"\n  owner_id: \"41766555\"\naws:\n" +
-			"  accounts:\n    workloads-dev: \"123456789012\"\nenvironments:\n  dev: {region: ap-southeast-2}\n",
+			"  accounts:\n    workloads-dev: \"123456789012\"\nenvironments:\n  dev: {region: ap-southeast-2, alarm_topic: \"arn:aws:sns:ap-southeast-2:123456789012:on-call\"}\n",
 	}, map[string]string{}
 	for name, text := range files {
-		if strings.HasPrefix(name, "rdk/") || strings.HasPrefix(name, schema.FetchedDir+"/") {
+		if strings.HasPrefix(name, "rdk/") || strings.HasPrefix(name, schema.FetchedDir+"/") || strings.HasPrefix(name, "api/") || name == "go.mod" {
 			definitions[name] = text
 		} else {
 			modules[name] = text

@@ -491,6 +491,34 @@ limits:
 - **A limit can have no `values`**, as `addresses` has none. It is then the same for every caller, and its credentials can do less than all that
   the function may.
 
+## Let a web page use a bucket
+
+A page can upload a file to a bucket, or read one, with a signed link that your own function gives it. A browser first
+asks S3 whether the page may, and by default no page may. `cors_origins` lists those that can, as in `rdk/attachments.yaml`:
+
+```yaml
+kind: s3-bucket
+name: attachments
+description: Files that people attach in the web app
+cors_origins:
+  dev: [https://app.test.example.com, http://localhost:5173]
+  prod: [https://app.example.com]
+```
+
+- **It is one list, or a list for each type of environment**, with the keys `dev`, `stage`, `prod` and `default`. Every environment needs a
+  list. An empty one, `[]`, is for no page.
+- **Each entry is what a browser sends**: `https://`, the host, and the port if the page's address has one. There is no path, no slash at the end
+  and no `*`. `rdk apply` refuses anything else and says what to write.
+- **`http` is only for a page on your own computer**, at `localhost`, `127.0.0.1` or `[::1]`. No address of your own computer can be in
+  production. So with one, `prod` needs a list of its own. In a list inside `{ }`, write an address with a port in quotes.
+- **A page can upload (`PUT`) and read (`GET` and `HEAD`)**, and not list or delete. It has to send the headers that the
+  link was signed with. Of the reply it can read the usual headers, `ETag`, `Content-Range`, `Accept-Ranges` and S3's checksums.
+- **This opens nothing.** The bucket stays closed, and the signed link is what protects the files. Programs that are not browsers ignore the list.
+- **It is not needed to show a picture or to download a file by a link**, and it is not for a [CDN](#show-a-buckets-files-as-a-website)'s address.
+
+Browsers remember the answer for up to 2 hours. So a page that you take out of the list may still send an upload for that long, with a
+link that still works.
+
 ## Show a bucket's files as a website
 
 A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`. `rdk/site.yaml` makes one:
@@ -1266,6 +1294,34 @@ then logs them out of the page.
 
 A module of yours can have the pool's `issuer`, `login_url`, `client_ids`, `scopes`, `logout_addresses` and
 `passkey_addresses`, as it has the outputs of anything else. None of them is secret.
+
+### Give a function what an app needs
+
+A function can tell an app how to log people in, so that nobody copies addresses and IDs into the app. It connects to the pool,
+and names the apps. This is `rdk/clients.yaml`, for a function that answers a call of [an API](#give-functions-an-api):
+
+```yaml
+kind: lambda
+name: clients
+description: Tells an app how to connect
+connections:
+  people: [{ apps: [web, cli] }]
+```
+
+The function gets these variables, with the values of the environment that it is in:
+
+| Variable | What it is |
+| --- | --- |
+| `PEOPLE_ISSUER` | Who the pool's tokens are from |
+| `PEOPLE_LOGIN_URL` | The address of the login pages, with no slash after it |
+| `PEOPLE_WEB_CLIENT_ID`, `PEOPLE_CLI_CLIENT_ID` | The ID of each app that you named |
+| `PEOPLE_WEB_SCOPES`, `PEOPLE_CLI_SCOPES` | The scopes that the app can ask for, as it sends them at a login: `openid notes/api` |
+
+- **None of this is secret,** and the function may do nothing in the pool: it cannot see people, or change anything.
+- **The names begin with the pool's.** A dash in the name of a pool or an app is an underscore.
+- **They count towards the 4 KB** that Lambda allows for all variables of a function.
+- **A function cannot have a test login.** Only [the tests after a deployment](#let-the-tests-log-in) can.
+- **A module of yours can connect in the same way,** and gets the values in `var.people`, such as `var.people.web_client_id`.
 
 ### How long a login lasts
 
