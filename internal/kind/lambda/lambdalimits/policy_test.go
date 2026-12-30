@@ -133,7 +133,7 @@ func TestPoliciesThatAreWrong(t *testing.T) {
 		"outside a text":      {Limit{Name: "l", Policy: `{"R":${a},"S":"${b}"}`, Values: values}, "JSON"},
 		"as a key":            {Limit{Name: "l", Policy: `{"${a}" : "${b}"}`, Values: values}, "key"},
 		"not an object":       {Limit{Name: "l", Policy: `"${a}/${b}"`, Values: values}, "object"},
-		"no values":           {Limit{Name: "l", Policy: `{"R":"x"}`}, "value"},
+		"a value of none":     {Limit{Name: "l", Policy: `{"R":"${a}"}`}, `"a"`},
 		"a value twice":       {Limit{Name: "l", Policy: `{"R":"${a}"}`, Values: []Value{values[0], values[0]}}, "twice"},
 		"a name like env:":    {Limit{Name: "l", Policy: `{"R":"${env:X}"}`, Values: []Value{InputField("env:X", "shop")}}, "name"},
 		"a value of nothing":  {Limit{Name: "l", Policy: `{"R":"${a}"}`, Values: []Value{{}}}, "name"},

@@ -99,7 +99,7 @@ environment is no expression either: a function's `variables` may list one for e
 nothing else in a definition may. DD-38.)
 
 The second is a function's `limits` (DD-37), as `folder: "users/${user}"`. The name stands for who
-calls, which nobody knows before the call. The limit itself says where each name's value comes from,
+calls, or what the call is about (DD-51), which nobody knows before the call. The limit itself says where each name's value comes from,
 nothing is computed, and it reaches no Terraform: the function fills it in.
 
 *Therefore:* when tempted by a DSL, expression language, or template syntax

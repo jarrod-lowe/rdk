@@ -49,6 +49,24 @@ func (d *Document) CheckOf(function string) AuthCheck {
 	return ""
 }
 
+// PathVariables are the variables in the paths of a function's calls, each once, sorted. One
+// that takes the rest of the path ends in a +.
+func (d *Document) PathVariables(function string) []string {
+	var out []string
+	for _, c := range d.Calls {
+		if c.Function != function {
+			continue
+		}
+		for part := range strings.SplitSeq(c.Path, "/") {
+			if m := variable.FindStringSubmatch(part); m != nil {
+				out = append(out, m[1]+m[2])
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // AnyMethod is the method of a call that takes every method.
 const AnyMethod = "ANY"
 

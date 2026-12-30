@@ -71,7 +71,7 @@ func (Kind) Schema() schema.Kind {
 	choices := AWSTypeNames()
 	return schema.Kind{
 		Name:        "lambda",
-		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing. It may declare `connections:` to other resources (a map of target name to a list of settings, each as that target offers); the target decides what access the Lambda gets and which names it receives as environment variables. It may also declare `limits:`, which give its code credentials that can do only what the caller of one invocation may, such as reach their own folder of a bucket; it then has no others.",
+		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing. It may declare `connections:` to other resources (a map of target name to a list of settings, each as that target offers); the target decides what access the Lambda gets and which names it receives as environment variables. It may also declare `limits:`, which give its code credentials that can do only what one invocation may, by who the caller is or by what the path of a role's call names, such as reach one folder of a bucket; it then has no others.",
 		Validate:    validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
