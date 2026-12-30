@@ -1,0 +1,5 @@
+kind: environment
+name: prod
+description: Production
+type: prod
+account: workloads-prod

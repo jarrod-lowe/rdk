@@ -79,7 +79,7 @@ const (
 
 // BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
 // environment with the longest names. A test counts them.
-const BoundaryOwn = 4319
+const BoundaryOwn = 4421
 
 // BoundarySize is the length of the boundary with the access, in that environment.
 func BoundarySize(access perm.Access) (int, error) {

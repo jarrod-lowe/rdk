@@ -703,7 +703,7 @@ Resources:
     Type: AWS::IAM::ManagedPolicy
     Properties:
      ManagedPolicyName: !Ref EventsPolicyName
-     Description: What the apply role of this environment may do for events, beside its other policies.
+     Description: What the apply role of this environment may do for events.
      PolicyDocument:
       Version: "2012-10-17"
       Statement:
@@ -1052,18 +1052,16 @@ Resources:
         - logs:CreateLogStream
         - logs:PutLogEvents
         Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-      - Sid: SendTraces
+      - Sid: NoResourceToName
         Effect: Allow
         Action:
+        - sts:GetScopedCredentials
+        - dynamodb:ListStreams
         - xray:GetSamplingRules
         - xray:GetSamplingStatisticSummaries
         - xray:GetSamplingTargets
         - xray:PutTelemetryRecords
         - xray:PutTraceSegments
-        Resource: "*"
-      - Sid: LimitCallers
-        Effect: Allow
-        Action: sts:GetScopedCredentials
         Resource: "*"
       - Sid: UseOwnBuckets
         Effect: Allow
@@ -1104,7 +1102,10 @@ Resources:
         - sqs:GetQueueAttributes
         - sqs:ReceiveMessage
         - sqs:SendMessage
-        Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+        - events:PutRawEvents
+        Resource:
+        - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
         Condition:
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1116,18 +1117,6 @@ Resources:
         - dynamodb:GetRecords
         - dynamodb:GetShardIterator
         Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*/stream/*
-      - Sid: ListStreams
-        Effect: Allow
-        Action: dynamodb:ListStreams
-        Resource: "*"
-      - Sid: SendToOwnBuses
-        Effect: Allow
-        Action: events:PutRawEvents
-        Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
-        Condition:
-         StringEquals:
-          aws:ResourceTag/rdk:project: !Sub ${Project}
-          aws:ResourceTag/rdk:environment: !Sub ${Environment}
       - Sid: UseOwnModels
         Effect: Allow
         Action:
@@ -1174,6 +1163,18 @@ Resources:
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - Sid: LogInTestsElsewhere
+        Effect: Allow
+        Action:
+        - cognito-idp:AddUserPoolClientSecret
+        - cognito-idp:DeleteUserPoolClientSecret
+        - cognito-idp:ListUserPoolClientSecrets
+        Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+        Condition:
+         StringEquals:
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+         StringLike:
+          aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
       - Sid: NeverTheState
         Effect: Deny
         Action:
@@ -1217,7 +1218,7 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "12b7f69bdcf5c8717f51eabe3700ca35dbfcbaa00ea0819cc73205128ef6b098"
+    Value: "ea819e17a850b12b4ab63e153e4f0651c3bb41d4422ef4ef54aa326be7924c43"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -1225,6 +1226,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "098a3d7f2af79a401a1073bcc9b70875ebfeee423c601e5817cc2ff8b1d6bf4c"
+    Value: "0bd515c57e31a7ec10ca559a8ec887b0cd60e03c328186da171095298a41a17b"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

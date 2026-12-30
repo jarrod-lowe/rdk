@@ -878,7 +878,7 @@ Resources:
     Properties:
       ManagedPolicyName: !Ref EventsPolicyName
       # Never edit the description, for the reason that Boundary's has.
-      Description: What the apply role of this environment may do for events, beside its other policies.
+      Description: What the apply role of this environment may do for events.
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -1333,22 +1333,21 @@ Resources:
               - logs:CreateLogStream
               - logs:PutLogEvents
             Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-          # X-Ray has no resources to name. These are AWSXRayDaemonWriteAccess's.
-          - Sid: SendTraces
+          # None of these has a resource to name. The first is for a function with limits, which
+          # asks for credentials that can do less than its role (DD-37). It can only narrow, and
+          # those credentials have this boundary too. Lambda needs the second to read a stream
+          # (DD-64). It shows the names of the streams, and of their tables, in the account and
+          # region. X-Ray's are AWSXRayDaemonWriteAccess's. They share a statement for its room.
+          - Sid: NoResourceToName
             Effect: Allow
             Action:
+              - sts:GetScopedCredentials
+              - dynamodb:ListStreams
               - xray:GetSamplingRules
               - xray:GetSamplingStatisticSummaries
               - xray:GetSamplingTargets
               - xray:PutTelemetryRecords
               - xray:PutTraceSegments
-            Resource: "*"
-          # A function with limits asks for credentials that can do less than its role
-          # (DD-37). The call has no resource to name, and can only narrow. Those
-          # credentials have this boundary too.
-          - Sid: LimitCallers
-            Effect: Allow
-            Action: sts:GetScopedCredentials
             Resource: "*"
           # What connections to buckets grant. "If exists", because a new bucket's
           # tags do not count until its access control by tag is on. Another
@@ -1390,7 +1389,9 @@ Resources:
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What a function that handles a queue needs, and what connections to queues grant
           # (DD-44). Lambda receives and deletes messages with the function's own role.
-          # A queue's tags count from the start.
+          # A queue's tags count from the start. And to send an event to a bus (DD-64), which is
+          # here for its room. PutEvents is for buses of the older kind (measured). What delivers
+          # an event to a queue has a role of its own.
           - Sid: UseOwnQueues
             Effect: Allow
             Action:
@@ -1399,14 +1400,18 @@ Resources:
               - sqs:GetQueueAttributes
               - sqs:ReceiveMessage
               - sqs:SendMessage
-            Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+              - events:PutRawEvents
+            Resource:
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What a table's connection to an event bus needs (DD-64): a function of rdk's that reads the
-          # changes in the table's stream, and sends events to the bus. The ARN of a stream has the
-          # name of its table. It does not have the table's tags, so the name alone holds it.
+          # changes in the table's stream. (UseOwnQueues has what sends to the bus.) The ARN of a
+          # stream has the name of its table. It does not have the table's tags, so the name alone
+          # holds it.
           - Sid: ReadOwnStreams
             Effect: Allow
             Action:
@@ -1414,22 +1419,6 @@ Resources:
               - dynamodb:GetRecords
               - dynamodb:GetShardIterator
             Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*/stream/*
-          # Lambda needs this to read a stream, and AWS has no resource for it. It shows the names
-          # of the streams, and of their tables, in the account and region.
-          - Sid: ListStreams
-            Effect: Allow
-            Action: dynamodb:ListStreams
-            Resource: "*"
-          # To send. PutEvents is for buses of the older kind (measured). What delivers an event to a queue has a role of its own, for which
-          # UseOwnQueues is enough.
-          - Sid: SendToOwnBuses
-            Effect: Allow
-            Action: events:PutRawEvents
-            Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What connections to models grant, in any region. A profile's ARN has no name
           # in it, so its tags alone say whose it is, and they are there from the start.
           - Sid: UseOwnModels
@@ -1494,6 +1483,23 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # The same in another project's pool, for tests in a browser (DD-63), if that project
+          # says so: rdk:test-logins-for has the names of the projects that it lets in, each
+          # with a / on both sides, so none matches a part of another. Only the pool's own apply
+          # role can set the tag (ChangeOwnPools), and only on its own pools. A * in a tag is
+          # only a letter. The same environment always, so dev's tests get nowhere near prod.
+          - Sid: LogInTestsElsewhere
+            Effect: Allow
+            Action:
+              - cognito-idp:AddUserPoolClientSecret
+              - cognito-idp:DeleteUserPoolClientSecret
+              - cognito-idp:ListUserPoolClientSecrets
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              StringLike:
+                aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
           # Its name is the deployment's choice, so it could fit the names above.
           # (So could a state bucket in another region, which this does not name.)
           - Sid: NeverTheState

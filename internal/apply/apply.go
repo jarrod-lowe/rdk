@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
+	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
@@ -170,7 +171,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	if err := connect.Error(append(wrong, missing...)); err != nil {
 		return Result{}, err
 	}
-	defs, tds := giveTypes(defs)
+	defs, tds := giveTypes(withUses(defs))
 	// The deployment files say where the definitions run. Each is validated
 	// as it is read; how they fit the definitions, and one another, is
 	// checked below with every other error, so one run shows them all.
@@ -291,6 +292,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	}
 
 	warnings = append(warnings, unwantedWarnings(store, defs)...)
+	dropBrowserSeeds(store, set, defs)
 	warnings = append(warnings, checkHandlers(store, set, defs, gctx.ModulePath)...)
 
 	// Before anything is published: replacing the managed dir would delete
@@ -511,6 +513,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	// mistaken for an orphan.
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
 	warnings = append(warnings, orphanedDeployTests(store, defs)...)
+	warnings = append(warnings, orphans(store, defs, browsertests.Dir, []string{browsertests.Name}, diag.CodeOrphanedBrowserTest, "directories of browser tests")...)
 	warnings = append(warnings, orphanedTypeScript(store, defs)...)
 	warnings = append(warnings, orphanedModules(store, defs)...)
 	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created, VersionChanged: versionChanged}, nil

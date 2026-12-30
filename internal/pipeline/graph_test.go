@@ -121,12 +121,12 @@ func (e *expr) unary() string {
 var statusFunction = regexp.MustCompile(`\b(success|failure|always|cancelled)\(\)`)
 
 type scenario struct {
-	event                     string
-	first, production, checks string            // setup's outputs
-	tests, typescript         string            // so too, and [] if not here
-	ends                      map[string]string // how a job ends if it runs; success if not here
-	actor, author             string            // someone, if not here
-	fork, runCancelled        bool
+	event                      string
+	first, production, checks  string            // setup's outputs
+	tests, browser, typescript string            // so too, and [] if not here
+	ends                       map[string]string // how a job ends if it runs; success if not here
+	actor, author              string            // someone, if not here
+	fork, runCancelled         bool
 }
 
 // play is the result of every job.
@@ -148,6 +148,9 @@ func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
 	}
 	if s.typescript == "" {
 		s.typescript = "[]"
+	}
+	if s.browser == "" {
+		s.browser = "[]"
 	}
 	var run func(name string) string
 	ancestors := func(name string) []string {
@@ -174,7 +177,7 @@ func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
 		for _, n := range needs(j) {
 			vars["needs."+n+".result"] = run(n)
 		}
-		outputs := map[string]string{"all": `["dev"]`, "first_wave": s.first, "production": s.production, "checks": s.checks, "deploy_tests": s.tests, "typescript": s.typescript}
+		outputs := map[string]string{"all": `["dev"]`, "first_wave": s.first, "production": s.production, "checks": s.checks, "deploy_tests": s.tests, "browser_tests": s.browser, "typescript": s.typescript}
 		for k, v := range outputs {
 			if _, ok := w.Jobs["setup"].Outputs[k]; !ok || run("setup") != "success" {
 				v = ""
@@ -309,6 +312,46 @@ func TestTheTestsOfADeployment(t *testing.T) {
 	request := play(t, w, scenario{event: "pull_request", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, tests: `["smoke"]`})
 	if ran(lost["apply-production"]) || ran(stopped["deploy-tests"]) || ran(stopped["deploy-tests-production"]) || ran(request["deploy-tests"]) || ran(request["deploy-tests-production"]) || request["rdk-checks"] != "success" {
 		t.Errorf("lost: %v\nstopped: %v\nrequest: %v", lost, stopped, request)
+	}
+}
+
+// The tests in a browser are beside the others: production waits for both, and neither waits for the
+// other. Each is skipped by itself.
+func TestTheTestsInABrowser(t *testing.T) {
+	t.Parallel()
+	w := parseWorkflow(t)
+	ends := []string{"success", "failure", "cancelled", "skipped"} // a runner can lose a job
+	for _, tests := range []string{"[]", `["smoke"]`} {
+		for _, browser := range []string{"[]", `["pages"]`} {
+			for _, first := range []string{`["dev"]`, "[]"} {
+				for _, firstEnds := range ends[:3] {
+					for _, testsEnd := range ends {
+						for _, browserEnds := range ends {
+							for _, prodEnds := range ends[:2] {
+								s := scenario{event: "push", first: first, production: `["prod"]`, checks: oneCheck, tests: tests, browser: browser,
+									ends: map[string]string{"apply": firstEnds, "deploy-tests": testsEnd, "browser-tests": browserEnds, "apply-production": prodEnds}}
+								got := play(t, w, s)
+								deployed := first != "[]" && firstEnds == "success"
+								prodRuns := first == "[]" || deployed && (tests == "[]" || testsEnd == "success") && (browser == "[]" || browserEnds == "success")
+								if started := got["browser-tests"] != "skipped"; started != (deployed && browser != "[]" && browserEnds != "skipped") {
+									t.Errorf("%+v: browser-tests is %s", s, got["browser-tests"])
+								}
+								for name, want := range map[string]bool{"apply-production": prodRuns, "browser-tests-production": browser != "[]" && prodRuns && prodEnds == "success"} {
+									if ran(got[name]) != want {
+										t.Errorf("%+v: %s is %s, want it to run: %v", s, name, got[name], want)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	stopped := play(t, w, scenario{event: "push", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, browser: `["pages"]`, runCancelled: true})
+	request := play(t, w, scenario{event: "pull_request", first: `["dev"]`, production: `["prod"]`, checks: oneCheck, browser: `["pages"]`})
+	if ran(stopped["browser-tests"]) || ran(stopped["browser-tests-production"]) || ran(request["browser-tests"]) || ran(request["browser-tests-production"]) || request["rdk-checks"] != "success" {
+		t.Errorf("stopped: %v\nrequest: %v", stopped, request)
 	}
 }
 

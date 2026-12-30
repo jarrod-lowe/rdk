@@ -231,10 +231,16 @@ func TestReadersOfOneAPI(t *testing.T) {
 	api := func(name, project, address string) parse.Definition {
 		return parse.Definition{Kind: "external-api", Name: name, File: name + ".yaml", Attrs: map[string]any{"name": name, "project": project, "address": address}}
 	}
+	pool := api("more", "x", "api")
+	pool.Kind = "external-user-pool"
+	another := pool
+	another.Name, another.File = "core", "core.yaml"
 	for name, c := range map[string]struct {
 		defs        []parse.Definition
 		code, field string
 	}{
+		"a pool beside addresses":      {defs: []parse.Definition{pool, reader("core", "x", map[string]any{"api": []string{"issuer"}})}},
+		"one pool in two":              {[]parse.Definition{another, pool}, diag.CodeExternalAPIDuplicate, "address"},
 		"two of a project":             {defs: []parse.Definition{api("core", "x", "api"), api("more", "x", "admin")}},
 		"the same address of two":      {defs: []parse.Definition{api("core", "x", "api"), api("more", "y", "api")}},
 		"beside the same addresses":    {defs: []parse.Definition{api("core", "x", "api"), reader("more", "x", map[string]any{"api": []string{"url"}})}},
@@ -246,6 +252,38 @@ func TestReadersOfOneAPI(t *testing.T) {
 			continue
 		}
 		if len(ds) != 1 || ds[0].Code != c.code || ds[0].File != "more.yaml" || ds[0].Field != c.field {
+			t.Errorf("%s: diagnostics = %+v", name, ds)
+		}
+	}
+}
+
+// A test login for other projects needs a definition that publishes the pool, and is not for this one.
+func TestATestLoginForOtherProjects(t *testing.T) {
+	pool := func(projects ...string) parse.Definition {
+		return parse.Definition{Kind: "user-pool", Name: "people", File: "people.yaml", Attrs: map[string]any{"name": "people",
+			"test_logins": map[string]any{"web": map[string]any{"used_by_projects": projects}, "tester": map[string]any{}}}}
+	}
+	entry := publisher("entry", map[string]any{"login": address("people")})
+	for name, c := range map[string]struct {
+		defs []parse.Definition
+		code string
+	}{
+		"published":              {[]parse.Definition{pool("site"), entry}, ""},
+		"for nobody else":        {[]parse.Definition{pool()}, ""},
+		"not published":          {[]parse.Definition{pool("site")}, diag.CodePoolLoginUnpublished},
+		"another thing is":       {[]parse.Definition{pool("site"), mail, publisher("entry", map[string]any{"mail": address("mail", "url=endpoint_url")})}, diag.CodePoolLoginUnpublished},
+		"this project's own one": {[]parse.Definition{pool("site", "demo"), entry}, diag.CodePoolLoginOwnProject},
+	} {
+		g, ds := ResolveWith(append([]parse.Definition{config}, c.defs...), kind.Lookup, Names{})
+		if c.code == "" && len(ds) == 0 {
+			if n, _ := g.Node("entry"); name == "published" && !slices.ContainsFunc(n.Publishes, func(v PublishedValue) bool {
+				return v.Value == "web-test-login" && v.Rendered == `${module.people.project_test_logins["web"]}`
+			}) {
+				t.Errorf("publishes %+v", n.Publishes)
+			}
+			continue
+		}
+		if len(ds) != 1 || ds[0].Code != c.code || ds[0].File != "people.yaml" || ds[0].Field != "test_logins.web.used_by_projects" {
 			t.Errorf("%s: diagnostics = %+v", name, ds)
 		}
 	}

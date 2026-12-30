@@ -250,7 +250,7 @@ func TestTooMuchAccess(t *testing.T) {
 		t.Errorf("%+v", err)
 	}
 	// 8 of these are 2,248 characters, and fitted before the boundary had what events need (DD-64), which
-	// leaves 1,825.
+	// leaves 1,723.
 	if _, err := Run(rawRepo(t, "", map[string]string{"rdk/big.yaml": module("big", 6, "")}), "v"); err != nil {
 		t.Error(err)
 	}

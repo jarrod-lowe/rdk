@@ -689,7 +689,7 @@ Resources:
     Type: AWS::IAM::ManagedPolicy
     Properties:
      ManagedPolicyName: !Ref EventsPolicyName
-     Description: What the apply role of this environment may do for events, beside its other policies.
+     Description: What the apply role of this environment may do for events.
      PolicyDocument:
       Version: "2012-10-17"
       Statement:
@@ -1011,18 +1011,16 @@ Resources:
         - logs:CreateLogStream
         - logs:PutLogEvents
         Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-      - Sid: SendTraces
+      - Sid: NoResourceToName
         Effect: Allow
         Action:
+        - sts:GetScopedCredentials
+        - dynamodb:ListStreams
         - xray:GetSamplingRules
         - xray:GetSamplingStatisticSummaries
         - xray:GetSamplingTargets
         - xray:PutTelemetryRecords
         - xray:PutTraceSegments
-        Resource: "*"
-      - Sid: LimitCallers
-        Effect: Allow
-        Action: sts:GetScopedCredentials
         Resource: "*"
       - Sid: UseOwnBuckets
         Effect: Allow
@@ -1063,7 +1061,10 @@ Resources:
         - sqs:GetQueueAttributes
         - sqs:ReceiveMessage
         - sqs:SendMessage
-        Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+        - events:PutRawEvents
+        Resource:
+        - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
         Condition:
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1075,18 +1076,6 @@ Resources:
         - dynamodb:GetRecords
         - dynamodb:GetShardIterator
         Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*/stream/*
-      - Sid: ListStreams
-        Effect: Allow
-        Action: dynamodb:ListStreams
-        Resource: "*"
-      - Sid: SendToOwnBuses
-        Effect: Allow
-        Action: events:PutRawEvents
-        Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
-        Condition:
-         StringEquals:
-          aws:ResourceTag/rdk:project: !Sub ${Project}
-          aws:ResourceTag/rdk:environment: !Sub ${Environment}
       - Sid: UseOwnModels
         Effect: Allow
         Action:
@@ -1133,6 +1122,18 @@ Resources:
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - Sid: LogInTestsElsewhere
+        Effect: Allow
+        Action:
+        - cognito-idp:AddUserPoolClientSecret
+        - cognito-idp:DeleteUserPoolClientSecret
+        - cognito-idp:ListUserPoolClientSecrets
+        Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+        Condition:
+         StringEquals:
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+         StringLike:
+          aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
       - Sid: NeverTheState
         Effect: Deny
         Action:
@@ -1155,4 +1156,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "098a3d7f2af79a401a1073bcc9b70875ebfeee423c601e5817cc2ff8b1d6bf4c"
+    Value: "0bd515c57e31a7ec10ca559a8ec887b0cd60e03c328186da171095298a41a17b"

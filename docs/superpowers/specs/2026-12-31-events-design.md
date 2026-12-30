@@ -256,7 +256,7 @@ Every environment needs a new bootstrap (`RolesVersion` 33).
 
 The apply role gets a policy of its own for this, as the shared one is nearly full.
 
-The roles template has a limit of 51,200 bytes. Less indentation (DD-62) made it smaller, to 41,969 bytes without a project's own permissions. What it is with part 1 is at the end.
+The roles template has a limit of 51,200 bytes. Less indentation (DD-62) made it smaller, and other changes made it 42,494 bytes without a project's own permissions. What it is with part 1 is at the end.
 
 ## Limits
 
@@ -328,9 +328,9 @@ In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1
 - **Only `PutRawEvents` sends to such a bus,** so the boundary does not allow `PutEvents`.
 - **A stream does not have its table's tags** (AWS's documentation). So the boundary holds the reading of streams to the table's name alone.
 - **`dynamodb:ListStreams` cannot be held to a table.** Lambda needs it to read a stream. It shows the names of all streams in the account and Region.
-- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,938, `DeployPolicy` 5,824 as before, and the boundary 4,319, where it had 3,683. The
-  apply role's inline policies have 7,797 of 10,240, where they had 7,603. `roles.yaml` has 44,962 of 51,200 bytes without a
-  project's own permissions, where it had 41,969. It would have 46,613 if its lists were still indented.
+- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,938, `DeployPolicy` 5,824 as before, and the boundary 4,421, where it had 4,095. The
+  apply role's inline policies have 7,797 of 10,240, where they had 7,603. `roles.yaml` has 45,086 of 51,200 bytes without a
+  project's own permissions, where it had 42,494. Its lists are no longer indented, which saves about 1,650.
 
 ### What the trial showed
 

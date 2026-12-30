@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -115,7 +115,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if err := set.Bytes(repofs.Managed("terraform/.terraform.lock.hcl"), []byte(providerLockFile())); err != nil {
 		return nil, err
 	}
-	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, len(namesOf[kind.DeployTester](defs)) > 0, haveSettings(publishedApps(defs)))); err != nil {
+	if err := set.JSON(repofs.Managed("terraform/variables.tf.json"), variablesDoc(given, trustsRepository(defs), haveSettings(publishedApps(defs)))); err != nil {
 		return nil, err
 	}
 	if err := set.JSON(repofs.Managed("terraform/providers.tf.json"), providersDoc(projectOf(defs))); err != nil {
@@ -164,7 +164,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs)
 	pipe.Fetched, pipe.TestLoginPools, pipe.TypeScript = namesOf[kind.Fetcher](defs), testLoginPools(defs), typeScriptApps(defs)
-	pipe.PublishedApps = publishedApps(defs)
+	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}
@@ -357,6 +357,15 @@ func namesOf[Can any](defs []parse.Definition) []string {
 	return out
 }
 
+// trustsRepository reports whether there is a role that the pipeline's jobs for tests use.
+func trustsRepository(defs []parse.Definition) bool {
+	return len(namesOf[kind.DeployTester](defs)) > 0 || slices.ContainsFunc(defs, func(d parse.Definition) bool {
+		k, _ := kind.Lookup(d.Kind)
+		_, tests := k.(kind.BrowserTester)
+		return tests && !connect.WithoutRole(d, defs, kind.Lookup)
+	})
+}
+
 // testLoginPools is the names of the definitions with logins for tests, sorted.
 func testLoginPools(defs []parse.Definition) []string {
 	var out []string
@@ -383,6 +392,9 @@ func GeneratesCode(d parse.Definition) bool {
 	k, _ := kind.Lookup(d.Kind)
 	_, ok := k.(kind.CodeGen)
 	if _, typescript := k.(kind.TypeScriptApp); typescript {
+		ok = false
+	}
+	if _, typescript := k.(kind.BrowserTester); typescript {
 		ok = false
 	}
 	_, calls := calling(d)

@@ -489,7 +489,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  but never scan one, send, receive and delete messages in its queues, call HTTP APIs and this\n")
 	w("  environment's own functions, send its live updates, send events to its event buses, read the changes in the streams of its tables, list the\n")
 	w("  names of all tables with a stream, and add, list and delete the secrets of the apps in its user pools, for the tests of a deployment to log\n")
-	w("  in (a list never shows a secret). It cannot use this environment's state bucket. The\n")
+	w("  in (a list never shows a secret). It can do the last in a user pool of another project too, if that\n")
+	w("  has the same `rdk:environment` and names this project in its tag `rdk:test-logins-for`, which only\n")
+	w("  that project can set. It cannot use this environment's state bucket. The\n")
 	w("  apply role cannot remove the boundary from a role, replace it, or change what\n")
 	w("  it allows.\n")
 

@@ -2052,7 +2052,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, and 33 since DD-64). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, and 33 since DD-64). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2490,7 +2490,7 @@ goes wrong when something is replaced. To read the other's Terraform state inste
 - **Only addresses can be published.** Each kind says which values a definition of it has for others (`kind.AddressSource`), from what the
   definition says, as one with more in it can have more to publish. The names are apart from the names of the module's outputs, as
   they are a contract. An API has `url` and `arn`, and so has a queue (DD-44). A user pool has `issuer`, `login-url` and `<client>-client-id` for each client, and neither its own ID
-  or ARN, which are for managing it, nor its scopes. For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
+  or ARN, which are for managing it, nor its scopes. (Since DD-63 it also has `<login>-test-login` for a test login that other projects may use, with the pool's ID in it.) For a module of the user's, the publishing definition names the outputs, as rdk cannot see what they
   hold. A bucket, a table, a function and a model are refused: they are not entry points for others.
 - **One definition holds many addresses**, or a project would have a file for each. Its own name is not part of the address, so an
   address can move to another file. For that, one module call, `rdk_published_addresses`, has what every definition publishes, by
@@ -2827,13 +2827,13 @@ client credentials, and not a made-up person's. Test logins are off in productio
 `docs/superpowers/specs/2026-12-30-test-login-design.md`.
 
 - **`test_logins` in a `user-pool`** are apps that no person can log in to. They are apart from `clients`, in the definition and in the module's outputs, and
-  are never published.
+  are never published. (Since DD-63 one with `used_by_projects` is, for the tests of those projects.)
 - **`allow_test_logins` is on in the default policy, and off for `prod`.** Only a policy can say it, so nobody turns it on in production by writing it in a
   definition. Where it is off the app does not exist, so there is nothing to steal.
 - **No secret that works is kept.** Cognito makes a first one, and it is in Terraform's state. So straight after an apply, also a failed one, the pipeline
   gives the app another that nobody sees, and deletes the first. A run of the tests makes one, gets a token and deletes it. A failure to replace the first fails
   the deployment.
-- **Only `deploy-tests` can connect to a test login** (`test_login`). They can then name calls that take a login, which `rdk apply` refuses without a test login
+- **Only `deploy-tests` can connect to a test login** (`test_login`), and since DD-63 `browser-tests`. They can then name calls that take a login, which `rdk apply` refuses without a test login
   that has the scope. A function still cannot name one.
 - **An API takes its pool's test logins without being told**, with the same check of the scope. The function sees the same `Login`.
 - **A scope that only a test login may ask for is refused**, as before (`api-scope-no-client`): where test logins are off, nobody could make the call.
@@ -2854,7 +2854,7 @@ each run: its ID changes, and the API's check with it.
 - **A test login counts as a recent login**, as its token says that the login was when it was made.
 - **A token works for up to 15 minutes** and cannot be cancelled. It can do what its scopes allow to an app that is nobody's.
 - **Merged code can use the test login** for all that its scopes allow, as the tests are the project's own code.
-- Tests in a repository without the pool cannot log in yet.
+- Tests in a repository without the pool can log in since DD-63 if they are `browser-tests`. `deploy-tests` still cannot.
 
 ## DD-50 — What an OpenAPI document has to say
 
@@ -3328,6 +3328,73 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 - **A graph can have 500 metrics and expressions**, and a count takes two. So 250 functions or 125 tables fit, which rdk does not count.
 - A CDN is not on the page yet. That and the rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
 
+## DD-63 — Tests of a site in a browser
+
+**Decision (the user's, 2026-12-30).** A new kind, `browser-tests`, connects to one `cdn`. After each deployment the pipeline opens that site in a real browser, and runs the project's own
+Playwright tests, in TypeScript. If they fail in development or stage, production is not deployed. The design is
+`docs/superpowers/specs/2026-12-30-browser-tests-design.md`. It has three parts, and all are built.
+
+**Why.** The tests of an API (DD-45) pass while the page is empty. Only a browser finds a script that is missing, an exception, or a rule of the browser (CORS, CSP) that is wrong.
+
+- **TypeScript with Playwright** (the user's). It drives a real Chromium, and the app is in the same language.
+- **The tests run in the box of DD-52, with a browser in it.** Playwright is npm code, and so is what a project could add one day. The container has no network, no credentials of AWS or GitHub, and nothing of the computer but
+  the tests and Playwright, which it cannot change.
+- **The way out is a relay in a second container,** the only one with a network. A socket in a small volume in memory joins the two, as in `typescript.sh dev`. The relay passes a connection only if its host and port are on the list, and
+  names each that it refuses in the log.
+- **The list is the site, and the `settings_allowed_addresses` of its app,** for the type of the environment. A definition has said by then where the app may send what people type, so there is no second list to keep right. A site with
+  other files, and an app without settings, get the site alone.
+- **The first test fails if the page asks for another address.** That is a fault in the app, or in the list.
+- **Nothing answers in the place of a server.** In a trial, answers from Playwright itself approved every cross-site check, which hid a mistake in the API.
+- **Chromium's own sandbox is off.** It needs rights that the container does not have. The container is the wall instead, and it opens only the project's own site.
+- **The browser is Microsoft's image, by its hash.** Playwright works only with the browser of its own version. So `scripts/update-versions.sh` raises the package and the image together, and a test holds the two to one version.
+- **One more try, with a warning.** A page over the internet fails at times for no fault of its own. A warning says so, and the deployment goes on.
+- **Text only comes out.** A trace always holds the tokens that the page used, and anyone can download it from a public repository. So there are no traces, reports or pictures in the pipeline. On a laptop `--screenshots` keeps pictures.
+- **Without a login the kind makes nothing in AWS.** With one it makes a role, by the module of `deploy-tests`: the same trust, and leave for the secrets of the pool's test logins alone (DD-49).
+- **For a login of the project's own pool the roles stay as they are.** The boundary has had that leave since DD-49.
+
+**Logging in** (the user's: the tests do not open Cognito's own pages).
+
+- **A definition may name one test login of a pool in the project.** It gets that login's real token, so the API and its check are as in real use.
+- **rdk stands in for the login pages, inside the container.** The browser's connections to the login's host end there, at a program of rdk's that answers as Cognito does for a login with a code and PKCE, for new tokens, for revoking
+  one and for logging out. It answers other sites' scripts (CORS) only where Cognito does. The app's own code runs unchanged. The relay passes nothing to that host, whatever the app may use.
+- **Not Playwright's own way to answer a request,** as that approves every cross-site check.
+- **The browser trusts the stand-in by the hash of its key,** which is made in the container for each run. Nothing else gets that trust, and nothing outside knows the key.
+- **The ID token has no signature.** Nobody but Cognito can make one, and a test login gets no ID token at all.
+- **npm code is never within reach of a token of AWS or GitHub.** The script gets the credentials outside the container, in a process of their own that ends before the tests begin. They are in no file that the container sees and in no
+  variable of the command that starts it. The access token goes in by a variable whose value is in no argument.
+- **DD-49's own code gets the token,** in a small Go program. It is a module of its own in the project, so that a project without Go code gets no `go.mod`, and the job sets up Go only if there is one.
+- **The token is taken out of all text that leaves the container,** and GitHub masks it as well. It is asked for last, just before the tests, as it is good for 15 minutes. The tests have 10.
+- **Both jobs have GitHub's token for AWS, and the GitHub environment, also where no test logs in.** A job says that before it runs. The script takes the token out of the variables of all that it starts.
+
+**Another project's login** (the third part).
+
+- **The project with the pool says who may use a test login,** in its `used_by_projects`. All those names become one tag on the pool, `rdk:test-logins-for`, and the permissions boundary of the other project's roles looks for its own name in it. So
+  leave needs a change in both projects. The environment has to have the same name.
+- **The names have a slash on both sides,** as `/acme-admin/acme-web/`, so none matches a part of another.
+- **Where test logins are off there is no tag,** and so nobody else gets in.
+- **What the tests need is published** (DD-43), as one value for each such login: the pool's ID, the app's ID and the address of the login pages, or `off`. None is secret. Other test logins are still not published.
+- **A new kind, `external-user-pool`,** reads it. A missing login stops the plan, unlike a missing address, as the role needs the pool's ARN. The module builds that with this account and Region, whatever the other project says.
+- **A list that nothing publishes is refused,** and not only warned about: both definitions are in one repository, and without the second the first does nothing.
+- **`RolesVersion` is 26,** for every repository, whether or not it uses this, as they share one template. The boundary's own part is 412 characters longer.
+- **Not for `deploy-tests` yet.** rdk refuses a call with a login token through an `external-api`, and opening that needs more than this.
+
+**Not chosen.** The real login pages, with a person made up for tests: DD-49 says why. A certificate from `openssl`: the one on macOS differs, and a key made outside would have to go in. Go with a driver for browsers: the user chose TypeScript. A network of Docker's that leads only to some hosts: Docker and Podman have none that goes by name. The runner's own Chrome, which changes when GitHub likes.
+
+**Residual risk / still open.**
+
+- **The relay cannot see a path,** so an allowed address with a path allows all of its host here.
+- **A bad version of Playwright could say that tests passed,** as it says itself how they ended. It is rdk's package, with a hash and at least 7 days old.
+- **A fault in Docker or Linux** can let code out of a container, as in DD-52. In the pipeline it would find a runner that can use the tests' role: that can get tokens of the test login, and no more.
+- **Code in the container has the access token,** and could print it in a form that nothing recognises. It is then good for the rest of 15 minutes, for what the test login may do, and by default not in production.
+- **A live test in AWS passed** on 31 December 2026, and the design lists what it showed. Not tested: a run in GitHub, and what no test of this kind can show: Cognito's own pages, passkeys, the return addresses, and an app that checks the
+  signature of its ID token.
+- **A picture that `--screenshots` keeps can show the token,** if the page does. That is on a laptop only.
+- **A project that a pool names can use all its test logins,** and not only the one that names it. AWS cannot limit the leave to one app.
+- **Any role of the named project could be given that leave** by its own Terraform, and not only the role of its tests. The review of its pull requests is the check.
+- **Any project in the account can read the pool's ID and the app's ID** of a shared login. Neither lets anyone in.
+- **One account only,** as with all that is published.
+- The rest is in the [backlog](backlog.md#tests-in-a-browser-what-is-left).
+
 ## DD-64 — Events from a table, by an event bus
 
 **Decision (the user's, 2026-12-31).** A table says which of its rows give events, and what is in them. A queue says which events it wants. An event bus
@@ -3342,15 +3409,15 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **How long a bus keeps events is in a policy** (`retention_policy`, 14 days by default), as for a bucket. How long to try to deliver one is in the
   same policy (`retries`, a day by default), as it is about the bus. A table or a queue will ask for it by name.
 - **The apply role can delete a bus only with the tag `rdk:deletable`,** as for a queue (DD-44). EventBridge has no protection of its own.
-- **All the permissions come at once,** so that people bootstrap once. `RolesVersion` is 33. The numbers from 26 to 32 are for changes that were made at
+- **All the permissions come at once,** so that people bootstrap once. `RolesVersion` is 33. The numbers from 27 to 32 are for changes that were made at
   the same time.
 - **The apply role gets `EventsPolicy`** (DD-22). It makes and changes buses and subscribers with the project's names and tags. The name and the tags
   in the request hold what is new, and the name and its own tags what exists (measured). It can neither send an event nor read one, and cannot let another account in. It may give EventBridge a role in the environment's path.
 - **The plan role reads the settings** of the same buses and subscribers. No setting shows an event.
 - **The boundary lets a role read the streams of the environment's tables, and send to its buses.** Only a policy of the role's own gives it either. No
   definition can ask for either yet.
-- **The boundary has 4,319 characters** at the longest names, where it had 3,683, so a repository's own `access` has 1,825 left. `roles.yaml` has 44,962 of
-  51,200 bytes, where it had 41,969.
+- **The boundary has 4,421 characters** at the longest names, where it had 4,095, so a repository's own `access` has 1,723 left. `roles.yaml` has 45,086 of
+  51,200 bytes, where it had 42,494. To save room, the actions that have no resource to name share a statement, and so do queues and buses. That allows the same.
 - **Lists in `roles.yaml` are not indented any more** (DD-62 began this). With events and the old indentation, rdk's test project that
   asks for the most permissions no longer fitted in the 51,200 bytes. This changes nothing of what the template says, which a test checks.
 
@@ -3367,6 +3434,8 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **Merged code could read the events of a bus,** by a subscriber that puts them in a queue of the project, older ones too. Review guards that, as for all other data.
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
 - The rest is in the [backlog](backlog.md#events-what-is-left).
+
+---
 
 ---
 
@@ -3415,6 +3484,7 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — A page that hears what is not for it (new) | DD-60: a check in Go for each channel, which refuses until it is written and whenever it fails; residual: it runs once, so someone who loses access hears more until the connection ends |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
+| — A page that is empty though its API works (new) | DD-63: the pipeline opens the site in a real browser after each deployment; residual: only in Chromium, and without Cognito's own login pages |
 | — A web page that may use what it should not (new) | DD-57: each page is listed in full, by type of environment, and none on the developer's own computer in `prod`; residual: CORS holds back browsers only |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |

@@ -1,0 +1,7 @@
+- **Tests in a browser can log in with another project's user pool, and an administrator has to run `bootstrap.sh` again in every account**, whether or not you use this. Until then every apply stops before it changes anything, and a plan warns. The new permissions boundary lets the roles of a project add, list and delete the secrets of apps in a pool of another project, if that pool names the project in a tag. It has to be in an environment of the same name. A list never shows a secret, and the apps that people use have none. Nothing that is deployed changes.
+
+  The project with the pool names the others in `used_by_projects` of a test login, and publishes the pool in a `published-addresses`. Its next deployment adds a tag to the pool, which is not replaced, and publishes what the others need. None of that is secret. A project named there can use every test login of that pool, as AWS cannot limit it to one.
+
+  In the other project a new kind, `external-user-pool`, says which project and address it is. A `browser-tests` connects to it as to a pool of its own, with `people: [{ test_login: web }]`. The plan stops if the login is not published, so deploy the project with the pool first. `deploy-tests` cannot use it yet. The README has an example.
+
+  rdk's part of the permissions boundary is 412 characters longer. A repository whose modules ask for a lot in `access` may now have too much: `rdk apply` then says so, and by how much.
