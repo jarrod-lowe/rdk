@@ -99,7 +99,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"ai-model":            {true, false},
 		"alarms":              {false, false},
 		"browser-tests":       {false, true},
-		"cdn":                 {true, false},
+		"cdn":                 {true, true},
 		"dashboard":           {false, false},
 		"deploy-tests":        {false, true},
 		"dynamodb-table":      {true, false},
@@ -241,7 +241,7 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 						vals = append(vals, offer.RefTo(p.Output, "")) // its Source is the consumer's
 					}
 					if d, ok := e.Domain(); ok {
-						vals = append(vals, d.Name, d.Proof)
+						vals = append(vals, d.Name, d.Proof, d.Sites)
 					}
 					for _, v := range vals {
 						out, _, ok := v.Ref()
@@ -292,7 +292,7 @@ func TestZonesAndWhatUsesTheirNamesFitTogether(t *testing.T) {
 		}
 		if z, ok := k.(ZoneKeeper); ok {
 			zones++
-			has(z, "variables.tf", "variable", InputZone, InputAsked, InputProofs, InputAddresses)
+			has(z, "variables.tf", "variable", InputZone, InputAsked, InputProofs, InputAddresses, InputSiteAddresses)
 			if got := z.AskedName(map[string]any{"name": "login"}); got != "login" {
 				t.Errorf("%s asks for %q", k.Name(), got)
 			}

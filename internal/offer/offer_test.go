@@ -343,9 +343,9 @@ func TestAPolicyKeepsItsCondition(t *testing.T) {
 	}
 }
 
-func TestADomainNeedsItsCapabilityAndBothValues(t *testing.T) {
+func TestADomainNeedsItsCapabilityAndEachValue(t *testing.T) {
 	ref := func(output, suffix string) string { return "${module.main." + output + "}" + suffix }
-	e := DomainEffect(Domain{Name: RefTo("names", ""), Proof: RefTo("proved", "")})
+	e := DomainEffect(Domain{Name: RefTo("names", ""), Proof: RefTo("proved", ""), Sites: RefTo("sites", "")})
 	if e.Needs() != DomainName || DomainName.Valid() != nil {
 		t.Errorf("it needs %q", e.Needs())
 	}
@@ -353,13 +353,14 @@ func TestADomainNeedsItsCapabilityAndBothValues(t *testing.T) {
 	if err != nil || r.Valid() != nil {
 		t.Fatal(err)
 	}
-	if d, ok := r.WithSource("main").Domain(); !ok || d != (RenderedDomain{"${module.main.names}", "${module.main.proved}"}) {
+	if d, ok := r.WithSource("main").Domain(); !ok || d != (RenderedDomain{"${module.main.names}", "${module.main.proved}", "${module.main.sites}"}) {
 		t.Errorf("%+v", d)
 	}
 	if _, ok := r.Pair(); ok {
 		t.Error("it is a pair too")
 	}
-	for name, d := range map[string]Domain{"no name": {Proof: RefTo("proved", "")}, "no proof": {Name: RefTo("names", "")}} {
+	for name, d := range map[string]Domain{"no name": {Proof: RefTo("proved", ""), Sites: RefTo("sites", "")}, "no proof": {Name: RefTo("names", ""), Sites: RefTo("sites", "")},
+		"nothing to wait for": {Name: RefTo("names", ""), Proof: RefTo("proved", "")}} {
 		if DomainEffect(d).Valid() == nil {
 			t.Errorf("%s: want an error", name)
 		}

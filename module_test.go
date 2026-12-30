@@ -1800,7 +1800,13 @@ func cdnTest(variables, asserts string) string {
 	return `
 mock_provider "aws" {
   mock_resource "aws_cloudfront_distribution" {
-    defaults = { arn = "arn:aws:cloudfront::123456789012:distribution/E1", id = "E1", domain_name = "d1.cloudfront.net" }
+    defaults = { arn = "arn:aws:cloudfront::123456789012:distribution/E1", id = "E1", domain_name = "d1.cloudfront.net", hosted_zone_id = "Z2" }
+  }
+  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn                       = "arn:aws:acm:us-east-1:123456789012:certificate/c1"
+      domain_validation_options = [{ domain_name = "app.example.com", resource_record_name = "_abc.app.example.com.", resource_record_type = "CNAME", resource_record_value = "_def.acm-validations.aws." }]
+    }
   }
   mock_resource "aws_cloudfront_function" {
     defaults = { arn = "arn:aws:cloudfront::123456789012:function/demo-dev-site" }
@@ -1865,7 +1871,7 @@ var cdnModuleTests = map[string]string{
     error_message = "what the CDN does with a request is not right"
   }
   assert {
-    condition     = aws_cloudfront_function.this.runtime == "cloudfront-js-2.0" && aws_cloudfront_function.this.publish && startswith(aws_cloudfront_function.this.code, "const startPage = false;\n//") && endswith(aws_cloudfront_function.this.code, "}\n")
+    condition     = aws_cloudfront_function.this.runtime == "cloudfront-js-2.0" && aws_cloudfront_function.this.publish && startswith(aws_cloudfront_function.this.code, "const startPage = false;\nconst ownName = \"\";\n//") && endswith(aws_cloudfront_function.this.code, "}\n")
     error_message = "the function for the paths is not right"
   }
   assert {
@@ -1894,6 +1900,46 @@ var cdnModuleTests = map[string]string{
   assert {
     condition     = [output.arn, output.id, output.domain_name, output.url] == ["arn:aws:cloudfront::123456789012:distribution/E1", "E1", "d1.cloudfront.net", "https://d1.cloudfront.net"]
     error_message = "the outputs are not right"
+  }
+`),
+	// Without a name nothing is made for one, and the certificate is CloudFront's own.
+	"no_name.tftest.hcl": cdnTest("", `
+  assert {
+    condition     = length(aws_acm_certificate.this) + length(aws_acm_certificate_validation.this) == 0 && length(coalesce(aws_cloudfront_distribution.this.aliases, [])) == 0 && one(aws_cloudfront_distribution.this.viewer_certificate).cloudfront_default_certificate
+    error_message = "a CDN without a name has a certificate or a name"
+  }
+  assert {
+    condition     = output.url == "https://d1.cloudfront.net" && output.domain_name == "d1.cloudfront.net" && output.domain_proof == null && output.domain_address == null
+    error_message = "the outputs are not those of a CDN without a name"
+  }
+`),
+	"name.tftest.hcl": cdnTest(`
+    domain_name   = "app.example.com"
+    domain_proved = "_abc.app.example.com"
+`, `
+  assert {
+    condition     = aws_acm_certificate.this[0].domain_name == "app.example.com" && aws_acm_certificate.this[0].validation_method == "DNS" && aws_acm_certificate.this[0].region == "us-east-1" && aws_acm_certificate.this[0].tags.Purpose == aws_cloudfront_distribution.this.tags.Purpose
+    error_message = "the certificate is not one that CloudFront takes, for the name"
+  }
+  assert {
+    condition     = aws_acm_certificate_validation.this[0].region == "us-east-1" && aws_acm_certificate_validation.this[0].validation_record_fqdns == toset(["_abc.app.example.com"])
+    error_message = "the CDN does not wait for the proof of its certificate"
+  }
+  assert {
+    condition     = aws_cloudfront_distribution.this.aliases == toset(["app.example.com"]) && one(aws_cloudfront_distribution.this.viewer_certificate).acm_certificate_arn == aws_acm_certificate.this[0].arn && one(aws_cloudfront_distribution.this.viewer_certificate).ssl_support_method == "sni-only" && one(aws_cloudfront_distribution.this.viewer_certificate).minimum_protocol_version == "TLSv1.2_2025"
+    error_message = "the CDN does not have the name, its certificate, or TLS 1.2 at least"
+  }
+  assert {
+    condition     = strcontains(aws_cloudfront_function.this.code, "\nconst ownName = \"app.example.com\";\n")
+    error_message = "the function does not know the name"
+  }
+  assert {
+    condition     = output.url == "https://app.example.com" && output.domain_name == "d1.cloudfront.net" && output.domain_address == { target = "d1.cloudfront.net", zone_id = "Z2" } && output.domain_proof == { name = "_abc.app.example.com.", type = "CNAME", value = "_def.acm-validations.aws." }
+    error_message = "the outputs are not those of a CDN with a name"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "app.example.com")
+    error_message = "the alarm does not say which site it is by the address that people know"
   }
 `),
 	"by_use.tftest.hcl": cdnTest(`
@@ -2154,6 +2200,24 @@ run "zone" {
     condition     = output.names == { login = "login.example.com" } && output.proved == { login = "_abc.login.example.com" }
     error_message = "what asked for the name does not get it"
   }`),
+		// A site has an address for IPv6 too. A login name has only the one that Cognito asks for.
+		"site.tftest.hcl": strings.Replace(zone(`zone      = { type = "route53", zone_id = "Z01", names = { app = "example.com", login = "login.example.com" } }
+    proofs    = { app = { name = "_abc.example.com.", type = "CNAME", value = "_def.acm-validations.aws." }, login = { name = "_abc.login.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } }
+    addresses = { login = { target = "d1.cloudfront.net", zone_id = "Z02" } }
+    site_addresses = { app = { target = "d2.cloudfront.net", zone_id = "Z03" } }`, `
+  assert {
+    condition = alltrue([for r in concat(values(aws_route53_record.site), values(aws_route53_record.site_ipv6)) : r.zone_id == "Z01" && r.name == "example.com" &&
+    one(r.alias).name == "d2.cloudfront.net" && one(r.alias).zone_id == "Z03" && !one(r.alias).evaluate_target_health && r.allow_overwrite == false]) && aws_route53_record.site["app"].type == "A" && aws_route53_record.site_ipv6["app"].type == "AAAA"
+    error_message = "the site's name leads nowhere"
+  }
+  assert {
+    condition     = keys(aws_route53_record.address) == ["login"] && keys(aws_route53_record.site) == ["app"] && keys(aws_route53_record.site_ipv6) == ["app"] && length(aws_route53_record.proof) == 2
+    error_message = "a name has the records of the other sort"
+  }
+  assert {
+    condition     = output.sites == ["example.com"]
+    error_message = "a login name does not know which sites to wait for"
+  }`), `asked = ["login"]`, `asked = ["app", "login"]`, 1),
 		"none.tftest.hcl": zone(`zone      = { type = "none", zone_id = "", names = {} }
     proofs    = { login = null }
     addresses = { login = null }`, `
