@@ -194,6 +194,7 @@
       "zip_path": "${path.module}/../../.rdk/build/ingest.zip"
     },
     "main": {
+      "buses": {},
       "description": "The rows of every account",
       "expiry": "ttl",
       "name": "${replace(replace(var.names[\"main\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
