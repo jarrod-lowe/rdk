@@ -12,6 +12,11 @@ import (
 const (
 	readerARN = "arn:aws:iam::111122223333:role/dns-read"
 	writerARN = "arn:aws:iam::111122223333:role/dns-write"
+
+	// anyProof is how the names of the records begin that a role may make to prove a name: _, and
+	// 32 characters. aProof is how one that AWS asks for begins.
+	anyProof = "_????????????????????????????????."
+	aProof   = "_0123456789abcdef0123456789abcdef."
 )
 
 // Each parameter has what its zones give it, sorted and once, and what matches nothing if
@@ -28,11 +33,14 @@ func TestZoneParameters(t *testing.T) {
 		"no name in it": {zones: []Zone{{Definition: "main", Type: ZoneRoute53, ID: "Z0123"}}},
 		"a zone here": {[]Zone{{Definition: "main", Type: ZoneRoute53, ID: "Z0123", Names: []string{"login.example.com", "app.example.com"}}}, map[string]string{
 			"CertificateNames": "app.example.com,login.example.com", "DnsNames": "app.example.com,login.example.com",
-			"DnsProofNames": "_*.app.example.com,_*.login.example.com", "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123", "DnsZoneIds": "main=Z0123"}},
+			"DnsProofNames": anyProof + "app.example.com," + anyProof + "login.example.com", "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123", "DnsZoneIds": "main=Z0123"}},
 		"a zone here that is still to be found": {[]Zone{{Definition: "main", Type: ZoneRoute53, Names: []string{"login.example.com"}}}, map[string]string{
-			"CertificateNames": "login.example.com", "DnsNames": "login.example.com", "DnsProofNames": "_*.login.example.com"}},
+			"CertificateNames": "login.example.com", "DnsNames": "login.example.com", "DnsProofNames": anyProof + "login.example.com"}},
 		"a zone reached by role": {[]Zone{{Definition: "main", Type: ZoneByRole, ID: "Z0123", ReadRole: readerARN, WriteRole: writerARN, Names: []string{"login.example.com"}}}, map[string]string{
 			"CertificateNames": "login.example.com", "DnsReadRoles": readerARN, "DnsWriteRoles": writerARN}},
+		"one name inside another": {[]Zone{{Definition: "main", Type: ZoneRoute53, ID: "Z0123", Names: []string{"login.example.com", "example.com"}}}, map[string]string{
+			"CertificateNames": "example.com,login.example.com", "DnsNames": "example.com,login.example.com",
+			"DnsProofNames": anyProof + "example.com," + anyProof + "login.example.com", "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123", "DnsZoneIds": "main=Z0123"}},
 		"one with no name any more": {[]Zone{{Definition: "main", Type: ZoneByRole, ReadRole: readerARN, WriteRole: writerARN}}, map[string]string{
 			"DnsReadRoles": readerARN, "DnsWriteRoles": writerARN}},
 		"several, two with the same roles": {[]Zone{
@@ -42,7 +50,7 @@ func TestZoneParameters(t *testing.T) {
 			{Definition: "b", Type: ZoneByRole, ReadRole: readerARN, WriteRole: writerARN, Names: []string{"b.example.org"}},
 		}, map[string]string{
 			"CertificateNames": "a.example.org,b.example.org,login.example.com,login.example.net", "DnsNames": "login.example.com,login.example.net",
-			"DnsProofNames": "_*.login.example.com,_*.login.example.net", "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123,arn:aws:route53:::hostedzone/Z0456",
+			"DnsProofNames": anyProof + "login.example.com," + anyProof + "login.example.net", "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123,arn:aws:route53:::hostedzone/Z0456",
 			"DnsZoneIds": "main=Z0123,other=Z0456", "DnsReadRoles": readerARN, "DnsWriteRoles": writerARN}},
 	} {
 		want := map[string]string{"CertificateNames": "none.invalid", "DnsNames": "none.invalid", "DnsProofNames": "_none.none.invalid",
@@ -83,9 +91,10 @@ func TestTheTemplateTakesNoWildcardForNames(t *testing.T) {
 	t.Parallel()
 	doc := rolesDoc(t)
 	for param, bad := range map[string][]string{
-		"DnsZoneArns":      {"*", "arn:aws:route53:::hostedzone/*", "arn:aws:route53:::hostedzone/Z?", ""},
-		"DnsNames":         {"*", "*.example.com", "login.*", "example", "_*.login.example.com", "Login.example.com", ""},
-		"DnsProofNames":    {"*", "_*", "_*.com", "*.example.com", "_*.*.example.com", "login.example.com", ""},
+		"DnsZoneArns": {"*", "arn:aws:route53:::hostedzone/*", "arn:aws:route53:::hostedzone/Z?", ""},
+		"DnsNames":    {"*", "*.example.com", "login.*", "example", "_*.login.example.com", anyProof + "login.example.com", "Login.example.com", ""},
+		"DnsProofNames": {"*", "_*", "_*.com", "*.example.com", "_*.*.example.com", "login.example.com", "",
+			"_*.login.example.com", anyProof + "com", anyProof + "*.example.com", anyProof[1:] + "example.com", strings.Replace(anyProof, "?", "", 1) + "example.com", "_?" + anyProof[1:] + "example.com"},
 		"CertificateNames": {"*.example.com", ""},
 		"DnsReadRoles":     {"*", "arn:aws:iam::*:role/x", "arn:aws:iam::111122223333:role/*", "arn:aws:iam::111122223333:root", ""},
 		"DnsWriteRoles":    {"*", "arn:aws:iam::*:role/x", "arn:aws:iam::111122223333:role/*", "arn:aws:iam::111122223333:root", ""},

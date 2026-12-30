@@ -14,6 +14,7 @@ import (
 const (
 	readRole  = "arn:aws:iam::111122223333:role/dns-read"
 	writeRole = "arn:aws:iam::111122223333:role/dns-write"
+	anyProof  = "_????????????????????????????????."
 	aZoneID   = "Z0123456789ABCDEFGHIJ"
 )
 
@@ -90,9 +91,9 @@ func TestCheckZones(t *testing.T) {
 		"China":                            {dev: one(func(*DNSZone) {}), prod: none, region: "cn-north-1", want: []string{diag.CodeDeploymentZonePartition + dev + ".type"}, says: "us-east-1"},
 		"China without a domain":           {dev: none, prod: none, region: "cn-north-1"},
 		"nothing asks for a name":          {uses: []ViewName{}, dev: one(func(z *DNSZone) { z.Names = map[string]string{"login": "a.example.com"} }), prod: none, region: "cn-north-1", want: []string{diag.CodeDomainNameUnknown + dev + ".names.login"}, says: "nothing asks it for a name"},
-		"as many names as a session takes": {uses: many(8), dev: role(func(*DNSZone) {}), prod: none},
-		"too many names":                   {uses: many(9), dev: role(func(*DNSZone) {}), prod: none, want: []string{diag.CodeDomainNamesTooMany + dev}, says: "two zones"},
-		"as many in our own zone":          {uses: many(9), dev: one(func(*DNSZone) {}), prod: none},
+		"as many names as a session takes": {uses: many(6), dev: role(func(*DNSZone) {}), prod: none},
+		"too many names":                   {uses: many(7), dev: role(func(*DNSZone) {}), prod: none, want: []string{diag.CodeDomainNamesTooMany + dev}, says: "two zones"},
+		"as many in our own zone":          {uses: many(7), dev: one(func(*DNSZone) {}), prod: none},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := zoneFile(tt.dev, tt.prod)
@@ -144,7 +145,7 @@ func TestOutputHasTheStacksParametersForNames(t *testing.T) {
 	d.Environments["dev"] = dev
 	got := mustOutput(t, d).Environments["dev"].StackParameters
 	for k, want := range map[string]string{
-		"DnsZoneArns": "arn:aws:route53:::hostedzone/" + aZoneID, "DnsNames": "a.example.com,b.example.com", "DnsProofNames": "_*.a.example.com,_*.b.example.com",
+		"DnsZoneArns": "arn:aws:route53:::hostedzone/" + aZoneID, "DnsNames": "a.example.com,b.example.com", "DnsProofNames": anyProof + "a.example.com," + anyProof + "b.example.com",
 		"CertificateNames": "a.example.com,b.example.com", "DnsReadRoles": readRole, "DnsWriteRoles": writeRole, "DnsZoneIds": "here=" + aZoneID,
 	} {
 		if got[k] != want {

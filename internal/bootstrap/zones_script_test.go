@@ -209,8 +209,13 @@ func TestScriptAsksAboutNames(t *testing.T) {
 		return []rule{{match: "--start-record-name", out: `{"ResourceRecordSets":[{"Name":"` + name + `.","Type":"` + kind + `","ResourceRecords":[{"Value":"` + value + `"}]}]}`}}
 	}
 	had2 := func(names ...string) map[string]string {
-		return map[string]string{"DnsNames": strings.Join(names, ","), "CertificateNames": strings.Join(names, ","), "DnsProofNames": "_*." + strings.Join(names, ",_*."), "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123", "DnsZoneIds": "main=Z0123"}
+		return map[string]string{"DnsNames": strings.Join(names, ","), "CertificateNames": strings.Join(names, ","), "DnsProofNames": anyProof + strings.Join(names, ","+anyProof), "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123", "DnsZoneIds": "main=Z0123"}
 	}
+	// One name is inside the other: test.example.com, and login.test.example.com.
+	outer, both := had, had
+	outer.Names, both.Names = []string{"test.example.com"}, []string{name, "test.example.com"}
+	outerNow := outer
+	outerNow.ID = ""
 	farNow := Zone{Definition: "far", Type: ZoneByRole, ReadRole: "arn:aws:iam::111122223333:role/dns-read", WriteRole: "arn:aws:iam::111122223333:role/dns-write", Names: []string{"in.example.net"}}
 	farThen, farGone := farNow, farNow
 	farThen.Names, farGone.Names = []string{"in.example.net", "out.example.net"}, []string{"in.example.net", "none.example.net"}
@@ -232,7 +237,15 @@ func TestScriptAsksAboutNames(t *testing.T) {
 			[]string{"old.test.example.com: kept until its records are gone (A in the zone Z0123)", "These are as deployed"}, []string{"- old", "+ "}, had2(name, "old.test.example.com")},
 		"one goes, with a proof": {[]Zone{local}, append(left("_0f.old.test.example.com", "CNAME"), stack(more)...), nil, 0,
 			[]string{"old.test.example.com: kept until its records are gone (CNAME in"}, []string{"- old"}, had2(name, "old.test.example.com")},
-		"the name below has one":          {[]Zone{local}, append(left("x.old.test.example.com", "A"), stack(more)...), nil, 1, []string{"- old.test.example.com"}, []string{"kept until"}, nil},
+		"the name below has one": {[]Zone{local}, append(left("x.old.test.example.com", "A"), stack(more)...), nil, 1, []string{"- old.test.example.com"}, []string{"kept until"}, nil},
+		"the outer one goes, and the inner one's proof stays": {[]Zone{local}, append(left("_0f."+name, "CNAME"), stack(both)...), nil, 1,
+			[]string{"- test.example.com"}, []string{"kept until", "+ "}, nil},
+		"the outer one goes, with its own proof": {[]Zone{local}, append(left("_0f.test.example.com", "CNAME"), stack(both)...), nil, 0,
+			[]string{"  test.example.com: kept until its records are gone (CNAME in"}, []string{"- test"}, had2(name, "test.example.com")},
+		"the inner one goes, and the outer one's proof stays": {[]Zone{outerNow}, append(left("_0f.test.example.com", "CNAME"), stack(both)...), nil, 1,
+			[]string{"- " + name}, []string{"kept until", "+ "}, nil},
+		"the inner one goes, with its own proof": {[]Zone{outerNow}, append(left("_0f."+name, "CNAME"), stack(both)...), nil, 0,
+			[]string{name + ": kept until its records are gone (CNAME in"}, []string{"- login"}, had2(name, "test.example.com")},
 		"nobody can look":                 {[]Zone{local}, append([]rule{{match: "list-resource-record-sets", err: "AccessDenied", rc: 254}}, stack(more)...), nil, 0, []string{"warning: cannot read", "old.test.example.com: kept"}, nil, had2(name, "old.test.example.com")},
 		"the zone is gone":                {[]Zone{local}, append([]rule{{match: "list-resource-record-sets", err: "An error occurred (NoSuchHostedZone)", rc: 254}}, stack(more)...), nil, 1, []string{"- old.test.example.com"}, []string{"kept until"}, nil},
 		"all go, with a record":           {[]Zone{{Definition: "main", Type: ZoneRoute53}}, append(left(name, "AAAA"), stack(had)...), nil, 0, []string{name + ": kept until its records are gone (AAAA"}, []string{"- "}, had2(name)},

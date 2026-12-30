@@ -14,7 +14,7 @@ var dnsRolesTemplate []byte
 
 // DNSRolesVersion is the version of dnsRolesTemplate: its DnsRolesVersion output. dns-roles.sh
 // never deploys an older one over a newer.
-const DNSRolesVersion = 1
+const DNSRolesVersion = 2
 
 //go:embed static/dns-roles.sh
 var dnsRolesSource string
@@ -42,6 +42,8 @@ def zone_problem:
   elif .type == "by-role" and .read_role == .write_role then "has the same role for reading and writing"
   elif ([.names[]] | all(dns_name) | not) then "has a malformed name"
   else empty end;
+# Where the record is that proves a name to AWS: 32 characters of its choice, and the name.
+def proof_name: "` + ProofPrefix + `" + .;
 def zones: (.dns_zones // {}) | to_entries;
 def listed($none): unique | if . == [] then $none else join(",") end;
 def zone_parameters:
@@ -52,7 +54,7 @@ def zone_parameters:
   | {
       CertificateNames: ([$zones[] | .names[]] | listed("none.invalid")),
       DnsNames: ($own | listed("none.invalid")),
-      DnsProofNames: ([$own[] | "_*." + .] | listed("_none.none.invalid")),
+      DnsProofNames: ([$own[] | proof_name] | listed("_none.none.invalid")),
       DnsReadRoles: ([$zones[] | select(.type == "by-role") | .read_role] | listed($nobody)),
       DnsWriteRoles: ([$zones[] | select(.type == "by-role") | .write_role] | listed($nobody))
     };
@@ -210,7 +212,7 @@ def split_list: split(",") | map(select(. != ""));
 ($kept | split_list) as $kept
 | ($arns | split_list) as $arns
 | ($ids | split_list) as $ids
-| {DnsZoneArns: $arns, DnsZoneIds: $ids, DnsNames: $kept, DnsProofNames: ($kept | map("_*." + .)), CertificateNames: ($kept + ($far | split_list))} as $more
+| {DnsZoneArns: $arns, DnsZoneIds: $ids, DnsNames: $kept, DnsProofNames: ($kept | map("` + ProofPrefix + `" + .)), CertificateNames: ($kept + ($far | split_list))} as $more
 | map(.ParameterKey as $k | if ($more[$k] // []) == [] then . else
     .ParameterValue |= (split(",") | map(select(IN("none", "none.invalid", "_none.none.invalid") or endswith(":hostedzone/NONE") | not)) + $more[$k] | unique | join(",")) end)'
 

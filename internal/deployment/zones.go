@@ -248,7 +248,7 @@ const MaxSessionPolicy = 2048
 func SessionPolicySize(names []string) int {
 	size := 1210
 	for _, name := range names {
-		size += 2*len(name) + len(`"",`) + len(`"_*.",`)
+		size += 2*len(name) + len(`"",`) + len(bootstrap.ProofPrefix) + len(`"",`)
 	}
 	return size
 }

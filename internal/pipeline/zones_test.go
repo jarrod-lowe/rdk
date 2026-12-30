@@ -16,6 +16,7 @@ const (
 	zoneWriter  = "arn:aws:iam::333333333333:role/dns/dns-write"
 	signIn      = "login.example.com"
 	signInFar   = "login.example.net"
+	anyProof    = "_????????????????????????????????."
 	recordAt    = "module.main.aws_route53_record.this[\"login\"]"
 	loginDomain = "module.people.aws_cognito_user_pool_domain.name[0]"
 )
@@ -230,6 +231,41 @@ func TestNamesThatAreLeaving(t *testing.T) {
 	}
 }
 
+// One name is inside the other, and only one of them goes. The proof of the inner one is not the
+// outer one's.
+func TestLeavingNamesInsideEachOther(t *testing.T) {
+	t.Parallel()
+	const outer, inner = "example.net", "login.example.net"
+	var records []map[string]any
+	for _, n := range []string{outer, inner} {
+		records = append(records, map[string]any{"mode": "managed", "type": "aws_route53_record", "values": recordOf("Z5", n, "A")},
+			map[string]any{"mode": "managed", "type": "aws_route53_record", "values": recordOf("Z5", "_0f."+n, "CNAME")})
+	}
+	b, _ := json.Marshal(map[string]any{"format_version": "1.0", "values": map[string]any{"root_module": map[string]any{"child_modules": []any{map[string]any{"address": "module.far", "resources": records}}}}})
+	for _, c := range []struct{ names, leaving []string }{
+		{[]string{inner}, []string{outer}}, {[]string{outer}, []string{inner}}, {[]string{outer, inner}, []string{}}, {nil, []string{outer, inner}},
+	} {
+		s := newSandbox(t, sample())
+		s.setZones(map[string]depZone{"far": farZone("Z5", c.names...)})
+		s.setNames(nil)
+		s.set("FAKE_STATE_JSON=" + s.write("state.json", string(b)))
+		if code, out := s.run("apply.sh", "dev"); code != 0 {
+			t.Fatalf("%v: exit %d:\n%s", c.names, code, out)
+		}
+		var doc struct {
+			Deployment struct {
+				Zones map[string]struct{ Leaving []string } `json:"dns_zones"`
+			}
+		}
+		if err := json.Unmarshal([]byte(s.file(filepath.Join(s.tmp, "rdk-deployment-dev.tfvars.json"))), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if got := doc.Deployment.Zones["far"].Leaving; !reflect.DeepEqual(got, c.leaving) {
+			t.Errorf("with %v in use, %v leave, want %v", c.names, got, c.leaving)
+		}
+	}
+}
+
 func TestMalformedZonesAreRefused(t *testing.T) {
 	t.Parallel()
 	for n, change := range map[string]func(*depZone){
@@ -252,7 +288,7 @@ func TestMalformedZonesAreRefused(t *testing.T) {
 
 func TestBootstrapCheckDomainNames(t *testing.T) {
 	t.Parallel()
-	own := map[string]string{"DnsZoneIds": "main=Z0123", "DnsNames": signIn, "DnsProofNames": "_*." + signIn, "CertificateNames": signIn, "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123"}
+	own := map[string]string{"DnsZoneIds": "main=Z0123", "DnsNames": signIn, "DnsProofNames": anyProof + signIn, "CertificateNames": signIn, "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123"}
 	but := func(k, v string) map[string]string {
 		m := maps.Clone(own)
 		m[k] = v
@@ -268,23 +304,25 @@ func TestBootstrapCheckDomainNames(t *testing.T) {
 		plan, apply int
 		want, not   []string
 	}{
-		"no names":            {nil, nil, "", nil, 0, 0, nil, []string{"::"}},
-		"nothing, by fillers": {map[string]depZone{"main": noZone()}, map[string]string{"DnsNames": "none.invalid", "DnsProofNames": "_none.none.invalid", "CertificateNames": "none.invalid", "DnsReadRoles": "arn:aws:iam::000000000000:role/none", "DnsWriteRoles": "arn:aws:iam::000000000000:role/none", "DnsZoneIds": "none"}, "", nil, 0, 0, nil, []string{"::"}},
-		"as deployed":         {map[string]depZone{"main": ownZone("", signIn)}, own, "", nil, 0, 0, nil, []string{"::error", "::warning", allows}},
-		"a name is lacking":   {map[string]depZone{"main": ownZone("", signIn, "app.example.com")}, own, "", nil, 0, 1, []string{lacks + "app.example.com", "bootstrap.sh"}, []string{"different parameters"}},
-		"only its proof is":   {map[string]depZone{"main": ownZone("", signIn)}, but("DnsProofNames", "_none.none.invalid"), "", nil, 0, 1, []string{lacks + signIn}, nil},
-		"all of it is":        {map[string]depZone{"main": ownZone("", signIn)}, nil, "", nil, 0, 1, []string{lacks + signIn}, nil},
-		"another zone's id":   {map[string]depZone{"main": ownZone("Z0999", signIn)}, own, "", nil, 0, 1, []string{lacks + "main=Z0999"}, nil},
-		"the same id":         {map[string]depZone{"main": ownZone("Z0123", signIn)}, own, "", nil, 0, 0, nil, []string{"::error", "::warning"}},
-		"a name more":         {map[string]depZone{"main": ownZone("", signIn)}, but("DnsNames", signIn+",old.example.com"), "", nil, 0, 0, []string{"::notice::", allows + "old.example.com", "bootstrap.sh again", "deployed"}, []string{"::error", "::warning"}},
-		"by role":             {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(nil), nil, 0, 0, nil, []string{"::error", "::warning"}},
-		"the roles lack it":   {map[string]depZone{"far": farZone("", signInFar, "x.example.net")}, map[string]string{"CertificateNames": signInFar + ",x.example.net", "DnsReadRoles": zoneReader, "DnsWriteRoles": zoneWriter}, dnsStackDoc(nil), nil, 0, 1, []string{"lack these names: x.example.net", "dns-roles.sh"}, nil},
-		"the roles have more": {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"Names": signInFar + ",old.example.net"}), nil, 0, 0, []string{"::notice::", "allow names that no environment of this branch has: old.example.net", "dns-roles.sh again", "deployed"}, []string{"::error", "::warning"}},
-		"another project's":   {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"RepositoryId": "7"}), nil, 1, 1, []string{"is for another repository"}, nil},
-		"another pair":        {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"WriteRoleName": "x"}), nil, 1, 1, []string{"another pair of roles"}, nil},
-		"no roles there":      {map[string]depZone{"far": farZone("", signInFar)}, far, "", []string{"FAKE_ASSUME=denied"}, 1, 1, []string{"cannot read the stack rdk-dns-dns-read", "dns-roles.sh"}, nil},
-		"roles of one's own":  {map[string]depZone{"far": farZone("Z5", signInFar)}, far, "", []string{"FAKE_ASSUME=denied"}, 0, 0, nil, []string{"::error", "::warning"}},
-		"the role is lacking": {map[string]depZone{"far": farZone("", signInFar)}, map[string]string{"CertificateNames": signInFar}, "", []string{"FAKE_ASSUME=denied"}, 0, 1, []string{lacks + zoneReader + ", " + zoneWriter}, nil},
+		"no names":                            {nil, nil, "", nil, 0, 0, nil, []string{"::"}},
+		"nothing, by fillers":                 {map[string]depZone{"main": noZone()}, map[string]string{"DnsNames": "none.invalid", "DnsProofNames": "_none.none.invalid", "CertificateNames": "none.invalid", "DnsReadRoles": "arn:aws:iam::000000000000:role/none", "DnsWriteRoles": "arn:aws:iam::000000000000:role/none", "DnsZoneIds": "none"}, "", nil, 0, 0, nil, []string{"::"}},
+		"as deployed":                         {map[string]depZone{"main": ownZone("", signIn)}, own, "", nil, 0, 0, nil, []string{"::error", "::warning", allows}},
+		"a name is lacking":                   {map[string]depZone{"main": ownZone("", signIn, "app.example.com")}, own, "", nil, 0, 1, []string{lacks + "app.example.com", "bootstrap.sh"}, []string{"different parameters"}},
+		"only its proof is":                   {map[string]depZone{"main": ownZone("", signIn)}, but("DnsProofNames", "_none.none.invalid"), "", nil, 0, 1, []string{lacks + signIn}, nil},
+		"its proof is as an older rdk had it": {map[string]depZone{"main": ownZone("", signIn)}, but("DnsProofNames", "_*."+signIn), "", nil, 0, 1, []string{lacks + signIn}, []string{"?"}},
+		"a name inside it is lacking":         {map[string]depZone{"main": ownZone("", signIn, "dev."+signIn)}, own, "", nil, 0, 1, []string{lacks + "dev." + signIn + ": ", "bootstrap.sh"}, []string{"?"}},
+		"all of it is":                        {map[string]depZone{"main": ownZone("", signIn)}, nil, "", nil, 0, 1, []string{lacks + signIn}, nil},
+		"another zone's id":                   {map[string]depZone{"main": ownZone("Z0999", signIn)}, own, "", nil, 0, 1, []string{lacks + "main=Z0999"}, nil},
+		"the same id":                         {map[string]depZone{"main": ownZone("Z0123", signIn)}, own, "", nil, 0, 0, nil, []string{"::error", "::warning"}},
+		"a name more":                         {map[string]depZone{"main": ownZone("", signIn)}, but("DnsNames", signIn+",old.example.com"), "", nil, 0, 0, []string{"::notice::", allows + "old.example.com", "bootstrap.sh again", "deployed"}, []string{"::error", "::warning"}},
+		"by role":                             {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(nil), nil, 0, 0, nil, []string{"::error", "::warning"}},
+		"the roles lack it":                   {map[string]depZone{"far": farZone("", signInFar, "x.example.net")}, map[string]string{"CertificateNames": signInFar + ",x.example.net", "DnsReadRoles": zoneReader, "DnsWriteRoles": zoneWriter}, dnsStackDoc(nil), nil, 0, 1, []string{"lack these names: x.example.net", "dns-roles.sh"}, nil},
+		"the roles have more":                 {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"Names": signInFar + ",old.example.net"}), nil, 0, 0, []string{"::notice::", "allow names that no environment of this branch has: old.example.net", "dns-roles.sh again", "deployed"}, []string{"::error", "::warning"}},
+		"another project's":                   {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"RepositoryId": "7"}), nil, 1, 1, []string{"is for another repository"}, nil},
+		"another pair":                        {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"WriteRoleName": "x"}), nil, 1, 1, []string{"another pair of roles"}, nil},
+		"no roles there":                      {map[string]depZone{"far": farZone("", signInFar)}, far, "", []string{"FAKE_ASSUME=denied"}, 1, 1, []string{"cannot read the stack rdk-dns-dns-read", "dns-roles.sh"}, nil},
+		"roles of one's own":                  {map[string]depZone{"far": farZone("Z5", signInFar)}, far, "", []string{"FAKE_ASSUME=denied"}, 0, 0, nil, []string{"::error", "::warning"}},
+		"the role is lacking":                 {map[string]depZone{"far": farZone("", signInFar)}, map[string]string{"CertificateNames": signInFar}, "", []string{"FAKE_ASSUME=denied"}, 0, 1, []string{lacks + zoneReader + ", " + zoneWriter}, nil},
 	} {
 		for job, code := range map[string]int{"plan": c.plan, "apply": c.apply} {
 			t.Run(n+"/"+job, func(t *testing.T) {
@@ -397,6 +435,9 @@ func TestCheckRecords(t *testing.T) {
 		"a name that is not known":    {[]string{change(recordAt, rr, nil, map[string]any{"zone_id": "Z0123", "type": "CNAME"}, "create")}, "", nil, false, nil, []string{"::"}},
 		"a proof there":               {[]string{certificate}, recordsDoc(proof), nil, false, []string{"::warning::", "_0f." + signIn, "Find out who made this one"}, []string{"::error::"}},
 		"our own proof":               {[]string{certificate, change("module.main.aws_route53_record.proof", rr, recordOf("Z0123", "_0f."+signIn+".", "CNAME"), nil, "no-op")}, recordsDoc(proof), nil, false, nil, []string{"::"}},
+		"a proof of a name inside it": {[]string{certificate}, recordsDoc(record("_0f.dev."+signIn, "CNAME", "_1a.acm-validations.aws")), nil, false, nil, []string{"::"}},
+		"a proof there, and our own of a name inside it": {[]string{certificate, change("module.main.aws_route53_record.proof", rr, recordOf("Z0123", "_1f.dev."+signIn, "CNAME"), nil, "no-op")}, recordsDoc(proof), nil, false,
+			[]string{"::warning::", "_0f." + signIn}, []string{"::error::"}},
 		"records that cannot be read": {[]string{makes("A")}, "", nil, true, []string{"cannot read the records of the zone Z0123", "Nothing has been changed"}, nil},
 		"another zone now":            {[]string{change(recordAt, rr, has("Z0OLD", "A"), has("Z0123", "A"), "delete", "create")}, recordsDoc(), nil, true, []string{moved, signIn + " A, which is " + recordAt, "takes two deployments"}, nil},
 		"no domain now":               {[]string{change(recordAt, rr, has("Z0123", "A"), nil, "delete")}, "", ref(noZone()), true, []string{moved}, nil},
@@ -428,6 +469,20 @@ func TestCheckRecords(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AWS gives one page, from a name on. Other names below this one can fill it, so the look for a
+// proof begins where proofs are.
+func TestCheckRecordsLooksForAProofWhereProofsAre(t *testing.T) {
+	t.Parallel()
+	s := newSandbox(t, sample())
+	s.setZones(map[string]depZone{"main": ownZone("Z0123", "example.com", signIn)})
+	s.set("FAKE_RECORDS="+s.write("records.json", recordsDoc()), "FAKE_PLAN_JSON="+s.write("p.json", planOf(
+		change("module.people.aws_acm_certificate.name", "aws_acm_certificate", nil, map[string]any{"domain_name": "example.com"}, "create"))))
+	if code, out := s.run("plan.sh", "dev"); code != 0 || strings.Contains(out, "::") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	mustContain(t, "calls", s.log(), "--hosted-zone-id Z0123 --start-record-name _.example.com ")
 }
 
 // A zone elsewhere is read with its role, and the plan's is the one that reads.
