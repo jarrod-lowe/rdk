@@ -2048,7 +2048,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, and 16 since DD-48). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, and 25 since DD-62). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3197,6 +3197,43 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 
 ---
 
+## DD-62 — A dashboard of the project
+
+**Decision (the user's, 2026-12-30).** `kind: dashboard` makes one page in the CloudWatch console, in every environment: all the project's alarms, and graphs of its
+APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-12-30-dashboard-design.md`.
+
+- **There is nothing to choose** but a name and a description. rdk knows what the project has and what is worth a look, as for the alarms (DD-47).
+- **A project asks for it, and can have one.** It costs money, so it does not come by itself. `rdk apply` refuses a second, and one with nothing to show.
+- **Each kind's own module says what belongs on the page**, in an output: the ARNs of its alarms, and its lines for the graphs. The dashboard's module only
+  arranges them, and owns the titles and the order. So a later kind adds itself (`kind.Shown`), and no list of alarms can go out of date. A test checks that
+  every alarm is there.
+- **One graph for each question, with a line for each thing**, and not a graph for each thing. Ten functions are then as easy to look at as one.
+- **Each line has its Region**, so that a kind whose numbers are elsewhere, such as CloudFront's, can join.
+- **Names and numbers only**, as in the alarms. Nothing on the page shows a log.
+- **A dashboard has no Region**, so its name has to be free in the account.
+- **`RolesVersion` is 25.** Both roles may read dashboards with the environment's names, and the apply role may write and delete them. The provider in use gives
+  them no tags, so the name holds them. None may be listed. `DeployPolicy` is at 4,257 of 6,144 characters at the longest names, and `roles.yaml` at 41,477 of
+  51,200 bytes. The inline policies of the apply role and the policy for reading are as they were.
+
+**Not chosen.**
+
+- A dashboard in every project by itself: US$3 a month for each environment that nobody asked for.
+- A list of widgets in the definition: that would be CloudWatch's own format in YAML.
+- The spine or the dashboard's module working out the names of alarms and metrics: each new alarm would have to be added in two places.
+- One page for all environments, or for several projects: they can be in different accounts, and each deployment owns only its own.
+- Finding the functions with a search expression: that would show what other projects have too.
+
+**Residual risk / still open.**
+
+- **Not tested in AWS yet.**
+- **A dashboard that someone made by hand with the same name is replaced**, as AWS makes and changes one by the same call, and does not say that there was one.
+- **Everyone who may see CloudWatch in the account sees the page**, with the names of the project's parts.
+- **The page changes only with a deployment.** What a person changes there stays until then.
+- **A graph can have 500 lines**, so 250 tables, which rdk does not count.
+- A CDN is not on the page yet. That and the rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3239,6 +3276,7 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
+| — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
 | — A web page that may use what it should not (new) | DD-57: each page is listed in full, by type of environment, and none on the developer's own computer in `prod`; residual: CORS holds back browsers only |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |

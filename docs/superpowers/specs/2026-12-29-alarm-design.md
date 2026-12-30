@@ -167,7 +167,7 @@ hours, by AWS's documentation), a deployment through GitHub, and OpenTofu.
 - Where alarms go, as a matter of policy. It is in the backlog.
 - Reminders while an alarm stays on.
 - Alarms on the delivery of events (R17 to R20), tests in production and canary deployments. Each kind can add its own.
-- A dashboard (R26).
+- A dashboard (R26). Done since, in DD-62.
 - A generated Go function that writes the line of the log.
 - Alarms in a second Region, for a CDN. It is in the backlog.
 
