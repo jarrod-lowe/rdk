@@ -194,3 +194,42 @@ resource "aws_s3_bucket_policy" "this" {
 
   depends_on = [aws_s3_bucket_abac.this, aws_s3_bucket_public_access_block.this]
 }
+
+# Which web pages elsewhere may use the bucket, if any. Without this a browser lets none of them. It opens
+# nothing by itself: the bucket is as closed as before, and a page needs a link that is signed.
+resource "aws_s3_bucket_cors_configuration" "this" {
+  count  = length(var.cors_origins) > 0 ? 1 : 0
+  bucket = aws_s3_bucket.this.bucket
+
+  cors_rule {
+    allowed_origins = var.cors_origins
+    # Upload and read. Not DELETE or POST, whatever a link is signed for.
+    allowed_methods = ["GET", "HEAD", "PUT"]
+    # Any, as the page needs a signed link, and the signature fixes the headers that matter: S3
+    # refuses a request without one that was signed, or with an x-amz- header that was not. A list here
+    # would have to follow each program that signs links.
+    allowed_headers = ["*"]
+    # What a page can read of an answer, beside the few that a browser always shows. S3 takes no
+    # wildcard here, so each checksum that S3 can send is named. The type says whether a
+    # checksum is of the whole file or of its parts' checksums.
+    expose_headers = [
+      "ETag",
+      "Content-Range",
+      "Accept-Ranges",
+      "x-amz-checksum-crc32",
+      "x-amz-checksum-crc32c",
+      "x-amz-checksum-crc64nvme",
+      "x-amz-checksum-md5",
+      "x-amz-checksum-sha1",
+      "x-amz-checksum-sha256",
+      "x-amz-checksum-sha512",
+      "x-amz-checksum-type",
+      "x-amz-checksum-xxhash128",
+      "x-amz-checksum-xxhash3",
+      "x-amz-checksum-xxhash64",
+    ]
+    max_age_seconds = 7200 # 2 hours, the most that Chrome allows
+  }
+
+  depends_on = [aws_s3_bucket_abac.this]
+}

@@ -11,6 +11,8 @@ import (
 
 var listFields = []schema.Field{
 	fakeFields[0],
+	{Name: "pages", Type: schema.ListType, ByType: true, Unique: true, MaxItems: 2, Description: "p", Example: "[a]",
+		Item: &schema.Field{Type: schema.StringType, MaxLen: 3, Description: "p", Example: "a"}},
 	{Name: "waits", Type: schema.ListType, MaxItems: 3, Description: "w", Example: "[60, 300]",
 		Item: &schema.Field{Type: schema.IntType, Min: intp(1), Max: intp(100), Description: "w", Example: "60"}},
 	{Name: "by-name", Type: schema.MapType, Description: "w", Example: "{ dev: [60] }",
@@ -60,6 +62,54 @@ func TestListsOfNumbersAndObjectsNameWhatIsWrong(t *testing.T) {
 	}
 }
 
+// A kind's own list can be by type of environment too. An empty one is a value.
+func TestAListOfAKindsOwnByType(t *testing.T) {
+	for doc, want := range map[string]any{
+		"pages: [b, a]\n":                     []string{"b", "a"},
+		"pages: []\n":                         []string{},
+		"pages: { default: [a], prod: [] }\n": schema.ByType{"default": []string{"a"}, "prod": []string{}},
+		"pages: {}\n":                         schema.ByType{}, // internal/settings refuses it
+	} {
+		if attrs, err := validateFake(t, listFields, doc); err != nil || !reflect.DeepEqual(attrs["pages"], want) {
+			t.Errorf("%s: %#v, %v", doc, attrs["pages"], err)
+		}
+	}
+	for doc, want := range map[string]struct{ code, field string }{
+		"pages: { prod: a }\n":            {diag.CodeFieldNotList, "pages.prod"},
+		"pages: { prod: [a, a] }\n":       {diag.CodeListDuplicate, "pages.prod[1]"},
+		"pages: { prod: [a, b, c] }\n":    {diag.CodeListTooLong, "pages.prod"},
+		"pages: { prod: [a, 1] }\n":       {diag.CodeFieldNotString, "pages.prod[1]"},
+		"pages: { dev: [a], prod: }\n":    {diag.CodeFieldNotList, "pages.prod"},
+		"pages: { prod: [abcd] }\n":       {diag.CodeStringTooLong, "pages.prod[0]"},
+		"pages: { prod: { dev: [a] } }\n": {diag.CodeFieldNotList, "pages.prod"},
+	} {
+		_, err := validateFake(t, listFields, doc)
+		if d := diagOf(t, err); d.Code != want.code || d.Field != want.field || d.Hint == "" {
+			t.Errorf("%s: %+v, want %+v", doc, d, want)
+		}
+	}
+}
+
+// The YAML library splits an address at its port in a list inside braces, and only there.
+func TestAnAddressWithAPortInBraces(t *testing.T) {
+	fields := []schema.Field{fakeFields[0], {Name: "pages", Type: schema.ListType, ByType: true, Description: "p", Example: "[a]",
+		Item: &schema.Field{Type: schema.StringType, Description: "p", Example: "a"}}}
+	want := schema.ByType{"dev": []string{"http://localhost:5173"}}
+	for _, doc := range []string{"pages: { dev: [\"http://localhost:5173\"] }\n", "pages:\n  dev: [http://localhost:5173]\n"} {
+		if attrs, err := validateFake(t, fields, doc); err != nil || !reflect.DeepEqual(attrs["pages"], want) {
+			t.Errorf("%s: %#v, %v", doc, attrs["pages"], err)
+		}
+	}
+	_, err := validateFake(t, fields, "pages: { dev: [http://localhost:5173] }\n")
+	if d := diagOf(t, err); d.Code != diag.CodeFieldNotString || d.Field != "pages.dev[0]" || !strings.Contains(d.Hint, `in quotes, as "http://localhost:5173"`) {
+		t.Errorf("%+v", d)
+	}
+	_, err = validateFake(t, fields, "pages: { dev: [{ a: 1 }] }\n")
+	if d := diagOf(t, err); d.Hint != "example: a" {
+		t.Errorf("%+v", d)
+	}
+}
+
 func TestFieldProblemsOfLists(t *testing.T) {
 	if got := fieldProblems("k", listFields); len(got) != 0 {
 		t.Errorf("the lists are right: %v", got)
@@ -68,12 +118,13 @@ func TestFieldProblemsOfLists(t *testing.T) {
 		return schema.Field{Name: "l", Type: schema.ListType, Item: &schema.Field{Type: schema.ObjectType, Fields: fields}}
 	}
 	for want, f := range map[string]schema.Field{
-		"not a string, number or object": {Name: "l", Type: schema.ListType, Item: &schema.Field{Type: schema.BoolType}},
-		"is Unique":                      {Name: "l", Type: schema.ListType, Unique: true, Item: &schema.Field{Type: schema.IntType}},
-		"ByType and others":              object(schema.Field{Name: "a", Type: schema.StringType, ByType: true}, schema.Field{Name: "b", Type: schema.StringType}),
-		"ByType applies only":            object(schema.Field{Name: "a", Type: schema.IntType, ByType: true}),
-		`needs "x"`:                      {Name: "l", Type: schema.IntType, Needs: "x"},
-		"has EntriesIn":                  {Name: "l", Type: schema.IntType, EntriesIn: "x"},
+		"not a string, number or object":              {Name: "l", Type: schema.ListType, Item: &schema.Field{Type: schema.BoolType}},
+		"is Unique":                                   {Name: "l", Type: schema.ListType, Unique: true, Item: &schema.Field{Type: schema.IntType}},
+		"ByType, which is only for a list of strings": {Name: "l", Type: schema.ListType, ByType: true, Item: &schema.Field{Type: schema.IntType}},
+		"ByType and others":                           object(schema.Field{Name: "a", Type: schema.StringType, ByType: true}, schema.Field{Name: "b", Type: schema.StringType}),
+		"ByType applies only":                         object(schema.Field{Name: "a", Type: schema.IntType, ByType: true}),
+		`needs "x"`:                                   {Name: "l", Type: schema.IntType, Needs: "x"},
+		"has EntriesIn":                               {Name: "l", Type: schema.IntType, EntriesIn: "x"},
 	} {
 		if got := fieldProblems("k", []schema.Field{f}); len(got) != 1 || !strings.Contains(got[0], want) {
 			t.Errorf("problems = %v, want one with %q", got, want)

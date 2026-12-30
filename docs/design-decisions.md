@@ -2201,7 +2201,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42) and the limits in `kind: alarms` (DD-47): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42), the limits in `kind: alarms` (DD-47) and the web pages that may use a bucket (DD-57): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -3021,6 +3021,45 @@ otherwise copy them by hand. A function can now tell the app.
 
 ---
 
+## DD-57 — Web pages that may use a bucket or an API
+
+**Decision (the user's, 2026-12-30).** An optional field, `cors_origins`, lists the web pages elsewhere that may use a resource from a browser, by
+type of environment. rdk works out the rest of CORS. The design is `docs/superpowers/specs/2026-12-30-cors-origins-design.md`.
+
+**It is built for `s3-bucket` only. The part for `http-api` follows**, in a pull request of its own.
+
+- **It is one list, or a list for each type of environment**, which widens DD-38 to a list that is a field of its own. The keys, the check that every environment
+  has a value, and `rdk explain` are the same. An empty list is a value, and means no page.
+- **An entry is exactly what a browser sends.** AWS compares letter by letter, so a final slash or a `:443` would never match, and nothing would say so.
+  `rdk apply` refuses it with what to write. A `*` is refused, as it would let in pages that nobody listed.
+- **`http` is only for `localhost`, `127.0.0.1` and `[::1]`**, and no address of the developer's own computer may reach `prod`, with `https` either. Any
+  program on somebody's computer can serve a page there. A list for `prod` is checked with the definition. A single list, or `default`, is checked where the
+  environments are known, and refused only if there is one of the type `prod`.
+- **A page can upload and read, and not list or delete.** `POST` is not there, so a form cannot upload, and a program of the project's
+  own has to start and finish an upload in parts.
+- **Any request header passes the browser's check.** A page needs a signed link, and S3 refuses a request that lacks a header that was signed, or has an
+  `x-amz-` one that was not.
+- **S3's checksums are named one by one** among the headers that a page can read, as S3 takes no wildcard there. A new one of AWS's has to be added.
+- **A bucket with no page has no CORS configuration at all**, as S3 takes none without a rule. So one environment can have one resource more than another,
+  as with a test login (DD-49). It holds no data, and takes no time to make.
+- **What is shared is in `internal/kind/cors`**, for the API's part: the field, its checks, and the 2 hours that browsers remember.
+- **No new `RolesVersion`.** The apply role may already do everything to the project's own buckets, and the plan role may read their CORS configuration.
+
+**Tried in AWS on 30 December 2026,** with the deploy roles as they are. In Chromium, a page on a listed address uploaded a file by a signed link and read it back, with
+its ETag and checksum. It could also read S3's refusals: a 412 for a second upload, and a 403 for a header that was not signed. Pages on other addresses, and those of the
+other environment, could do none of it. S3 can still show the old setting for some seconds after it is deleted.
+
+**Not chosen.** Fields for methods, headers or the time, as rdk can work them out. A pattern such as `https://*.example.com`, which S3 would take.
+
+**Residual risk / still open.**
+
+- **CORS controls browsers only.** The signed links protect the files.
+- **A page that is taken out of a list** can still send an upload for up to 2 hours, from a browser that remembers and with a link that still works. It cannot
+  read the answer.
+- **An address must be known before the deployment.** A CDN without a domain name of its own gets its address when it is made, so it can be listed only after that.
+
+---
+
 ## DD-58 — Each environment names its own topic for alarms
 
 **Decision (the user's, 2026-12-30).** rdk no longer makes the topic `rdk-alarms`. An environment whose alarms send messages has to name an SNS topic, as `alarm_topic` in the
@@ -3114,6 +3153,7 @@ The deploy roles and the pipeline:
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
+| — A web page that may use what it should not (new) | DD-57: each page is listed in full, by type of environment, and none on the developer's own computer in `prod`; residual: CORS holds back browsers only |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
