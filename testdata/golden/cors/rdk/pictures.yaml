@@ -1,0 +1,5 @@
+# The same pages everywhere.
+kind: s3-bucket
+name: pictures
+description: Pictures of people
+cors_origins: [https://app.example.com, https://admin.example.com:8443]
