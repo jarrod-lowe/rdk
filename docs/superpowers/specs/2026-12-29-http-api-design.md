@@ -199,4 +199,4 @@ The log has what the table says, and no path or query. `caller` has the name of 
 
 Login tokens (built since, in [DD-46](2026-12-30-login-tokens-design.md)), a role of another repository that may make some calls (designed in
 [DD-48](2026-12-30-external-apis-design.md)), a ready-made
-client, REST APIs, domain names, CORS, WebSockets, and calls in a function's `limits`.
+client, REST APIs, domain names, CORS (built since, in [DD-57](2026-12-30-cors-origins-design.md)), WebSockets, and calls in a function's `limits`.

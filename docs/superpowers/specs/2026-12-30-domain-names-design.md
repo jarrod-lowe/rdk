@@ -1,6 +1,6 @@
 # W7: domain names (DD-55)
 
-**Status:** approved on 30 December 2026. Part 1 is built, and its [live test](#the-live-test) is under way.
+**Status:** approved on 30 December 2026. Part 1 is built, and its [live test](#the-live-test) passed that day.
 
 `kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs come in part 3, and CDNs later.
 
@@ -166,7 +166,7 @@ The roles stack has these parameters. Each is a list, except the last:
 
 ## The live test
 
-Begun on 30 December 2026, in two accounts, with one environment whose zone is `by-role` and one with `route53`. The deployments used the real roles, the generated
+Done on 30 December 2026, in two accounts, with one environment whose zone is `by-role` and one with `route53`. The deployments used the real roles, the generated
 Terraform and the pipeline's checks, but not GitHub, nor `plan.sh` and `apply.sh` as a whole. What it showed:
 
 ### Making a name
@@ -183,6 +183,8 @@ Terraform and the pipeline's checks, but not GitHub, nor `plan.sh` and `apply.sh
   permission is required". So it looks like a wrong value, and not like a refusal by IAM.
 - With the condition `aws:CalledVia` for `cognito-idp.amazonaws.com` it makes the domain, so the role has that condition. `aws:ViaAWSService` works too, but lets every service ask.
 - To delete a domain needs no permission for CloudFront.
+- CloudTrail showed that every call of `UpdateDistribution` by the test's roles came by way of `cognito-idp.amazonaws.com`. One of them was from a deployment with
+  the narrowed permission, which worked.
 
 ### Taking a name out
 
@@ -198,3 +200,5 @@ Terraform and the pipeline's checks, but not GitHub, nor `plan.sh` and `apply.sh
 - The check stops the plan and the deployment if there is a record that isn't rdk's, and Route 53 itself refuses to make a second one.
 
 **Not tested:** a pipeline in GitHub, a login with a passkey, `dns-roles.sh` a second time after a name has gone, and CloudTrail in the zone's account.
+
+**The cost** was about US$0.31, all of it AWS Config's 102 recorded changes. It used no GitHub Actions.
