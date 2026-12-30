@@ -30,14 +30,14 @@ type AddNoteRequest struct {
 	Caller httpapi.Login `json:"-"`
 }
 
-// AddNoteReply is an answer to POST /v1/notes: AddNote204 or AddNote4XX.
+// AddNoteReply is an answer to POST /v1/notes: AddNote204, AddNote401, AddNote403 or AddNote429.
 type AddNoteReply interface {
 	replyAddNote() httpapi.Reply
 }
 
 // AddNote204 is the answer 204 to POST /v1/notes.
 //
-// Done
+// Added
 type AddNote204 struct {
 }
 
@@ -48,18 +48,44 @@ func (r AddNote204) replyAddNote() httpapi.Reply {
 	}
 }
 
-// AddNote4XX is the answer 4XX to POST /v1/notes.
+// AddNote401 is the answer 401 to POST /v1/notes.
 //
-// Refused
-type AddNote4XX struct {
-	// Status is the status of the answer, in the range 4XX.
-	Status int
+// There is no login token or it is too old
+type AddNote401 struct {
 }
 
-func (r AddNote4XX) replyAddNote() httpapi.Reply {
+func (r AddNote401) replyAddNote() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.AddNote4XX",
-		Status: r.Status, Range: 4,
+		Schema: "reply.AddNote401",
+		Status: 401,
+	}
+}
+
+// AddNote403 is the answer 403 to POST /v1/notes.
+//
+// You may not make this call
+type AddNote403 struct {
+}
+
+func (r AddNote403) replyAddNote() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.AddNote403",
+		Status: 403,
+	}
+}
+
+// AddNote429 is the answer 429 to POST /v1/notes.
+//
+// Too many calls at once. Try again later
+type AddNote429 struct {
+	Body Message
+}
+
+func (r AddNote429) replyAddNote() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.AddNote429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
 	}
 }
 
@@ -68,7 +94,7 @@ type StartupRequest struct {
 	Caller httpapi.Login `json:"-"`
 }
 
-// StartupReply is an answer to GET /v1/startup: Startup200 or Startup4XX.
+// StartupReply is an answer to GET /v1/startup: Startup200, Startup401, Startup403 or Startup429.
 type StartupReply interface {
 	replyStartup() httpapi.Reply
 }
@@ -88,17 +114,43 @@ func (r Startup200) replyStartup() httpapi.Reply {
 	}
 }
 
-// Startup4XX is the answer 4XX to GET /v1/startup.
+// Startup401 is the answer 401 to GET /v1/startup.
 //
-// Refused
-type Startup4XX struct {
-	// Status is the status of the answer, in the range 4XX.
-	Status int
+// There is no login token or it is too old
+type Startup401 struct {
 }
 
-func (r Startup4XX) replyStartup() httpapi.Reply {
+func (r Startup401) replyStartup() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.Startup4XX",
-		Status: r.Status, Range: 4,
+		Schema: "reply.Startup401",
+		Status: 401,
+	}
+}
+
+// Startup403 is the answer 403 to GET /v1/startup.
+//
+// You may not make this call
+type Startup403 struct {
+}
+
+func (r Startup403) replyStartup() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.Startup403",
+		Status: 403,
+	}
+}
+
+// Startup429 is the answer 429 to GET /v1/startup.
+//
+// Too many calls at once. Try again later
+type Startup429 struct {
+	Body Message
+}
+
+func (r Startup429) replyStartup() httpapi.Reply {
+	return httpapi.Reply{
+		Schema:      "reply.Startup429",
+		Status:      429,
+		ContentType: "application/json", Body: r.Body,
 	}
 }

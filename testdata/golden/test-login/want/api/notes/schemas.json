@@ -11,7 +11,21 @@
     "reply.AddNote204": {
       "type": "object"
     },
-    "reply.AddNote4XX": {
+    "reply.AddNote401": {
+      "type": "object"
+    },
+    "reply.AddNote403": {
+      "type": "object"
+    },
+    "reply.AddNote429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
       "type": "object"
     },
     "reply.Startup200": {
@@ -26,13 +40,39 @@
       ],
       "type": "object"
     },
-    "reply.Startup4XX": {
+    "reply.Startup401": {
+      "type": "object"
+    },
+    "reply.Startup403": {
+      "type": "object"
+    },
+    "reply.Startup429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
       "type": "object"
     },
     "request.AddNote": {
       "type": "object"
     },
     "request.Startup": {
+      "type": "object"
+    },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
       "type": "object"
     }
   },
