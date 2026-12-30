@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # update-versions.sh raises the versions that rdk pins and Dependabot does not see: the tools
-# of the code checks, Terraform, its AWS provider, govulncheck and cfn-lint (DD-33).
+# of the code checks, Terraform, its AWS provider, govulncheck and cfn-lint (DD-33), and what
+# tests and builds TypeScript: Vite, Vitest and happy-dom, with the lock file of all that they
+# use, and the image of Node (DD-52).
 #
 #   scripts/update-versions.sh --check [<name>...]   what is behind, a line for each
 #   scripts/update-versions.sh [<name>...]           raises them, in the files
 #
 #   --now   also a version that is less than a week old, such as one that corrects a
 #           vulnerability. A bad release is usually found out in its first week.
+#
+# npm-lock, which has to be named, makes that lock file again with the same three, for a
+# correction in a package that they use.
 #
 # Terraform and its AWS provider are raised only if they are named. HashiCorp's CI was
 # broken into on 5 December 2026 (HCSEC-2026-64), and until HashiCorp has said that its
@@ -18,7 +23,8 @@
 #
 # It takes the hashes from the downloads, and compares them with the publisher's own list
 # where there is one. HashiCorp's list has a signature, which it checks if gpg is there. It
-# runs nothing from a download. It works on laptops, so it keeps to bash 3.2.
+# runs nothing from a download, but for pnpm, which makes the lock file: it is the one that
+# tools.txt pins, with its hash checked, and it runs nothing of a package. It works on laptops, so it keeps to bash 3.2.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -30,6 +36,9 @@ tfjson_go=internal/generate/tfjson.go
 lockfile_go=internal/generate/lockfile.go
 provider_test=terraform_test.go
 go_vuln=internal/pipeline/static/scripts/checks/go-vuln.sh
+
+packages_lib=internal/pipeline/static/scripts/packages-lib.sh
+npm_tools=internal/kind/typescript/tools
 
 hashicorp=https://releases.hashicorp.com
 # HashiCorp's key, by which it signs its lists: https://www.hashicorp.com/en/trust/security
@@ -64,15 +73,20 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 needs_a_name=" terraform aws-provider "
+# The packages in $npm_tools/package.json.
+npm_packages=" vite vitest happy-dom "
 
 # stays_at prints the major version that a tool is held at, if it is. docs/backlog.md says why.
 stays_at() { # <name>
-  case $1 in betterleaks) echo 1 ;; esac
+  case $1 in
+    betterleaks) echo 1 ;;
+    node-image) echo 24 ;;
+  esac
 }
 
-all="$(awk '!/^#/ && !seen[$1]++ { printf "%s ", $1 }' "$tools_txt")aws-provider govulncheck cfn-lint"
+all="$(awk '!/^#/ && !seen[$1]++ { printf "%s ", $1 }' "$tools_txt")aws-provider govulncheck cfn-lint vite vitest happy-dom node-image"
 for name in $names; do
-  case " $all " in *" $name "*) ;; *) die "there is no $name here. There are: $all" ;; esac
+  case " $all npm-lock " in *" $name "*) ;; *) die "there is no $name here. There are: $all npm-lock" ;; esac
 done
 named=$names
 [ -n "$names" ] || names=$all
@@ -92,6 +106,8 @@ repository() { # <name>
     aws-provider) echo hashicorp/terraform-provider-aws ;;
     betterleaks) echo betterleaks/betterleaks ;;
     golangci-lint) echo golangci/golangci-lint ;;
+    osv-scanner) echo google/osv-scanner ;;
+    oxfmt | oxlint) echo oxc-project/oxc ;;
     rumdl) echo rvben/rumdl ;;
     shellcheck) echo koalaman/shellcheck ;;
     shfmt) echo mvdan/sh ;;
@@ -114,9 +130,24 @@ checksums() { # <name> <version> <URL of the download>
     betterleaks | tflint | tflint-ruleset-aws | vacuum) echo "${3%/*}/checksums.txt" ;;
     golangci-lint) echo "${3%/*}/golangci-lint-$2-checksums.txt" ;;
     rumdl) echo "$3.sha256" ;;
-    shellcheck | shfmt | zizmor) ;;
+    osv-scanner) echo "${3%/*}/osv-scanner_SHA256SUMS" ;;
+    oxfmt | oxlint | shellcheck | shfmt | zizmor) ;;
     terraform) echo "${3%/*}/terraform_$2_SHA256SUMS" ;;
     *) die "nothing here says whether $1 has a list of checksums: add it to scripts/update-versions.sh" ;;
+  esac
+}
+
+# npm_package prints the package of the npm registry that is a tool, or that has its program
+# for a platform, and nothing if it is not from there.
+npm_package() { # <name> [<platform>]
+  local on=${2:-linux_amd64}
+  on=${on%_*}-${on#*_}
+  on=${on/amd64/x64}
+  case $1 in
+    pnpm) echo "@pnpm/exe.$on" ;;
+    tsgolint) echo "@oxlint-tsgolint/$on" ;;
+    typescript) echo "@typescript/typescript-$on" ;;
+    *) case $npm_packages in *" $1 "*) echo "$1" ;; esac ;;
   esac
 }
 
@@ -138,6 +169,14 @@ current() { # <name>
     aws-provider) version=$(only "$tfjson_go" 's/^[[:space:]]*awsProviderVersion = "(.*)"$/\1/p') ;;
     cfn-lint) version=$(only "$ci_yml" 's/^.*pipx install cfn-lint==([^ ]*)$/\1/p') ;;
     govulncheck) version=$(only "$go_vuln" 's/^version=v(.*)$/\1/p') ;;
+    node-image)
+      # With the hash, as an image is made again for corrections in Debian, under the same name.
+      version=$(only "$packages_lib" 's/^node_version=(.*)$/\1/p')@$(only "$packages_lib" 's/^node_image=.*@(sha256:[0-9a-f]{64})$/\1/p')
+      [[ $version =~ ^[0-9.]+@sha256:[0-9a-f]{64}$ ]] || die "cannot find the image of Node in $packages_lib"
+      printf '%s\n' "$version"
+      return 0
+      ;;
+    vite | vitest | happy-dom) version=$(jq -r --arg n "$1" '.dependencies[$n]' "$npm_tools/package.json") ;;
     *) version=$(awk -v name="$1" '$1 == name && !seen[$2]++ { print $2 }' "$tools_txt") ;;
   esac
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version of $1 here is not one version: $version"
@@ -147,18 +186,27 @@ current() { # <name>
 # versions writes the published versions to $work/versions: those of three numbers, so
 # none that comes before a release.
 versions() { # <name>
-  local major latest
+  local major latest npm
+  npm=$(npm_package "$1")
   case $1 in
     cfn-lint)
       fetch https://pypi.org/pypi/cfn-lint/json "$work/pypi"
       jq -r '.releases | to_entries[] | select(.value | any(.yanked | not)) | .key' "$work/pypi" >"$work/tags"
       ;;
     govulncheck) fetch https://proxy.golang.org/golang.org/x/vuln/@v/list "$work/tags" ;;
+    node-image)
+      fetch https://nodejs.org/dist/index.json "$work/node"
+      jq -r '.[].version' "$work/node" >"$work/tags"
+      ;;
+    pnpm | tsgolint | typescript | vite | vitest | happy-dom)
+      fetch "https://registry.npmjs.org/$npm" "$work/npm"
+      jq -r '.versions | to_entries[] | select(.value.deprecated | not) | .key' "$work/npm" >"$work/tags"
+      ;;
     *)
       git ls-remote --refs --tags "https://github.com/$(repository "$1")" >"$work/tags" || die "could not ask for the versions of $1"
       ;;
   esac || die "could not ask for the versions of $1"
-  sed -nE 's#^(.*refs/tags/)?v?([0-9]+\.[0-9]+\.[0-9]+)$#\2#p' "$work/tags" >"$work/versions"
+  sed -nE "s#^(.*refs/tags/)?(${1}_)?v?([0-9]+\.[0-9]+\.[0-9]+)\$#\\3#p" "$work/tags" >"$work/versions"
   [ -s "$work/versions" ] || die "nobody gave a version of $1"
   major=$(stays_at "$1")
   [ -n "$major" ] || return 0
@@ -175,6 +223,9 @@ published() { # <name> <current version> <version>
   local url code
   seconds=
   case $1 in
+    pnpm | tsgolint | typescript | vite | vitest | happy-dom)
+      seconds=$(jq -r --arg v "$3" '.time[$v] | .[:19] + "Z" | fromdate' "$work/npm")
+      ;;
     cfn-lint) seconds=$(jq -r --arg v "$3" '.releases[$v] | map(.upload_time[:19] + "Z" | fromdate) | max' "$work/pypi") ;;
     govulncheck)
       fetch "https://proxy.golang.org/golang.org/x/vuln/@v/v$3.info" "$work/info"
@@ -209,6 +260,10 @@ newest() { # <name> <current version>
   target=$2
   remarks=
   versions "$1"
+  if [ "$1" = node-image ]; then
+    newest_image "$2"
+    return 0
+  fi
   while IFS= read -r version; do
     [ "$version" != "$2" ] || break
     published "$1" "$2" "$version"
@@ -224,6 +279,30 @@ newest() { # <name> <current version>
     target=$version
     break
   done < <(printf '%s\n' "$2" | cat - "$work/versions" | LC_ALL=C sort -Vru)
+}
+
+# newest_image is newest for the image of Node. That of the current version may also have been
+# made again.
+newest_image() { # <current version>@<hash>
+  local version age tag=https://hub.docker.com/v2/repositories/library/node/tags code
+  while IFS= read -r version; do
+    code=$(curl --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 4 \
+      --connect-timeout 20 --max-time 60 --output "$work/image" --write-out '%{http_code}' "$tag/$version-slim") || die "could not ask about $tag/$version-slim"
+    case $code in
+      200)
+        jq -e '(.digest | test("^sha256:[0-9a-f]{64}$")) and (.tag_last_pushed | type == "string")' "$work/image" >/dev/null || die "Docker Hub's answer about node:$version-slim is not what this expects"
+        age=$(($(date +%s) - $(jq -r '.tag_last_pushed[:19] + "Z" | fromdate' "$work/image")))
+        if [ "$now" = yes ] || [ "$age" -ge "$week" ]; then
+          target=$version@$(jq -r .digest "$work/image")
+          return 0
+        fi
+        say "node-image: that of $version is less than a week old, so it waits"
+        ;;
+      404) say "node-image: there is a Node $version, and no image of it yet" ;;
+      *) die "$tag/$version-slim answered $code" ;;
+    esac
+    [ "$version" != "${1%@*}" ] || return 0
+  done < <(printf '%s\n' "${1%@*}" | cat - "$work/versions" | LC_ALL=C sort -Vru)
 }
 
 # --- raising ---
@@ -262,11 +341,19 @@ signed() { # <file> <URL>
 
 # download fetches a file to $work/file and sets hash to its hash, which has to be that of
 # the publisher's list, if there is one.
-download() { # <name> <version> <url>
+download() { # <name> <version> <url> <platform>
   local list listed
   say "downloading $3"
   fetch "$3" "$work/file"
   hash=$(sha256 <"$work/file")
+  # The npm registry has a SHA-512 hash of each file, in base64.
+  if [ -n "$(npm_package "$1")" ]; then
+    fetch "https://registry.npmjs.org/$(npm_package "$1" "$4")" "$work/npm-file"
+    listed=$(jq -r --arg v "$2" --arg url "$3" '.versions[$v].dist | select(.tarball == $url) | .integrity' "$work/npm-file")
+    [ "$listed" = "sha512-$(openssl dgst -sha512 -binary "$work/file" | openssl base64 -A)" ] ||
+      die "$3 is not the file that the npm registry has the hash of: ${listed:-it has none}"
+    return 0
+  fi
   list=$(checksums "$1" "$2" "$3")
   [ -n "$list" ] || return 0
   if [ "$list" != "$(cat "$work/list-of" 2>/dev/null)" ]; then
@@ -287,14 +374,14 @@ raise_tool() { # <name> <current version> <version>
   : >"$work/raised"
   while read -r _ _ platform old_hash member url; do
     url=${url//"$2"/$3}
-    download "$1" "$3" "$url"
+    download "$1" "$3" "$url" "$platform"
     printf '%s\n' "$1 $3 $platform $hash ${member//"$2"/$3} $url" >>"$work/raised"
     if [ "$platform" = linux_amd64 ]; then
       runner_old=$old_hash
       runner_new=$hash
     fi
   done <<<"$lines"
-  [ -n "$(checksums "$1" "$3" x/y)" ] || say "NOT CHECKED: $1 has no list of checksums, so the hashes are those of the files today"
+  [ -n "$(npm_package "$1")" ] || [ -n "$(checksums "$1" "$3" x/y)" ] || say "NOT CHECKED: $1 has no list of checksums, so the hashes are those of the files today"
   if [ "$1" = terraform ]; then
     replace "$pipeline_go" "TerraformVersion = \"$2\"" "TerraformVersion = \"$3\""
     replace "$pipeline_go" "$runner_old" "$runner_new"
@@ -320,7 +407,7 @@ provider_hashes() { # <version>
   local platform
   : >"$work/h1"
   for platform in $platforms; do
-    download aws-provider "$1" "$(provider_url "$1" "$platform")"
+    download aws-provider "$1" "$(provider_url "$1" "$platform")" "$platform"
     h1 "$work/file" >>"$work/h1"
   done
   { LC_ALL=C sort "$work/h1" && sed -nE 's/^([0-9a-f]{64})  .*$/zh:\1/p' "$work/list" | LC_ALL=C sort; } >"$work/hashes"
@@ -337,10 +424,41 @@ raise_provider() { # <current version> <version>
   replace "$provider_test" "\"version\":\"$1\"" "\"version\":\"$2\""
 }
 
+# npm_lock makes the lock file of rdk's npm packages from nothing, with rdk's own settings for
+# pnpm: only the registry, nothing that is less than 7 days old, and no scripts.
+npm_lock() { # <package.json> [<package that may be newer>]
+  local dir=$work/npm-lock pnpm variable keep
+  pnpm=$(internal/pipeline/static/scripts/install-tool.sh pnpm) || die "could not install pnpm"
+  rm -rf -- "$dir"
+  mkdir -- "$dir" "$dir/home"
+  cp "$1" "$dir/package.json"
+  cat "$npm_tools/pnpm-workspace.yaml" >"$dir/pnpm-workspace.yaml"
+  [ -z "${2:-}" ] || printf "minimumReleaseAgeExclude:\n  - '%s'\n" "$2" >>"$dir/pnpm-workspace.yaml"
+  keep=(PATH=/usr/bin:/bin "HOME=$dir/home" CI=true NO_COLOR=1)
+  for variable in HTTPS_PROXY https_proxy NO_PROXY no_proxy SSL_CERT_FILE NODE_EXTRA_CA_CERTS; do
+    [ -z "${!variable:-}" ] || keep+=("$variable=${!variable}")
+  done
+  env -i "${keep[@]}" "$pnpm" -C "$dir" --store-dir "$dir/home/store" install --lockfile-only --ignore-scripts >&2 ||
+    die "pnpm could not make the lock file. If what a package uses is less than 7 days old, wait"
+  awk -f internal/pipeline/static/scripts/typescript/pnpm-lock.awk "$dir/pnpm-lock.yaml" >&2 || die "pnpm made a lock file that rdk's own check refuses"
+}
+
+raise_npm() { # <name> <version>
+  jq --arg n "$1" --arg v "$2" '.dependencies[$n] = $v' "$npm_tools/package.json" >"$work/package.json"
+  if [ "$now" = yes ]; then npm_lock "$work/package.json" "$1@$2"; else npm_lock "$work/package.json"; fi
+  cat "$work/package.json" >"$npm_tools/package.json"
+  cat "$work/npm-lock/pnpm-lock.yaml" >"$npm_tools/pnpm-lock.yaml"
+}
+
 raise() { # <name> <current version> <version>
   case $1 in
     aws-provider) raise_provider "$2" "$3" ;;
     cfn-lint) replace "$ci_yml" "cfn-lint==$2" "cfn-lint==$3" ;;
+    vite | vitest | happy-dom) raise_npm "$1" "$3" ;;
+    node-image)
+      replace "$packages_lib" "node_version=${2%@*}" "node_version=${3%@*}"
+      replace "$packages_lib" "${2#*@}" "${3#*@}"
+      ;;
     govulncheck) replace "$go_vuln" "version=v$2" "version=v$3" ;; # Go's checksum database has the hash
     *) raise_tool "$1" "$2" "$3" ;;
   esac
@@ -352,6 +470,7 @@ raise() { # <name> <current version> <version>
 behind=
 notes=
 for name in $names; do
+  [ "$name" != npm-lock ] || continue
   version=$(current "$name")
   newest "$name" "$version"
   notes+=$remarks
@@ -373,7 +492,7 @@ if [ "$check" = yes ]; then
 fi
 
 [ -z "$notes" ] || printf '%s' "$notes" >&2
-if [ -z "$behind" ]; then
+if [ -z "$behind" ] && [[ " $named" != *" npm-lock "* ]]; then
   say "nothing to raise"
   exit 0
 fi
@@ -392,6 +511,12 @@ while read -r name version target; do
   echo "raised $name from $version to $target"
   raised=yes
 done <<<"$behind"
+if [[ " $named" == *" npm-lock "* ]]; then
+  npm_lock "$npm_tools/package.json"
+  cat "$work/npm-lock/pnpm-lock.yaml" >"$npm_tools/pnpm-lock.yaml"
+  echo "made $npm_tools/pnpm-lock.yaml again"
+  raised=yes
+fi
 [ "$raised" = yes ] || exit 0
 
 cat <<'END'

@@ -53,6 +53,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"cdn":                 "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
 	"queue":               "the kinds `queue` and `policy/queue` are new",
 	"deploy-tests":        "the kind `deploy-tests` is new, and so is `http-api`",
+	"typescript":          "the kind `typescript` is new",
 	"external-api":        "the kinds `external-api` and `deploy-tests` are new",
 	"test-login":          "the kinds `deploy-tests`, `http-api` and `user-pool` are new",
 }
