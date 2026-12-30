@@ -80,14 +80,16 @@ func TestADescriptionIsATagThatS3Takes(t *testing.T) {
 	defer server.Close()
 	dir := filepath.Join(work, apply.ManagedDir, "terraform")
 	writeFiles(t, dir, map[string]string{
-		"test_override.tf.json":     strings.ReplaceAll(sizesOverride, "ENDPOINT", server.URL),
+		"test_override.tf.json":     sizesOverride,
 		"template_override.tf.json": `{"module": {"template": {"description": "a $${b} %%{c}"}}}`,
 	})
 	tf := terraformBinary(t)
 	initTerraform(t, tf, dir)
 	runTerraform(t, tf, dir, "workspace", "new", "dev")
-	runTerraform(t, tf, dir, "plan", "-input=false", "-no-color", "-refresh=false", "-out=p.tfplan",
-		"-var-file=environments/dev.tfvars.json", "-var-file="+filepath.Join(work, "deployment.json"))
+	if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-refresh=false", "-out=p.tfplan",
+		"-var-file=environments/dev.tfvars.json", "-var-file="+filepath.Join(work, "deployment.json")); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 	out, err := terraformOutput(terraformCommand(tf, dir, "show", "-json", "p.tfplan"))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)

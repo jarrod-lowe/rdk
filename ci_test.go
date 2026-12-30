@@ -130,4 +130,8 @@ func TestCIRunsEveryPartOfTheTests(t *testing.T) {
 			}
 		}
 	}
+	// See slowTests: one more, and a test there may have to wait for minutes. The first has two halves.
+	if n := len(slowTests[4]); n > 3 || slices.Contains(otherTests, 4) {
+		t.Errorf("part 4 has %d of these tests, want 3 at most, and none that is not listed", n)
+	}
 }
