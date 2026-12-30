@@ -103,6 +103,11 @@ type Auth struct {
 	// calls of a document have the same Pool.
 	Pool, Scope     string
 	PoolAt, ScopeAt Place
+	// Reason, RequestsPerSecond and Burst are only of AuthOpen: why anyone may make the call, and
+	// how many requests it takes. Reason is never empty then. The other two are 0 if the document
+	// leaves them to the API's settings.
+	Reason                   string
+	RequestsPerSecond, Burst int
 	// Unknown is only of a document that an API publishes: why there is no Check.
 	Unknown Unknown
 }
@@ -129,7 +134,10 @@ const AuthIAM AuthCheck = "iam"
 // AuthToken is AWS's own check of a login token of one of the project's user pools.
 const AuthToken AuthCheck = "token"
 
-var authChecks = []string{string(AuthIAM), string(AuthToken)}
+// AuthOpen is no check: anyone may make the call. Only a call that names a scheme with it has it.
+const AuthOpen AuthCheck = "open"
+
+var authChecks = []string{string(AuthIAM), string(AuthToken), string(AuthOpen)}
 
 // Place is where something is in the document.
 type Place struct {

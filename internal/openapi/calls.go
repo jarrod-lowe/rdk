@@ -29,6 +29,7 @@ func (r *reader) calls() []Call {
 	var calls []Call
 	shapes := map[string]*node{}
 	checks := map[string]AuthCheck{} // of the first call of each function; "" once one differs
+	r.checkTop()
 	for _, entry := range r.pathItems() {
 		path := r.path(entry)
 		if path != nil {
@@ -72,7 +73,14 @@ func (r *reader) calls() []Call {
 				checks[c.Function] = c.Auth.Check
 			} else if first != "" && first != c.Auth.Check {
 				checks[c.Function] = ""
-				r.reportOnce(op, RuleCallers, fmt.Sprintf("the function %q answers a call with the check %s already, and this call has the check %s: a function has one kind of caller", c.Function, first, c.Auth.Check),
+				was, is := "a call with the check "+string(first), "this call has the check "+string(c.Auth.Check)
+				if first == AuthOpen {
+					was = "a call that anyone may make"
+				}
+				if c.Auth.Check == AuthOpen {
+					is = "anyone may make this call"
+				}
+				r.reportOnce(op, RuleCallers, fmt.Sprintf("the function %q answers %s already, and %s: a function has one kind of caller", c.Function, was, is),
 					"name another function for one of the two, with "+functionKey+"; they can share Go packages")
 			}
 		}
@@ -101,8 +109,11 @@ func (r *reader) call(entry, item, op *node, path []segment) Call {
 		Description: cmp.Or(op.textOf("description"), op.textOf("summary")), At: place(op),
 	}
 	c.OperationID, c.GoName = r.operationID(op)
-	if len(path) > 0 && path[len(path)-1].catchAll {
-		c.CatchAll = true
+	c.CatchAll = len(path) > 0 && path[len(path)-1].catchAll
+	if c.Auth.Check == AuthOpen {
+		r.checkOpenCall(op, c)
+	}
+	if c.CatchAll {
 		return c
 	}
 	c.Parameters = r.parameters(item, op, path)
@@ -143,7 +154,8 @@ const secureHint = "write security: [{<scheme>: []}] with a scheme of components
 
 // auth is the check of op's caller. Nothing may be open by accident: every way to write
 // that a call needs no check, or that rdk could take for a check that it does not make, is
-// an error, and an empty Auth comes only with one.
+// an error, and an empty Auth comes only with one. The one way to open a call is that it names a
+// scheme with x-rdk-auth: open itself (DD-56).
 func (r *reader) auth(op *node) Auth {
 	if r.published {
 		return r.publishedAuth(op)
@@ -182,6 +194,9 @@ func (r *reader) auth(op *node) Auth {
 			bad(way, "the entry asks for more than one scheme, and a route of AWS has one check", "keep one scheme")
 		}
 		for _, use := range way.items {
+			if security.parent == r.root && r.isOpen(use) {
+				continue // checkTop has reported it
+			}
 			auth = r.scheme(use)
 		}
 	}
@@ -212,6 +227,12 @@ func (r *reader) scheme(use *node) Auth {
 		return Auth{Check: check}
 	case AuthToken:
 		return r.token(scheme, use)
+	case AuthOpen:
+		if !use.is(listNode) || len(use.items) > 0 {
+			r.reportOnce(use, RuleSecurity, "an open scheme has no scopes, as nobody is checked for them", "write an empty list: []; or name a scheme with "+authKey+": token, if the call is not for anyone")
+			return Auth{}
+		}
+		return r.open(scheme)
 	}
 	return Auth{}
 }
@@ -268,7 +289,7 @@ func (r *reader) authCheck(ext *node) AuthCheck {
 	if ext.is(stringNode) && slices.Contains(authChecks, ext.text) {
 		return AuthCheck(ext.text)
 	}
-	r.reportOnce(ext, RuleSecurity, "rdk has no such check of the caller", "write "+authKey+": "+strings.Join(authChecks, " or "))
+	r.reportOnce(ext, RuleSecurity, "rdk has no such check of the caller", "write "+authKey+": "+strings.Join(authChecks, " or ")+"; open lets anyone in, on purpose")
 	return ""
 }
 
