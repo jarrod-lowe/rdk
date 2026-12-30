@@ -1,0 +1,6 @@
+kind: deploy-tests
+name: smoke
+description: Checks after each deployment that the API answers at its name
+connections:
+  core:
+    - calls: [countNotes]

@@ -103,7 +103,7 @@
     "nightly": {
       "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
-        "CORE_URL": "${module.core.url}"
+        "CORE_URL": "${module.core.aws_url}"
       },
       "description": "Labels the threads of the day",
       "environment": "${var.environment}",
@@ -160,7 +160,7 @@
     "sender": {
       "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
-        "CORE_URL": "${module.core.url}"
+        "CORE_URL": "${module.core.aws_url}"
       },
       "description": "Sends the messages that go by email",
       "environment": "${var.environment}",

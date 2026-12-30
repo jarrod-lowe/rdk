@@ -38,9 +38,11 @@ type fakeDomains struct {
 	pools        *fakePools
 	envAccount   string
 	zoneAccount  string
-	certificates map[string]string    // by ARN: the name
-	records      map[string]fakeEntry // by name and type
-	sessions     []url.Values         // each AssumeRole
+	region       string                // the one Region where a certificate is of use
+	usedBy       func(arn string) bool // whether something beside the pools has a certificate
+	certificates map[string]string     // by ARN: the name
+	records      map[string]fakeEntry  // by name and type
+	sessions     []url.Values          // each AssumeRole
 	made         int
 	asked        map[string]bool
 	calls        []string // each change
@@ -60,7 +62,7 @@ type fakeEntry struct {
 }
 
 func newFakeDomains(zoneAccount string) *fakeDomains {
-	return &fakeDomains{pools: newFakePools(), envAccount: domainEnvAccount, zoneAccount: zoneAccount, certificates: map[string]string{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
+	return &fakeDomains{pools: newFakePools(), envAccount: domainEnvAccount, zoneAccount: zoneAccount, region: "us-east-1", certificates: map[string]string{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
 }
 
 // signedFor is the access key, Region and service in a request's signature.
@@ -95,7 +97,7 @@ func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/2013-04-01/"):
 		f.route53(w, r, account, session, raw)
 	case strings.HasPrefix(target, "CertificateManager."):
-		if signed[2] != "us-east-1" || account != f.envAccount {
+		if signed[2] != f.region || account != f.envAccount {
 			f.problems = append(f.problems, fmt.Sprintf("a certificate in %s, in the account %s", signed[2], account))
 		}
 		f.certificate(w, strings.TrimPrefix(target, "CertificateManager."), raw)
@@ -143,7 +145,7 @@ func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []by
 	switch action {
 	case "RequestCertificate":
 		f.made++
-		arn = fmt.Sprintf("arn:aws:acm:us-east-1:%s:certificate/%d", f.envAccount, f.made)
+		arn = fmt.Sprintf("arn:aws:acm:%s:%s:certificate/%d", f.region, f.envAccount, f.made)
 		f.certificates[arn] = text(in["DomainName"])
 		tags, _ := json.Marshal(in["Tags"])
 		f.calls = append(f.calls, fmt.Sprintf("RequestCertificate %s by %s %s", in["DomainName"], in["ValidationMethod"], tags))
@@ -173,6 +175,9 @@ func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []by
 			}
 		}
 		f.pools.mu.Unlock()
+		if f.usedBy != nil && f.usedBy(arn) {
+			f.problems = append(f.problems, "a certificate goes that is in use")
+		}
 		delete(f.certificates, arn)
 	default:
 		f.problems = append(f.problems, "not known here: "+action)

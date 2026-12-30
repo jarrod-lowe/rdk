@@ -148,6 +148,7 @@ Resources:
       - sqs:List*
       Resource:
       - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+      - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
       - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
       - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-${Environment}-*
@@ -834,6 +835,7 @@ Resources:
         - sqs:UntagQueue
         Resource:
         - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
+        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
         - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
         - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
@@ -854,7 +856,9 @@ Resources:
         - apigateway:DELETE
         - apigateway:PATCH
         - apigateway:POST
-        Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+        Resource:
+        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
         Condition:
          ForAllValues:StringEquals:
           apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
@@ -1187,7 +1191,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "29"
+  Value: "36"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1201,4 +1205,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "9d94e5430f8c419c20e34a29d9c991e614ac4f061ffb5d138154caa054710692"
+  Value: "419eac5e3c6851578a99a5a7e98379695ef72b97c9c7ea63212f18791d6e42ca"

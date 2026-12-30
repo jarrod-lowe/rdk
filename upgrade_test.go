@@ -35,6 +35,7 @@ const previousRdk = "v0.5.13"
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
+	"api-names":          "the kind `dns-zone` is new, and so is a name for an `http-api`",
 	"cdn":                "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
 	"cors":               "`cors_origins`, of a bucket and of an `http-api`, is new",
 	"dashboard":          "the kind `dashboard` is new",
