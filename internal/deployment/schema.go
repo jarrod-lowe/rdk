@@ -15,6 +15,16 @@ const DefaultStatePrefix = "rdk-terraform-state"
 // the only profile so far.
 const DefaultStateProfile = "standard"
 
+// The types of a zone (DD-55): how the pipeline reaches it.
+const (
+	ZoneRoute53 = "route53"
+	ZoneByRole  = "by-role"
+	ZoneNone    = "none"
+)
+
+// maxDomain is the longest name in DNS, written without a dot at the end.
+const maxDomain = 253
+
 // MaxReviewers is GitHub's limit on required reviewers per environment.
 const MaxReviewers = 6
 
@@ -26,7 +36,13 @@ const (
 	// alarmTopicPattern leaves no room for a topic that ends in .fifo, which CloudWatch
 	// cannot send to, nor for the ARN of a subscription.
 	alarmTopicPattern = `^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$`
-	reviewerPattern   = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`
+	// zoneIDPattern is a Route 53 hosted zone's ID, without /hostedzone/ before it.
+	zoneIDPattern = `^Z[A-Z0-9]{1,31}$`
+	// roleARNPattern leaves out a role of AWS's own services, which nobody can assume.
+	roleARNPattern  = `^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$`
+	domainPattern   = `^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`
+	domainHint      = "a domain name in lowercase letters, digits, dashes and dots, with no dot at the end, such as example.com"
+	reviewerPattern = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`
 )
 
 // Schema returns the deployment file's field metadata. Like a kind's, it is
@@ -74,7 +90,7 @@ func Schema() schema.Kind {
 				Description: "The data of each environment, by environment name. The file must have an entry for every environment defined, and no others.",
 				Example:     "{ dev: { region: ap-southeast-2 }, prod: { region: ap-southeast-2, reviewers: [alice] } }",
 				Item: &schema.Field{Type: schema.ObjectType,
-					Description: "One environment's region, reviewers and topic for alarms.",
+					Description: "One environment's region, reviewers, topic for alarms and domains.",
 					Example:     "{ region: ap-southeast-2, reviewers: [alice] }",
 					Fields: []schema.Field{
 						{Name: "region", Type: schema.StringType, Required: true,
@@ -98,7 +114,45 @@ func Schema() schema.Kind {
 							PatternHint: "the ARN of a standard SNS topic, such as arn:aws:sns:ap-southeast-2:111111111111:on-call; a FIFO topic cannot get alarms",
 							Description: "The ARN of the SNS topic that this environment's alarms go to, if you have one already. It must be a standard topic in the environment's own region, and can be in another account, whose owner then has to let CloudWatch in this account publish to it. Without it, alarms go to rdk-alarms, which bootstrap.sh makes in each account and region.",
 							Example:     "arn:aws:sns:ap-southeast-2:111111111111:on-call"},
+						{Name: "dns_zones", Type: schema.MapType,
+							Description: "What each zone is in this environment, by the name of its definition (kind: dns-zone). The file must have an entry for every zone defined, and no others.",
+							Example:     "{ main: { type: route53, domain: test.example.com } }",
+							Item:        zoneField()},
 					}}},
 		},
 	}
+}
+
+// zoneField is one zone in one environment. Which settings go with which type is checkZones' to say.
+func zoneField() *schema.Field {
+	role := func(name, does, example string) schema.Field {
+		return schema.Field{Name: name, Type: schema.StringType, Pattern: roleARNPattern,
+			PatternHint: "the ARN of an IAM role, such as " + example,
+			Description: "For the type by-role: the ARN of the role that " + does + " the zone. It cannot be the other one, nor a role that this project makes.",
+			Example:     example}
+	}
+	domain := func(description, example string) schema.Field {
+		return schema.Field{Name: "domain", Type: schema.StringType, MaxLen: maxDomain, Pattern: domainPattern, PatternHint: domainHint, Description: description, Example: example}
+	}
+	name := domain("One full name.", "signin.example.com")
+	name.Name, name.Required = "", true
+	return &schema.Field{Type: schema.ObjectType,
+		Description: "One zone in this environment.",
+		Example:     "{ type: route53, domain: test.example.com }",
+		Fields: []schema.Field{
+			{Name: "type", Type: schema.StringType, Required: true, Choices: []string{ZoneRoute53, ZoneByRole, ZoneNone},
+				Description: "What the zone is. route53 is a Route 53 zone in the environment's own account, and by-role one that is reached through two roles, usually in another account. none is no domain: AWS's own addresses stay, and rdk apply says so each time.",
+				Example:     ZoneRoute53},
+			domain("What the names end in: a name asked for as login is then login.<domain>. It is the zone's own name, or one inside it. The types route53 and by-role need it.", "test.example.com"),
+			{Name: "zone_id", Type: schema.StringType, Pattern: zoneIDPattern,
+				PatternHint: "the ID of a Route 53 hosted zone, such as Z0123456789ABCDEFGHIJ",
+				Description: "The zone's ID in Route 53. For route53 only if bootstrap.sh finds several zones. For by-role always, unless rdk's own template made the two roles.",
+				Example:     "Z0123456789ABCDEFGHIJ"},
+			role("read_role", "a plan uses to read", "arn:aws:iam::111122223333:role/dns-read"),
+			role("write_role", "a deployment uses to change", "arn:aws:iam::111122223333:role/dns-write"),
+			{Name: "names", Type: schema.MapType,
+				Description: "Full names that do not follow the pattern, by the name that was asked for.",
+				Example:     "{ login: signin.example.com }",
+				Item:        &name},
+		}}
 }

@@ -35,15 +35,17 @@ type AccountStack struct {
 
 // OutputEnvironment is one environment's resolved data.
 type OutputEnvironment struct {
-	Account         string            `json:"account"`
-	AccountName     string            `json:"account_name"`
-	AlarmTopic      string            `json:"alarm_topic"` // always a full ARN
-	ApplyRoleARN    string            `json:"apply_role_arn"`
-	PlanRoleARN     string            `json:"plan_role_arn"`
-	Region          string            `json:"region"`
-	Reviewers       []string          `json:"reviewers"`
-	StackParameters map[string]string `json:"stack_parameters"` // the roles stack's
-	StateBucket     string            `json:"state_bucket"`
+	Account      string `json:"account"`
+	AccountName  string `json:"account_name"`
+	AlarmTopic   string `json:"alarm_topic"` // always a full ARN
+	ApplyRoleARN string `json:"apply_role_arn"`
+	// DNSZones is each zone by the name of its definition, with the full names in use.
+	DNSZones        map[string]OutputZone `json:"dns_zones"`
+	PlanRoleARN     string                `json:"plan_role_arn"`
+	Region          string                `json:"region"`
+	Reviewers       []string              `json:"reviewers"`
+	StackParameters map[string]string     `json:"stack_parameters"` // the roles stack's
+	StateBucket     string                `json:"state_bucket"`
 }
 
 // ManagedPath is the output's path under the managed directory:
@@ -95,11 +97,15 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		}
 		out.Environments[envName] = OutputEnvironment{
 			Account: e.Account, AccountName: e.AccountName,
-			AlarmTopic:      alarmTopic(e),
-			ApplyRoleARN:    pipeline.RoleARN(e.Region, e.Account, env.ApplyRole),
-			PlanRoleARN:     pipeline.RoleARN(e.Region, e.Account, env.PlanRole),
-			Region:          e.Region,
-			Reviewers:       reviewers,
+			AlarmTopic:   alarmTopic(e),
+			DNSZones:     outputZones(e),
+			ApplyRoleARN: pipeline.RoleARN(e.Region, e.Account, env.ApplyRole),
+			PlanRoleARN:  pipeline.RoleARN(e.Region, e.Account, env.PlanRole),
+			Region:       e.Region,
+			Reviewers:    reviewers,
+			// SEAM (DD-55): DNSStackParameters(e) has the values of the roles stack's DnsZoneArns, DnsNames,
+			// DnsProofNames, CertificateNames, DnsReadRoles, DnsWriteRoles and DnsZoneIds. They go in here
+			// once bootstrap.RolesParametersMap and roles.yaml have those parameters.
 			StackParameters: bootstrap.RolesParametersMap(spec, env),
 			StateBucket:     bootstrap.StateBucketName(d.StatePrefix, e.Account, e.Region),
 		}

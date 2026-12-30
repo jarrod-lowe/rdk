@@ -13,6 +13,7 @@ import (
 // account name its definition uses.
 type View struct {
 	Environments []ViewEnvironment
+	Zones        []ViewZone
 }
 
 // ViewEnvironment is one environment definition.
@@ -28,7 +29,7 @@ type ViewEnvironment struct {
 // and the key. Several environments may use one account name, which is
 // reported once, and two names may share a number. The result is in a fixed
 // order (missing accounts, unused accounts, missing environments, unknown
-// environments, topics for alarms, each by name) whatever the order of the view.
+// environments, topics for alarms, zones, each by name) whatever the order of the view.
 func Check(f File, v View) []diag.Diagnostic {
 	used := map[string]bool{}    // account name -> an environment uses it
 	defined := map[string]bool{} // environment name -> defined
@@ -89,7 +90,7 @@ func Check(f File, v View) []diag.Diagnostic {
 			out = append(out, d)
 		}
 	}
-	return out
+	return append(out, checkZones(f, v)...)
 }
 
 // alarmTopicBad is the diagnostic for a topic for alarms that is not in its environment's region

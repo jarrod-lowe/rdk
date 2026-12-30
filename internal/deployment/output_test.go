@@ -67,6 +67,7 @@ func TestOutputContent(t *testing.T) {
 			"dev": map[string]any{
 				"account_name": "nonprod", "account": "123456789012", "region": "ap-southeast-2",
 				"alarm_topic":    "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
+				"dns_zones":      map[string]any{},
 				"plan_role_arn":  "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
 				"apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
 				"state_bucket":   "acme-state-123456789012-ap-southeast-2-an",
