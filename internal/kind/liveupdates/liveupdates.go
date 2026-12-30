@@ -219,6 +219,9 @@ func (Kind) NameInputs() []string { return []string{"errors_alarm_name", "name",
 // MakesAlarms: there is always one, for AWS's own errors.
 func (Kind) MakesAlarms(map[string]any) bool { return true }
 
+// ShownOnDashboard marks the module as one that says what the dashboard shows of live updates.
+func (Kind) ShownOnDashboard() {}
+
 // NameNeeds is the name of the API and its namespace, that of the role with which AppSync calls
 // the function, and that of the alarm. The data source's name is the first, with underscores, as
 // AWS takes no dashes there.

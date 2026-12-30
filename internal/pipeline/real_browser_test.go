@@ -34,6 +34,7 @@ import (
 const goodPage = `<!doctype html><title>x</title><link rel="stylesheet" href="/a.css"><body><script type="module" src="/a.js"></script>`
 
 // site is what the server for the browser answers, by host and path. Each host is a site.
+// Tests that run side by side read it, so none may change it.
 var site = map[string]string{
 	"good.test/":      goodPage,
 	"good.test/a.js":  `const answer = await fetch("https://api.test:PORT/v1"); document.body.append(await answer.text());`,
@@ -44,6 +45,9 @@ var site = map[string]string{
 	"missing.test/":   `<!doctype html><title>x</title><body>hello<script src="/gone.js"></script>`,
 	"calls.test/":     `<!doctype html><title>x</title><body>hello<script>fetch("https://other.test:PORT/").catch(() => {})</script>`,
 	"other.test/":     "nobody may see this",
+	"flaky.test/":     "hello",
+	"skipped.test/":   "hello",
+	"types.test/":     "hello",
 }
 
 // browserRepo is a repository with a definition of browser tests for each of these, whose site is
@@ -243,7 +247,6 @@ func TestRealBrowserTestsOfTheUser(t *testing.T) {
 	t.Parallel()
 	s, outputs := browserRepo(t, "good", "flaky", "skipped", "types")
 	const imports = `import { expect, test } from "../../rdk-managed/browser-tests/rdk.ts";` + "\n"
-	site["flaky.test/"], site["skipped.test/"], site["types.test/"] = "hello", "hello", "hello"
 	s.write("browser-tests/good/.env", "planted")
 	s.write("browser-tests/good/help/page.ts", "export const path: string = \"/\";\n")
 	s.write("browser-tests/good/closed.spec.ts", imports+`import { existsSync, readdirSync, writeFileSync } from "node:fs";
