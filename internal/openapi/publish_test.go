@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -260,6 +261,42 @@ func TestACallWithAnyMethodIsPublishedForEach(t *testing.T) {
 }
 
 // A path item that a path refers to is written out where it is.
+// OpenAPI 3.0 allows a scope only for OAuth and OpenID Connect, and 3.1 for every scheme.
+func TestTheScopeOfALoginToken(t *testing.T) {
+	const paths = `  /a: {get: {operationId: a, description: Reads it., responses: {"200": {description: d}}}, put: {operationId: b, security: [{login: [admin]}], responses: {"200": {description: d}}}}
+  /b:
+    x-amazon-apigateway-any-method: {operationId: c, security: [{aws: []}], x-rdk-function: jobs, responses: {"200": {description: d}}}`
+	for version, want := range map[string][]string{
+		"3.0.3": {"Reads it.\n\nThe login token needs the scope api. []", "The login token needs the scope admin. []", "[]"},
+		"3.1.0": {"Reads it. [api]", " [admin]", "[api]"},
+	} {
+		d := mustParse(t, document(version, "security: [{login: [api]}]\nx-rdk-function: mail", paths, ""))
+		type operation struct {
+			Description string
+			Security    []map[string][]string
+		}
+		var got struct {
+			Security []map[string][]string
+			Paths    map[string]map[string]operation
+		}
+		if err := json.Unmarshal(d.Published, &got); err != nil {
+			t.Fatal(err)
+		}
+		a, b, c := got.Paths["/a"]["get"], got.Paths["/a"]["put"], got.Paths["/b"]["post"]
+		scopes := a.Security // get has none of its own
+		if scopes == nil {
+			scopes = got.Security
+		}
+		have := []string{fmt.Sprint(a.Description, " ", scopes[0]["login"]), fmt.Sprint(b.Description, " ", b.Security[0]["login"]), fmt.Sprint(got.Security[0]["login"])}
+		if diff := cmp.Diff(want, have); diff != "" {
+			t.Errorf("%s (-want +got):\n%s", version, diff)
+		}
+		if c.Description != "" || len(c.Security[0]["aws"]) != 0 {
+			t.Errorf("%s: a call for roles is %+v", version, c)
+		}
+	}
+}
+
 func TestASharedPathItemIsPublished(t *testing.T) {
 	d := mustParse(t, document("3.1.0", secure, "  /a: {$ref: '#/components/pathItems/A'}", "  pathItems: {A: {x-rdk-function: a, x-amazon-apigateway-any-method: "+op("a")+"}}"))
 	if got := publishedAgain(t, d).Calls; len(got) != 7 || got[0].Path != "/a" || d.PublishedBy != "a" {

@@ -801,8 +801,9 @@ it, also without a login or any access to AWS.
 - **It has nothing of rdk's in it.** Every `x-*` key is taken out, so it does not name your functions or user pools. **Descriptions and
   examples stay, so put no secrets in them.**
 - **It is plain OpenAPI.** A call that takes any method is there once for each method, as `otherGet`, `otherPost` and so on. A signed call
-  has the scheme `aws4-hmac-sha256`, and a call for logins `bearer`, with its scope. Only `{path+}` is AWS's own, as OpenAPI has no
-  word for the rest of a path.
+  has the scheme `aws4-hmac-sha256`, and a call for logins `bearer`, with its scope. OpenAPI 3.0
+  has no place for that scope, so there the call's description says it. Only `{path+}` is AWS's own, as OpenAPI has no word for the rest
+  of a path.
 - **The same file is in your repository,** as `rdk-managed/openapi/<name of the API>.json`.
 - **It takes 1 request a second,** and 10 at one moment, so a flood of requests for it does not use up what the API takes. rdk's code
   answers it in the function of the document's first call, before any of your code gets the request.

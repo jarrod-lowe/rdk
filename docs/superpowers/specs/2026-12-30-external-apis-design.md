@@ -37,7 +37,7 @@ Every `http-api` gets one more route, `GET /openapi.json`, which rdk adds and an
 
 - **Anyone can read it, without signing in.** A client's developer may have no AWS access at all. Every other call still needs a role or a login.
 - **It is redacted.** Every `x-*` key is removed, so it doesn't name your functions or user pools. Descriptions and examples stay in, so don't put secrets in them.
-- **It is standard OpenAPI.** A call that takes any method is written out once for each method, with an `operationId` for each, such as `otherGet` and `otherPost`. The one thing left that isn't standard is AWS's `{path+}`, for a variable that takes the rest of a path. OpenAPI has no form for that. A link (`links`) to a call that takes any method is refused, as it could mean any of them.
+- **It is standard OpenAPI.** A call that takes any method is written out once for each method, with an `operationId` for each, such as `otherGet` and `otherPost`. The one thing left that isn't standard is AWS's `{path+}`, for a variable that takes the rest of a path. OpenAPI has no form for that. A link (`links`) to a call that takes any method is refused, as it could mean any of them. In OpenAPI 3.0, where only OAuth and OpenID Connect can have a scope, the scope of a login token is in the call's description.
 - **It has its own request limit**, 1 a second with bursts of 10, so that a flood of requests for it can't use up the API's own limit.
 - **No new function is made.** rdk's own code answers it in the function that has the document's first call, before any of your code runs.
 - **The path is reserved.** `rdk apply` refuses a document that has its own call there.
