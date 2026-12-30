@@ -86,23 +86,35 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `
 paths:
   /types/{type}/accounts/{acct}/messages:prepare:
+    # AWS takes a verb after a colon.
+    x-lint-ignore: paths-kebab-case
     parameters:
-      - { name: type, in: path, required: true, description: What kind of message, schema: { type: string, maxLength: 64 }, example: email }
-      - { name: acct, in: path, required: true, description: The account, schema: { type: string, maxLength: 64 }, example: a1 }
+      - { name: type, in: path, required: true, description: What kind of message, schema: { type: string, pattern: "^[a-z]+$", maxLength: 64 }, example: email }
+      - { name: acct, in: path, required: true, description: The account, schema: { type: string, pattern: "^[a-z0-9]+$", maxLength: 64 }, example: a1 }
     post:
       operationId: prepareMessage
       summary: Begin to add a message
+      tags: [threads]
       x-rdk-function: ingest
       security: [{ aws: [] }]
-      responses: { "204": { description: Ready }, "403": { description: You may not } }
+      responses:
+        "204": { description: Ready }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
   /types/{type}/addresses:resolve:
-    parameters: [{ name: type, in: path, required: true, description: What kind of message, schema: { type: string, maxLength: 64 }, example: email }]
+    # As above.
+    x-lint-ignore: paths-kebab-case
+    parameters: [{ name: type, in: path, required: true, description: The kind of address, schema: { type: string, pattern: "^[a-z]+$", maxLength: 64 }, example: email }]
     post:
       operationId: resolveAddresses
       summary: Which account has an address
+      tags: [threads]
       x-rdk-function: ingest
       security: [{ aws: [] }]
-      responses: { "204": { description: Found }, "403": { description: You may not } }
+      responses:
+        "204": { description: Found }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
 `, 1)
 	work := t.TempDir()
 	writeFiles(t, work, files)

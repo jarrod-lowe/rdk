@@ -12,6 +12,7 @@
       "properties": {
         "Body": {
           "items": {
+            "pattern": "^.*$",
             "type": "string"
           },
           "type": "array"
@@ -22,10 +23,36 @@
       ],
       "type": "object"
     },
+    "reply.ListNotes401": {
+      "type": "object"
+    },
     "reply.ListNotes403": {
       "type": "object"
     },
+    "reply.ListNotes429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "request.ListNotes": {
+      "type": "object"
+    },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
       "type": "object"
     }
   },

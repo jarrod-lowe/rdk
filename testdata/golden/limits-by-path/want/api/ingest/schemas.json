@@ -14,20 +14,44 @@
     "reply.PrepareMessage403": {
       "type": "object"
     },
+    "reply.PrepareMessage429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "reply.ResolveAddresses204": {
       "type": "object"
     },
     "reply.ResolveAddresses403": {
       "type": "object"
     },
+    "reply.ResolveAddresses429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "request.PrepareMessage": {
       "properties": {
         "Acct": {
           "maxLength": 64,
+          "pattern": "^[a-z0-9]+$",
           "type": "string"
         },
         "Type": {
           "maxLength": 64,
+          "pattern": "^[a-z]+$",
           "type": "string"
         }
       },
@@ -41,11 +65,24 @@
       "properties": {
         "Type": {
           "maxLength": 64,
+          "pattern": "^[a-z]+$",
           "type": "string"
         }
       },
       "required": [
         "Type"
+      ],
+      "type": "object"
+    },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
       ],
       "type": "object"
     }
