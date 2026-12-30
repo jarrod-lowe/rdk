@@ -329,6 +329,84 @@ func TestRealTypeScriptMistakes(t *testing.T) {
 	})
 }
 
+const oneAppWithSettings = `{"checks": ["ts-lint", "ts-test", "ts-vuln"], "typescript": [{"name": "web", "settings": true}]}`
+
+// withSample gives the starter settings, and a page with marks for them.
+func (s *sandbox) withSample() {
+	s.t.Helper()
+	page := s.file(filepath.Join(s.repo, "typescript/web/index.html"))
+	s.commit(map[string]string{"rdk-managed/pipeline/checks.json": oneAppWithSettings, "typescript/web/settings.sample.json": sampleSettings,
+		"typescript/web/index.html": replaceOnce(s.t, page, "  </head>", `    <meta name="settings" content="{{settings_file}}" />
+    <meta name="limit" content="{{settings.api}} {{settings.login.scopes}}" />
+  </head>`)})
+}
+
+func TestRealSettings(t *testing.T) {
+	t.Parallel()
+	needBox(t)
+	s := app(t)
+	s.withSample()
+	s.wants("ts-lint", true, "the format, the rules and the types are right: web")
+	s.ts("build")
+	page := s.built()["index.html"]
+	for _, mark := range []string{`<meta name="settings" content="{{settings_file}}"`, `<meta name="limit" content="{{settings.api}} {{settings.login.scopes}}"`} {
+		if !strings.Contains(page, mark) {
+			t.Errorf("the build did not leave %s:\n%s", mark, page)
+		}
+	}
+	if len(s.built()) != 4 {
+		t.Errorf("the sample is in the build: %v", slices.Sorted(maps.Keys(s.built())))
+	}
+
+	// Vite puts such a script in a file of its own, where nothing is filled in.
+	source := s.file(filepath.Join(s.repo, "typescript/web/index.html"))
+	s.write("typescript/web/index.html", replaceOnce(t, source, "  </head>", "    <script type=\"module\">console.log(\"{{settings.login.client_id}}\");</script>\n  </head>"))
+	if code, out := s.run("typescript.sh", "build"); code == 0 || !strings.Contains(out, "the build of web changed these marks in index.html, so that the deploy could not fill them in: {{settings.login.client_id}}.") {
+		t.Errorf("%d\n%s", code, out)
+	}
+}
+
+func TestRealSettingsMistakes(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		sample, mark string
+		settings     bool
+		says         []string // or none if it passes
+	}{
+		"a mark that nothing fills in": {`{"a": "b"}`, "{{settings.c}}", true, []string{"{{settings.c}} cannot be filled in: there is no such field"}},
+		"a mark of another type":       {`{"a": 1}`, "{{settings.a}}", true, []string{"{{settings.a}} cannot be filled in: it is neither a text nor a list of texts"}},
+		"a mark that is none":          {`{"a": "b"}`, "{{a}}", true, []string{"this is no mark of rdk's: {{a}}"}},
+		"no object":                    {`["a"]`, "", true, []string{"typescript/web/settings.sample.json is not one JSON object"}},
+		"no JSON":                      {`{a: 1}`, "", true, []string{"typescript/web/settings.sample.json is not one JSON object"}},
+		"no sample":                    {"", "", true, []string{"there is no file typescript/web/settings.sample.json"}},
+		"no settings_source":           {"", "{{settings_file}}", false, []string{"nothing fills in {{settings_file}}, as the definition has no settings_source"}},
+		"braces of something else":     {"", "{{name}}", false, nil},
+		"an empty sample":              {"{}\n", "", true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := app(t)
+			files := map[string]string{"typescript/web/index.html": replaceOnce(t, s.file(filepath.Join(s.repo, "typescript/web/index.html")), "  </head>", "    <meta name=\"x\" content=\""+tt.mark+"\" />\n  </head>")}
+			if tt.settings {
+				files["rdk-managed/pipeline/checks.json"] = oneAppWithSettings
+			}
+			if tt.sample != "" {
+				files["typescript/web/settings.sample.json"] = tt.sample
+			}
+			s.commit(files)
+			if tt.says != nil {
+				s.wants("ts-lint", false, append(tt.says, "is not right: web")...)
+				return
+			}
+			says := []string{"the types are right: web"}
+			if tt.sample != "" {
+				says = append(says, "typescript/web/settings.sample.json is empty")
+			}
+			s.wants("ts-lint", true, says...)
+		})
+	}
+}
+
 // A lock file that somebody changed by hand. The text is right in each, so only pnpm, which asks
 // the registry, can tell.
 func TestRealLockFilesThatLie(t *testing.T) {
