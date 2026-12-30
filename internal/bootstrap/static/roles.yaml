@@ -575,8 +575,8 @@ Resources:
                 aws:RequestTag/rdk:project: !Sub ${Project}
                 aws:RequestTag/rdk:environment: !Sub ${Environment}
           # An API's ARN has only an id, so its tags hold it. Making one, or a namespace, also needs its
-          # TagResource, for which this expects AWS to count the tags in the request, as it does to
-          # make a namespace (measured). To ask for none would let this role take over any untagged
+          # TagResource, for which AWS counts the tags in the request, as it does to make a
+          # namespace (measured). To ask for none would let this role take over any untagged
           # API. Never CreateApiKey: with a key, anyone could listen or send. And never EventConnect,
           # EventSubscribe or EventPublish: what is sent is data.
           - Sid: ChangeOwnLiveUpdates

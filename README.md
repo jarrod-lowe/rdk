@@ -544,10 +544,10 @@ served_by: site
 - **Everyone can read every file in that bucket,** old versions excepted, so keep nothing else in it. The bucket itself stays closed: only the CDN can read it.
 - **`/` is the file `index.html`.** With `unknown_paths: start-page`, so is a path such as `/inbox/42`, for an app that has pages of its own. A path whose
   last part has a dot, such as a missing `/app.js`, is still a 404. Without the setting, every path that is not a file is a 404.
-- **Mark your files.** The CDN keeps a file for as long as its `Cache-Control` says, and for a day if it says nothing. Upload `index.html`
-  with `Cache-Control: no-cache`, and the CDN serves an old one for a second at most.
+- **The CDN keeps a file for as long as its `Cache-Control` says,** and for a day if it says nothing. rdk marks the files of a
+  [web app](#publish-it). If you upload others yourself, give `index.html` `Cache-Control: no-cache`, and the CDN serves an old one for a second at most.
 - **Safe headers are sent with every file.** Browsers then use HTTPS only, and no other site can show yours inside itself.
-- **rdk does not put files in the bucket.** The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
+- **To put a web app in the bucket,** [name the bucket in the app](#publish-it). The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
   too, as `url`.
 - A bucket whose storage is `glacier-instant` cannot have a CDN, as each read costs much more there.
 
@@ -1263,6 +1263,9 @@ rdk writes no code for the page.
 A page sends its access token when it connects, and again for each channel. An ID token can connect, but hears nothing. Nobody can listen
 with a `*`, or send with a login token.
 
+To start listening takes about half a second, and 3 to 4 seconds if the function that decides was idle and has to start, at the default
+memory. If that is too slow, give the function more memory.
+
 ### Losing access
 
 **Your method runs once, when a page starts to listen.** Someone who loses access, logs out, or whose token expires keeps getting
@@ -1421,8 +1424,8 @@ description: The web app
 | `package.json`, `pnpm-lock.yaml` | The app's own packages. Commit both |
 | `tsconfig.json` | For your editor. The checks use rdk's own settings |
 
-The pipeline checks, tests and builds the app on every pull request. After a merge it builds the app once, and every environment is to get
-that one build, which the run keeps as the artifact `rdk-typescript`. **Nothing publishes it yet**: rdk has no kind for that so far. The
+The pipeline checks, tests and builds the app on every pull request. After a merge it builds the app once, and every environment gets
+that one build, which the run keeps as the artifact `rdk-typescript`. Until the definition has a `bucket`, that is all. The
 project needs an [environment](#start-a-project), as without one there is no pipeline and none of these commands.
 
 On your own computer:
@@ -1442,6 +1445,37 @@ Podman.
 
 rdk brings Vite, Vitest, TypeScript, the linter and the formatter, with their settings, and an upgrade of rdk raises them. An app cannot
 list them itself, or change their settings. React needs no settings: add it, and its types.
+
+### Publish it
+
+Name a bucket at the end of `rdk/web.yaml`. The pipeline then puts the app there in each deployment, straight after Terraform:
+
+```yaml
+bucket: site-files
+keep_old_files_days: 30 # the default
+```
+
+To show it to people, put a [CDN](#show-a-buckets-files-as-a-website) in front of that bucket.
+
+- **The bucket is the app's alone.** The pipeline deletes in time whatever else is there. So `rdk apply` refuses a bucket that two apps
+  name, that a function or a module of yours may write to, or whose retention removes files by age. And the first deployment stops if there are already files
+  in it: somebody may have put them there on purpose, so find out what they are.
+- **`index.html` is uploaded last,** and makes the new version live. If an upload before it fails, visitors keep the version that they had.
+- **Files of older versions stay for `keep_old_files_days`** (1 to 365) after a newer version replaced them, as a page that is still open can ask
+  for them. A later deployment then deletes them. So nothing is deleted while nobody deploys.
+- **To go back to an earlier version,** revert its commit in a pull request (`git revert <commit>`), and merge that. The pipeline builds and publishes the app as it was.
+- **Browsers keep what is in `assets/` for a year,** as each of those files has a hash in its name. They ask again for every other file, each time they need it. So `public/assets/` is
+  refused, and so is `public/.rdk/`, which is where rdk's own marks are in the bucket. Those marks are empty, but the names of old files can be read there.
+- **A file whose ending rdk does not know** is published as one to download, with a warning.
+- **If the deployment says that old files could not be marked or deleted,** the new version is live. Deploy again.
+- **After an apply by hand,** build the app and publish it, with the AWS login of that environment's account:
+
+  ```sh
+  rdk-managed/pipeline/typescript.sh build
+  rdk-managed/pipeline/publish.sh dev
+  ```
+
+If you take `bucket` out of the definition, the app stays in the bucket as it is.
 
 ### See it while you work
 

@@ -1,6 +1,6 @@
 # The live-updates kind
 
-**Status:** approved on 30 December 2026 (DD-60), and being built. The live test below has not been run. It builds on queues, for how a kind calls a
+**Status:** approved on 30 December 2026 (DD-60), built, and tested in AWS the same day. It builds on queues, for how a kind calls a
 function (`2026-12-29-queue-design.md`), login tokens (`2026-12-30-login-tokens-design.md`), limits
 (`2026-12-29-limited-credentials-design.md`), published addresses (`2026-12-29-published-addresses-design.md`) and alarms
 (`2026-12-29-alarm-design.md`, with DD-58). It covers W15 of jmail-web's requirements. What building changed is at the end.
@@ -124,7 +124,7 @@ Neither deploy role may send, listen, or make or list API keys.
 
 **AWS leaves two gaps:**
 
-- **A project's own Terraform could add its own namespace or data source to another project's API**, if it knew that API's ID. It couldn't change or read what is there. AWS doesn't check the API's tags for this, and the trial showed it for a namespace.
+- **A project's own Terraform could add its own namespace or data source to another project's API**, if it knew that API's ID. It couldn't change or read what is there. AWS doesn't check the API's tags for this, and the live test showed it for both.
 - **A function can be held to a definition, but not to one account's channel.** So a function with `limits` can send to every channel of the definition. A wrong value in the code would tell the wrong page, which is one more reason to send only IDs.
 
 ## Alarms, logs and cost
@@ -162,6 +162,22 @@ It comes after building, and needs the owner's OK with a price. It has two envir
 5. The next plan has no change.
 6. The first call of the Go function is fast enough, at its default memory.
 
+### What it showed
+
+The live test `w15a1230` ran in Sydney on 30 December 2026, with rdk as it was at commit `03ccbeb3`. All 213 checks passed, and everything was deleted.
+
+- **The real apply role** made 41 things in dev and 38 in prod at the first try, changed the API, the namespace and the alarm in place, and deleted
+  it all. The next plan was empty each time.
+- **Two people** each heard only their own account. Everyone who should be refused was, and none of the 19 of them who tried a channel heard anything.
+- **Sending:** 22 of 22 messages arrived, in 0.4 seconds in the middle, from asking the function. After a change, the first took 3 seconds, as the sender
+  had to start.
+- **Refused:** a function that only knows the address, a function of dev to prod, and a listener that sends.
+- **The deploy roles** were refused another project's API, one with no tags, API keys, connecting and sending.
+- **The log** had no token, person or channel in it. The function's alarm went off for an error of the method, and not for people who were refused.
+- **Listening took 0.5 seconds with a function that runs, and 3 to 4 seconds when it had to start,** at the default 128 MB with `from: rows`.
+
+Not covered: rdk's own S3 state and a pipeline on GitHub, as the test deployed from a computer, and the alarm for AWS's own errors, which cannot be made to happen.
+
 ## Left for later
 
 - A domain name of our own.
@@ -177,8 +193,8 @@ It comes after building, and needs the owner's OK with a price. It has two envir
 - **`send` is the profile that a connection without one gets.** `deploy-tests` cannot connect to live updates.
 - **The boundary now lets a role call the environment's own functions.** The role that AppSync uses has the boundary, as every role of rdk's
   does, and nothing called a function with a role before.
-- **AWS's reference has no resource for making an API**, so the apply role has to send the tags. That AWS counts them when it checks
-  `TagResource` for a new API is expected and not measured.
+- **AWS's reference has no resource for making an API**, so the apply role has to send the tags. AWS counts them when it checks
+  `TagResource` for a new API (measured).
 - **`DeployPolicy` has the apply role's statements**, and not `WebPolicy`, whose room is for domain names. The sizes are in DD-60.
 - **Two channels, or two values of one, that would have the same name in Go** are refused, and so is a name that Go cannot take for a package.
 

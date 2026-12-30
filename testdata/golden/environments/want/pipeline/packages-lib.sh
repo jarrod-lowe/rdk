@@ -239,6 +239,12 @@ stage_app() {
   if [ -f "$dir/app/src/service-worker.ts" ] && [ -e "$dir/app/public/service-worker.js" ]; then
     stop "$from has both src/service-worker.ts and public/service-worker.js, and both would be /service-worker.js: remove one"
   fi
+  # Files in public/ keep their names. In assets/ all others have a hash, so browsers would keep
+  # these for a year too, and .rdk/ in the bucket has rdk's marks (publish.sh).
+  if [ -e "$dir/app/public/assets" ]; then
+    stop "$from/public/assets would be published among the files with a hash in their names, which browsers keep for a year: give the directory another name, or import the files in src/, which gives them a hash"
+  fi
+  [ ! -e "$dir/app/public/.rdk" ] || stop "$from/public/.rdk has the name of rdk's own files in the bucket: give it another name"
   install_packages "$work/lock-$app"
   [ ! -d "$work/lock-$app/node_modules" ] || mv -- "$work/lock-$app/node_modules" "$dir/app/node_modules"
   chmod -R a+rX "$dir"
