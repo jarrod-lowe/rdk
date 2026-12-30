@@ -2994,6 +2994,33 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 
 ---
 
+## DD-56 — An API route that is open on purpose, and the user pool's details for a function
+
+**Decision (the user's, 2026-12-30).** A function can connect to a `user-pool` of its own project and name some of its apps, as in
+`people: [{ apps: [web] }]`. It gets what such an app needs to log people in, as environment variables.
+
+**Why.** An app has to know the issuer, the login address, its own ID and its scopes, which differ in each environment. Somebody would
+otherwise copy them by hand. A function can now tell the app.
+
+- **What it gets:** `PEOPLE_ISSUER` and `PEOPLE_LOGIN_URL`, and for each app `PEOPLE_WEB_CLIENT_ID` and `PEOPLE_WEB_SCOPES`.
+- **It gets no permission.** None of the values is secret.
+- **The scopes come from the module**, as one text with `openid` first. The app's own setting in Cognito is made from the same list, so the two cannot differ.
+- **`apps` is for everything but the tests, and `test_login` for the tests alone.** Each is refused for the other, so a connection has
+  exactly one. A function still cannot log in (DD-49). A module of the user's can have `apps` too.
+- **An app that the pool does not have is refused**, and the hint lists those there are. An app's name has only small letters, digits and dashes, so no
+  two apps give one variable, and none gives the pool's own.
+- **The values count towards Lambda's limit on variables.** rdk counts the scopes exactly, with the project's name in each. For the rest it takes
+  the most that Cognito allows.
+- **An API can call a function that has its own pool's details.** The API needs both, and the pool needs neither, so Terraform has no cycle.
+
+**Residual risk / still open.**
+
+- **Tried in AWS on 30 December 2026,** in two environments of one account: the values are those that Cognito has, a login starts with them, and AWS's own
+  simulation refuses the function the pool. Nobody logged in.
+- **Many apps in one function may be refused though they would fit**, as an app's ID counts as 128 characters, and those that Cognito makes are 26.
+
+---
+
 ## DD-57 — Web pages that may use a bucket or an API
 
 **Decision (the user's, 2026-12-30).** An optional field, `cors_origins`, lists the web pages elsewhere that may use a resource from a browser, by
