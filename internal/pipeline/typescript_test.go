@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -608,8 +609,9 @@ func TestTheBoxesOfDevAreClosed(t *testing.T) {
 		mustContain(t, tool, vite, "arg --network\narg none\n", "arg dev.mjs\n", "arg type=volume,src="+name+",dst=/run/rdk\n")
 		mustNotContain(t, tool, vite, "--publish")
 		mounts := regexp.MustCompile(`type=bind,\S+`)
+		// SELinux is Linux's: on a Mac there is no label.
 		label := ""
-		if tool == "podman" {
+		if tool == "podman" && runtime.GOOS == "linux" {
 			label = ",relabel="
 		}
 		if got := mounts.FindAllString(relay, -1); len(got) != 1 || !strings.Contains(got[0], "/relay,dst=/w,readonly") {
