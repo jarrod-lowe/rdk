@@ -2760,6 +2760,8 @@ what anybody does.
 **Residual risk / still open.**
 
 - **An integer without limits is not found in the body of a request that contains itself**, as vacuum does not follow it there. Texts and arrays are.
+- **vacuum's two rules for the size of a text and an array do not look into an `allOf`** if the schema around it repeats the `type`. Then they
+  ask for a limit that is there. To put it right, leave out the `type` that is repeated. rdk's own rules take the limit from the `allOf`.
 - **vacuum's rules do not look into `x-amazon-apigateway-any-method`.** rdk's own four do, and so does `rdk apply`, for mistakes.
 - **A document that passed can fail** after an upgrade of rdk. The release's notes say so.
 

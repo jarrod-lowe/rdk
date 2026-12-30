@@ -505,6 +505,8 @@ var goodOpenAPI = []openAPIMistake{
 	// The limits are in the schema that an allOf adds to.
 	{from: `type: [integer, "null"], minimum: 1, maximum: 5`, to: "type: integer, description: x, allOf: [{ type: integer, minimum: 1, maximum: 5 }]"},
 	{from: `type: [integer, "null"], minimum: 1, maximum: 5 }`, to: `type: integer, description: x, allOf: [{ $ref: "#/components/schemas/Priority" }] }` + "\n        rest: { $ref: \"#/components/schemas/Rest\" }\n    Priority: { type: integer, enum: [1, 2] }\n    Rest:\n      type: object\n      properties:"},
+	{from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array, description: x, allOf: [{ type: array, items: { type: string } }] }"},
+	{from: "notes: { type: object, additionalProperties: { type: string, maxLength: 4 } }", to: "notes: { description: x, allOf: [{ type: string, maxLength: 4 }] }"},
 	{from: "minimum: 1, maximum: 5", to: "minimum: 1, exclusiveMinimum: true, maximum: 5", v30: true},
 	{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: 0, exclusiveMaximum: 6"},
 	{from: "labels: { type: array, items: { type: string } }", to: "labels: { type: array, prefixItems: [{ type: string }] }"},
