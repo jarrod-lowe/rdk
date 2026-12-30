@@ -238,7 +238,7 @@ components:
 
 // A call with any method is there once for each that has no call of its own.
 func TestACallWithAnyMethodIsPublishedForEach(t *testing.T) {
-	d := mustParse(t, document("3.0.3", secure, `  /a:
+	d := mustParse(t, document("3.1.0", secure, `  /a:
     get: `+op("getA")+`
     x-amazon-apigateway-any-method: `+op("other", "description: Any", "requestBody: {content: {text/plain: {}}}")+`
   /files/{rest+}:
