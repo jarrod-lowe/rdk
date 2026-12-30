@@ -1,0 +1,284 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "core-table": {
+      "description": "Logins, and the accounts that each may use",
+      "expiry": "ttl",
+      "name": "${replace(replace(var.names[\"core-table\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "importer": {
+      "access_policies": {
+        "live": "${module.live.policy}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "CORE_TABLE_TABLE_ARN": "${module.core-table.arn}",
+        "CORE_TABLE_TABLE_NAME": "${module.core-table.name}",
+        "LIVE_CHANNELS": "${module.live.channels}",
+        "LIVE_HOST": "${module.live.host}",
+        "LIVE_URL": "${module.live.url}"
+      },
+      "description": "Imports mail into one account, and tells its pages",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"importer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"importer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"importer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query",
+            "dynamodb:BatchWriteItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem"
+          ],
+          "conditions": [
+            {
+              "test": "ForAllValues:StringLike",
+              "values": [
+                "A#*"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            },
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core-table.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "sts:GetScopedCredentials"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"importer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/importer.zip"
+    },
+    "live": {
+      "alarm": {
+        "errors": "${var.settings[\"live\"][\"alarm.errors\"]}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Tells open pages which threads changed",
+      "errors_alarm_name": "${replace(replace(var.names[\"live\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arn": "${module.may-listen.function_arn}",
+      "issuer": "${module.people.issuer}",
+      "name": "${replace(replace(var.names[\"live\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "pool_id": "${module.people.pool_id}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"live\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "scope": "${module.people.scopes[\"api\"]}",
+      "source": "./modules/live-updates"
+    },
+    "may-listen": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "live": "${module.live.for_function}"
+      },
+      "connection_values": {
+        "CORE_TABLE_TABLE_ARN": "${module.core-table.arn}",
+        "CORE_TABLE_TABLE_NAME": "${module.core-table.name}"
+      },
+      "description": "Decides who may listen to the changes of an account",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"may-listen\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"may-listen\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"may-listen\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query"
+          ],
+          "conditions": [
+            {
+              "test": "ForAllValues:StringLike",
+              "values": [
+                "LOGIN#*"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            },
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core-table.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "sts:GetScopedCredentials"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"may-listen\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/may-listen.zip"
+    },
+    "notices": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Notices for the people of one group",
+      "errors_alarm_name": "${replace(replace(var.names[\"notices\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arn": "${module.notices-gate.function_arn}",
+      "issuer": "${module.people.issuer}",
+      "name": "${replace(replace(var.names[\"notices\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "pool_id": "${module.people.pool_id}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"notices\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "scope": "${module.people.scopes[\"api\"]}",
+      "source": "./modules/live-updates"
+    },
+    "notices-gate": {
+      "access_policies": {
+        "notices": "${module.notices.policy}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "notices": "${module.notices.for_function}"
+      },
+      "connection_values": {
+        "NOTICES_CHANNELS": "${module.notices.channels}",
+        "NOTICES_HOST": "${module.notices.host}",
+        "NOTICES_URL": "${module.notices.url}"
+      },
+      "description": "Decides who may read the notices, and says who has come",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"notices-gate\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"notices-gate\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"notices-gate\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"notices-gate\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/notices-gate.zip"
+    },
+    "page-config": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "LIVE_CHANNELS": "${module.live.channels}",
+        "LIVE_HOST": "${module.live.host}",
+        "LIVE_URL": "${module.live.url}"
+      },
+      "description": "Tells the page where to listen",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"page-config\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"page-config\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"page-config\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"page-config\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/page-config.zip"
+    },
+    "people": {
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://mail.example.com/"
+          ],
+          "return_to": [
+            "https://mail.example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Everyone who reads their mail here",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "api": "Read your own mail"
+      },
+      "source": "./modules/user-pool"
+    },
+    "rdk_published_addresses": {
+      "parameters": {
+        "live/channels": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"live/channels\"]}",
+          "value": "${module.live.channels}"
+        },
+        "live/host": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"live/host\"]}",
+          "value": "${module.live.host}"
+        },
+        "live/url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"live/url\"]}",
+          "value": "${module.live.url}"
+        }
+      },
+      "source": "./modules/published-addresses"
+    }
+  }
+}
