@@ -1,6 +1,6 @@
 # An alarm and graphs for a CDN
 
-**Status:** approved on 31 December 2026 (DD-65), and built. The way it asks for the number was tried in AWS. What rdk makes of it has not had its live test yet. It
+**Status:** approved on 31 December 2026 (DD-65), and built. Its live test passed the same day. It
 builds on alarms (`2026-12-29-alarm-design.md`), CDNs (`2026-12-30-cdn-design.md`) and the dashboard (`2026-12-30-dashboard-design.md`).
 
 Every `cdn` gets an alarm, with nothing to write: it goes off at 5 or more answers in the 500s within 5 minutes. The dashboard gets a row for CDNs.
@@ -103,7 +103,7 @@ The deploy roles' policies are as they were.
 
 ## Cost
 
-Under US$1 a month for each CDN in each environment, in Sydney. This is worked out from prices that were not looked up again, and not measured:
+Under US$1 a month for each CDN in each environment, in Sydney. This is worked out from prices that were not looked up again. The live test was too short to show it:
 
 - The alarm: US$0.10.
 - The function: about 43,200 calls a month, or about US$0.15 without the free tier.
@@ -112,19 +112,27 @@ Under US$1 a month for each CDN in each environment, in Sydney. This is worked o
 
 ## Tested
 
-**In AWS, on 31 December 2026, by hand:** the expression, the permission for CloudWatch, that AWS calls the function while it makes the alarm, that the role that makes it needs no
-`lambda:InvokeFunction`, and that a function that fails leads to `INSUFFICIENT_DATA`. One answer took 0.9 seconds from Sydney. That was with Python 3.13.
+**In AWS, on 31 December 2026.** The project `w17a1231` had `dev` and `prod` in one account for tests, each with two CDNs. It was deployed from a computer with rdk's real plan and apply roles.
+
+- **The first deployment worked at once** in both environments, though AWS calls the function while it makes the alarm. Each environment got one function, and a second plan was empty.
+- **Real failures set the alarm off.** A CloudFront function that throws gives visitors a 503, and CloudFront counts it. Four failures did nothing. Of 20 in three minutes, the message came 156
+  seconds after the first and 120 after the fifth. The function's count was what the visitors got.
+- **The alarm was over 15 minutes after the last failure**, with a message. The other CDN had 20 missing files at the time, and its alarm stayed off.
+- **CloudFront's numbers were there within a minute** of the minute that they are about. The 10 minutes are for worse days.
+- **A function that may not read the numbers** led to `INSUFFICIENT_DATA` and its message, after 47 seconds for one alarm. For the other it took 5 minutes, as AWS did not use the changed
+  permission everywhere at once. The alarms went back and forth until it did, with a message each time. That is a permission taken away on purpose; an ordinary deployment showed none of it.
+- **No false message** came from `dev` in half an hour, with about 60 questions to the function.
+- **The dashboard's row** had a line for each CDN from `us-east-1`, right numbers, and 0 where nothing was wrong. This is by its data and AWS's pictures of the graphs, not in the console.
+- **Both plan roles, and the apply role of the other environment,** were refused every change to the alarms, the functions and their logs.
+- **A graph of the alarm** of a day works. One of a week takes longer than the function has, so the console shows no line. The dashboard has the same numbers for any time.
+- **It cost about US$0.31**, before tax, of which US$0.25 was for 84 changes that AWS Config recorded.
 
 **On a computer:** the function's sums, with an imitation of CloudWatch; the modules, with Terraform's mocks; and a CDN through its changes, with the real provider and an imitation of AWS.
 
-**Not tested yet:**
+**Not tested:**
 
-- Anything that rdk itself makes for this, with rdk's own roles, in AWS. Its function runs on Python 3.15.
-- A real answer in the 500s from CloudFront, and how long it takes until the message comes.
-- The first deployment that adds the function and the alarm to a CDN that is there already. AWS can take some seconds to know a new role's policy, and it calls the function while it makes the
-  alarm. If that fails, a second deployment should work.
-- The dashboard's row in the console, with lines from another Region.
-- What it costs.
+- An upgrade of a CDN that was deployed by an older rdk. If AWS does not know the function's policy yet when it makes the alarm, a second deployment should work.
+- GitHub's pipeline, and the bootstrap script itself. Its stack was made with the same command.
 
 ## Left for later
 

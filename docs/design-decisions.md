@@ -3351,10 +3351,9 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 
 **Residual risk / still open.**
 
-- **No live test yet** of what rdk makes. The expression and the permissions were tried by hand in AWS.
 - **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#in-prod-testing-tests-that-run-all-the-time).
-- **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work.
-- **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. How often is not known.
+- **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
+- **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
 - **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
 
 ---
