@@ -1,0 +1,8 @@
+kind: policy/s3-bucket
+name: buckets
+description: Where files are stored
+storage:
+  archive:
+    class: { default: glacier-instant }
+  ordinary:
+    class: { default: intelligent-tiering }

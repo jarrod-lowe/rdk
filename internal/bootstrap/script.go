@@ -59,11 +59,12 @@ func roleNames(acct account) string {
 			Boundary string `json:"boundary"`
 			Read     string `json:"read"`
 			Deploy   string `json:"deploy"`
+			Web      string `json:"web"`
 			// These are paths, as Path is.
 			Parameters       string `json:"parameters"`
 			Published        string `json:"published"`
 			ProjectPublished string `json:"project_published"`
-		}{e.PlanRole, e.ApplyRole, e.RolePath, e.Boundary, e.ReadPolicy, e.DeployPolicy, e.ParameterPath, e.PublishedPath, e.ProjectPublishedPath})
+		}{e.PlanRole, e.ApplyRole, e.RolePath, e.Boundary, e.ReadPolicy, e.DeployPolicy, e.WebPolicy, e.ParameterPath, e.PublishedPath, e.ProjectPublishedPath})
 		parts = append(parts, string(env)+":"+string(names))
 	}
 	return "{" + strings.Join(parts, ",") + "}"
@@ -206,7 +207,7 @@ read -r -d '' VALIDATE <<'JQ' || true
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
-| ["ApplyRoleName", "BoundaryPolicyName", "DeployPolicyName", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket"] as $roles_keys
+| ["ApplyRoleName", "BoundaryPolicyName", "DeployPolicyName", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket", "WebPolicyName"] as $roles_keys
 | ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
@@ -229,6 +230,7 @@ def strs: type == "object" and all(.[]; type == "string");
       | ($roles[$e].boundary) as $boundary
       | ($roles[$e].read) as $read
       | ($roles[$e].deploy) as $deploy
+      | ($roles[$e].web) as $web
       | ($roles[$e].parameters) as $parameters
       | ($roles[$e].published) as $published
       | ($roles[$e].project_published) as $project_published
@@ -252,6 +254,7 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.BoundaryPolicyName != $boundary) | "has BoundaryPolicyName for the environment " + $e + " that is not " + $boundary),
         (select($x.stack_parameters.ReadPolicyName != $read) | "has ReadPolicyName for the environment " + $e + " that is not " + $read),
         (select($x.stack_parameters.DeployPolicyName != $deploy) | "has DeployPolicyName for the environment " + $e + " that is not " + $deploy),
+        (select($x.stack_parameters.WebPolicyName != $web) | "has WebPolicyName for the environment " + $e + " that is not " + $web),
         (select($x.stack_parameters.ParameterPath != $parameters) | "has ParameterPath for the environment " + $e + " that is not " + $parameters),
         (select($x.stack_parameters.PublishedPath != $published) | "has PublishedPath for the environment " + $e + " that is not " + $published),
         (select($x.stack_parameters.ProjectPublishedPath != $project_published) | "has ProjectPublishedPath for the environment " + $e + " that is not " + $project_published),

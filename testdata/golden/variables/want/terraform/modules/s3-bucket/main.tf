@@ -21,6 +21,26 @@ locals {
   # bucket. A plan then shows the policies that name it.
   arn = "arn:${data.aws_partition.current.partition}:s3:::${aws_s3_bucket.this.bucket}"
 
+  # What the bucket's policy says. The CDN may list the files too, as S3 otherwise answers for one
+  # that is missing that it is forbidden. S3 does not take these for access by everyone, which the
+  # public access block refuses, as they name one distribution.
+  only_https = [{
+    Sid       = "OnlyHTTPS"
+    Effect    = "Deny"
+    Principal = "*"
+    Action    = "s3:*"
+    Resource  = [local.arn, "${local.arn}/*"]
+    Condition = { Bool = { "aws:SecureTransport" = "false" } }
+  }]
+  read_by_cdn = [for sid, allow in { ListByCDN = ["s3:ListBucket", local.arn], ReadByCDN = ["s3:GetObject", "${local.arn}/*"] } : {
+    Sid       = sid
+    Effect    = "Allow"
+    Principal = { Service = "cloudfront.amazonaws.com" }
+    Action    = allow[0]
+    Resource  = allow[1]
+    Condition = { StringEquals = { "AWS:SourceArn" = var.cdn_arn } }
+  } if var.cdn_arn != null]
+
   storage_classes = {
     intelligent-tiering = "INTELLIGENT_TIERING"
     glacier-instant     = "GLACIER_IR"
@@ -161,20 +181,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
   depends_on = [aws_s3_bucket_abac.this, aws_s3_bucket_versioning.this]
 }
 
-# Nobody may use plain HTTP, whatever else allows them to use the bucket. It waits for the
-# public access block too, as S3 refuses two changes to who may use a bucket at once.
+# Nobody may use plain HTTP, whatever else allows them to use the bucket. And one CDN may read
+# the files, if there is one: this is the only policy that a bucket has, so nothing else can add
+# that. It waits for the public access block too, as S3 refuses two changes to who may use a bucket
+# at once.
 resource "aws_s3_bucket_policy" "this" {
   bucket = aws_s3_bucket.this.bucket
   policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "OnlyHTTPS"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = "s3:*"
-      Resource  = [local.arn, "${local.arn}/*"]
-      Condition = { Bool = { "aws:SecureTransport" = "false" } }
-    }]
+    Version   = "2012-10-17"
+    Statement = concat(local.only_https, local.read_by_cdn)
   })
 
   depends_on = [aws_s3_bucket_abac.this, aws_s3_bucket_public_access_block.this]

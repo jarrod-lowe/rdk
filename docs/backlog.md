@@ -60,14 +60,13 @@ change nothing outside rdk's kinds.
 
 ## Managed policies for the apply role: what is left
 
-The first one is made (DD-22): `DeployPolicy` has some of what one service alone needs, and at the
-longest names 3,431 of IAM's 6,144 characters. The inline policies have 7,399 of 10,240. A test fails as
-either grows.
+The first two are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
+names 3,431 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
+policies have 7,577 of 10,240. A test fails as any of them grows.
 
-**What is left.** Nothing now. When one is full, first move the statements of APIs (`ChangeOwnApis`,
-`ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. Then make a second managed
-policy, with its ARN in `KeepRdk` as the first one's is. That does not raise `RolesVersion` if nothing
-else changes.
+**What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
+`ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
+`KeepRdk`, as these two have.
 
 ## Resource name prefixes from the naming policy
 
@@ -490,6 +489,15 @@ For a queue in custom Terraform, or a change to the kind:
 - **The provider** retries a mapping for ten minutes when the role may not read yet (read in its source, not measured).
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
+
+## CDNs: what is left
+
+`kind: cdn` (DD-54) serves the files of one bucket. Not done:
+
+- **A domain name (W8).** The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
+- **Alarms and a dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so they need a second alarm topic there.
+- **Putting files in the bucket (W2)**, and emptying the cache.
+- **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 
 ## Alarms: what is left
 
