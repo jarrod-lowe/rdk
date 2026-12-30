@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # apply.sh <environment>: applies one environment with the S3 backend. It saves a plan,
-# checks it (check-deletions.sh), and applies that same plan. Then it replaces the first
+# checks it (check-records.sh and check-deletions.sh), and applies that same plan. Then it replaces the first
 # secrets of the test logins that Terraform made (replace-secrets.sh).
 # If there are tests of the deployment (deploy-tests.sh), it saves what they need, and only
 # that, for their job.
@@ -21,7 +21,7 @@ tf="$repo_root/rdk-managed/terraform"
 # The account and region the provider's guard allows come from the deployment's
 # JSON, in a variables file passed after the environment's.
 deployment_vars="$tmp/rdk-deployment-$name.tfvars.json"
-write_deployment_vars "$name" "$deployment_vars"
+write_deployment_vars "$name" "$deployment_vars" write
 # Both hold the whole plan, which can have sensitive values.
 plan="$tmp/rdk-apply-$name.tfplan"
 plan_json="$tmp/rdk-apply-$name.json"
@@ -47,7 +47,11 @@ run_terraform -chdir="$tf" workspace select -or-create "$name"
 terraform_advice=apply run_terraform -chdir="$tf" plan -input=false -no-color -lock-timeout=10m \
   "-var-file=environments/$name.tfvars.json" "-var-file=$deployment_vars" "-out=$plan"
 terraform -chdir="$tf" show -json "$plan" >"$plan_json"
-"$here/check-deletions.sh" "$name" "$plan_json"
+# Both, so that one run says all that is wrong.
+stopped=0
+"$here/check-records.sh" "$name" "$plan_json" "$deployment_vars" || stopped=1
+"$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
+[ "$stopped" -eq 0 ] || exit 1
 # The plan holds the variables: Terraform does not take them again.
 applied=0
 run_terraform -chdir="$tf" apply -input=false -no-color -auto-approve -lock-timeout=10m "$plan" || applied=$?
