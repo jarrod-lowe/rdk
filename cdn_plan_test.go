@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
@@ -460,23 +462,42 @@ type cdnProject struct {
 	url, tf, dir string
 }
 
+// quickCDN is the CDN's module with a shorter wait after a Free plan. The module's own is as long as
+// AWS needs, and Terraform runs it even if a test has a mock of AWS.
+func quickCDN(t *testing.T, seconds string) fstest.MapFS {
+	t.Helper()
+	module := fstest.MapFS{}
+	files, err := fs.ReadDir(cdn.New().ModuleFS(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		b, err := fs.ReadFile(cdn.New().ModuleFS(), f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		module[f.Name()] = &fstest.MapFile{Data: b, Mode: 0o644}
+	}
+	const wait = `"sleep 60"`
+	main := string(module["main.tf"].Data)
+	if strings.Count(main, wait) != 1 {
+		t.Fatalf("the module has not one %s", wait)
+	}
+	module["main.tf"].Data = []byte(strings.Replace(main, wait, `"sleep `+seconds+`"`, 1))
+	return module
+}
+
 func newCDNProject(t *testing.T) *cdnProject {
 	t.Helper()
 	fake := &fakeCDNs{parts: map[string]string{}, walls: map[string]jsonMap{}, tags: map[string]map[string]string{}, used: map[string]bool{}, refuse: map[string]int{}}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	p := &cdnProject{fake: fake, url: server.URL, tf: terraformBinary(t), dir: t.TempDir()}
-	if err := os.CopyFS(filepath.Join(p.dir, "cdn"), cdn.New().ModuleFS()); err != nil {
+	if err := os.CopyFS(filepath.Join(p.dir, "cdn"), quickCDN(t, "5")); err != nil {
 		t.Fatal(err)
 	}
 	// Terraform waits for half a minute for each change that CloudFront puts into effect.
 	writeFiles(t, p.dir, map[string]string{"cdn/quick_override.tf.json": `{"resource": {"aws_cloudfront_distribution": {"this": {"wait_for_deployment": false}}}}`})
-	// The module's wait is as long as AWS needs. Here it is as long as the fake does.
-	module, err := os.ReadFile(filepath.Join(p.dir, "cdn", "main.tf"))
-	if err != nil || !strings.Contains(string(module), `"sleep 60"`) {
-		t.Fatalf("the module has no wait of 60 seconds: %v", err)
-	}
-	writeFiles(t, p.dir, map[string]string{"cdn/main.tf": strings.Replace(string(module), `"sleep 60"`, `"sleep 5"`, 1)})
 	p.write(t, "")
 	initTerraform(t, p.tf, p.dir)
 	return p

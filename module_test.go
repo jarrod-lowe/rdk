@@ -11,7 +11,6 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
-	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
@@ -1443,7 +1442,7 @@ var cdnModuleTests = map[string]string{
 // TestCDNModule applies the module with a mocked provider.
 func TestCDNModule(t *testing.T) {
 	t.Parallel()
-	testModule(t, cdn.New().ModuleFS(), cdnModuleTests)
+	testModule(t, quickCDN(t, "0"), cdnModuleTests)
 }
 
 // The CDN needs the bucket's domain name, and the bucket's policy the CDN's ARN. Terraform must find
@@ -1485,7 +1484,7 @@ output "bucket" {
   value = module.files.name
 }
 `)}}
-	for name, module := range map[string]fs.FS{"files": s3bucket.New().ModuleFS(), "site": cdn.New().ModuleFS()} {
+	for name, module := range map[string]fs.FS{"files": s3bucket.New().ModuleFS(), "site": quickCDN(t, "0")} {
 		files, err := fs.ReadDir(module, ".")
 		if err != nil {
 			t.Fatal(err)
