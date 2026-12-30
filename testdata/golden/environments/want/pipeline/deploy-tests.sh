@@ -16,48 +16,14 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+# shellcheck source=tests-lib.sh
+. "$here/tests-lib.sh"
 
-in_pipeline=
-if [ "${GITHUB_ACTIONS:-}" = true ]; then
-  in_pipeline=yes
-else
-  # What lib.sh says when something is wrong is for the pipeline's log.
-  die() { stop "$@"; }
-fi
-
-usage="usage: deploy-tests.sh <environment> [--outputs <file>] [--deployment <host>/<owner>/<repository>]"
-name=
-outputs=
-wanted=
-while [ $# -gt 0 ]; do
-  case $1 in
-    --outputs | --deployment)
-      [ $# -ge 2 ] && [ -n "$2" ] || stop "$usage"
-      if [ "$1" = --outputs ]; then outputs=$2; else wanted=$2; fi
-      shift 2
-      ;;
-    -* | "") stop "$usage" ;;
-    *)
-      [ -z "$name" ] || stop "$usage"
-      name=$1
-      shift
-      ;;
-  esac
-done
-[ -n "$name" ] || stop "$usage"
-[ -z "$outputs" ] || [ -f "$outputs" ] || stop "there is no file $outputs"
+read_arguments "usage: deploy-tests.sh <environment> [--outputs <file>] [--deployment <host>/<owner>/<repository>]" "$@"
 need jq go
 [ -z "$in_pipeline" ] || need aws curl
 
-if [ -n "$in_pipeline" ]; then
-  require_deployment
-else
-  choose_deployment "$wanted"
-fi
-require_environment "$name"
-type=$(env_get "$name" type)
-account=$(deploy_get "$name" account)
-region=$(deploy_get "$name" region)
+choose_environment
 
 definitions=$(jq -er '.deploy_tests // [] | if all(type == "string" and test("^[a-z]([a-z0-9-]*[a-z0-9])?\\z")) then join("\n") else error("not a list of names") end' "$environments_json") ||
   stop "cannot read the list of deploy-tests definitions in rdk-managed/pipeline/environments.json: run rdk apply and commit the result"
@@ -67,21 +33,7 @@ work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rdk-deploy-tests.XXXXXX") || s
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 
-# state_outputs reads the outputs in the environment's state, and nothing else of it is
-# written to a file.
-state_outputs() {
-  local bucket key
-  bucket=$(deploy_get "$name" state_bucket)
-  key=$(env_get "$name" state_key)
-  require_own_login "$name"
-  aws s3 cp "s3://$bucket/$key" - --region "$region" --only-show-errors | jq '.outputs.rdk_deploy_tests.value // {}' >"$work/outputs.json" ||
-    stop "could not read the state of the environment $name, which has the addresses: it has to be deployed, and your login has to be allowed to read s3://$bucket/$key"
-  outputs=$work/outputs.json
-}
-[ -n "$outputs" ] || state_outputs
-
-# jq takes an empty file for no input at all, and would find nothing wrong with it.
-[ "$(jq -s length "$outputs" 2>/dev/null)" = 1 ] || stop "what Terraform gave for the tests of $name is not JSON, or not what rdk writes"
+read_outputs rdk_deploy_tests
 
 # What the addresses are for: each definition has a role of this account's, and variables that
 # all have rdk's own start and a value of one line. That is an address, or says how to log in
@@ -136,15 +88,6 @@ assume() {
   export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
   export AWS_REGION=$region
   unset AWS_PROFILE ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
-}
-
-# problem says that a definition's tests failed. The others still run.
-problem() {
-  if [ -n "$in_pipeline" ]; then
-    printf '::error::%s\n' "$(annotation_escape "$1")"
-  else
-    printf 'error: %s\n' "$1"
-  fi
 }
 
 # with <action> lists the tests that ended so: pass, fail or skip. A test inside another counts
