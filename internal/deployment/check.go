@@ -105,7 +105,7 @@ func alarmTopicBad(f File, name string) (diag.Diagnostic, bool) {
 		File:    f.File,
 		Field:   "environments." + name + ".alarm_topic",
 		Summary: fmt.Sprintf("the topic for alarms is in %s (%s), but the environment %q is in %s (%s), and an alarm can only send to a topic in its own region", part[3], part[1], name, e.Region, pipeline.Partition(e.Region)),
-		Hint:    "name a topic in the environment's region, which may be in another account, or remove alarm_topic to use rdk-alarms, which bootstrap.sh makes",
+		Hint:    "name a topic in the environment's region, which may be in another account, or remove alarm_topic if the environment's alarms send nothing",
 	}, true
 }
 

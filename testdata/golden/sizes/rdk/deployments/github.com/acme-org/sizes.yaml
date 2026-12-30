@@ -6,6 +6,6 @@ aws:
     workloads-dev: "123456789012"
     workloads-prod: "210987654321"
 environments:
-  dev: {region: ap-southeast-2}
-  prod-eu: {region: eu-west-1}
-  prod-us: {region: us-east-1}
+  dev: {region: ap-southeast-2, alarm_topic: "arn:aws:sns:ap-southeast-2:555555555555:on-call"}
+  prod-eu: {region: eu-west-1, alarm_topic: "arn:aws:sns:eu-west-1:555555555555:on-call"}
+  prod-us: {region: us-east-1, alarm_topic: "arn:aws:sns:us-east-1:555555555555:on-call"}
