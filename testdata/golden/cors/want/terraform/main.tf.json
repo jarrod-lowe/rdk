@@ -24,12 +24,140 @@
     }
   },
   "module": {
+    "app": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Answers the calls of the web app",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"app\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"app\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"app\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"app\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/app.zip"
+    },
+    "core": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "cors_methods": [
+        "DELETE",
+        "GET",
+        "HEAD",
+        "PATCH",
+        "POST",
+        "PUT"
+      ],
+      "cors_origins": "${var.settings[\"core\"][\"cors_origins\"]}",
+      "cors_reply_headers": [
+        "etag",
+        "x-pages-left"
+      ],
+      "cors_request_headers": [
+        "authorization",
+        "content-type",
+        "if-match"
+      ],
+      "description": "Everything that the web app asks for",
+      "document_function": "app",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "functions": {
+        "app": "${module.app.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"core\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"core\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "pools": {
+        "people": {
+          "client_ids": "${module.people.client_ids}",
+          "issuer": "${module.people.issuer}",
+          "test_client_ids": "${module.people.test_client_ids}"
+        }
+      },
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "routes": {
+        "DELETE /v1/notes/{id}": {
+          "authorization": "JWT",
+          "function": "app",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        },
+        "DELETE /v1/{path+}": {
+          "authorization": "JWT",
+          "function": "app",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        },
+        "GET /v1/notes/{id}": {
+          "authorization": "JWT",
+          "function": "app",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        },
+        "GET /v1/{path+}": {
+          "authorization": "JWT",
+          "function": "app",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        },
+        "HEAD /v1/{path+}": {
+          "authorization": "JWT",
+          "function": "app",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        },
+        "PATCH /v1/{path+}": {
+          "authorization": "JWT",
+          "function": "app",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        },
+        "POST /v1/{path+}": {
+          "authorization": "JWT",
+          "function": "app",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        },
+        "PUT /v1/{path+}": {
+          "authorization": "JWT",
+          "function": "app",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        }
+      },
+      "source": "./modules/http-api"
+    },
     "files": {
       "account_local": true,
       "cors_origins": "${var.settings[\"files\"][\"cors_origins\"]}",
       "description": "Files that people attach in the web app",
       "name": "${replace(replace(var.names[\"files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
+    },
+    "people": {
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://app.example.com/"
+          ],
+          "return_to": [
+            "https://app.example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Who can log in to the web app",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "api": "Use the web app"
+      },
+      "source": "./modules/user-pool"
     },
     "pictures": {
       "account_local": true,

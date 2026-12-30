@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
+	"github.com/jarrod-lowe/rdk/internal/openapi"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
@@ -390,4 +391,16 @@ func TestAnotherProjectsAPI(t *testing.T) {
 		}
 	}
 	compiles(t, out)
+}
+
+// A call for any method gets a request that it really takes. For OPTIONS that is not certain, as AWS
+// can answer it itself (DD-57), so it is the last.
+func TestTheMethodForACallThatTakesAny(t *testing.T) {
+	doc := &openapi.Document{}
+	for _, want := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
+		if got := aMethodFor(openapi.Call{Method: openapi.AnyMethod, Path: "/a"}, doc); got != want {
+			t.Errorf("beside %v: %s, want %s", doc.Calls, got, want)
+		}
+		doc.Calls = append(doc.Calls, openapi.Call{Method: want, Path: "/a"}, openapi.Call{Method: "HEAD", Path: "/b"})
+	}
 }

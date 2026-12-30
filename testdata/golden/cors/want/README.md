@@ -125,12 +125,43 @@ The project's name is in all of them, and AWS cannot rename anything. So `rdk ap
 to change it, or an environment's account, region or state prefix, after the first apply. If
 nothing is deployed yet, run `rdk apply --allow-renames`.
 
+### app
+
+- dev
+  - function: `demo-dev-app`
+  - execution role: `demo-dev-app`
+  - log group: `/demo/dev/app`
+  - alarm for errors: `demo-dev-app-errors`
+- prod
+  - function: `demo-prod-app`
+  - execution role: `demo-prod-app`
+  - log group: `/demo/prod/app`
+  - alarm for errors: `demo-prod-app-errors`
+
+### core
+
+- dev
+  - API: `demo-dev-core`
+  - log group: `/demo/dev/core`
+  - alarm for errors: `demo-dev-core-errors`
+- prod
+  - API: `demo-prod-core`
+  - log group: `/demo/prod/core`
+  - alarm for errors: `demo-prod-core-errors`
+
 ### files
 
 - dev
   - bucket: `demo-dev-files-{account}-{region}-an`
 - prod
   - bucket: `demo-prod-files-{account}-{region}-an`
+
+### people
+
+- dev
+  - user pool and login address: `demo-dev-people`
+- prod
+  - user pool and login address: `demo-prod-people`
 
 ### pictures
 
@@ -178,8 +209,46 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 A definition gives each of these a value for each type of environment. Any other variable
 in a definition is the same everywhere.
 
+- `core`: `cors_origins` is `https://app.test.example.com, http://localhost:5173` in `dev`, `https://app.example.com` in `prod` (from `rdk/core.yaml`)
 - `files`: `cors_origins` is `https://app.test.example.com, http://localhost:5173` in `dev`, `https://app.example.com` in `prod` (from `rdk/files.yaml`)
 - `trials`: `cors_origins` is `http://[::1]:5173` in `dev`, empty in `prod` (from `rdk/trials.yaml`)
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
+  for a message that waits too long (`alarm.oldest_minutes`).
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic of your own: the `alarm_topic` of the environment in the deployment file. rdk makes
+none, and "Who gets the alarms" in the `README.md` of each account, in `bootstrap/`, has the commands to make
+one. To get the messages by email, with the ARN of the topic:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `app`: `alarm.errors` is 1 in every environment (rdk's default)
+- `core`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Bootstrap
 
@@ -298,8 +367,12 @@ your definitions: `rdk apply` writes the list, `rdk-managed/pipeline/checks.json
 Those of Go also run whenever git tracks a `go.mod` outside `rdk-managed/`, and
 `terraform` whenever there is a `terraform/` directory. The list is:
 
+- `go-lint`: golangci-lint finds no usual mistakes in the Go code, security among them, and gofmt nothing to change. It needs Go. Your settings: `.golangci.yml`. To accept a finding: `//nolint:<linter> // <reason>` at the end of the line.
+- `go-test`: every Go module that git tracks, outside `testdata` and `vendor`, builds, and its tests pass with the race detector. `go mod tidy` has nothing to change, and the downloaded modules are those in `go.sum`. It needs Go and a C compiler.
+- `go-vuln`: the Go code reaches no known vulnerability, in a dependency or in Go itself, says govulncheck. It needs Go. To accept one for now: a line in `.govulncheck-accept`, below.
 - `hook-check`: your own, `hooks/check`. Until you write one it does nothing.
 - `markdown`: rumdl finds no mistakes in the Markdown files, or in the links in them to files and headings here. Your settings: `.rumdl.toml`. To accept a finding: `<!-- rumdl-disable-next-line MD000 -->` on the line before, and the reason in a comment above that.
+- `openapi`: vacuum finds no mistakes in the OpenAPI documents of your APIs, and nothing missing: what each call does and answers, examples, whom to ask, and what a request may be. All of what it finds are errors. `rdk apply` has checked by then that rdk and AWS can do what they say. Your rules: `.vacuum.yaml`, or Spectral's `.spectral.yaml`, which can use the functions in `rdk-managed/pipeline/config/vacuum-functions`. To accept a finding: `x-lint-ignore: <rule>` in the part of the document that it is about, and the reason in a comment above that.
 - `secrets`: betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.
 - `shell`: shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.
 - `workflows`: actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.
@@ -321,6 +394,19 @@ GitHub and HashiCorp, with `curl`, `tar`, `xz` and `unzip`. A download is used o
 has the hash that is there. On your computer they are kept in `~/.cache/rdk/tools`, which
 you can delete at any time. A tool of yours, of another version, is not used, so that the
 results are the same everywhere.
+
+### Vulnerabilities
+
+`go-vuln` can fail with no change to the code, as vulnerabilities become known every day.
+Raise the version of the dependency, or of Go in `go.mod`, as it says. If that is not
+possible yet, accept it with a line in `.govulncheck-accept`, a file of yours in the root:
+its id, the last day that you accept it, and the reason.
+
+```text
+GO-2026-1234 2026-12-31 there is no release with the fix yet
+```
+
+After that day the check fails again. A line without a date or a reason is an error.
 
 ### The weekly run
 
@@ -561,3 +647,44 @@ When it is done, go back to where you were:
 ```sh
 cd -
 ```
+
+## APIs
+
+Each call goes to one function, and AWS lets in only a request that is signed by a role which may
+make that call. A person's or another project's role needs a policy that says so, with the action
+`execute-api:Invoke`. A function gets its own by a connection. A call for a login lets in a person
+instead, with an access token of the user pool that has the scope. **Anyone can make a call that is listed
+as open**, up to a limit of its own, and nobody is checked. `GET /openapi.json` is open too: it
+answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json` has too.
+The log says for each request when, which call, the answer's status, how long it took, the role
+and its session, or the ID of the person and of the app, and the address it came from. It has no path or
+query as sent, and no token.
+
+### core API
+
+- Description: Everything that the web app asks for
+- OpenAPI document: `api/openapi.yaml`
+- Call: `deleteNote, DELETE /v1/notes/{id}, to app, for a login to people with the scope api`
+- Call: `getNote, GET /v1/notes/{id}, to app, for a login to people with the scope api`
+- Call: `changeOther, ANY /v1/{path+}, to app, as a route for each of DELETE HEAD PATCH POST PUT, for a login to people with the scope api`
+- Call: `readOther, GET /v1/{path+}, to app, for a login to people with the scope api`
+- Connected from: nothing
+
+## User pools
+
+People log in on Amazon Cognito's own pages, with their email address and a passkey, or a password and
+a code from an authenticator app. Only an administrator can add someone, or let in someone who lost
+their password. An access token is good for 15 minutes. No app that people use has a secret.
+
+**Each app has to log out of the login page as soon as it has its tokens.** The page for adding a
+passkey reuses a login in the browser. Whoever uses that browser next could add a passkey of their
+own, and get in later from anywhere.
+
+### people user pool
+
+- Description: Who can log in to the web app
+- Scope `api`: Use the web app
+- Client `web`: The web app
+- Client `web` goes back to: `https://app.example.com/callback`
+- Client `web` after logging out, goes to: `https://app.example.com/`
+- Connected from: nothing
