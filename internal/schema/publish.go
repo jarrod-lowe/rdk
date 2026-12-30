@@ -14,6 +14,16 @@ type PublishedApp struct {
 	Settings *AppSettings `json:"settings,omitempty"`
 }
 
+// BrowserTests is a definition of tests in a browser, as browser-tests.sh reads it in
+// environments.json (DD-63).
+type BrowserTests struct {
+	// Name is the definition's, and so where its tests are: browser-tests/<name>/.
+	Name string `json:"name"`
+	// App is the published app that the site serves. The tests reach the addresses that its
+	// settings may have. It is empty for a site with files of another kind.
+	App string `json:"app,omitempty"`
+}
+
 // AppSettings is where the settings of an app are, and which addresses may be in them, by type of
 // environment. DefaultType is for each type that is not there.
 type AppSettings struct {

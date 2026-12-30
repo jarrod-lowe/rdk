@@ -193,7 +193,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 	modules := map[string]moduleCall{}
 	published := map[string]any{}
 	var data map[string]any
-	outputs, tested := map[string]any{}, map[string]string{}
+	outputs, tested, opened := map[string]any{}, map[string]string{}, map[string]string{}
 	inPolicies := outputsInPolicies(graph)
 	for _, d := range defs {
 		r, ok, err := module(d)
@@ -294,7 +294,14 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 		if _, tests := r.(kind.DeployTester); tests {
 			tested[d.Name] = "${module." + d.Name + "." + kind.OutputTests + "}"
 		}
+		if _, tests := r.(kind.BrowserTester); tests {
+			opened[d.Name] = "${module." + d.Name + "." + kind.OutputTests + "}"
+		}
 		modules[d.Name] = call
+	}
+	if len(opened) > 0 {
+		outputs[pipeline.BrowserTestsOutput] = map[string]any{"value": opened,
+			"description": "For rdk's pipeline, which runs these tests in a browser after the deployment: for each definition, the environment variables."}
 	}
 	if len(tested) > 0 {
 		outputs[pipeline.DeployTestsOutput] = map[string]any{"value": tested,

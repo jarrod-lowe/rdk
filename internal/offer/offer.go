@@ -106,12 +106,15 @@ const (
 	// TestLogin: the consumer is tests, which can log in as an app of their own (DD-49). A
 	// function never has it, also where it connects to a user pool for something else (DD-56).
 	TestLogin Capability = "test-login"
+	// OpensSite: the consumer opens a site in a browser, as its tests do (DD-63). What a site
+	// gives is its address, which nothing else needs from a connection.
+	OpensSite Capability = "opens-site"
 )
 
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin:
+	case Principal, KeyValue, Service, TestLogin, OpensSite:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

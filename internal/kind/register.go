@@ -3,6 +3,7 @@ package kind
 import (
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
+	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
@@ -42,6 +43,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	externalapi.New(),
 	userpool.New(),
 	deploytests.New(),
+	browsertests.New(),
 	typescript.New(),
 	policy.NewAlarms(),
 )...)

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -67,6 +68,33 @@ func publishedApps(defs []parse.Definition) []schema.PublishedApp {
 	return out
 }
 
+// browserTests is the definitions of tests in a browser, sorted by name, each with the published app
+// that its site serves.
+func browserTests(defs []parse.Definition, graph connect.Graph) []schema.BrowserTests {
+	byName := map[string]parse.Definition{}
+	for _, d := range defs {
+		byName[d.Name] = d
+	}
+	var out []schema.BrowserTests
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		t, ok := k.(kind.BrowserTester)
+		if !ok {
+			continue
+		}
+		node, _ := graph.Node(d.Name)
+		bucket, tests := t.SiteBucket(connectedTo(node, byName)), schema.BrowserTests{Name: d.Name}
+		for _, app := range publishedApps(defs) {
+			if app.Bucket == bucket {
+				tests.App = app.Name // a bucket has one at most
+			}
+		}
+		out = append(out, tests)
+	}
+	slices.SortFunc(out, func(a, b schema.BrowserTests) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
 // checkDescriptions says in the README what each check does, and what it needs on a
 // laptop. A test holds it to the list of checks.
 var checkDescriptions = map[codecheck.Name]string{
@@ -79,9 +107,9 @@ var checkDescriptions = map[codecheck.Name]string{
 	codecheck.Secrets:   "betterleaks finds no passwords, tokens or private keys in any commit that led to this one. What was removed later counts, as the history still has it. On your computer it also looks in what is not committed. Your settings: `.betterleaks.toml`. To accept a finding: its fingerprint on a line in `.betterleaksignore`, and the reason on the line before, after a `#`.",
 	codecheck.Shell:     "shellcheck finds no mistakes in the shell scripts, and shfmt nothing to format. Your settings: `.shellcheckrc` and `.editorconfig`. To accept a finding: `# shellcheck disable=SC0000 # <reason>` on the line before.",
 	codecheck.Terraform: "the modules in `terraform/` are formatted, Terraform accepts them where `rdk-managed/terraform` calls them, tflint finds no mistakes, and trivy nothing that is not safe. It uses no AWS credentials. Your settings: `.tflint.hcl` and `trivy.yaml`. To accept a finding: `# tflint-ignore: <rule>` or `#trivy:ignore:<id>` on the line before, and the reason in a comment above that.",
-	codecheck.TSLint:    "the TypeScript apps in `typescript/` are formatted, oxlint finds no usual mistakes in them, and TypeScript no wrong types. The settings are always rdk's. `rdk-managed/pipeline/typescript.sh format` corrects the format. To accept a finding: `// oxlint-disable-next-line <rule> -- <reason>` on the line before. Without a reason, that is a finding too.",
+	codecheck.TSLint:    "the TypeScript apps in `typescript/`, and the tests in `browser-tests/`, are formatted, oxlint finds no usual mistakes in them, and TypeScript no wrong types. The settings are always rdk's. `rdk-managed/pipeline/typescript.sh format` corrects the format. To accept a finding: `// oxlint-disable-next-line <rule> -- <reason>` on the line before. Without a reason, that is a finding too.",
 	codecheck.TSTest:    "the tests of the TypeScript apps, `src/**/*.test.ts` and `.test.tsx`, pass, with Vitest and a simulated page. An app with no test fails. It needs Docker or Podman.",
-	codecheck.TSVuln:    "no npm package that a TypeScript app uses has a known vulnerability or is known to be malicious, says osv-scanner. It sends the names and versions of the packages to Google's osv.dev, and nothing else. To accept a vulnerability for now: a line in `.osv-accept`, below.",
+	codecheck.TSVuln:    "no npm package that a TypeScript app uses, or that rdk brings for one or for browser tests, has a known vulnerability or is known to be malicious, says osv-scanner. It sends the names and versions of the packages to Google's osv.dev, and nothing else. To accept a vulnerability for now: a line in `.osv-accept`, below.",
 	codecheck.Workflows: "actionlint finds no mistakes in the workflows in `.github`, and zizmor no danger. Your settings: `.github/actionlint.yaml` and `.github/zizmor.yml`. To accept what zizmor finds: `# zizmor: ignore[<rule>] <reason>` at the end of the line.",
 }
 
@@ -119,7 +147,7 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name) string {
 	b.WriteString("you can delete at any time. A tool of yours, of another version, is not used, so that the\n")
 	b.WriteString("results are the same everywhere.\n")
 	if slices.Contains(names, codecheck.TSVuln) {
-		b.WriteString("Those for the TypeScript apps get pnpm, TypeScript and tsgolint from the npm registry, in the\n")
+		b.WriteString("Those for TypeScript get pnpm, TypeScript and tsgolint from the npm registry, in the\n")
 		b.WriteString("same way.\n")
 	}
 	if slices.Contains(names, codecheck.GoVuln) {

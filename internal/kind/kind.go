@@ -496,7 +496,19 @@ type DeployTester interface {
 	TestsDeployments()
 }
 
-// OutputTests is the output of a DeployTester's module.
+// BrowserTester is an optional capability of a CodeGen kind whose code is tests in TypeScript, which
+// the pipeline runs in a browser against each environment after it has deployed it (DD-63). The
+// repository needs no go.mod for it. The module's output OutputTests has what the run needs, in the
+// form that package pipeline's browser-tests.sh reads.
+type BrowserTester interface {
+	Resource
+	CodeGen
+	// SiteBucket is the bucket whose files the tested site serves, for a definition that connects
+	// to these.
+	SiteBucket(links []emit.Connected) string
+}
+
+// OutputTests is the output of a DeployTester's module, and of a BrowserTester's.
 const OutputTests = "tests"
 
 // Noter is an optional capability of a Module: something about each of its resources that no
