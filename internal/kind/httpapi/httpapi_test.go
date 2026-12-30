@@ -19,6 +19,12 @@ import (
 
 const file = "api/openapi.yaml"
 
+// What a function and tests can have through a connection.
+var (
+	function = []offer.Capability{offer.Principal, offer.KeyValue}
+	theTests = []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin}
+)
+
 func read(t *testing.T, text string) map[string]any {
 	t.Helper()
 	attrs, ds := New().WithDocument(map[string]any{"name": "core", "description": "d", "openapi": file}, []byte(text))
@@ -69,6 +75,7 @@ func TestAMistakeInTheDocument(t *testing.T) {
 		"no security":     {strings.Replace(good, "security: [{ aws: [] }]\n", "", 1), diag.CodeAPICallOpen, 7},
 		"an API key":      {strings.Replace(good, "type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam", "type: apiKey, in: header, name: x", 1), diag.CodeAPICallOpen, 5},
 		"a path":          {strings.Replace(good, "/b:", "/b/:", 1), diag.CodeAPIPath, 11},
+		"a reserved path": {strings.Replace(good, "/b:", "/openapi.json:\n    get: { operationId: own, responses: { \"200\": { description: d } } }", 1), diag.CodeAPIPathReserved, 12},
 		"an operation":    {strings.Replace(good, "operationId: one", "operationId: list", 1), diag.CodeAPIOperation, 13},
 		"unsupported":     {good + body("{ not: { type: string } }"), diag.CodeAPIUnsupported, 15},
 		"no scope":        {strings.Replace(logins, "login: [api]", "login: []", 1), diag.CodeAPICallToken, 16},
@@ -148,7 +155,7 @@ func TestModuleCall(t *testing.T) {
 	attrs["burst"], attrs["limits_policy"] = 7, "x"
 	got, err := New().ModuleCall(attrs)
 	route := func(f string) map[string]any { return map[string]any{"function": f, "authorization": "AWS_IAM"} }
-	want := map[string]any{"description": "d", "burst": 7,
+	want := map[string]any{"description": "d", "burst": 7, "document_function": "fn",
 		"functions": map[string]any{"fn": "${module.fn.function_arn}", "old": "${module.old.function_arn}"},
 		"routes":    map[string]any{"GET /a": route("fn"), "GET /a/{id}": route("fn"), "ANY /{path+}": route("old")}}
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -158,10 +165,10 @@ func TestModuleCall(t *testing.T) {
 	logins := read(t, documentText("list GET /a", "one GET /b login", "two GET /c login"))
 	got, err = New().ModuleCall(logins)
 	login := map[string]any{"function": "me", "authorization": "JWT", "pool": "people", "scope": `${module.people.scopes["api"]}`}
-	want = map[string]any{"description": "d",
+	want = map[string]any{"description": "d", "document_function": "fn",
 		"functions": map[string]any{"fn": "${module.fn.function_arn}", "me": "${module.me.function_arn}"},
 		"routes":    map[string]any{"GET /a": route("fn"), "GET /b": login, "GET /c": login},
-		"pools":     map[string]any{"people": map[string]any{"issuer": "${module.people.issuer}", "client_ids": "${module.people.client_ids}"}}}
+		"pools":     map[string]any{"people": map[string]any{"issuer": "${module.people.issuer}", "client_ids": "${module.people.client_ids}", "test_client_ids": "${module.people.test_client_ids}"}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
 	}
@@ -181,9 +188,12 @@ func TestModuleCall(t *testing.T) {
 	unknown := *doc
 	unknown.Calls = slices.Clone(doc.Calls)
 	unknown.Calls[1].Auth.Check = ""
+	unpublished, nobody := *doc, *doc
+	unpublished.Published, nobody.PublishedBy = nil, ""
 	twice := *doc
 	twice.Calls = append(slices.Clone(doc.Calls), doc.Calls[0])
-	for name, d := range map[string]any{"none": nil, "no calls": &openapi.Document{}, "no check": &unknown, "a call twice": &twice} {
+	for name, d := range map[string]any{"none": nil, "no calls": &openapi.Document{}, "no check": &unknown, "a call twice": &twice,
+		"nothing to publish": &unpublished, "nobody to publish it": &nobody} {
 		if in, err := New().ModuleCall(map[string]any{document: d}); err == nil {
 			t.Errorf("%s: %v", name, in)
 		}
@@ -202,7 +212,7 @@ func TestTheFunctionsOfADocument(t *testing.T) {
 	for _, u := range New().CallsFunctions(read(t, documentText("list GET /a", "one GET /b login"))) {
 		from[u.Function] = strings.Join(u.LimitsFrom, " ")
 	}
-	if want := map[string]string{"fn": "caller", "me": "token"}; !reflect.DeepEqual(from, want) {
+	if want := map[string]string{"fn": "caller path", "me": "token"}; !reflect.DeepEqual(from, want) {
 		t.Errorf("limits can be from %v, want %v", from, want)
 	}
 }
@@ -263,7 +273,7 @@ func TestAConnection(t *testing.T) {
 		"unknown":            {[]string{"listThreads", "getThreads"}, diag.CodeConnectionCallUnknown, "calls[1]", "getThreads"},
 		"cannot be told off": {[]string{"getThread", "messages"}, diag.CodeConnectionCallsOverlap, "calls", `"other" of "core"`},
 	} {
-		fe := New().CheckConnection("core", attrs, set(tt.calls...))
+		fe := New().CheckConnection("core", attrs, set(tt.calls...), function)
 		if tt.code == "" {
 			if fe != nil {
 				t.Errorf("%s: %+v", name, fe)
@@ -274,7 +284,7 @@ func TestAConnection(t *testing.T) {
 			t.Errorf("%s: %+v", name, fe)
 		}
 	}
-	if fe := New().CheckConnection("core", map[string]any{}, set("a")); fe == nil || fe.Code != diag.CodeInternal {
+	if fe := New().CheckConnection("core", map[string]any{}, set("a"), function); fe == nil || fe.Code != diag.CodeInternal {
 		t.Errorf("%+v", fe)
 	}
 	if _, err := New().Effects("core", attrs, set("nothing"), nil, nil); err == nil {
@@ -283,28 +293,151 @@ func TestAConnection(t *testing.T) {
 
 	// A function has no login token, so it is offered the other calls, if there are any.
 	logins := read(t, documentText("list GET /a", "one GET /b login"))
-	if fe := New().CheckConnection("core", logins, set("list")); fe != nil {
+	if fe := New().CheckConnection("core", logins, set("list"), function); fe != nil {
 		t.Errorf("%+v", fe)
 	}
-	if fe := New().CheckConnection("core", logins, set("list", "one")); fe == nil || fe.Code != diag.CodeConnectionCallToken || fe.Field != "calls[1]" || !strings.Contains(fe.Hint, "make are list;") {
+	if fe := New().CheckConnection("core", logins, set("list", "one"), function); fe == nil || fe.Code != diag.CodeConnectionCallToken || fe.Field != "calls[1]" || !strings.Contains(fe.Hint, "make are list;") {
 		t.Errorf("%+v", fe)
 	}
-	if fe := New().CheckConnection("core", logins, set("oen")); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || strings.Contains(fe.Hint, "one") {
+	if fe := New().CheckConnection("core", logins, set("oen"), function); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || strings.Contains(fe.Hint, "one") {
 		t.Errorf("%+v", fe)
 	}
-	if fe := New().CheckConnection("core", read(t, documentText("one GET /b login")), set("one")); fe == nil || !strings.Contains(fe.Hint, "a role can make none") {
+	if fe := New().CheckConnection("core", read(t, documentText("one GET /b login")), set("one"), function); fe == nil || !strings.Contains(fe.Hint, "a role can make none") {
 		t.Errorf("%+v", fe)
 	}
 	if _, err := New().Effects("core", logins, set("one"), nil, nil); err == nil {
 		t.Error("a connection to a call with a login token has effects")
 	}
 
+	// Tests can have a login. No policy is needed for such a call: the token is the leave.
+	if fe := New().CheckConnection("core", logins, set("list", "one"), theTests); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	if fe := New().CheckConnection("core", logins, set("oen"), theTests); fe == nil || fe.Code != diag.CodeConnectionCallUnknown || !strings.Contains(fe.Hint, "list, one") {
+		t.Errorf("%+v", fe)
+	}
+	for calls, want := range map[string]string{"list": "policy url", "one": "url", "list one": "policy url"} {
+		effects, err := New().Effects("core", logins, set(strings.Fields(calls)...), nil, theTests)
+		var got []string
+		for _, e := range effects {
+			if p, ok := e.Policy(); ok {
+				got = append(got, "policy")
+				if output, suffix, _ := p.Resources[0].Ref(); len(p.Resources) != 1 || output != outputARN || !strings.HasSuffix(suffix, "/GET/a") {
+					t.Errorf("%s: %+v", calls, p)
+				}
+			}
+			if p, ok := e.Pair(); ok {
+				got = append(got, p.Key)
+			}
+		}
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("%s: %v, %v", calls, got, err)
+		}
+	}
+	if _, err := New().Effects("core", logins, set("nothing"), nil, theTests); err == nil {
+		t.Error("a connection to no call has effects")
+	}
+
 	var many, ids []string
 	for i := range 120 {
 		many, ids = append(many, fmt.Sprintf("call%d GET /a-rather-long-name-for-a-part-of-a-path/%d", i, i)), append(ids, fmt.Sprintf("call%d", i))
 	}
-	if fe := New().CheckConnection("core", read(t, documentText(many...)), set(ids...)); fe == nil || fe.Code != diag.CodePermissionsTooLarge {
+	if fe := New().CheckConnection("core", read(t, documentText(many...)), set(ids...), function); fe == nil || fe.Code != diag.CodePermissionsTooLarge {
 		t.Errorf("%+v", fe)
+	}
+}
+
+// A value for a variable has to fit every call that is named, so that none is left without a
+// limit that somebody thinks is there.
+func TestAConnectionWithAValue(t *testing.T) {
+	attrs := read(t, documentText("prepare POST /messages/{type}", "one GET /messages/{type}/{id}", "list GET /messages", "file GET /files/{path+}", "sms GET /kinds/sms", "kind GET /kinds/{type}"))
+	for name, tt := range map[string]struct {
+		calls                []string
+		where                map[string]any
+		code, field, summary string
+	}{
+		"good":                  {[]string{"prepare", "one"}, map[string]any{"type": "email"}, "", "", ""},
+		"two values":            {[]string{"one"}, map[string]any{"type": "email", "id": "a-1._~B"}, "", "", ""},
+		"not in the path":       {[]string{"prepare"}, map[string]any{"kind": "email"}, diag.CodeConnectionWhereVariable, "where.kind", `"prepare" does not have`},
+		"only in one path":      {[]string{"prepare", "list"}, map[string]any{"type": "email"}, diag.CodeConnectionWhereVariable, "where.type", `"list" does not have`},
+		"the rest of a path":    {[]string{"file"}, map[string]any{"path": "a"}, diag.CodeConnectionWhereVariable, "where.path", `the rest of the path in the call "file"`},
+		"nothing":               {[]string{"prepare"}, map[string]any{}, diag.CodeEmptyField, "where", "is empty"},
+		"goes to another call":  {[]string{"kind"}, map[string]any{"type": "sms"}, diag.CodeConnectionCallsOverlap, "where", `goes to the call "sms"`},
+		"a wildcard":            {[]string{"prepare"}, map[string]any{"type": "e*"}, diag.CodeFieldBadFormat, "where.type", "not one plain part"},
+		"what cannot be a text": {[]string{"prepare"}, map[string]any{"type": 1}, diag.CodeFieldBadFormat, "where.type", "not one plain part"},
+	} {
+		settings := map[string]any{callsSetting: tt.calls, whereSetting: tt.where}
+		fe := New().CheckConnection("core", attrs, settings, function)
+		_, err := New().Effects("core", attrs, settings, nil, nil)
+		if (err == nil) != (tt.code == "") {
+			t.Errorf("%s: the effects have the error %v", name, err)
+		}
+		if tt.code == "" {
+			if fe != nil {
+				t.Errorf("%s: %+v", name, fe)
+			}
+			continue
+		}
+		if fe == nil || fe.Code != tt.code || fe.Field != tt.field || !strings.Contains(fe.Summary, tt.summary) || fe.Hint == "" {
+			t.Errorf("%s: %+v", name, fe)
+		}
+	}
+	for calls, tt := range map[string]struct{ value, summary string }{
+		"a GET /{type}":              {"openapi.json", "GET /openapi.json, which rdk adds"},
+		"a GET /{id}/{type}/{rest+}": {"email", `the call "a" with other values`},
+	} {
+		fe := New().CheckConnection("core", read(t, documentText(calls)), map[string]any{callsSetting: []string{"a"}, whereSetting: map[string]any{"type": tt.value}}, function)
+		if fe == nil || fe.Code != diag.CodeConnectionCallsOverlap || fe.Field != "where" || !strings.Contains(fe.Summary, tt.summary) || fe.Hint == "" {
+			t.Errorf("%s: %+v", calls, fe)
+		}
+	}
+	effects, err := New().Effects("core", attrs, map[string]any{callsSetting: []string{"prepare"}, whereSetting: map[string]any{"type": "email"}}, nil, nil)
+	if err != nil || len(effects) != 1 {
+		t.Fatalf("%+v, %v", effects, err)
+	}
+	r, err := effects[0].Render(func(_, suffix string) string { return "arn" + suffix })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := r.Policy(); !ok || p.Effect != "Allow" || !slices.Equal(p.Resources, []string{"arn/$default/POST/messages/email"}) {
+		t.Errorf("%+v", p)
+	}
+}
+
+// AWS checks the scope of a login token and not the path, so no value can be promised.
+func TestAValueDoesNotLimitALogin(t *testing.T) {
+	attrs := read(t, documentText("signed GET /{type}/a", "login GET /{type}/b login"))
+	for _, tt := range []struct {
+		calls []string
+		ok    bool
+	}{{[]string{"signed"}, true}, {[]string{"login"}, false}, {[]string{"signed", "login"}, false}} {
+		settings := map[string]any{callsSetting: tt.calls, whereSetting: map[string]any{"type": "email"}}
+		fe := New().CheckConnection("core", attrs, settings, theTests)
+		_, err := New().Effects("core", attrs, settings, nil, theTests)
+		if (fe == nil) != tt.ok || (err == nil) != tt.ok {
+			t.Errorf("%v: %+v, %v", tt.calls, fe, err)
+		}
+		if fe != nil && (fe.Code != diag.CodeConnectionWhereVariable || fe.Field != "where.type" || !strings.Contains(fe.Summary, `"login"`)) {
+			t.Errorf("%v: %+v", tt.calls, fe)
+		}
+	}
+}
+
+func TestWhatAValueCanBe(t *testing.T) {
+	var where schema.Field
+	for _, f := range New().Offer().Settings {
+		if f.Name == whereSetting {
+			where = f
+		}
+	}
+	pattern := regexp.MustCompile(where.Item.Pattern)
+	for value, want := range map[string]bool{
+		"email": true, "Email-2": true, "a.b": true, "a_b~c": true, "...": false, "..a": true, "-": true, "123": true,
+		"": false, ".": false, "..": false, "a/b": false, "*": false, "e?": false, "${aws:x}": false, "a b": false, "a%2Fb": false, "a+b": false, "a:b": false, "é": false, "email\n": false, "{type}": false, "a\"b": false,
+	} {
+		if pattern.MatchString(value) != want {
+			t.Errorf("%q: %v", value, !want)
+		}
 	}
 }
 

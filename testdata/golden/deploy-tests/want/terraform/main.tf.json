@@ -27,6 +27,7 @@
     "core": {
       "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Everything that the app asks for",
+      "document_function": "mail",
       "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "functions": {
         "mail": "${module.mail.function_arn}"

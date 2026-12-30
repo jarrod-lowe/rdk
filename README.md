@@ -368,7 +368,7 @@ list one folder must list with a `Prefix` that starts with it, such as `settings
 ### Let each caller reach only what is theirs
 
 A function's role has to reach what all of its callers need. With `limits`, the code gets AWS
-credentials that can do only what one call may, by who made it. This is `rdk/my-notes.yaml`, for a
+credentials that can do only what one call may, by who made it, or [by what it is about](#hold-each-call-to-what-its-path-names). This is `rdk/my-notes.yaml`, for a
 function behind an HTTP API that a module of yours makes, which checks the login token. With rdk's own
 [`http-api`](#let-people-in-with-a-login-token), `input` and `output` go, and each call's method has the argument:
 
@@ -437,7 +437,8 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
 - **`connections` is still the most that the function may do**, and `rdk apply` refuses a limit that allows more.
 - **A value comes from** `token.<claim>`, from `caller.role`, the name of the AWS role that signed the request, or from
   `input.<field>`, a field of an input type of your own. The last is only as true as whoever calls the function. What a
-  person types, such as a path or a header, cannot say who they are.
+  person types, such as a path or a header, cannot say who they are. For calls that roles sign, a value can also come
+  from [the path](#hold-each-call-to-what-its-path-names).
 - **A caller whose value is missing or unsafe gets a 403**, and `Handle` does not run. A value cannot have a `/` in it here,
   as that is what ends it in the folder's name.
 - **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
@@ -447,6 +448,47 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
 This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
 with the caller's value.
+
+### Hold each call to what its path names
+
+Sometimes a caller may use everything, and each call is about one thing. Here another service adds mail to any account, and the path
+says which. The calls are in the document of an [`http-api`](#give-functions-an-api), and roles sign them: `POST /types/{type}/accounts/{acct}/messages:prepare`, and
+`POST /types/{type}/addresses:resolve`, which comes before the account is known. This is `rdk/ingest.yaml`:
+
+```yaml
+kind: lambda
+name: ingest
+description: Adds messages to the accounts that its callers name
+connections:
+  originals: [{ profile: add-only, folder: mail }]
+  main:
+    - { profile: read-write, rows: ["A#*"] }
+    - { profile: read-only, rows: ["ADDR#*"] }
+limits:
+  one-account:
+    description: The rows and files of the account that the path names
+    values:
+      account: { from: path.acct }
+    allow:
+      originals: [{ profile: add-only, folder: "mail/${account}" }]
+      main: [{ profile: read-write, rows: ["A#${account}#*"] }]
+  addresses:
+    description: Which account has an address
+    allow:
+      main: [{ profile: read-only, rows: ["ADDR#*"] }]
+```
+
+- **This guards against mistakes in the function, and not against its callers.** If the code mixes up two accounts, AWS refuses it. But a
+  role that may make the call may name any account in the path, and gets that one. If a caller may use only some, take the value from who
+  they are: `caller.role`, `token.<claim>` or [their own rows](#let-each-caller-reach-only-their-own-rows).
+- **`path.acct` is the variable `{acct}`** of the path. It has to be a whole segment, and not `{acct+}`.
+- **Only calls that roles sign can have it** (`x-rdk-auth: iam`). `rdk apply` refuses it for a function whose calls take login tokens, as a
+  person can type any path.
+- **An unsafe value gets a 403**, as any other does, before your code runs.
+- **A call without the variable still works.** Only the method for that limit fails there, with an error that says so, and if
+  your code returns it, the caller gets a 500.
+- **A limit can have no `values`**, as `addresses` has none. It is then the same for every caller, and its credentials can do less than all that
+  the function may.
 
 ## Keep rows in a table
 
@@ -672,9 +714,10 @@ components:
 
 - **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
   A more exact call wins. AWS answers 404 to what is in no call.
-- **No call can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call, or one with
+- **No call of yours can be open to everybody.** AWS lets in only a request that is signed by a role which may make that call, or one with
   [a login token](#let-people-in-with-a-login-token).
-  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
+  `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know. The one open call is rdk's own,
+  for [the document itself](#let-others-read-the-document).
 - **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
   document has them.
 - **Mistakes in the document stop `rdk apply`,** with the file and the line.
@@ -712,7 +755,7 @@ func (h *Handler) GetThread(ctx context.Context, request api.GetThreadRequest) (
 - **`problem.go` has the format of those answers,** which is yours to change. `handler.go` has `New`, for what all calls share.
 - **A call that takes any path,** such as `/v1/{path+}`, gets AWS's request as it came. rdk checks only the caller.
 - **With [`limits`](#let-each-caller-reach-only-what-is-theirs),** each method has one more argument, as `Handle` does there. The values
-  come from `caller.role`, or from the token, as in `token.sub`, if the function's calls take login tokens.
+  come from `caller.role` or [the path](#hold-each-call-to-what-its-path-names), or from the token, as in `token.sub`, if the function's calls take login tokens.
 
 `rdk apply` makes a file for a call that you add. If you rename or remove one, or take a function out of an API, your files stay: `rdk apply`
 says which no longer fit and what to do, and the function does not compile until then. You may keep your methods in any files.
@@ -745,10 +788,26 @@ components:
   not say, so treat it as too long ago.
 - **In a call that takes any path,** `httpapi.LoginOf(request)` gives the same.
 - **A function has one kind of caller.** Put calls for logins and calls for roles in two functions, which can share Go packages. One API can have both.
-- **Another function cannot make such a call,** as it has a role and no login. Nor can [the tests of what was deployed](#test-what-was-deployed).
+- **Another function cannot make such a call,** as it has a role and no login. The tests of what was deployed can, with [a login of their own](#let-the-tests-log-in).
 - **Logging out is not instant.** An access token works until it expires, up to 15 minutes later.
 - **A 401 or a 403 can be AWS's own,** with a short body that is not in your format. Let the app go by the status.
 - **If you rename a scope,** people are refused until their app asks for the new one.
+
+### Let others read the document
+
+Every API answers one more call, `GET /openapi.json`, with its own document. You write nothing for it. Whoever writes a client can read
+it, also without a login or any access to AWS.
+
+- **It has nothing of rdk's in it.** Every `x-*` key is taken out, so it does not name your functions or user pools. **Descriptions and
+  examples stay, so put no secrets in them.**
+- **It is plain OpenAPI.** A call that takes any method is there once for each method, as `otherGet`, `otherPost` and so on. A signed call
+  has the scheme `aws4-hmac-sha256`, and a call for logins `bearer`, with its scope. OpenAPI 3.0
+  has no place for that scope, so there the call's description says it. Only `{path+}` is AWS's own, as OpenAPI has no word for the rest
+  of a path.
+- **The same file is in your repository,** as `rdk-managed/openapi/<name of the API>.json`.
+- **It takes 1 request a second,** and 10 at one moment, so a flood of requests for it does not use up what the API takes. rdk's code
+  answers it in the function of the document's first call, before any of your code gets the request.
+- **The path is taken.** `rdk apply` refuses a document with a `GET /openapi.json` of its own. A call such as `/{path+}` is fine.
 
 ### Who may make which calls
 
@@ -771,12 +830,15 @@ It gets the API's address in `CORE_URL`, and leave to make those calls and no ot
   `GET /threads/{id}/messages` too. rdk denies each call that was not named. Where a denial would also block a call that was named,
   `rdk apply` stops and says which two are too alike.
 - **A `/` inside a variable's value does not work here,** nor `%2F`.
+- **`where` allows one value of a variable**, in calls that a role signs: `core: [{ calls: [prepareMessage], where: { type: email } }]`. If the path is
+  `/v1/messages/{type}`, the function may send `/v1/messages/email`, and AWS refuses any other type. Every call that is named must
+  have the variable. A value is one part of a path, with letters, digits and `- . _ ~`, and `{path+}` cannot have one.
 - Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
 
 ### Open a route on purpose
 
-No definition of an API can open a call, and the deploy role is refused a route without AWS's check of the caller. For a route that is
-meant to be open, write a Terraform module of your own, and ask for it. This is `rdk/status-route.yaml`:
+No definition of an API can open a call. For a route that is meant to be open, write a Terraform module of your own. This is
+`rdk/status-route.yaml`:
 
 ```yaml
 kind: terraform
@@ -784,21 +846,19 @@ name: status-route
 description: Lets anyone ask whether the app is up
 inputs:
   url: { ref: core.url }
-permissions:
-  - Effect: Allow
-    Action: ["apigateway:POST", "apigateway:PATCH", "apigateway:DELETE"]
-    Resource: ["arn:aws:apigateway:${region}::/apis/*/routes", "arn:aws:apigateway:${region}::/apis/*/routes/*"]
 ```
 
-`rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`. A route
-that a function of yours checks (`CUSTOM`) needs the same. One that checks a token (`JWT`) needs no permission, so in Terraform of your own
-make sure that it has a scope: without one, AWS also lets in ID tokens.
+`rdk apply` makes `terraform/status-route/` for the module. There, add an `aws_apigatewayv2_route` with `authorization_type = "NONE"`.
 
-- **An administrator approves it,** by running `bootstrap.sh` again. Until then the deployment is refused.
-- **It opens more than one route.** AWS cannot hold it to the route that you mean, so with it the deploy role can open any route of any
-  API of this project, in every environment. Look for that in reviews.
-- **Without it, one way is left:** AWS lets the role make a new API together with an open route (`target` in `aws_apigatewayv2_api`).
-  No definition of rdk's does that, and only a module of yours can.
+- **Nobody has to approve it but the reviewer of the pull request.** The deploy role may make open routes, as each API has one for
+  `/openapi.json`, and AWS cannot limit that to a path. So with Terraform of your own it can open any route of this project's APIs in that
+  environment. Look in reviews for `NONE`, and for a route without `authorization_type`, which is open too.
+- **What keeps all other routes closed** is that `rdk apply` refuses a document with an open call, and that rdk's module for an API stops
+  the deployment if any route but `/openapi.json` would be open.
+- **A route that checks a token (`JWT`)** needs a scope: without one, AWS also lets in ID tokens.
+- **A route that a function of yours checks (`CUSTOM`)** is refused until the definition asks for it, and an administrator approves that
+  by running `bootstrap.sh` again. In `permissions` it is a statement with the actions `apigateway:POST`, `apigateway:PATCH` and
+  `apigateway:DELETE`, on `arn:aws:apigateway:${region}::/apis/*/routes` and `arn:aws:apigateway:${region}::/apis/*/routes/*`.
 
 ### Floods, and the log
 
@@ -957,7 +1017,8 @@ clients:
   [asks for one](#let-people-in-with-a-login-token).
 - **`return_to` and `log_out_to` are where the pages may send people.** Each is one list, or a list for each type of
   environment. An address starts with `https://`, or is on the person's own computer, such as `http://localhost:8765/callback`.
-- **No app has a secret.** The app logs in with a code and PKCE.
+- **No app that people use has a secret.** The app logs in with a code and PKCE. The tests after a deployment can have
+  [a login of their own](#let-the-tests-log-in).
 - **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
 - **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
   project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
@@ -1058,8 +1119,9 @@ func TestCoreGetThreadAnswers(t *testing.T) {
 - **To keep a test out of production,** or out of any other type of environment, ask for the type:
   `if deploytest.EnvironmentType(t) == deploytest.Prod { t.Skip("this test writes") }`. The package is
   `rdk-managed/deploytest`.
-- **They may make the calls that you name and no others,** with a role of their own. So they cannot name a call that takes
-  [a login token](#let-people-in-with-a-login-token). No other branch, repository or job can use it.
+- **They may make the calls that you name and no others,** with a role of their own. For a call that takes a login token they need
+  [a login](#let-the-tests-log-in). No other branch, repository or job can use it. With
+  [`where`](#who-may-make-which-calls), the tests send the one value that is allowed.
 - **Another call gets a file of its own,** and your other files stay as they are. If you no longer name a call, `rdk apply` says which
   file to delete. For no tests of a call, leave only the `package` line in its file.
 - **They have 15 minutes for each environment.** The job fails if there are no tests, or if all of them were skipped, but for
@@ -1070,6 +1132,49 @@ They run from your own computer too, against what is deployed now, with your own
 ```sh
 rdk-managed/pipeline/deploy-tests.sh dev
 ```
+
+### Let the tests log in
+
+Tests of a call that takes [a login token](#let-people-in-with-a-login-token) need a login, and no person is there. Give the user pool a
+test login, in `rdk/people.yaml`:
+
+```yaml
+test_logins:
+  tester:
+    description: The tests after a deployment
+    scopes: [api]                   # all of the pool's if left out
+```
+
+Then connect the tests to it, in `rdk/smoke.yaml`:
+
+```yaml
+connections:
+  core: [{ calls: [getThread, listMyThreads] }]
+  people: [{ test_login: tester }]
+```
+
+The test that rdk writes for the call then logs in: `smoke.Core(t).LoggedInAs(smoke.PeopleTester(t)).ListMyThreads(…)`. Another one expects a
+refusal without a login.
+
+- **It logs in as an app, and not as a person.** The function gets it as any login. `Subject` is always the same, so its data can be told apart.
+  `LoggedInAt` is when the token was made, so a call that asks for a recent login lets it in.
+- **A run within about two minutes of another can take two minutes longer,** as Cognito needs that long to know the new secret.
+- **There is none in production** in the default policy. Tests that log in are skipped there, and the others run. A policy can turn it on,
+  as in `rdk/test-logins.yaml`:
+
+  ```yaml
+  kind: policy/user-pool
+  name: test-logins
+  description: Tests log in everywhere
+  defaults:
+    allow_test_logins: { default: true }
+  ```
+
+- **No secret that works is kept.** Each run makes one, gets a token with it, and deletes it. The first one, which Cognito makes with the login, is
+  replaced straight after the deployment.
+- **After an apply by hand,** run `rdk-managed/pipeline/replace-secrets.sh <environment>`, as the pipeline does.
+- **Each token costs less than a US cent.** A run needs one for each test login.
+- **On your own computer** your AWS login must also be allowed to add, list and delete the secrets of the pool's apps.
 
 ## Use an AI model
 

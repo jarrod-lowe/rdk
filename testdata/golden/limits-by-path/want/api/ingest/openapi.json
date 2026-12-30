@@ -1,0 +1,84 @@
+{
+  "components": {
+    "parameters": {
+      "type": {
+        "description": "What kind of message",
+        "example": "email",
+        "in": "path",
+        "name": "type",
+        "required": true,
+        "schema": {
+          "maxLength": 64,
+          "type": "string"
+        }
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Core",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/types/{type}/accounts/{acct}/messages:prepare": {
+      "post": {
+        "operationId": "prepareMessage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/type"
+          },
+          {
+            "description": "The account",
+            "example": "a1",
+            "in": "path",
+            "name": "acct",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ready"
+          },
+          "403": {
+            "description": "You may not"
+          }
+        },
+        "summary": "Begin to add a message to an account"
+      }
+    },
+    "/types/{type}/addresses:resolve": {
+      "post": {
+        "operationId": "resolveAddresses",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/type"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Found"
+          },
+          "403": {
+            "description": "You may not"
+          }
+        },
+        "summary": "Which account has an address"
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ]
+}

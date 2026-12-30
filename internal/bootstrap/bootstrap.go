@@ -93,8 +93,10 @@ func hashOf(b []byte) string {
 // HTTP API nor let a function call one (DD-39). Version 8's cannot make a user pool (DD-42).
 // Version 9's can neither publish an address nor read one (DD-43). Version 10's can neither
 // make a queue nor let a function use one (DD-44). Version 11's cannot make a call that takes a
-// login token (DD-46). Version 12's can neither make an alarm nor read one (DD-47).
-const RolesVersion = 13
+// login token (DD-46). Version 12's can neither make an alarm nor read one (DD-47). Versions
+// 13's and 14's can neither replace the first secret of a test login nor let the tests of a
+// deployment make one (DD-49). Version 15's cannot make the open route for an API's document (DD-48).
+const RolesVersion = 16
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

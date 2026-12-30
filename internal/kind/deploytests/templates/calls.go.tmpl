@@ -2,7 +2,7 @@
 
 // Package {{.Package}} has the calls that the tests in deploy-tests/{{.Name}}/ may make: those that the
 // connections of the definition {{.Name}} name. The role that the pipeline runs the tests with can
-// make no others.
+// make no others{{if .Logins}}, and a test login only those that take its scopes{{end}}.
 package {{.Package}}
 
 import (
@@ -23,18 +23,35 @@ func {{.Func}}(t testing.TB) {{.Client}} {
 	return {{.Client}}{deploytest.NewClient(t, {{printf "%q" .Variable}})}
 }
 
+{{if $api.TakesLogin -}}
+// LoggedInAs is a client that sends a token of the test login with each call that takes one:
+//{{range $api.Calls}}{{if .Login}} {{.Method}}{{end}}{{end}}. It signs any others.
+func (c {{.Client}}) LoggedInAs(login deploytest.Login) {{.Client}} {
+	return {{.Client}}{c.client.LoggedInAs(login)}
+}
+
+// Unsigned is a client whose requests are not signed and have no login token, so AWS has to refuse
+// them.
+{{- else -}}
 // Unsigned is a client whose requests are not signed, so AWS has to refuse them.
+{{- end}}
 func (c {{.Client}}) Unsigned() {{.Client}} { return {{.Client}}{c.client.Unsigned()} }
 
 // WithoutRetry is a client that takes AWS's first answer. The others send a request again for up
 // to two minutes while AWS itself refuses it, as new permissions take a while to count. Use this
-// one for a signed request that AWS should refuse.
+// one for a signed request that AWS should refuse{{if $api.TakesLogin}}, or one with the token of a login that lacks
+// the scope{{end}}.
 func (c {{.Client}}) WithoutRetry() {{.Client}} { return {{.Client}}{c.client.WithoutRetry()} }
 {{range .Calls}}
 // {{.Request}} is a request for {{.Name}}.
 type {{.Request}} struct {
 {{- range .Variables}}
+{{- if .Fixed}}
+	// {{.Field}} is {{"{"}}{{.Name}}{{"}"}} in the path, and {{printf "%q" .Fixed}} if it is empty. The role can send no other.
+	{{.Field}} string
+{{- else}}
 	{{.Field}} string // {{"{"}}{{.Name}}{{"}"}} in the path
+{{- end}}
 {{- end}}
 	Query  url.Values
 	Header http.Header
@@ -49,7 +66,7 @@ type {{.Request}} struct {
 {{- end}}
 }
 
-// {{.Method}} sends {{.Route}}.
+// {{.Method}} sends {{.Route}}.{{if .Login}} The call takes a login token of {{.Pool}} with the scope {{.Scope}}: see LoggedInAs.{{end}}
 {{- if .Description}}
 //
 {{comment .Description}}
@@ -60,6 +77,11 @@ func (c {{$api.Client}}) {{.Method}}(request {{.Request}}) *deploytest.Reply {
 		request.Method = {{printf "%q" .Verb}}
 	}
 {{- end}}
+{{- range .Variables}}{{if .Fixed}}
+	if request.{{.Field}} == "" {
+		request.{{.Field}} = {{printf "%q" .Fixed}}
+	}
+{{- end}}{{end}}
 	return c.client.Send(deploytest.Request{
 		Call:   {{printf "%q" .Name}},
 		Method: {{if .Any}}request.Method{{else}}{{printf "%q" .Verb}}{{end}},
@@ -73,6 +95,9 @@ func (c {{$api.Client}}) {{.Method}}(request {{.Request}}) *deploytest.Reply {
 {{- end}}
 		Query:  request.Query,
 		Header: request.Header,
+{{- if .Login}}
+		Login:  true,
+{{- end}}
 {{- if .ContentType}}
 		Body:        request.Body,
 		ContentType: {{printf "%q" .ContentType}},
@@ -80,3 +105,11 @@ func (c {{$api.Client}}) {{.Method}}(request {{.Request}}) *deploytest.Reply {
 	})
 }
 {{end}}{{end}}
+{{- range .Logins}}
+// {{.Func}} is the test login {{.Name}} of the user pool {{.Pool}}. It skips the test where test logins are
+// off, which production is unless a policy says otherwise.
+func {{.Func}}(t testing.TB) deploytest.Login {
+	t.Helper()
+	return deploytest.NewLogin(t, {{printf "%q" .Variable}}, {{printf "%q" .Label}})
+}
+{{end}}

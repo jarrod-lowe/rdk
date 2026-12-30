@@ -31,6 +31,13 @@ import (
 type Limits interface {
 {{- range .Limits}}
 	// {{.GoName}} is the limit {{.Name}}: {{.Comment}}
+{{- if not .Values}}
+	// It is the same for every caller.
+{{- end}}
+{{- range .FromPath}}
+	// It is for the {{"{"}}{{.Detail}}} in the call's path, which the caller chooses. For a call without one, it gives
+	// an error.
+{{- end}}
 	{{.GoName}}(ctx context.Context{{if .ByRow}}, id string{{end}}) (aws.Config, error)
 {{- end}}
 {{- range .Rows}}
@@ -63,6 +70,7 @@ var limit{{.GoName}} = lambdalimits.Limit{
 		{{if eq .Source "token"}}lambdalimits.JWTClaim({{printf "%q" .Name}}, {{printf "%q" .Detail}})
 		{{- else if eq .Source "caller"}}lambdalimits.IAMRole({{printf "%q" .Name}})
 		{{- else if eq .Source "rows"}}lambdalimits.RowID({{printf "%q" .Name}})
+		{{- else if eq .Source "path"}}lambdalimits.PathVariable({{printf "%q" .Name}}, {{printf "%q" .Detail}})
 		{{- else}}lambdalimits.InputField({{printf "%q" .Name}}, {{printf "%q" .Detail}}){{end}},
 	{{- end}}
 	},

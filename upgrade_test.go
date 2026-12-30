@@ -41,6 +41,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"defaults":            "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
 	"limits":              "a function's `limits`, and a bucket's `folder`, are new",
 	"limit-rows":          "a function's `limits` are new, and so is `from: rows` in them",
+	"limits-by-path":      "a value from the path, and a limit without values, are new",
 	"published-addresses": "the kind `published-addresses` is new",
 	"retention":           "a bucket's `retention_policy`, `storage_policy`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
 	"sizes":               "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
@@ -51,6 +52,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"login-tokens":        "the kinds `http-api` and `user-pool` are new",
 	"queue":               "the kinds `queue` and `policy/queue` are new",
 	"deploy-tests":        "the kind `deploy-tests` is new, and so is `http-api`",
+	"test-login":          "the kinds `deploy-tests`, `http-api` and `user-pool` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

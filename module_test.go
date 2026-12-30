@@ -625,6 +625,7 @@ variables {
     "GET /threads/{id}" = { function = "mail", authorization = "AWS_IAM" }
     "ANY /{path+}"      = { function = "old", authorization = "AWS_IAM" }
   }
+  document_function = "mail"
 }
 
 run "api" {
@@ -655,6 +656,19 @@ func apiFault(pools, call, stops string) string {
 `, "")
 }
 
+// reservedPath is a test where the project has a call that rdk makes itself.
+func reservedPath(method string) string {
+	return httpAPITest(`
+  command = plan
+  variables {
+    routes = {
+      "`+method+` /openapi.json" = { function = "mail", authorization = "AWS_IAM" }
+    }
+  }
+  expect_failures = [aws_apigatewayv2_api.this]
+`, "")
+}
+
 var httpAPITests = map[string]string{
 	"tokens.tftest.hcl": httpAPITest(`
   variables {
@@ -682,6 +696,19 @@ var httpAPITests = map[string]string{
     error_message = "a call for roles has something of a login token"
   }
 `),
+	"testlogins.tftest.hcl": httpAPITest(`
+  variables {
+    pools  = { people = { issuer = "https://issuer.example.com/pool", client_ids = { web = "id1" }, test_client_ids = { tester = "id3" } } }
+    routes = {
+      "GET /threads" = { function = "mail", authorization = "AWS_IAM" }
+      "GET /me"      = { `+loginRoute+` }
+    }
+  }`, `
+  assert {
+    condition     = aws_apigatewayv2_authorizer.this["people"].jwt_configuration[0].audience == toset(["id1", "id3"]) && aws_apigatewayv2_route.this["GET /me"].authorization_scopes == toset(["demo/api"])
+    error_message = "a test login does not get in as people do, by its scope"
+  }
+`),
 	// A check that is only half there stops the plan too: without a scope an ID token gets in.
 	"noscope.tftest.hcl":    apiFault(aPool, `function = "mail", authorization = "JWT", pool = "people"`, "aws_apigatewayv2_api.this"),
 	"emptyscope.tftest.hcl": apiFault(aPool, `function = "mail", authorization = "JWT", pool = "people", scope = ""`, "aws_apigatewayv2_api.this"),
@@ -692,11 +719,21 @@ var httpAPITests = map[string]string{
 	"custom.tftest.hcl":     apiFault(aPool, `function = "mail", authorization = "CUSTOM", pool = "people", scope = "demo/api"`, "aws_apigatewayv2_api.this"),
 	"noclients.tftest.hcl":  apiFault(`people = { issuer = "https://issuer.example.com/pool", client_ids = {} }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
 	"noclient.tftest.hcl":   apiFault(`people = { issuer = "https://issuer.example.com/pool", client_ids = { web = "" } }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
+	"notestid.tftest.hcl":   apiFault(`people = { issuer = "https://issuer.example.com/pool", client_ids = { web = "id1" }, test_client_ids = { tester = "" } }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
 	"noissuer.tftest.hcl":   apiFault(`people = { issuer = "", client_ids = { web = "id1" } }`, loginRoute, `aws_apigatewayv2_authorizer.this["people"]`),
 	"defaults.tftest.hcl": httpAPITest("", `
   assert {
     condition     = alltrue([for r in aws_apigatewayv2_route.this : r.authorization_type == "AWS_IAM"]) && length(aws_apigatewayv2_route.this) == 3
     error_message = "a call is open, or missing"
+  }
+  # The one route that is open, whose limit on requests is its own.
+  assert {
+    condition     = aws_apigatewayv2_route.document.route_key == "GET /openapi.json" && aws_apigatewayv2_route.document.authorization_type == "NONE" && aws_apigatewayv2_route.document.target == "integrations/int1"
+    error_message = "not anyone can read the document"
+  }
+  assert {
+    condition     = length(aws_apigatewayv2_stage.this.route_settings) == 1 && alltrue([for s in aws_apigatewayv2_stage.this.route_settings : s.route_key == "GET /openapi.json" && s.throttling_rate_limit == 1 && s.throttling_burst_limit == 10])
+    error_message = "the document has no limit of its own"
   }
   assert {
     condition     = length(aws_apigatewayv2_authorizer.this) == 0 && alltrue([for r in aws_apigatewayv2_route.this : r.authorizer_id == null && r.authorization_scopes == null])
@@ -830,6 +867,9 @@ var httpAPITests = map[string]string{
   }
   expect_failures = [aws_apigatewayv2_api.this]
 `, ""),
+	// Nor can the document's own path be a call of the project's, with a check or without.
+	"documentget.tftest.hcl": reservedPath("GET"),
+	"documentany.tftest.hcl": reservedPath("ANY"),
 	"nolimit.tftest.hcl": httpAPITest(`
   command = plan
   variables {

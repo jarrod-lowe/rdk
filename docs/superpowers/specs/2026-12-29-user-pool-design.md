@@ -39,7 +39,7 @@ clients:
 
 - `policy/user-pool` can give defaults for the last two, by type of environment.
 - `return_to` by type of environment extends DD-38, which so far allows that for a function's variables only.
-- **No client has a secret.** The command line and a web app couldn't keep one. So the pool holds none for a branch to read.
+- **No client has a secret.** (Only a [test login](2026-12-30-test-login-design.md) has, since DD-49.) The command line and a web app couldn't keep one. So the pool holds none for a branch to read.
 
 ## What is always so
 
@@ -107,7 +107,7 @@ Cognito now has a backup too. Since 18 November 2026, [users, passwords, MFA set
 | Role | May | On |
 | --- | --- | --- |
 | Both deploy roles | Read settings | Pools with this project's and environment's tags |
-| Both | Never read users, their sessions or a client's secrets (as now) | Every pool |
+| Both | Never read users, their sessions or a client's secrets (as now). Since DD-49 the apply role can list the IDs of secrets, without the values | Every pool |
 | Apply role | Make, change and delete pools, apps, scopes, login pages and the address | The same tags, also in the request that makes a pool |
 | Both, and apply for changes | Use the Cloud Control API | Everything, as AWS has no narrower choice. It adds no reach, as it uses the role's own permissions (shown by the live test) |
 | A function | Nothing |  |
@@ -165,4 +165,4 @@ Not tried: the pipeline in GitHub, so neither the real roles' sign-in nor the co
 
 ## Left for later
 
-A function that manages users, a domain of your own, the look of the login pages, several scopes for each kind of caller, the test login, and building the providers above.
+A function that manages users, a domain of your own, the look of the login pages, several scopes for each kind of caller, and building the providers above. [The test login](2026-12-30-test-login-design.md) has been built since.

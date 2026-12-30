@@ -40,7 +40,9 @@ paths:
 `+paths+`
 components:
   schemas: {Color: {type: string, enum: [red, blue]}}
-  securitySchemes: {aws: {type: apiKey, name: Authorization, in: header, x-rdk-auth: iam}}
+  securitySchemes:
+    aws: {type: apiKey, name: Authorization, in: header, x-rdk-auth: iam}
+    login: {type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people}
 `))
 	if len(ds) > 0 {
 		t.Fatal(ds)
@@ -113,12 +115,12 @@ func TestTheCode(t *testing.T) {
 	if strings.Contains(all["calls.go"], "Other") {
 		t.Error("there is code for a call that the definition does not name")
 	}
-	for _, name := range []string{"deploytest/client.go", "deploytest/deploytest.go", "deploytest/reply.go"} {
+	for _, name := range []string{"deploytest/client.go", "deploytest/deploytest.go", "deploytest/login.go", "deploytest/reply.go"} {
 		if got.managed[name] == "" {
 			t.Errorf("the project does not get %s", name)
 		}
 	}
-	if len(got.managed) != 4 {
+	if len(got.managed) != 5 {
 		t.Errorf("managed files: %v", slices.Sorted(maps.Keys(got.managed)))
 	}
 }
@@ -135,6 +137,95 @@ func TestACallThatIsAddedGetsAFileOfItsOwn(t *testing.T) {
 	want := []string{"deploy-tests/smoke/api_two_get_startup_call_test.go", "deploy-tests/smoke/core_get_old_call_test.go", "deploy-tests/smoke/core_get_startup_call_test.go"}
 	if got := slices.Sorted(maps.Keys(after.seeds)); !slices.Equal(got, want) {
 		t.Errorf("files = %v, want %v", got, want)
+	}
+}
+
+// The role can send only the value that a connection's where names, so rdk's code sends it.
+func TestAValueForAVariable(t *testing.T) {
+	to := api(t, "core", everySort, "getThread")
+	to.Settings["where"] = map[string]any{"id": "email"}
+	out := generated(t, "smoke", append(testLogins("tester"), to)...) // the value is the API's, whatever comes before it
+	if seed := out.seeds["deploy-tests/smoke/core_get_thread_call_test.go"]; strings.Count(seed, `"email"`) != 2 || strings.Contains(seed, `"a1"`) {
+		t.Errorf("the tests do not send the value:\n%s", seed)
+	}
+	calls := out.managed["deploy-tests/smoke/calls.go"]
+	for _, want := range []string{"if request.Id == \"\" {\n\t\trequest.Id = \"email\"\n\t}", "The role can send no other."} {
+		if !strings.Contains(strings.ReplaceAll(calls, "ID", "Id"), want) {
+			t.Errorf("no %q in:\n%s", want, calls)
+		}
+	}
+	if strings.Contains(calls, "request.Color ==") {
+		t.Error("a variable without a value has one")
+	}
+	compiles(t, out)
+}
+
+// testLogins are connections to logins of the pool people, which has the scopes api and admin.
+func testLogins(names ...string) []emit.Connected {
+	attrs := map[string]any{"scopes": map[string]any{"api": "a", "admin": "b"}, "test_logins": map[string]any{
+		"tester": map[string]any{"description": "d", "scopes": []string{"api"}}, "all-of-it": map[string]any{"description": "d"}}}
+	var out []emit.Connected
+	for _, name := range names {
+		out = append(out, emit.Connected{Target: "people", Kind: "user-pool", Attrs: attrs, Settings: map[string]any{"test_login": name}})
+	}
+	return out
+}
+
+const withLogins = `
+  /startup: {get: {operationId: getStartup, responses: {"200": {description: d}}}}
+  /me:
+    get: {operationId: getMe, x-rdk-function: me, security: [{login: [api]}], responses: {"200": {description: d}}}
+    put:
+      operationId: putMe
+      x-rdk-function: me
+      security: [{login: [api]}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {a: {type: string}}}}}}
+      responses: {"204": {description: d}}
+  /all: {get: {operationId: getAll, x-rdk-function: me, security: [{login: [admin]}], responses: {"200": {description: d}}}}`
+
+// A call that takes a login token gets a test login that has its scope, and the others are as
+// they are without one.
+func TestCallsThatTakeALogin(t *testing.T) {
+	core := api(t, "core", withLogins, "getStartup", "getMe", "putMe", "getAll")
+	out := generated(t, "smoke", append(testLogins("tester", "all-of-it"), core)...)
+	calls := out.managed["deploy-tests/smoke/calls.go"]
+	for _, want := range []string{
+		"func PeopleTester(t testing.TB) deploytest.Login {", `deploytest.NewLogin(t, "RDK_API_PEOPLE_TEST_LOGIN_TESTER", "tester of people")`, "func PeopleAllOfIt(t testing.TB)",
+		"func (c CoreClient) LoggedInAs(login deploytest.Login) CoreClient {", "LoggedInAs is a client that sends a token of the test login with each call that takes one:\n// GetAll GetMe PutMe.",
+	} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("no %s in\n%s", want, calls)
+		}
+	}
+	if n := strings.Count(strings.ReplaceAll(calls, " ", ""), "Login:true,"); n != 3 {
+		t.Errorf("%d calls take a login", n)
+	}
+	for name, wants := range map[string][]string{
+		"get_startup": {"smoke.Core(t).GetStartup(", "RefusesUnsigned("},
+		"get_me":      {"smoke.Core(t).LoggedInAs(smoke.PeopleAllOfIt(t)).GetMe(", "RefusesNoLogin(", "smoke.Core(t).Unsigned().GetMe("},
+		"put_me":      {"smoke.Core(t).LoggedInAs(smoke.PeopleAllOfIt(t)).PutMe(", "fill in the request", "RefusesNoLogin("},
+		"get_all":     {"smoke.Core(t).LoggedInAs(smoke.PeopleAllOfIt(t)).GetAll("},
+	} {
+		text := out.seeds["deploy-tests/smoke/core_"+name+"_call_test.go"]
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: no %s in\n%s", name, want, text)
+			}
+		}
+	}
+	compiles(t, out)
+
+	only := generated(t, "smoke", append(testLogins("tester"), api(t, "core", withLogins, "getMe"))...)
+	if text := only.seeds["deploy-tests/smoke/core_get_me_call_test.go"]; !strings.Contains(text, "PeopleTester(t)") {
+		t.Error(text)
+	}
+	without := generated(t, "smoke", api(t, "core", withLogins, "getStartup"))
+	if text := without.managed["deploy-tests/smoke/calls.go"]; strings.Contains(text, "ogin") {
+		t.Errorf("code for a login that there is not:\n%s", text)
+	}
+	err := (Kind{}).Generate(map[string]any{"name": "smoke"}, emit.Context{ModulePath: "example.com/app", Connected: append(testLogins("tester"), core)}, files{map[string]string{}, map[string]string{}})
+	if err == nil || !strings.Contains(err.Error(), "getAll") {
+		t.Errorf("a call that no login may make: %v", err)
 	}
 }
 

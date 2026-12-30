@@ -56,7 +56,13 @@ func (r *reader) calls() []Call {
 				r.reportShape(op, "an operation has to be a mapping")
 				continue
 			}
+			if entry.key == PublishedPath && !r.published && (op.key == "get" || op.key == anyMethodKey) {
+				r.report(op, RuleReserved, "every API answers GET "+PublishedPath+" itself, with the document that it publishes", "give this call another path, or only other methods")
+			}
 			c := r.call(entry, item, op, path)
+			if len(calls) == 0 {
+				r.first = c.Function
+			}
 			calls = append(calls, c)
 			if c.Function == "" || c.Auth.Check == "" {
 				continue // reported
@@ -74,11 +80,14 @@ func (r *reader) calls() []Call {
 			r.report(entry, RuleOperation, "the path has no operation", "add one, such as get, or remove the path")
 		}
 	}
+	if !r.published {
+		r.checkMethodIDs()
+	}
 	if len(calls) == 0 && len(r.found) == 0 {
 		r.report(r.root, RuleOperation, "the document has no calls", "add a path with an operation to paths")
 	}
-	if len(calls) > maxCalls {
-		r.report(r.root.get("paths"), RuleOperation, fmt.Sprintf("the document has %d calls, and an HTTP API of AWS has at most %d", len(calls), maxCalls), "split the API into several documents, or let one call with {name+} take several")
+	if len(calls) > maxCalls && !r.published {
+		r.report(r.root.get("paths"), RuleOperation, fmt.Sprintf("the document has %d calls, and rdk makes at most %d, as an HTTP API of AWS has 300 with the one for %s", len(calls), maxCalls, PublishedPath), "split the API into several documents, or let one call with {name+} take several")
 	}
 	slices.SortFunc(calls, func(a, b Call) int {
 		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Method, b.Method))
@@ -105,6 +114,9 @@ func (r *reader) call(entry, item, op *node, path []segment) Call {
 // function is the function that answers op: what the operation says, else the path, else
 // the document.
 func (r *reader) function(item, op *node) string {
+	if r.published {
+		return ""
+	}
 	for _, n := range []*node{op, item, r.root} {
 		name := n.get(functionKey)
 		if name == nil {
@@ -133,6 +145,9 @@ const secureHint = "write security: [{<scheme>: []}] with a scheme of components
 // that a call needs no check, or that rdk could take for a check that it does not make, is
 // an error, and an empty Auth comes only with one.
 func (r *reader) auth(op *node) Auth {
+	if r.published {
+		return r.publishedAuth(op)
+	}
 	security := op.get("security")
 	if security == nil {
 		security = r.root.get("security")

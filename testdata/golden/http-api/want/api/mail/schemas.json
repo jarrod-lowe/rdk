@@ -60,6 +60,12 @@
     "reply.ModifyThreads403": {
       "type": "object"
     },
+    "reply.PrepareMessage204": {
+      "type": "object"
+    },
+    "reply.PrepareMessage404": {
+      "type": "object"
+    },
     "request.CountThreads": {
       "type": "object"
     },
@@ -94,6 +100,21 @@
       },
       "required": [
         "Body"
+      ],
+      "type": "object"
+    },
+    "request.PrepareMessage": {
+      "properties": {
+        "Type": {
+          "enum": [
+            "email",
+            "push"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type"
       ],
       "type": "object"
     },

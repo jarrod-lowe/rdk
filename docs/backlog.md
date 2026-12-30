@@ -303,7 +303,8 @@ failure, which goes to the environment's topic as the others do (DD-47). Policie
   That is another thing from the canary deployments below.
 - Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
   its counts, and cleared away.
-- How they log in, where an API wants a person's login.
+- How they log in, where an API wants a login. A test login (DD-49) costs a token for each run, and is off in production unless a
+  policy says otherwise.
 - How many failures in a row raise the alarm. (`policy/alarms` can already say that `dev` tells nobody.)
 - What notices that the tests have stopped running. No result must not look like a good one.
 - What it costs, as it is paid for in every environment, used or not (`rdk cost`).
@@ -555,9 +556,27 @@ of the removal too.
 
 **What it touches.**
 
-- **A login for tests.** A call that asks for a person's token needs a test user, and a place for its secret that only the tests
-  can read.
-- **Another repository's API**, once connections can cross repositories.
+- **A login for tests whose user pool is in another repository.** In the pool's own repository they have one (DD-49).
+- **Another repository's API**, with the second part of DD-48.
 - **Types for the answers.** A test reads JSON into a type of its own. The types that rdk makes from the document are in the function's
   package, which has more than a test should import.
 - **Other targets,** such as a function without an API, or a bucket.
+
+## Calls to an API of another project: what is left
+
+**Why.** Every API publishes its document, and a connection can fix the value of a variable (DD-48). A function still cannot connect to an
+API of another project.
+
+**What it touches.**
+
+- **The second part of DD-48,** which is designed: `kind: external-api`, `rdk fetch` and its copies in `rdk-fetched/`, the check on each pull
+  request that a copy is the latest, and tests against the API that is deployed. `openapi.ParsePublished` reads such a document already.
+  The spec is `docs/superpowers/specs/2026-12-30-external-apis-design.md`.
+- **A ready-made client,** which signs its requests, and types for the answers.
+- **Calls with a login token,** for a function that acts for a person.
+- **Projects in other accounts.** The API itself would have to let them in, or a role there.
+- **A list of who may call,** kept by the API's owner. Today any project in the account can give itself a call that takes signed requests, and
+  only its own pull request shows it.
+- **Different `where` values in one connection.** An `http-api` takes one entry for each target, and so one value for all its calls.
+- **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
+  it to `GET /openapi.json`.

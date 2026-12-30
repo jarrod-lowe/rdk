@@ -39,7 +39,7 @@ components:
 | A scope that no app of the pool may ask for | Nobody could make the call | `api-scope-no-client` |
 | One function with calls for logins and calls for roles | A function has one kind of caller. Two functions can share code | `function-callers-mixed` |
 | `limits` from `caller.role` where the calls take tokens, or from `token.…` where roles make them | The caller never has the value | `limit-input-mismatch` |
-| A connection that names a call for logins | A function, and the tests of a `deploy-tests` (DD-45), sign with a role, and have no login token | `connection-call-token` |
+| A connection that names a call for logins | A function signs with a role, and has no login token. The tests of a `deploy-tests` can have one since DD-49 | `connection-call-token` |
 
 An `x-rdk-…` key beside a `$ref` in a security scheme is refused as well, as OpenAPI ignores what is beside a `$ref`.
 
@@ -88,7 +88,7 @@ It gains `sub` and `client`, kept as long as the rest, which is 30 days by defau
 
 - The deploy role may make routes with `JWT` as well as with `AWS_IAM`. That is one more word, so the inline policies go from 7,224 to 7,232 of 10,240 characters.
 - **AWS cannot check a route's scope or issuer there.** rdk's own APIs always have the right ones. Terraform of a project's own could make a route for tokens with no scope, and that is its author's to get right, as DD-39 decided for open routes.
-- An open route still needs an administrator's approval.
+- An open route still needs an administrator's approval. (Not since [DD-48](2026-12-30-external-apis-design.md).)
 - `RolesVersion` is 12, so each environment needs a new bootstrap.
 
 ## Limits to know about
@@ -107,7 +107,7 @@ It ran on 30 December 2026 in an account for tests, as the project `r11a1230` wi
 2. **A real login in a browser gets in**, and the function has the token's issuer, `sub`, app and time of the login. Renewing the token leaves that time as it was.
 3. **Refused with 401:** no token, an expired one, one that somebody changed, and `dev`'s token on `prod`. **Refused with 403:** an ID token, a token with another scope or none, and any token on a call for roles.
 4. **A function with `limits`** reached the person's own files and rows, and was refused all others.
-5. **The copy of the apply role** made, changed and deleted all of it. It was refused each open or `CUSTOM` route, and everything in `prod`.
+5. **The copy of the apply role** made, changed and deleted all of it. It was refused each open or `CUSTOM` route, and everything in `prod`. (Since [DD-48](2026-12-30-external-apis-design.md) it may make an open one.)
 6. **A call went from a role to a login and back**, twice. AWS cleared the scope and the authorizer, and each next plan was empty. Meanwhile no call got in without a right to.
 7. **The log** has `sub` and `client` for a login and `caller` for a role, and no token, path or email address.
 
@@ -115,4 +115,4 @@ Not tested: the pipeline in GitHub, the real bootstrap, a signed-in person's cal
 
 ## Left for later
 
-Tokens from another repository's pool or from another provider, a separate kind of token for scripts and assistants, the test login (an app more in the pool, which this then accepts by itself), and more than one scope for a call.
+Tokens from another repository's pool or from another provider, a separate kind of token for scripts and assistants, and more than one scope for a call. [The test login](2026-12-30-test-login-design.md) has been built since.

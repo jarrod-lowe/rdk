@@ -96,7 +96,7 @@ func TestWhatTestsConnectTo(t *testing.T) {
 		"nothing":         {"kind: deploy-tests\nname: smoke\ndescription: d\n", diag.CodeConnectionMissing, "core"},
 		"a table":         {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { notes: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
 		"a queue":         {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { jobs: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
-		"a user pool":     {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { people: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
+		"a user pool":     {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { people: [{ test_login: tester }] }\n", diag.CodeConnectionTestLoginUnknown, "add it to people: test_logins"},
 		"other addresses": {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { elsewhere: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
 		"another call":    {smoke("getThreads"), diag.CodeConnectionCallUnknown, "getThreads"},
 		"a bad name":      {strings.Replace(smoke("listThreads"), "name: smoke", "name: main", 1), diag.CodeBadDeployTestsName, "main"},

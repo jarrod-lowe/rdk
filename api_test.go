@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,8 +17,8 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
-// apiProject has an API with three functions. The second and the third have limits, and the
-// third takes login tokens.
+// apiProject has an API with four functions. All but the first have limits. The third takes login
+// tokens, and the fourth has limits by what the path names.
 var apiProject = map[string]string{
 	"go.mod":           "module example.com/limited\n\ngo 1.26\n",
 	"rdk/config.yaml":  "kind: config\nname: demo\n",
@@ -38,6 +39,19 @@ limits:
     description: One of the caller's accounts
     values: { account: { from: rows, in: core, partition: "LOGIN#${caller.role}", sort: "ACCT#${account}" } }
     allow: { core: [{ rows: ["A#${account}#*"] }] }
+`,
+	"rdk/intake.yaml": `kind: lambda
+name: intake
+description: d
+connections: { uploads: [{}], core: [{ rows: ["A#*"] }, { profile: read-only, rows: ["ADDR#*"] }] }
+limits:
+  one-account:
+    description: The account that the path names
+    values: { account: { from: path.acct } }
+    allow: { core: [{ rows: ["A#${account}#*"] }], uploads: [{ folder: "mail/${account}" }] }
+  addresses:
+    description: Who has an address
+    allow: { core: [{ profile: read-only, rows: ["ADDR#*"] }] }
 `,
 	"rdk/people.yaml": `kind: user-pool
 name: people
@@ -77,6 +91,20 @@ paths:
       x-rdk-function: my-files
       parameters: [{ name: name, in: path, required: true, schema: { type: string } }]
       responses: { "200": { description: d, content: { text/plain: {} } } }
+  /types/{type}/accounts/{acct}/messages:prepare:
+    post:
+      operationId: prepareMessage
+      x-rdk-function: intake
+      parameters: [{ name: type, in: path, required: true, schema: { type: string } }, { name: acct, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: d, content: { text/plain: {} } } }
+  /types/{type}/addresses:resolve:
+    post:
+      operationId: resolveAddresses
+      x-rdk-function: intake
+      parameters: [{ name: type, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: d, content: { text/plain: {} } } }
+  /types/{type}/{acct+}:
+    x-amazon-apigateway-any-method: { operationId: otherOfType, x-rdk-function: intake }
   /{rest+}:
     x-amazon-apigateway-any-method: { operationId: other, x-rdk-function: my-files }
   /me:
@@ -168,6 +196,66 @@ func (h *Handler) GetFile(ctx context.Context, request api.GetFileRequest, calle
 	return api.GetFile200{Body: []byte(c.AccessKeyID + " " + request.Name)}, nil
 }
 `,
+		"handlers/intake/prepare_message_call.go": `package intake
+
+import (
+	"context"
+
+	api "example.com/limited/rdk-managed/api/intake"
+	"example.com/limited/rdk-managed/lambda/intake/limits"
+)
+
+func (h *Handler) PrepareMessage(ctx context.Context, request api.PrepareMessageRequest, caller limits.Limits) (api.PrepareMessageReply, error) {
+	cfg, err := caller.OneAccount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return api.PrepareMessage200{Body: []byte(c.AccessKeyID + " " + request.Acct)}, nil
+}
+`,
+		"handlers/intake/resolve_addresses_call.go": `package intake
+
+import (
+	"context"
+
+	api "example.com/limited/rdk-managed/api/intake"
+	"example.com/limited/rdk-managed/lambda/intake/limits"
+)
+
+func (h *Handler) ResolveAddresses(ctx context.Context, request api.ResolveAddressesRequest, caller limits.Limits) (api.ResolveAddressesReply, error) {
+	cfg, err := caller.Addresses(ctx)
+	if request.Type == "mistaken" {
+		cfg, err = caller.OneAccount(ctx) // no path of this call names one
+	}
+	if err != nil {
+		return nil, err
+	}
+	c, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return api.ResolveAddresses200{Body: []byte(c.AccessKeyID)}, nil
+}
+`,
+		"handlers/intake/other_of_type_call.go": `package intake
+
+import (
+	"context"
+
+	"github.com/aws/aws-lambda-go/events"
+
+	"example.com/limited/rdk-managed/lambda/intake/limits"
+)
+
+func (h *Handler) OtherOfType(ctx context.Context, _ events.APIGatewayV2HTTPRequest, caller limits.Limits) (events.APIGatewayV2HTTPResponse, error) {
+	_, err := caller.OneAccount(ctx) // the rest of the path is no account
+	return events.APIGatewayV2HTTPResponse{StatusCode: 200}, err
+}
+`,
 		"handlers/me/get_me_call.go": `package me
 
 import (
@@ -242,10 +330,17 @@ func (h *Handler) GetMe(ctx context.Context, request api.GetMeRequest, caller li
 		event("GET /threads", "null", "tags=secret", "reader"),
 		event("GET /threads/{id}", `{"id": "1"}`, "", "reader"),
 		event("GET /threads", "null", "", ""),
-		event("GET /files/{name}", `{"name": "1"}`, "", "reader"))
+		event("GET /files/{name}", `{"name": "1"}`, "", "reader"),
+		event("GET /openapi.json", "null", "", ""))
 	check(answers, []want{
 		{200, `{"names":["a,b","c","reader"]}`}, {400, `"in":"query","name":"tags/0"`}, {501, "not implemented"}, {403, "not allowed"}, {404, "no such call"},
+		{200, `"operationId": "listThreads"`},
 	})
+	published, err := os.ReadFile(filepath.Join(work, "rdk-managed/openapi/web.json"))
+	var given struct{ Body string }
+	if err != nil || json.Unmarshal([]byte(answers[5]), &given) != nil || given.Body != string(published) || strings.Contains(given.Body, "x-") {
+		t.Errorf("%v: anyone gets %s, and the file is\n%s", err, answers[5], published)
+	}
 
 	bin = t.TempDir()
 	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "bootstrap"), "./rdk-managed/launcher")
@@ -287,6 +382,47 @@ func (h *Handler) GetMe(ctx context.Context, request api.GetMeRequest, caller li
 	})
 	if len(asked) != 1 || !strings.Contains(asked[0], "demo-dev-uploads/people/person-1/") {
 		t.Errorf("AWS was asked %q", asked)
+	}
+
+	// If that function has the first call, it answers with the document, and still asks AWS nothing.
+	writeFiles(t, work, map[string]string{"api/openapi.yaml": strings.Replace(apiProject["api/openapi.yaml"], "paths:\n", `paths:
+  /first:
+    get: { operationId: getFirst, x-rdk-function: me, security: [{ login: [api] }], responses: { "204": { description: d } } }
+`, 1)})
+	run()
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "function"), "./rdk-managed/lambda/me")
+	answers, asked = runFunction(t, bin, nil, event("GET /openapi.json", "null", "", ""), event("GET /first", "null", "", ""))
+	check(answers, []want{{200, `"operationId": "getFirst"`}, {403, "not allowed"}})
+	if len(asked) > 0 {
+		t.Errorf("AWS was asked %q for the document", asked)
+	}
+
+	bin = t.TempDir()
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "bootstrap"), "./rdk-managed/launcher")
+	mustGo(t, work, nil, "build", "-tags", "lambda.norpc", "-o", filepath.Join(bin, "function"), "./rdk-managed/lambda/intake")
+	const prepare, resolve = "POST /types/{type}/accounts/{acct}/messages:prepare", "POST /types/{type}/addresses:resolve"
+	answers, asked = runFunction(t, bin, nil,
+		event(prepare, `{"type": "email", "acct": "a"}`, "", "receive"),
+		event(prepare, `{"type": "email", "acct": "b"}`, "", "receive"),
+		event(prepare, `{"type": "email", "acct": "a"}`, "", "receive"),
+		event(resolve, `{"type": "email"}`, "", "receive"),
+		event(resolve, `{"type": "mistaken"}`, "", "receive"),
+		event("ANY /types/{type}/{acct+}", `{"type": "email", "acct": "a"}`, "", "receive"),
+		event(prepare, `{"type": "email", "acct": "*"}`, "", "receive"),
+		event(prepare, `{"type": "email", "acct": "a#STATE"}`, "", "receive"),
+		event(prepare, `{"type": "email", "acct": "../a"}`, "", "receive"),
+		event(prepare, `{"type": "email", "acct": "a"}`, "", token("access", "demo/api")),
+		event(prepare, `{"type": "email", "acct": "a"}`, "", ""))
+	key := func(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
+	check(answers, []want{
+		{200, key("LIMITED-1 a")}, {200, key("LIMITED-2 b")}, {200, key("LIMITED-1 a")}, // each account's own, used again
+		{200, key("LIMITED-3")}, {500, ""}, {500, ""},
+		{403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"}, {403, "not allowed"},
+	})
+	for i, want := range [][2]string{{`"A#a#*"`, "demo-dev-uploads/mail/a/"}, {`"A#b#*"`, "demo-dev-uploads/mail/b/"}, {`"ADDR#*"`, ""}} {
+		if len(asked) != 3 || !strings.Contains(asked[i], want[0]) || !strings.Contains(asked[i], want[1]) || i == 2 && strings.Contains(asked[i], "A#") {
+			t.Fatalf("AWS was asked %q", asked)
+		}
 	}
 
 	// With a call taken away, the compiler refuses the method that is left, as rdk said.

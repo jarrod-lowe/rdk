@@ -37,6 +37,14 @@ paths:
       responses:
         "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
         "404": { description: There is no such thread }
+  /v1/messages/{type}:
+    post:
+      operationId: prepareMessage
+      summary: Write a message of one type
+      parameters: [{ name: type, in: path, required: true, description: What kind of message, schema: { type: string, enum: [email, push] } }]
+      responses:
+        "204": { description: Done }
+        "404": { description: There is no such type }
   /v1/labels:
     get:
       operationId: listLabels

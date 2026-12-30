@@ -1,0 +1,7 @@
+- **Every `http-api` now answers `GET /openapi.json` with its OpenAPI document, to anyone, and an administrator has to run `bootstrap.sh` again in every account**, whether or not you have an API. Until then every apply stops before it changes anything, and a plan warns. Each API that is deployed gets one route more, with a limit of its own of 1 request a second and 10 at one moment, and its functions get new code. Nothing else that is deployed changes.
+
+  The document has no `x-*` keys, so it does not name your functions or user pools. **Descriptions and examples stay in it, so look that they have nothing secret.** `rdk apply` writes the same document to `rdk-managed/openapi/<name of the API>.json`. It refuses a document that has its own `GET /openapi.json`, and one with more than 299 calls. A call that takes any method is written out for each, so an `operationId` such as `other` also takes the names `otherGet`, `otherPost` and so on.
+
+  **The deploy role may now make open routes, and AWS cannot limit that to one path.** rdk's own APIs stay closed but for this route: `rdk apply` refuses a call without a check of the caller, and the module of the API stops the deployment. A Terraform module of your own can open a route without an administrator's approval, so look for that in reviews. A route that a function checks (`CUSTOM`) still needs `permissions`.
+
+  A connection to an `http-api` can also say which value a variable in the path has: `core: [{ calls: [prepareMessage], where: { type: email } }]`. AWS then refuses the call with any other.
