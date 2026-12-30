@@ -1,0 +1,7 @@
+kind: http-api
+name: core
+description: Everything that the web app asks for
+openapi: api/openapi.yaml
+cors_origins:
+  default: [https://app.test.example.com, http://localhost:5173]
+  prod: [https://app.example.com]

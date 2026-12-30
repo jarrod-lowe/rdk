@@ -627,7 +627,7 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 }
 
 // variablesSection is the README's list of the variables of functions, of the senders of
-// queues, of the limits of alarms and of the web pages that may use a bucket, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
+// queues, of the limits of alarms and of the web pages that may use a bucket or an API, that differ between environments. The rest are in main.tf.json as they are. With none, or no environments,
 // there is no section.
 func variablesSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
 	if len(envs) == 0 || !given.VariablesVary() {

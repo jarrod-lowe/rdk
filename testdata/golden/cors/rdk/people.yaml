@@ -1,0 +1,10 @@
+kind: user-pool
+name: people
+description: Who can log in to the web app
+scopes:
+  api: Use the web app
+clients:
+  web:
+    description: The web app
+    return_to: [https://app.example.com/callback]
+    log_out_to: [https://app.example.com/]
