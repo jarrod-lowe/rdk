@@ -74,7 +74,7 @@ func TestMistakesWithADashboard(t *testing.T) {
 		"a second one": {map[string]string{"rdk/jobs.yaml": jobs, "rdk/other.yaml": strings.Replace(healthYAML, "health", "other", 1)},
 			diag.CodeDashboardSecond, "other.yaml", []string{`"other" is a second dashboard`, `"health"`, "rdk/health.yaml"}},
 		"nothing to show": {map[string]string{"rdk/files.yaml": servedYAML("files", "")},
-			diag.CodeDashboardEmpty, "health.yaml", []string{`"health"`, "alarms, dynamodb-table, http-api, lambda and queue"}},
+			diag.CodeDashboardEmpty, "health.yaml", []string{`"health"`, "alarms, dynamodb-table, http-api, lambda, live-updates and queue"}},
 		"a field": {map[string]string{"rdk/jobs.yaml": jobs, "rdk/health.yaml": healthYAML + "widgets: []\n"},
 			diag.CodeUnknownField, "health.yaml", []string{"widgets"}},
 	} {

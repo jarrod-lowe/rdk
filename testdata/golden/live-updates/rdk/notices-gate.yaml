@@ -1,0 +1,5 @@
+kind: lambda
+name: notices-gate
+description: Decides who may read the notices, and says who has come
+connections:
+  notices: [{ profile: send }]

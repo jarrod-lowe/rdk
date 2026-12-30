@@ -7,7 +7,7 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "7ec8e6229350a55aca342c7de2009a2f68a3c0454f4260723c8242d25ec6a122",
+      "roles_template_sha256": "c637bf5aeb3d4548d31d80b02ec76f594f7397d451348922045ab4f776a3c8ef",
       "roles_version": 25,
       "plan_role": "demo-dev-rdk-plan",
       "apply_role": "demo-dev-rdk-apply",

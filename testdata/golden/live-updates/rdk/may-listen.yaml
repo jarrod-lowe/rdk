@@ -1,0 +1,16 @@
+kind: lambda
+name: may-listen
+description: Decides who may listen to the changes of an account
+connections:
+  core-table: [{ profile: read-only, rows: ["LOGIN#*"] }]
+limits:
+  own-login:
+    description: The accounts that the caller may use
+    values:
+      account:
+        from: rows
+        in: core-table
+        partition: "LOGIN#${token.iss}#${token.sub}"
+        sort: "ACCT#${account}"
+    allow:
+      core-table: [{ profile: read-only, rows: ["LOGIN#${account}#*"] }]
