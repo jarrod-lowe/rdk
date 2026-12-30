@@ -17,7 +17,7 @@ func parsed(t *testing.T, address string) *url.URL {
 func TestGoodHost(t *testing.T) {
 	for host, want := range map[string]bool{
 		"app.example.com": true, "localhost": true, "127.0.0.1": true, "[::1]": true, "a--b.example": true, "app.example.com:8080": true,
-		"App.example.com": false, "-a.example": false, "a..example": false, "a.example.": false, "a_b.example": false, "[0:0::1]": false, "é.example": false,
+		"App.example.com": false, "-a.example": false, "a..example": false, "a.example.": false, "a_b.example": false, "[0:0::1]": false, "[::ffff:c000:201]": true, "[::ffff:192.0.2.1]": false, "é.example": false,
 	} {
 		if got := GoodHost(parsed(t, "https://"+host)); got != want {
 			t.Errorf("%s: %v", host, got)

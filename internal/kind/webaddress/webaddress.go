@@ -4,6 +4,8 @@
 package webaddress
 
 import (
+	"encoding/binary"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -36,7 +38,14 @@ func GoodHost(u *url.URL) bool {
 	host := u.Hostname()
 	if strings.HasPrefix(u.Host, "[") {
 		ip, err := netip.ParseAddr(host)
-		return err == nil && ip.String() == host && ip.Zone() == ""
+		if err != nil || ip.Zone() != "" {
+			return false
+		}
+		if ip.Is4In6() { // Go ends this one like an IPv4 address, and a browser does not
+			b := ip.As16()
+			return host == fmt.Sprintf("::ffff:%x:%x", binary.BigEndian.Uint16(b[12:]), binary.BigEndian.Uint16(b[14:]))
+		}
+		return ip.String() == host
 	}
 	return hostPattern.MatchString(host) && !strings.Contains(host, "..")
 }
