@@ -50,7 +50,7 @@ func TestBootstrapScriptDeploysWithTheParametersItAlwaysDid(t *testing.T) {
 	fake := `#!/bin/sh
 sent=$0.sent
 case "$*" in
-  "s3api put-object"*" --body roles.yaml") cp roles.yaml "$sent" ;;
+  "s3api put-object"*" --body roles.yaml "*) cp roles.yaml "$sent" && echo '{"VersionId": "v1"}' ;;
 esac
 for a in "$@"; do
   case $a in
