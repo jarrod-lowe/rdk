@@ -405,6 +405,7 @@ type misfit struct {
 	variable, call string
 	rest           bool // the variable takes the rest of the path
 	value          bool // it is the value that is wrong, whatever the call
+	login          bool // the call takes a login token, so no policy limits it
 }
 
 // misfitOf is the first of where, by name, that does not fit every call that is asked for.
@@ -415,6 +416,9 @@ func misfitOf(calls []openapi.Call, asked []string, where map[string]string) *mi
 		}
 		for _, c := range calls {
 			parts := strings.Split(c.Path, "/")
+			if c.Auth.Check == openapi.AuthToken && slices.Contains(asked, c.OperationID) {
+				return &misfit{variable: name, call: c.OperationID, login: true}
+			}
 			if !slices.Contains(asked, c.OperationID) || slices.Contains(parts, "{"+name+"}") {
 				continue
 			}
@@ -518,6 +522,10 @@ func (m misfit) problem(file string) *schema.FieldError {
 	switch {
 	case m.value:
 		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field, Summary: "is not one plain part of a path", Hint: "use letters, digits and - . _ ~ only, and not only dots"}
+	case m.login:
+		return &schema.FieldError{Code: diag.CodeConnectionWhereVariable, Field: field,
+			Summary: fmt.Sprintf("cannot limit the call %q, which takes a login token: AWS checks the token's scope, and not the path", m.call),
+			Hint:    "remove " + whereSetting + ", or name only calls that a role signs"}
 	case m.rest:
 		return &schema.FieldError{Code: diag.CodeConnectionWhereVariable, Field: field,
 			Summary: fmt.Sprintf("is for a variable that takes the rest of the path in the call %q, and only one that takes a single part can have a fixed value", m.call),

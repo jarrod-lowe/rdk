@@ -404,6 +404,25 @@ func TestAConnectionWithAValue(t *testing.T) {
 	}
 }
 
+// AWS checks the scope of a login token and not the path, so no value can be promised.
+func TestAValueDoesNotLimitALogin(t *testing.T) {
+	attrs := read(t, documentText("signed GET /{type}/a", "login GET /{type}/b login"))
+	for _, tt := range []struct {
+		calls []string
+		ok    bool
+	}{{[]string{"signed"}, true}, {[]string{"login"}, false}, {[]string{"signed", "login"}, false}} {
+		settings := map[string]any{callsSetting: tt.calls, whereSetting: map[string]any{"type": "email"}}
+		fe := New().CheckConnection("core", attrs, settings, theTests)
+		_, err := New().Effects("core", attrs, settings, nil, theTests)
+		if (fe == nil) != tt.ok || (err == nil) != tt.ok {
+			t.Errorf("%v: %+v, %v", tt.calls, fe, err)
+		}
+		if fe != nil && (fe.Code != diag.CodeConnectionWhereVariable || fe.Field != "where.type" || !strings.Contains(fe.Summary, `"login"`)) {
+			t.Errorf("%v: %+v", tt.calls, fe)
+		}
+	}
+}
+
 func TestWhatAValueCanBe(t *testing.T) {
 	var where schema.Field
 	for _, f := range New().Offer().Settings {

@@ -830,7 +830,7 @@ It gets the API's address in `CORE_URL`, and leave to make those calls and no ot
   `GET /threads/{id}/messages` too. rdk denies each call that was not named. Where a denial would also block a call that was named,
   `rdk apply` stops and says which two are too alike.
 - **A `/` inside a variable's value does not work here,** nor `%2F`.
-- **`where` allows one value of a variable:** `core: [{ calls: [prepareMessage], where: { type: email } }]`. If the path is
+- **`where` allows one value of a variable**, in calls that a role signs: `core: [{ calls: [prepareMessage], where: { type: email } }]`. If the path is
   `/v1/messages/{type}`, the function may send `/v1/messages/email`, and AWS refuses any other type. Every call that is named must
   have the variable. A value is one part of a path, with letters, digits and `- . _ ~`, and `{path+}` cannot have one.
 - Anyone else, such as a person or another project, needs a role whose policy allows `execute-api:Invoke`.
