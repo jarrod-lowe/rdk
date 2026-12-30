@@ -1,0 +1,4 @@
+kind: s3-bucket
+name: site-files
+description: The pages of the web app
+served_by: site

@@ -652,6 +652,11 @@ cd -
 Each CDN serves the files of one bucket to everyone, over HTTPS. Its address ends in `cloudfront.net`. To
 find it, open **Distributions** in the CloudFront console, and look for the description.
 
+A CDN with a connection to a domain has a name there, in each environment that has the domain. The
+`cloudfront.net` address then redirects to the name, with the same path and query. While the CDN has deletion
+protection, a deployment can add a name, and cannot change or remove one: installed apps, and what a browser
+keeps for a site, belong to the address.
+
 A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.
 The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give
 `index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.
