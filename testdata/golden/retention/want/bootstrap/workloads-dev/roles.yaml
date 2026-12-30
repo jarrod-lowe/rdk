@@ -561,6 +561,7 @@ Resources:
             Action:
               - cloudfront:CreateOriginAccessControl
               - cloudfront:DeleteOriginAccessControl
+              - cloudwatch:GetMetricData
               - pricingplanmanager:CancelSubscription
               - pricingplanmanager:CreateSubscription
             Resource: "*"
@@ -939,4 +940,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "4e4bb128e05b907fe252db0042bbe660439350a2ad09f7f5d4fdb62cb5521562"
+    Value: "88a8d33bd3940cef5f2979e67a2f81339200355d9c49ee150b18f6d44d40248f"

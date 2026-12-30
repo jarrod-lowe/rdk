@@ -822,6 +822,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"delete a CDN that may go", true, "cloudfront:DeleteDistribution", cdnARN, merge(own, deletable)},
 		{"let a CDN sign what it asks of a bucket, and end that", true, "cloudfront:CreateOriginAccessControl cloudfront:DeleteOriginAccessControl", accessARN, none},
 		{"start and end a pricing plan", true, "pricingplanmanager:CreateSubscription pricingplanmanager:CancelSubscription", noARN, none},
+		{"let AWS see what a CDN has served, which it asks for before it starts a plan", true, "cloudwatch:GetMetricData", noARN, none},
 		{"approve a plan that costs money, or change to one", false, "pricingplanmanager:ApprovePaidSubscription pricingplanmanager:UpdateSubscription pricingplanmanager:AssociateResourcesToSubscription pricingplanmanager:DisassociateResourcesFromSubscription pricingplanmanager:CancelSubscriptionChange", noARN, merge(own, send)},
 		{"change how any CDN signs", false, "cloudfront:UpdateOriginAccessControl", accessARN, merge(own, send)},
 		{"delete a CDN that does not say it may go", false, "cloudfront:DeleteDistribution", cdnARN, own},
@@ -1240,7 +1241,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	if managed > 4000 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
-	// It began at 2,540. Domain names (W7) are to come here too, with about 2,500.
+	// It began at 2,567. Domain names (W7) are to come here too, with about 2,500.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("web policy %d", web)
 	if web > 3500 {
@@ -1263,7 +1264,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 17, "4e4bb128e05b907fe252db0042bbe660439350a2ad09f7f5d4fdb62cb5521562"
+	const version, hash = 17, "88a8d33bd3940cef5f2979e67a2f81339200355d9c49ee150b18f6d44d40248f"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

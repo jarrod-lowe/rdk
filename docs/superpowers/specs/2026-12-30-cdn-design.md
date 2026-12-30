@@ -77,9 +77,9 @@ CloudFront's own error pages would also hide a missing script.
 The limits on what a page may load and connect to are not among them. They stay in the start page, as W3 says, and the Free plan doesn't allow
 header policies of our own.
 
-**Caching follows what each file says** (AWS's `CachingOptimized`). A file marked `no-cache` is checked on each visit, so a new start page is
-served at once. A file with no mark can be stale for a day, so W2 must mark every file. Only `GET` and `HEAD` are served, and query strings
-don't reach S3.
+**Caching follows what each file says** (AWS's `CachingOptimized`). A file marked `no-cache` is checked again after one second, which is the
+least that this policy keeps a file, so a new start page is served almost at once. A file with no mark can be stale for a day, so W2 must mark
+every file. Only `GET` and `HEAD` are served, and query strings don't reach S3.
 
 **Limits until W8 brings a domain name:** AWS accepts TLS 1.0 and 1.1 on its own `cloudfront.net` addresses, and that can't be changed.
 
@@ -167,7 +167,7 @@ that rdk allows:
 
 | Policy | Characters | Before | AWS's limit |
 | --- | --- | --- | --- |
-| `WebPolicy` | 2,540 | None | 6,144 |
+| `WebPolicy` | 2,567 | None | 6,144 |
 | The apply role's inline policies | 7,570 | 7,399 | 10,240 |
 | The plan role's inline policies | 2,304 | 1,572 | 10,240 |
 | `DeployPolicy` | 3,431 | 3,431 | 6,144 |

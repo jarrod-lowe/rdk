@@ -708,12 +708,15 @@ Resources:
           # AWS has no tags for these, and for a plan no resource. An origin access control lets a CDN
           # read a bucket. AWS deletes none that is in use, and this role may not change one, which
           # AWS would let it do to another project's. A plan is how a CDN is paid for. Never
-          # ApprovePaidSubscription or UpdateSubscription, which spend money.
+          # ApprovePaidSubscription or UpdateSubscription, which spend money. To start a plan, AWS
+          # looks at the CDN's earlier use with the caller's own permission to read numbers, which
+          # it cannot hold to one CDN.
           - Sid: ChangeUntaggedParts
             Effect: Allow
             Action:
               - cloudfront:CreateOriginAccessControl
               - cloudfront:DeleteOriginAccessControl
+              - cloudwatch:GetMetricData
               - pricingplanmanager:CancelSubscription
               - pricingplanmanager:CreateSubscription
             Resource: "*"

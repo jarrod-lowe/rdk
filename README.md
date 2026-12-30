@@ -516,7 +516,7 @@ served_by: site
 - **`/` is the file `index.html`.** With `unknown_paths: start-page`, so is a path such as `/inbox/42`, for an app that has pages of its own. A path whose
   last part has a dot, such as a missing `/app.js`, is still a 404. Without the setting, every path that is not a file is a 404.
 - **Mark your files.** The CDN keeps a file for as long as its `Cache-Control` says, and for a day if it says nothing. Upload `index.html`
-  with `Cache-Control: no-cache`, and a new one is served at once.
+  with `Cache-Control: no-cache`, and the CDN serves an old one for a second at most.
 - **Safe headers are sent with every file.** Browsers then use HTTPS only, and no other site can show yours inside itself.
 - **rdk does not put files in the bucket.** The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
   too, as `url`.
