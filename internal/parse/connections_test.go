@@ -415,6 +415,8 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 			bad("is a list whose Item is missing or not a string, number or object type")
 		case f.Type == schema.ListType && f.Unique && f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType:
 			bad("is Unique, which is only for a list of strings")
+		case f.Type == schema.ListType && f.ByType && f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType:
+			bad("is ByType, which is only for a list of strings")
 		case f.Type == schema.MapType && f.Item != nil && f.Item.Type == schema.ListType:
 			out = append(out, fieldProblems(owner+": field "+f.Name, []schema.Field{*f.Item})...)
 		case f.Type == schema.MapType && (f.Item == nil || (f.Item.Type != schema.StringType && f.Item.Type != schema.IdentifierType && f.Item.Type != schema.IntType && f.Item.Type != schema.BoolType && f.Item.Type != schema.ScalarType && f.Item.Type != schema.ObjectType)):
