@@ -1,0 +1,6 @@
+kind: deploy-tests
+name: anyone
+description: Checks only what anyone may ask, and so needs no leave
+connections:
+  core:
+    - calls: [getClient]

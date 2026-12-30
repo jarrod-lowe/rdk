@@ -201,7 +201,7 @@ func (Kind) CheckKey(string) error { return nil }
 
 // ConnectionInputs maps received effects to the module's policy_statements and values.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
-	var statements []map[string]any
+	statements := []map[string]any{} // never null: calls that anyone may make need none
 	values := map[string]string{}
 	for _, r := range effects {
 		if p, ok := r.Policy(); ok && len(p.Condition) == 0 {

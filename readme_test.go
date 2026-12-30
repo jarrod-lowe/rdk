@@ -29,7 +29,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	files["rdk-fetched/mailer/openapi.json"] = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256"}}},
 "paths": {"/v1/letters/{type}": {"post": {"operationId": "sendLetter", "security": [{"aws": []}], "parameters": [{"name": "type", "in": "path", "required": true, "schema": {"type": "string"}}],
 "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "d"}}}}}}`
-	for _, f := range []string{"mail", "old", "my-mail", "indexer"} { // the functions of the README's API and queue, which it only describes
+	for _, f := range []string{"mail", "old", "my-mail", "clients", "indexer"} { // the functions of the README's API and queue, which it only describes
 		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\n"
 	}
 	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
@@ -79,8 +79,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 53 {
-		t.Fatalf("found %d files, want 53: the README's examples are not where this test looks", len(files))
+	if len(files) != 54 {
+		t.Fatalf("found %d files, want 54: the README's examples are not where this test looks", len(files))
 	}
 	// The calls of ingest, which the README gives in words.
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `

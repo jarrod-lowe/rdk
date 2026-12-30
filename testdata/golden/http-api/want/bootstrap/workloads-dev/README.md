@@ -559,9 +559,10 @@ stack that it left before you try again: that leaves the topic.
     them no name to hold them to either. The stage of an API is made without tags, as AWS
     would judge one that has them by those alone, on whichever API it is. A route can have
     AWS's check of a role (`AWS_IAM`) or of a login token (`JWT`), or be open to anyone
-    (`NONE`), as `GET /openapi.json` of each API is. **AWS cannot limit that to a path, so this
-    role can open any route of this environment's APIs.** What keeps the others closed is
-    `rdk apply`, which refuses a document with an open call, and rdk's module, which
+    (`NONE`), as `GET /openapi.json` of each API is, and each call that its document opens by
+    name. **AWS cannot limit that to a path, so this role can open any route of this
+    environment's APIs.** What keeps the others closed is `rdk apply`, which refuses a
+    document that opens a call in any other way, and rdk's module, which
     stops the plan. Other Terraform has neither, so look for `NONE` in its pull requests. A
     route that a function checks (`CUSTOM`) is refused. AWS does not show what a token has to
     have: rdk's own always need a scope of the project's user pool, and other Terraform is

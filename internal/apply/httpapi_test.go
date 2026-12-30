@@ -433,7 +433,7 @@ func TestAnAPIWithOpenCalls(t *testing.T) {
 		}
 	}
 	readme := fileText(t, m, "rdk-managed/README.md")
-	for _, want := range []string{"open to anyone", "Needed before a login", "Asked for all the time", "takes 7 requests a second"} {
+	for _, want := range []string{"open to anyone", "Needed before a login", "Asked for all the time", "at most 7 a second"} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("the README does not say %q", want)
 		}
@@ -494,8 +494,8 @@ func TestTestsOfAnOpenCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := moduleInputs(t, m.ReadFile, "smoke")
-	if got, _ := in["policy_statements"].([]any); len(got) != 0 {
-		t.Errorf("the tests may do %v", got)
+	if got, ok := in["policy_statements"].([]any); !ok || len(got) != 0 { // the module takes no null
+		t.Errorf("the tests may do %v", in["policy_statements"])
 	}
 	if got := fmt.Sprint(in["values"]); got != "map[RDK_API_CORE_URL:${module.core.url}]" {
 		t.Error(got)

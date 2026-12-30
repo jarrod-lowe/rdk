@@ -422,8 +422,9 @@ func (Kind) Catalogue() (title, item, text string) {
 		"make that call. A person's or another project's role needs a policy that says so, with the action\n" +
 		"`execute-api:Invoke`. A function gets its own by a connection. A call for a login lets in a person\n" +
 		"instead, with an access token of the user pool that has the scope. **Anyone can make a call that is listed\n" +
-		"as open**, up to its own limit, and nobody is checked. `GET /openapi.json` is open too: it answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json`\n" +
-		"has too. The log says for each request when, which call, the answer's status, how long it took, the role\n" +
+		"as open**, up to a limit of its own, and nobody is checked. `GET /openapi.json` is open too: it\n" +
+		"answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json` has too.\n" +
+		"The log says for each request when, which call, the answer's status, how long it took, the role\n" +
 		"and its session, or the ID of the person and of the app, and the address it came from. It has no path or\n" +
 		"query as sent, and no token."
 }
@@ -446,7 +447,7 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 			continue
 		}
 		facts = append(facts, schema.Fact{Name: "Call", Value: value + ", open to anyone", Code: true},
-			schema.Fact{Name: "Open to anyone", Value: fmt.Sprintf("%s takes %s requests a second, and %s at one moment. Why it is open: %s", c.OperationID,
+			schema.Fact{Name: "Open to anyone", Value: fmt.Sprintf("%s takes requests from anyone, at most %s a second, and %s at one moment. Why it is open: %s", c.OperationID,
 				openLimit(c.Auth.RequestsPerSecond, attrs, openRequestsField, defaultOpenRequestsPerSecond), openLimit(c.Auth.Burst, attrs, openBurstField, defaultOpenBurst), c.Auth.Reason)})
 	}
 	return facts

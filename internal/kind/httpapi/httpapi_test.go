@@ -618,9 +618,9 @@ func TestTheReadmesPart(t *testing.T) {
 		change map[string]any
 		want   string
 	}{
-		"nothing said":      {open, nil, "one takes `open_requests_per_second` (5 if nothing sets it) requests a second, and `open_burst` (20 if nothing sets it) at one moment. Why it is open: Before a login"},
-		"by the definition": {open, map[string]any{"open_burst": 8}, "one takes `open_requests_per_second` (5 if nothing sets it) requests a second, and 8 at one moment. Why it is open: Before a login"},
-		"by the scheme":     {strings.Replace(open, "x-rdk-auth: open", "x-rdk-auth: open, x-rdk-requests-per-second: 7, x-rdk-burst: 9", 1), map[string]any{"open_burst": 8}, "one takes 7 requests a second, and 9 at one moment. Why it is open: Before a login"},
+		"nothing said":      {open, nil, "one takes requests from anyone, at most `open_requests_per_second` (5 if nothing sets it) a second, and `open_burst` (20 if nothing sets it) at one moment. Why it is open: Before a login"},
+		"by the definition": {open, map[string]any{"open_burst": 8}, "one takes requests from anyone, at most `open_requests_per_second` (5 if nothing sets it) a second, and 8 at one moment. Why it is open: Before a login"},
+		"by the scheme":     {strings.Replace(open, "x-rdk-auth: open", "x-rdk-auth: open, x-rdk-requests-per-second: 7, x-rdk-burst: 9", 1), map[string]any{"open_burst": 8}, "one takes requests from anyone, at most 7 a second, and 9 at one moment. Why it is open: Before a login"},
 	} {
 		attrs := read(t, tt.text)
 		for k, v := range tt.change {
