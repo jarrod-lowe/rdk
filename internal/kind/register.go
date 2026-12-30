@@ -9,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
@@ -38,6 +39,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	s3bucket.New(),
 	dynamodbtable.New(),
 	queue.New(),
+	eventbus.New(),
 	liveupdates.New(),
 	cdn.New(),
 	rawterraform.New(),

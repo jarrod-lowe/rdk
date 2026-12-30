@@ -111,6 +111,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-addresses":  {true, false},
 		"external-api":        {true, false},
 		"queue":               {true, false},
+		"event-bus":           {false, false},
 		"live-updates":        {true, false},
 	} {
 		k, _ := Lookup(name)
