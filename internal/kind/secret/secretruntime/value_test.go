@@ -11,7 +11,8 @@ import (
 	"testing"
 )
 
-const madeUp = "made-up-value-4711"
+// No part of it is a number: a time in a log or an address in memory can have the same digits.
+const madeUp = "made-up-value-of-a-key"
 
 // Every usual way to print a value by mistake shows no part of it.
 func TestAValueIsNeverShown(t *testing.T) {
@@ -37,7 +38,7 @@ func TestAValueIsNeverShown(t *testing.T) {
 			l.Info("m", "x", x)
 		}
 	}
-	for _, bad := range []string{madeUp, fmt.Sprintf("%x", madeUp), "4711"} {
+	for _, bad := range []string{madeUp, fmt.Sprintf("%x", madeUp), "of-a-key"} {
 		if strings.Contains(out.String(), bad) {
 			t.Errorf("%q is in:\n%s", bad, out.String())
 		}
