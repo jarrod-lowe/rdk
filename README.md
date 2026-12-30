@@ -817,7 +817,8 @@ There is no default, so each entry says its `profile`:
 - **A search with a filter also needs to read vectors**, and so does one that returns what is stored with them. `search` allows that, and `fill` does not.
 - **Keep what the vectors were made from**, such as the notes. AWS has no backups of vectors, so you can only make them again.
 - **Do not give an index tags.** AWS then asks for a permission that no function has, and refuses to make it.
-- **For some seconds after a deployment** AWS may refuse a function what is new. Try again, a few times.
+- **For some seconds after a deployment** AWS may refuse a function what is new. Try again, a few times. What you took away can work for some minutes more:
+  in a test, now and then for about seven.
 - **Terraform does not know the indexes**, so a deployment neither changes nor deletes one.
 - AWS charges for what is stored, written and searched.
 

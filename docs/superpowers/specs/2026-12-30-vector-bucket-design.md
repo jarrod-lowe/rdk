@@ -1,6 +1,6 @@
 # A vector bucket
 
-**Status:** approved on 30 December 2026 (DD-67), and built. The live test is still to come.
+**Status:** approved on 30 December 2026 (DD-67), built, and tested in AWS.
 
 `kind: vector-bucket` makes an Amazon S3 Vectors bucket, for searches by meaning. Functions make the indexes in it.
 
@@ -51,11 +51,15 @@ made has none.
 It makes, tags and deletes the bucket, and never looks at an index. AWS refuses to delete a bucket that has one, so the deployment fails and nothing is lost. The plan in a pull
 request warns of a bucket that would be deleted or replaced.
 
-## What the live test has to show
+## What the live test showed
 
-- The bucket is made, with the tags in the request, and is tagged again after a new description.
-- Each profile can do what it says, and is refused the rest. So is an index in another environment's bucket.
-- A search with a filter works, and an index with fields for text search can be made.
-- `limits` hold a caller to one index.
-- A plan is empty after a function made an index, and a deletion is refused while there is one.
-- How soon after a deployment the tags count.
+On 31 December 2026, with the real deploy roles and two environments:
+
+- The bucket is made with the tags in the request. A new description changes only its tags.
+- Each profile can do what it says, and is refused what the others may. So is another environment's bucket, by the boundary alone too.
+- A new index has text search, and searches by vector, with a filter, and by text find what they should.
+- An index with tags is refused.
+- `index: "acct-*"` refuses other names, and `limits` hold a caller to one index.
+- Two plans in each environment were empty after functions made indexes.
+- The apply role is refused a search and the deletion of an index. Its destroy failed while the bucket had an index, which kept its vectors, and worked once a function had deleted it.
+- A permission that was taken away still worked now and then for about seven minutes.

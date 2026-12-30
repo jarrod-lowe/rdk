@@ -3472,7 +3472,10 @@ protection by a tag, as for a queue: AWS refuses to delete a bucket with an inde
 
 **Residual risk / still open.**
 
-- **The live test is still to come.** AWS documents the bucket's tags as a condition for each of these actions, and nothing here has measured it.
+- **AWS does what it documents (live test, 2026-12-31).** The tags in the request count when a bucket is made. `VectorBucketTag` holds for each action of a function: one whose own policy allowed all of
+  `s3vectors` was refused another environment's bucket, by the boundary, and could use its own. Two plans were empty after functions made indexes. Deleting a bucket that has an index gives `ConflictException`, and the vectors stay.
+- **AWS is slow to learn and to forget a permission.** What was taken from a role still worked now and then for about seven minutes, and what a role in use was given was still refused now and then after
+  two and a half. In a first deployment, all worked within 13 seconds.
 - **AWS has no backups of vectors.** A function with `delete-indexes` or `fill` can lose them. The README says to keep what they were made from.
 - **An empty bucket goes with its definition,** without a second step.
 - **Nobody is told of an index that is no longer used.** It costs its storage until a function or a person deletes it.
