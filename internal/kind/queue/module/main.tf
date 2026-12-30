@@ -195,8 +195,8 @@ resource "aws_cloudwatch_metric_alarm" "set_aside" {
   treat_missing_data  = "ignore"
 
   actions_enabled = var.alarm.send
-  alarm_actions   = [var.alarm_topic]
-  ok_actions      = [var.alarm_topic]
+  alarm_actions   = var.alarm_topic == "" ? [] : [var.alarm_topic]
+  ok_actions      = var.alarm_topic == "" ? [] : [var.alarm_topic]
 }
 
 # AWS counts the time from when a message was sent, until the function has had it three times.
@@ -223,6 +223,6 @@ resource "aws_cloudwatch_metric_alarm" "waiting" {
   treat_missing_data  = "notBreaching"
 
   actions_enabled = var.alarm.send
-  alarm_actions   = [var.alarm_topic]
-  ok_actions      = [var.alarm_topic]
+  alarm_actions   = var.alarm_topic == "" ? [] : [var.alarm_topic]
+  ok_actions      = var.alarm_topic == "" ? [] : [var.alarm_topic]
 }

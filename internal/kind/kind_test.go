@@ -257,8 +257,10 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 			if m[1] == "set_aside" {
 				missing = "ignore"
 			}
+			// An environment has no topic if its alarms send nothing (DD-58).
+			topic := "var." + InputAlarmTopic + ` == "" ? [] : [var.` + InputAlarmTopic + "]"
 			for _, want := range []string{
-				"actions_enabled = var." + InputAlarm + "." + AlarmSend + " ", "alarm_actions = [var." + InputAlarmTopic + "]", "ok_actions = [var." + InputAlarmTopic + "]",
+				"actions_enabled = var." + InputAlarm + "." + AlarmSend + " ", "alarm_actions = " + topic, "ok_actions = " + topic,
 				`treat_missing_data = "` + missing + `"`,
 			} {
 				if !strings.Contains(body, want) {
