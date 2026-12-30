@@ -16,7 +16,7 @@ import (
 
 // Variable is one value that a definition may give by type of environment
 // (schema.Field.ByType): one of a function's variables (DD-38), a list of addresses of a
-// pool's client (DD-42), a list of its own, such as a bucket's web pages (DD-57), a name in one item of a list, such as a sender of a queue
+// pool's client (DD-42), a list of its own, such as the web pages of a bucket or an API (DD-57), a name in one item of a list, such as a sender of a queue
 // (DD-44), or the limit of an alarm (DD-47). No policy has a say in it. All but a list are
 // text, as that is how they reach the module: 50 and "50" are the same. A list is a []string.
 type Variable struct {

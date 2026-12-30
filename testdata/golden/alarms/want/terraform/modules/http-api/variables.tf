@@ -58,6 +58,34 @@ variable "document_function" {
   description = "Which of the functions answers GET /openapi.json, with the document that the API publishes. Anyone can call that, and beside it only what is in open_routes."
 }
 
+variable "cors_origins" {
+  type        = list(string)
+  default     = []
+  nullable    = false
+  description = "The web pages that may make the calls, each as a browser sends it in Origin, such as https://app.example.com. With none, no page elsewhere can."
+}
+
+variable "cors_methods" {
+  type        = list(string)
+  default     = []
+  nullable    = false
+  description = "The methods that such a page may use, such as GET: those of the calls. It is given also if cors_origins is empty in this environment, and says then that the routes are those for web pages."
+}
+
+variable "cors_request_headers" {
+  type        = list(string)
+  default     = []
+  nullable    = false
+  description = "The headers that such a page may send, in small letters."
+}
+
+variable "cors_reply_headers" {
+  type        = list(string)
+  default     = []
+  nullable    = false
+  description = "The headers of an answer that such a page may read, in small letters, beside the few that a browser always lets it read."
+}
+
 variable "pools" {
   type = map(object({
     issuer          = string

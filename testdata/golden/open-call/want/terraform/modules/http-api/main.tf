@@ -24,6 +24,20 @@ resource "aws_apigatewayv2_api" "this" {
   description   = var.description
   protocol_type = "HTTP"
 
+  # What AWS answers a browser that asks whether a page from elsewhere may make a call. No function
+  # runs for that, and it changes nothing of who may make a call: the routes say that. The time is
+  # 2 hours, the most that Chrome remembers an answer for. Cookies are never let through.
+  dynamic "cors_configuration" {
+    for_each = length(var.cors_origins) > 0 ? [var.cors_origins] : []
+    content {
+      allow_origins  = cors_configuration.value
+      allow_methods  = var.cors_methods
+      allow_headers  = var.cors_request_headers
+      expose_headers = var.cors_reply_headers
+      max_age        = 7200
+    }
+  }
+
   # Checked here, before there is an API, as well as by rdk apply: a fault in rdk stops the
   # deployment and does not open a call to everybody. These are not conditions on the
   # variables, as Terraform checks those when it destroys, too.
@@ -55,6 +69,18 @@ resource "aws_apigatewayv2_api" "this" {
     precondition {
       condition     = var.requests_per_second >= 1 && var.burst >= 1 && alltrue([for l in local.open_limits : l.requests_per_second >= 1 && l.burst >= 1])
       error_message = "The limits on requests must be at least 1."
+    }
+
+    # The browser asks with OPTIONS and without a login. A route that takes it would refuse it, and
+    # AWS would not answer.
+    precondition {
+      condition     = length(var.cors_origins) == 0 || !anytrue([for key in keys(var.routes) : can(regex("^(ANY|OPTIONS) ", key))])
+      error_message = "Web pages may use this API, and one of its calls would take the check that a browser makes first. This is a fault in rdk, so please report it."
+    }
+
+    precondition {
+      condition     = !anytrue([for v in concat(var.cors_origins, var.cors_methods, var.cors_request_headers, var.cors_reply_headers) : strcontains(v, "*")])
+      error_message = "What web pages may do with this API has a *, which lets in what nobody listed. This is a fault in rdk, so please report it."
     }
   }
 }
@@ -196,6 +222,12 @@ resource "aws_apigatewayv2_stage" "this" {
   api_id      = aws_apigatewayv2_api.this.id
   name        = "$default"
   auto_deploy = true
+
+  # This changes when the project first lists web pages, or no longer has a list, and then a call for any
+  # method gets other routes. Terraform puts the new routes before the old ones go only if
+  # something that depends on them all changes too, which is this stage. So there is always
+  # a route for a request. A test applies both changes.
+  description = length(var.cors_methods) > 0 ? "For web pages too, so a call for any method has a route for each" : null
 
   default_route_settings {
     throttling_rate_limit  = var.requests_per_second

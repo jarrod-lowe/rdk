@@ -2201,7 +2201,7 @@ environments (DD-9, DD-29).
 - **Why an exception.** A policy says what holds for a whole project. A page size, or the address of another system, is one
   function's own, and only its code gives the name a meaning. In a policy it would be far from what it is about. Which resources
   exist is still the same everywhere.
-- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42), the limits in `kind: alarms` (DD-47) and the web pages that may use a bucket (DD-57): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
+- **It is for nothing else**, but for the addresses of a user pool's apps (DD-42), the limits in `kind: alarms` (DD-47) and the web pages that may use a bucket or an API (DD-57): not for `memory_mb`, `timeout_seconds` or `log_retention_days`, which policies give, and not for
   connections or the inputs of `kind: terraform`, whose module can read the type itself.
 - **The keys are `dev`, `stage`, `prod` and `default`**, as in a policy, and not the names of environments. For a name, the error
   says which type it has. Each value follows the rules of DD-35, and may be empty.
@@ -2297,7 +2297,7 @@ among them. One permission for each route on a function, which would reach Lambd
 - **The throttle counts the whole API** (measured), so one busy caller can use it up for all. An open call has one of its own (DD-56).
 - **The log's `caller` has the role's session name**, which for a person who signs in through IAM Identity Center can be their email
   address.
-- Login tokens came with DD-46. Domain names, calls from other websites (CORS), calls from other repositories, REST APIs, and calls
+- Login tokens came with DD-46, and calls from other websites (CORS) with DD-57. Domain names, calls from other repositories, REST APIs, and calls
   in `limits` are left for later.
 
 ---
@@ -3065,7 +3065,7 @@ otherwise copy them by hand. A function can now tell the app.
 **Decision (the user's, 2026-12-30).** An optional field, `cors_origins`, lists the web pages elsewhere that may use a resource from a browser, by
 type of environment. rdk works out the rest of CORS. The design is `docs/superpowers/specs/2026-12-30-cors-origins-design.md`.
 
-**It is built for `s3-bucket` only. The part for `http-api` follows**, in a pull request of its own.
+For both kinds:
 
 - **It is one list, or a list for each type of environment**, which widens DD-38 to a list that is a field of its own. The keys, the check that every environment
   has a value, and `rdk explain` are the same. An empty list is a value, and means no page.
@@ -3074,6 +3074,12 @@ type of environment. rdk works out the rest of CORS. The design is `docs/superpo
 - **`http` is only for `localhost`, `127.0.0.1` and `[::1]`**, and no address of the developer's own computer may reach `prod`, with `https` either. Any
   program on somebody's computer can serve a page there. A list for `prod` is checked with the definition. A single list, or `default`, is checked where the
   environments are known, and refused only if there is one of the type `prod`.
+- **What is shared is in `internal/kind/cors`:** the field, its checks, and the 2 hours that browsers remember.
+- **No new `RolesVersion`.** The apply role may already do everything to the project's own buckets, and change and delete what is in its own APIs. The plan
+  role may read both.
+
+For an `s3-bucket`:
+
 - **A page can upload and read, and not list or delete.** `POST` is not there, so a form cannot upload, and a program of the project's
   own has to start and finish an upload in parts.
 - **Any request header passes the browser's check.** A page needs a signed link, and S3 refuses a request that lacks a header that was signed, or has an
@@ -3081,8 +3087,22 @@ type of environment. rdk works out the rest of CORS. The design is `docs/superpo
 - **S3's checksums are named one by one** among the headers that a page can read, as S3 takes no wildcard there. A new one of AWS's has to be added.
 - **A bucket with no page has no CORS configuration at all**, as S3 takes none without a rule. So one environment can have one resource more than another,
   as with a test login (DD-49). It holds no data, and takes no time to make.
-- **What is shared is in `internal/kind/cors`**, for the API's part: the field, its checks, and the 2 hours that browsers remember.
-- **No new `RolesVersion`.** The apply role may already do everything to the project's own buckets, and the plan role may read their CORS configuration.
+
+For an `http-api`:
+
+- **AWS answers the browser's check, from what the document says:** the methods of the calls, `authorization`, `content-type` and each header parameter, and each
+  header of a reply. No `*`, and never cookies. The module refuses a `*` too.
+- **No call is opened.** The check of the caller is worked out for each call of the document first, and all its routes get the same. So the rules of DD-56 hold
+  for each route, and an open call can still not be for any method.
+- **A call for any method becomes a route for each method but `OPTIONS`.** An `ANY` route takes the browser's check, and AWS refuses that, as it has no login (measured).
+  That breaks the exact calls beside it too. It is so wherever the definition has the field, also with an empty list, so that all environments have the same routes.
+- **The document stays as it is,** and so do the names in the code, the types and the function's log. rdk's code in the function looks for a call by its own route, and then for
+  one with any method at that path. It does so with or without the field, so the generated code does not depend on it.
+- **Who may make which calls stays the same.** IAM sees the method of a request and not the route's, so what a connection gives was for each method already. What it gives for `OPTIONS`
+  has nothing to reach any more.
+- **An `options` call is an error**, as it would take the browser's check. So is a call for any method that has nothing but `OPTIONS` left.
+- **The new routes are made before the old ones go,** when the field is added and when it is taken out. Terraform keeps that order only through something that depends on all the routes
+  and changes as well. So the stage has a description that is there only with the field. A test applies both changes with the real provider, and fails without it.
 
 **Not chosen.** Fields for methods, headers or the time, as rdk can work them out. A pattern such as `https://*.example.com`, which S3 would take.
 
@@ -3093,6 +3113,12 @@ type of environment. rdk works out the rest of CORS. The design is `docs/superpo
 - **A page that is taken out of a list** can still send an upload for up to 2 hours, from a browser that remembers and with a link that still works. It cannot
   read the answer.
 - **An address must be known before the deployment.** A CDN without a domain name of its own gets its address when it is made, so it can be listed only after that.
+- **The API's part is not tried yet with what rdk generates.** The design has what was measured by hand. How long a swap of routes takes to work everywhere in API Gateway is not known.
+- **An API close to 299 routes** has the old and the new ones together for a moment, which AWS may refuse at 300. Then add the field first with fewer calls, or ask AWS for more.
+- **AWS's documentation does not say which wins: an exact path for any method, or `{path+}` with one method.** With the field the first is exact in its method too, and
+  gets the request. rdk counts both as possible when it works out what a connection may reach.
+- **The published document still has `OPTIONS`** for a call with any method (DD-48), as nothing in it depends on the definition. AWS answers that itself now.
+- **A call that a role signs** cannot be made from a page unless the document has AWS's `x-amz-` headers as parameters.
 
 ---
 

@@ -82,8 +82,10 @@ type Call struct {
 
 	// CatchAll is true if the path ends with a variable such as {path+}, which takes any
 	// number of segments. Such a call has no parameters, body or replies here: its code
-	// gets the request as it came.
-	CatchAll bool
+	// gets the request as it came. RequestHeaders and ReplyHeaders are the names that the document
+	// gives all the same, for a browser: see PageAccess.
+	CatchAll                     bool
+	RequestHeaders, ReplyHeaders []HeaderName
 
 	Parameters []Parameter // path, then query, then header; in the document's order
 	Body       *Body       // nil if the call takes none
@@ -196,6 +198,12 @@ type Header struct {
 	Description string
 	Schema      *Schema
 	At          Place
+}
+
+// HeaderName is a header of a CatchAll call, as the document writes it.
+type HeaderName struct {
+	Name string
+	At   Place
 }
 
 // maxCalls is how many routes AWS lets an HTTP API have, unless one asks for more, without the

@@ -1,6 +1,6 @@
 // Package webaddress is what the kinds that take addresses of web pages check in the same
-// way: the apps of a user pool (DD-42), and the pages that may use a bucket (DD-57). It is not
-// a kind.
+// way: the apps of a user pool (DD-42), and the pages that may use a bucket or an API
+// (DD-57). It is not a kind.
 package webaddress
 
 import (

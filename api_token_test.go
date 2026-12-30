@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 )
@@ -24,6 +25,7 @@ type fakeAPIs struct {
 	made  int
 	parts map[string]map[string]jsonMap // by collection and ID
 	calls []string                      // each change
+	slow  time.Duration                 // how long AWS takes to make a route, so that what does not wait comes first
 	other []string                      // requests it does not know
 }
 
@@ -31,6 +33,9 @@ type fakeAPIs struct {
 var idFields = map[string]string{"apis": "apiId", "integrations": "integrationId", "authorizers": "authorizerId", "routes": "routeId", "stages": "stageName"}
 
 func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/routes") {
+		time.Sleep(f.slow)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -54,6 +59,14 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(settingsOf(f.parts["stages"][path[1]]), path[3])
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if len(path) == 1 && path[0] == "cors" && r.Method == http.MethodDelete {
+		f.calls = append(f.calls, "DELETE cors")
+		for _, api := range f.parts["apis"] {
+			delete(api, "corsConfiguration")
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

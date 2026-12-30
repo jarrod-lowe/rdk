@@ -240,7 +240,7 @@ type Field struct {
 	// to one.
 	//
 	// So it is for a kind's own ListType field of texts, such as the web pages that may use a
-	// bucket (DD-57). An empty list is a value, unless the field is NotEmpty.
+	// bucket or an API (DD-57). An empty list is a value, unless the field is NotEmpty.
 	//
 	// It also marks a ScalarType setting of the objects in such a map, such as the limit of an
 	// alarm: one value, or a value for each type. It reaches ModuleCall as text, or a reference.

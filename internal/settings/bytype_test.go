@@ -273,6 +273,15 @@ func TestVariablesThatAreWrong(t *testing.T) {
 	}
 }
 
+// apiDocument is a small OpenAPI document, for a kind that reads one.
+const apiDocument = `openapi: 3.1.0
+info: { title: t, version: "1" }
+x-rdk-function: fn
+security: [{ aws: [] }]
+paths: { /a: { get: { operationId: a, responses: { "204": { description: d } } } } }
+components: { securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } } }
+`
+
 // The module of a kind with variables by type must take them, as text, in an input with the
 // field's name, and those of a list's objects as a map by their place. One with values by type in
 // the objects of a map must take those as they are, in the same place, and so must one with a list of
@@ -355,7 +364,14 @@ func TestKindsWithItemsByType(t *testing.T) {
 			}
 			if f.Type == schema.ListType { // it is one input, with the field's name
 				ownLists++
-				inputs, err := k.(kind.Module).ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: reference})
+				attrs := map[string]any{"name": "x", "description": "x", f.Name: reference}
+				if r, ok := k.(kind.DocumentReader); ok {
+					var ds []diag.Diagnostic
+					if attrs, ds = r.WithDocument(attrs, []byte(apiDocument)); len(ds) > 0 {
+						t.Fatal(ds)
+					}
+				}
+				inputs, err := k.(kind.Module).ModuleCall(attrs)
 				if err != nil || inputs[f.Name] != reference {
 					t.Errorf("%s: %s is %v in the module's input: %v", k.Name(), f.Name, inputs[f.Name], err)
 				}

@@ -21,23 +21,7 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	tf, dir := terraformBinary(t), t.TempDir()
-	files := map[string]string{}
-	for _, name := range []string{"main.tf", "variables.tf"} {
-		b, err := fs.ReadFile(httpapi.New().ModuleFS(), name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[name] = string(b)
-	}
-	// The permissions, the log and the alarm have no part in the order.
-	routes, rest, found := strings.Cut(files["main.tf"], "# This API may call the function")
-	stage := regexp.MustCompile(`(?ms)^resource "aws_apigatewayv2_stage" "this" \{.*?^\}\n`).FindString(rest)
-	withoutLog := regexp.MustCompile(`(?ms)^  access_log_settings \{.*?^  \}\n`).ReplaceAllString(stage, "")
-	alone := strings.Replace(withoutLog, ", aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]", "]", 1)
-	if !found || withoutLog == stage || alone == withoutLog {
-		t.Fatalf("the module's routes or its stage are not as they were:\n%s", stage)
-	}
-	writeFiles(t, filepath.Join(dir, "api"), map[string]string{"main.tf": routes + alone, "variables.tf": files["variables.tf"]})
+	writeFiles(t, filepath.Join(dir, "api"), routesAndStage(t))
 
 	role := jsonMap{"function": "a", "authorization": "AWS_IAM"}
 	open := func(function string) jsonMap { return jsonMap{"function": function, "authorization": "NONE"} }
@@ -112,6 +96,28 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 			t.Errorf("destroy leaves %s: %v", name, parts)
 		}
 	}
+}
+
+// routesAndStage is the http-api module without the permissions, the log and the alarm, which have
+// no part in the order of its changes.
+func routesAndStage(t *testing.T) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for _, name := range []string{"main.tf", "variables.tf"} {
+		b, err := fs.ReadFile(httpapi.New().ModuleFS(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(b)
+	}
+	routes, rest, found := strings.Cut(files["main.tf"], "# This API may call the function")
+	stage := regexp.MustCompile(`(?ms)^resource "aws_apigatewayv2_stage" "this" \{.*?^\}\n`).FindString(rest)
+	withoutLog := regexp.MustCompile(`(?ms)^  access_log_settings \{.*?^  \}\n`).ReplaceAllString(stage, "")
+	alone := strings.Replace(withoutLog, ", aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]", "]", 1)
+	if !found || withoutLog == stage || alone == withoutLog {
+		t.Fatalf("the module's routes or its stage are not as they were:\n%s", stage)
+	}
+	return map[string]string{"main.tf": routes + alone, "variables.tf": files["variables.tf"]}
 }
 
 // inOrder checks that each change is there, and that no change of its sort comes after the first of

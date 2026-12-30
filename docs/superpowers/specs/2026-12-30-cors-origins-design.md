@@ -1,7 +1,7 @@
 # Calls and files from web pages
 
-**Status:** approved on 30 December 2026 (DD-57). The part for `s3-bucket` is built. The part for `http-api` is not, and follows in a pull
-request of its own. The live test below has not run yet. It covers W12 and W14 of jmail-web's requirements.
+**Status:** approved on 30 December 2026 (DD-57). Both parts are built, each in a pull request of its own. The live
+test below has not run yet. It covers W12 and W14 of jmail-web's requirements.
 
 An `http-api` and an `s3-bucket` each get one optional field, `cors_origins`: the web pages that may use them, by type of environment. rdk works out
 the rest of CORS.
@@ -52,7 +52,7 @@ A page can upload (`PUT`) and read (`GET`, `HEAD`) with a signed link from the p
 
 ## The HTTP API
 
-**This part is not built yet.** AWS answers the browser's check before a call (the preflight), so no function runs for it. rdk fills in the answer from the
+AWS answers the browser's check before a call (the preflight), so no function runs for it. rdk fills in the answer from the
 OpenAPI document.
 
 | Setting | Value |
@@ -62,6 +62,9 @@ OpenAPI document.
 | Reply headers a page can read | Each reply header in the document |
 | How long browsers remember | 2 hours |
 | Cookies | Never |
+
+- **A call with `{path+}` can name its headers in the document too.** rdk reads nothing else of its parameters and replies.
+- **A header with a `*` in its name is an error,** as it would mean every header.
 
 ### Catch-all calls become one route for each method
 
@@ -73,14 +76,18 @@ itself.
 
 - **No open route is added,** and every call keeps its login check.
 - **The document, the function's code and who may call stay the same.** Only `OPTIONS` no longer reaches the function.
-- **A call for any method counts as six** of the 299 calls that an API can have.
+- **A method that has a call of its own at the same path keeps it.** The call for any method gets the others.
+- **Each route counts** towards the 299 that an API can have.
+- **An empty list has the same routes,** so that all environments are alike.
 - **An `options` call in the document is an error** together with `cors_origins`, as it would catch the preflight as well.
-- **Adding `cors_origins` to a live API with such a call swaps its routes.** Requests to that call may get a 404 for a moment. The live test measures it.
+- **Adding `cors_origins` to a live API with such a call swaps its routes.** The new routes are made before
+  the old one goes, and the other way round when the field is taken out. The live test measures whether a request fails all the same.
 
 ## Limits
 
 - **CORS controls browsers only.** Logins and signed links still protect the data. A page elsewhere can send a simple request, but can't read the
   answer. Other programs ignore CORS.
+- **A call that a role signs** needs headers such as `x-amz-date`, which are let through only if the document has them as parameters.
 - **Each new URL costs one extra round trip,** because browsers remember the check for each whole URL.
 - **An address must be known before the deploy.** A CDN without a domain name gets its address when it is made, so its first deploy comes before it can be
   listed.
@@ -94,8 +101,9 @@ allow these settings, going by their policy, so no new `RolesVersion` is planned
 1. A page in Chromium on a listed address calls the API, uploads a file and reads it back.
 2. A page on another address can do none of these, and `dev`'s address doesn't work on `prod`.
 3. The app can read a 401, and S3's refusal to replace a file.
-4. A catch-all call works from a page, and its routes are swapped while requests are running.
+4. A catch-all call works from a page, and its routes are swapped, both ways, while requests are running.
 5. Taking `cors_origins` out closes both again, and the next plan shows no change.
+6. A header that is taken out of the document is no longer let through.
 
 ## What this rests on
 

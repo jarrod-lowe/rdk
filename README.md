@@ -1034,6 +1034,34 @@ inputs:
   by running `bootstrap.sh` again. In `permissions` it is a statement with the actions `apigateway:POST`, `apigateway:PATCH` and
   `apigateway:DELETE`, on `arn:aws:apigateway:${region}::/apis/*/routes` and `arn:aws:apigateway:${region}::/apis/*/routes/*`.
 
+### Let a web page call the API
+
+Before most calls, a browser asks the API whether the page may make them, and by default no page of another address may. `cors_origins`
+in the API's definition, `rdk/core.yaml`, lists those that can:
+
+```yaml
+cors_origins:
+  dev: [https://app.test.example.com, http://localhost:5173]
+  prod: [https://app.example.com]
+```
+
+It is the same field as [for a bucket](#let-a-web-page-use-a-bucket), with the same rules for what an address looks like.
+
+- **This opens no call.** AWS checks who makes each call as before, and that is what protects the API. Programs that are not browsers ignore the
+  list. A page that is not in it can still send a simple request, but not read the answer.
+- **rdk works out the rest from the document.** A page may use the methods of your calls. It may send `Authorization`, `Content-Type` and each header that is
+  a parameter. It can read each header that a reply has. Cookies are never let through. A call with `{path+}` can list its headers too.
+- **AWS answers the browser itself,** so your code never sees that check. AWS leaves out CORS headers that your code sends.
+- **A call for any method becomes six routes:** `DELETE`, `GET`, `HEAD`, `PATCH`, `POST` and `PUT`, without those that have a call of their own at that path. `OPTIONS` no
+  longer reaches your code. The log names the route, such as `PUT /v1/{path+}`. Everything else of the call stays the same. Each route counts
+  towards the 299 that an API can have.
+- **An `options` call in the document is an error** here, as it would catch the browser's check.
+- **A page sees a call that does not exist as a failed connection,** as AWS's 404 has no CORS headers. A 401, 403 and 429 have them, so the
+  page can read the status.
+- **A browser asks again for each different URL,** and remembers the answer for up to 2 hours. A page that you take out of the list may still
+  make calls for that long.
+- **A call that a role signs needs more headers,** such as `x-amz-date`. A page can make such a call only if the document has them as parameters.
+
 ### Floods, and the log
 
 An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go

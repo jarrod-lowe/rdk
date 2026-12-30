@@ -47,6 +47,10 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			continue
 		}
 		// What a definition has as well, or in place of what it had.
+		if strings.HasPrefix(text, "cors_origins:\n") {
+			files["rdk/core.yaml"] += text
+			continue
+		}
 		if strings.HasPrefix(text, "test_logins:\n") {
 			files["rdk/people.yaml"] += text
 			continue
@@ -79,8 +83,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 58 {
-		t.Fatalf("found %d files, want 58: the README's examples are not where this test looks", len(files))
+	if len(files) != 59 {
+		t.Fatalf("found %d files, want 59: the README's examples are not where this test looks", len(files))
 	}
 	// The calls of ingest, which the README gives in words.
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `
