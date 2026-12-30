@@ -4,11 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,11 +26,12 @@ import (
 // fake curl and a fake git give it what the publishers would.
 
 const fakePublisherCurl = `#!/usr/bin/env bash
-out= head= url=
+out= head= url= fail=
 while [ $# -gt 0 ]; do
   case $1 in
   --output) out=$2; shift ;;
   --head) head=1 ;;
+  --fail) fail=1 ;;
   --proto | --proto-redir | --retry | --connect-timeout | --max-time | --write-out) shift ;;
   --*) ;;
   *) url=$1 ;;
@@ -36,6 +40,8 @@ while [ $# -gt 0 ]; do
 done
 echo "${head:+HEAD }$url" >>"$WEB/calls"
 file=$WEB/${url#https://}
+# The registry has the files of a package below its name, where a directory cannot also be a file.
+[ ! -f "$file.json" ] || file=$file.json
 if [ -n "$FAKE_CODE" ]; then code=$FAKE_CODE; elif [ -f "$file" ]; then code=200; else code=404; fi
 if [ -n "$head" ]; then
   # A redirect first, as GitHub does.
@@ -43,6 +49,9 @@ if [ -n "$head" ]; then
   printf '%s' "$code"
 elif [ "$code" = 200 ]; then
   cp "$file" "$out"
+  [ -n "$fail" ] || printf 200
+elif [ -z "$fail" ]; then
+  printf '%s' "$code"
 else
   echo "curl: (22) $code" >&2; exit 22
 fi
@@ -70,6 +79,7 @@ type publisher struct {
 var updatedFiles = []string{
 	"internal/pipeline/static/scripts/tools.txt", "internal/pipeline/pipeline.go", ".github/workflows/ci.yml", "internal/generate/tfjson.go",
 	"internal/generate/lockfile.go", "terraform_test.go", "internal/pipeline/static/scripts/checks/go-vuln.sh",
+	"internal/pipeline/static/scripts/packages-lib.sh", "internal/kind/typescript/tools/package.json", "internal/kind/typescript/tools/pnpm-lock.yaml",
 }
 
 // newPublisher has every version that is pinned now, and no newer one.
@@ -82,7 +92,7 @@ func newPublisher(t *testing.T) *publisher {
 	}
 	p := &publisher{t: t, repo: t.TempDir(), web: t.TempDir()}
 	bin := t.TempDir()
-	for _, f := range append([]string{"scripts/update-versions.sh", "scripts/versions-issue.sh"}, updatedFiles...) {
+	for _, f := range append([]string{"scripts/update-versions.sh", "scripts/versions-issue.sh", "internal/kind/typescript/tools/pnpm-workspace.yaml", "internal/pipeline/static/scripts/typescript/pnpm-lock.awk"}, updatedFiles...) {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -94,9 +104,17 @@ func newPublisher(t *testing.T) *publisher {
 	p.put(filepath.Join(bin, "gpg"), fakeGpg, 0o755)
 	p.env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "WEB="+p.web, "GPG_SAYS="+goodSignature)
 	tags := map[string]string{"sh": "3.15.0"}
+	oxc := ""
 	for line := range strings.Lines(p.read("internal/pipeline/static/scripts/tools.txt")) {
 		if f := strings.Fields(line); f[0] != "#" {
-			if m := regexp.MustCompile(`^https://github\.com/[^/]+/([^/]+)/`).FindStringSubmatch(f[5]); m != nil {
+			if strings.Contains(f[5], "/oxc-project/oxc/") {
+				oxc += "0123\trefs/tags/" + f[0] + "_v" + f[1] + "\n"
+			} else if strings.Contains(f[5], "registry.npmjs.org") {
+				if f[2] == "linux_amd64" {
+					name, _, _ := strings.Cut(strings.TrimPrefix(f[5], "https://registry.npmjs.org/"), "/-/")
+					p.npm(name, f[1], "", 30)
+				}
+			} else if m := regexp.MustCompile(`^https://github\.com/[^/]+/([^/]+)/`).FindStringSubmatch(f[5]); m != nil {
 				tags[m[1]] = f[1]
 			} else {
 				tags[f[0]] = f[1]
@@ -107,6 +125,11 @@ func newPublisher(t *testing.T) *publisher {
 	for repo, version := range tags {
 		p.tag(repo, version)
 	}
+	p.put(filepath.Join(p.web, "tags", "oxc"), oxc, 0o644)
+	for _, name := range []string{"vite", "vitest", "happy-dom"} {
+		p.npm(name, pinnedIn(t, updatedFiles[8], `"`+name+`": "(.*)"`), "", 30)
+	}
+	p.node(pinnedIn(t, updatedFiles[7], `(?m)^node_version=(.*)$`), pinnedIn(t, updatedFiles[7], `(?m)^node_image=.*@sha256:(.*)$`), 30)
 	p.serve("proxy.golang.org/golang.org/x/vuln/@v/list", pinnedIn(t, updatedFiles[6], `(?m)^version=(.*)$`)+"\n", 0)
 	p.serve("pypi.org/pypi/cfn-lint/json", `{"releases": {"`+pinnedIn(t, ".github/workflows/ci.yml", `cfn-lint==(\S+)`)+`": [{"yanked": false}]}}`, 0)
 	return p
@@ -157,6 +180,40 @@ func (p *publisher) serve(url, content string, days int) string {
 	p.put(filepath.Join(p.web, url), content, 0o644)
 	p.put(filepath.Join(p.web, url)+".date", time.Now().UTC().AddDate(0, 0, -days).Format("Mon, 02 Jan 2006 15:04:05 GMT"), 0o644)
 	return hexSum(content)
+}
+
+// npm publishes a version of a package, beside those that it has. The file has this content.
+func (p *publisher) npm(name, version, content string, days int) {
+	p.t.Helper()
+	type packument struct {
+		Time     map[string]string         `json:"time"`
+		Versions map[string]map[string]any `json:"versions"`
+	}
+	doc := packument{map[string]string{}, map[string]map[string]any{}}
+	url := "registry.npmjs.org/" + name
+	index := filepath.Join(p.web, url+".json")
+	if b, err := os.ReadFile(index); err == nil {
+		if err := json.Unmarshal(b, &doc); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	file := url + "/-/" + path.Base(name) + "-" + version + ".tgz"
+	sum := sha512.Sum512([]byte(content))
+	doc.Time[version] = time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02T15:04:05.000Z")
+	doc.Versions[version] = map[string]any{"dist": map[string]string{"tarball": "https://" + file, "integrity": "sha512-" + base64.StdEncoding.EncodeToString(sum[:])}}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.put(index, string(b), 0o644)
+	p.serve(file, content, days)
+}
+
+// node publishes a version of Node, and the image of it.
+func (p *publisher) node(version, digest string, days int) {
+	p.serve("nodejs.org/dist/index.json", `[{"version": "v26.1.0"}, {"version": "v`+version+`"}]`, 0)
+	p.serve("hub.docker.com/v2/repositories/library/node/tags/"+version+"-slim",
+		`{"digest": "sha256:`+digest+`", "tag_last_pushed": "`+time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02T15:04:05.000000Z")+`"}`, 0)
 }
 
 func hexSum(content string) string {
@@ -398,6 +455,115 @@ func TestUpdateVersionsRaisesWhatHasNoHash(t *testing.T) {
 	if !strings.Contains(p.read(updatedFiles[6]), "\nversion=v99.0.0\n") || !strings.Contains(p.read(updatedFiles[2]), "cfn-lint==99.0.0\n") {
 		t.Errorf("not raised")
 	}
+}
+
+// Those from the npm registry, whose hash of each file is in what it says of the package.
+func TestUpdateVersionsRaisesAnNpmTool(t *testing.T) {
+	t.Parallel()
+	p := newPublisher(t)
+	now := pinnedIn(t, updatedFiles[0], `(?m)^typescript (\S+)`)
+	before := p.read(updatedFiles[0])
+	for _, platform := range []string{"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"} {
+		p.npm("@typescript/typescript-"+platform, "99.0.0", "tsc "+platform, 8)
+		p.npm("@typescript/typescript-"+platform, "99.1.0", "tsc "+platform, 2)
+		p.npm("@typescript/typescript-"+platform, "100.0.0-dev.1", "tsc "+platform, 30)
+	}
+	if code, out := p.run("--check"); code != 10 || !strings.Contains(out, "- typescript "+now+": there is 99.0.0\n") || !strings.Contains(out, "typescript: 99.1.0 is less than a week old") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if code, out := p.run(); code != 0 || strings.Contains(out, "NOT CHECKED") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	got := p.read(updatedFiles[0])
+	for platform, npm := range map[string]string{"linux_amd64": "linux-x64", "darwin_arm64": "darwin-arm64"} {
+		want := "\ntypescript 99.0.0 " + platform + " " + hexSum("tsc "+npm) + " package/lib//tsc https://registry.npmjs.org/@typescript/typescript-" + npm + "/-/typescript-" + npm + "-99.0.0.tgz\n"
+		if !strings.Contains(got, want) {
+			t.Errorf("there is no line %s", want)
+		}
+	}
+	if strings.Count(got, "\n") != strings.Count(before, "\n") {
+		t.Error("lines came or went")
+	}
+
+	p = newPublisher(t)
+	for _, platform := range []string{"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"} {
+		p.npm("@typescript/typescript-"+platform, "99.0.0", "tsc "+platform, 8)
+	}
+	p.serve("registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-99.0.0.tgz", "something else", 8)
+	if code, out := p.run(); code != 1 || !strings.Contains(out, "is not the file that the npm registry has the hash of") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	p.unchanged("another file")
+}
+
+// Vite and the others go in a package.json, and pnpm makes the lock file again.
+func TestUpdateVersionsRaisesWhatBuildsTypeScript(t *testing.T) {
+	t.Parallel()
+	p := newPublisher(t)
+	now := pinnedIn(t, updatedFiles[8], `"vite": "(.*)"`)
+	pnpm := filepath.Join(p.repo, "pnpm")
+	p.put(filepath.Join(p.repo, "internal/pipeline/static/scripts/install-tool.sh"), "#!/bin/sh\n[ \"$1\" = pnpm ] && echo "+pnpm+"\n", 0o755)
+	p.put(pnpm, "#!/bin/sh\n[ -z \"$WEB$GPG_SAYS\" ] || exit 9\necho \"pnpm $*\" >"+p.web+"/pnpm\ncd \"$2\" && cat pnpm-workspace.yaml >"+p.web+"/settings\n"+
+		"printf \"lockfileVersion: '9.0'\\n\\nimporters:\\n\\n  .:\\n    dependencies:\\n      vite:\\n        specifier: 99.0.0\\n        version: $(jq -r .dependencies.vite package.json)\\n\" >pnpm-lock.yaml\n", 0o755)
+	p.npm("vite", "99.0.0", "x", 8)
+	if code, out := p.run("--check"); code != 10 || !strings.Contains(out, "- vite "+now+": there is 99.0.0\n") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	p.unchanged("a question")
+	if code, out := p.run(); code != 0 || !strings.Contains(out, "raised vite from "+now+" to 99.0.0\n") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if pkg, lock := p.read(updatedFiles[8]), p.read(updatedFiles[9]); !strings.Contains(pkg, `"vite": "99.0.0"`) || !strings.Contains(lock, "version: 99.0.0\n") {
+		t.Errorf("%s\n%s", pkg, lock)
+	}
+	settings, _ := os.ReadFile(filepath.Join(p.web, "settings"))
+	calls, _ := os.ReadFile(filepath.Join(p.web, "pnpm"))
+	if !strings.Contains(string(settings), "minimumReleaseAge: 10080\n") || strings.Contains(string(settings), "minimumReleaseAgeExclude") || !strings.Contains(string(calls), "install --lockfile-only --ignore-scripts") {
+		t.Errorf("%s\n%s", calls, settings)
+	}
+
+	// What pnpm makes has to be what the check of projects takes, and else nothing changes.
+	was := p.read(updatedFiles[9])
+	p.put(pnpm, "#!/bin/sh\ncd \"$2\" && echo 'x: git+https://example.com' >pnpm-lock.yaml\n", 0o755)
+	if code, out := p.run("npm-lock"); code != 1 || !strings.Contains(out, "rdk's own check refuses") || p.read(updatedFiles[9]) != was {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+}
+
+func TestUpdateVersionsRaisesTheImageOfNode(t *testing.T) {
+	t.Parallel()
+	now, digest, other := pinnedIn(t, updatedFiles[7], `(?m)^node_version=(.*)$`), pinnedIn(t, updatedFiles[7], `(?m)^node_image=.*@sha256:(.*)$`), strings.Repeat("a1", 32)
+	for why, tt := range map[string]struct {
+		version, digest string
+		days            int
+		want            bool
+	}{
+		"nothing new":      {now, digest, 30, false},
+		"a new version":    {"24.99.0", other, 8, true},
+		"made again":       {now, other, 8, true},
+		"made yesterday":   {now, other, 1, false},
+		"new last evening": {"24.99.0", other, 1, false},
+	} {
+		p := newPublisher(t)
+		p.node(tt.version, tt.digest, tt.days)
+		code, out := p.run("node-image")
+		if code != 0 {
+			t.Errorf("%s: exit %d:\n%s", why, code, out)
+		}
+		if !tt.want {
+			p.unchanged(why)
+			continue
+		}
+		if got := p.read(updatedFiles[7]); !strings.Contains(got, "\nnode_version="+tt.version+"\n") || !strings.Contains(got, "@sha256:"+tt.digest+"\n") || strings.Contains(got, digest) {
+			t.Errorf("%s: not raised:\n%s", why, out)
+		}
+	}
+	p := newPublisher(t)
+	p.serve("hub.docker.com/v2/repositories/library/node/tags/"+now+"-slim", `{"digest": "x"}`, 0)
+	if code, out := p.run("node-image"); code != 1 || !strings.Contains(out, "is not what this expects") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	p.unchanged("a strange answer")
 }
 
 // The workflow's script: no answer leaves the issue as it is.

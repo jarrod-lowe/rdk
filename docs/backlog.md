@@ -596,6 +596,25 @@ of the removal too.
   package, which has more than a test should import.
 - **Other targets,** such as a function without an API, or a bucket.
 
+## Web apps in TypeScript: what is left
+
+**Why.** `kind: typescript` (DD-52) checks, tests and builds an app. These are left out of its first version.
+
+- **Calls to an API from `typescript.sh dev`.** A page at `localhost` cannot call the API of an environment, unless that allows it (CORS). A relay to
+  one address that the definition names could pass them on. That gives package code its first way out, so it needs a design.
+- **The service worker in `typescript.sh dev`.** Only a build makes it.
+- **Publishing it** to a bucket, and tests in a real browser on every push. For the browser's cache, a service worker needs a list of the files that were built.
+- **Dependabot for the app's packages.** Until then a person runs `typescript.sh update`. Dependabot would have to make the lock file just as rdk's pnpm
+  does, or the check refuses it.
+- **Plugins of Vite or the linter, and more than one page in an app.** Both need settings of the project's own, and a plugin is package code
+  that runs in the build.
+- **GitHub's setting that keeps a job from its cache** (`cache-mode: none`). The build job uses no cache, but the setting would hold a package to that
+  if one got out of the container. zizmor knows the setting, and actionlint 1.7.12 refuses it.
+- **Node stays at version 24** in `scripts/update-versions.sh`, until a person raises the major version there.
+- **GitHub may warn of rdk's own packages** in a project, as it reads `rdk-managed/typescript/pnpm-lock.yaml`. Only an upgrade of rdk raises
+  them.
+- **`innerHTML =`** is reported by no linter that was tried.
+
 ## Calls to an API of another project: what is left
 
 **Why.** A project can call an API of another project (DD-48), with requests that its own code signs.

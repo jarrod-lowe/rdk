@@ -265,8 +265,8 @@ func (s *FileSet) SeedExecutable(p Path, data []byte) error {
 	return nil
 }
 
-// SeedDir adds a user-owned directory, with these files by name, for Materialize
-// to create once. The unit is the directory, not the file: if anything is there,
+// SeedDir adds a user-owned directory, with these files by their paths in it, for
+// Materialize to create once. The unit is the directory, not the file: if anything is there,
 // nothing is added to it, because in a directory of the user's a missing file is
 // a decision; and it appears whole or not at all, so a run that is interrupted
 // cannot leave half of it for the next to mistake for the user's.
@@ -281,8 +281,13 @@ func (s *FileSet) SeedDir(p Path, files map[string][]byte) error {
 		return fmt.Errorf("repofs: seed directory %q has no files", p.p)
 	}
 	for name := range files {
-		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
-			return fmt.Errorf("repofs: %q in the seed directory %q is not a plain name", name, p.p)
+		if name == "." || !fs.ValidPath(name) || strings.Contains(name, "\\") {
+			return fmt.Errorf("repofs: %q in the seed directory %q is not a path inside it", name, p.p)
+		}
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			if _, file := files[dir]; file {
+				return fmt.Errorf("repofs: %q in the seed directory %q would be a file and a directory", dir, p.p)
+			}
 		}
 	}
 	for q := range s.seeds {

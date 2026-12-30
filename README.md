@@ -10,7 +10,7 @@ rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS its
 it writes files, you review and commit them, and the pipeline deploys them. The
 directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
 rdk's too: `rdk fetch` keeps copies of other projects' documents there. The code in
-`handlers/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
+`handlers/`, `typescript/`, `deploy-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
 
@@ -1209,6 +1209,93 @@ its login address, in Terraform of your own.
 
 A deployment that fails while it makes a pool can leave one behind that rdk does not know of. The next deployment then
 stops, and gives the ID of the other pool. Check in the Cognito console that it has no users, delete it, and deploy again.
+
+## Build a web app
+
+A static web app in TypeScript is one definition, such as `rdk/web.yaml`:
+
+```yaml
+kind: typescript
+name: web
+description: The web app
+```
+
+`rdk apply` writes a small app that works, with a test, in `typescript/web/`, once. From then on the directory is yours:
+
+| | |
+| --- | --- |
+| `index.html`, `src/` | The app. It starts at `src/main.ts`, and tests are `*.test.ts` or `*.test.tsx` anywhere in `src/` |
+| `public/` | Files that are published as they are |
+| `src/service-worker.ts` | If you add it: it becomes `/service-worker.js`, one file whose name stays |
+| `package.json`, `pnpm-lock.yaml` | The app's own packages. Commit both |
+| `tsconfig.json` | For your editor. The checks use rdk's own settings |
+
+The pipeline checks, tests and builds the app on every pull request. After a merge it builds the app once, and every environment is to get
+that one build, which the run keeps as the artifact `rdk-typescript`. **Nothing publishes it yet**: rdk has no kind for that so far. The
+project needs an [environment](#start-a-project), as without one there is no pipeline and none of these commands.
+
+On your own computer:
+
+```sh
+rdk-managed/pipeline/typescript.sh add web react react-dom   # packages; also remove and update
+rdk-managed/pipeline/typescript.sh add web --dev @types/react
+rdk-managed/pipeline/typescript.sh install                   # for your editor: node_modules
+rdk-managed/pipeline/typescript.sh format                    # corrects the format
+rdk-managed/pipeline/typescript.sh test
+rdk-managed/pipeline/typescript.sh build                     # into .rdk/typescript/web/
+rdk-managed/pipeline/typescript.sh dev web                   # shows it in your browser
+```
+
+You need `jq` and `curl`, but no Node or pnpm. `test`, `build` and `dev` also need a program for containers, and it has to be running: Docker Desktop, Colima or
+Podman.
+
+rdk brings Vite, Vitest, TypeScript, the linter and the formatter, with their settings, and an upgrade of rdk raises them. An app cannot
+list them itself, or change their settings. React needs no settings: add it, and its types.
+
+### See it while you work
+
+`typescript.sh dev web` prints an address, which is `http://localhost:5173/` or the next port that is free. The page follows what you change
+in `src/`, `public/` and `index.html`. Ctrl-C stops it and removes all that it made. Run it again in another terminal for another app.
+
+- **After a change of packages, stop it and start it again.** It says so when it sees one.
+- **The service worker is not there.** Use `build` to look at that.
+- **A link in `src/` leads nowhere,** as the container has only `src/`, `public/`, `index.html` and the packages.
+- **On a Mac** Vite looks for changes twice a second, since a container there is not always told of them.
+- **It passes no calls to an API** so far.
+
+### Packages that turn bad
+
+A package can be taken over, and its next version then steals what it finds. So:
+
+- **The code of packages runs only in a container**, for the tests, for the build and for `dev`. There it has no network, no
+  tokens, and nothing of your computer but a copy of the app that it cannot change. Scripts that a package wants to run when it is
+  installed never run.
+- **Only packages of the npm registry are accepted**, each with its hash. An address, git or a directory is refused.
+- **A version has to be 7 days old**, as most bad ones are found before that. If you cannot wait, name the version in the definition, and say why:
+  `new_packages: [{ package: react@19.2.9, reason: Fixes a security hole }]`.
+
+This does not protect what the app does in a browser: code that you publish runs there with the rights of your page. That is so with `dev` too: a bad package's page in your browser can send out what you type there, and use
+cookies that other programs at `localhost` have set. So log in to it only with accounts for tests. Nor does it protect your
+editor, which may run a package's code if you give it extensions for that, such as one for Vitest. A hook of
+yours that runs a package runs it outside the container.
+
+### The checks of an app
+
+| Check | What it wants |
+| --- | --- |
+| `ts-lint` | The format, no mistakes that the linter knows, and correct types. A comment that switches a rule off names the rule, and has a reason after `--` |
+| `ts-test` | That the tests pass, and that there is one |
+| `ts-vuln` | No package with a known vulnerability. It also runs each week. It sends the names and versions of the packages to osv.dev, which is Google's |
+
+A vulnerability in a package that only the development uses is a warning. To accept another for now, add a line to `.osv-accept`, in the root
+of the repository: its id, the last day that you accept it, and the reason.
+
+```text
+GHSA-29mw-wpgm-hmr9 2027-01-31 we do not use this part of it
+```
+
+A package that is known to be malicious cannot be accepted. If the check finds one, take the computers that have run its code outside
+the container as no longer safe.
 
 ## Test what was deployed
 

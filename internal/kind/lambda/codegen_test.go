@@ -1,6 +1,7 @@
 package lambda
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -30,6 +31,9 @@ func (r *recorder) Shared(p string, b []byte) error  { r.shared[p] = string(b); 
 func (r *recorder) SeedExecutable(p string, b []byte) error {
 	r.seeds[p] = string(b)
 	return nil
+}
+func (r *recorder) SeedDir(string, map[string][]byte) error {
+	return errors.New("a function has no directory of its own to seed")
 }
 func (r *recorder) Seed(p string, b []byte) error { r.seeds[p] = string(b); return nil }
 
