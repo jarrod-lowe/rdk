@@ -581,4 +581,4 @@ of the removal too.
   only its own pull request shows it.
 - **Different `where` values in one connection.** An `http-api` takes one entry for each target, and so one value for all its calls.
 - **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
-  it to `GET /openapi.json`.
+  it to `GET /openapi.json` and the calls that the API's document opens (DD-56).
