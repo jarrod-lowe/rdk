@@ -26,7 +26,7 @@ func TestTheReadmeSaysWhenAlarmsGoOff(t *testing.T) {
 	want := "Whether alarms send messages: false in `dev` (a default, from `rdk/quiet.yaml`), true in `prod` (rdk's default).\n\nWhen each goes off:\n\n" +
 		"- `jobs`: `alarm.set_aside` is 1 in every environment (rdk's default)\n" +
 		"- `jobs`: `alarm.oldest_minutes` is 60 in `dev`, 30 in `prod` (alarm `slow`, from `rdk/q.yaml`)\n"
-	if !strings.HasSuffix(got, "\n\n"+want) || !strings.Contains(got, "`rdk-alarms`") {
+	if !strings.HasSuffix(got, "\n\n"+want) || !strings.Contains(got, "`alarm_topic`") || strings.Contains(got, "rdk-alarms") {
 		t.Errorf("%s", got)
 	}
 	if got := settingsSection(defs, envs, given); got != "" {

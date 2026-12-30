@@ -134,11 +134,12 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 		"an environment in another account":  {func(d map[string]any) { envDev(d)["account_name"] = "workloads-prod" }, "has the environment dev in another account name"},
 		"an environment with another number": {func(d map[string]any) { envDev(d)["account"] = "999999999999" }, "has the environment dev with a number other than the account's"},
 		"no topic for alarms":                {func(d map[string]any) { delete(envDev(d), "alarm_topic") }, "has a missing or malformed alarm_topic for the environment dev"},
-		"a topic for alarms with more in it": {func(d map[string]any) { envDev(d)["alarm_topic"] = theTopic + ";x" }, "has a missing or malformed alarm_topic for the environment dev"},
+		"a topic for alarms with more in it": {func(d map[string]any) { envDev(d)["alarm_topic"] = ownTopic + ";x" }, "has a missing or malformed alarm_topic for the environment dev"},
 		"a topic for alarms in another region": {func(d map[string]any) {
-			envDev(d)["alarm_topic"] = strings.Replace(theTopic, "ap-southeast-2", "eu-west-1", 1)
+			envDev(d)["alarm_topic"] = strings.Replace(ownTopic, "ap-southeast-2", "eu-west-1", 1)
 		}, "has alarm_topic for the environment dev in another region"},
-		"a bad region": {func(d map[string]any) { envDev(d)["region"] = "ap southeast" }, "has a missing or malformed region for the environment dev"},
+		"roles that may read another topic":              {func(d map[string]any) { param(d, "AlarmTopic", theTopic) }, "has AlarmTopic for the environment dev that is not its alarm_topic"},
+		"a bad region":                                   {func(d map[string]any) { envDev(d)["region"] = "ap southeast" }, "has a missing or malformed region for the environment dev"},
 		"a trust parameter for another repository id":    {func(d map[string]any) { param(d, "RepositoryId", "999") }, "has RepositoryId for the environment dev that is not its repository_id"},
 		"a trust parameter for another owner id":         {func(d map[string]any) { param(d, "RepositoryOwnerId", "999") }, "has RepositoryOwnerId for the environment dev that is not its owner_id"},
 		"a trust parameter for another owner":            {func(d map[string]any) { param(d, "RepositoryOwner", "evil") }, "has RepositoryOwner and RepositoryName for the environment dev that are not its repository"},

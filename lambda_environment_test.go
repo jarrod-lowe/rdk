@@ -144,7 +144,7 @@ module "function" {
   role_boundary_name = "b"
   log_group_name     = "/g"
   errors_alarm_name  = "f-errors"
-  alarm_topic        = "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"
+  alarm_topic        = "arn:aws:sns:ap-southeast-2:123456789012:on-call"
   description        = var.description
   memory_mb          = 128
   timeout_seconds    = 3
@@ -185,7 +185,7 @@ func lambdaState(provider string, f deployedFunction) string {
 			"alarm_description": "The function " + f.name + " crashed, ran out of time or returned an error to AWS in 5 minutes. See its log, " + f.logs + ".",
 			"region":            "ap-southeast-2", "namespace": "AWS/Lambda", "metric_name": "Errors", "dimensions": map[string]any{"FunctionName": f.name}, "statistic": "Sum", "period": 300,
 			"comparison_operator": "GreaterThanOrEqualToThreshold", "threshold": 1, "evaluation_periods": 1, "treat_missing_data": "notBreaching", "actions_enabled": true,
-			"alarm_actions": []any{"arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}, "ok_actions": []any{"arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}, "tags_all": f.tags}),
+			"alarm_actions": []any{"arn:aws:sns:ap-southeast-2:123456789012:on-call"}, "ok_actions": []any{"arn:aws:sns:ap-southeast-2:123456789012:on-call"}, "tags_all": f.tags}),
 	}})
 	return string(b)
 }
