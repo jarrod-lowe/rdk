@@ -23,11 +23,11 @@ func addSeedDir(t *testing.T, set *FileSet, p string, files map[string]string) {
 func TestMaterializeCreatesASeedDirectoryWhole(t *testing.T) {
 	forEachSeedBackend(t, func(t *testing.T, b seedBackend) {
 		set := managedSet(t, "new")
-		addSeedDir(t, set, "terraform/x", map[string]string{"main.tf": "m", "outputs.tf": "o"})
+		addSeedDir(t, set, "terraform/x", map[string]string{"main.tf": "m", "outputs.tf": "o", "src/deep/.x": "d"})
 		if err := b.store.Materialize("managed", set); err != nil {
 			t.Fatal(err)
 		}
-		for name, want := range map[string]string{"main.tf": "m", "outputs.tf": "o"} {
+		for name, want := range map[string]string{"main.tf": "m", "outputs.tf": "o", "src/deep/.x": "d"} {
 			if got, ok := b.read(t, "terraform/x/"+name); !ok || string(got) != want {
 				t.Errorf("%s = %q (exists %v)", name, got, ok)
 			}
@@ -185,8 +185,11 @@ func TestSeedDirRefusesBadPathsAndConflicts(t *testing.T) {
 		"scratch":          {AtRepoRoot(".rdk/x"), ok, "scratch"},
 		"climbs":           {AtRepoRoot("../x"), ok, "escapes"},
 		"climbing inside":  {AtRepoRoot("terraform/../../x"), ok, "clean"},
-		"nested file":      {AtRepoRoot("terraform/x"), map[string][]byte{"a/b.tf": nil}, "plain name"},
-		"climbing file":    {AtRepoRoot("terraform/x"), map[string][]byte{"..": nil}, "plain name"},
+		"nested file":      {AtRepoRoot("terraform/x"), map[string][]byte{"a/b.tf": nil}, ""},
+		"climbing file":    {AtRepoRoot("terraform/x"), map[string][]byte{"..": nil}, "not a path inside"},
+		"climbing path":    {AtRepoRoot("terraform/x"), map[string][]byte{"a/../../b": nil}, "not a path inside"},
+		"rooted file":      {AtRepoRoot("terraform/x"), map[string][]byte{"/a": nil}, "not a path inside"},
+		"file and dir":     {AtRepoRoot("terraform/x"), map[string][]byte{"a": nil, "a/b/c": nil}, "a file and a directory"},
 		"no files":         {AtRepoRoot("terraform/x"), nil, "no files"},
 		"over a seed":      {AtRepoRoot("handlers"), ok, "conflict"},
 		"under a seed":     {AtRepoRoot("handlers/a.go/x"), ok, "conflict"},

@@ -29,6 +29,13 @@ const (
 	Shell Name = "shell"
 	// Terraform checks the user's Terraform modules.
 	Terraform Name = "terraform"
+	// TSLint checks the format, the usual mistakes and the types of the TypeScript apps.
+	TSLint Name = "ts-lint"
+	// TSTest runs the tests of the TypeScript apps, in a container.
+	TSTest Name = "ts-test"
+	// TSVuln looks for known vulnerabilities and malicious packages in the npm packages that
+	// the TypeScript apps use. It also runs every week, as GoVuln does.
+	TSVuln Name = "ts-vuln"
 	// Workflows checks the GitHub Actions workflows.
 	Workflows Name = "workflows"
 	// Hook is the project's own check, hooks/check (DD-10). Every repository has it, and
@@ -38,7 +45,7 @@ const (
 
 // All lists every check there is, sorted.
 func All() []Name {
-	return Union([]Name{GoLint, GoTest, GoVuln, Hook, Markdown, OpenAPI, Secrets, Shell, Terraform, Workflows})
+	return Union([]Name{GoLint, GoTest, GoVuln, Hook, Markdown, OpenAPI, Secrets, Shell, Terraform, TSLint, TSTest, TSVuln, Workflows})
 }
 
 // Union is every name in the lists, once, sorted. It is never nil.
@@ -46,4 +53,13 @@ func Union(lists ...[]Name) []Name {
 	out := slices.Concat(append([][]Name{{}}, lists...)...)
 	slices.Sort(out)
 	return append([]Name{}, slices.Compact(out)...)
+}
+
+// TypeScriptApp is a typescript definition as the scripts that check and build it need it, in
+// checks.json (DD-52).
+type TypeScriptApp struct {
+	Name string `json:"name"`
+	// NewPackages are versions, such as react@19.2.9, that may be used before they are 7
+	// days old.
+	NewPackages []string `json:"new_packages,omitempty"`
 }
