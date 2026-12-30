@@ -1,7 +1,8 @@
 // Package typescript is the typescript kind: a static web app that is compiled once, from
-// exactly the packages in its lock file (DD-52). It makes nothing in AWS. It gives the project
-// rdk's settings for the tools, and once, a small app that works. The scripts that check, test
-// and build the apps are in package pipeline.
+// exactly the packages in its lock file (DD-52). It makes nothing in AWS, and can name a bucket
+// that the pipeline publishes the app to (DD-59). It gives the project rdk's settings for the
+// tools, and once, a small app that works. The scripts that check, test, build and publish the
+// apps are in package pipeline.
 package typescript
 
 import (
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -35,7 +37,15 @@ const (
 	// Dir is where the user's apps are, a directory for each definition, and where rdk's
 	// settings are in rdk-managed/.
 	Dir = "typescript"
+
+	// BucketField names the bucket that the app is published to. internal/apply checks that the
+	// bucket is for the app alone.
+	BucketField = "bucket"
+	keepField   = "keep_old_files_days"
+	defaultKeep = 30
 )
+
+var oneDay, oneYear = 1, 365
 
 // packagePattern is a package of the npm registry at one exact version.
 const packagePattern = `^(@[a-z0-9~._-]+/)?[a-z0-9~_-][a-z0-9~._-]*@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`
@@ -68,6 +78,12 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
 				Description: "What this app is, at most 256 characters; feeds generated documentation.",
 				Example:     "The web app"},
+			{Name: BucketField, Type: schema.IdentifierType,
+				Description: "The s3-bucket that the pipeline publishes the app to, after each deployment of an environment. It has to be for this app alone: everything else in it is deleted in time. Without it the app is only checked and built.",
+				Example:     "site-files"},
+			{Name: keepField, Type: schema.IntType, Min: &oneDay, Max: &oneYear, Needs: BucketField, OwnDefault: defaultKeep,
+				Description: "How many days a file of an older version stays in the bucket, from the deployment that replaced it, 1 to 365. A page that somebody still has open may load it. Default 30.",
+				Example:     "7"},
 			{Name: "new_packages", Type: schema.ListType,
 				Description: "Versions of packages that may be used before they are 7 days old, which is rarely needed. All others are refused until then, as most bad versions are found within days. When a version is old enough, the check ts-vuln says that its entry can go.",
 				Example:     "[{package: react@19.2.9, reason: Fixes a security hole}]",
@@ -97,6 +113,27 @@ func (Kind) TypeScriptApp(attrs map[string]any) codecheck.TypeScriptApp {
 		app.NewPackages = append(app.NewPackages, version)
 	}
 	return app
+}
+
+// References is the bucket. Its real name differs between environments, so the pipeline looks it
+// up when it publishes, as the Terraform does.
+func (Kind) References(attrs map[string]any) []offer.Reference {
+	bucket, ok := attrs[BucketField].(string)
+	if !ok {
+		return nil
+	}
+	return []offer.Reference{{Field: BucketField, Resource: bucket, Output: "name", Kind: "s3-bucket", Purpose: "for the pipeline to publish the app there"}}
+}
+
+// PublishedApp is what the pipeline needs to publish the app of a definition with a bucket.
+func (Kind) PublishedApp(attrs map[string]any) (schema.PublishedApp, bool) {
+	name, _ := attrs["name"].(string)
+	bucket, ok := attrs[BucketField].(string)
+	keep, given := attrs[keepField].(int)
+	if !given {
+		keep = defaultKeep
+	}
+	return schema.PublishedApp{Name: name, Bucket: bucket, KeepOldFilesDays: keep}, ok
 }
 
 // Generate gives the project rdk's settings, and seeds the app: the whole directory or nothing,

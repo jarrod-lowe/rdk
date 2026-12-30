@@ -1,0 +1,5 @@
+kind: typescript
+name: web
+description: The web app
+bucket: site-files
+keep_old_files_days: 14

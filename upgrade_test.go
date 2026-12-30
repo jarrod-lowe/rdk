@@ -40,6 +40,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"open-call":    "a call that is open to anyone is new",
 	"pool-details": "a connection's `apps` is new",
 	"typescript":   "the kind `typescript` is new",
+	"web-app":      "the kinds `typescript` and `cdn` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
