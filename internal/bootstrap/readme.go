@@ -56,7 +56,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("since the pipeline does not upgrade them: review this directory and deploy it\n")
 	w("again. An apply job also fails, before Terraform runs, when the roles are\n")
 	w("older than this repository needs (the stack's `RolesVersion` output is lower,\n")
-	w("or missing), or were deployed for another `RolePath`, `BoundaryPolicyName`,\n")
+	w("or missing), lack a domain name that the deployment file has, or were deployed for\n")
+	w("another `RolePath`, `BoundaryPolicyName`,\n")
 	w("`ParameterPath`, `PublishedPath` or `ProjectPublishedPath`;\n")
 	w("a plan warns that it will. The same goes for a missing `rdk-alarms`, the topic that\n")
 	w("alarms go to. If it is there and nobody gets what is sent to it, both warn.\n\n")
@@ -116,6 +117,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  Template: `alarms.yaml`.\n")
 
 	b.WriteString(permissions)
+	if spec.DNSZones {
+		b.WriteString(zonesReadme)
+	}
 
 	w("\n## Before you deploy, whichever way\n\n")
 	w("1. Make sure you are in the account whose number `$account` is. The templates\n")
@@ -170,7 +174,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("```sh\nAWS_PROFILE=<an admin profile for the account> ./bootstrap.sh\n```\n\n")
 	w("Run it from this directory's branch once you have reviewed it: before the first pull\n")
 	w("request, as its plan needs these stacks. It does not ask before it deploys, unless the\n")
-	w("definitions ask for permissions of their own. It needs the\n")
+	w("definitions ask for permissions of their own, or an environment has domain names. It needs the\n")
 	w("AWS CLI (version 2) and `jq`. It uses the one deployment in\n")
 	w("`rdk-managed/deployments/` whose `accounts` include `%s`. When several do (a\n", acct.name)
 	w("copy of this repository sits beside it, say), it stops and lists them, and you\n")
@@ -191,7 +195,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  directory only you can read, and removes it when it ends; and\n")
 	w("- stops on a roles stack that is another repository's or cannot be updated,\n")
 	w("  and asks about what the repository's own Terraform may do, if that is new or\n")
-	w("  no longer needed; and\n")
+	w("  no longer needed, and in the same way about domain names, their zones and roles; and\n")
 	w("- looks for the topic for alarms and its stack, where an environment uses them.\n\n")
 	w("If it stops there, or an answer is no, nothing was changed. Only after the last\n")
 	w("answer it deploys, region by region: the account stack, with termination protection,\n")
@@ -439,6 +443,10 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("    to, and their functions and firewalls (AWS WAF, always in N. Virginia), with those tags and this\n")
 	w("    environment's names. It can also create and delete the origin access controls that let a\n")
 	w("    distribution read a bucket, and subscribe a distribution to CloudFront's Free plan, or end that;\n")
+	w("  - for the domain names that the deployment file gives an environment, and no others: change their\n")
+	w("    address records (A and AAAA) and the records that prove them to AWS (CNAME, below the name), ask\n")
+	w("    for certificates for them, only with those tags, and take on the roles that write in zones\n")
+	w("    elsewhere. No role here can make, change or delete a zone, or change a record for email;\n")
 	w("  - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges\n")
 	w("    each change by what this role may do itself, so this adds nothing to this list;\n")
 	w("  - make, change, delete and read the account's settings for where AWS sends logs, only\n")
@@ -476,6 +484,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  firewalls. A distribution has no name, so they can read one with neither tag too, with any secret\n")
 	w("  header that it sends to its origin. They can also read every origin access control and pricing\n")
 	w("  plan of the account, as AWS has no tags for those.\n")
+	w("- Both roles can read every record of the Route 53 zones that the environment's names are in, as AWS\n")
+	w("  cannot limit that to some names, and the certificates of this environment. A certificate has no\n")
+	w("  name, so they can read one with neither tag too.\n")
 	w("- Both roles can read every address that a project publishes for others in the same\n")
 	w("  environment, in the path listed above. They can also list the names and descriptions of\n")
 	w("  all parameters in the account and region, as AWS cannot narrow that, but not their values.\n")
@@ -497,7 +508,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 		w("  parameters that are not published addresses, and users.\n")
 	}
 	w("  Nor can they decrypt anything themselves, call a function or an API's method, or\n")
-	w("  become another role. This environment's state is the only file they can read.\n")
+	w("  become another role, but for those with which the deployment file reaches a zone: the plan role\n")
+	w("  the one to read, and the apply role the one to write. This environment's state is the only file\n")
+	w("  they can read.\n")
 	w("  (The apply role may also look for a state at the top of the state bucket, where\n")
 	w("  Terraform asks first and rdk keeps nothing. Put nothing there.)\n")
 	w("  This is a denial, so nothing else that allows it helps. The roles of Lambda\n")
@@ -546,6 +559,10 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  approve a paid plan, or change to one.\n")
 	w("- A CloudFront function can be created under any name that is free, as AWS's list of permissions has no\n")
 	w("  resource for that. Changing one needs this environment's name.\n")
+	w("- An environment with a domain name can change the settings of a CloudFront distribution that has\n")
+	w("  neither tag. AWS's guide asks for that permission on all, as Cognito serves a login name from a\n")
+	w("  distribution of AWS's own. One with another project's or environment's tag is refused.\n")
+	w("- Where the deployment file has roles of your own for a zone, what those allow is yours to check.\n")
 	w("- If a definition is allowed `cloudfront:DeleteDistribution`, the apply role can delete a\n")
 	w("  distribution with or without the tag `rdk:deletable`.\n")
 	w("- If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can\n")
@@ -812,21 +829,20 @@ func deploymentFrom(path string) string {
 	return fmt.Sprintf("from `%s` in the deployment's JSON", path)
 }
 
+// deploymentParameters are the roles stack's that come from the deployment file.
+var deploymentParameters = []string{
+	"RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "StateBucket",
+	"CertificateNames", "DnsNames", "DnsProofNames", "DnsReadRoles", "DnsWriteRoles", "DnsZoneArns", "DnsZoneIds",
+}
+
 // rolesTable is the roles stack's parameters, in the console's terms: what
 // the definitions give is shown, and every value that is the deployment's is
 // the path to read it at. Every key comes from rolesParameters, so a table
 // cannot lack one the stack takes.
 func rolesTable(spec Spec, e Environment) string {
-	from := map[string]string{
-		"RepositoryId":      "environments." + e.Name + ".stack_parameters.RepositoryId",
-		"RepositoryName":    "environments." + e.Name + ".stack_parameters.RepositoryName",
-		"RepositoryOwner":   "environments." + e.Name + ".stack_parameters.RepositoryOwner",
-		"RepositoryOwnerId": "environments." + e.Name + ".stack_parameters.RepositoryOwnerId",
-		"StateBucket":       "environments." + e.Name + ".stack_parameters.StateBucket",
-	}
 	override := map[string]string{}
-	for k, path := range from {
-		override[k] = deploymentFrom(path)
+	for _, k := range deploymentParameters {
+		override[k] = deploymentFrom("environments." + e.Name + ".stack_parameters." + k)
 	}
 	return parameterTable(rolesParameters(spec, e), override)
 }

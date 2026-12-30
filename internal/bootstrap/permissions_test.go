@@ -57,7 +57,7 @@ func TestNoPermissionsChangeNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := strings.ReplaceAll(string(rolesTemplate), templateHashPlaceholder, hashOf(rolesTemplate)); string(got) != want {
+	if want := strings.ReplaceAll(string(indentLess(rolesTemplate)), templateHashPlaceholder, BaseTemplateSHA256()); string(got) != want {
 		t.Error("the template changed")
 	}
 	for p := range render(t, sample()).Files() {

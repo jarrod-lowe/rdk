@@ -55,7 +55,7 @@ func RolesTemplateSHA256(policy perm.Policy) (string, error) {
 // without permissions or access. One with either carries it as the BaseSha256 output, so
 // that the pipeline can tell whether the rest is out of date while the permissions
 // differ.
-func BaseTemplateSHA256() string { return hashOf(rolesTemplate) }
+func BaseTemplateSHA256() string { return hashOf(indentLess(rolesTemplate)) }
 
 // The places in roles.yaml where a repository's own part goes. A test checks that
 // each is there once, or for everyParameter twice.
@@ -96,7 +96,7 @@ func BoundarySize(access perm.Access) (int, error) {
 
 // ReadOwn is the length of the statements that every repository's read policy has, as
 // IAM counts it, in the environment with the longest names. A test counts them.
-const ReadOwn = 5096
+const ReadOwn = 5079
 
 // ReadSize is the length of the read policy with what the permissions add to it.
 func ReadSize(policy perm.Policy) (int, error) {
@@ -115,7 +115,13 @@ func ReadSize(policy perm.Policy) (int, error) {
 // bootstrap.sh knows that what it shows was made with the template.
 const listHashComment = "The SHA-256 of ../permissions.json, which bootstrap.sh shows: "
 
+// rolesSource is the template before its hash is in it.
 func rolesSource(policy perm.Policy) ([]byte, error) {
+	text, err := templateWith(policy)
+	return indentLess(text), err
+}
+
+func templateWith(policy perm.Policy) ([]byte, error) {
 	if policy.Empty() {
 		return rolesTemplate, nil
 	}
