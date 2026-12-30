@@ -3107,16 +3107,16 @@ For an `http-api`:
 - **Who may make which calls stays the same.** IAM sees the method of a request and not the route's, so what a connection gives was for each method already. What it gives for `OPTIONS`
   has nothing to reach any more.
 - **An `options` call is an error**, as it would take the browser's check. So is a call for any method that has nothing but `OPTIONS` left.
-- **The new routes are made before the old ones go,** when the field is added and when it is taken out. Terraform keeps that order only through something that depends on all the routes
-  and changes as well. So the stage has a description, which is another one with the field. It is there without the field too, as AWS keeps the old text if it is told to
-  have none (measured in the live test), and each plan after that had the change again. A test applies both changes with the real provider.
+- **Adding the field to a live API, or taking it out, swaps the routes of a call for any method in no set order.** So requests of that call may fail for a moment. Terraform
+  could make the new routes first, but only with `create_before_destroy`, and then a path's variable could never get another name, as AWS refuses two routes that
+  differ only in that (measured for DD-56). A swap happens once, and a new name can be needed at any time. The user chose this, with a warning, on
+  30 December 2026: `plan-summary.sh` names each call whose route goes while another takes its requests, also when it is for a new name.
 
 **Tried in AWS on 30 December 2026,** with the deploy roles as they are. In Chromium, a page on a listed address uploaded a file by a signed link and read it back, with
 its ETag and checksum. It could also read S3's refusals: a 412 for a second upload, and a 403 for a header that was not signed. Pages on other addresses, and those of the
 other environment, could do none of it. S3 can still show the old setting for some seconds after it is deleted.
 
-The same pages called the API, through an exact call and a catch-all, with the same result. The routes of the catch-all were swapped both ways twice, under five requests
-each second. All of them, more than 1,300, got the answer they should.
+The same pages called the API, through an exact call and a catch-all, with the same result.
 
 **Not chosen.** Fields for methods, headers or the time, as rdk can work them out. A pattern such as `https://*.example.com`, which S3 would take.
 
@@ -3127,7 +3127,7 @@ each second. All of them, more than 1,300, got the answer they should.
   read the answer.
 - **An address must be known before the deployment.** A CDN without a domain name of its own gets its address when it is made, so it can be listed only after that.
 - **For a few seconds after a change of the list,** old and new answers to a page can alternate, as API Gateway takes a change in at different moments.
-- **An API close to 299 routes** has the old and the new ones together for a moment, which AWS may refuse at 300. Then add the field first with fewer calls, or ask AWS for more.
+- **An API close to 299 routes** may have old and new ones together for a moment, which AWS may refuse at 300. Then deploy again, or ask AWS for more.
 - **AWS's documentation does not say which wins: an exact path for any method, or `{path+}` with one method.** With the field the first is exact in its method too, and
   gets the request. rdk counts both as possible when it works out what a connection may reach.
 - **The published document still has `OPTIONS`** for a call with any method (DD-48), as nothing in it depends on the definition. AWS answers that itself now.

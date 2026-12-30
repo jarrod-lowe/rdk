@@ -561,3 +561,58 @@ func TestPlanSummaryWarnsAboutQueues(t *testing.T) {
 		})
 	}
 }
+
+// Terraform puts no order in a route that goes and the one that takes over its requests. So those may
+// fail for a moment: when web pages are first listed for a live API, or no longer (DD-57), and
+// when a path's variable gets another name.
+func TestPlanSummaryWarnsWhenACallMayBeAwayForAMoment(t *testing.T) {
+	t.Parallel()
+	const warning = "**Warning:** requests of these calls of an API may fail for a moment, as their routes are deleted and made again: "
+	type route struct{ api, before, after string }
+	for name, c := range map[string]struct {
+		routes []route
+		want   string // the calls, or nothing at all
+	}{
+		"web pages are listed":          {[]route{{"a", "ANY /v1/{path+}", ""}, {"a", "", "GET /v1/{path+}"}, {"a", "", "PUT /v1/{path+}"}}, "`ANY /v1/{path+}`."},
+		"and no longer":                 {[]route{{"a", "", "ANY /v1/{path+}"}, {"a", "GET /v1/{path+}", ""}, {"a", "PUT /v1/{path+}", ""}}, "`GET /v1/{path+}`, `PUT /v1/{path+}`."},
+		"a variable gets another name":  {[]route{{"a", "GET /threads/{id}", ""}, {"a", "", "GET /threads/{thread}"}}, "`GET /threads/{id}`."},
+		"a route is replaced":           {[]route{{"a", "GET /threads", "GET /threads"}}, "`GET /threads`."},
+		"another method":                {[]route{{"a", "GET /threads", ""}, {"a", "", "POST /threads"}}, ""},
+		"another path":                  {[]route{{"a", "GET /threads", ""}, {"a", "", "GET /thread"}}, ""},
+		"one segment, and then the all": {[]route{{"a", "GET /threads/{id}", ""}, {"a", "", "GET /threads/{id+}"}}, ""},
+		"another API":                   {[]route{{"a", "GET /threads", ""}, {"b", "", "GET /threads"}}, ""},
+		"the first deployment":          {[]route{{"a", "", "ANY /v1/{path+}"}, {"a", "", "GET /v1/a"}}, ""},
+		"all go":                        {[]route{{"a", "ANY /v1/{path+}", ""}, {"a", "GET /v1/a", ""}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var changes []map[string]any
+			for _, r := range c.routes {
+				change := map[string]any{"before": nil, "after": nil}
+				var actions []string
+				if r.before != "" {
+					actions, change["before"] = append(actions, "delete"), map[string]any{"api_id": r.api, "route_key": r.before}
+				}
+				if r.after != "" {
+					actions, change["after"] = append(actions, "create"), map[string]any{"api_id": r.api, "route_key": r.after}
+				}
+				change["actions"] = actions
+				changes = append(changes, map[string]any{"address": fmt.Sprintf("module.core.aws_apigatewayv2_route.this[%q]", r.before+r.after), "type": "aws_apigatewayv2_route", "change": change})
+			}
+			plan, err := json.Marshal(map[string]any{"resource_changes": changes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := newSandbox(t, sample())
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", string(plan)))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if c.want == "" {
+				mustNotContain(t, "summary", out, "may fail for a moment")
+			} else {
+				mustContain(t, "summary", out, warning+c.want)
+			}
+		})
+	}
+}

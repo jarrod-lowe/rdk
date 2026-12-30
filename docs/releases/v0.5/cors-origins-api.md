@@ -1,3 +1,5 @@
 - **Web pages can call an `http-api`, with the new field `cors_origins`.** It lists the pages that may, as one list or one for each type of environment, with the same rules as for a bucket. It opens no call: AWS still checks who makes each. rdk takes the methods and the headers from the OpenAPI document, and AWS answers the browser's check before a call. In an API with the field, a call for any method (`x-amazon-apigateway-any-method`) becomes a route for each method but `OPTIONS`, and `rdk apply` refuses a call for `OPTIONS`. The README has an example, under "Let a web page call the API".
 
-  Without the field, an upgrade changes no route of an API, and of its settings only the description of its stage. The functions of an API are deployed again, as rdk's code in them has changed, and they do the same as before. It needs no new bootstrap.
+  Without the field, an upgrade changes no route and no setting of an API. The functions of an API are deployed again, as rdk's code in them has changed, and they do the same as before. It needs no new bootstrap.
+
+  If you add the field to an API that is deployed already, or take it out, requests of a call for any method may fail for a moment, from every caller. The plan in the pull request warns of that. It warns too when a path's variable gets another name.

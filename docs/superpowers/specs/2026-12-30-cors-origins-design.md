@@ -80,8 +80,8 @@ itself.
 - **Each route counts** towards the 299 that an API can have.
 - **An empty list has the same routes,** so that all environments are alike.
 - **An `options` call in the document is an error** together with `cors_origins`, as it would catch the preflight as well.
-- **Adding `cors_origins` to a live API with such a call swaps its routes.** The new routes are made before
-  the old one goes, and the other way round when the field is taken out. The live test measures whether a request fails all the same.
+- **Adding `cors_origins` to a live API with such a call swaps its routes.** So does taking it out. Terraform
+  makes and deletes them in no set order, so requests of that call may fail for a moment.
 
 ## Limits
 
@@ -101,10 +101,10 @@ deployed it, and needed no new permission.
 1. A page in Chromium on a listed address called the API, uploaded a file by a signed link and read it back.
 2. Pages on other addresses could do none of these. `dev`'s address did not work on `prod`, nor `prod`'s on `dev`.
 3. The listed page could read a 401 of the API, and S3's refusal to replace a file (412).
-4. A catch-all call worked from a page. Its routes were swapped both ways while requests were running, five each second, and each of those got its usual answer.
+4. A catch-all call worked from a page. Its routes were swapped both ways while requests were running, five each second, and none failed. The new routes were made
+   first then, which rdk no longer does (DD-57).
 5. Taking `cors_origins` out closed both. In API Gateway old and new answers to a preflight can alternate for a few seconds.
-6. The first try found a fault: the next plan had the change of the stage again, as AWS keeps a stage's description if it is told to have none. With a text for
-   both cases, the next plan was empty.
+6. AWS keeps a stage's old description if it is told to have none, so each later plan had that change again. rdk gives a stage none now.
 
 ## What this rests on
 

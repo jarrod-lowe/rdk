@@ -1054,8 +1054,9 @@ It is the same field as [for a bucket](#let-a-web-page-use-a-bucket), with the s
 - **AWS answers the browser itself,** so your code never sees that check. AWS leaves out CORS headers that your code sends.
 - **A call for any method becomes six routes:** `DELETE`, `GET`, `HEAD`, `PATCH`, `POST` and `PUT`, without those that have a call of their own at that path. `OPTIONS` no
   longer reaches your code. The log names the route, such as `PUT /v1/{path+}`. Everything else of the call stays the same. Each route counts
-  towards the 299 that an API can have. When you add the field or take it out, the old and the new routes are there together for a
-  moment, so an API close to 299 needs room for up to six more for each such call.
+  towards the 299 that an API can have. When you add the field to a live API or take it out, the routes
+  are swapped, and requests of such a call may fail for a moment, from every caller. The plan in the pull request warns of it. With the field from the
+  first deployment, that never happens.
 - **An `options` call in the document is an error** here, as it would catch the browser's check.
 - **A page sees a call that does not exist as a failed connection,** as AWS's 404 has no CORS headers. A 401, 403 and 429 have them, so the
   page can read the status.

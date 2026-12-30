@@ -11,7 +11,7 @@ import (
 )
 
 // An API that gets web pages swaps the route of a call for any method for one for each method, and
-// back if they go. The new ones are there before the old one goes, so a request always finds one.
+// back if they go. Terraform puts no order in that, so for a moment a request may find none.
 // AWS is told of the pages, and that there are none any more.
 func TestWebPagesComeAndGo(t *testing.T) {
 	t.Parallel()
@@ -30,7 +30,6 @@ func TestWebPagesComeAndGo(t *testing.T) {
 	pages := func(origins ...string) jsonMap {
 		return jsonMap{"cors_origins": origins, "cors_methods": []string{"DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"}, "cors_request_headers": []string{"authorization", "content-type"}}
 	}
-	swapped := []string{"POST routes", "PATCH stages", "DELETE routes"}
 	for i, s := range []struct {
 		name          string
 		routes, pages jsonMap
@@ -38,10 +37,10 @@ func TestWebPagesComeAndGo(t *testing.T) {
 		order         []string
 	}{
 		{"no web page", anyMethod, nil, nil, []string{"POST routes", "POST stages"}},
-		{"a page", each, pages("https://app.example.com"), []any{"https://app.example.com"}, swapped},
+		{"a page", each, pages("https://app.example.com"), []any{"https://app.example.com"}, []string{"POST routes"}}, // and see below that the old one is gone,
 		{"none in this environment", each, pages(), nil, []string{"DELETE cors"}},
 		{"two pages", each, pages("https://app.example.com", "http://localhost:5173"), []any{"https://app.example.com", "http://localhost:5173"}, []string{"PATCH apis"}},
-		{"the field is taken out", anyMethod, nil, nil, append([]string{"DELETE cors"}, swapped...)},
+		{"the field is taken out", anyMethod, nil, nil, []string{"DELETE cors"}},
 	} {
 		inputs := jsonMap{"functions": jsonMap{"a": "arn:aws:lambda:ap-southeast-2:123456789012:function:a"}, "routes": s.routes, "document_function": "a"}
 		for name, v := range s.pages {

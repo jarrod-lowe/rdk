@@ -139,12 +139,9 @@ resource "aws_apigatewayv2_route" "this" {
   authorizer_id        = each.value.pool == null ? null : aws_apigatewayv2_authorizer.this[each.value.pool].id
   authorization_scopes = each.value.scope == null ? null : [each.value.scope]
 
-  # An open call is one of these too, so that to open or close one changes its route in place. The
-  # stage has a limit for it, and AWS refuses one for a route that is not there. So when an open
-  # call is taken out, the stage changes first, and then its route goes.
-  lifecycle {
-    create_before_destroy = true
-  }
+  # An open call is one of these too, so that to open or close one changes its route in place.
+  # There is no create_before_destroy: AWS refuses a route that differs from another only in the
+  # name of a variable, so each try to rename one would fail.
 }
 
 # The API's own document, which anyone can get, and which rdk's code in the function answers with
@@ -222,13 +219,6 @@ resource "aws_apigatewayv2_stage" "this" {
   api_id      = aws_apigatewayv2_api.this.id
   name        = "$default"
   auto_deploy = true
-
-  # This changes when the project first lists web pages, or no longer has a list, and then a call for any
-  # method gets other routes. Terraform puts the new routes before the old ones go only if
-  # something that depends on them all changes too, which is this stage. So there is always
-  # a route for a request. A test applies both changes. There is a text for each, as AWS keeps the
-  # old one if it is told to have none, and every plan after that would have the change (measured).
-  description = length(var.cors_methods) > 0 ? "For web pages too, so a call for any method has a route for each" : "Not for web pages elsewhere, so each call has one route"
 
   default_route_settings {
     throttling_rate_limit  = var.requests_per_second
