@@ -110,6 +110,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-addresses":  {true, false},
 		"external-api":        {true, false},
 		"queue":               {true, false},
+		"secret":              {true, false},
 	} {
 		k, _ := Lookup(name)
 		if _, ok := k.(Offerer); ok != want.offerer {

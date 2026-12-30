@@ -419,6 +419,18 @@ type ConnectionChecker interface {
 	CheckConnection(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError
 }
 
+// CodeForConsumer is an optional capability of a Target: a function that connects to it gets code
+// for that, which this kind writes and not the function's own (DD-61).
+type CodeForConsumer interface {
+	Target
+	// GenerateForConsumer emits the code for one function, once: targets are all of this kind that
+	// it connects to, in the graph's order.
+	GenerateForConsumer(function string, targets []emit.Connected, ctx emit.Context, out emit.Emitter) error
+	// ConsumerGoRequires is the modules that this code imports directly. A project with no
+	// function that connects to the kind is not asked for them.
+	ConsumerGoRequires() []emit.GoRequire
+}
+
 // OfferOf is what a definition of kind k with these attributes offers. ok is false
 // if it offers nothing.
 func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {

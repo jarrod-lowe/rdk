@@ -275,7 +275,7 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 			}
 			checked++
 			text := strings.ToLower(string(b))
-			if k.Name() == "queue" || k.Name() == "cdn" { // a tag of its own, which the apply role deletes one by
+			if k.Name() == "queue" || k.Name() == "cdn" || k.Name() == "secret" { // a tag of its own, which the apply role deletes one by
 				text = strings.ReplaceAll(text, `"rdk:deletable" = "true"`, "")
 			}
 			if strings.Contains(text, "rdk:") {

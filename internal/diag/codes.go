@@ -265,6 +265,8 @@ const (
 	CodeQueueMethodClash     = "queue-method-clash"
 	CodeQueueSender          = "queue-sender"
 
+	CodeSecretNameClash = "secret-name-clash"
+
 	CodeCDNBucket  = "cdn-bucket"
 	CodeCDNStorage = "cdn-storage"
 
@@ -325,7 +327,7 @@ var all = []string{
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
-	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
+	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender, CodeSecretNameClash,
 	CodeCDNBucket, CodeCDNStorage,
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
