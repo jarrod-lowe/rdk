@@ -209,6 +209,9 @@ func (Kind) UsesProject() {}
 // MakesAlarms: it makes nothing else.
 func (Kind) MakesAlarms(map[string]any) bool { return true }
 
+// ShownOnDashboard marks the module as one that says what the dashboard shows of these alarms.
+func (Kind) ShownOnDashboard() {}
+
 // ModuleCall maps definition attrs to module inputs. The log group comes from the function's own
 // module, so that Terraform makes the group first and removes it last. A limit is
 // text by now, or a reference (schema.Field.ByType), and Terraform makes a number of it.

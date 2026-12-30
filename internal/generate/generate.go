@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), publishedApps(defs))+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 

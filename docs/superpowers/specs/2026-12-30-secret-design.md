@@ -101,7 +101,7 @@ a deployment.
 - **The permissions boundary** allows reading only secrets with the project's and environment's names and tags, and only by the two stages.
 - **The key is AWS's own** (`aws/secretsmanager`), which is free and needs no permission.
 
-- **What the apply role needs for secrets alone** is in an inline policy of its own, `secrets`. `DeployPolicy` has no room for it, and `WebPolicy`'s is for domain
+- **What the apply role needs for secrets alone** is in an inline policy of its own, `secrets`. `DeployPolicy` has no room for it (DD-60, DD-62), and `WebPolicy`'s is for domain
   names. The sizes are in DD-61.
 
 `RolesVersion` is 30, so an administrator bootstraps again in each account.
@@ -157,7 +157,7 @@ The live test `w16a1230` ran in Sydney on 30 December 2026 (UTC), with two envir
 - **It cost US$0.28:** 88 changes that AWS Config recorded, at US$0.003 each, and under two cents for the rest. It used no GitHub Actions minutes.
 
 **Changed since:** the roles had version 24 in the test, with the apply role's two statements for secrets in `DeployPolicy`. The statements moved to the inline policy `secrets` when live updates (DD-60) were merged,
-word for word, and were not tried again in AWS. The lists in `roles.yaml` lost their indentation, too.
+word for word, and were not tried again in AWS. `roles.yaml` is indented less since then, too (DD-62), and says the same.
 
 Not covered: rdk's own S3 state and a pipeline on GitHub, as the test deployed from a computer with the state in a file.
 

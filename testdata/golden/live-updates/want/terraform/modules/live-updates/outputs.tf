@@ -33,3 +33,11 @@ output "for_function" {
   value       = { namespace = var.name, issuer = var.issuer, scope = var.scope }
   description = "What the function's code has to know: how the channels start, whose login tokens to take, and the scope that they need."
 }
+
+# What belongs on the project's dashboard (DD-62): the alarm.
+output "dashboard" {
+  value = {
+    alarms = [aws_cloudwatch_metric_alarm.errors.arn]
+  }
+  description = "What the project's dashboard shows of these live updates: the ARN of the alarm."
+}

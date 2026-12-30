@@ -2048,7 +2048,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, and 30 since DD-61). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, and 30 since DD-61). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3213,12 +3213,10 @@ variable that everyone who can see the function can see.
 - **Only a `lambda` connects.** `deploy-tests` runs with what a pull request says, and a custom module would put the value in the state.
 - **AWS's own key** (`aws/secretsmanager`) encrypts it, which costs nothing and needs no permission.
 - **The permissions of both roles changed, so `RolesVersion` is 30.** What the apply role needs for secrets alone is in an inline policy of its own, `secrets`. Live updates (DD-60)
-  left no room for it in `DeployPolicy`, and `WebPolicy`'s is for domain names.
-- **Sizes at the longest names:** the apply role's inline policies have 8,570 of 10,240 characters, where they had 7,603, and the plan role's 3,441. `DeployPolicy` stays at 5,368 of 6,144,
+  and the dashboard (DD-62) left no room for it in `DeployPolicy`, and `WebPolicy`'s is for domain names.
+- **Sizes at the longest names:** the apply role's inline policies have 8,570 of 10,240 characters, where they had 7,603, and the plan role's 3,551. `DeployPolicy` stays at 5,824 of 6,144,
   and the policy for reading is as it was. rdk's own part of the boundary has 4,064 of 6,144, where it had 3,683, so a repository's own `access` has 2,080 left. rdk's own `roles.yaml`
-  has 44,240 of 51,200 bytes, where it had 44,740.
-- **The lists in `roles.yaml` are not indented any more.** With secrets it came to 47,414 bytes, and two of the golden projects, whose definitions ask for a lot, no longer fitted. It is the same
-  YAML to CloudFormation, and what the roles may do is the same. That leaves 6,960 bytes for what definitions ask for.
+  has 44,421 of 51,200 bytes, where it had 41,969. So 6,779 are left for all that definitions ask for.
 - **The live test in AWS passed** on 2026-12-30, in two environments, with the real deploy roles, and the design lists what it showed. A new value reached the functions after 131 to 312
   seconds. `undo` moves `AWSPREVIOUS` by itself. No KMS permission is needed. The function's policy and the boundary each hold a read to the two stages, alone too.
   The roles had version 24 then, with the two statements of `secrets` in `DeployPolicy`. The statements moved afterwards, word for word, and were not tried again in AWS.
@@ -3331,6 +3329,52 @@ listen, with a login token. A Go function in the project decides who may listen 
 
 ---
 
+## DD-62 — A dashboard of the project
+
+**Decision (the user's, 2026-12-30).** `kind: dashboard` makes one page in the CloudWatch console, in every environment: all the project's alarms, and graphs of its
+APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-12-30-dashboard-design.md`.
+
+- **There is nothing to choose** but a name and a description. rdk knows what the project has and what is worth a look, as for the alarms (DD-47).
+- **A project asks for it, and can have one.** It costs money, so it does not come by itself. `rdk apply` refuses a second, and one with nothing to show.
+- **Each kind's own module says what belongs on the page**, in an output: the ARNs of its alarms, and its lines for the graphs. The dashboard's module only
+  arranges them, and owns the titles and the order. So a later kind adds itself (`kind.Shown`), and no list of alarms can go out of date. A test checks that
+  every alarm is there.
+- **One graph for each question, with a line for each thing**, and not a graph for each thing. Ten functions are then as easy to look at as one.
+- **Each line has its Region**, so that a kind whose numbers are elsewhere, such as CloudFront's, can join.
+- **Names and numbers only**, as in the alarms. Nothing on the page shows a log.
+- **A count is 0 where AWS has no number**, by an expression. As it was at first, one failure on a quiet day was a dot that nobody would see (measured).
+- **A dashboard has no Region**, so its name has to be free in the account.
+- **A dashboard that exists already is never taken over.** AWS makes and changes one by the same call, and does not say that there was one, so Terraform would replace it.
+  The pipeline asks AWS first (`check-dashboards.sh`), in the plan of a pull request and in the one right before an apply, and stops if there is one that the state does
+  not have. Only AWS's answer that there is none counts as free. The message says to find out whose it is, and not to delete it. It can also be left from a deployment
+  that stopped before its state was saved. The README's steps for a deployment by hand have the check too.
+- **`RolesVersion` is 25.** Both roles may read dashboards with the environment's names, and the apply role may write and delete them. The provider in use gives
+  them no tags, so the name holds them. None may be listed. `DeployPolicy` is at 5,824 of 6,144 characters at the longest names, and `roles.yaml` at 41,969 of
+  51,200 bytes. The inline policies of the apply role and the policy for reading are as they were.
+- **`roles.yaml` is indented less.** With live updates (DD-60) and this, it was 45,523 bytes, and a project with many permissions of its own no longer fitted
+  the 51,200. One space for each deep level, and not two, takes off 3,554 bytes and changes nothing of what it says, which a test checks.
+
+**Not chosen.**
+
+- A dashboard in every project by itself: US$3 a month for each environment that nobody asked for.
+- A list of widgets in the definition: that would be CloudWatch's own format in YAML.
+- The spine or the dashboard's module working out the names of alarms and metrics: each new alarm would have to be added in two places.
+- One page for all environments, or for several projects: they can be in different accounts, and each deployment owns only its own.
+- Finding the functions with a search expression: that would show what other projects have too.
+
+**Residual risk / still open.**
+
+- **A live test passed** (30 December 2026). GitHub's pipeline, more than 100 alarms and a line from another Region are not tested.
+- **A dashboard that someone makes between the check and the apply is replaced.** That is seconds, or longer if Terraform has much to make first, as the dashboard comes last.
+- **The check does not look at Terraform of your own.** A dashboard made there replaces one of the same name.
+- **A plan needs the new roles** once a project adds its dashboard, as the check stops if it may not ask.
+- **Everyone who may see CloudWatch in the account sees the page**, with the names of the project's parts.
+- **The page changes only with a deployment.** What a person changes there stays until then.
+- **A graph can have 500 metrics and expressions**, and a count takes two. So 250 functions or 125 tables fit, which rdk does not count.
+- A CDN is not on the page yet. That and the rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3373,6 +3417,7 @@ listen, with a login token. A Go function in the project decides who may listen 
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
+| — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — A page that hears what is not for it (new) | DD-60: a check in Go for each channel, which refuses until it is written and whenever it fails; residual: it runs once, so someone who loses access hears more until the connection ends |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
 | — A web page that may use what it should not (new) | DD-57: each page is listed in full, by type of environment, and none on the developer's own computer in `prod`; residual: CORS holds back browsers only |

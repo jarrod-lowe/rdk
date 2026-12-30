@@ -209,6 +209,9 @@ func (Kind) NameInputs() []string {
 // MakesAlarms reports whether there is a function: what a queue without one holds may wait.
 func (Kind) MakesAlarms(attrs map[string]any) bool { return functionOf(attrs) != "" }
 
+// ShownOnDashboard marks the module as one that says what the dashboard shows of a queue.
+func (Kind) ShownOnDashboard() {}
+
 // maxQueueName is SQS's limit:
 // https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-queues.html
 const maxQueueName = 80

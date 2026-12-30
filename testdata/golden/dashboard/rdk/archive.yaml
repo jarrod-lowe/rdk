@@ -1,0 +1,3 @@
+kind: queue
+name: archive
+description: Emails that another system fetches, one day, so that nothing here handles them

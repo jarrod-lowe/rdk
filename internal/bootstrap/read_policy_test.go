@@ -99,6 +99,7 @@ func readCalls() []policyCase {
 		{"bucket", bucket, bucketARN + "acme-dev-photos-111111111111-us-east-1-an", bucketARN + "payroll"},
 		{"table", table, tableARN + "acme-dev-main", tableARN + "payroll"},
 		{"alarm", "cloudwatch:DescribeAlarms cloudwatch:ListTagsForResource", alarmARN + "acme-dev-api-errors", alarmARN + "payroll"},
+		{"dashboard", "cloudwatch:GetDashboard", dashboardARN + "acme-dev-health", dashboardARN + "payroll"},
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
 		{"secret", "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", secretARN + "payroll-AbCdEf"},
 		{"function of a CDN", "cloudfront:DescribeFunction cloudfront:GetFunction cloudfront:ListTagsForResource", edgeARN + "acme-dev-site", edgeARN + "payroll"},
@@ -193,7 +194,11 @@ func readCalls() []policyCase {
 		policyCase{"the topic that rdk made before", false, "sns:GetTopicAttributes", topicARN + "rdk-alarms", ownTags},
 		policyCase{"the topic of another region", false, "sns:GetTopicAttributes", "arn:aws:sns:eu-west-1:222222222222:on-call", nil},
 		policyCase{"a topic of that name in this account", false, "sns:GetTopicAttributes", topicARN + "on-call", nil},
-		policyCase{"other things in CloudWatch", false, "cloudwatch:DescribeAlarmHistory cloudwatch:DescribeAlarmsForMetric cloudwatch:GetMetricData cloudwatch:GetMetricStatistics cloudwatch:ListMetrics cloudwatch:GetDashboard", alarmARN + "acme-dev-api-errors", ownTags},
+		policyCase{"other things in CloudWatch", false, "cloudwatch:DescribeAlarmHistory cloudwatch:DescribeAlarmsForMetric cloudwatch:GetMetricData cloudwatch:GetMetricStatistics cloudwatch:ListMetrics", alarmARN + "acme-dev-api-errors", ownTags},
+		// The names alone hold these, as rdk's have no tags.
+		policyCase{"another project's dashboard", false, "cloudwatch:GetDashboard", dashboardARN + "payroll-dev-health", nil},
+		policyCase{"another environment's dashboard", false, "cloudwatch:GetDashboard", dashboardARN + "acme-prod-health", nil},
+		policyCase{"which dashboards there are", false, "cloudwatch:ListDashboards", noARN, nil},
 		policyCase{"the tracing layer", true, "lambda:GetLayerVersion", "arn:aws:lambda:ap-southeast-2:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4", nil},
 		policyCase{"another layer", false, "lambda:GetLayerVersion", "arn:aws:lambda" + acct + "layer:payroll:1", nil},
 		policyCase{"what other services have", false, "ec2:DescribeInstances sqs:GetQueueAttributes kinesis:DescribeStream ssm:DescribeDocument", "*", ownTags})
@@ -287,7 +292,7 @@ func TestBothRolesReadTheSameOfAlarms(t *testing.T) {
 	// Without a topic there is none to read, and the alarms are as before.
 	f.topic = ""
 	for _, s := range inlinePolicy(t, doc, "PlanRole", "alarms", f) {
-		if on := list(s["Resource"]); len(on) != 1 || on[0] != alarmARN+"acme-dev-*" {
+		if on := list(s["Resource"]); !slices.Equal(on, []string{dashboardARN + "acme-dev-*", alarmARN + "acme-dev-*"}) {
 			t.Errorf("without a topic, the roles read %v", on)
 		}
 	}

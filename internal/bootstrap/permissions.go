@@ -55,7 +55,7 @@ func RolesTemplateSHA256(policy perm.Policy) (string, error) {
 // without permissions or access. One with either carries it as the BaseSha256 output, so
 // that the pipeline can tell whether the rest is out of date while the permissions
 // differ.
-func BaseTemplateSHA256() string { return hashOf(rolesTemplate) }
+func BaseTemplateSHA256() string { return hashOf(narrow(rolesTemplate)) }
 
 // The places in roles.yaml where a repository's own part goes. A test checks that
 // each is there once, or for everyParameter twice.
@@ -115,11 +115,54 @@ func ReadSize(policy perm.Policy) (int, error) {
 // bootstrap.sh knows that what it shows was made with the template.
 const listHashComment = "The SHA-256 of ../permissions.json, which bootstrap.sh shows: "
 
+// narrow indents what is deep in a template by one space for each level, and not by two. That
+// changes nothing of what it says, and takes a twelfth off its size, of which CloudFormation has a
+// limit (MaxTemplate). The first two levels stay, as bootstrap.sh finds lines by them. It is for
+// rdk's own YAML, which has no text over several lines that deep: a test compares what both say.
+func narrow(template []byte) []byte {
+	const kept = 4
+	// The levels that a line is in: how far each was indented, and how far it is now.
+	type level struct{ was, is int }
+	var levels []level
+	lines := strings.SplitAfter(string(template), "\n")
+	for i, line := range lines {
+		text := strings.TrimLeft(line, " ")
+		was := len(line) - len(text)
+		if was <= kept || strings.TrimSpace(text) == "" {
+			levels = levels[:0]
+			continue
+		}
+		for len(levels) > 0 && levels[len(levels)-1].was > was {
+			levels = levels[:len(levels)-1]
+		}
+		if len(levels) == 0 {
+			levels = append(levels, level{kept, kept})
+		}
+		if last := levels[len(levels)-1]; last.was < was {
+			levels = append(levels, level{was, last.is + 1})
+		}
+		is := levels[len(levels)-1].is
+		lines[i] = strings.Repeat(" ", is) + text
+		if strings.HasPrefix(text, "- ") {
+			// What follows the dash is a level too, and its other lines are under it.
+			levels = append(levels, level{was + 2, is + 2})
+		}
+	}
+	return []byte(strings.Join(lines, ""))
+}
+
+// rolesSource is the roles template before its hash is in it.
 func rolesSource(policy perm.Policy) ([]byte, error) {
+	source, err := wideRoles(policy)
+	return narrow(source), err
+}
+
+// wideRoles is rolesSource, with the indentation of rdk's own copy.
+func wideRoles(policy perm.Policy) ([]byte, error) {
 	if policy.Empty() {
 		return rolesTemplate, nil
 	}
-	text := string(indentedRoles)
+	text := string(rolesTemplate)
 	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToOurs, afterRead} {
 		if strings.Count(text, at) != 1 {
 			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
@@ -184,7 +227,7 @@ func rolesSource(policy perm.Policy) ([]byte, error) {
 	for i, ids := range outputs(policy.IDs()) {
 		text += fmt.Sprintf("  %s%d:\n    Value: %s\n", permissionsOutput, i+1, ids)
 	}
-	return listsToTheLeft([]byte(text)), nil
+	return []byte(text), nil
 }
 
 // permissionsPolicy is the resource with the deploy role's own policy.
