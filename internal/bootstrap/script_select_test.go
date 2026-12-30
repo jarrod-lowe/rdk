@@ -300,7 +300,7 @@ func TestScriptWritesItsParametersToATemporaryDirectory(t *testing.T) {
 		}
 	})
 	t.Run("when a stack fails", func(t *testing.T) {
-		r := runWith(t, options{}, rule{match: "--template-file roles.yaml", err: "boom", rc: 254})
+		r := runWith(t, options{}, rule{match: "create-change-set", err: "boom", rc: 254})
 		if r.code == 0 {
 			t.Fatal("the script succeeded")
 		}

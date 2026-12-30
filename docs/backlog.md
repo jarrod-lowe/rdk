@@ -723,8 +723,6 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 43,559 of the 51,200 bytes that CloudFormation takes inline (with the dashboard, DD-62, and domain names, DD-55), and the rest is for what definitions ask
-  for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## TypeScript for AppSync
 

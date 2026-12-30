@@ -418,9 +418,8 @@ while [ "$job" = apply ] && [ "$#" -gt 1 ]; do
   shift 2
 done
 
-# The hash is the stack's own report of the template it was deployed from;
-# CloudFormation does not return a template as it was sent, so the text cannot
-# be compared. A stack from before the hash existed has no output, and is out of
+# The hash is the stack's own report of the template it was deployed from, so
+# nothing here depends on how CloudFormation returns a template's text. A stack from before the hash existed has no output, and is out of
 # date by definition. With another version the template differs, and the
 # message above has said so. So it does with permissions to add. With some to take
 # away the whole always differs, and the hash of the rest says whether that does.

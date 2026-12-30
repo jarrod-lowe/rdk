@@ -16,7 +16,7 @@ import (
 
 // TestBootstrapScriptDeploysWithTheParametersItAlwaysDid generates the
 // `bootstrap` golden case and runs each account's bootstrap.sh against it, with
-// a fake aws. What the script hands to `aws cloudformation deploy` (read from
+// a fake aws. What the script hands to `aws cloudformation` (read from
 // the deployment's JSON, which internal/deployment generates) must be, byte for
 // byte, what the parameter files that used to be generated held for the same
 // definitions and deployment: testdata/bootstrap-parameters has those files.
@@ -48,6 +48,10 @@ func TestBootstrapScriptDeploysWithTheParametersItAlwaysDid(t *testing.T) {
 	// script's temporary directory still exists.
 	bin := t.TempDir()
 	fake := `#!/bin/sh
+sent=$0.sent
+case "$*" in
+  "s3api put-object"*" --body roles.yaml") cp roles.yaml "$sent" ;;
+esac
 for a in "$@"; do
   case $a in
     file://*) cp "${a#file://}" "$AWS_KEPT/$(basename "${a#file://}")" ;;
@@ -57,6 +61,9 @@ case "$*" in
   *sts*get-caller-identity*) printf '%s\n' "$AWS_CALLER" ;;
   *list-open-id-connect-providers*)
     if [ "$AWS_OIDC" = present ]; then printf 'arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com\n'; fi ;;
+  *create-change-set*) echo '{"Id": "arn:change", "StackId": "arn:stack"}' ;;
+  *describe-change-set*) echo '["CREATE_COMPLETE", null]' ;;
+  *get-template*) jq -Rs '{TemplateBody: .}' "$sent" ;;
   *get-topic-attributes*) echo "An error occurred (NotFound): Topic does not exist" >&2; exit 254 ;;
   *StackStatus*) echo "An error occurred (ValidationError): Stack with id x does not exist" >&2; exit 254 ;;
 esac

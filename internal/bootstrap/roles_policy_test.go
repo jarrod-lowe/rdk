@@ -1464,9 +1464,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
-	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 43,559. The rest of the 51,200 is for what the definitions add: their permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
-		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
+	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 43,559. It goes through the
+	// state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
+		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 44,000: is that meant?", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
 	}

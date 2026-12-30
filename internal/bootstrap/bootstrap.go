@@ -26,7 +26,7 @@ import (
 var commentedRoles []byte
 
 // rolesTemplate is what a repository's roles.yaml is made from: ours without its comments,
-// which are a third of it, as CloudFormation limits the size (MaxTemplate). The first line
+// which are a third of it. The first line
 // says where they are.
 var rolesTemplate = append([]byte("# Made by rdk. What each part is for is in the comments of rdk's own copy:\n"+
 	"# https://github.com/jarrod-lowe/rdk/blob/main/internal/bootstrap/static/roles.yaml\n"),
@@ -52,8 +52,8 @@ func withoutComments(source []byte) []byte {
 }
 
 // indentLess is the same YAML with the least indentation: a space for each level, and none for
-// a list below its key. With permissions of its own, a repository's roles.yaml has little room
-// left (MaxTemplate), and a sixth of it was indentation. It takes what rdk writes, where a
+// a list below its key. That was needed while the limit was 51,200 bytes (DD-68), and undoing it would
+// only change every project's template. It takes what rdk writes, where a
 // text of several lines is not one whose own spaces matter, and tabs are nowhere.
 func indentLess(source []byte) []byte {
 	type level struct{ was, is int }

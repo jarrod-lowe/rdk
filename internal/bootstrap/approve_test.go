@@ -118,7 +118,7 @@ func TestApproval(t *testing.T) {
 					t.Errorf("%q in:\n%s", not, out)
 				}
 			}
-			if n := strings.Count(r.calls, "--template-file roles.yaml"); n != c.deployed {
+			if n := strings.Count(r.calls, rolesDeploy); n != c.deployed {
 				t.Errorf("%d roles stacks deployed, want %d", n, c.deployed)
 			}
 		})
@@ -253,7 +253,7 @@ func TestWhatIsTakenAway(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := runWith(t, c.o, c.rules...)
 			out := r.stdout + r.stderr
-			if r.code != 0 || strings.Count(r.calls, "--template-file roles.yaml") != 2 {
+			if r.code != 0 || strings.Count(r.calls, rolesDeploy) != 2 {
 				t.Errorf("exit %d:\n%s", r.code, out)
 			}
 			flat := strings.ReplaceAll(out, "\n", " ")
@@ -320,7 +320,7 @@ func TestNoTextCanLookLikeALine(t *testing.T) {
 func TestApprovalIsForOneEnvironment(t *testing.T) {
 	t.Parallel()
 	r := runWith(t, options{permissions: policyOf(t, queueGrant), answers: "yes\nno\n"})
-	if r.code == 0 || strings.Contains(r.calls, "--template-file") {
+	if r.code == 0 || somethingChanged(r.calls) {
 		t.Errorf("exit %d; calls:\n%s", r.code, r.calls)
 	}
 	dev := r.params["permissions-dev.json"]
