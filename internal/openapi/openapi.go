@@ -103,9 +103,24 @@ type Auth struct {
 	// calls of a document have the same Pool.
 	Pool, Scope     string
 	PoolAt, ScopeAt Place
+	// Unknown is only of a document that an API publishes: why there is no Check.
+	Unknown Unknown
 }
 
-// AuthCheck names a way to check the caller. The empty one is none, which no call has.
+// Unknown is what a published document asks of a caller that is neither of the two checks.
+type Unknown string
+
+const (
+	// UnknownOpen is for a call that asks for nothing.
+	UnknownOpen Unknown = "open"
+	// UnknownSeveral is for a call with several schemes, together or to choose from.
+	UnknownSeveral Unknown = "several"
+	// UnknownScheme is for a call with a scheme that rdk does not know.
+	UnknownScheme Unknown = "scheme"
+)
+
+// AuthCheck names a way to check the caller. The empty one is none, which only a call of a
+// published document has.
 type AuthCheck string
 
 // AuthIAM is AWS's own check of a request that is signed with a role's credentials.
@@ -189,15 +204,52 @@ func Parse(raw []byte, file string) (*Document, error) { return parse(raw, file,
 // document can also be somebody else's, and nothing of it is a promise of this project's.
 func ParsePublished(raw []byte, file string) (*Document, error) { return parse(raw, file, true) }
 
+// Canonical reads the document of somebody else's API, and writes it in one way: the same bytes
+// for the same content, without x- keys, as an API of rdk's publishes its own. The Document is
+// read from those bytes, which are its Published.
+func Canonical(raw []byte, file string) (*Document, error) {
+	root, err := readNodes(raw, file)
+	if err != nil {
+		return nil, syntaxProblem(err, file)
+	}
+	r := newReader(file, root, true)
+	if r.read(); len(r.found) > 0 {
+		return nil, r.problems()
+	}
+	text := r.publish()
+	if len(r.found) > 0 {
+		return nil, r.problems()
+	}
+	doc, err := ParsePublished(text, file+".json")
+	if err != nil {
+		return nil, err
+	}
+	doc.File, doc.Published = file, text
+	return doc, nil
+}
+
+// JSON is a YAML or JSON document as JSON, whether rdk can use it or not.
+func JSON(raw []byte, file string) ([]byte, error) {
+	root, err := readNodes(raw, file)
+	if err != nil {
+		return nil, syntaxProblem(err, file)
+	}
+	return []byte(root.json()), nil
+}
+
+func syntaxProblem(err error, file string) Problems {
+	p := Problem{Rule: RuleSyntax, File: file, Summary: err.Error()}
+	var s *syntaxError
+	if errors.As(err, &s) {
+		p.Line, p.Hint = s.line, s.hint
+	}
+	return Problems{p}
+}
+
 func parse(raw []byte, file string, published bool) (*Document, error) {
 	root, err := readNodes(raw, file)
 	if err != nil {
-		p := Problem{Rule: RuleSyntax, File: file, Summary: err.Error()}
-		var s *syntaxError
-		if errors.As(err, &s) {
-			p.Line, p.Hint = s.line, s.hint
-		}
-		return nil, Problems{p}
+		return nil, syntaxProblem(err, file)
 	}
 	r := newReader(file, root, published)
 	doc := r.read()

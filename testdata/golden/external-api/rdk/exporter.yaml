@@ -1,0 +1,6 @@
+kind: terraform
+name: exporter
+description: Copies the threads to somewhere else
+connections:
+  core:
+    - calls: [listThreads]

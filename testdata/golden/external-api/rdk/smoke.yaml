@@ -1,0 +1,8 @@
+kind: deploy-tests
+name: smoke
+description: Checks that the APIs of others work as this project uses them
+connections:
+  core:
+    - calls: [getThread, listThreads]
+  mailer:
+    - calls: [sendLetter]

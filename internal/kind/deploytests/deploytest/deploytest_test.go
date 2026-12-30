@@ -33,6 +33,9 @@ func (f *fakeT) Fatalf(format string, args ...any) {
 	f.failed = fmt.Sprintf(format, args...)
 	runtime.Goexit()
 }
+func (f *fakeT) Errorf(format string, args ...any) {
+	f.failed += fmt.Sprintf(format, args...)
+}
 func (f *fakeT) Skip(args ...any) {
 	f.skipped = fmt.Sprint(args...)
 	runtime.Goexit()

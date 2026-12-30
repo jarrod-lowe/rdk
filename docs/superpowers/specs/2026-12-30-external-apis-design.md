@@ -1,17 +1,17 @@
 # R16: calling another project's API (DD-48)
 
-**Status:** approved on 30 December 2026. It has two parts. **Part 1 is built, and part 2 is not. Nothing here has run in AWS yet:** see
+**Status:** approved on 30 December 2026, and built. **Nothing here has run in AWS yet:** see
 [the live test](#the-live-test). It builds on the `http-api` kind (DD-39), its login tokens (DD-46), published addresses (DD-43) and the
 tests of what was deployed (DD-45).
 
-| Part | What it adds | |
-| --- | --- | --- |
-| 1 | `GET /openapi.json` on every API, its file in the repository, the deploy role's permission, and `where` | Built |
-| 2 | `external-api`, `rdk fetch`, the check on pull requests, and tests against the API that is deployed | Not built |
+| Part | What it adds |
+| --- | --- |
+| 1 | `GET /openapi.json` on every API, its file in the repository, the deploy role's permission, and `where` |
+| 2 | `external-api`, `rdk fetch`, the check on pull requests, and tests against the API that is deployed |
 
 A function, the tests after a deploy, or custom Terraform can call named routes of an API that another project publishes. AWS refuses every other route, and test can't reach prod.
 
-## What you write (part 2)
+## What you write
 
 ```yaml
 kind: external-api
@@ -31,7 +31,7 @@ connections:
 
 The function gets `CORE_URL` and permission for those calls. It signs its own requests, as it does today for an API of its own project. A ready-made client isn't part of this.
 
-## Every API publishes its document (part 1)
+## Every API publishes its document
 
 Every `http-api` gets one more route, `GET /openapi.json`, which rdk adds and answers. You write nothing for it.
 
@@ -42,7 +42,7 @@ Every `http-api` gets one more route, `GET /openapi.json`, which rdk adds and an
 - **No new function is made.** rdk's own code answers it in the function that has the document's first call, before any of your code runs.
 - **The path is reserved.** `rdk apply` refuses a document that has its own call there.
 
-## Getting the document into your repo (part 2)
+## Getting the document into your repo
 
 `openapi` in the definition is the document's address, and rdk keeps a copy in your repo. `rdk apply` works offline from the copy. The address can be:
 
@@ -55,7 +55,7 @@ Every `http-api` gets one more route, `GET /openapi.json`, which rdk adds and an
 
 **The copies are in `rdk-fetched/`,** such as `rdk-fetched/core/openapi.json`. rdk writes them and you don't edit them. They aren't in `rdk-managed/`, because `rdk apply` rewrites that each time, and only `rdk fetch` changes these.
 
-## Checking that the copy is the latest (part 2)
+## Checking that the copy is the latest
 
 | When | Compared with | A call you named has changed or gone | Anything else has changed |
 | --- | --- | --- | --- |
@@ -70,8 +70,6 @@ An API that rdk didn't make, such as one of a project without rdk, needs a docum
 
 ## Which calls are allowed
 
-`where` is built, for `http-api` connections. The rest is part 2.
-
 The role gets only the calls you name. This is the code that `http-api` connections already use, including the denials that stop AWS's `*` from matching more than one part of a path.
 
 **The API's owner decides through `security`:**
@@ -80,7 +78,8 @@ The role gets only the calls you name. This is the code that `http-api` connecti
 | --- | --- |
 | A signed request | The role gets the call |
 | A login token | `rdk apply` refuses the connection, because a function has no login |
-| Anything else, or nothing | `rdk apply` refuses the connection |
+| Nothing | `rdk apply` refuses the connection: there is no permission to give |
+| Several schemes, or one that rdk does not know | `rdk apply` refuses the connection |
 
 **`where` fixes a part of the path.** With `where: { type: email }`, a call to `/sys/v1/types/{type}/…` is allowed only for `/sys/v1/types/email/…`.
 
@@ -88,13 +87,13 @@ The role gets only the calls you name. This is the code that `http-api` connecti
 - Every call in the connection must have that variable. Otherwise a call would look narrowed when it isn't.
 - It can't fix a `{path+}` variable, which takes any number of parts.
 
-## Keeping test away from prod (part 2)
+## Keeping test away from prod
 
 - **The address comes from the environment with the same name.** You can't choose another. Only test's deploy role can write a project's addresses for test, and an `http-api` publishes its own.
 - **The deploy checks the address.** It must be one exact API, in this account and Region, with no wildcard. If the URL is one of AWS's own, it must be for the same API as the ARN. A custom domain name is accepted as it is.
 - **What this can't catch:** a repo without rdk publishing prod's address in test's place. Its own review has to.
 
-## When the API isn't there (part 2)
+## When the API isn't there
 
 The client's plan fails, names what it looked for, and changes nothing. So the server has to be deployed first, **in every environment that the client has**, because a pull request plans them all.
 
@@ -102,20 +101,20 @@ The client's plan fails, names what it looked for, and changes nothing. So the s
 - Two projects that call each other can't both start with their connections. Deploy one without its connection first.
 - If a published address is removed later, the client's next deploy stops.
 
-## Tests after a deploy (part 2)
+## Tests after a deploy
 
 `deploy-tests` can connect to an `external-api`. rdk writes the same first tests for each call as for your own API, plus one test that compares the live document with your saved copy:
 
 | What it finds | Result |
 | --- | --- |
 | A call you named has changed or gone | The test fails. After a dev or stage deploy, that holds back prod |
-| Only descriptions or examples of it changed | Passes |
+| Only descriptions or examples of it changed | A warning |
 | Other calls changed | A warning |
 | The API has no `/openapi.json` | A warning |
 
 To run these tests from a laptop, your own AWS login has to be allowed to make the calls. Without that, leave them to the pipeline.
 
-## What changes in the deploy roles (part 1)
+## What changes in the deploy roles
 
 **The deploy role gets permission to make open routes, and AWS can't limit that to `/openapi.json`.** AWS's list of conditions has one for a route's type of login, and none for its path. So this is what still keeps the other routes closed:
 
@@ -151,6 +150,22 @@ from 7,399 to 7,406 of 10,240 characters. `CUSTOM` is still refused.
 | How many calls | 299, as AWS takes 300 routes for an API |
 | `where` | A variable that a call does not have, or `{path+}`, is refused (`connection-where-variable`). So is a value that no request for the call can have, or that AWS's patterns cannot hold to that value (`connection-calls-overlap`) |
 | Tests of what was deployed | The first tests of a call with `where` send its value, and the client fills it in if it is empty |
+
+## How part 2 is built
+
+| What | How |
+| --- | --- |
+| The kind | `internal/kind/externalapi`. The calls, the denials, `where` and the messages are `httpapi.API`, which both kinds use. It has one copy of the document for each type of environment, or one |
+| What a copy is | The document without `x-` keys, in JSON, with its keys in the order of the alphabet. So one with rdk's own keys becomes what that API would publish |
+| Reading the address | The module `addresslookup`, which `external-addresses` uses too. The checks are preconditions of the module's outputs, so a removed definition has none, and `terraform destroy` skips them |
+| The url | `https`, a name in small letters, and nothing after it: no port, path or slash. At most 253 characters |
+| `rdk fetch` | `internal/fetch`. Four files at a time, 30 seconds and 2 MiB for each, and five redirects at most, each to `https`. It asks `gh` first for an address on github.com (`/blob/`, `/raw/`, `raw.githubusercontent.com`), and then `raw.githubusercontent.com` without a login |
+| Names of branches | One with a `/` cannot be told from a directory. `refs/heads/<name>` and `refs/tags/<name>` work |
+| Deleting copies | Files in `rdk-fetched/<name>/` that no definition wants. With names, only those of these names. A file at the top of `rdk-fetched/`, or that starts with a dot, is left |
+| What a change is | `internal/openapi/apidiff`: the method, the path, `security`, the parameters, the body, the answers, and every schema that they reach. Text for people does not count, nor `deprecated`, `tags`, `externalDocs`, `links`, `servers` and `x-` keys, nor the order of a list that has none |
+| A document that rdk cannot use any more | It is compared as it is. If the calls that are named are the same, it is a warning |
+| The check on a pull request | `check.sh`, after it has compared the generated files. It runs the version of rdk that the manifest names, so a development build is not checked. `environments.json` lists the definitions that want something |
+| The test after a deploy | `rdk-managed/deploytest` gets the document, and `rdk-managed/apidiff` compares it. The copies are embedded, one for each type of environment. An API that answers with an error, or not at all, is a warning |
 
 ## The live test
 

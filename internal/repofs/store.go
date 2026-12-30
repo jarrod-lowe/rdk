@@ -429,6 +429,11 @@ var ErrShuttingDown = errors.New("rdk is shutting down: refusing to create a new
 // Store is the injected set of filesystem actions rdk performs. The real
 // implementation is rooted at the repo, so no operation can escape it.
 type Store interface {
+	// Update writes and removes files of dir, which is rdk's own and which Materialize does not
+	// make, under the locks that Materialize takes. Each file is written whole, and a directory
+	// in dir with nothing left in it goes. The names are from the root of the repository. A name
+	// outside dir is refused, before anything is done, and so is a way through a symlink.
+	Update(dir string, write map[string][]byte, remove []string) error
 	// Materialize atomically replaces managedDir with the FileSet: the new
 	// tree is built in ScratchDir, the current managedDir (if any) is
 	// displaced by rename rather than deleted, and the new tree is renamed
