@@ -96,7 +96,7 @@ func (s *Sender) Send(ctx context.Context, channel string, values []string, mess
 		select {
 		case <-ctx.Done():
 			return fail(why, ctx.Err())
-		case <-time.After(wait/2 + rand.N(wait)):
+		case <-time.After(wait/2 + rand.N(wait)): //nolint:gosec // it only spreads the tries
 		}
 		wait *= 2
 	}

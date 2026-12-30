@@ -193,7 +193,7 @@ func TestOnlyAllowAllows(t *testing.T) {
 		}), event(t, nil))
 		// AWS refuses when the function has an error. The error has nothing of the cause, as
 		// nobody knows who gets to see it.
-		if answer != refusal || (err != nil) != c.failed || err != nil && err != errFailed {
+		if answer != refusal || (err != nil) != c.failed || err != nil && !errors.Is(err, errFailed) {
 			t.Errorf("%s: %s, %v", c.name, answer, err)
 		}
 	}
