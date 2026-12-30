@@ -29,7 +29,7 @@ func (p Path) Rel() string { return p.String() + ".yaml" }
 type Environment struct {
 	Region    string
 	Reviewers []string // never nil
-	// AlarmTopic is the ARN of the SNS topic that alarms go to, or empty for rdk's own.
+	// AlarmTopic is the ARN of the SNS topic that alarms go to, or empty if there is none.
 	AlarmTopic string
 }
 
@@ -63,7 +63,7 @@ type DeployedEnvironment struct {
 	Account     string // 12-digit number
 	Region      string
 	Reviewers   []string // never nil
-	AlarmTopic  string   // the ARN of the user's own SNS topic for alarms, or empty for rdk's
+	AlarmTopic  string   // the ARN of the SNS topic for alarms, or empty if there is none
 	File        string   // repo-relative file that holds this data, for messages
 }
 

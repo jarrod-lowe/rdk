@@ -66,14 +66,14 @@ func TestOutputContent(t *testing.T) {
 		"environments": map[string]any{
 			"dev": map[string]any{
 				"account_name": "nonprod", "account": "123456789012", "region": "ap-southeast-2",
-				"alarm_topic":    "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
+				"alarm_topic":    "",
 				"plan_role_arn":  "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
 				"apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
 				"state_bucket":   "acme-state-123456789012-ap-southeast-2-an",
 				"reviewers":      []any{},
 				"stack_parameters": map[string]any{
 					"ApplyRoleName": "demo-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "demo-dev-rdk-plan",
-					"RolePath": "/rdk/demo/dev/", "BoundaryPolicyName": "demo-dev-rdk-boundary", "ReadPolicyName": "demo-dev-rdk-read", "DeployPolicyName": "demo-dev-rdk-deploy", "WebPolicyName": "demo-dev-rdk-web", "ParameterPath": "/demo/dev/",
+					"AlarmTopic": "", "RolePath": "/rdk/demo/dev/", "BoundaryPolicyName": "demo-dev-rdk-boundary", "ReadPolicyName": "demo-dev-rdk-read", "DeployPolicyName": "demo-dev-rdk-deploy", "WebPolicyName": "demo-dev-rdk-web", "ParameterPath": "/demo/dev/",
 					"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/demo/",
 					"Project": "demo", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org",
 					"RepositoryOwnerId": "41766555", "StateBucket": "acme-state-123456789012-ap-southeast-2-an",
@@ -103,6 +103,9 @@ func TestOutputContent(t *testing.T) {
 	}
 	if prod["alarm_topic"] != "arn:aws-us-gov:sns:us-gov-west-1:333333333333:on-call" {
 		t.Errorf("prod alarm_topic = %v, want the deployment's own", prod["alarm_topic"])
+	}
+	if got := prod["stack_parameters"].(map[string]any)["AlarmTopic"]; got != prod["alarm_topic"] {
+		t.Errorf("the roles of prod may read %v, and its topic is %v", got, prod["alarm_topic"])
 	}
 	if diff := cmp.Diff([]any{"acme-org/platform", "zed"}, prod["reviewers"]); diff != "" {
 		t.Errorf("reviewers are sorted (-want +got):\n%s", diff)

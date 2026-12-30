@@ -28,34 +28,16 @@ import (
 // Raise it to the last release, and then empty notReadByThePreviousRdk and
 // acceptedChanges, when the series in docs/releases/SERIES is raised, or when one of
 // those two names something that is released: until then, no upgrade of it is tested.
-const previousRdk = "v0.4.10"
+const previousRdk = "v0.5.13"
 
 // notReadByThePreviousRdk names each golden case that the previous rdk refuses, and
 // why: it uses something new, or a definition had to be edited. The release notes
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
-	"ai-model":            "the kind `ai-model` is new",
-	"alarms":              "the kinds `alarms` and `policy/alarms` are new, and so is `alarm_policy`",
-	"external-addresses":  "the kind `external-addresses` is new",
-	"defaults":            "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
-	"limits":              "a function's `limits`, and a bucket's `folder`, are new",
-	"limit-rows":          "a function's `limits` are new, and so is `from: rows` in them",
-	"limits-by-path":      "a value from the path, and a limit without values, are new",
-	"published-addresses": "the kind `published-addresses` is new",
-	"retention":           "a bucket's `retention_policy`, `storage_policy`, `folders` and `versions` are new, and so is `policy/s3-bucket`",
-	"sizes":               "`kind: policy` is now `policy/lambda`, with no level for `lambda`, and `size` is `size_policy`",
-	"table":               "the kinds `dynamodb-table` and `policy/dynamodb-table` are new",
-	"variables":           "a function's `variables` are new",
-	"http-api":            "the kinds `http-api` and `policy/http-api` are new",
-	"user-pool":           "the kinds `user-pool` and `policy/user-pool` are new",
-	"login-tokens":        "the kinds `http-api` and `user-pool` are new",
-	"cdn":                 "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
-	"queue":               "the kinds `queue` and `policy/queue` are new",
-	"deploy-tests":        "the kind `deploy-tests` is new, and so is `http-api`",
-	"typescript":          "the kind `typescript` is new",
-	"external-api":        "the kinds `external-api` and `deploy-tests` are new",
-	"test-login":          "the kinds `deploy-tests`, `http-api` and `user-pool` are new",
+	"cdn":          "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
+	"pool-details": "a connection's `apps` is new",
+	"typescript":   "the kind `typescript` is new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
@@ -240,19 +222,7 @@ func changedFiles(prefix string, before, after map[string]string) []string {
 // acceptedChanges are problems, as the test prints them, that the next release has on
 // purpose, or that change nothing in AWS, each with the reason. The release notes must
 // say the first. Empty it after a release.
-var acceptedChanges = map[string]string{
-	newAlarmName("archiver"):    aNewAlarm,
-	newAlarmName("thumbnailer"): aNewAlarm,
-	newAlarmName("worker"):      aNewAlarm,
-}
-
-const aNewAlarm = "it is the name of an alarm that is new, and nothing that is deployed has it"
-
-// newAlarmName is what replacements says of a function that gets its first alarm (DD-47).
-func newAlarmName(function string) string {
-	is := fmt.Sprintf(`"${replace(replace(var.names[\"%s\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"`, function)
-	return fmt.Sprintf("terraform: module.%s errors_alarm_name was %q and is %q: Terraform may replace it", function, "", is)
-}
+var acceptedChanges = map[string]string{}
 
 // replacements says what in one generated tree would make Terraform lose or replace
 // something that an earlier one deployed.
