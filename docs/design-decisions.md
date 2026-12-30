@@ -3016,10 +3016,11 @@ project's own, which has no check by rdk, no code from the document, no limit of
 - **Each open call has a throttle of its own on the stage.** It is the scheme's, or else `open_requests_per_second` and `open_burst` from the
   definition or a policy, or else 5 and 20. A flood of an open call so leaves the others alone, as for the API's document (DD-48).
 - **An open call is in the same Terraform resource as the others,** so to open or close one changes its route in place.
-- **A route is now made before an old one goes** (`create_before_destroy`). AWS refuses to delete a route that the stage has settings for, and
-  Terraform would do that first. With this, the stage changes first. A test takes the module through each change, with the real Terraform and provider and
-  a stand-in for AWS that refuses what AWS is said to refuse. Without the setting it fails.
-  Only the stage puts them in order, so a signed route that gets another key may be deleted before, after or while the new one is made.
+- **When an open call is taken out, its route goes first and then its limit.** AWS takes no limit for a route that is not there, but it deletes a route that has one, and
+  keeps the limit until Terraform's provider deletes it. A test takes the module through each change, with the real Terraform and provider and a stand-in that does what
+  AWS did in the live test.
+- **Routes have no `create_before_destroy`.** AWS refuses a route that differs from another only in a variable's name, so with it a new name for a variable of an open
+  call failed on every try.
 - **A new name for a path's variable takes the call away for some seconds,** as the function has its new code before the new route is there, and answers 404. The
   same happens to `/openapi.json` when another function takes it over.
 - **The function says nothing of a caller:** the request has no `Caller`. It is still checked against the document. A function that answers open calls
@@ -3035,9 +3036,10 @@ administrator's approval, which AWS cannot hold to one path (DD-48). One throttl
 
 **Residual risk / still open.**
 
-- **Not tested in AWS yet.** The design lists what the live test has to show.
-- **If only the name of a variable in a path changes** (`/a/{id}` to `/a/{name}`), Terraform now always makes the new route while the old one is there. AWS may
-  refuse that, as both match the same requests, and then each try fails. Before, the order was left to chance. If so, take the call out in one deployment and add it in the next.
+- **Tested in AWS on 30 December 2026,** in two environments of one account. The design has the results. Not tested: an open call through GitHub's pipeline.
+- **If only the name of a variable in a path changes** (`/a/{id}` to `/a/{name}`), the first deployment can fail, as Terraform puts no order in the old route and the
+  new one. The second works, as the old one is gone by then. This is so for every call, and was before. To have no order to get wrong, the module would have to know a route by its
+  path without the names, which would replace the routes of every API that is deployed.
 - **For a moment after a call is opened it has the API's limit** and not its own, as the stage changes after the route.
 - **AWS does not count a throttle exactly,** and an open call can use up the function's concurrency as far as its throttle lets it.
 - **Terraform of a project's own can still open any route,** which only a review sees.
