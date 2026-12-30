@@ -523,6 +523,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  Another project's whose name begins with this environment's is open to a role whose own policy allows it.\n")
 	w("- A table's stream does not have the table's tags, so the boundary holds the reading of streams to the table's name.\n")
 	w("  Another project's whose name begins with this environment's is open to a role whose own policy allows it.\n")
+	w("- The apply role can take over an event bus or a subscriber that has no tags, if its name begins with this\n")
+	w("  environment's. AWS does not show a policy whether such a thing is new.\n")
 	w("- The apply role can make a subscriber that puts the events of a bus in a queue of this environment, older\n")
 	w("  ones too. Merged code could so read events, as it can read any data of this environment.\n")
 	w("- An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged\n")

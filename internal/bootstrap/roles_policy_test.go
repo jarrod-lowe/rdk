@@ -396,14 +396,14 @@ func (c policyCase) requests() []request {
 
 // atCreation adds what AWS does to a call that creates: the tags in the request
 // are the new resource's tags too, though it does not exist yet. Live tests showed it for all of
-// these, but for the event buses and their subscribers (DD-64): that is from AWS's documentation,
-// and a live test has still to show it. For the tagging that AWS checks along with them, a case gives both (made); tagging
+// these. The event buses and their subscribers (DD-64) are not here, as the trial showed only that
+// AWS has the tags in the request. For the tagging that AWS checks along with them, a case gives both (made); tagging
 // what exists already has only the resource's own.
 func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
 	// (measured), whoever's the API is.
 	api := r.action == "apigateway:POST" && (r.resource == apisARN || strings.HasSuffix(r.resource, "/stages"))
-	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter", "events:CreateEventBus", "events:CreateSubscriber"}, r.action) {
+	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -532,17 +532,21 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"say that a queue may go", true, "sqs:TagQueue", queueARN + "acme-dev-jobs", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
 		{"take that back", true, "sqs:UntagQueue", queueARN + "acme-dev-jobs", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
 		{"delete a queue that may go", true, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(own, deletable)},
-		{"create an event bus", true, "events:CreateEventBus", busARN + "acme-dev-events/*", send},
-		{"tag it as it is made", true, "events:TagResource", busARN + "acme-dev-events/*", made},
+		// The trial (DD-64) showed the tags in the request. If AWS counts them as the new thing's too, that is fine.
+		{"create an event bus", true, "events:CreateEventBus events:TagResource", busARN + "acme-dev-events/*", send},
+		{"create an event bus, if its tags count already", true, "events:CreateEventBus events:TagResource", busARN + "acme-dev-events/*", made},
 		{"change an event bus", true, busChanges, busARN + "acme-dev-events/a1", own},
 		{"say that an event bus may go", true, "events:TagResource", busARN + "acme-dev-events/a1", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
 		{"take back that it may", true, "events:UntagResource", busARN + "acme-dev-events/a1", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
 		{"delete an event bus that may go", true, "events:DeleteEventBus", busARN + "acme-dev-events/a1", merge(own, deletable)},
 		// AWS checks what makes a subscriber on the bus and on the subscriber. A change of what it
 		// wants is checked on both too.
-		{"give the events of a bus to a queue", true, "events:CreateSubscriber", subscriberARN + "acme-dev-reviews-events/*", send},
-		{"tag what does so", true, "events:TagResource", subscriberARN + "acme-dev-reviews-events/*", made},
+		{"give the events of a bus to a queue", true, "events:CreateSubscriber events:TagResource", subscriberARN + "acme-dev-reviews-events/*", send},
+		{"do so, if the tags count already", true, "events:CreateSubscriber events:TagResource", subscriberARN + "acme-dev-reviews-events/*", made},
 		{"do so with its own bus", true, "events:CreateSubscriber events:UpdateSubscriber", busARN + "acme-dev-events/a1", own},
+		// AWS does not show the policy whether a thing without tags is new, so the name holds these.
+		{"take an untagged event bus or subscriber with its names", true, "events:TagResource", subscriberARN + "acme-dev-reviews-events/b2", send},
+		{"listen to an untagged event bus with its names", true, "events:CreateSubscriber", busARN + "acme-dev-events/a1", send},
 		{"change which events a queue gets, or end it", true, subscriberChanges, subscriberARN + "acme-dev-reviews-events/b2", own},
 		{"let EventBridge use its role", true, "iam:PassRole", ownRole + "acme-dev-reviews-delivery", keys{"iam:PassedToService": {"events.amazonaws.com"}}},
 		{"have a table's changes in a stream", true, "dynamodb:UpdateTable", tableARN + "acme-dev-main", own},
@@ -840,12 +844,20 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"delete another project's event bus that may go", false, "events:DeleteEventBus", busARN + "acme-dev-x-events/a1", merge(other, deletable)},
 		{"delete another environment's event bus that may go", false, "events:DeleteEventBus", busARN + "acme-dev-events/a1", merge(sibling, deletable)},
 		{"change an event bus by its tags alone", false, "events:DeleteEventBus events:TagResource events:CreateSubscriber " + busChanges, busARN + "payroll/a1", merge(own, deletable)},
-		{"create an event bus or a subscriber untagged", false, "events:CreateEventBus events:CreateSubscriber", busARN + "acme-dev-events/*", none},
+		{"create an event bus untagged", false, "events:CreateEventBus events:TagResource", busARN + "acme-dev-events/*", none},
+		{"create a subscriber untagged", false, "events:CreateSubscriber events:TagResource", subscriberARN + "acme-dev-reviews-events/*", none},
 		{"create an event bus with another name", false, "events:CreateEventBus events:TagResource", busARN + "acme-prod-events/*", made},
 		{"change an untagged event bus, or listen to it", false, "events:CreateSubscriber events:UpdateSubscriber " + busChanges, busARN + "acme-dev-events/a1", none},
 		{"change an event bus with only one of the tags", false, "events:DeleteEventBus " + busChanges, busARN + "acme-dev-events/a1", merge(deletable, keys{"aws:ResourceTag/rdk:project": {"acme"}})},
 		{"change an event bus with only the other tag", false, "events:DeleteEventBus " + busChanges, busARN + "acme-dev-events/a1", merge(deletable, keys{"aws:ResourceTag/rdk:environment": {"dev"}})},
-		{"take an untagged event bus or subscriber", false, "events:TagResource", subscriberARN + "acme-dev-reviews-events/b2", send},
+		{"take an untagged event bus or subscriber with another name", false, "events:TagResource", subscriberARN + "payroll/b2", send},
+		{"take another project's event bus whose name overlaps", false, "events:TagResource", busARN + "acme-dev-x-events/a1", merge(other, send)},
+		{"take another project's subscriber whose name overlaps", false, "events:TagResource", subscriberARN + "acme-dev-x-reviews/b2", merge(other, send)},
+		{"listen to another project's, with tags in the request", false, "events:CreateSubscriber", busARN + "acme-dev-x-events/a1", merge(other, send)},
+		{"create an event bus with only one of the tags", false, "events:CreateEventBus events:TagResource", busARN + "acme-dev-events/*", keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"create an event bus with only the other tag", false, "events:CreateEventBus events:TagResource", busARN + "acme-dev-events/*", keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}}},
+		{"create an event bus for another environment", false, "events:CreateEventBus events:TagResource", busARN + "acme-dev-events/*", tags("RequestTag", "acme", "prod")},
+		{"create a subscriber for another project", false, "events:CreateSubscriber events:TagResource", subscriberARN + "acme-dev-reviews-events/*", tags("RequestTag", "other", "dev")},
 		{"change another project's event bus whose name overlaps, or listen to it", false, "events:CreateSubscriber events:TagResource " + busChanges, busARN + "acme-dev-x-events/a1", other},
 		{"change another project's subscriber whose name overlaps", false, "events:TagResource " + subscriberChanges, subscriberARN + "acme-dev-x-reviews/b2", other},
 		{"change another environment's subscriber", false, subscriberChanges, subscriberARN + "acme-prod-reviews/b2", sibling},
@@ -1380,17 +1392,18 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	if web > 3500 {
 		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves less than the 2,500 that domain names need", web)
 	}
-	// It began at 1,393 (DD-64), all that the three parts of events need.
+	// It began at 1,938 (DD-64), all that the three parts of events need. What is new is held by the tags in the
+	// request, which is a statement of its own.
 	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("events policy %d", events)
-	if events > 1600 {
+	if events > 2100 {
 		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses should need", events)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Events (DD-64) took that
-	// to 45,947, or 44,311 with no indentation of a list in its key. The rest of the 51,200 is for what the definitions add: their permissions, their access, and who
+	// to 46,613, or 44,962 with no indentation of a list in its key. The rest of the 51,200 is for what the definitions add: their permissions, their access, and who
 	// asks for each.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
@@ -1405,7 +1418,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 33, "3126314dbe0968d5ac3e153231a01a426ce7bcc4cc1529a02aa600b5dace4a57"
+	const version, hash = 33, "098a3d7f2af79a401a1073bcc9b70875ebfeee423c601e5817cc2ff8b1d6bf4c"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1429,7 +1442,7 @@ func boundaryCases() []policyCase {
 	const handle = "sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:GetQueueAttributes sqs:SendMessage"
 	const rows = "dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:ConditionCheckItem dynamodb:DeleteItem dynamodb:GetItem dynamodb:PutItem dynamodb:Query dynamodb:UpdateItem"
 	const streams = "dynamodb:GetRecords dynamodb:GetShardIterator dynamodb:DescribeStream"
-	const sends = "events:PutEvents events:PutRawEvents"
+	const sends = "events:PutRawEvents"
 	return []policyCase{
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
@@ -1477,6 +1490,7 @@ func boundaryCases() []policyCase {
 		{"send to another environment's bus", false, sends, busARN + "acme-prod-events/a1", sibling},
 		{"send to a bus with another name, by its tags alone", false, sends, busARN + "payroll/a1", own},
 		{"send to the account's default bus", false, "events:PutEvents", "arn:aws:events:us-east-1:111111111111:event-bus/default", none},
+		{"send to its own bus by the call for buses of the older kind", false, "events:PutEvents", busARN + "acme-dev-events/a1", own},
 		{"change a bus, or listen to one", false, "events:CreateSubscriber events:UpdateSubscriber events:DeleteEventBus events:UpdateEventBus events:TagResource events:PutResourcePolicy", busARN + "acme-dev-events/a1", own},
 		{"change or copy a table", false, "dynamodb:UpdateTable dynamodb:DeleteTable dynamodb:UpdateTimeToLive dynamodb:TagResource dynamodb:ExportTableToPointInTime dynamodb:PutResourcePolicy dynamodb:CreateBackup", tableARN + "acme-dev-main", own},
 		{"use a table with no tags", false, rows, tableARN + "acme-dev-main", none},

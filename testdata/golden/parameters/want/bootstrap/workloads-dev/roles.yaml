@@ -734,10 +734,25 @@ Resources:
          StringEqualsIfExists:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
-      - Sid: ChangeOwnEvents
+      - Sid: CreateOwnEvents
         Effect: Allow
         Action:
         - events:CreateEventBus
+        - events:CreateSubscriber
+        - events:TagResource
+        Resource:
+        - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+        Condition:
+         StringEquals:
+          aws:RequestTag/rdk:project: !Sub ${Project}
+          aws:RequestTag/rdk:environment: !Sub ${Environment}
+         StringEqualsIfExists:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - Sid: ChangeOwnEvents
+        Effect: Allow
+        Action:
         - events:CreateSubscriber
         - events:DeleteSubscriber
         - events:TagResource
@@ -1125,9 +1140,7 @@ Resources:
         Resource: "*"
       - Sid: SendToOwnBuses
         Effect: Allow
-        Action:
-        - events:PutEvents
-        - events:PutRawEvents
+        Action: events:PutRawEvents
         Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
         Condition:
          StringEquals:
@@ -1201,13 +1214,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "728414eb37aa76452925374ba76fc9829da999ae6d144e3866c4617a0cab2e78"
+    Value: "6de02ed20fde639d91648ecc0046988f03fc235bf8e502b5393f0a90a4f57b5b"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "3126314dbe0968d5ac3e153231a01a426ce7bcc4cc1529a02aa600b5dace4a57"
+    Value: "098a3d7f2af79a401a1073bcc9b70875ebfeee423c601e5817cc2ff8b1d6bf4c"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

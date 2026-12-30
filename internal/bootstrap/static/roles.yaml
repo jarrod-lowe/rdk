@@ -896,13 +896,31 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # Both the name and the tags hold them. AWS checks what makes or changes a subscriber on
-          # its bus too, so both have to be this environment's. The ARN of each ends in an id, which
-          # the * takes. Never PutResourcePolicy, which could let another account in.
-          - Sid: ChangeOwnEvents
+          # What is new has its name and the tags in the request (measured, and that making one needs
+          # its TagResource). "If exists" so that this does not take what has another project's tags.
+          # Something without tags that has this environment's names, it could take.
+          - Sid: CreateOwnEvents
             Effect: Allow
             Action:
               - events:CreateEventBus
+              - events:CreateSubscriber
+              - events:TagResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # Then both the name and its own tags hold it (measured). AWS checks what makes or changes a
+          # subscriber on its bus too, so both have to be this environment's. The ARN of each ends in an
+          # id, which the * takes. Never PutResourcePolicy, which could let another account in.
+          - Sid: ChangeOwnEvents
+            Effect: Allow
+            Action:
               - events:CreateSubscriber
               - events:DeleteSubscriber
               - events:TagResource
@@ -1402,13 +1420,11 @@ Resources:
             Effect: Allow
             Action: dynamodb:ListStreams
             Resource: "*"
-          # To send. What delivers an event to a queue has a role of its own, for which
+          # To send. PutEvents is for buses of the older kind (measured). What delivers an event to a queue has a role of its own, for which
           # UseOwnQueues is enough.
           - Sid: SendToOwnBuses
             Effect: Allow
-            Action:
-              - events:PutEvents
-              - events:PutRawEvents
+            Action: events:PutRawEvents
             Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
             Condition:
               StringEquals:

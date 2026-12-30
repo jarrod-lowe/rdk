@@ -706,10 +706,25 @@ Resources:
          StringEqualsIfExists:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
-      - Sid: ChangeOwnEvents
+      - Sid: CreateOwnEvents
         Effect: Allow
         Action:
         - events:CreateEventBus
+        - events:CreateSubscriber
+        - events:TagResource
+        Resource:
+        - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+        Condition:
+         StringEquals:
+          aws:RequestTag/rdk:project: !Sub ${Project}
+          aws:RequestTag/rdk:environment: !Sub ${Environment}
+         StringEqualsIfExists:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - Sid: ChangeOwnEvents
+        Effect: Allow
+        Action:
         - events:CreateSubscriber
         - events:DeleteSubscriber
         - events:TagResource
@@ -1066,9 +1081,7 @@ Resources:
         Resource: "*"
       - Sid: SendToOwnBuses
         Effect: Allow
-        Action:
-        - events:PutEvents
-        - events:PutRawEvents
+        Action: events:PutRawEvents
         Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
         Condition:
          StringEquals:
@@ -1142,4 +1155,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "3126314dbe0968d5ac3e153231a01a426ce7bcc4cc1529a02aa600b5dace4a57"
+    Value: "098a3d7f2af79a401a1073bcc9b70875ebfeee423c601e5817cc2ff8b1d6bf4c"
