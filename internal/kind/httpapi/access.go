@@ -32,7 +32,7 @@ type blocked struct{ other, call string }
 // does more is not made.
 //
 // A call that takes a login token lets no role in, whatever its policy says. So it needs no
-// denial, and cannot be asked for. It still has its part in which call a request goes to.
+// denial, and gets no permission if tests ask for it: they have a token (DD-49). It still has its part in which call a request goes to.
 //
 // What each request goes to is searched for and not guessed: see search.
 func accessTo(calls []openapi.Call, asked []string) (access, *blocked) {

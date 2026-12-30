@@ -97,6 +97,51 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+// Where rdk's own value depends on the type of environment, the module is always told.
+func TestTestLogins(t *testing.T) {
+	envs := []parse.Definition{env("dev", "dev"), env("prod", "prod")}
+	pool := func(attrs map[string]any) parse.Definition {
+		return parse.Definition{Kind: "user-pool", Name: "people", File: "people.yaml", Attrs: attrs}
+	}
+	logins := map[string]any{"test_logins": map[string]any{"tester": map[string]any{}}}
+	house := func(v values) parse.Definition {
+		return parse.Definition{Kind: "policy/user-pool", Name: "house", File: "house.yaml", Attrs: map[string]any{"defaults": map[string]any{"allow_test_logins": v}}}
+	}
+	type in = map[string]any
+	for name, tt := range map[string]struct {
+		defs []parse.Definition
+		want in // nil if the module is told nothing
+	}{
+		"no test logins":               {append(envs, pool(nil)), nil},
+		"rdk's own":                    {append(envs, pool(logins)), in{"dev": true, "prod": false}},
+		"on in production too":         {append(envs, pool(logins), house(values{"prod": true})), in{"dev": true, "prod": true}},
+		"off, and rdk's own elsewhere": {append(envs, pool(logins), house(values{"dev": false})), in{"dev": false, "prod": false}},
+		"a default is for production":  {append(envs, pool(logins), house(values{"default": true})), in{"dev": true, "prod": true}},
+		"only development":             {[]parse.Definition{envs[0], pool(logins)}, in{"dev": true}},
+	} {
+		table, ds := Resolve(slices.Clone(tt.defs))
+		if len(ds) > 0 {
+			t.Fatalf("%s: %+v", name, ds)
+		}
+		var got in
+		for _, s := range table.Of("people") {
+			if got = (in{}); s.Name != "allow_test_logins" {
+				t.Errorf("%s: %s", name, s.Name)
+			}
+			for env, v := range s.In {
+				got[env] = v.Value
+			}
+		}
+		if diff := cmp.Diff(tt.want, got); diff != "" {
+			t.Errorf("%s: %s", name, diff)
+		}
+	}
+	// With no environment, nothing may say that it is on everywhere.
+	if table, _ := Resolve([]parse.Definition{pool(logins)}); len(table.Of("people")) != 1 || table.Of("people")[0].Same != nil {
+		t.Errorf("%+v", table.Of("people"))
+	}
+}
+
 func TestResolve(t *testing.T) {
 	large := function("f", map[string]any{"size_policy": "large"})
 	for name, tt := range map[string]struct {

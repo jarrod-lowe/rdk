@@ -175,8 +175,9 @@ Resources:
               - logs:DescribeLogGroups
               - ssm:DescribeParameters
             Resource: "*"
-          # A user pool's ARN has only an id, and an app's settings can hold a secret (rdk's
-          # own have none). So a pool that does not show both tags is refused (DD-42).
+          # A user pool's ARN has only an id, and an app's settings can hold a secret (in
+          # rdk's own, only a test login's first, until the pipeline has replaced it). So a
+          # pool that does not show both tags is refused (DD-42).
           - Sid: ReadOwnPools
             Effect: Allow
             Action:
@@ -283,10 +284,9 @@ Resources:
               - secretsmanager:GetSecretValue
               - ssm:GetParameterHistory
               - ssm:GetParameters
-              # Users, and the secrets of an app that logs them in
+              # Users
               - cognito-idp:AdminGet*
               - cognito-idp:AdminList*
-              - cognito-idp:ListUserPoolClientSecrets
               # ListUserSessions too, as IAM ignores case
               - cognito-idp:ListUsers*
               - identitystore:DescribeUser
@@ -488,10 +488,12 @@ Resources:
               - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*
           # A user pool and what is in it, by its tags (DD-42), and nothing about users.
           # Making one needs TagResource too, and AWS counts its tags then (measured). To ask
-          # for none would let this role take over any untagged pool.
+          # for none would let this role take over any untagged pool. The three about secrets
+          # are to replace the first one of a test login (DD-49). The list has no values.
           - Sid: ChangeOwnPools
             Effect: Allow
             Action:
+              - cognito-idp:AddUserPoolClientSecret
               - cognito-idp:CreateManagedLoginBranding
               - cognito-idp:CreateResourceServer
               - cognito-idp:CreateUserPoolClient
@@ -500,7 +502,9 @@ Resources:
               - cognito-idp:DeleteResourceServer
               - cognito-idp:DeleteUserPool
               - cognito-idp:DeleteUserPoolClient
+              - cognito-idp:DeleteUserPoolClientSecret
               - cognito-idp:DeleteUserPoolDomain
+              - cognito-idp:ListUserPoolClientSecrets
               - cognito-idp:SetUserPoolClientSessionConfiguration
               - cognito-idp:SetUserPoolMfaConfig
               - cognito-idp:SetUserPoolSessionConfiguration
@@ -1047,6 +1051,21 @@ Resources:
             Effect: Allow
             Action: execute-api:Invoke
             Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+          # What tests of a deployment need to log in with a test login (DD-49): a secret for a
+          # moment. AWS cannot hold this to one app. The apps that people log in to have no
+          # secret, and Cognito gives none to an app that was made without. A pool's tags
+          # count from the start.
+          - Sid: LogInTests
+            Effect: Allow
+            Action:
+              - cognito-idp:AddUserPoolClientSecret
+              - cognito-idp:DeleteUserPoolClientSecret
+              - cognito-idp:ListUserPoolClientSecrets
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # Its name is the deployment's choice, so it could fit the names above.
           # (So could a state bucket in another region, which this does not name.)
           - Sid: NeverTheState
@@ -1062,7 +1081,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "13"
+    Value: "15"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
