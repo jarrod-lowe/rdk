@@ -3266,7 +3266,8 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 - **A bad version of Playwright could say that tests passed,** as it says itself how they ended. It is rdk's package, with a hash and at least 7 days old.
 - **A fault in Docker or Linux** can let code out of a container, as in DD-52. In the pipeline it would find a runner that can use the tests' role: that can get tokens of the test login, and no more.
 - **Code in the container has the access token,** and could print it in a form that nothing recognises. It is then good for the rest of 15 minutes, for what the test login may do, and by default not in production.
-- **Not tested:** Cognito's own pages, passkeys, the return addresses, and an app that checks the signature of its ID token.
+- **A live test in AWS passed** on 31 December 2026, and the design lists what it showed. Not tested: a run in GitHub, and what no test of this kind can show: Cognito's own pages, passkeys, the return addresses, and an app that checks the
+  signature of its ID token.
 - **A picture that `--screenshots` keeps can show the token,** if the page does. That is on a laptop only.
 - **A project that a pool names can use all its test logins,** and not only the one that names it. AWS cannot limit the leave to one app.
 - **Any role of the named project could be given that leave** by its own Terraform, and not only the role of its tests. The review of its pull requests is the check.

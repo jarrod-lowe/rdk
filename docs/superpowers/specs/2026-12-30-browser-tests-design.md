@@ -1,6 +1,6 @@
 # Tests of a site in a browser
 
-**Status:** approved on 30 December 2026 (DD-63). It was built in [three parts](#what-is-built). None was tried in AWS or in GitHub: see
+**Status:** approved on 30 December 2026 (DD-63). It was built in [three parts](#what-is-built), and a live test in AWS passed on 31 December: see
 [What was tested](#what-was-tested). It builds on the tests of a deployment (`2026-12-29-deploy-tests-design.md`) and on the container for npm
 packages (`2026-12-30-typescript-design.md`).
 
@@ -189,9 +189,22 @@ that means to can write the token in another form.
   other's plan stopped before the login was there, and after it was gone. The tag came and went, and the pool stayed. 21 values that are no such login were refused, each without showing it.
 - **The boundary's rules,** as a program of rdk's reads them: a project that the tag names gets in. One that it does not name, one whose name is a part of another's, another environment and any other action do not.
 
-The container was not run again for part 3, as it gets the same text whichever project the pool is in.
+### In AWS
 
-**Not tested:** a site or a user pool in AWS, a run in GitHub, Podman, macOS, and an ARM computer. The design has a live test in the Sandbox account, for all three parts.
+On 31 December 2026, in the Sandbox account, with two projects in dev and prod: one with a pool and an API, and one with a site and its browser tests. The real deploy roles made and removed everything, and the next plans were empty. Two
+stand-ins remained, as GitHub was not used: a small server ran `browser-tests.sh` in the place of GitHub's runner, and it gave the script the credentials of the real role of the tests.
+
+- **The site:** a good one passed. A blank page, a missing script and a call to an address that is not allowed each made the script fail, with the reason. From the container and its browser, the server's metadata and other hosts were out of reach.
+- **Logging in:** the app logged in with the pool of the other project, and its API took the token. The API refused a token without the scope, and one of another environment. No token or credential was in the output. After each run, the test login
+  had one secret, the one that nobody knows. Of two runs at once, one waited. Where test logins are off, those tests were skipped and the others ran.
+- **A run with a login took about 90 seconds,** with the downloads.
+- **CORS:** Cognito names the site that asks, whichever it is, and allows cookies. The stand-in had said `*`, which fails an app that sends cookies, so it was changed to do as Cognito does.
+- **Who may use a login:** the plan of the project with the site stopped before the pool named it, and again after. Naming, changing and removing a project changed the tag and not the pool. When the tag no longer had the project, access was gone within
+  3 seconds. A name that is only part of a named one got nothing.
+- **The boundary alone** held the role of the tests to that: with a policy that allowed all of Cognito, it still could not use a pool of another environment, or do anything but handle secrets. No other project's or environment's role could put the tag on the
+  pool.
+
+**Not tested:** a run in GitHub, new deploy roles in the place of older ones, Podman, macOS, and an ARM computer.
 
 **What no test of this kind can show:** Cognito's own pages, passkeys, whether the pool has the app's return addresses, and an app that checks the signature of its ID token.
 
