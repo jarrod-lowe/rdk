@@ -7,20 +7,33 @@ paths:
     get:
       operationId: getStartup
       summary: What the app needs when it starts
-      responses: { "200": { description: Done } }
+      responses:
+        "200": { description: The names of the labels, content: { application/json: { schema: { type: array, items: { type: string } } } } }
+        "403": { description: You may not }
   /threads/{id}:
     get:
       operationId: getThread
-      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: "18f" }]
-      responses: { "200": { description: The thread } }
+      summary: One thread
+      parameters: [{ name: id, in: path, required: true, description: The thread, schema: { type: string, maxLength: 64 }, example: "18f" }]
+      responses:
+        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "404": { description: There is no such thread }
   /threads:modify:
     post:
       operationId: modifyThreads
-      responses: { "204": { description: Done } }
+      summary: Label threads
+      responses:
+        "204": { description: Done }
+        "403": { description: You may not }
   /threads/{id}/secret:
     get:
       operationId: getSecret
-      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
-      responses: { "200": { description: Nobody asks for this in a test } }
+      summary: What is secret in a thread
+      parameters: [{ name: id, in: path, required: true, description: The thread, schema: { type: string, maxLength: 64 } }]
+      responses:
+        "200": { description: Nobody asks for this in a test, content: { application/json: { schema: { type: string } } } }
+        "403": { description: You may not }
 components:
+  schemas:
+    Thread: { type: object, required: [subject], properties: { subject: { type: string } } }
   securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } }

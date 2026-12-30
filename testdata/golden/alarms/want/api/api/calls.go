@@ -24,7 +24,7 @@ type ListThreadsRequest struct {
 	Caller httpapi.Caller `json:"-"`
 }
 
-// ListThreadsReply is an answer to GET /v1/threads: ListThreads200.
+// ListThreadsReply is an answer to GET /v1/threads: ListThreads200 or ListThreads403.
 type ListThreadsReply interface {
 	replyListThreads() httpapi.Reply
 }
@@ -33,11 +33,26 @@ type ListThreadsReply interface {
 //
 // The threads
 type ListThreads200 struct {
+	Body []string
 }
 
 func (r ListThreads200) replyListThreads() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.ListThreads200",
-		Status: 200,
+		Schema:      "reply.ListThreads200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// ListThreads403 is the answer 403 to GET /v1/threads.
+//
+// You may not
+type ListThreads403 struct {
+}
+
+func (r ListThreads403) replyListThreads() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.ListThreads403",
+		Status: 403,
 	}
 }

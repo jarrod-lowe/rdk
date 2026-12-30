@@ -1,5 +1,18 @@
 {
   "components": {
+    "schemas": {
+      "Thread": {
+        "properties": {
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      }
+    },
     "securitySchemes": {
       "aws": {
         "scheme": "aws4-hmac-sha256",
@@ -18,7 +31,20 @@
         "operationId": "getStartup",
         "responses": {
           "200": {
-            "description": "Done"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The names of the labels"
+          },
+          "403": {
+            "description": "You may not"
           }
         },
         "summary": "What the app needs when it starts"
@@ -29,20 +55,33 @@
         "operationId": "getThread",
         "parameters": [
           {
+            "description": "The thread",
             "example": "18f",
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
+              "maxLength": 64,
               "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thread"
+                }
+              }
+            },
             "description": "The thread"
+          },
+          "404": {
+            "description": "There is no such thread"
           }
-        }
+        },
+        "summary": "One thread"
       }
     },
     "/threads/{id}/secret": {
@@ -50,19 +89,32 @@
         "operationId": "getSecret",
         "parameters": [
           {
+            "description": "The thread",
             "in": "path",
             "name": "id",
             "required": true,
             "schema": {
+              "maxLength": 64,
               "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Nobody asks for this in a test"
+          },
+          "403": {
+            "description": "You may not"
           }
-        }
+        },
+        "summary": "What is secret in a thread"
       }
     },
     "/threads:modify": {
@@ -71,8 +123,12 @@
         "responses": {
           "204": {
             "description": "Done"
+          },
+          "403": {
+            "description": "You may not"
           }
-        }
+        },
+        "summary": "Label threads"
       }
     }
   },

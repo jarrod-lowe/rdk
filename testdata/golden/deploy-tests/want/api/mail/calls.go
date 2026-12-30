@@ -17,12 +17,18 @@ type Calls interface {
 	GetStartup(ctx context.Context, request GetStartupRequest) (GetStartupReply, error)
 
 	// GetThread answers GET /threads/{id}.
+	//
+	// One thread
 	GetThread(ctx context.Context, request GetThreadRequest) (GetThreadReply, error)
 
 	// GetSecret answers GET /threads/{id}/secret.
+	//
+	// What is secret in a thread
 	GetSecret(ctx context.Context, request GetSecretRequest) (GetSecretReply, error)
 
 	// ModifyThreads answers POST /threads:modify.
+	//
+	// Label threads
 	ModifyThreads(ctx context.Context, request ModifyThreadsRequest) (ModifyThreadsReply, error)
 
 	httpapi.Problems
@@ -33,31 +39,47 @@ type GetStartupRequest struct {
 	Caller httpapi.Caller `json:"-"`
 }
 
-// GetStartupReply is an answer to GET /startup: GetStartup200.
+// GetStartupReply is an answer to GET /startup: GetStartup200 or GetStartup403.
 type GetStartupReply interface {
 	replyGetStartup() httpapi.Reply
 }
 
 // GetStartup200 is the answer 200 to GET /startup.
 //
-// Done
+// The names of the labels
 type GetStartup200 struct {
+	Body []string
 }
 
 func (r GetStartup200) replyGetStartup() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.GetStartup200",
-		Status: 200,
+		Schema:      "reply.GetStartup200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// GetStartup403 is the answer 403 to GET /startup.
+//
+// You may not
+type GetStartup403 struct {
+}
+
+func (r GetStartup403) replyGetStartup() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.GetStartup403",
+		Status: 403,
 	}
 }
 
 // GetThreadRequest is a request to GET /threads/{id}, checked against the API's document.
 type GetThreadRequest struct {
 	Caller httpapi.Caller `json:"-"`
-	Id     string
+	// The thread
+	Id string
 }
 
-// GetThreadReply is an answer to GET /threads/{id}: GetThread200.
+// GetThreadReply is an answer to GET /threads/{id}: GetThread200 or GetThread404.
 type GetThreadReply interface {
 	replyGetThread() httpapi.Reply
 }
@@ -66,22 +88,38 @@ type GetThreadReply interface {
 //
 // The thread
 type GetThread200 struct {
+	Body Thread
 }
 
 func (r GetThread200) replyGetThread() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.GetThread200",
-		Status: 200,
+		Schema:      "reply.GetThread200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// GetThread404 is the answer 404 to GET /threads/{id}.
+//
+// There is no such thread
+type GetThread404 struct {
+}
+
+func (r GetThread404) replyGetThread() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.GetThread404",
+		Status: 404,
 	}
 }
 
 // GetSecretRequest is a request to GET /threads/{id}/secret, checked against the API's document.
 type GetSecretRequest struct {
 	Caller httpapi.Caller `json:"-"`
-	Id     string
+	// The thread
+	Id string
 }
 
-// GetSecretReply is an answer to GET /threads/{id}/secret: GetSecret200.
+// GetSecretReply is an answer to GET /threads/{id}/secret: GetSecret200 or GetSecret403.
 type GetSecretReply interface {
 	replyGetSecret() httpapi.Reply
 }
@@ -90,12 +128,27 @@ type GetSecretReply interface {
 //
 // Nobody asks for this in a test
 type GetSecret200 struct {
+	Body string
 }
 
 func (r GetSecret200) replyGetSecret() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.GetSecret200",
-		Status: 200,
+		Schema:      "reply.GetSecret200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// GetSecret403 is the answer 403 to GET /threads/{id}/secret.
+//
+// You may not
+type GetSecret403 struct {
+}
+
+func (r GetSecret403) replyGetSecret() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.GetSecret403",
+		Status: 403,
 	}
 }
 
@@ -104,7 +157,7 @@ type ModifyThreadsRequest struct {
 	Caller httpapi.Caller `json:"-"`
 }
 
-// ModifyThreadsReply is an answer to POST /threads:modify: ModifyThreads204.
+// ModifyThreadsReply is an answer to POST /threads:modify: ModifyThreads204 or ModifyThreads403.
 type ModifyThreadsReply interface {
 	replyModifyThreads() httpapi.Reply
 }
@@ -119,5 +172,18 @@ func (r ModifyThreads204) replyModifyThreads() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ModifyThreads204",
 		Status: 204,
+	}
+}
+
+// ModifyThreads403 is the answer 403 to POST /threads:modify.
+//
+// You may not
+type ModifyThreads403 struct {
+}
+
+func (r ModifyThreads403) replyModifyThreads() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.ModifyThreads403",
+		Status: 403,
 	}
 }
