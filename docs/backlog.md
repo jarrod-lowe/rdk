@@ -498,19 +498,25 @@ For a queue in custom Terraform, or a change to the kind:
 
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
-- **A domain name (W8, part 2 of DD-66).** It is to come from a [`dns-zone`](#domain-names-what-is-left). The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
+- **A second name that redirects (DD-66),** such as `www.example.com` to `example.com`.
+- **An HTTPS record in DNS,** which lets a browser use HTTP/3 from its first visit to a site with a name of its own.
+- **Filling in a site's address** where an API, a bucket or a login client has to allow it. Today it is written by hand, and a new name has to be added there first.
 - **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#in-prod-testing-tests-that-run-all-the-time).
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 
 ## Domain names: what is left
 
-`kind: dns-zone` (DD-55) gives a user pool a login address of its own. Not done:
+`kind: dns-zone` (DD-55, DD-66) gives a user pool or a CDN an address of its own. Not done:
 
 - **A live test in AWS.** It has to show whether a pool takes the name for its passkeys before the custom domain exists, whether the certificate in
   `us-east-1` gets the project's tags, and how long Cognito holds an old certificate.
 - **`managed` zones (part 2)**, which `bootstrap.sh` makes.
-- **Names for HTTP APIs (part 3)**, and for CDNs after that.
+- **Names for HTTP APIs (part 3)**.
+- **A name out of one environment only.** A zone with records can't become `none`, and to remove a connection removes the name everywhere.
+- **Post-quantum encryption for APIs and login pages.** A CDN has it by itself. An HTTP API takes only the policy `TLS_1_2`, as
+  [AWS's post-quantum policies are for REST APIs only](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-custom-domain-tls-version.html). Terraform's provider
+  [can't set the security policy of a Cognito domain](https://github.com/hashicorp/terraform-provider-aws/issues/48731). So the one waits for AWS, and the other for the provider.
 - **`by-hand`**, where rdk lists the records and waits; a script of the project's; NS and DNSSEC records in a parent zone; and moving a name to another zone.
 - **Names in `rdk explain`**, with where each full name came from.
 
