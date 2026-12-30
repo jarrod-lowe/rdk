@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+typeScriptSection(envs, typeScriptApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs))+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), publishedApps(defs))+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -164,6 +164,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs)
 	pipe.Fetched, pipe.TestLoginPools, pipe.TypeScript = namesOf[kind.Fetcher](defs), testLoginPools(defs), typeScriptApps(defs)
+	pipe.PublishedApps = publishedApps(defs)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
 	}

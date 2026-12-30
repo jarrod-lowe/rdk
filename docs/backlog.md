@@ -497,7 +497,7 @@ For a queue in custom Terraform, or a change to the kind:
 
 - **A domain name (W8).** The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
 - **Alarms and a dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so they need a second alarm topic there.
-- **Putting files in the bucket (W2)**, and emptying the cache.
+- **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 
 ## Alarms: what is left
@@ -629,12 +629,16 @@ hold the same values.
 
 ## Web apps in TypeScript: what is left
 
-**Why.** `kind: typescript` (DD-52) checks, tests and builds an app. These are left out of its first version.
+**Why.** `kind: typescript` (DD-52) checks, tests, builds and publishes (DD-59) an app. These are left out of its first version.
 
 - **Calls to an API from `typescript.sh dev`.** A page at `localhost` cannot call the API of an environment, unless that allows it (CORS). A relay to
   one address that the definition names could pass them on. That gives package code its first way out, so it needs a design.
 - **The service worker in `typescript.sh dev`.** Only a build makes it.
-- **Publishing it** to a bucket, and tests in a real browser on every push. For the browser's cache, a service worker needs a list of the files that were built.
+- **Tests in a real browser** on every push.
+- **A list of the files that were built,** for a service worker that puts them in the browser's cache.
+- **Settings of an app that differ between environments (W3),** such as the address of its API. Every environment gets the same build (DD-59).
+- **Other files in the bucket of an app.** It is the app's alone. A list of folders to leave alone could let in files that people upload.
+- **Going back without a new build.** It is a revert in a pull request, so it takes as long as any deployment.
 - **Dependabot for the app's packages.** Until then a person runs `typescript.sh update`. Dependabot would have to make the lock file just as rdk's pnpm
   does, or the check refuses it.
 - **Plugins of Vite or the linter, and more than one page in an app.** Both need settings of the project's own, and a plugin is package code

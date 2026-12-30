@@ -268,6 +268,10 @@ const (
 	CodeCDNBucket  = "cdn-bucket"
 	CodeCDNStorage = "cdn-storage"
 
+	CodeAppBucketShared  = "app-bucket-shared"
+	CodeAppBucketWritten = "app-bucket-written"
+	CodeAppBucketRemoves = "app-bucket-removes"
+
 	CodeCORSOrigin = "cors-origin"
 
 	CodeAlarmTooSoon = "alarm-too-soon"
@@ -330,6 +334,7 @@ var all = []string{
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodeCDNBucket, CodeCDNStorage,
+	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves,
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodeDashboardSecond, CodeDashboardEmpty,

@@ -164,7 +164,8 @@ func (Kind) Catalogue() (title, item, text string) { return "CDNs", "CDN", catal
 const catalogueText = "Each CDN serves the files of one bucket to everyone, over HTTPS. Its address ends in `cloudfront.net`. To\n" +
 	"find it, open **Distributions** in the CloudFront console, and look for the description.\n\n" +
 	"A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.\n" +
-	"So upload `index.html`, and whatever else changes under the same name, with `Cache-Control: no-cache`.\n\n" +
+	"The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give\n" +
+	"`index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.\n\n" +
 	"AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the\n" +
 	"AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its\n" +
 	"firewall are then there, and are charged by use, about US$6 a month or more. So choose `plan: pay-as-you-go`\n" +
