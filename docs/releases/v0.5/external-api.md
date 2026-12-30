@@ -2,4 +2,4 @@
 
   **A new command, `rdk fetch`, keeps a copy of the document in `rdk-fetched/`,** which you commit. `rdk apply` still never uses the network. `rdk fetch --check` compares the copies with the documents as they are now. The pipeline runs it for each pull request: the check fails if a call that you name has changed or gone, and only warns of anything else. A `deploy-tests` that connects to such an API gets one test more, which does the same with the document of each environment after a deployment.
 
-  Nothing that is deployed changes without such a definition, and it needs no new bootstrap beside the one for `/openapi.json`. The README has an example, with the Go code of a client. This has not run in AWS yet.
+  Nothing that is deployed changes without such a definition, and it needs no new bootstrap beside the one for `/openapi.json`. The README has an example, with the Go code of a client.

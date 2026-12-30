@@ -568,7 +568,7 @@ of the removal too.
 
 **What it touches.**
 
-- **The live test,** which is planned in `docs/superpowers/specs/2026-12-30-external-apis-design.md`.
+- **A file in a private repository, and the check in a real pull request,** which the live test did not cover.
 - **A login for the check on pull requests,** so that it can read a document in another private repository. The job has no secrets on purpose, as
   it runs what a pull request says.
 - **Branch names with a slash** in an address on github.com. The address does not say where the name ends.

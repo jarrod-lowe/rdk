@@ -169,16 +169,36 @@ from 7,399 to 7,406 of 10,240 characters. `CUSTOM` is still refused.
 
 ## The live test
 
+<<<<<<< HEAD
 Planned, and not run yet, before this is marked ready: two projects with `dev` and `prod`, in an account for tests.
+=======
+It ran on 2026-12-30 in an account for tests, with two projects that each had `dev` and `prod`: a server and a client. The real deploy roles made
+and deleted everything. It was not through GitHub Actions, and the state was local. It showed that:
+>>>>>>> claude/project-thread-mwcdxz
 
-It passes when:
+- `dev`'s roles, the function's and the tests', get an answer from `dev`'s API. They are refused by every call of `prod`'s API, by the calls that weren't named, and by another
+  `type`. The same holds for `prod`.
+- `/openapi.json` answers without signing in, with the same bytes as the file in the repository. Every other route refuses a request that isn't signed.
+- Of 337 requests for the document in 9 seconds, 20 were answered and 317 got 429. The 12 signed calls to another route meanwhile were all answered.
+- An API that was there already gets the route in one apply, which changes only the stage and the function beside it. A new API gets it in its first apply. The pipeline stops before that
+  if the roles are of version 13.
+- The apply role makes and deletes an open route on its own API. It is refused `CUSTOM`, and any route on `prod`'s API or on another project's.
+- A client's plan and apply stop while the server isn't published, and name the two parameters. The plan stops too once the server has gone, and the client can still be removed.
+- When a call that the client names changed, `rdk fetch --check` and the client's tests failed, and named only that call. Another call that changed was a warning. They passed again after `rdk fetch` and
+  `rdk apply`.
 
+<<<<<<< HEAD
 - `dev`'s role gets an answer from `dev`'s API.
 - The same role is refused by `prod`'s API, by a call that wasn't named, and by another `type`.
 - `/openapi.json` answers without signing in, and every other route still refuses that. A flood of requests for it doesn't slow the other calls. A changed call fails the client's tests.
 - A missing API stops the plan. The definition can still be removed, and the project destroyed.
 - `rdk fetch` reads a file in a private repository through `gh`, and the check on a pull request says that it was not compared.
 - The real deploy roles make and delete everything.
+=======
+`rdk fetch` also read a file through `gh`, in a public repository.
+
+Not tested: a file in a private repository, the check in a real pull request, and a deployment through GitHub Actions.
+>>>>>>> claude/project-thread-mwcdxz
 
 ## Left for later
 

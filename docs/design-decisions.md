@@ -2748,7 +2748,8 @@ The document that every API publishes:
   same bytes. rdk reads it back before it is used.
 - **rdk's code answers it before it looks at anything else:** in the function that has the document's first call, before the check of a
   caller, `limits` and any method of the user's. So there is no new function, and it asks AWS for nothing.
-- **It has a throttle of its own**, 1 a second and 10 at one moment, as anyone could use up the API's otherwise.
+- **It has a throttle of its own**, 1 a second and 10 at one moment, as anyone could use up the API's otherwise. In AWS, a flood of the document
+  got 429 by that limit, while signed calls to another route were all answered.
 - **The deploy role may make open routes, and AWS cannot limit that to a path.** IAM is shown a route's type of check and not its path. So what
   keeps every other route closed is `rdk apply`, which refuses a call without a check, the Go code that makes the Terraform, and the module,
   which has the one open route as a resource of its own and stops the plan for any other. For Terraform of a project's own there is only
@@ -2786,8 +2787,7 @@ every API has the route.
 
 **Residual risk / still open.**
 
-- **The live test in AWS is still to come.** The design lists what it has to show. Not measured: that a route's own throttle leaves the API's
-  alone, and how AWS takes the route and its settings in one apply.
+- **Not tested in AWS:** a deployment through GitHub Actions. The design says what the live test showed.
 - **A project's own Terraform can open a route** without an administrator's approval.
 - **Anyone who finds an API's address can see which calls it has**, though not make them.
 - **A flood of requests for the document can use up the function's concurrency** only as far as its throttle lets it, which AWS does not
