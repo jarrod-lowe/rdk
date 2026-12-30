@@ -1,0 +1,201 @@
+# The CDN kind
+
+**Status:** approved on 30 December 2026 (DD-54), and built. **The live test below has not run yet.** It builds on policies
+(`2026-12-27-policies-design.md`), a bucket's own settings (DD-36) and published addresses (DD-43). It covers W4 and W5 of jmail-web's
+requirements.
+
+A kind, `cdn`, serves the files of one `s3-bucket` to everyone over HTTPS, on CloudFront's Free plan.
+
+## The definition
+
+The CDN names the bucket, and the bucket names the CDN. Unless both agree, `rdk apply` stops with an error, so one wrong name can't show
+everyone the files of a bucket that isn't for them.
+
+```yaml
+kind: cdn
+name: site
+description: The web app
+bucket: site-files
+unknown_paths: start-page
+```
+
+```yaml
+kind: s3-bucket
+name: site-files
+description: The web app's files
+served_by: site
+```
+
+| Field of `cdn` | Default | What it is |
+| --- | --- | --- |
+| `bucket` | Required | The bucket whose files are served |
+| `unknown_paths` | `not-found` | What a path that isn't a file gets: `not-found` or `start-page` |
+| `plan` | The policy's: `free` | How it is paid for: `free` or `pay-as-you-go` |
+| `requests_per_address` | The policy's: 2,000 | The most requests that one address may make in 5 minutes, 10 to 2,000,000,000. Free plan only |
+| `deletion_protection` | `true` | Whether a deployment that would delete the CDN is stopped |
+
+A policy can say what a definition leaves out, with values for each type of environment:
+
+```yaml
+kind: policy/cdn
+name: cdns
+description: How CDNs are paid for
+defaults:
+  plan: { default: free, dev: pay-as-you-go }
+```
+
+- A CDN's address can be published for other projects (DD-43), as `url`.
+- A bucket with `served_by` can't be stored as `glacier-instant` in any type of environment, as reading from it costs about 23 times more.
+- These are errors: a CDN whose bucket doesn't name it, a bucket whose CDN serves another one, a name that is no definition or one of another
+  kind, and two CDNs for one bucket.
+
+## What a visitor gets
+
+The rule for paths looks at whether the last part has a dot. A small CloudFront function applies it (`paths.js` in the module), as
+CloudFront's own error pages would also hide a missing script.
+
+| Path | `unknown_paths: start-page` | `unknown_paths: not-found` |
+| --- | --- | --- |
+| `/` | `index.html` | `index.html` |
+| `/app.123.js`, in the bucket | The file | The file |
+| `/app.123.js`, missing | 404 | 404 |
+| `/inbox/42` | `index.html` | 404 |
+| `/docs/` | `index.html` | 404 |
+| `/user/jane.doe` | 404, because of the dot | 404 |
+
+- An encoded dot (`%2E`) or slash (`%2F`) counts as one.
+- **A path that names nothing is always `index.html`:** `//`, `/.`, `/a/..` and the like. S3 would answer a request with no file name with the list of
+  the bucket's files, which the CDN may read.
+- A test runs the function in Node for each of these. CloudFront's own runtime is for the live test.
+
+**Safe headers are always sent, with nothing to set.** They come from AWS's `SecurityHeadersPolicy`:
+
+- Browsers use HTTPS only, for a year after each visit. Plain HTTP is redirected.
+- No other site can show this one inside itself. The site can still frame its own pages.
+- Browsers don't guess file types, and send other sites only the site's address, not the path.
+
+The limits on what a page may load and connect to are not among them. They stay in the start page, as W3 says, and the Free plan doesn't allow
+header policies of our own.
+
+**Caching follows what each file says** (AWS's `CachingOptimized`). A file marked `no-cache` is checked on each visit, so a new start page is
+served at once. A file with no mark can be stale for a day, so W2 must mark every file. Only `GET` and `HEAD` are served, and query strings
+don't reach S3.
+
+**Limits until W8 brings a domain name:** AWS accepts TLS 1.0 and 1.1 on its own `cloudfront.net` addresses, and that can't be changed.
+
+## Cost, and a flood of visitors
+
+**On the Free plan a flood costs nothing at CloudFront,** and an idle CDN costs nothing on either plan. A flood of 100 TB would cost about
+US$9,770 on pay-as-you-go, by our estimate from AWS's prices.
+
+|  | `free` | `pay-as-you-go` |
+| --- | --- | --- |
+| Included each month | 1 million requests, 100 GB | 10 million requests, 1 TB |
+| Going over | No charge. AWS may slow it down | Charged, with no hard limit |
+| How many | 3 for each AWS account, and none in one that is on the AWS Free Tier | 500 |
+| Firewall (WAF) | Required, and included | None, as one costs US$6 to 7.30 a month |
+
+- **S3 still charges for files that CloudFront hasn't cached:** US$0.44 for a million. Made-up file names could cause that, so the firewall
+  blocks an address that passes `requests_per_address`. It counts each IPv6 address by itself, and one visitor can have many.
+- **A fourth Free plan in an account fails in AWS.** rdk can't see other projects' plans, so the README says to choose pay-as-you-go for that
+  environment.
+- **Changing plan** keeps the CDN and its address.
+- **No visitor logs are kept.** The Free plan has none, and they would hold visitors' addresses. The firewall's samples of requests are off for the
+  same reason. Its counts, which have no addresses, are on.
+
+### The order of a change
+
+AWS lets go of neither the firewall nor the CDN while they are on a plan. So the plan starts last and ends first, and a firewall that goes is
+deleted after the CDN has let go of it. The Terraform in the module has this order, and a test applies each change with the real provider
+to an imitation of AWS that refuses any other: from the Free plan to pay-as-you-go and back, new names, and deletion.
+
+## Who can read the bucket
+
+Only this one CDN can read the bucket's files from outside the project. The bucket itself stays closed, so a direct request is refused.
+
+- The bucket's own module adds the permission to its policy, naming the CDN exactly. rdk connects the two, so neither overwrites the other.
+- The CDN may also list the bucket, because S3 otherwise answers 403 and not 404 for a missing file. Visitors can't list it.
+- **The two need each other**, but Terraform has an order for it: the bucket, then the CDN, and then the bucket's policy. For that the CDN gets
+  the bucket's domain name from an output that doesn't wait for the policy, as all the others do. No other definition can refer to it.
+- A new CDN answers 403 for the moment between the last two.
+
+A bucket without `served_by` gets the same as before.
+
+## Removing a CDN
+
+A removed CDN loses its address for good, and AWS has no protection of its own for one. So rdk protects it as it does user pools and queues.
+
+1. Set `deletion_protection: false`, and deploy. This adds the tag `rdk:deletable`.
+2. Remove the definition, and the bucket's `served_by`, and deploy again.
+
+Without step 1, the pipeline stops before it changes anything (`check-deletions.sh`). This matters because Terraform would otherwise end the
+plan and switch the site off before AWS refused to delete it. It covers an `aws_cloudfront_distribution` in Terraform of your own too. As a second
+guard, the deploy role may only delete a CDN with the tag. The plan in the pull request warns of both steps.
+
+## Permissions
+
+Every environment needs a new bootstrap (`RolesVersion` 17). The deploy role can change only its own project's things, with these exceptions,
+where AWS offers no limit:
+
+| Thing | How it is held to the project | What is left open |
+| --- | --- | --- |
+| The CDN | By tags | Both roles can read the settings of a CDN that has no tags |
+| Its function | By name, and by tags when it is made | Making one under any name that is free, with the project's tags |
+| Its firewall | By name and tags |  |
+| Its access to S3 (origin access control) | Can't be | The role could delete another project's, but AWS refuses while it is in use. It gets no right to change one |
+| Its plan | Can't be | The role could cancel another project's Free plan. That site would keep working, but on pay-as-you-go. Or it could put another project's CDN on the Free plan |
+
+The role is never given the actions that approve or upgrade to a paid plan.
+
+What the apply role may do for websites is in a managed policy of its own, `WebPolicy` (`<project>-<environment>-rdk-web`). At the longest names
+that rdk allows:
+
+| Policy | Characters | Before | AWS's limit |
+| --- | --- | --- | --- |
+| `WebPolicy` | 2,540 | None | 6,144 |
+| The apply role's inline policies | 7,570 | 7,399 | 10,240 |
+| The plan role's inline policies | 2,304 | 1,572 | 10,240 |
+| `DeployPolicy` | 3,431 | 3,431 | 6,144 |
+| What both deploy roles may read | 5,136 | 5,136 | 6,144 |
+
+The firewall must be made in `us-east-1`, in the United States, whatever Region the project uses. It holds settings only. CloudFront keeps copies
+of the site's files around the world.
+
+## The live test
+
+**Not run yet.** This is planned for an account for tests, with two environments of one project. It needs its own approval, and should cost up
+to US$0.50, mostly AWS Config's records. It uses two of the account's three Free plans until it is deleted.
+
+1. Each path in the table above gives what it says, and the bucket refuses a direct request.
+2. The headers are there on files, on a 404 and on a blocked request. Another site's frame stays empty in a real browser.
+3. A changed start page is served within a minute.
+4. The firewall and the Free plan are set as the policy says, and the next plan shows no change.
+5. One environment moves to pay-as-you-go and back, with the same address.
+6. One environment's deploy role is refused the other's CDN, function and firewall.
+7. Removing the definition without step 1 is stopped, and the site stays up.
+8. The real deploy role then deletes everything.
+
+What AWS's documentation doesn't say, and only this can show:
+
+- That AWS counts the tags in a request that makes a CDN, a function or a firewall for the permission to tag it.
+- Whether making a plan, or giving a CDN its firewall, needs a permission that isn't in the lists.
+- How AWS checks a role that looks for a CDN or firewall that it has just deleted. A queue's trigger was refused then (DD-44).
+- That AWS lets go of the firewall at once when a Free plan has ended.
+
+## Left for later
+
+- A domain name (W8), which can be added without a new CDN.
+- Alarms and a dashboard (W17). CloudFront's numbers are only in `us-east-1`, so they need a second alarm topic there.
+- Putting files in the bucket (W2). It can use the CDN's `id` to empty its cache.
+- More than one bucket, or an API behind the same address.
+
+## Sources
+
+AWS's pages, read on 30 December 2026:
+
+- [Flat-rate plans](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html) and [pay-as-you-go prices](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/)
+- [Firewall prices](https://aws.amazon.com/waf/pricing/), which change on 1 February 2027
+- [Access to a private bucket](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html)
+- [Managed header policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-response-headers-policies.html) and [cache policies](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-managed-cache-policies.html)
+- [What each CloudFront permission can be limited to](https://servicereference.us-east-1.amazonaws.com/v1/cloudfront/cloudfront.json)
+- [Terraform's Free plan resource](https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.75.0/website/docs/r/pricingplanmanager_subscription.html.markdown)

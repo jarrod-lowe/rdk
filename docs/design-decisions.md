@@ -2806,6 +2806,37 @@ whose rows they are.
 
 ---
 
+## DD-54 — A website from a bucket
+
+**Decision (the user's, 2026-12-30).** `kind: cdn` is a CloudFront distribution that serves the files of one bucket to everyone, over HTTPS. The
+design is `docs/superpowers/specs/2026-12-30-cdn-design.md`.
+
+- **Both definitions name each other**, `bucket` in the CDN's and `served_by` in the bucket's. One wrong name then stops `rdk apply`, and shows
+  nobody a bucket's files.
+- **The bucket's module stays the only owner of the bucket's policy.** It lets in that one distribution. The two modules use each other's outputs,
+  so the CDN gets one that does not wait for the policy.
+- **CloudFront's Free plan is the default**, as a flood then costs nothing there. A policy (`policy/cdn`) can choose pay-as-you-go by type of environment,
+  as AWS allows three Free plans in an account.
+- **A path whose last part has a dot is a file, and any other can be the start page.** A CloudFront function applies that. CloudFront's own error pages
+  would show the start page for a missing script too.
+- **The headers and the cache are AWS's own policies**, with nothing to set. The Free plan takes no others.
+- **`rdk:deletable` is the protection**, as for queues. The pipeline also stops the plan (`check-deletions.sh`), as Terraform would turn the CDN off before
+  AWS refused to delete it.
+- **`RolesVersion` is 17**, with the new managed policy `WebPolicy` (DD-22). 14 to 16 are other changes'.
+
+**Not chosen.** A field of the bucket alone, or of the CDN alone, that opens the bucket. S3's own websites, which have no HTTPS. A firewall on
+pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
+
+**Residual risk / still open.**
+
+- **The live test has not run.** The design lists what only that can show.
+- **AWS cannot hold origin access controls and plans to a project.** The apply role could end another project's Free plan, and that site would then
+  be charged by use.
+- **A fourth Free plan in an account fails in the deployment**, and rdk cannot tell before.
+- **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2847,6 +2878,7 @@ whose rows they are.
 | — An alarm that nobody gets (new) | DD-47: `bootstrap.sh` makes the topic, and the pipeline warns while it has no confirmed subscriber; residual: nothing looks between two runs |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; residual: the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
+| — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |

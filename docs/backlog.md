@@ -463,6 +463,15 @@ For a queue in custom Terraform, or a change to the kind:
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
 
+## CDNs: what is left
+
+`kind: cdn` (DD-54) serves the files of one bucket. Not done:
+
+- **A domain name (W8).** The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
+- **Alarms and a dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so they need a second alarm topic there.
+- **Putting files in the bucket (W2)**, and emptying the cache.
+- **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
+
 ## Alarms: what is left
 
 Alarms (DD-47) are for queues, functions and APIs, and for what functions log. Not done:
