@@ -731,8 +731,6 @@ has no login to AWS today.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 45,390 of the 51,200 bytes that CloudFormation takes inline (with secrets, DD-61, and the alarm of a CDN, DD-65), so what definitions ask for has 5,810. The next kinds
-  take from that. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## TypeScript for AppSync
 

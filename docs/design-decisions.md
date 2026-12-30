@@ -2524,7 +2524,7 @@ goes wrong when something is replaced. To read the other's Terraform state inste
   1,403 characters that were left for what `permissions` add, at the longest names, and projects that fit before would have been refused.
   Now the shared policy is 20 characters shorter than it was. Only a project that opens a path of parameters gets a longer
   one, by one ARN. The two paths may have at most 64 characters, as each is in those policies several times.
-- **A repository's `roles.yaml` has no explanations**, as it was about 300 bytes from the 51,200 that CloudFormation takes in the call. They are
+- **A repository's `roles.yaml` has no explanations**, as it was about 300 bytes from the 51,200 that CloudFormation takes in the call (until DD-68). They are
   in rdk's own copy, and its first line says where. Who asks for each permission, and why, is still in the template and in
   `permissions.json`, as a person reads that before approving. A test compares the two by what they say.
 - **The values are shown in plans.** They are not secret, and a changed address should be seen in a review.
@@ -3266,7 +3266,7 @@ variable that everyone who can see the function can see.
   `DeleteOwnSecrets` is in the apply role's inline policy, as live updates (DD-60) and the dashboard (DD-62) left no room in `DeployPolicy`, and `WebPolicy`'s is for domain names.
 - **Sizes at the longest names:** the apply role's inline policies have 8,801 of 10,240 characters, where they had 8,200. The plan role's own and `DeployPolicy` are as they were.
   The policy for reading has 5,245 of 6,144, where it had 5,079, so what definitions add to it has 899 left. rdk's own part of the boundary has 4,476 of 6,144, where it had 4,095, so a
-  repository's own `access` has 1,668 left. rdk's own `roles.yaml` has 45,415 of 51,200 bytes, where it had 44,045, so 5,785 are left for all that definitions ask for.
+  repository's own `access` has 1,668 left. rdk's own `roles.yaml` has 45,415 of 51,200 bytes, where it had 44,045, so 5,785 are left for all that definitions ask for (until DD-68, which made the limit 1 MB).
 - **The live test in AWS passed** on 2026-12-30, in two environments, with the real deploy roles, and the design lists what it showed. A new value reached the functions after 131 to 312
   seconds. `undo` moves `AWSPREVIOUS` by itself. No KMS permission is needed. The function's policy and the boundary each hold a read to the two stages, alone too.
   The roles had version 24 then, with `DeleteOwnSecrets` in `DeployPolicy`, and reading the settings in a statement of its own in each role. Both moved afterwards. What they allow, and
@@ -3403,7 +3403,7 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
   them no tags, so the name holds them. None may be listed. `DeployPolicy` is at 5,824 of 6,144 characters at the longest names, and `roles.yaml` at 41,969 of
   51,200 bytes. The inline policies of the apply role and the policy for reading are as they were.
 - **`roles.yaml` is indented less.** With live updates (DD-60) and this, it was 45,523 bytes, and a project with many permissions of its own no longer fitted
-  the 51,200. One space for each deep level, and not two, takes off 3,554 bytes and changes nothing of what it says, which a test checks.
+  the 51,200. One space for each deep level, and not two, takes off 3,554 bytes and changes nothing of what it says, which a test checks. (Since DD-68 the limit is 1 MB.)
 
 **Not chosen.**
 
@@ -3524,6 +3524,49 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 - **Any project in the account can read the pool's ID and the app's ID** of a shared login. Neither lets anyone in.
 - **One account only,** as with all that is published.
 - The rest is in the [backlog](backlog.md#tests-in-a-browser-what-is-left).
+
+---
+
+## DD-68 — The roles' template goes through the state bucket, and is read back
+
+**Decision (the user's, 2026-12-30).** `bootstrap.sh` gives CloudFormation each `roles.yaml` from rdk's state bucket, and not in the call itself. Before anything is deployed, it reads back the template that
+CloudFormation has, and stops if that is not the one that the person approved. This is always so, and not only for a long template, so that there is one way to test. The commands in the README do the same.
+
+**Why.** CloudFormation takes 51,200 bytes in a call, and 1 MB from a bucket. The largest golden project was at 50,577, and each new kind adds to every project's template. But others may be able to
+write to a bucket: someone with wide rights in S3 could replace the file after it was sent, and an administrator would then deploy what that person wrote.
+
+- **No new resource.** The account stack makes the bucket, and is deployed first in each region. `account.yaml` stays in the call: it is small, and makes the bucket.
+- **The file is `_rdk/templates/<project>/<stack>.yaml`.** No project can be called `_rdk`. The bucket's policy lets a role with a project's tag write only under
+  `<project>/<environment>/`, whatever else the role is allowed. So no pipeline can change what an administrator deploys next. A test holds both. Each run writes the file again, and never uses one that is
+  there. So one copy for each stack stays, and older versions go after 90 days.
+- **CloudFormation gets the version of the file** (the user's idea), as `?versionId=` in the address, which its user guide describes. The script takes it from the answer to its own upload. Nobody can change a version, so a file
+  that somebody puts in its place is not read, and does not stop the bootstrap either. If S3 names no version, or says `null`, versioning is off, and the script stops.
+- **The template is read back all the same,** as a second check. It asks CloudFormation itself, and does not rest on the address having been understood.
+- **A change set, in calls of our own.** The script makes one, reads its template with `get-template`, compares, and only then executes it. A change set keeps the template that it was made with, so what was
+  compared is what is deployed. It is named by the ARN that AWS gave for it.
+- **Not `aws cloudformation deploy --no-execute-changeset`.** That gives the ARN only inside a text for people, and says "no changes" in one too. It also picks the file's name by its MD5, and uses a file
+  of that name that is already there, unless it gets `--force-upload`. With calls of our own the answers are JSON.
+- **They are compared exactly,** but for line ends after the last line. CloudFormation gives characters outside ASCII back as `?`. To let those pass would let a changed one pass too. So rdk writes them in `roles.yaml` as
+  YAML's escapes, such as `\u00fc`, which say the same. `permissions.json`, which the approver reads, has them as before.
+- **When nothing changes,** CloudFormation makes a change set that failed, and says so. The script then compares the hash of the template that the stack has, its output `TemplateSha256`. Otherwise an
+  older template, put in place of this one, would look like a run where all was well.
+- **A change set that is not executed is deleted,** also after Ctrl-C. Only one that AWS makes in the moment of the Ctrl-C can stay, and nothing executes it. No stack ever is. A new stack stays, empty, as `REVIEW_IN_PROGRESS`, and the next run uses it, as before.
+- **`RolesVersion` and the bucket's profile stay as they are.** `roles.yaml` is the same, byte for byte, unless a definition's text has a character outside ASCII. Then its hash is another one, and the pipeline
+  asks for a bootstrap.
+- **`rdk apply` refuses a template of over 1,000,000 bytes.** IAM's limits on each policy stay, and are reached long before that.
+
+**Not chosen.** Compact JSON: it would save about 7,900 bytes, but nobody could review it, and it would fill up again. A second stack: it would move policies that live projects use. The bucket only for a long template: two
+ways, of which the second is seldom tried. A bucket of its own: one more thing to make, and to remove. Deleting the file after each run: the bucket has versions, so it would stay all the same.
+
+**Residual risk / still open.**
+
+- **The console does not compare.** It sends the file through a bucket of its own, `cf-templates-…`. The README says so.
+- **Whoever can delete versions in the bucket can stop a bootstrap,** by deleting this one in the moment before CloudFormation reads it. So can someone who turns versioning off. Nothing wrong is deployed. Such a person can change every project's state too.
+- **`dns-roles.sh` still sends its template in the call,** as that is small and the same for every project.
+- **The live test in AWS passed** on 2026-12-30, with two environments in one account. CloudFormation gave a template of 45,390 bytes and one of 54,692 back byte for byte, and read the version that was named in the address. A file that was
+  overwritten right after it was sent was ignored, and ours deployed. A wrong template that did reach CloudFormation was refused, for a new stack, for one that was there, and when it was the deployed one, and nothing was executed. When nothing
+  changes, the change set is `FAILED`, with "The submitted information didn't contain changes. Submit different information to create a change set." IAM's simulator refuses a project's roles the prefix.
+- **Not tested:** that CloudFormation gives characters outside ASCII back as `?`. The template has none, so nothing depends on it. An escape does reach IAM as the character.
 
 ---
 

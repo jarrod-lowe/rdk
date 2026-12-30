@@ -49,7 +49,7 @@ var (
 // carriesOn fails the test unless the script did all else that it does, and asked nobody's name.
 func carriesOn(t *testing.T, name string, r result) {
 	t.Helper()
-	if r.code != 0 || strings.Count(r.calls, firstDeploy) != 3 || !strings.Contains(r.stdout, "is complete") {
+	if r.code != 0 || deployed(r.calls) != 3 || !strings.Contains(r.stdout, "is complete") {
 		t.Errorf("%s: exit %d:\n%s\n%s", name, r.code, r.stdout+r.stderr, r.calls)
 	}
 	if strings.Contains(r.calls, "list-subscriptions") || strings.Contains(r.calls, "get-subscription") {
@@ -88,7 +88,7 @@ func TestScriptRemovesTheOldTopicAfterAYes(t *testing.T) {
 		if first := strings.Index(r.stdout, ": deploying"); first < strings.Index(r.stdout, theQuestion) {
 			t.Errorf("%s: the question comes after a change:\n%s", name, r.stdout)
 		}
-		if strings.LastIndex(r.calls, alarmsCall) < strings.LastIndex(r.calls, firstDeploy) {
+		if strings.LastIndex(r.calls, alarmsCall) < strings.LastIndex(r.calls, rolesDeploy) {
 			t.Errorf("%s: it does not look at the alarms again:\n%s", name, r.calls)
 		}
 	}
