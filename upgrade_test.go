@@ -37,6 +37,7 @@ const previousRdk = "v0.5.13"
 var notReadByThePreviousRdk = map[string]string{
 	"cdn":          "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
 	"cors":         "a bucket's `cors_origins` is new",
+	"dashboard":    "the kind `dashboard` is new",
 	"open-call":    "a call that is open to anyone is new",
 	"pool-details": "a connection's `apps` is new",
 	"typescript":   "the kind `typescript` is new",
