@@ -1249,7 +1249,7 @@ The function gets these variables, with the values of the environment that it is
 - **None of this is secret,** and the function may do nothing in the pool: it cannot see people, or change anything.
 - **The names begin with the pool's.** A dash in the name of a pool or an app is an underscore.
 - **They count towards the 4 KB** that Lambda allows for all variables of a function.
-- **A function cannot have a test login.** Only [the tests after a deployment](#let-the-tests-log-in) can.
+- **A function cannot have a test login.** Only [the tests after a deployment](#let-the-tests-log-in) can, and [those in a browser](#log-in-to-the-site).
 - **A module of yours can connect in the same way,** and gets the values in `var.people`, such as `var.people.web_client_id`.
 
 ### How long a login lasts
@@ -1575,18 +1575,16 @@ test("a thread opens", async ({ page, environment, problems }) => {
 
 - **The pipeline runs them beside the [tests of the API](#test-what-was-deployed),** after it has deployed each environment. If they fail in `dev` or `stage`,
   production is not deployed. In production a failure undoes nothing, and marks the run as failed.
-- **`rdk.ts` has all that `@playwright/test` has,** and two things more. `environment` has the `name` and the `type` of the environment. `problems()` waits until
+- **`rdk.ts` has all that `@playwright/test` has,** and three things more. One is for [logging in](#log-in-to-the-site). `environment` has the `name` and the `type` of the environment. `problems()` waits until
   the page is quiet, and lists what went wrong in it. Playwright comes with rdk, and the tests can use no other package.
 - **A test that fails is tried once more.** If it then passes, the log has a warning, and the deployment goes on.
-- **They run in a container with no network and no credentials.** A small relay in another container passes connections to two places only: the site, and the
+- **They run in a container with no network, and no credentials of AWS or GitHub.** A small relay in another container passes connections to two places only: the site, and the
   `settings_allowed_addresses` of [the app](#settings-that-differ-between-environments) that it serves. The log names every other host that was asked for.
   Only the host and the port count, and not the path, as the relay cannot see that.
 - **Only text comes out:** what passed, and what was wrong. There are no pictures and no traces in the pipeline, as anyone can read those of a public repository.
-- **They have 15 minutes for each environment.** The job fails if there are no tests, or if all of them were skipped, but for
+- **The tests of a definition have 10 minutes,** and the job has 30 for each environment. The job fails if there are no tests, or if all of them were skipped, but for
   production, where that is allowed.
 - **`ts-lint` checks their format and their types,** and `rdk-managed/pipeline/typescript.sh format browser-tests/pages` corrects the format.
-
-They cannot log in yet. That is being built.
 
 They run from your own computer too, with Docker Desktop, Colima or Podman. The first time, it downloads the browser, which is about 1 GB. Your AWS
 login is used only to read the address of the site:
@@ -1596,6 +1594,44 @@ rdk-managed/pipeline/browser-tests.sh dev --screenshots
 ```
 
 `--screenshots` keeps a picture of each failure in `.rdk/browser-tests/pages/`, which git ignores.
+
+### Log in to the site
+
+Give the user pool [a test login](#let-the-tests-log-in), and connect the tests to it too, as in `rdk/members.yaml`:
+
+```yaml
+kind: browser-tests
+name: members
+description: Checks what the site shows to someone who logs in
+connections:
+  site: [{}]
+  people: [{ test_login: tester }]
+```
+
+`rdk apply` then writes a second test, `browser-tests/members/logs-in.spec.ts`. It is skipped until you have said in it which button to press, and what the page
+shows to someone who is logged in. A comment at each place says what to change.
+
+A test that logs in asks for `login`. When the app sends the browser to Cognito's login pages, rdk answers in their place, inside the container, and sends it
+straight back. From there on all is real: your app's own code gets the token, and calls the real API with it.
+
+```ts
+test("my threads are there", async ({ page, login }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("list", { name: "Threads" })).toBeVisible();
+});
+```
+
+- **The app has to log in with a code and PKCE** (S256), as Cognito asks of an app without a secret. rdk checks what Cognito would. If it refuses something, the log says what.
+- **The access token is that of the test login.** It has its scopes, whatever the app asks for, and belongs to an app and not to a person. The API gets the same `Login` as from
+  [the other tests](#let-the-tests-log-in).
+- **The ID token has no signature,** and no name or email address. An app that checks the signature cannot be tested in this way.
+- **These are not tested:** Cognito's own pages, passkeys, and whether the app's `return_to` and `log_out_to` are right. Look at those yourself after a change.
+- **A test that asks for `login` is skipped where test logins are off,** as in production by default. The others run.
+- **The token is in the container for the tests, and good for 15 minutes.** The AWS login that gets it is not in there. rdk takes the token out of all that comes out of the container. Print it nowhere all the
+  same. **A picture of `--screenshots` can show it,** if the page does.
+- **Give these tests a login of their own.** Tests that share one wait for each other, for minutes.
+- **On your own computer** this needs Go, and an AWS login that may also add, list and delete the secrets of the pool's apps.
 
 ## Use an AI model
 
