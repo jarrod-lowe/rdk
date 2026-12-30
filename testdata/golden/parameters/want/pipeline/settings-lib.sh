@@ -156,8 +156,12 @@ mark_problems() {
       | "this is no mark of rdk'"'"'s: \(.). There are {{settings_file}}, and {{settings.<field>}} with only letters, digits, _ and - in the names of fields")'
 }
 
-# page_marks <index.html> prints the marks that a page has, each once.
-page_marks() { jq -n -r --rawfile page "$1" "$settings_defs"'$page | marks[]'; }
+# lost_marks <index.html> <built index.html> prints the marks that are fewer times in the built page.
+# Vite moves a script of the page into a file of its own, where nothing would fill in a mark.
+lost_marks() {
+  jq -n -r --rawfile page "$1" --rawfile built "$2" "$settings_defs"'
+    $page | marks[] | . as $mark | select(($page | split($mark) | length) > ($built | split($mark) | length))'
+}
 
 # filled_page <index.html> <settings> <address of the settings> prints the page with its marks filled
 # in. mark_problems comes first.

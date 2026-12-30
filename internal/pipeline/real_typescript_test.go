@@ -360,9 +360,12 @@ func TestRealSettings(t *testing.T) {
 
 	// Vite puts such a script in a file of its own, where nothing is filled in.
 	source := s.file(filepath.Join(s.repo, "typescript/web/index.html"))
-	s.write("typescript/web/index.html", replaceOnce(t, source, "  </head>", "    <script type=\"module\">console.log(\"{{settings.login.client_id}}\");</script>\n  </head>"))
-	if code, out := s.run("typescript.sh", "build"); code == 0 || !strings.Contains(out, "the build of web changed these marks in index.html, so that the deploy could not fill them in: {{settings.login.client_id}}.") {
-		t.Errorf("%d\n%s", code, out)
+	// A mark that a meta element has too is as lost.
+	for _, mark := range []string{"{{settings.login.client_id}}", "{{settings.api}}"} {
+		s.write("typescript/web/index.html", replaceOnce(t, source, "  </head>", "    <script type=\"module\">console.log(\""+mark+"\");</script>\n  </head>"))
+		if code, out := s.run("typescript.sh", "build"); code == 0 || !strings.Contains(out, "the build of web changed these marks in index.html, so that the deploy could not fill them in: "+mark+". It moves a script") {
+			t.Errorf("%s: %d\n%s", mark, code, out)
+		}
 	}
 }
 

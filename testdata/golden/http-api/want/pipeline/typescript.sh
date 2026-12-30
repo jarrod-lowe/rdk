@@ -151,7 +151,7 @@ format_app() {
 # build_app <app> builds it in the box, and the service worker in another, as that has to be one
 # file, whose name stays. Then it copies out what they made.
 build_app() {
-  local app=$1 dir=$work/app-$1 marks lost
+  local app=$1 dir=$work/app-$1 lost
   check_packages "$app"
   stage_app "$app" "$dir"
   mkdir -- "$work/out-$app"
@@ -162,9 +162,8 @@ build_app() {
       stop "the build of the service worker of $app failed: see above"
   fi
   if has_settings "$app" && [ -f "$work/out-$app/index.html" ] && [ ! -L "$work/out-$app/index.html" ]; then
-    marks=$(page_marks "$work/out-$app/index.html")
-    lost=$(page_marks "typescript/$app/index.html" | { grep -vxF -- "$marks" || true; })
-    [ -z "$lost" ] || stop "the build of $app changed these marks in index.html, so that the deploy could not fill them in: ${lost//$'\n'/, }. The content of a meta element is a place where they stay"
+    lost=$(lost_marks "typescript/$app/index.html" "$work/out-$app/index.html")
+    [ -z "$lost" ] || stop "the build of $app changed these marks in index.html, so that the deploy could not fill them in: ${lost//$'\n'/, }. It moves a script out of index.html, and what is in it. The content of a meta element is a place where they stay"
   fi
   rm -rf -- ".rdk/typescript/$app"
   copy_out "$work/out-$app" ".rdk/typescript/$app"

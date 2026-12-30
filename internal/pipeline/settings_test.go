@@ -801,3 +801,24 @@ func TestThePlanSaysWhatSettingsChange(t *testing.T) {
 		t.Errorf("%d, %d characters\n%.3000s", code, len(out), out)
 	}
 }
+
+// A build has to leave each mark as often as the page has it.
+func TestMarksThatABuildLost(t *testing.T) {
+	t.Parallel()
+	s := newSandbox(t, sample())
+	const a, b = "{{settings.a}}", "{{settings_file}}"
+	for name, tt := range map[string]struct{ page, built, want string }{
+		"none":            {"x", "x", ""},
+		"all there":       {a + " " + a + b, b + a + a, ""},
+		"more than there": {a, a + a, ""},
+		"one is gone":     {a + b, b, a},
+		"one of two":      {a + " " + a, a, a},
+		"both":            {a + b, "", a + "\n" + b},
+	} {
+		s.write("page.html", tt.page)
+		s.write("built.html", tt.built)
+		if code, out := s.settingsLib("lost_marks page.html built.html\n"); code != 0 || strings.TrimSuffix(out, "\n") != tt.want {
+			t.Errorf("%s: %d %q", name, code, out)
+		}
+	}
+}
