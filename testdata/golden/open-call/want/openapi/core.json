@@ -1,0 +1,191 @@
+{
+  "components": {
+    "responses": {
+      "TooMany": {
+        "content": {
+          "application/json": {
+            "example": {
+              "message": "Too Many Requests"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Message"
+            }
+          }
+        },
+        "description": "Too many calls at once. Try again later"
+      }
+    },
+    "schemas": {
+      "Client": {
+        "description": "How one app logs people in",
+        "example": {
+          "login": "https://login.acme.test"
+        },
+        "properties": {
+          "login": {
+            "example": "https://login.acme.test",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "login"
+        ],
+        "type": "object"
+      },
+      "Message": {
+        "description": "What AWS answers by itself",
+        "example": {
+          "message": "Too Many Requests"
+        },
+        "properties": {
+          "message": {
+            "example": "Too Many Requests",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "description": "Signed by a role of AWS",
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Acme",
+      "url": "https://acme.test/help"
+    },
+    "description": "What the app asks for",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
+    "title": "Core",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/clients/{name}": {
+      "get": {
+        "operationId": "getClient",
+        "parameters": [
+          {
+            "description": "The app",
+            "example": "web",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 20,
+              "pattern": "^[a-z]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "login": "https://login.acme.test"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            },
+            "description": "Where people log in"
+          },
+          "404": {
+            "description": "There is no such app"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "security": [],
+        "summary": "How an app logs people in",
+        "tags": [
+          "app"
+        ]
+      }
+    },
+    "/errors": {
+      "post": {
+        "operationId": "reportError",
+        "responses": {
+          "204": {
+            "description": "Thank you"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "security": [],
+        "summary": "Say that the app broke",
+        "tags": [
+          "app"
+        ]
+      }
+    },
+    "/startup": {
+      "get": {
+        "operationId": "getStartup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": [
+                  "inbox"
+                ],
+                "schema": {
+                  "items": {
+                    "pattern": "^[a-z]+$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The names of the labels"
+          },
+          "403": {
+            "description": "You may not make this call"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "What the app needs when it starts",
+        "tags": [
+          "app"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://core.acme.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "The app itself",
+      "name": "app"
+    }
+  ]
+}
