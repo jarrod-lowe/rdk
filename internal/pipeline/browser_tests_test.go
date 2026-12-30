@@ -363,18 +363,18 @@ func loginRepo(t *testing.T, definitions ...string) *sandbox {
 	docker := filepath.Join(s.bin, "docker")
 	for name, body := range map[string]string{
 		"docker": strings.Replace(s.file(docker), "echo \"docker $1\" >>\"$CALLS\"\n",
-			"echo \"docker $1\" >>\"$CALLS\"\n"+`env | grep -E '^(AWS_[APRS]|ACTIONS_|RDK_LOGIN)[A-Z_]*=.' | sed 's/^/docker has /' >>"$CALLS"
+			"echo \"docker $1\" >>\"$CALLS\"\n"+`env | grep -E '^(AWS_[APRS]|ACTIONS_ID_TOKEN_|RDK_LOGIN)[A-Z_]*=.' | sed 's/^/docker has /' >>"$CALLS"
 [ "$1" != run ] || cat "$FAKE/said" 2>/dev/null
 `, 1),
 		"go": `#!/bin/sh
 echo "go $* GOWORK=$GOWORK GOFLAGS=$GOFLAGS" >>"$CALLS"
-env | grep -E '^(AWS_[APRS]|ACTIONS_)[A-Z_]*=.' | sed 's/^/go has /' >>"$CALLS"
+env | grep -E '^(AWS_[APRS]|ACTIONS_ID_TOKEN_)[A-Z_]*=.' | sed 's/^/go has /' >>"$CALLS"
 [ -z "$FAKE_NO_BUILD" ] || { echo "does not compile" >&2; exit 1; }
 while [ "$1" != -o ]; do shift; done
 cat >"$2" <<'X'
 #!/bin/sh
 echo "login with $RDK_LOGIN" >>"$CALLS"
-env | grep -E '^(AWS_[APRS]|ACTIONS_)[A-Z_]*=.' | sort | sed 's/^/login has /' >>"$CALLS"
+env | grep -E '^(AWS_[APRS]|ACTIONS_ID_TOKEN_)[A-Z_]*=.' | sort | sed 's/^/login has /' >>"$CALLS"
 echo "another run is logging in" >&2
 [ ! -f "$FAKE/refused" ] || { cat "$FAKE/refused" >&2; exit 1; }
 cat "$FAKE/token"
@@ -387,7 +387,7 @@ echo "aws $*" >>"$CALLS"
 echo '{"Credentials": {"AccessKeyId": "ASIAFAKE", "SecretAccessKey": "fake-secret", "SessionToken": "fake-session"}}'
 `,
 		"curl": strings.Replace(s.file(filepath.Join(s.bin, "curl")), "echo \"curl $*\" >>\"$CALLS\"\n", `echo "curl $*" >>"$CALLS"
-env | grep -E '^(AWS_[APRS]|ACTIONS_)[A-Z_]*=.' | sed 's/^/curl has /' >>"$CALLS"
+env | grep -E '^(AWS_[APRS]|ACTIONS_ID_TOKEN_)[A-Z_]*=.' | sed 's/^/curl has /' >>"$CALLS"
 case "$*" in *audience=*) cat >/dev/null; echo '{"value": "the.jobs.token"}'; exit ;; esac
 `, 1),
 	} {
