@@ -1,5 +1,9 @@
 [
   {
+    "ParameterKey": "AlarmTopic",
+    "ParameterValue": ""
+  },
+  {
     "ParameterKey": "ApplyRoleName",
     "ParameterValue": "acme-prod-rdk-apply"
   },

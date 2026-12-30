@@ -193,7 +193,7 @@ func apiRoot(t *testing.T, inputs jsonMap) string {
 	untagged := provider()
 	untagged["alias"] = "untagged"
 	call := jsonMap{"source": "./api", "providers": jsonMap{"aws": "aws", "aws.untagged": "aws.untagged"}, "name": "demo-dev-api", "description": "d", "log_group_name": "l",
-		"errors_alarm_name": "demo-dev-api-errors", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}
+		"errors_alarm_name": "demo-dev-api-errors", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call"}
 	for name, v := range inputs {
 		call[name] = v
 	}

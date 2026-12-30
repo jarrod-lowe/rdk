@@ -211,7 +211,7 @@ mock_provider "aws" {
 }
 
 variables {
-  deployment = { account = "111111111111", region = "ap-southeast-2", alarm_topic = "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms" }
+  deployment = { account = "111111111111", region = "ap-southeast-2", alarm_topic = "arn:aws:sns:ap-southeast-2:111111111111:on-call" }
 }
 
 run "stack" {

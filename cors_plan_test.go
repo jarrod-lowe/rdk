@@ -26,7 +26,7 @@ func TestTheWebPagesInThePlan(t *testing.T) {
 	writeFiles(t, dir, map[string]string{
 		"test_override.tf.json":      sizesOverride,
 		"providers_override.tf.json": `{"provider": {"aws": [{"alias": "untagged", "access_key": "none", "secret_key": "none", "skip_credentials_validation": true, "skip_metadata_api_check": true, "max_retries": 1}]}}`,
-		"deployment.json":            `{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}`,
+		"deployment.json":            `{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call"}}`,
 	})
 	initTerraform(t, tf, dir)
 	everywhere := []string{"https://admin.example.com:8443", "https://app.example.com"}

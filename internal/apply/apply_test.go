@@ -65,6 +65,40 @@ func TestRunMaterializesManagedTree(t *testing.T) {
 	}
 }
 
+// An older rdk wrote a template for a topic of its own (DD-58). The next apply takes it away.
+func TestRunRemovesTheTemplateForAlarms(t *testing.T) {
+	store, root := setupRepo(t)
+	for name, body := range map[string]string{
+		"dev.yaml": envYAML("dev", "dev", "dev"),
+		"deployments/github.com/acme-org/demo.yaml": depFile(map[string]string{"dev": "111111111111"}, map[string]string{"dev": sydney}, ""),
+	} {
+		p := filepath.Join(root, "rdk", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Run(store, "v"); err != nil {
+		t.Fatal(err)
+	}
+	account := filepath.Join(root, "rdk-managed", "bootstrap", "dev")
+	if _, err := os.Stat(filepath.Join(account, "roles.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	template := filepath.Join(account, "alarms.yaml")
+	if err := os.WriteFile(template, []byte("Resources: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(store, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(template); !os.IsNotExist(err) {
+		t.Errorf("alarms.yaml is still there: %v", err)
+	}
+}
+
 func TestRunReplacesStrayManagedFiles(t *testing.T) {
 	store, root := setupRepo(t)
 	if _, err := Run(store, "v"); err != nil {

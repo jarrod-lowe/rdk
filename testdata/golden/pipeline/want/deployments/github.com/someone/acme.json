@@ -33,12 +33,13 @@
     "dev": {
       "account": "333333333333",
       "account_name": "workloads-dev",
-      "alarm_topic": "arn:aws:sns:eu-west-1:333333333333:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::333333333333:role/acme-dev-rdk-apply",
       "plan_role_arn": "arn:aws:iam::333333333333:role/acme-dev-rdk-plan",
       "region": "eu-west-1",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "acme-dev-rdk-apply",
         "BoundaryPolicyName": "acme-dev-rdk-boundary",
         "DeployPolicyName": "acme-dev-rdk-deploy",
@@ -62,7 +63,7 @@
     "prod": {
       "account": "444444444444",
       "account_name": "workloads-prod",
-      "alarm_topic": "arn:aws:sns:eu-west-2:444444444444:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::444444444444:role/acme-prod-rdk-apply",
       "plan_role_arn": "arn:aws:iam::444444444444:role/acme-prod-rdk-plan",
       "region": "eu-west-2",
@@ -70,6 +71,7 @@
         "someone-else"
       ],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "acme-prod-rdk-apply",
         "BoundaryPolicyName": "acme-prod-rdk-boundary",
         "DeployPolicyName": "acme-prod-rdk-deploy",
@@ -93,12 +95,13 @@
     "stage": {
       "account": "333333333333",
       "account_name": "workloads-dev",
-      "alarm_topic": "arn:aws:sns:eu-west-1:333333333333:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::333333333333:role/acme-stage-rdk-apply",
       "plan_role_arn": "arn:aws:iam::333333333333:role/acme-stage-rdk-plan",
       "region": "eu-west-1",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "acme-stage-rdk-apply",
         "BoundaryPolicyName": "acme-stage-rdk-boundary",
         "DeployPolicyName": "acme-stage-rdk-deploy",
