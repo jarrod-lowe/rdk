@@ -96,8 +96,10 @@
       "source_arn": "${module.on-upload.source_arn}"
     },
     "thumbnailer": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Makes thumbnails of uploaded images,\n\"small\" \u0026 'large' (one of each); café's too.\n",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"thumbnailer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

@@ -61,7 +61,7 @@ change nothing outside rdk's kinds.
 ## Managed policies for the apply role: what is left
 
 The first one is made (DD-22): `DeployPolicy` has some of what one service alone needs, and at the
-longest names 2,611 of IAM's 6,144 characters. The inline policies have 7,224 of 10,240. A test fails as
+longest names 3,431 of IAM's 6,144 characters. The inline policies have 7,399 of 10,240. A test fails as
 either grows.
 
 **What is left.** Nothing now. When one is full, first move the statements of APIs (`ChangeOwnApis`,
@@ -238,6 +238,22 @@ the same thing. Also:
 - Whether a shared source can hold more than policies, such as the schema for traces above.
 - How a pipeline gets to read a source that is private.
 
+## Where alarms go, as a matter of policy
+
+**Why.** An organisation usually has one place that alarms should go to. If each repository says where for itself, a new one can
+get it wrong or leave it out, and a change of place means a change in all of them.
+
+**What it does.** A policy says where alarms go. An organisation sets it once, and every repository that takes its policies follows.
+
+**What it touches.** `alarm_topic` in the deployment file (DD-47), which each repository sets for itself. It waits for the external policies above, as a
+policy that each repository has to copy would not solve this.
+
+**Open questions.**
+
+- Whether a repository may choose another place, or only the organisation may.
+- How a policy names the place. It can differ by account and by type of environment, and its address holds an account's number, which
+  policies do not have today.
+
 ## In-prod testing: tests that run all the time
 
 **Why.** The tests after a deployment (DD-45) run once, when something changed. Much breaks when nothing
@@ -249,8 +265,8 @@ the name of the technique. rdk would do it in **every** environment, `dev` and `
 tests themselves then shows before it reaches production.
 
 **What it touches.** DD-45's kind, `deploy-tests`, if the same tests and the same narrow role can serve both. Something in
-AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm and a way to tell someone, neither
-of which rdk has. Policies, for how often they run in each type of environment.
+AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm for a
+failure, which goes to the environment's topic as the others do (DD-47). Policies, for how often they run in each type of environment.
 
 **Open questions.**
 
@@ -260,7 +276,7 @@ of which rdk has. Policies, for how often they run in each type of environment.
 - Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
   its counts, and cleared away.
 - How they log in, where an API wants a person's login.
-- How many failures in a row raise the alarm, whom it tells, and whether `dev` tells anyone.
+- How many failures in a row raise the alarm. (`policy/alarms` can already say that `dev` tells nobody.)
 - What notices that the tests have stopped running. No result must not look like a good one.
 - What it costs, as it is paid for in every environment, used or not (`rdk cost`).
 
@@ -405,7 +421,7 @@ what keeps failing. Not done:
 
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
-- **Delay (R24), pausing (R25), alarms (R15), and events from the table (R20).**
+- **Delay (R24), pausing (R25), and events from the table (R20).**
 - **A function that serves a queue and something else**, such as a schedule (R23).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
@@ -419,6 +435,18 @@ For a queue in custom Terraform, or a change to the kind:
 - **The provider** retries a mapping for ten minutes when the role may not read yet (read in its source, not measured).
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
+
+## Alarms: what is left
+
+Alarms (DD-47) are for queues, functions and APIs, and for what functions log. Not done:
+
+- **A second Region, for a CDN.** A kind for one will need alarms in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
+  its own Region. So an environment would need a second topic, in that Region. It can be a field beside `alarm_topic`, and each module knows only the topic that it is given.
+- **Different places** for urgent and other alarms. An alarm could name where it goes.
+- **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
+- **Default alarms for later kinds**: the delivery of events (R17 to R20), tests in production, and canary deployments.
+- **A dashboard (R26).**
+- **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
 
 ## The check job's module check: what is left
 

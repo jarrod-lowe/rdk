@@ -29,6 +29,7 @@
         "haiku": "${module.haiku.policy}",
         "rerank": "${module.rerank.policy}"
       },
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
         "HAIKU_REGION": "${module.haiku.region}",
@@ -39,6 +40,7 @@
       },
       "description": "Answers a person's question from their own notes",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"ask\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"ask\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"ask\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -113,6 +115,7 @@
         "haiku": "${module.haiku.policy}",
         "rerank": "${module.rerank.policy}"
       },
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
         "HAIKU_REGION": "${module.haiku.region}",
@@ -121,6 +124,7 @@
       },
       "description": "Finds documents, and says what is in them",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"search\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"search\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"search\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -135,12 +139,14 @@
       "access_policies": {
         "haiku": "${module.haiku.policy}"
       },
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
         "HAIKU_REGION": "${module.haiku.region}"
       },
       "description": "Writes a summary of one document",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"summarise\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"summarise\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"summarise\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

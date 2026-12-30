@@ -27,7 +27,7 @@ func TestABucketsRulesAreKnownInThePlan(t *testing.T) {
 	dir := filepath.Join(work, apply.ManagedDir, "terraform")
 	writeFiles(t, dir, map[string]string{
 		"test_override.tf.json": strings.ReplaceAll(sizesOverride, "ENDPOINT", server.URL),
-		"deployment.json":       `{"deployment": {"account": "123456789012", "region": "ap-southeast-2"}}`,
+		"deployment.json":       `{"deployment": {"account": "123456789012", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms"}}`,
 	})
 	initTerraform(t, tf, dir)
 

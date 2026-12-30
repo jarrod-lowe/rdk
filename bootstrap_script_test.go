@@ -57,6 +57,7 @@ case "$*" in
   *sts*get-caller-identity*) printf '%s\n' "$AWS_CALLER" ;;
   *list-open-id-connect-providers*)
     if [ "$AWS_OIDC" = present ]; then printf 'arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com\n'; fi ;;
+  *get-topic-attributes*) echo "An error occurred (NotFound): Topic does not exist" >&2; exit 254 ;;
   *StackStatus*) echo "An error occurred (ValidationError): Stack with id x does not exist" >&2; exit 254 ;;
 esac
 exit 0

@@ -25,8 +25,10 @@
   },
   "module": {
     "accounts": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Answers the calls about every account",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"accounts\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"accounts\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"accounts\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -38,8 +40,10 @@
       "zip_path": "${path.module}/../../.rdk/build/accounts.zip"
     },
     "core": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "The notes, for people and for the nightly job",
       "document_function": "notes",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "functions": {
         "accounts": "${module.accounts.function_arn}",
         "notes": "${module.notes.function_arn}",
@@ -84,11 +88,13 @@
       "source": "./modules/http-api"
     },
     "nightly": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "CORE_URL": "${module.core.url}"
       },
       "description": "Counts the notes of the day",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"nightly\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"nightly\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"nightly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -111,12 +117,14 @@
       "zip_path": "${path.module}/../../.rdk/build/nightly.zip"
     },
     "notes": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "UPLOADS_BUCKET_ARN": "${module.uploads.arn}",
         "UPLOADS_BUCKET_NAME": "${module.uploads.name}"
       },
       "description": "Answers the calls of people who are logged in",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"notes\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"notes\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"notes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -195,8 +203,10 @@
       "source": "./modules/user-pool"
     },
     "reports": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "description": "Answers the calls of other functions",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"reports\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"reports\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"reports\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

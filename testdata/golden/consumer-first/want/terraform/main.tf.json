@@ -25,6 +25,7 @@
   },
   "module": {
     "archiver": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "YAK_LOGS_BUCKET_ARN": "${module.yak-logs.arn}",
         "YAK_LOGS_BUCKET_NAME": "${module.yak-logs.name}",
@@ -33,6 +34,7 @@
       },
       "description": "Archives photos and writes logs",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"archiver\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"archiver\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"archiver\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

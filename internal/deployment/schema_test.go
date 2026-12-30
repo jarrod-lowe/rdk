@@ -66,7 +66,7 @@ func TestSchemaIsDocumentedAndCoherent(t *testing.T) {
 		}
 	}
 	collect("", k.Fields)
-	for _, name := range []string{"github.repository_id", "github.owner_id", "aws.state_prefix", "aws.state_profile", "aws.accounts", "environments", "environments.*.region", "environments.*.reviewers"} {
+	for _, name := range []string{"github.repository_id", "github.owner_id", "aws.state_prefix", "aws.state_profile", "aws.accounts", "environments", "environments.*.region", "environments.*.reviewers", "environments.*.alarm_topic"} {
 		if _, ok := paths[name]; !ok {
 			t.Errorf("schema has no %s", name)
 		}
@@ -76,7 +76,7 @@ func TestSchemaIsDocumentedAndCoherent(t *testing.T) {
 			t.Errorf("%s is not required", name)
 		}
 	}
-	for _, name := range []string{"github", "aws", "aws.state_prefix", "aws.state_profile", "aws.accounts", "environments", "environments.*.reviewers"} {
+	for _, name := range []string{"github", "aws", "aws.state_prefix", "aws.state_profile", "aws.accounts", "environments", "environments.*.reviewers", "environments.*.alarm_topic"} {
 		if paths[name].Required {
 			t.Errorf("%s is required", name)
 		}

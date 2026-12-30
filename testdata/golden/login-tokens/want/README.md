@@ -137,26 +137,32 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-accounts`
   - execution role: `demo-dev-accounts`
   - log group: `/demo/dev/accounts`
+  - alarm for errors: `demo-dev-accounts-errors`
 - prod
   - function: `demo-prod-accounts`
   - execution role: `demo-prod-accounts`
   - log group: `/demo/prod/accounts`
+  - alarm for errors: `demo-prod-accounts-errors`
 - stage
   - function: `demo-stage-accounts`
   - execution role: `demo-stage-accounts`
   - log group: `/demo/stage/accounts`
+  - alarm for errors: `demo-stage-accounts-errors`
 
 ### core
 
 - dev
   - API: `demo-dev-core`
   - log group: `/demo/dev/core`
+  - alarm for errors: `demo-dev-core-errors`
 - prod
   - API: `demo-prod-core`
   - log group: `/demo/prod/core`
+  - alarm for errors: `demo-prod-core-errors`
 - stage
   - API: `demo-stage-core`
   - log group: `/demo/stage/core`
+  - alarm for errors: `demo-stage-core-errors`
 
 ### nightly
 
@@ -164,14 +170,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-nightly`
   - execution role: `demo-dev-nightly`
   - log group: `/demo/dev/nightly`
+  - alarm for errors: `demo-dev-nightly-errors`
 - prod
   - function: `demo-prod-nightly`
   - execution role: `demo-prod-nightly`
   - log group: `/demo/prod/nightly`
+  - alarm for errors: `demo-prod-nightly-errors`
 - stage
   - function: `demo-stage-nightly`
   - execution role: `demo-stage-nightly`
   - log group: `/demo/stage/nightly`
+  - alarm for errors: `demo-stage-nightly-errors`
 
 ### notes
 
@@ -179,14 +188,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-notes`
   - execution role: `demo-dev-notes`
   - log group: `/demo/dev/notes`
+  - alarm for errors: `demo-dev-notes-errors`
 - prod
   - function: `demo-prod-notes`
   - execution role: `demo-prod-notes`
   - log group: `/demo/prod/notes`
+  - alarm for errors: `demo-prod-notes-errors`
 - stage
   - function: `demo-stage-notes`
   - execution role: `demo-stage-notes`
   - log group: `/demo/stage/notes`
+  - alarm for errors: `demo-stage-notes-errors`
 
 ### people
 
@@ -239,14 +251,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - function: `demo-dev-reports`
   - execution role: `demo-dev-reports`
   - log group: `/demo/dev/reports`
+  - alarm for errors: `demo-dev-reports-errors`
 - prod
   - function: `demo-prod-reports`
   - execution role: `demo-prod-reports`
   - log group: `/demo/prod/reports`
+  - alarm for errors: `demo-prod-reports-errors`
 - stage
   - function: `demo-stage-reports`
   - execution role: `demo-stage-reports`
   - log group: `/demo/stage/reports`
+  - alarm for errors: `demo-stage-reports-errors`
 
 ### uploads
 
@@ -256,6 +271,46 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - bucket: `demo-prod-uploads-{account}-{region}-an`
 - stage
   - bucket: `demo-stage-uploads-{account}-{region}-an`
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
+  for a message that waits too long (`alarm.oldest_minutes`).
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic: the `alarm_topic` of the environment in the deployment's JSON. If the deployment
+file names none, that is `rdk-alarms`, which `bootstrap.sh` makes. Every rdk project in the account and
+region has the same one, so subscribe to it once. To get the messages by email:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `accounts`: `alarm.errors` is 1 in every environment (rdk's default)
+- `core`: `alarm.errors` is 1 in every environment (rdk's default)
+- `nightly`: `alarm.errors` is 1 in every environment (rdk's default)
+- `notes`: `alarm.errors` is 1 in every environment (rdk's default)
+- `reports`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Bootstrap
 
@@ -639,7 +694,7 @@ env=<environment>
 
 cd "$(git rev-parse --show-toplevel)/rdk-managed/terraform"
 vars=$(mktemp -d)/deployment.tfvars.json
-jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
+jq -e --arg e "$env" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
 terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"

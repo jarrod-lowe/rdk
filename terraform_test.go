@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -38,13 +39,16 @@ func terraformBinary(t *testing.T) string {
 	return ""
 }
 
+// noAWS is where the provider finds AWS, unless a test gives it a fake: nothing listens there.
+const noAWS = "http://127.0.0.1:1"
+
 // terraformCommand is a command with no credentials that it could use, and no way
-// to find any. It lives for seconds, so it does not collect garbage unless its
+// to find any, or AWS itself. It lives for seconds, so it does not collect garbage unless its
 // memory gets large: that was a quarter of the work.
 func terraformCommand(tf, dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command(tf, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1",
+	cmd.Env = append(os.Environ(), "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "AWS_PROFILE=", "AWS_ENDPOINT_URL="+noAWS, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=", "TF_IN_AUTOMATION=1", "CHECKPOINT_DISABLE=1",
 		"GOGC=off", "GOMEMLIMIT=1536MiB")
 	return cmd
 }
@@ -141,4 +145,40 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(code)
+}
+
+// A test that forgets its fake fails on this computer, and asks nothing of AWS. Making an alarm did
+// so once, with a key that AWS refused.
+func TestNoTestReachesAWS(t *testing.T) {
+	t.Parallel()
+	tf, dir := terraformBinary(t), t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"pin.tf.json": pinnedProvider,
+		"main.tf": `provider "aws" {
+  region                      = "ap-southeast-2"
+  access_key                  = "none"
+  secret_key                  = "none"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+  max_retries                 = 1
+}
+
+resource "aws_cloudwatch_metric_alarm" "this" {
+  alarm_name          = "x"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  threshold           = 1
+  namespace           = "x"
+  metric_name         = "x"
+  statistic           = "Sum"
+  period              = 60
+}
+`,
+	})
+	initTerraform(t, tf, dir)
+	out, err := terraformOutput(terraformCommand(tf, dir, "apply", "-auto-approve", "-input=false", "-no-color"))
+	if err == nil || !strings.Contains(out, "127.0.0.1:1") || strings.Contains(out, "amazonaws.com") {
+		t.Errorf("want an apply that finds nothing at %s: %v\n%s", noAWS, err, out)
+	}
 }

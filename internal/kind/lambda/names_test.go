@@ -21,6 +21,8 @@ func TestNameNeeds(t *testing.T) {
 			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}},
 		{Input: "log_group_name", Label: "log group", Namespace: "aws/log-group/123456789012/ap-southeast-2",
 			Shape: naming.NameShape{Style: naming.Path, MinLength: 1, MaxLength: 512}},
+		{Input: "errors_alarm_name", Label: "alarm for errors", Namespace: "aws/cloudwatch-alarm/123456789012/ap-southeast-2", Qualifier: "errors",
+			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 255}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("needs = %+v\nwant    %+v", got, want)
