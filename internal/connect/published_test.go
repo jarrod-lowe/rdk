@@ -225,3 +225,28 @@ func TestReadersThatAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// Two external-apis are of two APIs, and one may be beside the addresses of the same project.
+func TestReadersOfOneAPI(t *testing.T) {
+	api := func(name, project, address string) parse.Definition {
+		return parse.Definition{Kind: "external-api", Name: name, File: name + ".yaml", Attrs: map[string]any{"name": name, "project": project, "address": address}}
+	}
+	for name, c := range map[string]struct {
+		defs        []parse.Definition
+		code, field string
+	}{
+		"two of a project":             {defs: []parse.Definition{api("core", "x", "api"), api("more", "x", "admin")}},
+		"the same address of two":      {defs: []parse.Definition{api("core", "x", "api"), api("more", "y", "api")}},
+		"beside the same addresses":    {defs: []parse.Definition{api("core", "x", "api"), reader("more", "x", map[string]any{"api": []string{"url"}})}},
+		"one address in two":           {[]parse.Definition{api("core", "x", "api"), api("more", "x", "api")}, diag.CodeExternalAPIDuplicate, "address"},
+		"an address of this project's": {[]parse.Definition{api("more", "demo", "api")}, diag.CodeExternalOwnProject, "project"},
+	} {
+		_, ds := ResolveWith(append([]parse.Definition{config}, c.defs...), kind.Lookup, Names{})
+		if c.code == "" && len(ds) == 0 {
+			continue
+		}
+		if len(ds) != 1 || ds[0].Code != c.code || ds[0].File != "more.yaml" || ds[0].Field != c.field {
+			t.Errorf("%s: diagnostics = %+v", name, ds)
+		}
+	}
+}
