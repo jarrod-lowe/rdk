@@ -346,6 +346,20 @@ Resources:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        - PolicyName: secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadSecretSettings
+                Effect: Allow
+                Action:
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:GetResourcePolicy
+                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+                Condition:
+                  StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
         - PolicyName: websites
           PolicyDocument:
             Version: "2012-10-17"
@@ -415,6 +429,27 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
                 aws:ResourceTag/rdk:deletable: "true"
+          - Sid: DeleteOwnSecrets
+            Effect: Allow
+            Action: secretsmanager:DeleteSecret
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+              NumericEquals:
+                secretsmanager:RecoveryWindowInDays: "30"
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:deletable: "true"
+          - Sid: ReadSecretSettings
+            Effect: Allow
+            Action:
+              - secretsmanager:DescribeSecret
+              - secretsmanager:GetResourcePolicy
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           - Sid: PutOwnAlarms
             Effect: Allow
             Action: cloudwatch:PutMetricAlarm
@@ -649,6 +684,9 @@ Resources:
                   - s3:*
                   - iam:TagRole
                   - iam:UntagRole
+                  - secretsmanager:CreateSecret
+                  - secretsmanager:TagResource
+                  - secretsmanager:UntagResource
                   - ssm:AddTagsToResource
                   - ssm:DeleteParameter
                   - ssm:PutParameter
@@ -667,6 +705,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
                   - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
                 Condition:
@@ -951,6 +990,15 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: ReadOwnSecrets
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                secretsmanager:VersionStage: [AWSCURRENT, AWSPREVIOUS]
           - Sid: UseOwnModels
             Effect: Allow
             Action:
@@ -995,7 +1043,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "17"
+    Value: "24"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -1007,13 +1055,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "aaac602505476afebb7cab1b41e803f10a112f92e1299ad837a070329e993bed"
+    Value: "e87355cda569192023aa861164dea84d23dec7035c8c35f21a1d183e1ae3cf9f"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "5c744c54a4bb6b78ad9b649748d14e7a692e03b9b043829a1aa20a48e43fbd6f"
+    Value: "f7be00cdbdb734fae8f1e9f1ee954556897382e07e2613f89d99c56c9be2f586"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

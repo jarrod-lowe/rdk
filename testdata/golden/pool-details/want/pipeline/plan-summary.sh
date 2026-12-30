@@ -50,6 +50,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
     "aws_s3_bucket.this", "aws_s3_bucket_abac.this", "aws_s3_bucket_cors_configuration.this",
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
     "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this",
+    "aws_secretsmanager_secret.this",
     "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue_policy.senders",
     "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_policy.this", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this", "terraform_data.plan_ended"];
   # These hold no data, and some are replaced often. They are only in the list of changes.
@@ -159,9 +160,11 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
       | "`\(.address | shown_address)`"];
   # The same for queues. What protects one is that it lacks the tag with which the apply role
   # may delete it. A tag that the plan does not know may be that one.
-  # A CDN has the same.
+  # A CDN and a secret have the same.
   def queues: .resource_changes[]? | select(.type == "aws_sqs_queue");
   def cdns: .resource_changes[]? | select(.type == "aws_cloudfront_distribution");
+  def secrets: .resource_changes[]? | select(.type == "aws_secretsmanager_secret");
+  def secrets_deleted: [secrets | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def cdns_deleted: [cdns | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def queues_deleted: [queues | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def deletable: [objects | .tags, .tags_all | objects | .["rdk:deletable"]] | index("true") != null;
@@ -173,6 +176,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
       | "`\(.address | shown_address)`"];
   def queues_unprotected: loses_protection([queues]);
   def cdns_unprotected: loses_protection([cdns]);
+  def secrets_unprotected: loses_protection([secrets]);
   # The same for user pools, whoever made them, and the addresses that people log in at.
   def pools: .resource_changes[]? | select(is_pool);
   def pools_deleted: [pools | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
@@ -193,13 +197,15 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
   | queues_unprotected as $open_queues
   | cdns_deleted as $cdns
   | cdns_unprotected as $open_cdns
+  | secrets_deleted as $secrets
+  | secrets_unprotected as $open_secrets
   | pools_deleted as $pools
   | pools_unprotected as $open_pools
   | logins_deleted as $logins
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
-  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_cloudfront_distribution", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_cloudfront_distribution", "aws_secretsmanager_secret", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
   | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | shown_address), action: action, publisher: $publishers[.address]}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
@@ -220,6 +226,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
           (if ($open_queues | length) > 0 then "**Warning:** this turns off the deletion protection of a queue, or may do so. A later deployment can then delete it, with all its messages: \($open_queues | listed).\n" else empty end),
           (if ($cdns | length) > 0 then "**Warning:** this deletes or replaces a CDN, and its address is then gone for good: \($cdns | listed). While a CDN has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($open_cdns | length) > 0 then "**Warning:** this turns off the deletion protection of a CDN, or may do so. A later deployment can then delete it, and its address is gone for good: \($open_cdns | listed).\n" else empty end),
+          (if ($secrets | length) > 0 then "**Warning:** this deletes or replaces a secret, with its value: \($secrets | listed). AWS keeps it for 30 days, in which an administrator can have it back and nothing else can have its name. While a secret has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
+          (if ($open_secrets | length) > 0 then "**Warning:** this turns off the deletion protection of a secret, or may do so. A later deployment can then delete it, with its value: \($open_secrets | listed).\n" else empty end),
           (if ($pools | length) > 0 then "**Warning:** this deletes or replaces a user pool, with all the users in it: \($pools | listed). Everyone has to be added again. While a pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($open_pools | length) > 0 then "**Warning:** this turns off the deletion protection of a user pool, or may do so. A later deployment can then delete it, with all its users: \($open_pools | listed).\n" else empty end),
           (if ($logins | length) > 0 then "**Warning:** this deletes or replaces a login address. Nobody can log in there afterwards, and a passkey that was made for it works nowhere else: \($logins | listed). While the pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
