@@ -567,6 +567,8 @@ var goodOpenAPI = []openAPIMistake{
 	{from: "minimum: 1, maximum: 5", to: "minimum: 0, exclusiveMinimum: true, maximum: 5", v30: true},
 	{from: "minimum: 1, maximum: 5", to: "exclusiveMinimum: 0, exclusiveMaximum: 6"},
 	{from: "labels: { type: array, items: { type: string, format: uuid }", to: "labels: { type: array, prefixItems: [{ type: string, format: uuid }]"},
+	// Data in an example that looks like a schema with an allOf.
+	{from: `maxLength: 4 }, example: { a: b } }`, to: "maxLength: 4 }, example: { a: b }, x-was: { allOf: [{ type: object }] } }\n        kept: { type: object, additionalProperties: true, x-lint-ignore: owasp-no-additionalProperties, example: { allOf: [{ type: object }] } }"},
 	// An object in a reply that an allOf makes can have more fields.
 	{from: "from: {", to: "both: { allOf: [{ $ref: \"#/components/schemas/Problem\" }, { type: object, properties: { a: { type: boolean, example: true } } }], example: { text: No, a: true } }\n        from: {"},
 	// A call of any method that says what it answers.

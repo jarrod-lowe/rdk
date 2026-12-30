@@ -168,11 +168,14 @@ rules:
     then: { function: rdkUsedComponent }
   # vacuum's owasp-no-additionalProperties does not look into an allOf. rdk apply refuses
   # additionalProperties in one with more parts, as it would refuse the fields of the others.
+  # Only where a schema can be, as above.
   rdk-request-closed-allof:
     description: An object in a request that an allOf makes takes no fields that it does not name
     message: "the object takes fields that the document does not have. Write one object with all the fields and additionalProperties: false"
     severity: error
-    given: "$.paths[*][*].requestBody..[?(@.allOf)]"
+    given:
+      - "$.paths[*][*].requestBody..[?(@.allOf && match(@property, 'schema|items|additionalProperties|contains|not'))]"
+      - "$.paths[*][*].requestBody..['properties','patternProperties','allOf','anyOf','oneOf','prefixItems'][?(@.allOf)]"
     then:
       function: schema
       functionOptions:
