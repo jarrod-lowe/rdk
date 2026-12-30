@@ -30,7 +30,10 @@ locals {
   )
 
   region = data.aws_region.current.region
-  login  = "https://${var.name}.auth.${local.region}.amazoncognito.com"
+
+  # The name of our own, if there is one, and none where the environment has no domain.
+  domain = var.domain_name == "" ? [] : [var.domain_name]
+  login  = "https://${var.domain_name == "" ? "${var.name}.auth.${local.region}.amazoncognito.com" : var.domain_name}"
 
   test_logins = var.allow_test_logins ? var.test_logins : {}
 }
@@ -41,7 +44,8 @@ locals {
 resource "aws_cloudcontrolapi_resource" "pool" {
   type_name = "AWS::Cognito::UserPool"
 
-  desired_state = jsonencode({
+  # Passkeys belong to one name, and work on no other: our own, if there is one.
+  desired_state = jsonencode(merge({ for name in local.domain : "WebAuthnRelyingPartyID" => name }, {
     UserPoolName       = var.name
     UserPoolTier       = "ESSENTIALS"
     UserPoolTags       = merge(data.aws_default_tags.this.tags, { Purpose = local.purpose })
@@ -70,7 +74,7 @@ resource "aws_cloudcontrolapi_resource" "pool" {
     }
 
     IssuerConfiguration = { Type = "UPDATED" }
-  })
+  }))
 
   lifecycle {
     precondition {
@@ -94,6 +98,49 @@ resource "aws_cognito_user_pool_domain" "this" {
       )
     }
   }
+}
+
+# A name of our own for the login pages (DD-55). The one above stays beside it, so that adding a name
+# deletes nothing. The zone's module makes the records: domain_proof and domain_address say which.
+#
+# CloudFront serves the login pages, so Cognito takes a certificate from us-east-1 only, whatever
+# the project's Region. The new one is there before the old one goes, as AWS deletes none in use.
+resource "aws_acm_certificate" "login" {
+  count = length(local.domain)
+
+  region            = "us-east-1"
+  domain_name       = var.domain_name
+  validation_method = "DNS"
+
+  tags = {
+    Purpose = local.purpose
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# This waits until AWS has seen the record, which takes some minutes.
+resource "aws_acm_certificate_validation" "login" {
+  count = length(local.domain)
+
+  region                  = "us-east-1"
+  certificate_arn         = aws_acm_certificate.login[0].arn
+  validation_record_fqdns = [var.domain_proved]
+
+  timeouts {
+    create = "30m"
+  }
+}
+
+resource "aws_cognito_user_pool_domain" "own" {
+  count = length(local.domain)
+
+  user_pool_id          = aws_cloudcontrolapi_resource.pool.id
+  domain                = var.domain_name
+  certificate_arn       = aws_acm_certificate_validation.login[0].certificate_arn
+  managed_login_version = 2
 }
 
 resource "aws_cognito_resource_server" "this" {

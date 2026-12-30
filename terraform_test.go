@@ -133,7 +133,7 @@ func providerMirror(t *testing.T, tf string) string {
 // slowTests are the parts in which CI runs the slowest of these tests, so that they do
 // not wait for each other. The other tests are in part 1, and part 4 is for other packages.
 var slowTests = map[int][]string{
-	2: {"TestAFunctionGetsItsVariablesInOneApply", "TestAnAddressMovesToAnotherDefinition", "TestATableThroughItsChanges"},
+	2: {"TestAFunctionGetsItsVariablesInOneApply", "TestAnAddressMovesToAnotherDefinition", "TestATableThroughItsChanges", "TestALoginNameComesAndGoes"},
 	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange", "TestAUserPoolThroughItsChanges"},
 }
 

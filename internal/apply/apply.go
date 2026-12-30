@@ -194,7 +194,9 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	// Naming first, then the resolver's own order (sorted by file and field);
 	// a stable sort by file and field merges them, so the result does not
 	// depend on definition order.
-	deps, dds := resolveDeployments(defs, files)
+	zones := zonesIn(defs, graph)
+	deps, dds := resolveDeployments(defs, files, zones)
+	dds = append(dds, checkZones(defs, deps, zones, names)...)
 	dds = append(dds, checkDeployment(defs, deps)...)
 	all := append(append(slices.Clone(nds), cds...), dds...)
 	// Clashes that only a deployment's real account numbers and regions show.

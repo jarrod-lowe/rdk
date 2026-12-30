@@ -1,0 +1,468 @@
+package main
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/apply"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
+)
+
+const (
+	domainEnvAccount  = "123456789012"
+	domainZoneAccount = "111122223333"
+	domainZoneID      = "Z0123456789ABCDEFGHIJ"
+)
+
+// fakeDomains keeps certificates, and the records of one zone, in memory, beside the pools. It
+// refuses what AWS's documentation says that AWS does where the order of the changes matters. The
+// zone is in one account, and only a session there reaches it.
+type fakeDomains struct {
+	mu           sync.Mutex
+	pools        *fakePools
+	zoneAccount  string
+	certificates map[string]string    // by ARN: the name
+	records      map[string]fakeEntry // by name and type
+	sessions     []url.Values         // each AssumeRole
+	made         int
+	asked        map[string]bool
+	calls        []string // each change
+	problems     []string
+}
+
+type fakeEntry struct {
+	Name        string `xml:"Name"`
+	Type        string `xml:"Type"`
+	TTL         int    `xml:"TTL"`
+	AliasTarget *struct {
+		HostedZoneID string `xml:"HostedZoneId"`
+		DNSName      string `xml:"DNSName"`
+		Evaluate     bool   `xml:"EvaluateTargetHealth"`
+	} `xml:"AliasTarget"`
+	Values []string `xml:"ResourceRecords>ResourceRecord>Value"`
+}
+
+func newFakeDomains(zoneAccount string) *fakeDomains {
+	return &fakeDomains{pools: newFakePools(), zoneAccount: zoneAccount, certificates: map[string]string{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
+}
+
+// signedFor is the access key, Region and service in a request's signature.
+var signedFor = regexp.MustCompile(`Credential=([^/]+)/[0-9]+/([^/]+)/([^/]+)/`)
+
+// aSession starts the access key of a session, and its account is the rest.
+const aSession = "SESSION"
+
+func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(strings.NewReader(string(raw)))
+	signed := signedFor.FindStringSubmatch(r.Header.Get("Authorization"))
+	if signed == nil {
+		signed = []string{"", "", "", ""}
+	}
+	account, inSession := strings.CutPrefix(signed[1], aSession)
+	if !inSession {
+		account = domainEnvAccount
+	}
+	target := r.Header.Get("X-Amz-Target")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch form, _ := url.ParseQuery(string(raw)); {
+	case form.Get("Action") == "AssumeRole":
+		f.sessions = append(f.sessions, form)
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = fmt.Fprintf(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials><AccessKeyId>%s%s</AccessKeyId><SecretAccessKey>x</SecretAccessKey><SessionToken>x</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>`,
+			aSession, strings.Split(form.Get("RoleArn"), ":")[4])
+	case form.Get("Action") == "GetCallerIdentity":
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = fmt.Fprintf(w, `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:sts::%[1]s:assumed-role/x/y</Arn><UserId>x</UserId><Account>%[1]s</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`, account)
+	case strings.HasPrefix(r.URL.Path, "/2013-04-01/"):
+		f.route53(w, r, account, raw)
+	case strings.HasPrefix(target, "CertificateManager."):
+		if signed[2] != "us-east-1" || account != domainEnvAccount {
+			f.problems = append(f.problems, fmt.Sprintf("a certificate in %s, in the account %s", signed[2], account))
+		}
+		f.certificate(w, strings.TrimPrefix(target, "CertificateManager."), raw)
+	default:
+		if account != domainEnvAccount {
+			f.problems = append(f.problems, "the zone's account is asked for "+target)
+		}
+		var in jsonMap
+		_ = json.Unmarshal(raw, &in)
+		custom, _ := in["CustomDomainConfig"].(jsonMap)
+		if strings.HasSuffix(target, ".CreateUserPoolDomain") && custom != nil {
+			f.calls = append(f.calls, "CreateUserPoolDomain "+text(in["Domain"]))
+			if !f.proved(text(custom["CertificateArn"])) {
+				f.problems = append(f.problems, "a domain before its certificate is proved")
+			}
+			in["CloudFrontDistribution"] = "d111111abcdef8.cloudfront.net"
+			raw, _ = json.Marshal(in)
+			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+		} else if strings.HasSuffix(target, ".DeleteUserPoolDomain") {
+			f.calls = append(f.calls, "DeleteUserPoolDomain "+text(in["Domain"]))
+		}
+		f.pools.ServeHTTP(w, r)
+	}
+}
+
+func (f *fakeDomains) proof(name string) string { return "_abc123." + name }
+
+func (f *fakeDomains) proved(arn string) bool {
+	name, there := f.certificates[arn]
+	_, recorded := f.records[f.proof(name)+" CNAME"]
+	return there && recorded
+}
+
+func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []byte) {
+	var in jsonMap
+	_ = json.Unmarshal(raw, &in)
+	arn := text(in["CertificateArn"])
+	refuse := func(code string) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(jsonMap{"__type": code, "message": code})
+	}
+	w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+	out := jsonMap{}
+	f.asked["acm:"+action] = true
+	switch action {
+	case "RequestCertificate":
+		f.made++
+		arn = fmt.Sprintf("arn:aws:acm:us-east-1:%s:certificate/%d", domainEnvAccount, f.made)
+		f.certificates[arn] = text(in["DomainName"])
+		tags, _ := json.Marshal(in["Tags"])
+		f.calls = append(f.calls, fmt.Sprintf("RequestCertificate %s by %s %s", in["DomainName"], in["ValidationMethod"], tags))
+		out["CertificateArn"] = arn
+	case "DescribeCertificate":
+		name, there := f.certificates[arn]
+		if !there {
+			refuse("ResourceNotFoundException")
+			return
+		}
+		status := "PENDING_VALIDATION"
+		if f.proved(arn) {
+			status = "ISSUED"
+		}
+		out["Certificate"] = jsonMap{"CertificateArn": arn, "DomainName": name, "Status": status, "Type": "AMAZON_ISSUED", "KeyAlgorithm": "RSA-2048", "SubjectAlternativeNames": []string{name},
+			"Options": jsonMap{"CertificateTransparencyLoggingPreference": "ENABLED", "Export": "DISABLED"},
+			"DomainValidationOptions": []any{jsonMap{"DomainName": name, "ValidationDomain": name, "ValidationMethod": "DNS", "ValidationStatus": "PENDING_VALIDATION",
+				"ResourceRecord": jsonMap{"Name": f.proof(name) + ".", "Type": "CNAME", "Value": "_def456.acm-validations.aws."}}}}
+	case "ListTagsForCertificate":
+		out["Tags"] = []any{jsonMap{"Key": "rdk:project", "Value": "demo"}, jsonMap{"Key": "rdk:environment", "Value": "dev"}, jsonMap{"Key": "Purpose", "Value": "Everyone"}}
+	case "DeleteCertificate":
+		f.calls = append(f.calls, "DeleteCertificate "+f.certificates[arn])
+		f.pools.mu.Lock()
+		for _, d := range f.pools.domains {
+			if c, _ := d["CustomDomainConfig"].(jsonMap); c != nil && c["CertificateArn"] == arn {
+				f.problems = append(f.problems, "a certificate goes that is in use")
+			}
+		}
+		f.pools.mu.Unlock()
+		delete(f.certificates, arn)
+	default:
+		f.problems = append(f.problems, "not known here: "+action)
+		refuse("InvalidParameterException")
+		return
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (f *fakeDomains) route53(w http.ResponseWriter, r *http.Request, account string, raw []byte) {
+	const ns = `xmlns="https://route53.amazonaws.com/doc/2013-04-01/"`
+	zone := "/2013-04-01/hostedzone/" + domainZoneID
+	w.Header().Set("Content-Type", "text/xml")
+	refuse := func(status int, code, message string) {
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `<ErrorResponse %s><Error><Type>Sender</Type><Code>%s</Code><Message>%s</Message></Error><RequestId>x</RequestId></ErrorResponse>`, ns, code, message)
+	}
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	switch {
+	case account != f.zoneAccount:
+		f.problems = append(f.problems, "the zone is asked for by the account "+account)
+		refuse(http.StatusForbidden, "AccessDenied", "not your zone")
+	case path == zone:
+		f.asked["route53:GetHostedZone"] = true
+		_, _ = fmt.Fprintf(w, `<GetHostedZoneResponse %s><HostedZone><Id>/hostedzone/%s</Id><Name>example.com.</Name><CallerReference>x</CallerReference></HostedZone></GetHostedZoneResponse>`, ns, domainZoneID)
+	case strings.HasPrefix(path, "/2013-04-01/change/"):
+		f.asked["route53:GetChange"] = true
+		_, _ = fmt.Fprintf(w, `<GetChangeResponse %s><ChangeInfo><Id>/change/C1</Id><Status>INSYNC</Status><SubmittedAt>2026-12-30T00:00:00Z</SubmittedAt></ChangeInfo></GetChangeResponse>`, ns)
+	case path == zone+"/rrset" && r.Method == http.MethodGet:
+		f.asked["route53:ListResourceRecordSets"] = true
+		var body strings.Builder
+		for _, key := range slices.Sorted(maps.Keys(f.records)) {
+			e := f.records[key]
+			if name := r.URL.Query().Get("name"); name != "" && strings.TrimSuffix(name, ".") != strings.TrimSuffix(e.Name, ".") {
+				continue
+			}
+			e.Name = strings.TrimSuffix(e.Name, ".") + "."
+			_, _ = fmt.Fprintf(&body, "<ResourceRecordSet><Name>%s</Name><Type>%s</Type>", e.Name, e.Type)
+			if a := e.AliasTarget; a != nil {
+				_, _ = fmt.Fprintf(&body, "<AliasTarget><HostedZoneId>%s</HostedZoneId><DNSName>%s</DNSName><EvaluateTargetHealth>%t</EvaluateTargetHealth></AliasTarget>", a.HostedZoneID, a.DNSName, a.Evaluate)
+			} else {
+				_, _ = fmt.Fprintf(&body, "<TTL>%d</TTL><ResourceRecords><ResourceRecord><Value>%s</Value></ResourceRecord></ResourceRecords>", e.TTL, strings.Join(e.Values, "</Value></ResourceRecord><ResourceRecord><Value>"))
+			}
+			body.WriteString("</ResourceRecordSet>")
+		}
+		_, _ = fmt.Fprintf(w, `<ListResourceRecordSetsResponse %s><ResourceRecordSets>%s</ResourceRecordSets><IsTruncated>false</IsTruncated><MaxItems>100</MaxItems></ListResourceRecordSetsResponse>`, ns, body.String())
+	case path == zone+"/rrset" && r.Method == http.MethodPost:
+		f.asked["route53:ChangeResourceRecordSets"] = true
+		var in struct {
+			Changes []struct {
+				Action            string
+				ResourceRecordSet fakeEntry
+			} `xml:"ChangeBatch>Changes>Change"`
+		}
+		if err := xml.Unmarshal(raw, &in); err != nil {
+			f.problems = append(f.problems, err.Error())
+		}
+		for _, c := range in.Changes {
+			e := c.ResourceRecordSet
+			key := strings.TrimSuffix(e.Name, ".") + " " + e.Type
+			f.calls = append(f.calls, c.Action+" "+key)
+			if _, there := f.records[key]; there && c.Action == "CREATE" {
+				refuse(http.StatusBadRequest, "InvalidChangeBatch", "[Tried to create resource record set [name='"+e.Name+"', type='"+e.Type+"'] but it already exists]")
+				return
+			}
+			if c.Action == "DELETE" {
+				delete(f.records, key)
+			} else {
+				f.records[key] = e
+			}
+		}
+		_, _ = fmt.Fprintf(w, `<ChangeResourceRecordSetsResponse %s><ChangeInfo><Id>/change/C1</Id><Status>PENDING</Status><SubmittedAt>2026-12-30T00:00:00Z</SubmittedAt></ChangeInfo></ChangeResourceRecordSetsResponse>`, ns)
+	default:
+		f.problems = append(f.problems, "not known here: "+r.Method+" "+r.URL.String())
+		refuse(http.StatusBadRequest, "InvalidInput", "not known here")
+	}
+}
+
+// seen is each change since the last time but the pools' own, and what is wrong.
+func (f *fakeDomains) seen() (calls, problems []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	calls, f.calls = f.calls, nil
+	return calls, slices.Clone(f.problems)
+}
+
+func (f *fakeDomains) entries() map[string]fakeEntry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.records)
+}
+
+// relyingParty is the name that passkeys belong to in the one pool.
+func (f *fakeDomains) relyingParty() any {
+	f.pools.mu.Lock()
+	defer f.pools.mu.Unlock()
+	for _, p := range f.pools.pools {
+		return p["WebAuthnRelyingPartyID"]
+	}
+	return "no pool"
+}
+
+// domainProject is a whole project with one environment, a pool and a zone, and what runs terraform
+// on what rdk generates for it. zone is the deployment file's entry, or "" for no zone at all.
+func domainProject(t *testing.T, fake *fakeDomains) (generate func(zone, vars string), run func(args ...string) (string, error)) {
+	t.Helper()
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	tf, work, states := terraformBinary(t), t.TempDir(), t.TempDir()
+	dir := filepath.Join(work, apply.ManagedDir, "terraform")
+	run = func(args ...string) (string, error) {
+		if args[0] != "output" {
+			args = append(args, "-no-color")
+		}
+		if slices.Contains([]string{"plan", "apply"}, args[0]) {
+			args = append(args, "-input=false", "-var-file=environments/dev.tfvars.json", "-var-file=deployment.tfvars.json")
+		}
+		cmd := terraformCommand(tf, dir, args...)
+		cmd.Env = append(cmd.Env, "AWS_ENDPOINT_URL="+server.URL, "AWS_ACCESS_KEY_ID=none", "AWS_SECRET_ACCESS_KEY=none")
+		return terraformOutput(cmd)
+	}
+	writeFiles(t, work, map[string]string{
+		"rdk/config.yaml": "kind: config\nname: demo\n",
+		"rdk/dev.yaml":    "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: dev\n",
+	})
+	generate = func(zone, vars string) {
+		t.Helper()
+		pool := "kind: user-pool\nname: people\ndescription: Everyone\nscopes: { api: Read }\nclients: { web: { description: d, return_to: [https://app.example.com/callback], log_out_to: [https://app.example.com/] } }\n"
+		zones, main := "", "# nothing\nkind: dns-zone\nname: spare\ndescription: d\n"
+		if zone != "" {
+			pool, main = pool+"connections: { main: [{ name: login }] }\n", "kind: dns-zone\nname: main\ndescription: d\n"
+			zones = "main: " + zone
+		} else {
+			zones = "spare: { type: none }"
+		}
+		writeFiles(t, work, map[string]string{"rdk/people.yaml": pool, "rdk/zone.yaml": main,
+			"rdk/deployments/github.com/acme/app.yaml": "github: { repository_id: \"2\", owner_id: \"1\" }\naws: { accounts: { dev: \"" + domainEnvAccount + "\" } }\nenvironments: { dev: { region: ap-southeast-2, dns_zones: { " + zones + " } } }\n"})
+		applyNew(t, work)
+		writeFiles(t, dir, map[string]string{
+			"backend_override.tf.json": `{"terraform": {"backend": {"local": {"workspace_dir": "` + states + `"}}}}`,
+			"deployment.tfvars.json":   `{"deployment": {"account": "` + domainEnvAccount + `", "region": "ap-southeast-2", "alarm_topic": "arn:aws:sns:ap-southeast-2:` + domainEnvAccount + `:rdk-alarms", "dns_zones": ` + vars + `}}`,
+		})
+		initTerraform(t, tf, dir)
+		if out, err := run("workspace", "select", "-or-create", "dev"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	return generate, run
+}
+
+const (
+	noZone     = `{ type: none }`
+	noZoneVars = `{"main": {"type": "none", "zone_id": "", "role": "", "names": {}}}`
+	ownZone    = `{ type: route53, domain: example.com }`
+	ownVars    = `{"main": {"type": "route53", "zone_id": "` + domainZoneID + `", "role": "", "names": {"login": "login.example.com"}}}`
+)
+
+// A name in a zone of another account: the certificate and the pool are in the environment's own,
+// and only the records are made with the role, in a session that can change nothing else.
+func TestALoginNameInAnotherAccountsZone(t *testing.T) {
+	t.Parallel()
+	fake := newFakeDomains(domainZoneAccount)
+	generate, run := domainProject(t, fake)
+	generate(`{ type: by-role, domain: example.com, zone_id: `+domainZoneID+`, read_role: "arn:aws:iam::`+domainZoneAccount+`:role/dns-read", write_role: "arn:aws:iam::`+domainZoneAccount+`:role/dns-write" }`,
+		`{"main": {"type": "by-role", "zone_id": "`+domainZoneID+`", "role": "arn:aws:iam::`+domainZoneAccount+`:role/dns-write", "names": {"login": "login.example.com"}}}`)
+	out, err := run("apply", "-auto-approve")
+	calls, problems := fake.seen()
+	if err != nil || len(problems) > 0 {
+		t.Fatalf("%v\n%s\n%q\n%q", err, out, calls, problems)
+	}
+	want := []string{
+		`RequestCertificate login.example.com by DNS [{"Key":"Purpose","Value":"Everyone"},{"Key":"rdk:environment","Value":"dev"},{"Key":"rdk:project","Value":"demo"}]`,
+		"CREATE _abc123.login.example.com CNAME",
+		"CreateUserPoolDomain login.example.com",
+		"CREATE login.example.com A",
+	}
+	sortTags(calls)
+	if !slices.Equal(calls, want) {
+		t.Errorf("the changes are\n%s\nwant\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
+	}
+	records := fake.entries()
+	if a := records["login.example.com A"].AliasTarget; a == nil || strings.TrimSuffix(a.DNSName, ".") != "d111111abcdef8.cloudfront.net" || a.HostedZoneID != "Z2FDTNDATAQYW2" || a.Evaluate {
+		t.Errorf("the name leads to %+v", a)
+	}
+	if p := records["_abc123.login.example.com CNAME"]; !slices.Equal(p.Values, []string{"_def456.acm-validations.aws."}) {
+		t.Errorf("the proof is %+v", p)
+	}
+	if got := fake.relyingParty(); got != "login.example.com" {
+		t.Errorf("passkeys belong to %v", got)
+	}
+	if len(fake.pools.domains) != 2 || fake.pools.domains["demo-dev-people"] == nil {
+		t.Errorf("the pool has the addresses %v", fake.pools.domains)
+	}
+	if len(fake.sessions) == 0 {
+		t.Fatal("no session with the role")
+	}
+	resource := "arn:aws:route53:::hostedzone/" + domainZoneID
+	present := `"Null":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":"false","route53:ChangeResourceRecordSetsRecordTypes":"false"}`
+	policy := `{"Statement":[{"Action":["route53:GetHostedZone","route53:ListResourceRecordSets"],"Effect":"Allow","Resource":"` + resource + `"},` +
+		`{"Action":"route53:GetChange","Effect":"Allow","Resource":"arn:aws:route53:::change/*"},` +
+		`{"Action":"route53:ChangeResourceRecordSets","Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["login.example.com"],"route53:ChangeResourceRecordSetsRecordTypes":["A","AAAA"]},` + present + `},"Effect":"Allow","Resource":"` + resource + `"},` +
+		`{"Action":"route53:ChangeResourceRecordSets","Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsRecordTypes":["CNAME"]},"ForAllValues:StringLike":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["_*.login.example.com"]},` + present + `},"Effect":"Allow","Resource":"` + resource + `"}],"Version":"2012-10-17"}`
+	for _, s := range fake.sessions {
+		if s.Get("RoleArn") != "arn:aws:iam::"+domainZoneAccount+":role/dns-write" || s.Get("RoleSessionName") != "rdk-demo-dev" || s.Get("Policy") != policy {
+			t.Fatalf("a session is %v\nwant the policy\n%s", s, policy)
+		}
+	}
+	// What rdk apply counts with has to cover the longest ID that a zone can have.
+	longest := len(policy) + 3*(32-len(domainZoneID))
+	if got := deployment.SessionPolicySize([]string{"login.example.com"}); got < longest || got > longest+100 {
+		t.Errorf("rdk apply counts %d characters for a policy of up to %d", got, longest)
+	}
+	if out, err := run("plan", "-detailed-exitcode"); err != nil {
+		t.Errorf("there is still something to change: %v\n%s", err, out)
+	}
+}
+
+// sortTags puts the tags of a certificate in order, as the provider has none for them.
+func sortTags(calls []string) {
+	for i, c := range calls {
+		if at := strings.Index(c, "[{"); at >= 0 {
+			tags := strings.Split(strings.Trim(c[at:], "[]"), "},")
+			for j := range tags {
+				tags[j] = strings.TrimSuffix(tags[j], "}")
+			}
+			slices.Sort(tags)
+			calls[i] = c[:at] + "[" + strings.Join(tags, "},") + "}]"
+		}
+	}
+}
+
+// An environment without a domain makes none of the parts, and one can be given later, and taken
+// away again. The pool stays the same one.
+func TestALoginNameComesAndGoes(t *testing.T) {
+	t.Parallel()
+	fake := newFakeDomains(domainEnvAccount)
+	generate, run := domainProject(t, fake)
+	step := func(name, zone, vars, summary, rp string, want ...string) {
+		t.Helper()
+		generate(zone, vars)
+		out, err := run("apply", "-auto-approve")
+		calls, problems := fake.seen()
+		if err != nil || len(problems) > 0 {
+			t.Fatalf("%s: %v\n%s\n%q\n%q", name, err, out, calls, problems)
+		}
+		for i := range calls {
+			calls[i], _, _ = strings.Cut(calls[i], " by DNS")
+		}
+		if !slices.Equal(calls, want) || !strings.Contains(out, summary) {
+			t.Errorf("%s: the changes are\n%s\nwant\n%s\nand %s:\n%s", name, strings.Join(calls, "\n"), strings.Join(want, "\n"), summary, out)
+		}
+		if got := fmt.Sprint(fake.relyingParty()); got != rp {
+			t.Errorf("%s: passkeys belong to %v, want %s", name, got, rp)
+		}
+		if len(fake.pools.pools) != 1 || fake.pools.pools["ap-southeast-2_pool1"] == nil || len(fake.sessions) != 0 {
+			t.Errorf("%s: the pools are %v, and the sessions %v", name, fake.pools.pools, fake.sessions)
+		}
+		if out, err := run("plan", "-detailed-exitcode"); err != nil {
+			t.Errorf("%s: there is still something to change: %v\n%s", name, err, out)
+		}
+	}
+	step("no domain", noZone, noZoneVars, "0 changed, 0 destroyed", "<nil>")
+	step("a domain", ownZone, ownVars, "5 added, 1 changed, 0 destroyed", "login.example.com",
+		"RequestCertificate login.example.com", "CREATE _abc123.login.example.com CNAME", "CreateUserPoolDomain login.example.com", "CREATE login.example.com A")
+	step("another name", `{ type: route53, domain: example.com, names: { login: signin.example.com } }`, strings.ReplaceAll(ownVars, "login.example.com", "signin.example.com"),
+		"5 added, 1 changed, 5 destroyed", "signin.example.com",
+		"DELETE login.example.com A", "DeleteUserPoolDomain login.example.com", "DELETE _abc123.login.example.com CNAME", "RequestCertificate signin.example.com",
+		"CREATE _abc123.signin.example.com CNAME", "CreateUserPoolDomain signin.example.com", "CREATE signin.example.com A", "DeleteCertificate login.example.com")
+	step("no domain again", noZone, noZoneVars, "0 added, 1 changed, 5 destroyed", "<nil>",
+		"DELETE signin.example.com A", "DeleteUserPoolDomain signin.example.com", "DELETE _abc123.signin.example.com CNAME", "DeleteCertificate signin.example.com")
+	if len(fake.records)+len(fake.certificates) != 0 {
+		t.Errorf("left: %v, %v", fake.records, fake.certificates)
+	}
+	// What the deploy roles have to be allowed, beside what a pool needs without a name.
+	want := []string{"acm:DeleteCertificate", "acm:DescribeCertificate", "acm:ListTagsForCertificate", "acm:RequestCertificate",
+		"route53:ChangeResourceRecordSets", "route53:GetChange", "route53:GetHostedZone", "route53:ListResourceRecordSets"}
+	if got := slices.Sorted(maps.Keys(fake.asked)); !slices.Equal(got, want) {
+		t.Errorf("the provider asked for %q,\nwant %q", got, want)
+	}
+}
+
+// A record that somebody else made stays theirs, even with the right name. The pipeline looks
+// before a deployment, and this is what is behind it.
+func TestARecordThatIsThereIsNotTakenOver(t *testing.T) {
+	t.Parallel()
+	fake := newFakeDomains(domainEnvAccount)
+	theirs := fakeEntry{Name: "login.example.com.", Type: "A", TTL: 60, Values: []string{"192.0.2.1"}}
+	fake.records["login.example.com A"] = theirs
+	generate, run := domainProject(t, fake)
+	generate(ownZone, ownVars)
+	out, err := run("apply", "-auto-approve")
+	if err == nil || !strings.Contains(out, "already exists") {
+		t.Errorf("want it refused: %v\n%s", err, out)
+	}
+	if got := fake.entries()["login.example.com A"]; got.AliasTarget != nil || !slices.Equal(got.Values, theirs.Values) {
+		t.Errorf("the record is now %+v", got)
+	}
+}

@@ -51,6 +51,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"user-pool":           "the kinds `user-pool` and `policy/user-pool` are new",
 	"login-tokens":        "the kinds `http-api` and `user-pool` are new",
 	"cdn":                 "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
+	"domain-names":        "the kinds `dns-zone` and `user-pool` are new, and so is `dns_zones`",
 	"queue":               "the kinds `queue` and `policy/queue` are new",
 	"deploy-tests":        "the kind `deploy-tests` is new, and so is `http-api`",
 	"test-login":          "the kinds `deploy-tests`, `http-api` and `user-pool` are new",

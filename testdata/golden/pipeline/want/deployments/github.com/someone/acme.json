@@ -35,6 +35,7 @@
       "account_name": "workloads-dev",
       "alarm_topic": "arn:aws:sns:eu-west-1:333333333333:rdk-alarms",
       "apply_role_arn": "arn:aws:iam::333333333333:role/acme-dev-rdk-apply",
+      "dns_zones": {},
       "plan_role_arn": "arn:aws:iam::333333333333:role/acme-dev-rdk-plan",
       "region": "eu-west-1",
       "reviewers": [],
@@ -64,6 +65,7 @@
       "account_name": "workloads-prod",
       "alarm_topic": "arn:aws:sns:eu-west-2:444444444444:rdk-alarms",
       "apply_role_arn": "arn:aws:iam::444444444444:role/acme-prod-rdk-apply",
+      "dns_zones": {},
       "plan_role_arn": "arn:aws:iam::444444444444:role/acme-prod-rdk-plan",
       "region": "eu-west-2",
       "reviewers": [
@@ -95,6 +97,7 @@
       "account_name": "workloads-dev",
       "alarm_topic": "arn:aws:sns:eu-west-1:333333333333:rdk-alarms",
       "apply_role_arn": "arn:aws:iam::333333333333:role/acme-stage-rdk-apply",
+      "dns_zones": {},
       "plan_role_arn": "arn:aws:iam::333333333333:role/acme-stage-rdk-plan",
       "region": "eu-west-1",
       "reviewers": [],
