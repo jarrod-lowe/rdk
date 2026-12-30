@@ -79,6 +79,14 @@ quietly() {
   return "$status"
 }
 
+# try <command>... is quietly for one whose output matters only when it fails.
+try() {
+  local status=0
+  "$@" >"$work/said" 2>&1 </dev/null || status=$?
+  [ "$status" -eq 0 ] || quietly cat "$work/said"
+  return "$status"
+}
+
 # --- getting packages ---
 
 # run_pnpm <directory> <arguments>... runs pnpm with rdk's settings, which have to be in the
@@ -93,14 +101,6 @@ run_pnpm() {
     [ -z "${!name:-}" ] || keep+=("$name=${!name}")
   done
   env -i "${keep[@]}" "$pnpm" -C "$dir" --store-dir "$packages_dir/store" --reporter append-only "$@" </dev/null
-}
-
-# try_pnpm <directory> <arguments>... is run_pnpm that says something only when it fails.
-try_pnpm() {
-  local status=0
-  run_pnpm "$@" >"$work/pnpm.log" 2>&1 || status=$?
-  [ "$status" -eq 0 ] || quietly cat "$work/pnpm.log"
-  return "$status"
 }
 
 # pnpm_directory <directory> <package.json> [<version that may be new>...] makes a directory
@@ -160,18 +160,19 @@ check_packages() {
   local app=$1 lock=typescript/$1/pnpm-lock.yaml dir=$work/lock-$1 new=() name
   check_package_json "$app"
   [ -f "$lock" ] && [ ! -L "$lock" ] || stop "there is no file $lock, which says exactly which packages the app uses. rdk-managed/pipeline/typescript.sh update $app makes one"
-  if ! quietly awk -f "$checks_lib_dir/typescript/pnpm-lock.awk" "$lock"; then
-    stop "$lock has something in it that rdk does not accept: see above. Change the packages with rdk-managed/pipeline/typescript.sh and not by hand. A package that is only in git, at an address or in a directory cannot be used"
+  if ! try awk -f "$checks_lib_dir/typescript/pnpm-lock.awk" "$lock"; then
+    stop "$lock has something in it that rdk does not accept: see above. A package that is only in git, at an address or in a directory cannot be used. Change the packages with rdk-managed/pipeline/typescript.sh and not by hand: update $app makes the file new"
   fi
   while IFS= read -r name; do [ -z "$name" ] || new+=("$name"); done <<<"$(new_packages "$app")"
   pnpm_directory "$dir" "typescript/$app/package.json" ${new[@]+"${new[@]}"}
   cp "$lock" "$dir/pnpm-lock.yaml"
-  # Whoever changed the file by hand could give a package the name of another. So pnpm makes it
-  # again, from what the registry says. It keeps the versions, and refuses those that are too new.
-  if ! try_pnpm "$dir" install --lockfile-only --no-frozen-lockfile --no-prefer-frozen-lockfile --ignore-scripts; then
+  # Whoever changed the file by hand could give a package the name or the hash of another. So
+  # pnpm makes it again, from what the registry says. It keeps the versions, and refuses those
+  # that are too new.
+  if ! try run_pnpm "$dir" install --lockfile-only --no-frozen-lockfile --no-prefer-frozen-lockfile --update-checksums --ignore-scripts; then
     stop "the packages of $app cannot be used: see above. If a version is less than 7 days old, wait, or use an older one. If you need it now, as for a security hole, list it in new_packages in the definition $app, with the reason"
   fi
-  if ! quietly diff "$lock" "$dir/pnpm-lock.yaml"; then
+  if ! try diff "$lock" "$dir/pnpm-lock.yaml"; then
     stop "$lock is not what pnpm makes from package.json and the registry: see the lines above, where > is what it should be. Somebody changed one of the two files by hand. rdk-managed/pipeline/typescript.sh update $app makes the lock file new"
   fi
 }
@@ -195,7 +196,7 @@ old_enough() {
 # install_packages <directory> downloads the packages of the lock file in a directory that
 # pnpm_directory made, each checked against its hash, into its node_modules.
 install_packages() {
-  try_pnpm "$1" install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --no-trust-lockfile --registry https://registry.npmjs.org/ ||
+  try run_pnpm "$1" install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --no-trust-lockfile --registry https://registry.npmjs.org/ ||
     stop "the packages could not be downloaded: see above, and try again"
   # These name directories of this computer, which are nobody's business in the box.
   rm -f -- "$1/node_modules/.modules.yaml" "$1/node_modules/"/.pnpm-workspace-state*.json
@@ -245,7 +246,7 @@ find_box() {
     fi
   done
   [ -n "$seen" ] || stop "there is no docker or podman here. The code of packages runs only in a container, where it finds nothing of this computer. Install Docker Desktop, Colima with the docker command, or Podman, and start it"
-  [ -n "$box_tool" ] || stop "$seen is installed and does not work. The code of packages runs only in a container. Start Docker Desktop, or run colima start or podman machine start, and try again. It says: $(printf '%s' "$said" | tail -n 1)"
+  [ -n "$box_tool" ] || stop "$seen did not answer. The code of packages runs only in a container. Start Docker Desktop, or run colima start or podman machine start, and try again. It says: $(printf '%s' "$said" | tail -n 1)"
   if "$box_tool" image inspect "$node_image" >/dev/null 2>&1; then return 0; fi
   echo "getting the image of Node $node_version, once"
   for try in 1 2 3; do
@@ -321,7 +322,8 @@ copy_out() {
 
 # test_app <app> runs its tests, in the box.
 test_app() {
-  mkdir -- "$work/test-out"
-  box "$work/app-$1" "$work/test-out" no node_modules/vitest/vitest.mjs run --config vite.config.mjs --configLoader native
   rm -rf -- "$work/test-out"
+  mkdir -- "$work/test-out"
+  # The last command, as whoever calls this wants to know how it ended.
+  box "$work/app-$1" "$work/test-out" no node_modules/vitest/vitest.mjs run --config vite.config.mjs --configLoader native
 }

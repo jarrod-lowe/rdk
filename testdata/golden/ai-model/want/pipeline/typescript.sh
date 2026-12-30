@@ -46,7 +46,7 @@ save_packages() {
     reduce ("dependencies", "devDependencies", "optionalDependencies") as $k (.;
       if ($new[0][$k] // {}) == {} then del(.[$k]) else .[$k] = $new[0][$k] end)' "$dir/package.json" >"$work/package.json" ||
     stop "could not write $dir/package.json"
-  quietly awk -f "$checks_lib_dir/typescript/pnpm-lock.awk" "$from/pnpm-lock.yaml" ||
+  try awk -f "$checks_lib_dir/typescript/pnpm-lock.awk" "$from/pnpm-lock.yaml" ||
     stop "pnpm chose something that rdk does not accept: see above. Nothing was changed"
   if cmp -s "$dir/package.json" "$work/package.json" && cmp -s "$dir/pnpm-lock.yaml" "$from/pnpm-lock.yaml"; then
     echo "nothing to change: the packages of $app are what was asked for"
@@ -85,7 +85,7 @@ change_packages() {
   # themselves, and mends a file that is not right.
   if [ -f "typescript/$app/pnpm-lock.yaml" ] && { [ "$what" != update ] || [ $# -gt 0 ]; }; then
     cp "typescript/$app/pnpm-lock.yaml" "$dir/"
-    quietly awk -f "$checks_lib_dir/typescript/pnpm-lock.awk" "$dir/pnpm-lock.yaml" ||
+    try awk -f "$checks_lib_dir/typescript/pnpm-lock.awk" "$dir/pnpm-lock.yaml" ||
       stop "typescript/$app/pnpm-lock.yaml has something in it that rdk does not accept: see above. rdk-managed/pipeline/typescript.sh update $app makes it again"
   fi
   case $what in
@@ -93,10 +93,10 @@ change_packages() {
     remove) options=(remove) ;;
     update) options=(update --latest) ;;
   esac
-  try_pnpm "$dir" "${options[@]}" --lockfile-only --ignore-scripts "$@" ||
+  try run_pnpm "$dir" "${options[@]}" --lockfile-only --ignore-scripts "$@" ||
     stop "pnpm could not do that: see above. Nothing was changed. A version has to be 7 days old, or in new_packages of the definition $app"
   # As the check does it, so that it finds the same.
-  try_pnpm "$dir" install --lockfile-only --no-frozen-lockfile --no-prefer-frozen-lockfile --ignore-scripts ||
+  try run_pnpm "$dir" install --lockfile-only --no-frozen-lockfile --no-prefer-frozen-lockfile --ignore-scripts ||
     stop "pnpm could not make the lock file: see above. Nothing was changed"
   save_packages "$app" "$dir"
 }
@@ -131,7 +131,7 @@ format_app() {
   [ -d "$dir/src" ] && [ -f "$dir/index.html" ] || stop "there is no $dir/src or no $dir/index.html"
   mkdir -- "$work/format"
   cp -R "$dir/src" "$dir/index.html" "$work/format/"
-  (cd "$work/format" && quietly "$oxfmt" -c "$tools_of_rdk/oxfmtrc.json" --disable-nested-config --no-ignore src index.html) ||
+  (cd "$work/format" && try "$oxfmt" -c "$tools_of_rdk/oxfmtrc.json" --disable-nested-config --no-ignore src index.html) ||
     stop "oxfmt could not read a file of $dir: see above. Nothing was changed"
   while IFS= read -r -d '' file; do
     file=${file#"$work/format/"}

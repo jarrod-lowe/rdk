@@ -41,16 +41,16 @@ while IFS= read -r app; do
   bad=
   cd "$work/app-$app"
   cp "$tools_of_rdk/oxfmtrc.json" "$tools_of_rdk/oxlintrc.json" .
-  (cd app && quietly "$oxfmt" -c ../oxfmtrc.json --disable-nested-config --no-ignore --check src index.html) ||
+  (cd app && try "$oxfmt" -c ../oxfmtrc.json --disable-nested-config --no-ignore --check src index.html) ||
     problem "the format is not right: rdk-managed/pipeline/typescript.sh format $app corrects it"
   if [ -z "$(find app/src -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.mts' -o -name '*.cts' \) -print | head -n 1)" ]; then
     problem "there is no TypeScript in typescript/$app/src"
   else
-    quietly env OXLINT_TSGOLINT_PATH="$tsgolint" "$oxlint" -c oxlintrc.json --type-aware --tsconfig tsconfig.json --disable-nested-config --no-ignore --deny-warnings app/src ||
+    try env OXLINT_TSGOLINT_PATH="$tsgolint" "$oxlint" -c oxlintrc.json --type-aware --tsconfig tsconfig.json --disable-nested-config --no-ignore --deny-warnings app/src ||
       problem "oxlint found something: see above"
-    quietly suppressions ||
+    try suppressions ||
       problem "a comment that switches a rule off has to say why, after two dashes: // oxlint-disable-next-line no-eval -- the reason"
-    quietly "$tsc" -p tsconfig.json --pretty false ||
+    try "$tsc" -p tsconfig.json --pretty false ||
       problem "the types are not right: see above"
   fi
   cd "$root"
