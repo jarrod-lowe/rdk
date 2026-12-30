@@ -25,8 +25,20 @@ import (
 // $CALLS and answers as the test's environment says.
 
 const fakeAWS = `#!/bin/sh
-echo "aws $*" >> "$CALLS"
 case "$*" in
+*"sts assume-role"*) echo "aws $*" >> "$CALLS" ;;
+*) echo "aws $*${AWS_SESSION_TOKEN:+ (as $AWS_SESSION_TOKEN)}" >> "$CALLS" ;;
+esac
+case "$*" in
+*"sts assume-role"*)
+  if [ -n "${FAKE_ASSUME:-}" ]; then echo 'An error occurred (AccessDenied) when calling the AssumeRole operation: not authorized to perform: sts:AssumeRole' >&2; exit 254; fi
+  for a in "$@"; do case $a in arn:*) echo "{\"AccessKeyId\": \"id\", \"SecretAccessKey\": \"hunter2\", \"SessionToken\": \"$a\"}" ;; esac; done ;;
+*list-resource-record-sets*)
+  if [ -n "${FAKE_RECORDS_ERR:-}" ]; then echo 'An error occurred (AccessDenied) when calling the ListResourceRecordSets operation: no' >&2; exit 254; fi
+  cat "$FAKE_RECORDS" ;;
+*"--stack-name rdk-dns-"*)
+  if [ -z "${FAKE_DNS_STACK:-}" ]; then echo 'An error occurred (AccessDenied) when calling the DescribeStacks operation: not authorized' >&2; exit 254; fi
+  cat "$FAKE_DNS_STACK" ;;
 *list-objects-v2*)
   prefix=
   prev=
@@ -63,6 +75,20 @@ case "$*" in
   *) echo 'An error occurred (AccessDenied) when calling the DescribeStacks operation: not authorized' >&2; exit 254 ;;
   esac ;;
 esac
+`
+
+// fakeDig knows the A records in FAKE_DNS, as "<name> <address>" on each line, and without that
+// nobody answers.
+const fakeDig = `#!/bin/sh
+echo "dig $*" >> "$CALLS"
+if [ -z "${FAKE_DNS:-}" ]; then echo ";; no servers could be reached"; exit 9; fi
+name=${6%.}
+found=$(sed -n "s/^$name //p" "$FAKE_DNS")
+if [ -n "$found" ]; then
+  printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\n%s.\t60\tIN\tA\t%s\n' "$name" "$found"
+else
+  echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 1'
+fi
 `
 
 const fakeTerraform = `#!/bin/sh
@@ -155,7 +181,7 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 	if err := os.MkdirAll(filepath.Join(s.repo, "rdk-managed", "terraform"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"aws": fakeAWS, "terraform": fakeTerraform, "gh": fakeGH, "go": fakeGo} {
+	for name, body := range map[string]string{"aws": fakeAWS, "terraform": fakeTerraform, "gh": fakeGH, "go": fakeGo, "dig": fakeDig} {
 		if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -172,6 +198,14 @@ func newSandbox(t *testing.T, spec Spec) *sandbox {
 	}
 	s.setDeployment("github.com/Acme-Org/acme", sampleDeployment())
 	return s
+}
+
+// fake puts a stand-in for a program first on the PATH.
+func (s *sandbox) fake(name, body string) {
+	s.t.Helper()
+	if err := testfile.Write(filepath.Join(s.bin, name), []byte(body), 0o755); err != nil {
+		s.t.Fatal(err)
+	}
 }
 
 func (s *sandbox) set(kv ...string) { s.env = append(s.env, kv...) }
