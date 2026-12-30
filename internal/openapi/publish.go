@@ -106,10 +106,10 @@ func (r *reader) public(n *node, kind fieldKind) any {
 			if item.key == anyMethodKey && r.isPathItem(n) && n.get("$ref") == nil {
 				maps.Copy(out, r.eachMethod(n, item))
 			}
-		case p.data:
-			out[item.key] = item.value()
 		case item.key == "security" && kind == objectFields && !r.v31 && !r.published:
 			out[item.key] = r.withoutScopes(item)
+		case p.data:
+			out[item.key] = item.value()
 		default:
 			out[item.key] = r.public(item, p.kind)
 		}
