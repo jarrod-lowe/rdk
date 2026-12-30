@@ -651,9 +651,11 @@ hold the same values.
 
 ## Tests in a browser: what is left
 
-**Why.** `kind: browser-tests` (DD-63) opens a deployed site in Chromium. Its design has three parts, and two are built.
+**Why.** `kind: browser-tests` (DD-63) opens a deployed site in Chromium. All three parts of its design are built.
 
-- **Logging in with the pool of another project.** This is the third part, and it needs a new version of the deploy roles.
+- **`deploy-tests` with the login of another project.** They cannot connect to an `external-user-pool` yet. rdk refuses a call with a login token through an `external-api`, for functions and tests alike. To allow it for
+  tests, rdk has to know which pool the other API takes and which scopes the login has, and neither is published.
+- **A refusal at the plan, and not in the tests, where the other project does not name this one.** The names are in a tag of the pool, which the plan role cannot tie to a name. The published value could have them too.
 - **An app that checks the signature of its ID token.** rdk gives it one without, as only Cognito has the key. rdk could make a key, and answer for the pool's list of keys too.
 - **What only Cognito's own pages can show:** the pages, passkeys, and whether the return addresses are right. rdk could compare the address that the app asks for with `return_to`, though not Cognito's own copy.
 - **`go-vuln` for the program that gets the token.** It is a Go module of its own in `rdk-managed/browser-login/`, so a project's check does not look at it. rdk's own does, at the same versions, and GitHub's alerts do.

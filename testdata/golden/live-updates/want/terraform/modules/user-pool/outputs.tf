@@ -73,6 +73,16 @@ output "domain_address" {
   description = "What the pool's own domain name leads to, a host name of AWS's and that host's own zone, or null without one."
 }
 
+output "project_test_logins" {
+  value = { for name, login in var.test_logins : name => var.allow_test_logins ? jsonencode({
+    pool_id   = aws_cloudcontrolapi_resource.pool.id
+    client_id = aws_cognito_user_pool_client.test_login[name].id
+    login_url = local.login
+  }) : "off" if length(login.used_by_projects) > 0 }
+  description = "The same, for the test logins that other projects may use too. It is what they read."
+  depends_on  = [aws_cognito_user_pool_domain.this]
+}
+
 # A policy needs some resource, also where there is nothing to allow. No pool can have the
 # second name, as a pool's ID begins with its region.
 output "test_logins_arn" {

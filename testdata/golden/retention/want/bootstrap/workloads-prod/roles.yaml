@@ -1165,6 +1165,18 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: LogInTestsElsewhere
+      Effect: Allow
+      Action:
+      - cognito-idp:AddUserPoolClientSecret
+      - cognito-idp:DeleteUserPoolClientSecret
+      - cognito-idp:ListUserPoolClientSecrets
+      Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       StringLike:
+        aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
     - Sid: NeverTheState
       Effect: Deny
       Action:
@@ -1189,4 +1201,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "5a522d76cdb2803846a2f13f1d4cd5044ca0e228f8787b9d8c340982e6447f0f"
+  Value: "9d94e5430f8c419c20e34a29d9c991e614ac4f061ffb5d138154caa054710692"

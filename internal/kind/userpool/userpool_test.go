@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,10 +120,11 @@ func TestValidate(t *testing.T) {
 		return map[string]any{"tester": map[string]any{"description": "Tests", "scopes": scopes}}
 	}
 	for name, attrs := range map[string]map[string]any{
-		"all scopes":      tests(map[string]any{"tester": login}),
-		"one scope":       tests(asking("api")),
-		"several logins":  tests(many(20, login)),
-		"the longest one": tests(map[string]any{strings.Repeat("t", 113): login}),
+		"all scopes":                  tests(map[string]any{"tester": login}),
+		"one scope":                   tests(asking("api")),
+		"several logins":              tests(many(20, login)),
+		"the longest one":             tests(map[string]any{strings.Repeat("t", 113): login}),
+		"for as many projects as fit": tests(map[string]any{"a": forProjects(12), "b": forProjects(12)}),
 	} {
 		if fe := validate(attrs); fe != nil {
 			t.Errorf("a test login: %s: %+v", name, fe)
@@ -150,6 +152,7 @@ func TestValidate(t *testing.T) {
 		"21 test logins":      {tests(many(21, login)), diag.CodeListTooLong, "test_logins"},
 		"a long test login":   {tests(map[string]any{strings.Repeat("t", 114): login}), diag.CodeStringTooLong, "test_logins." + strings.Repeat("t", 114)},
 		"a test's scope":      {tests(asking("api", "apy")), diag.CodePoolScopeUnknown, "test_logins.tester.scopes[1]"},
+		"too many projects":   {tests(map[string]any{"a": forProjects(13)}), diag.CodeListTooLong, "test_logins"},
 		"allowed by itself":   {own, diag.CodePoolTestLoginsPolicy, "allow_test_logins"},
 		"one for the default": {pool(api, map[string]any{"web": client(good, schema.ByType{"default": bad})}), diag.CodePoolAddress, "clients.web.log_out_to.default[1]"},
 	} {
@@ -372,7 +375,40 @@ func TestWhoMayConnectToWhatInAPool(t *testing.T) {
 	}
 }
 
-// Nobody else can have a test login: it is not among what others may refer to or publish, and
+// forProjects is a test login for n other projects, whose names are as long as they can be.
+func forProjects(n int) map[string]any {
+	var names []string
+	for i := range n {
+		names = append(names, fmt.Sprintf("p%02d%s", i, strings.Repeat("x", 17)))
+	}
+	return map[string]any{"description": "Tests", "used_by_projects": names}
+}
+
+// Only a login that is for other projects too is published, with all that their tests need.
+func TestATestLoginForOtherProjects(t *testing.T) {
+	attrs := pool(api, map[string]any{"web": client(good, good)})
+	attrs["test_logins"] = map[string]any{"tester": map[string]any{"description": "d"}, "web": map[string]any{"description": "d", "used_by_projects": []string{"jmail-web", "admin"}}}
+	values := New().Publishable(attrs).Values
+	if len(values) != 4 || values[3] != (offer.PublishableValue{Name: "web-test-login", Output: "project_test_logins", Key: "web"}) || !slices.Contains(New().Outputs(attrs), "project_test_logins") {
+		t.Errorf("%+v", values)
+	}
+	if got := New().ForProjects(attrs); !reflect.DeepEqual(got, map[string][]string{"web": {"jmail-web", "admin"}}) {
+		t.Errorf("%v", got)
+	}
+	call, err := New().ModuleCall(attrs)
+	want := map[string]any{"tester": map[string]any{"scopes": []string{"api"}}, "web": map[string]any{"scopes": []string{"api"}, "used_by_projects": []string{"admin", "jmail-web"}}}
+	if err != nil || !reflect.DeepEqual(call["test_logins"], want) {
+		t.Errorf("%v, %v", call["test_logins"], err)
+	}
+	if got := fmt.Sprint(New().CatalogueItem(attrs)); !strings.Contains(got, "`web` is also for the projects admin, jmail-web") {
+		t.Error(got)
+	}
+	if got := projectsTag(attrs); got != "/admin/jmail-web/" {
+		t.Errorf("the tag is %q", got)
+	}
+}
+
+// Nobody else can have any other test login: it is not among what others may refer to or publish, and
 // what a person's app needs has no word of it.
 func TestTestLoginsAreNotPublished(t *testing.T) {
 	attrs := pool(api, map[string]any{"web": client(good, good)})

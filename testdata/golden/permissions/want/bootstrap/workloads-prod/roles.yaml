@@ -1275,6 +1275,18 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: LogInTestsElsewhere
+      Effect: Allow
+      Action:
+      - cognito-idp:AddUserPoolClientSecret
+      - cognito-idp:DeleteUserPoolClientSecret
+      - cognito-idp:ListUserPoolClientSecrets
+      Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       StringLike:
+        aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
     - Sid: NeverTheState
       Effect: Deny
       Action:
@@ -1299,13 +1311,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "983c22b753ca16be7fe024a2cfec0a0287df0eb8369980efe13c1565e3202782"
+  Value: "4b53fa236f400db01fd7429cfbb3271d54c6aea8cd68648165817304576487b0"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "5a522d76cdb2803846a2f13f1d4cd5044ca0e228f8787b9d8c340982e6447f0f"
+  Value: "9d94e5430f8c419c20e34a29d9c991e614ac4f061ffb5d138154caa054710692"
  Permissions1:
   Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

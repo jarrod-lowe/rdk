@@ -130,10 +130,10 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 
 // Wanted is the API's url and arn.
 func (Kind) Wanted(attrs map[string]any) offer.Wanted {
-	out := offer.Wanted{One: true}
+	var out offer.Wanted
 	out.Project, _ = attrs[projectField].(string)
-	address, _ := attrs[addressField].(string)
-	out.Values = []offer.WantedValue{{Address: address, Value: "arn"}, {Address: address, Value: "url"}}
+	out.Address, _ = attrs[addressField].(string)
+	out.Values = []offer.WantedValue{{Address: out.Address, Value: "arn"}, {Address: out.Address, Value: "url"}}
 	return out
 }
 

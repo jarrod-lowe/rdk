@@ -278,6 +278,9 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 			if k.Name() == "queue" || k.Name() == "cdn" { // a tag of its own, which the apply role deletes one by
 				text = strings.ReplaceAll(text, `"rdk:deletable" = "true"`, "")
 			}
+			if k.Name() == "user-pool" { // whose tests may log in too, which the permissions boundary asks
+				text = strings.ReplaceAll(text, `"rdk:test-logins-for" = "/${join("/", local.for_projects)}/"`, "")
+			}
 			if strings.Contains(text, "rdk:") {
 				t.Errorf("%s: %s names an rdk: tag; the provider's default_tags sets them", k.Name(), p)
 			}

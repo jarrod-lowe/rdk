@@ -39,6 +39,12 @@ locals {
   client_scopes = { for name, client in var.clients : name => concat(["openid"], [for scope in client.scopes : "${aws_cognito_resource_server.this.identifier}/${scope}"]) }
 
   test_logins = var.allow_test_logins ? var.test_logins : {}
+
+  # The projects whose tests may use a login of this pool too. The permissions boundary of their
+  # tests' role looks for its own project in this tag, with a slash on both sides, so that no name
+  # matches a part of another. Where test logins are off there is no tag, and nobody else gets in.
+  for_projects = sort(distinct(flatten([for login in local.test_logins : login.used_by_projects])))
+  project_tag  = length(local.for_projects) == 0 ? {} : { "rdk:test-logins-for" = "/${join("/", local.for_projects)}/" }
 }
 
 # The provider's own resource for a pool cannot say that a passkey counts as MFA, or set the
@@ -51,7 +57,7 @@ resource "aws_cloudcontrolapi_resource" "pool" {
   desired_state = jsonencode(merge({ for name in local.domain : "WebAuthnRelyingPartyID" => name }, {
     UserPoolName       = var.name
     UserPoolTier       = "ESSENTIALS"
-    UserPoolTags       = merge(data.aws_default_tags.this.tags, { Purpose = local.purpose })
+    UserPoolTags       = merge(data.aws_default_tags.this.tags, { Purpose = local.purpose }, local.project_tag)
     DeletionProtection = var.deletion_protection ? "ACTIVE" : "INACTIVE"
 
     # Neither of these two can be changed later.

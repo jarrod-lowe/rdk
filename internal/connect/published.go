@@ -178,12 +178,11 @@ func checkReaders(defs []parse.Definition, lookup func(string) (kind.Kind, bool)
 				Hint:    "connect to the definition here that has the address, and remove this one"})
 			continue
 		}
-		if from.One && len(from.Values) > 0 {
-			address := from.Values[0].Address
-			key := from.Project + "/" + address // neither has a slash
+		if from.Address != "" {
+			key := from.Project + "/" + from.Address // neither has a slash
 			if first, dup := readers[key]; dup {
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeExternalAPIDuplicate, File: d.File, Field: "address",
-					Summary: fmt.Sprintf("the address %q of the project %q is in %s already", address, from.Project, first),
+					Summary: fmt.Sprintf("the address %q of the project %q is in %s already", from.Address, from.Project, first),
 					Hint:    "keep one definition, and connect to that, as many times as you like"})
 				continue
 			}
@@ -197,6 +196,44 @@ func checkReaders(defs []parse.Definition, lookup func(string) (kind.Kind, bool)
 			continue
 		}
 		readers[from.Project] = d.File
+	}
+	return ds
+}
+
+// checkSharedLogins checks what a user pool says of the other projects whose tests may use its test
+// logins (DD-63): none is this one, and they can find the login, as a definition publishes the pool.
+func checkSharedLogins(defs []parse.Definition, lookup func(string) (kind.Kind, bool), project string) []diag.Diagnostic {
+	published := map[string]bool{}
+	for _, d := range defs {
+		k, _ := lookup(d.Kind)
+		if p, ok := k.(kind.AddressPublisher); ok {
+			for _, pub := range p.Publications(d.Attrs) {
+				published[pub.Target] = true
+			}
+		}
+	}
+	var ds []diag.Diagnostic
+	for _, d := range defs {
+		k, _ := lookup(d.Kind)
+		pool, ok := k.(kind.TestLoginIssuer)
+		if !ok {
+			continue
+		}
+		shared := pool.ForProjects(d.Attrs)
+		logins := slices.Sorted(maps.Keys(shared))
+		field := func(login string) string { return "test_logins." + login + ".used_by_projects" }
+		for _, login := range logins {
+			if slices.Contains(shared[login], project) {
+				ds = append(ds, diag.Diagnostic{Code: diag.CodePoolLoginOwnProject, File: d.File, Field: field(login),
+					Summary: fmt.Sprintf("%q is this project itself, whose tests can use every test login of %q", project, d.Name),
+					Hint:    "remove it from the list, and the list too if nothing else is in it"})
+			}
+		}
+		if len(logins) > 0 && !published[d.Name] {
+			ds = append(ds, diag.Diagnostic{Code: diag.CodePoolLoginUnpublished, File: d.File, Field: field(logins[0]),
+				Summary: fmt.Sprintf("the test login %q is for other projects too, and nothing here publishes %q, so they cannot find it", logins[0], d.Name),
+				Hint:    fmt.Sprintf("add a published-addresses with addresses: { login: { target: %s } }, or remove used_by_projects", d.Name)})
+		}
 	}
 	return ds
 }

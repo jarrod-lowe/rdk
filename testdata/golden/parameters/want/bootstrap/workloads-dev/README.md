@@ -760,8 +760,11 @@ A project with an older rdk makes it again when someone runs that project's `boo
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
   but never scan one, send, receive and delete messages in its queues, call HTTP APIs and this
-  environment's own functions, send its live updates, and add, list and delete the secrets of the apps in its user pools, for the tests of a deployment to log
-  in (a list never shows a secret). It cannot use this environment's state bucket. The
+  environment's own functions, send its live updates, and add, list
+  and delete the secrets of the apps in its user pools, for the tests of a deployment to log
+  in (a list never shows a secret). It can do the last in a user pool of another project too, if that
+  has the same `rdk:environment` and names this project in its tag `rdk:test-logins-for`, which only
+  that project can set. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 

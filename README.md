@@ -1847,6 +1847,58 @@ test("my threads are there", async ({ page, login }) => {
 - **Give these tests a login of their own.** Tests that share one wait for each other, for minutes.
 - **On your own computer** this needs Go, and an AWS login that may also add, list and delete the secrets of the pool's apps.
 
+### Log in with another project's user pool
+
+The site can be in one repository and its login in another. That project makes a test login for your tests, in
+the `rdk/people.yaml` of its pool, and says which projects may use it:
+
+```yaml
+test_logins:
+  web:
+    description: The tests of the web app
+    scopes: [api]
+    used_by_projects: [acme-web]
+```
+
+It also [publishes](#let-another-project-find-an-address) the pool, as in `rdk/who-logs-in.yaml`:
+
+```yaml
+kind: published-addresses
+name: who-logs-in
+description: Where other projects find who logs in
+addresses:
+  login: { target: people }
+```
+
+In your project, `rdk/core-people.yaml` says which pool it is:
+
+```yaml
+kind: external-user-pool
+name: core-people
+description: Where the site's people log in
+project: acme-core
+address: login
+```
+
+The tests connect to it as to a pool of your own, as in `rdk/threads-page.yaml`:
+
+```yaml
+kind: browser-tests
+name: threads-page
+description: Checks what the site shows to someone who logs in there
+connections:
+  site: [{}]
+  core-people: [{ test_login: web }]
+```
+
+- **`dev` logs in to `dev` of the other project,** and so on. A definition cannot choose another environment.
+- **Deploy the other project first.** If it does not publish the login, your plan stops, with the name that it looked for.
+- **If it does not name your project,** and does name another, your plan passes and your tests fail: AWS refuses to give them a token, and the log says so.
+- **Where the other project has its test logins off,** as in production by default, the tests that log in are skipped.
+- **Your tests can then make a token of any test login of that pool.** AWS cannot limit it to one. Nobody gets into a person's login with it.
+- **Have a login for each project.** Tests that share one wait for each other, also across projects.
+- **Only `browser-tests` can use it.** The tests of an API cannot yet.
+
 ## Use an AI model
 
 `rdk/haiku.yaml` describes one model in Amazon Bedrock, and `rdk/rerank.yaml` another, in a Region of
@@ -2103,7 +2155,8 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   a table, a function and an AI model belong to their own project.
 - **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
-  pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. A CDN publishes `url`, and a
+  pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. For a test
+  login with `used_by_projects` it also publishes `<login>-test-login`, which is all that [the other project's tests](#log-in-with-another-projects-user-pool) need, or `off`. A CDN publishes `url`, and a
   `live-updates` publishes `url`, `host` and `channels`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
   `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.

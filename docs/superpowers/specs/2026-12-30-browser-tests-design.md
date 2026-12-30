@@ -1,6 +1,6 @@
 # Tests of a site in a browser
 
-**Status:** approved on 30 December 2026 (DD-63). It is built in three parts. [Two](#what-is-built) are there, and were not tried in AWS or in GitHub: see
+**Status:** approved on 30 December 2026 (DD-63). It was built in [three parts](#what-is-built), and a live test in AWS passed on 31 December: see
 [What was tested](#what-was-tested). It builds on the tests of a deployment (`2026-12-29-deploy-tests-design.md`) and on the container for npm
 packages (`2026-12-30-typescript-design.md`).
 
@@ -13,7 +13,7 @@ production is not deployed.
 | --- | --- | --- |
 | 1 | The kind, the container, the job, and the test that opens the page | Built |
 | 2 | [Logging in](#logging-in), with a test login of a pool in the same project | Built |
-| 3 | Another project's login, which needs a new version of the deploy roles | Not yet |
+| 3 | [Another project's login](#another-projects-login), which needs a new version of the deploy roles | Built |
 
 ## The definition
 
@@ -26,7 +26,7 @@ connections:
 ```
 
 - `connections` has to name one `cdn` (`connection-missing`). A second one is refused (`connection-key-collision`), as `/` in a test is a page of the one site.
-- It may name one [test login](#logging-in) of a `user-pool` too, and nothing else (`connection-target-refused`).
+- It may name one [test login](#logging-in) of a `user-pool` or an `external-user-pool` too, and nothing else (`connection-target-refused`).
 - The name has at most 32 small letters, digits and dashes, as it is a directory.
 - Only this kind can connect to a `cdn`. What it gets is the address.
 - A project can have several definitions. They run one after another in the same job, each in containers of its own.
@@ -127,7 +127,7 @@ connections:
 - **One login for each definition** (`connection-multiple-entries`, or `connection-key-collision` for two pools), as whoever logs in gets the same token. A login without a site is refused (`connection-missing`), and so are `apps` of the pool
   (`connection-apps-refused`).
 - **The definition gets a role,** by the module of `deploy-tests`, which is in this one as `role/`. It trusts the same jobs of the pipeline, and may add, list and delete the secrets of the test logins of that pool. Without a login there is no role.
-- **`RolesVersion` stays as it is.** The boundary has had that leave since DD-49.
+- **For a pool of the project's own the boundary has had that leave since DD-49.** [Another project's](#another-projects-login) needs more.
 
 ### What happens in a run
 
@@ -185,14 +185,89 @@ that means to can write the token in another form.
 - **The token in the output:** in the console, in a page's text, in a failed assertion, in a failed request, in the reason for a skip and in the name of a test. It was taken out of all of them.
 - The same script with stand-ins for `docker`, `curl`, `aws` and `go`: each way that tests can end, the options of both containers, the wait, who gets which credentials, and every way that a login can fail.
 - The jobs, for every way that those before them can end.
+- **Another project's login:** one project shared a login and published it with the pipeline's own scripts, against stand-ins for Cognito and SSM, and the module of the other read it. The policy of the tests' role then had that pool. The
+  other's plan stopped before the login was there, and after it was gone. The tag came and went, and the pool stayed. 21 values that are no such login were refused, each without showing it.
+- **The boundary's rules,** as a program of rdk's reads them: a project that the tag names gets in. One that it does not name, one whose name is a part of another's, another environment and any other action do not.
 
-**Not tested:** a site or a user pool in AWS, a run in GitHub, Podman, macOS, and an ARM computer. The design has a live test in the Sandbox account, for all three parts.
+### In AWS
+
+On 31 December 2026, in the Sandbox account, with two projects in dev and prod: one with a pool and an API, and one with a site and its browser tests. The real deploy roles made and removed everything, and the next plans were empty. Two
+stand-ins remained, as GitHub was not used: a small server ran `browser-tests.sh` in the place of GitHub's runner, and it gave the script the credentials of the real role of the tests.
+
+- **The site:** a good one passed. A blank page, a missing script and a call to an address that is not allowed each made the script fail, with the reason. From the container and its browser, the server's metadata and other hosts were out of reach.
+- **Logging in:** the app logged in with the pool of the other project, and its API took the token. The API refused a token without the scope, and one of another environment. No token or credential was in the output. After each run, the test login
+  had one secret, the one that nobody knows. Of two runs at once, one waited. Where test logins are off, those tests were skipped and the others ran.
+- **A run with a login took about 90 seconds,** with the downloads.
+- **CORS:** Cognito names the site that asks, whichever it is, and allows cookies. The stand-in had said `*`, which fails an app that sends cookies, so it was changed to do as Cognito does.
+- **Who may use a login:** the plan of the project with the site stopped before the pool named it, and again after. Naming, changing and removing a project changed the tag and not the pool. When the tag no longer had the project, access was gone within
+  3 seconds. A name that is only part of a named one got nothing.
+- **The boundary alone** held the role of the tests to that: with a policy that allowed all of Cognito, it still could not use a pool of another environment, or do anything but handle secrets. No other project's or environment's role could put the tag on the
+  pool.
+
+**Not tested:** a run in GitHub, new deploy roles in the place of older ones, Podman, macOS, and an ARM computer.
 
 **What no test of this kind can show:** Cognito's own pages, passkeys, whether the pool has the app's return addresses, and an app that checks the signature of its ID token.
 
 ## Another project's login
 
-Part 3 is designed, and not built. It adds `used_by_projects` to a test login, and a kind for the pool of another project. It raises `RolesVersion`.
+```yaml
+# in acme-core, which has the pool
+kind: user-pool
+name: people
+test_logins:
+  web: { description: The tests of the web app, scopes: [api], used_by_projects: [acme-web] }
+---
+kind: published-addresses
+name: entry-points
+addresses:
+  login: { target: people }
+```
+
+```yaml
+# in acme-web
+kind: external-user-pool
+name: people
+project: acme-core
+address: login
+---
+kind: browser-tests
+name: pages
+connections:
+  site: [{}]
+  people: [{ test_login: web }]
+```
+
+### The project with the pool
+
+- **A tag on the pool names the projects:** `rdk:test-logins-for`, with `/acme-admin/acme-web/`. It has those of all test logins of the pool, sorted. A slash on both sides keeps `web` from matching `acme-web`. Where test logins are off there is no tag.
+- **A tag has at most 256 characters,** which is 12 projects with names as long as can be. More are refused (`list-too-long`).
+- **A change of the tag changes the pool in place.** It is never replaced.
+- **The published value** is `<login>-test-login` of the address, such as `/published/dev/acme-core/login/web-test-login`. It is JSON with `pool_id`, `client_id` and `login_url`, or `off`. One text cannot be half changed. Test logins without
+  `used_by_projects` are not published.
+- **`used_by_projects` in a pool that nothing publishes is refused** (`pool-test-login-unpublished`). Both are in the one repository, so it is a mistake and not a matter of the order. So is this project's own name (`pool-test-login-own-project`).
+
+### The project with the tests
+
+- **The module looks up the logins that connections use,** and no others. A definition that nothing connects to stops no plan.
+- **The plan stops if one is not there,** and names it. It also stops unless the pool is one of this Region and the address is `https` and a host, with nothing after it: Cognito's own there, or a domain name of that project's own. Nothing else may be in the value. The message names the parameter and never shows the value.
+- **The role** gets the three actions for secrets on that pool. The account in the ARN is always this one.
+- **From there all is as for a pool of its own:** the same variable, program, stand-in and first test. The first test does not list the scopes, as only the other project knows them.
+- **Two definitions for the same address of the same project are refused** (`external-api-duplicate`), and so is the project itself (`external-own-project`).
+
+### The roles
+
+The permissions boundary lets a role add, list and delete the secrets of apps in a pool with the same `rdk:environment` whose tag names the project: `StringLike` with `*/${Project}/*`.
+
+- **Both have to agree.** The boundary needs the tag of the other project, and the role's own policy names that one pool.
+- **The apply role can tag only its own project's pools,** so a project can open its own to others, and never another's to itself.
+- **AWS cannot limit it to one app.** The other project can make a token of every test login of the pool. It cannot get into a person's login, as the apps that people use have no secret, and can get none.
+- **`RolesVersion` is 26.** Every account is bootstrapped again, also where nobody uses this: all repositories have the same template and the same number, so rdk cannot tell them apart. The boundary's own part goes from 3,683 to 4,095 of 6,144 characters.
+
+### What can go wrong
+
+- **The other project does not name this one, but names another.** The parameter is there, so the plan passes. AWS refuses the first secret, and the log says what the other project has to do.
+- **Both projects' tests use the login at once.** One waits for the other, for up to 7 minutes.
+- **The other project replaces its pool.** The tests here fail until the next deployment, which reads the new one.
 
 ## Left for later
 

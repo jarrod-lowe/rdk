@@ -1206,6 +1206,18 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: LogInTestsElsewhere
+      Effect: Allow
+      Action:
+      - cognito-idp:AddUserPoolClientSecret
+      - cognito-idp:DeleteUserPoolClientSecret
+      - cognito-idp:ListUserPoolClientSecrets
+      Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       StringLike:
+        aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
     - Sid: NeverTheState
       Effect: Deny
       Action:
@@ -1251,7 +1263,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "39d3b1ae782a2c25e9cfaec3b258a64eeaff759ef24060653902ccb967d18db9"
+  Value: "86994e860b90f0c72ed80e7838e4a29d8d2d79fe2898150f487f4ce5d8d0d3d2"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1259,6 +1271,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "5a522d76cdb2803846a2f13f1d4cd5044ca0e228f8787b9d8c340982e6447f0f"
+  Value: "9d94e5430f8c419c20e34a29d9c991e614ac4f061ffb5d138154caa054710692"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7
