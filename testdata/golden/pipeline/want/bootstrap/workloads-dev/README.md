@@ -229,6 +229,7 @@ Roles stack `acme-dev-rdk-bootstrap`
 | `BoundaryPolicyName` | `acme-dev-rdk-boundary` |
 | `DeployPolicyName` | `acme-dev-rdk-deploy` |
 | `Environment` | `dev` |
+| `EventsPolicyName` | `acme-dev-rdk-events` |
 | `ParameterPath` | `/acme/dev/` |
 | `PlanRoleName` | `acme-dev-rdk-plan` |
 | `Project` | `acme` |
@@ -257,6 +258,7 @@ Roles stack `acme-stage-rdk-bootstrap`
 | `BoundaryPolicyName` | `acme-stage-rdk-boundary` |
 | `DeployPolicyName` | `acme-stage-rdk-deploy` |
 | `Environment` | `stage` |
+| `EventsPolicyName` | `acme-stage-rdk-events` |
 | `ParameterPath` | `/acme/stage/` |
 | `PlanRoleName` | `acme-stage-rdk-plan` |
 | `Project` | `acme` |
@@ -405,6 +407,7 @@ One roles stack for each environment:
   - what both roles may read (a managed policy): `acme-dev-rdk-read`
   - part of what the apply role may do (a managed policy): `acme-dev-rdk-deploy`
   - what it may do for websites (a managed policy): `acme-dev-rdk-web`
+  - what it may do for events (a managed policy): `acme-dev-rdk-events`
   - path of its own SSM parameters: `/acme/dev/`
   - path of the addresses that projects publish for each other: `/published/dev/`
   - path of those that this project publishes: `/published/dev/acme/`
@@ -416,6 +419,7 @@ One roles stack for each environment:
   - what both roles may read (a managed policy): `acme-stage-rdk-read`
   - part of what the apply role may do (a managed policy): `acme-stage-rdk-deploy`
   - what it may do for websites (a managed policy): `acme-stage-rdk-web`
+  - what it may do for events (a managed policy): `acme-stage-rdk-events`
   - path of its own SSM parameters: `/acme/stage/`
   - path of the addresses that projects publish for each other: `/published/stage/`
   - path of those that this project publishes: `/published/stage/acme/`
@@ -538,7 +542,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     hold them to, and their namespaces, with those tags and this environment's names. AWS has no
     tags for the data source through which such an API asks a function, so its name alone holds it.
     It can neither make nor see an API's key, and neither listen nor send;
-  - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
+  - create the event buses of EventBridge, and the subscribers that take events from a bus to a queue,
+    only with those tags and this environment's names. It can neither send an event nor read one;
+  - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
     when API Gateway asks with this role's credentials. It does that when a stage that has
@@ -548,9 +554,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     - `dev`: path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`;
     - `stage`: path `/rdk/acme/stage/`, boundary `acme-stage-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue or a distribution can be deleted only if it also has the tag `rdk:deletable`, which rdk
+    boundary. A queue, an event bus or a distribution can be deleted only if it also has the tag `rdk:deletable`, which rdk
     gives it when its definition has `deletion_protection: false`;
-  - pass such roles to Lambda and AppSync, and to nothing else.
+  - pass such roles to Lambda, AppSync and EventBridge, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
   its own two roles, their policies, the boundary, any CloudFormation stack, the GitHub OIDC
@@ -571,6 +577,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   plan of the account, as AWS has no tags for those.
 - Both roles can read the settings of this environment's live updates. An API of AppSync has no name,
   so they can read one with neither tag too, but never the keys of one.
+- Both roles can read the settings of this environment's event buses, and of their subscribers. No
+  setting shows an event.
 - Both roles can read every address that a project publishes for others in the same
   environment, in the path listed above. They can also list the names and descriptions of
   all parameters in the account and region, as AWS cannot narrow that, but not their values.
@@ -589,7 +597,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
   but never scan one, send, receive and delete messages in its queues, call HTTP APIs and this
-  environment's own functions, send its live updates, and add, list and delete the secrets of the apps in its user pools, for the tests of a deployment to log
+  environment's own functions, send its live updates, send events to its event buses, read the changes in the streams of its tables, list the
+  names of all tables with a stream, and add, list and delete the secrets of the apps in its user pools, for the tests of a deployment to log
   in (a list never shows a secret). It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
@@ -623,6 +632,10 @@ apply job runs can use everything it may do, on purpose, and these remain:
   project's API. So look for `aws_appsync_channel_namespace` in its pull requests.
 - AWS ignores tags when a function sends a live update, so the boundary holds that to the namespace's name.
   Another project's whose name begins with this environment's is open to a role whose own policy allows it.
+- A table's stream does not have the table's tags, so the boundary holds the reading of streams to the table's name.
+  Another project's whose name begins with this environment's is open to a role whose own policy allows it.
+- The apply role can make a subscriber that puts the events of a bus in a queue of this environment, older
+  ones too. Merged code could so read events, as it can read any data of this environment.
 - An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged
   Terraform could point one at another topic of the account that lets CloudWatch publish.
 - An alarm that something else made, with a name that fits and none of rdk's tags, can be changed.
@@ -637,12 +650,14 @@ apply job runs can use everything it may do, on purpose, and these remain:
   resource for that. Changing one needs this environment's name.
 - If a definition is allowed `cloudfront:DeleteDistribution`, the apply role can delete a
   distribution with or without the tag `rdk:deletable`.
+- If a definition is allowed `events:DeleteEventBus` on this environment's names, the apply role can
+  delete every event bus of it, with or without the tag `rdk:deletable`.
 - If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can
   delete every queue of it, with or without the tag `rdk:deletable`.
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
-  and without the boundary, can be passed to a Lambda function or to AppSync. Put nothing else there.
+  and without the boundary, can be passed to a Lambda function, to AppSync or to EventBridge. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a
   session of a role.
 - S3 ignores a bucket's tags while access control by tag is off, so names decide.
@@ -764,7 +779,8 @@ parameter is `not set` did nothing: run these lines first.
    ```
 
    **Let the queues go** in the same way, with all their messages: `deletion_protection: false`
-   in each `queue`. The apply role deletes no queue without the tag that this gives it.
+   in each `queue`. The apply role deletes no queue without the tag that this gives it. **Let the event
+   buses go** too, with all their events: the same in each `event-bus`.
 
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`

@@ -74,12 +74,12 @@ const (
 	// onlyToOurs, the services that rdk's kinds give a role to, goes from PassOwnRoles when there are permissions: whichever service a
 	// module gives a role to, making the thing that uses it takes a statement that an
 	// administrator approved. The role has the boundary as before.
-	onlyToOurs = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: [appsync.amazonaws.com, lambda.amazonaws.com]\n"
+	onlyToOurs = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com]\n"
 )
 
 // BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
 // environment with the longest names. A test counts them.
-const BoundaryOwn = 3683
+const BoundaryOwn = 4340
 
 // BoundarySize is the length of the boundary with the access, in that environment.
 func BoundarySize(access perm.Access) (int, error) {
@@ -115,10 +115,11 @@ func ReadSize(policy perm.Policy) (int, error) {
 // bootstrap.sh knows that what it shows was made with the template.
 const listHashComment = "The SHA-256 of ../permissions.json, which bootstrap.sh shows: "
 
-// narrow indents what is deep in a template by one space for each level, and not by two. That
-// changes nothing of what it says, and takes a twelfth off its size, of which CloudFormation has a
-// limit (MaxTemplate). The first two levels stay, as bootstrap.sh finds lines by them. It is for
-// rdk's own YAML, which has no text over several lines that deep: a test compares what both say.
+// narrow indents what is deep in a template by one space for each level, and not by two, and a list
+// no more than its key. That changes nothing of what it says, and takes about a tenth off its size,
+// of which CloudFormation has a limit (MaxTemplate). The first two levels stay, as bootstrap.sh finds
+// lines by them. It is for rdk's own YAML, which has no text over several lines that deep: a test
+// compares what both say.
 func narrow(template []byte) []byte {
 	const kept = 4
 	// The levels that a line is in: how far each was indented, and how far it is now.
@@ -138,12 +139,17 @@ func narrow(template []byte) []byte {
 		if len(levels) == 0 {
 			levels = append(levels, level{kept, kept})
 		}
+		item := strings.HasPrefix(text, "- ")
 		if last := levels[len(levels)-1]; last.was < was {
-			levels = append(levels, level{was, last.is + 1})
+			is := last.is + 1
+			if item && last.was > kept {
+				is = last.is // YAML lets a list start right under its key.
+			}
+			levels = append(levels, level{was, is})
 		}
 		is := levels[len(levels)-1].is
 		lines[i] = strings.Repeat(" ", is) + text
-		if strings.HasPrefix(text, "- ") {
+		if item {
 			// What follows the dash is a level too, and its other lines are under it.
 			levels = append(levels, level{was + 2, is + 2})
 		}

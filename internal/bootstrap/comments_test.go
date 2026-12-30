@@ -63,7 +63,7 @@ func TestOnlyCommentsAreRemoved(t *testing.T) {
 func TestNarrow(t *testing.T) {
 	t.Parallel()
 	const source = "a:\n  b:\n    c:\n      - d: 1\n        e:\n          - f\n          - g: 2\n            h: 3\n      # why\n      - i: 4\n    j: 5\n\n  k:\n    l:\n      m:\n        n: 6\n      o: 7\n"
-	const want = "a:\n  b:\n    c:\n     - d: 1\n       e:\n        - f\n        - g: 2\n          h: 3\n     # why\n     - i: 4\n    j: 5\n\n  k:\n    l:\n     m:\n      n: 6\n     o: 7\n"
+	const want = "a:\n  b:\n    c:\n     - d: 1\n       e:\n       - f\n       - g: 2\n         h: 3\n     # why\n     - i: 4\n    j: 5\n\n  k:\n    l:\n     m:\n      n: 6\n     o: 7\n"
 	got := string(narrow([]byte(source)))
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)

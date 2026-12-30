@@ -155,7 +155,7 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary, read, deploy, web, stack, parameters, published, projectPublished, topic string }
+type fill struct{ project, env, path, boundary, read, deploy, web, events, stack, parameters, published, projectPublished, topic string }
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -165,7 +165,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN}
+	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "events", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -180,7 +180,7 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 	text := strings.NewReplacer(
 		"${Project}", project, "${Environment}", env,
 		"${AWS::Partition}", "aws", "${AWS::Region}", "us-east-1", "${AWS::AccountId}", "111111111111",
-		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${DeployPolicyName}", f.deploy, "${WebPolicyName}", f.web, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
+		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${DeployPolicyName}", f.deploy, "${WebPolicyName}", f.web, "${EventsPolicyName}", f.events, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
 		"${PublishedPath}", f.published, "${ProjectPublishedPath}", f.projectPublished,
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
@@ -210,13 +210,14 @@ func applyStatements(t *testing.T, f fill) []map[string]any {
 }
 
 // roleStatements is every statement of one deploy role: of its inline policies, of the
-// two managed ones that only the apply role has, and of the policy that both have.
+// three managed ones that only the apply role has, and of the policy that both have.
 func roleStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
 	t.Helper()
 	out := append(inlineStatements(t, template, role, f), readStatements(t, template, f)...)
 	if role == "ApplyRole" {
 		out = append(out, deployStatements(t, template, f)...)
 		out = append(out, webStatements(t, template, f)...)
+		out = append(out, eventsStatements(t, template, f)...)
 	}
 	if resources := template["Resources"].(map[string]any); role == "ApplyRole" && resources[perm.PolicyName] != nil {
 		var doc struct{ Statement []map[string]any }
@@ -240,6 +241,14 @@ func webStatements(t *testing.T, template map[string]any, f fill) []map[string]a
 	t.Helper()
 	var doc struct{ Statement []map[string]any }
 	filled(t, template, "Resources.WebPolicy.Properties.PolicyDocument", f, &doc)
+	return doc.Statement
+}
+
+// eventsStatements is every statement of EventsPolicy, which only the apply role has too.
+func eventsStatements(t *testing.T, template map[string]any, f fill) []map[string]any {
+	t.Helper()
+	var doc struct{ Statement []map[string]any }
+	filled(t, template, "Resources.EventsPolicy.Properties.PolicyDocument", f, &doc)
 	return doc.Statement
 }
 
@@ -319,6 +328,9 @@ const (
 	// AWS's ARN of a dashboard has no Region.
 	dashboardARN = "arn:aws:cloudwatch::111111111111:dashboard/"
 	topicARN     = "arn:aws:sns:us-east-1:111111111111:"
+	// The ARN of an event bus and of a subscriber has the name, and then an id.
+	busARN        = "arn:aws:events:us-east-1:111111111111:event-busv2/"
+	subscriberARN = "arn:aws:events:us-east-1:111111111111:subscriber/"
 	// onCallARN is the topic for alarms that the deployment names, here in another account.
 	onCallARN = "arn:aws:sns:us-east-1:222222222222:on-call"
 	// feedARN is an event source mapping, whose ARN has only an id.
@@ -384,13 +396,14 @@ func (c policyCase) requests() []request {
 
 // atCreation adds what AWS does to a call that creates: the tags in the request
 // are the new resource's tags too, though it does not exist yet. Live tests showed it for all of
-// these. For the tagging that AWS checks along with them, a case gives both (made); tagging
+// these, but for the event buses and their subscribers (DD-64): that is from AWS's documentation,
+// and a live test has still to show it. For the tagging that AWS checks along with them, a case gives both (made); tagging
 // what exists already has only the resource's own.
 func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
 	// (measured), whoever's the API is.
 	api := r.action == "apigateway:POST" && (r.resource == apisARN || strings.HasSuffix(r.resource, "/stages"))
-	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter"}, r.action) {
+	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter", "events:CreateEventBus", "events:CreateSubscriber"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -444,6 +457,12 @@ const (
 // queueChanges is what the apply role may do to a queue that is there, but for its tags and for
 // deleting it.
 const queueChanges = "sqs:SetQueueAttributes"
+
+// busChanges and subscriberChanges are the same for event buses and what listens to them.
+const (
+	busChanges        = "events:UpdateEventBus events:UntagResource"
+	subscriberChanges = "events:UpdateSubscriber events:DeleteSubscriber events:UntagResource"
+)
 
 // messages is every action that sends, shows, moves or deletes what is in a queue.
 const messages = "sqs:SendMessage sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:PurgeQueue sqs:StartMessageMoveTask sqs:CancelMessageMoveTask"
@@ -513,6 +532,20 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"say that a queue may go", true, "sqs:TagQueue", queueARN + "acme-dev-jobs", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
 		{"take that back", true, "sqs:UntagQueue", queueARN + "acme-dev-jobs", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
 		{"delete a queue that may go", true, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(own, deletable)},
+		{"create an event bus", true, "events:CreateEventBus", busARN + "acme-dev-events/*", send},
+		{"tag it as it is made", true, "events:TagResource", busARN + "acme-dev-events/*", made},
+		{"change an event bus", true, busChanges, busARN + "acme-dev-events/a1", own},
+		{"say that an event bus may go", true, "events:TagResource", busARN + "acme-dev-events/a1", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
+		{"take back that it may", true, "events:UntagResource", busARN + "acme-dev-events/a1", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
+		{"delete an event bus that may go", true, "events:DeleteEventBus", busARN + "acme-dev-events/a1", merge(own, deletable)},
+		// AWS checks what makes a subscriber on the bus and on the subscriber. A change of what it
+		// wants is checked on both too.
+		{"give the events of a bus to a queue", true, "events:CreateSubscriber", subscriberARN + "acme-dev-reviews-events/*", send},
+		{"tag what does so", true, "events:TagResource", subscriberARN + "acme-dev-reviews-events/*", made},
+		{"do so with its own bus", true, "events:CreateSubscriber events:UpdateSubscriber", busARN + "acme-dev-events/a1", own},
+		{"change which events a queue gets, or end it", true, subscriberChanges, subscriberARN + "acme-dev-reviews-events/b2", own},
+		{"let EventBridge use its role", true, "iam:PassRole", ownRole + "acme-dev-reviews-delivery", keys{"iam:PassedToService": {"events.amazonaws.com"}}},
+		{"have a table's changes in a stream", true, "dynamodb:UpdateTable", tableARN + "acme-dev-main", own},
 		{"give a queue to its function", true, "lambda:CreateEventSourceMapping lambda:TagResource", feedARN, merge(made, toOurs)},
 		{"change how its function gets messages", true, "lambda:UpdateEventSourceMapping", feedARN, merge(own, toOurs)},
 		{"take a queue from its function", true, "lambda:DeleteEventSourceMapping", feedARN, merge(own, toOurs)},
@@ -799,6 +832,24 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"delete another project's queue that may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-x-jobs", merge(other, deletable)},
 		{"delete another environment's queue that may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(sibling, deletable)},
 		{"delete a queue by its tags alone", false, "sqs:DeleteQueue " + queueChanges, queueARN + "payroll", merge(own, deletable)},
+		// Event buses, likewise: never an event.
+		{"send an event", false, "events:PutEvents events:PutRawEvents", busARN + "acme-dev-events/a1", merge(own, deletable)},
+		{"let someone into an event bus or a subscriber, or do more with EventBridge", false, "events:PutResourcePolicy events:DeleteResourcePolicy events:RevokeResource events:CreateEventSource events:PutPermission events:PutRule events:PutTargets events:StartReplay events:CreateArchive", busARN + "acme-dev-events/a1", merge(own, deletable)},
+		{"delete an event bus that does not say it may go", false, "events:DeleteEventBus", busARN + "acme-dev-events/a1", own},
+		{"delete an event bus that says it may not", false, "events:DeleteEventBus", busARN + "acme-dev-events/a1", merge(own, keys{"aws:ResourceTag/rdk:deletable": {"false"}})},
+		{"delete another project's event bus that may go", false, "events:DeleteEventBus", busARN + "acme-dev-x-events/a1", merge(other, deletable)},
+		{"delete another environment's event bus that may go", false, "events:DeleteEventBus", busARN + "acme-dev-events/a1", merge(sibling, deletable)},
+		{"change an event bus by its tags alone", false, "events:DeleteEventBus events:TagResource events:CreateSubscriber " + busChanges, busARN + "payroll/a1", merge(own, deletable)},
+		{"create an event bus or a subscriber untagged", false, "events:CreateEventBus events:CreateSubscriber", busARN + "acme-dev-events/*", none},
+		{"create an event bus with another name", false, "events:CreateEventBus events:TagResource", busARN + "acme-prod-events/*", made},
+		{"change an untagged event bus, or listen to it", false, "events:CreateSubscriber events:UpdateSubscriber " + busChanges, busARN + "acme-dev-events/a1", none},
+		{"change an event bus with only one of the tags", false, "events:DeleteEventBus " + busChanges, busARN + "acme-dev-events/a1", merge(deletable, keys{"aws:ResourceTag/rdk:project": {"acme"}})},
+		{"change an event bus with only the other tag", false, "events:DeleteEventBus " + busChanges, busARN + "acme-dev-events/a1", merge(deletable, keys{"aws:ResourceTag/rdk:environment": {"dev"}})},
+		{"take an untagged event bus or subscriber", false, "events:TagResource", subscriberARN + "acme-dev-reviews-events/b2", send},
+		{"change another project's event bus whose name overlaps, or listen to it", false, "events:CreateSubscriber events:TagResource " + busChanges, busARN + "acme-dev-x-events/a1", other},
+		{"change another project's subscriber whose name overlaps", false, "events:TagResource " + subscriberChanges, subscriberARN + "acme-dev-x-reviews/b2", other},
+		{"change another environment's subscriber", false, subscriberChanges, subscriberARN + "acme-prod-reviews/b2", sibling},
+		{"change a subscriber by its tags alone", false, "events:CreateSubscriber " + subscriberChanges, subscriberARN + "payroll/b2", own},
 		{"let someone into a queue, by a call that rdk does not use", false, "sqs:AddPermission sqs:RemovePermission", queueARN + "acme-dev-jobs", own},
 		{"create a queue untagged", false, "sqs:CreateQueue", queueARN + "acme-dev-jobs", none},
 		{"create a queue with another name", false, "sqs:CreateQueue sqs:TagQueue", queueARN + "acme-prod-jobs", made},
@@ -965,6 +1016,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"giving that to the plan role", false, "iam:AttachRolePolicy", roleARN + "acme-dev-rdk-plan", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-deploy"}})},
 		{"the policy for websites", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-web", merge(own, send)},
 		{"taking that one from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-web"}})},
+		{"the policy for events", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-events", merge(own, send)},
+		{"taking the one for events from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-events"}})},
 		{"reading that policy", true, "iam:GetPolicy iam:GetPolicyVersion", policyARN + "acme-dev-rdk-deploy", none},
 		{"taking what it may read from either role", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-plan", own},
 		{"reading a queue", true, "sqs:GetQueueAttributes sqs:GetQueueUrl sqs:ListQueues sqs:ListQueueTags", "*", own},
@@ -1033,9 +1086,10 @@ func TestEveryActionIsTested(t *testing.T) {
 	own := append(inlinePolicy(t, rolesDoc(t), "ApplyRole", "deploy-rdk", f), inlinePolicy(t, rolesDoc(t), "ApplyRole", "guard-rdk", f)...)
 	own = append(own, deployStatements(t, rolesDoc(t), f)...)
 	own = append(own, webStatements(t, rolesDoc(t), f)...)
+	own = append(own, eventsStatements(t, rolesDoc(t), f)...)
 	own = slices.DeleteFunc(own, func(s map[string]any) bool {
 		sid, _ := s["Sid"].(string)
-		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates"}, sid)
+		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates", "ReadEvents"}, sid)
 	})
 	statements := append(slices.Clone(own), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
@@ -1195,7 +1249,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"LogsOfStages":  "AWS has no ARN or tags for these, and they work only through API Gateway, for a stage that ChangeOwnApis allows",
 		"NoState":       "exact key in the state bucket",
 		"Unlock":        "exact key in the state bucket",
-		"CloudControl":  "AWS has no condition for these, and judges what each does to a pool by itself",
+		"CloudControl":  "AWS has no condition for these, and judges what each does to a pool or a subscriber by itself",
 
 		"ChangeOwnLiveSources": "AWS has no tags for a data source of AppSync (measured); its name is this environment's alone",
 
@@ -1204,7 +1258,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	var managed []map[string]any
-	for _, policy := range []string{"DeployPolicy", "WebPolicy"} {
+	for _, policy := range []string{"DeployPolicy", "WebPolicy", "EventsPolicy"} {
 		for _, s := range at(t, rolesDoc(t), "Resources."+policy+".Properties.PolicyDocument.Statement").([]any) {
 			managed = append(managed, s.(map[string]any))
 		}
@@ -1230,7 +1284,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 				continue // that a tag is not there: this limits further, and compares nothing
 			}
 			for key, v := range block.(map[string]any) {
-				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues and DeleteOwnCdns ask for that beside them
+				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues, DeleteOwnBuses and DeleteOwnCdns ask for that beside them
 					both[tag]++
 					if want := map[string]string{TagProject: "${Project}", TagEnvironment: "${Environment}"}[tag]; v != want {
 						t.Errorf("%s compares %s with %v, want %s", sid, key, v, want)
@@ -1269,7 +1323,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256)}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("v", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256)}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -1304,8 +1358,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
-	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.)
-	if total > 7700 {
+	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.
+	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 7,797.)
+	if total > 7900 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
@@ -1325,12 +1380,19 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	if web > 3500 {
 		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves less than the 2,500 that domain names need", web)
 	}
+	// It began at 1,393 (DD-64), all that the three parts of events need.
+	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
+	t.Logf("events policy %d", events)
+	if events > 1600 {
+		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses should need", events)
+	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
-	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). The rest of the 51,200 is for what the definitions add: their
-	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 42500 {
+	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Events (DD-64) took that
+	// to 45,947, or 44,311 with no indentation of a list in its key. The rest of the 51,200 is for what the definitions add: their permissions, their access, and who
+	// asks for each.
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1343,7 +1405,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 25, "c637bf5aeb3d4548d31d80b02ec76f594f7397d451348922045ab4f776a3c8ef"
+	const version, hash = 33, "3126314dbe0968d5ac3e153231a01a426ce7bcc4cc1529a02aa600b5dace4a57"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1366,6 +1428,8 @@ func boundaryCases() []policyCase {
 	const objects = "s3:GetObject s3:PutObject s3:DeleteObject s3:AbortMultipartUpload"
 	const handle = "sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:GetQueueAttributes sqs:SendMessage"
 	const rows = "dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:ConditionCheckItem dynamodb:DeleteItem dynamodb:GetItem dynamodb:PutItem dynamodb:Query dynamodb:UpdateItem"
+	const streams = "dynamodb:GetRecords dynamodb:GetShardIterator dynamodb:DescribeStream"
+	const sends = "events:PutEvents events:PutRawEvents"
 	return []policyCase{
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
@@ -1398,7 +1462,22 @@ func boundaryCases() []policyCase {
 		{"ask a function with another name, by its tags alone", false, "lambda:InvokeFunction", fnARN + "payroll", own},
 
 		{"scan a table, or use PartiQL, which can", false, "dynamodb:Scan dynamodb:PartiQLSelect dynamodb:PartiQLInsert dynamodb:PartiQLUpdate dynamodb:PartiQLDelete", tableARN + "acme-dev-main", own},
-		{"read a table's stream", false, "dynamodb:GetRecords dynamodb:GetShardIterator dynamodb:DescribeStream", tableARN + "acme-dev-main/stream/2026", own},
+		// A stream does not have its table's tags, so the name alone holds it.
+		{"read the streams of its tables", true, streams, tableARN + "acme-dev-main/stream/2026-12-31T00:00:00.000", none},
+		{"see which streams there are", true, "dynamodb:ListStreams", noARN, none},
+		{"read another environment's streams", false, streams, tableARN + "acme-prod-main/stream/2026", own},
+		{"read the streams of a table with another name", false, streams, tableARN + "payroll/stream/2026", own},
+		{"read a table's stream as if it were a table", false, "dynamodb:Query dynamodb:GetItem", tableARN + "acme-dev-main/stream/2026", none},
+
+		{"send events to its buses", true, sends, busARN + "acme-dev-events/a1", own},
+		{"send to a bus with no tags", false, sends, busARN + "acme-dev-events/a1", none},
+		{"send to a bus with one of the tags", false, sends, busARN + "acme-dev-events/a1", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"send to a bus with the other tag", false, sends, busARN + "acme-dev-events/a1", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"send to another project's bus whose name overlaps", false, sends, busARN + "acme-dev-x-events/a1", other},
+		{"send to another environment's bus", false, sends, busARN + "acme-prod-events/a1", sibling},
+		{"send to a bus with another name, by its tags alone", false, sends, busARN + "payroll/a1", own},
+		{"send to the account's default bus", false, "events:PutEvents", "arn:aws:events:us-east-1:111111111111:event-bus/default", none},
+		{"change a bus, or listen to one", false, "events:CreateSubscriber events:UpdateSubscriber events:DeleteEventBus events:UpdateEventBus events:TagResource events:PutResourcePolicy", busARN + "acme-dev-events/a1", own},
 		{"change or copy a table", false, "dynamodb:UpdateTable dynamodb:DeleteTable dynamodb:UpdateTimeToLive dynamodb:TagResource dynamodb:ExportTableToPointInTime dynamodb:PutResourcePolicy dynamodb:CreateBackup", tableARN + "acme-dev-main", own},
 		{"use a table with no tags", false, rows, tableARN + "acme-dev-main", none},
 		{"use a table with one of the tags", false, rows, tableARN + "acme-dev-main", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
@@ -1702,11 +1781,11 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 // rdk's own roles and policy are not in the path.
 func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	t.Parallel()
-	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") || strings.Contains(string(rolesTemplate), "-rdk-deploy") || strings.Contains(string(rolesTemplate), "-rdk-web") {
+	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") || strings.Contains(string(rolesTemplate), "-rdk-deploy") || strings.Contains(string(rolesTemplate), "-rdk-web") || strings.Contains(string(rolesTemplate), "-rdk-events") {
 		t.Error("roles.yaml builds the default policy's path or a policy's name")
 	}
 	doc := rolesDoc(t)
-	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy", "DeployPolicy", "WebPolicy"} {
+	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy", "DeployPolicy", "WebPolicy", "EventsPolicy"} {
 		if p, ok := at(t, doc, "Resources."+res+".Properties").(map[string]any)["Path"]; ok {
 			t.Errorf("%s has the path %v; without one it cannot be inside any RolePath", res, p)
 		}
@@ -1722,6 +1801,9 @@ func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	}
 	if got := at(t, doc, "Resources.WebPolicy.Properties.ManagedPolicyName"); got != "WebPolicyName" {
 		t.Errorf("the web policy's name is %v, want the parameter", got)
+	}
+	if got := at(t, doc, "Resources.EventsPolicy.Properties.ManagedPolicyName"); got != "EventsPolicyName" {
+		t.Errorf("the events policy's name is %v, want the parameter", got)
 	}
 }
 
@@ -1761,6 +1843,7 @@ func TestThePoliciesDescriptionsNeverChange(t *testing.T) {
 		"ReadPolicy":   "What the plan and apply roles of this environment may read, and what they never may.",
 		"DeployPolicy": "The rest of what the apply role of this environment may do, beside its inline policies.",
 		"WebPolicy":    "What the apply role of this environment may do for websites, beside its other policies.",
+		"EventsPolicy": "What the apply role of this environment may do for events, beside its other policies.",
 	} {
 		if got := at(t, rolesDoc(t), "Resources."+resource+".Properties.Description"); got != deployed {
 			t.Errorf("%s's Description is %q; it can never be anything but %q", resource, got, deployed)
@@ -1799,11 +1882,11 @@ func TestTheBoundaryIsDeletedBeforeTheRoles(t *testing.T) {
 	}
 }
 
-// The role attaches DeployPolicy and WebPolicy (TestRolesTrust), so CloudFormation makes them first and
+// The role attaches DeployPolicy, WebPolicy and EventsPolicy (TestRolesTrust), so CloudFormation makes them first and
 // deletes them last. If one named the role too, or waited for it, each would wait for the other.
 func TestTheManagedPoliciesDoNotWaitForTheRole(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"DeployPolicy", "WebPolicy"} {
+	for _, name := range []string{"DeployPolicy", "WebPolicy", "EventsPolicy"} {
 		policy := at(t, rolesDoc(t), "Resources."+name).(map[string]any)
 		for _, field := range []string{"Roles", "Users", "Groups"} {
 			if policy["Properties"].(map[string]any)[field] != nil {

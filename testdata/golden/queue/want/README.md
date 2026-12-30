@@ -185,6 +185,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - read policy: `demo-dev-rdk-read`
   - deploy policy: `demo-dev-rdk-deploy`
   - web policy: `demo-dev-rdk-web`
+  - events policy: `demo-dev-rdk-events`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
@@ -197,6 +198,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - read policy: `demo-prod-rdk-read`
   - deploy policy: `demo-prod-rdk-deploy`
   - web policy: `demo-prod-rdk-web`
+  - events policy: `demo-prod-rdk-events`
   - bootstrap stack: `demo-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod/`
   - path of its SSM parameters: `/demo/prod/`
@@ -630,7 +632,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates and roles, and
+and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates, event buses and roles, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
 boundary and tags.

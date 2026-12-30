@@ -48,7 +48,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     "aws_cloudwatch_dashboard.this", "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this",
     "aws_cloudwatch_metric_alarm.errors", "aws_cloudwatch_metric_alarm.set_aside", "aws_cloudwatch_metric_alarm.this", "aws_cloudwatch_metric_alarm.waiting",
     "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
-    "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections",
+    "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_eventbridgev2_event_bus.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections",
     "aws_iam_role_policy.handle",
     "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
     "aws_lambda_event_source_mapping.this", "aws_lambda_function.this", "aws_pricingplanmanager_subscription.this",
@@ -164,9 +164,11 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
       | "`\(.address | shown_address)`"];
   # The same for queues. What protects one is that it lacks the tag with which the apply role
   # may delete it. A tag that the plan does not know may be that one.
-  # A CDN has the same.
+  # A CDN and an event bus have the same.
   def queues: .resource_changes[]? | select(.type == "aws_sqs_queue");
   def cdns: .resource_changes[]? | select(.type == "aws_cloudfront_distribution");
+  def buses: .resource_changes[]? | select(.type == "aws_eventbridgev2_event_bus");
+  def buses_deleted: [buses | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def cdns_deleted: [cdns | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def queues_deleted: [queues | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def deletable: [objects | .tags, .tags_all | objects | .["rdk:deletable"]] | index("true") != null;
@@ -177,6 +179,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
             or any(.change.after_unknown | objects | .tags, .tags_all; . == true or (objects | .["rdk:deletable"] == true))))
       | "`\(.address | shown_address)`"];
   def queues_unprotected: loses_protection([queues]);
+  def buses_unprotected: loses_protection([buses]);
   def cdns_unprotected: loses_protection([cdns]);
   # The same for user pools, whoever made them, and the addresses that people log in at.
   def pools: .resource_changes[]? | select(is_pool);
@@ -210,6 +213,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   | unprotected as $unprotected
   | queues_deleted as $queues
   | queues_unprotected as $open_queues
+  | buses_deleted as $buses
+  | buses_unprotected as $open_buses
   | cdns_deleted as $cdns
   | cdns_unprotected as $open_cdns
   | pools_deleted as $pools
@@ -219,7 +224,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
-  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_cloudfront_distribution", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_eventbridgev2_event_bus", "aws_cloudfront_distribution", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
   | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | shown_address), action: action, publisher: $publishers[.address]}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
@@ -240,6 +245,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
           (if ($unprotected | length) > 0 then "**Warning:** this turns off the deletion protection of a table, or may do so. A later deployment can then delete it, with all its rows: \($unprotected | listed).\n" else empty end),
           (if ($queues | length) > 0 then "**Warning:** this deletes or replaces a queue, with all the messages in it: \($queues | listed). While a queue has deletion protection, AWS refuses that, and the deployment fails. Its function may be disconnected by then, and messages wait until the definition is back.\n" else empty end),
           (if ($open_queues | length) > 0 then "**Warning:** this turns off the deletion protection of a queue, or may do so. A later deployment can then delete it, with all its messages: \($open_queues | listed).\n" else empty end),
+          (if ($buses | length) > 0 then "**Warning:** this deletes or replaces an event bus, with all the events that it keeps: \($buses | listed). While an event bus has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
+          (if ($open_buses | length) > 0 then "**Warning:** this turns off the deletion protection of an event bus, or may do so. A later deployment can then delete it, with all its events: \($open_buses | listed).\n" else empty end),
           (if ($cdns | length) > 0 then "**Warning:** this deletes or replaces a CDN, and its address is then gone for good: \($cdns | listed). While a CDN has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($open_cdns | length) > 0 then "**Warning:** this turns off the deletion protection of a CDN, or may do so. A later deployment can then delete it, and its address is gone for good: \($open_cdns | listed).\n" else empty end),
           (if ($pools | length) > 0 then "**Warning:** this deletes or replaces a user pool, with all the users in it: \($pools | listed). Everyone has to be added again. While a pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),

@@ -521,6 +521,9 @@ es:ESHttpHead refused
 es:ESHttpPatch refused
 es:ESHttpPost refused
 es:ESHttpPut refused
+events:DescribeEventBus settings
+events:DescribeSubscriber settings
+events:ListTagsForResource settings
 events:TestEventPattern named
 execute-api:Invoke refused
 gamelift:GetComputeAccess refused

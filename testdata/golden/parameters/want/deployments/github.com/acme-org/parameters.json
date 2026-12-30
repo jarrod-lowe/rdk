@@ -31,6 +31,7 @@
         "BoundaryPolicyName": "demo-dev-rdk-boundary",
         "DeployPolicyName": "demo-dev-rdk-deploy",
         "Environment": "dev",
+        "EventsPolicyName": "demo-dev-rdk-events",
         "ParameterPath": "/demo/dev/",
         "PlanRoleName": "demo-dev-rdk-plan",
         "Project": "demo",

@@ -27,6 +27,7 @@ func TestNameTableNamesRdksOwnRolesAndStackInEveryEnvironment(t *testing.T) {
 		"dev/" + bootstrap.InputRead:                 "demo-dev-rdk-read",
 		"dev/" + bootstrap.InputDeploy:               "demo-dev-rdk-deploy",
 		"dev/" + bootstrap.InputWeb:                  "demo-dev-rdk-web",
+		"dev/" + bootstrap.InputEvents:               "demo-dev-rdk-events",
 		"dev/" + bootstrap.InputRolePath:             "/rdk/demo/dev/",
 		"prod/" + bootstrap.InputRolePath:            "/rdk/demo/prod/",
 		"dev/" + bootstrap.InputParameterPath:        "/demo/dev/",
@@ -41,7 +42,7 @@ func TestNameTableNamesRdksOwnRolesAndStackInEveryEnvironment(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, got, want)
 		}
 	}
-	labels := []string{"plan role", "apply role", "permissions boundary", "read policy", "deploy policy", "web policy", "bootstrap stack", "path of the roles it deploys", "path of its SSM parameters",
+	labels := []string{"plan role", "apply role", "permissions boundary", "read policy", "deploy policy", "web policy", "events policy", "bootstrap stack", "path of the roles it deploys", "path of its SSM parameters",
 		"path of the addresses that projects publish for each other", "path of the addresses that it publishes"}
 	for i, it := range tb.Names("dev", bootstrap.Resource) {
 		if it.Label != labels[i] {
