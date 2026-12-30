@@ -1190,22 +1190,16 @@ Resources:
       - logs:CreateLogStream
       - logs:PutLogEvents
       Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-    - Sid: SendTraces
+    - Sid: NoResourceToName
       Effect: Allow
       Action:
+      - cloudwatch:GetMetricStatistics
+      - sts:GetScopedCredentials
       - xray:GetSamplingRules
       - xray:GetSamplingStatisticSummaries
       - xray:GetSamplingTargets
       - xray:PutTelemetryRecords
       - xray:PutTraceSegments
-      Resource: "*"
-    - Sid: LimitCallers
-      Effect: Allow
-      Action: sts:GetScopedCredentials
-      Resource: "*"
-    - Sid: ReadNumbers
-      Effect: Allow
-      Action: cloudwatch:GetMetricStatistics
       Resource: "*"
     - Sid: UseOwnBuckets
       Effect: Allow
@@ -1342,13 +1336,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "1091562e13ad1505a7e0264dedce6d2ed0a4681d0b085450227627a3f3d5067f"
+  Value: "8c978293353b435e0461f26b2b2b27b38805d9883c1e3e0e4581663ada6f7543"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "dac381c7d0de5e57f290b949f5b195c8ed13c0203e0cb62fd0c916673f79a14b"
+  Value: "fcd7b653de4863e9727730b0155b7a67938669ef8c68690e1563a2486c026373"
  Permissions1:
   Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

@@ -3441,7 +3441,7 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 - **If the function does not answer, that sends a message too**, as nobody watches the CDN then. An error is never a 0.
 - **Answers in the 400s are a graph and no alarm**, as anyone can ask for a path that is not there.
 - **`RolesVersion` is 32.** The boundary lets a role read any number of the account (`cloudwatch:GetMetricStatistics`), as AWS has no resource for it. No connection grants it, and `access`
-  with it needs approval as before. rdk's own part of the boundary is 4,572 of 6,144 characters (was 4,476), and `roles.yaml` 45,523 of 51,200 bytes. The deploy roles have nothing new.
+  with it needs approval as before. rdk's own part of the boundary is 4,451 of 6,144 characters (was 4,476), and `roles.yaml` 45,390 of 51,200 bytes. The deploy roles have nothing new.
 
 **Not chosen.**
 

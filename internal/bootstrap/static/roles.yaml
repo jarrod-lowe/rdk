@@ -1427,30 +1427,25 @@ Resources:
               - logs:CreateLogStream
               - logs:PutLogEvents
             Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-          # X-Ray has no resources to name. These are AWSXRayDaemonWriteAccess's.
-          - Sid: SendTraces
+          # AWS has no resource to name for any of these. They are one statement, as the template has
+          # little room left.
+          # - What rdk's own function reads for the alarms of CDNs, whose numbers are in another
+          #   region (DD-65). There are no tags for it either, so it is every number of the account.
+          #   It shows numbers only: no log, and nothing of what is stored. No connection
+          #   grants it, and a definition's `access` with it still needs approval.
+          # - A function with limits asks for credentials that can do less than its role (DD-37). The
+          #   call can only narrow. Those credentials have this boundary too.
+          # - Traces to X-Ray. These are AWSXRayDaemonWriteAccess's.
+          - Sid: NoResourceToName
             Effect: Allow
             Action:
+              - cloudwatch:GetMetricStatistics
+              - sts:GetScopedCredentials
               - xray:GetSamplingRules
               - xray:GetSamplingStatisticSummaries
               - xray:GetSamplingTargets
               - xray:PutTelemetryRecords
               - xray:PutTraceSegments
-            Resource: "*"
-          # A function with limits asks for credentials that can do less than its role
-          # (DD-37). The call has no resource to name, and can only narrow. Those
-          # credentials have this boundary too.
-          - Sid: LimitCallers
-            Effect: Allow
-            Action: sts:GetScopedCredentials
-            Resource: "*"
-          # What rdk's own function reads for the alarms of CDNs, whose numbers are in another
-          # region (DD-65). AWS has no resource and no tags for it, so it is every number of the
-          # account. It shows numbers only: no log, and nothing of what is stored. No
-          # connection grants it, and a definition's `access` with it still needs approval.
-          - Sid: ReadNumbers
-            Effect: Allow
-            Action: cloudwatch:GetMetricStatistics
             Resource: "*"
           # What connections to buckets grant. "If exists", because a new bucket's
           # tags do not count until its access control by tag is on. Another
