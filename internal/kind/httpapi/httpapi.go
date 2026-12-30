@@ -222,7 +222,7 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 		out = append(out, schema.FunctionUse{Function: name, File: file, Line: doc.Calls[i].At.Line, Field: doc.Calls[i].At.Field,
 			Unknown: diag.CodeAPIFunctionUnknown, Stated: diag.CodeAPIFunctionTypes,
 			Input: "APIGatewayV2HTTPRequest", Output: "APIGatewayV2HTTPResponse", Package: packageOf(name),
-			LimitsFrom: limitsFrom[doc.CheckOf(name)], MaxTimeoutSeconds: maxTimeoutSeconds})
+			LimitsFrom: limitsFrom[doc.CheckOf(name)], PathVariables: doc.PathVariables(name), MaxTimeoutSeconds: maxTimeoutSeconds})
 	}
 	return out
 }

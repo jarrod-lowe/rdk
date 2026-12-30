@@ -206,7 +206,7 @@ func TestTheFunctionsOfADocument(t *testing.T) {
 	for _, u := range New().CallsFunctions(read(t, documentText("list GET /a", "one GET /b login"))) {
 		from[u.Function] = strings.Join(u.LimitsFrom, " ")
 	}
-	if want := map[string]string{"fn": "caller", "me": "token"}; !reflect.DeepEqual(from, want) {
+	if want := map[string]string{"fn": "caller path", "me": "token"}; !reflect.DeepEqual(from, want) {
 		t.Errorf("limits can be from %v, want %v", from, want)
 	}
 }

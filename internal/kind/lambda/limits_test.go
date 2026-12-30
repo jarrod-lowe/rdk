@@ -221,6 +221,8 @@ func TestCheckLimits(t *testing.T) {
 	}
 	byRole := source(account, offer.LimitValue{Name: "caller.role", Source: offer.FromCaller, Detail: "role"})
 	byField := source(account, offer.LimitValue{Name: "input.id", Source: offer.FromInput, Detail: "id"})
+	path := ownFiles(offer.FromPath, "acct")
+	forAll := offer.Limit{Name: "for-all", Description: "d", Policy: `{"Statement":[{"Resource":"x/*"}]}`}
 	const partition, value = "limits.one-account.values.account.partition", "limits.one-account.values.account"
 	const from, allow = "limits.own-files.values.user.from", "limits.own-files.allow"
 	// What is not the variable and the caller's 256, for {"Statement":[{"Resource":"ARN/USER"}]}
@@ -241,6 +243,10 @@ func TestCheckLimits(t *testing.T) {
 		"a role without an API":           {own, []offer.Limit{role}, []string{diag.CodeLimitInputMismatch, from}, httpRequestName},
 		"a field of an AWS event":         {aws("S3Event"), []offer.Limit{field}, []string{diag.CodeLimitInputMismatch, from}, "S3Event"},
 		"a field of a request":            {http, []offer.Limit{field}, []string{diag.CodeLimitInputMismatch, from}, "token"},
+		"a path that nothing calls":       {http, []offer.Limit{path}, []string{diag.CodeLimitInputMismatch, from}, "http-api"},
+		"a path in a type of its own":     {own, []offer.Limit{path}, []string{diag.CodeLimitInputMismatch, from}, "http-api"},
+		"no values":                       {own, []offer.Limit{forAll}, nil, ""},
+		"no values beside a token":        {http, []offer.Limit{forAll, token}, nil, ""},
 		"two kinds of caller":             {http, []offer.Limit{token, named(role, "other")}, []string{diag.CodeLimitCallersMixed, "limits.other.values.user.from"}, "two functions"},
 		"one Go name":                     {http, []offer.Limit{named(token, "a-1"), named(token, "a1")}, []string{diag.CodeLimitNameClash, "limits.a1"}, "A1"},
 		"a value in a word":               {http, []offer.Limit{policy("${env:UPLOADS_BUCKET_ARN}/x${user}/*", offer.AtMost(9))}, []string{diag.CodeLimitValueUnsafe, allow}, "letter or digit"},
@@ -276,6 +282,28 @@ func TestCheckLimits(t *testing.T) {
 	}
 	if lambdalimits.MaxPolicy != 2048 {
 		t.Error("the numbers above are for another limit")
+	}
+}
+
+// An http-api whose calls roles sign can give a path. rdk apply checks which.
+func TestALimitByThePath(t *testing.T) {
+	path, role, token := ownFiles(offer.FromPath, "acct"), ownFiles(offer.FromCaller, "role"), ownFiles(offer.FromToken, "sub")
+	role.Name, token.Name = "z-role", "z-token"
+	attrs := map[string]any{"name": "files", "input": aws(httpRequestName), schema.CalledBy: []schema.Caller{{Name: "core", Kind: "http-api"}}}
+	if got := New().CheckLimits(attrs, []offer.Limit{path, role}); len(got) > 0 {
+		t.Errorf("%+v", got)
+	}
+	got := New().CheckLimits(attrs, []offer.Limit{path, token})
+	if len(got) != 1 || got[0].Code != diag.CodeLimitCallersMixed || got[0].Field != "limits.z-token.values.user.from" {
+		t.Errorf("%+v", got)
+	}
+
+	forAll := offer.Limit{Name: "for-all", Description: "d", Policy: `{"Statement":[{"Resource":"x/*"}]}`}
+	code := genLimited(t, aws(httpRequestName), aws(httpResponseName), path, forAll).managed["lambda/files/limits/limits.go"]
+	for _, want := range []string{`lambdalimits.PathVariable("user", "acct")`, "It is for the {acct} in the call's path", "It is the same for every caller."} {
+		if strings.Count(code, want) != 1 {
+			t.Errorf("limits.go has %q %d times:\n%s", want, strings.Count(code, want), code)
+		}
 	}
 }
 

@@ -105,6 +105,26 @@ func user(names ...string) []offer.LimitValue {
 
 func folder(f string) parse.Connection { return conn("photos", map[string]any{"folder": f}) }
 
+// A limit without values is the same for every caller, and no wider than the connection.
+func TestALimitWithoutValues(t *testing.T) {
+	g, ds := resolve(limited(nil, folder("shared/")), limitKinds().lookup)
+	if len(ds) > 0 {
+		t.Fatalf("%+v", ds)
+	}
+	n, _ := g.Node("fn")
+	if l := n.Limits[0]; len(l.Values) > 0 || !strings.Contains(l.Policy, "/shared/*") {
+		t.Errorf("%+v", l)
+	}
+	_, ds = resolve(limited(nil, folder("users/${user}/")), limitKinds().lookup)
+	if len(ds) != 1 || ds[0].Code != diag.CodeLimitValueUndefined || !strings.Contains(ds[0].Hint, "no values") {
+		t.Errorf("%+v", ds)
+	}
+	_, ds = resolve(limited(nil, conn("photos", map[string]any{"profile": "write"})), limitKinds().lookup)
+	if len(ds) != 1 || ds[0].Code != diag.CodeLimitExceedsConnection {
+		t.Errorf("%+v", ds)
+	}
+}
+
 func TestALimitIsMadeOfTheTargetsEffects(t *testing.T) {
 	second := folder("shared/")
 	second.Entry = 1

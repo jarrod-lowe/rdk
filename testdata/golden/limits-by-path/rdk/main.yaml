@@ -1,0 +1,3 @@
+kind: dynamodb-table
+name: main
+description: The rows of every account

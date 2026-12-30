@@ -1,6 +1,7 @@
 # Limited credentials for functions
 
-**Status:** approved on 29 December 2026 (DD-37), and built. Live tests of both parts passed on that day.
+**Status:** approved on 29 December 2026 (DD-37), and built. Live tests of both parts passed on that day. **Changed by DD-51** (30 December
+2026): a value can come from the path of a call that a role signs, and a limit can have no values. See [that section](#values-from-the-path).
 
 A function's role has to reach what all its callers together need. A definition can now say what **one call** may reach,
 by who made it. rdk gets credentials that can do only that, and the function's code never has its role's own.
@@ -48,8 +49,9 @@ upload must say that the file is new, as for a connection.
 | `caller.role` | The name of the AWS role that signed the request, in the API's own account | HTTP APIs |
 | `input.<field>` | A text field at the top level of the input | The project's own types |
 | `rows` | Ids in the caller's own rows of a table | HTTP APIs, and the project's own types |
+| `path.<variable>` | What the call is about, and not who makes it (DD-51) | Calls of an `http-api` that roles sign |
 
-- A path, a query, a header and a body are never sources: the caller types them.
+- A query, a header and a body are never sources: the caller types them. So is a path, but for [one case](#values-from-the-path).
 - The name of a role's session is not one either, as whoever assumes the role chooses it.
 - **A function has one kind of caller.** `token` and `caller` in one definition are an error. Two functions can share code.
 
@@ -58,7 +60,7 @@ upload must say that the file is new, as for a connection.
 ## What `rdk apply` refuses
 
 - A limit on something the function has no connection to, or that allows more than the connection does.
-- A limit that narrows nothing, and a value that nothing uses.
+- A value that nothing uses. (Until DD-51 also a limit without values.)
 - An `ai-model` in `allow`. Every limit lets the function use the models that it connects to, as they are the same for every
   caller. Its policy gets one statement, `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on `*`, which the
   role narrows to those models.
@@ -117,6 +119,51 @@ first.
 credentials.
 
 **The roles are as before.** The function's own connection allows the query. `RolesVersion` stays.
+
+## Values from the path
+
+**Added by DD-51.** Some callers may use everything, and each call is about one thing: a message type adds mail to any account, and the
+path says which. The reason against a path is that a person can type any. It does not hold for a role that is trusted with all of them.
+
+```yaml
+limits:
+  one-account:
+    description: The rows of the account that the path names
+    values:
+      account: { from: path.acct }
+    allow:
+      main: [{ profile: read-write, rows: ["A#${account}#*"] }]
+  addresses:
+    description: Which account has an address
+    allow:
+      main: [{ profile: read-only, rows: ["ADDR#*"] }]
+```
+
+**It guards against mistakes in the function's code, and not against a caller who names another account.** Any role that may make the call
+gets the account that it names. To hold a caller to its own, use `caller.role`, a token or `rows`.
+
+- **Only for a function that an `http-api` of the project calls, with calls that roles sign.** `rdk apply` refuses it for login tokens, for a queue, and
+  for a function that only Terraform of the project's own calls, as rdk then knows neither the paths nor who signs. The function checks again: a
+  request without a role, or with a token, is refused.
+- **The variable is a whole segment.** `{acct+}` can hold several, so it does not count. At least one call of the function has to have the
+  variable, or `rdk apply` stops and lists those there are.
+- **The function goes by the route,** and not only by the event's `pathParameters`, where `{acct}` and `{acct+}` look the same. The value is the one
+  that the method gets, as both read it from the event, where AWS has decoded it.
+- **It has the same checks as any other value.** An unsafe one is a 403 before the user's code runs.
+- **A call without the variable works.** Only `Config` of that limit fails, and it is not `ErrRefused`, as the fault is the code's: the caller gets
+  a 500, and the log names the limit and the route. A value of the limit that refuses the caller still does so first.
+- **Not in the `partition` of a value from `rows`**, which has to say who the caller is. A limit can have both a value from `rows` and one from the path.
+
+**A limit without `values`** is the same for every caller. It is for what a call needs before anything is known of what it is about. `rdk apply` still
+refuses more than the connections give, and a write to the rows with the ids. It does not refuse one that is as wide as the connections.
+An empty `values: {}` is an error, so that there is one way to write it.
+
+**Nothing new is deployed for it.** The role of any function with `limits` has what it needs, so `RolesVersion` stays.
+
+**Live test, 30 December 2026,** through a real HTTP API, with calls that a role signed. A call for account `a` wrote and read `a`'s rows and files, and
+AWS refused `b`'s, also with the two calls mixed and at once, and `1` did not reach `12`. `addresses:resolve`, with no account, read the addresses by a limit
+with no values, and nothing else. An escaped `#`, `$` and `*` got a 403, so AWS does decode the path before the function gets it. An escaped `/`
+matched no call at all.
 
 ## In the function
 

@@ -244,19 +244,32 @@ func isIssuer(k kind.Kind) bool {
 func checkLimitsFrom(f parse.Definition, c generate.Caller) []diag.Diagnostic {
 	var ds []diag.Diagnostic
 	hint := "take the value from a field of the message, as in input.account"
-	for _, from := range c.LimitsFrom {
-		hint = map[string]string{
-			string(offer.FromCaller): "a role signs its calls: take the value from caller, as in caller.role",
-			string(offer.FromToken):  "its calls take a login token: take the value from token, as in token.sub",
-		}[from]
+	switch {
+	case slices.Contains(c.LimitsFrom, string(offer.FromCaller)):
+		hint = "a role signs its calls: take the value from caller, as in caller.role, or from path, as in path.id, for what the call is about"
+	case slices.Contains(c.LimitsFrom, string(offer.FromToken)):
+		hint = "its calls take a login token: take the value from token, as in token.sub"
 	}
 	check := func(field string, v offer.LimitValue) {
-		if v.Source == offer.FromInput || slices.Contains(c.LimitsFrom, string(v.Source)) {
+		add := func(summary, hint string) {
+			ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitInputMismatch, File: f.File, Field: field, Summary: summary, Hint: hint})
+		}
+		if v.Source == offer.FromInput {
 			return
 		}
-		ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitInputMismatch, File: f.File, Field: field,
-			Summary: fmt.Sprintf("%q has %q, and a caller of the %s %q never has that", field, v.From(), c.Kind, c.Name),
-			Hint:    hint})
+		allowed := slices.Contains(c.LimitsFrom, string(v.Source))
+		switch {
+		case allowed && v.Source == offer.FromPath:
+			if summary, hint := noPathVariable(v.Detail, c.PathVariables); summary != "" {
+				add(fmt.Sprintf("%q has %q, and %s", field, v.From(), summary), hint)
+			}
+		case allowed:
+		case v.Source == offer.FromPath && slices.Contains(c.LimitsFrom, string(offer.FromToken)):
+			add(fmt.Sprintf("%q has %q, and the calls of the function take a login token: a person can type any path, so it cannot hold them to what is theirs", field, v.From()),
+				"take the value from token, as in token.sub, or from rows, for an id in the person's own rows of a table; path is only for calls that roles sign")
+		default:
+			add(fmt.Sprintf("%q has %q, and a caller of the %s %q never has that", field, v.From(), c.Kind, c.Name), hint)
+		}
 	}
 	for _, l := range f.Limits {
 		for _, v := range l.Values {
@@ -271,6 +284,26 @@ func checkLimitsFrom(f parse.Definition, c generate.Caller) []diag.Diagnostic {
 		}
 	}
 	return ds
+}
+
+// noPathVariable says why a limit cannot use a variable of a path: it is no whole segment in any
+// path of the function's calls. It is "" if it is one.
+func noPathVariable(name string, there []string) (summary, hint string) {
+	if slices.Contains(there, name) {
+		return "", ""
+	}
+	whole := slices.DeleteFunc(slices.Clone(there), func(v string) bool { return strings.HasSuffix(v, "+") })
+	hint = "no path of the function's calls has a variable that is one whole segment: add one to the OpenAPI document, such as {" + name + "}"
+	if len(whole) > 0 {
+		hint = "the variables of its calls are " + strings.Join(whole, ", ") + ": use one, or add {" + name + "} to a path in the OpenAPI document"
+	}
+	if best, near := parse.Nearest(name, whole); near {
+		hint = fmt.Sprintf("did you mean %q?", "path."+best)
+	}
+	if slices.Contains(there, name+"+") {
+		return "the function's calls have it only as {" + name + "+}, which takes the rest of the path and can have several segments", hint
+	}
+	return "no call of the function has {" + name + "} in its path", hint
 }
 
 // tooSlow reports a function that may run for longer than the API that calls it waits.
