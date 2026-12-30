@@ -1,0 +1,283 @@
+{
+  "components": {
+    "headers": {
+      "PagesLeft": {
+        "description": "How many more pages there are",
+        "example": 3,
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "Version": {
+        "description": "The version of the note",
+        "example": "b2",
+        "schema": {
+          "pattern": "^[0-9a-f]+$",
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Forbidden": {
+        "description": "You may not make this call"
+      },
+      "NoLogin": {
+        "description": "There is no login token or it is too old"
+      },
+      "TooMany": {
+        "content": {
+          "application/json": {
+            "example": {
+              "message": "Too Many Requests"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Message"
+            }
+          }
+        },
+        "description": "Too many calls at once. Try again later"
+      }
+    },
+    "schemas": {
+      "Message": {
+        "description": "What AWS answers by itself",
+        "example": {
+          "message": "Too Many Requests"
+        },
+        "properties": {
+          "message": {
+            "example": "Too Many Requests",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "login": {
+        "description": "The login of a person",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Acme",
+      "url": "https://acme.test/help"
+    },
+    "description": "Everything that the web app asks for",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
+    "title": "Core",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/notes/{id}": {
+      "delete": {
+        "operationId": "deleteNote",
+        "parameters": [
+          {
+            "description": "The version that you saw",
+            "example": "b2",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "$ref": "#/components/responses/NoLogin"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "412": {
+            "description": "Somebody has changed it"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "Remove a note that nobody else has changed",
+        "tags": [
+          "notes"
+        ]
+      },
+      "get": {
+        "operationId": "getNote",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": "Buy milk",
+                "schema": {
+                  "pattern": "^.*$",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The note as it is now",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/Version"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NoLogin"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "There is no such note"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "One note",
+        "tags": [
+          "notes"
+        ]
+      },
+      "parameters": [
+        {
+          "description": "The note",
+          "example": "a1",
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]+$",
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/v1/{path+}": {
+      "delete": {
+        "operationId": "changeOtherDelete",
+        "summary": "Change anything else",
+        "tags": [
+          "notes"
+        ]
+      },
+      "get": {
+        "operationId": "readOther",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "example": "Hello"
+              }
+            },
+            "description": "What it is",
+            "headers": {
+              "X-Pages-Left": {
+                "$ref": "#/components/headers/PagesLeft"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NoLogin"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "Read anything else",
+        "tags": [
+          "notes"
+        ]
+      },
+      "head": {
+        "operationId": "changeOtherHead",
+        "summary": "Change anything else",
+        "tags": [
+          "notes"
+        ]
+      },
+      "options": {
+        "operationId": "changeOtherOptions",
+        "summary": "Change anything else",
+        "tags": [
+          "notes"
+        ]
+      },
+      "parameters": [
+        {
+          "description": "What it is about",
+          "example": "a/b",
+          "in": "path",
+          "name": "path",
+          "required": true,
+          "schema": {
+            "maxLength": 500,
+            "pattern": "^.+$",
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "changeOtherPatch",
+        "summary": "Change anything else",
+        "tags": [
+          "notes"
+        ]
+      },
+      "post": {
+        "operationId": "changeOtherPost",
+        "summary": "Change anything else",
+        "tags": [
+          "notes"
+        ]
+      },
+      "put": {
+        "operationId": "changeOtherPut",
+        "summary": "Change anything else",
+        "tags": [
+          "notes"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "login": [
+        "api"
+      ]
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://core.acme.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "What people wrote",
+      "name": "notes"
+    }
+  ]
+}

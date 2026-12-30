@@ -114,6 +114,7 @@ func (r *reader) call(entry, item, op *node, path []segment) Call {
 		r.checkOpenCall(op, c)
 	}
 	if c.CatchAll {
+		c.RequestHeaders, c.ReplyHeaders = r.headerNames(item, op)
 		return c
 	}
 	c.Parameters = r.parameters(item, op, path)

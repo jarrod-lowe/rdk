@@ -73,6 +73,43 @@ func handle(t *testing.T, p project, schemas string, route Route, request events
 	return out, log
 }
 
+// The API has a call for any method as one route, or as one for each method. Both find it, but not a
+// method that has a call of its own there, nor another path, and the caller is checked in each.
+func TestTheRouteOfACallWithAnyMethod(t *testing.T) {
+	answer := func(name string) Route {
+		return Route{Name: name, Auth: IAM, Raw: func(_ context.Context, in *Input) (events.APIGatewayV2HTTPResponse, error) {
+			return events.APIGatewayV2HTTPResponse{StatusCode: 200, Body: name + " " + in.Method}, nil
+		}}
+	}
+	d, err := New(project{}, defs(plain), map[string]Route{"ANY /files/{path+}": answer("files"), "GET /files/{path+}": answer("getFile"), "POST /a": answer("a")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ key, method, want string }{
+		{"ANY /files/{path+}", "PUT", "files PUT"}, {"PUT /files/{path+}", "PUT", "files PUT"}, {"HEAD /files/{path+}", "HEAD", "files HEAD"},
+		{"GET /files/{path+}", "GET", "getFile GET"}, {"POST /a", "POST", "a POST"},
+		{"GET /a", "GET", ""}, {"ANY /a", "GET", ""}, {"PUT /files/{other+}", "PUT", ""}, {"$default", "PUT", ""}, {"", "PUT", ""}, {"ANY ", "PUT", ""},
+	} {
+		request := signed(tt.key)
+		request.RequestContext.HTTP.Method = tt.method
+		var out, refused events.APIGatewayV2HTTPResponse
+		log := logged(t, func() {
+			out, _ = d.Handle(context.Background(), request)
+			request.RequestContext.Authorizer = nil
+			refused, _ = d.Handle(context.Background(), request)
+		})
+		if tt.want == "" {
+			if out.StatusCode != 404 {
+				t.Errorf("%q: %+v", tt.key, out)
+			}
+			continue
+		}
+		if out.Body != tt.want || refused.StatusCode != 403 || !strings.Contains(log, `"call":"`+strings.Fields(tt.want)[0]+`"`) {
+			t.Errorf("%q: %+v, and without a caller %+v\n%s", tt.key, out, refused, log)
+		}
+	}
+}
+
 func TestCallerOf(t *testing.T) {
 	for name, c := range map[string]struct {
 		arn, account, want string

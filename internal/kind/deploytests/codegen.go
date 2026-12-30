@@ -407,14 +407,15 @@ func describeCall(call openapi.Call, doc *openapi.Document, where map[string]str
 }
 
 // aMethodFor is a method whose requests go to a call that takes any: another call with the same
-// path can have some of them. HEAD is the last, as its answer has no body.
+// path can have some of them. HEAD is late, as its answer has no body. OPTIONS is the last, as AWS answers
+// it itself for an API that web pages elsewhere may use (DD-57).
 func aMethodFor(call openapi.Call, doc *openapi.Document) string {
-	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"} {
 		if !slices.ContainsFunc(doc.Calls, func(c openapi.Call) bool { return c.Method == method && c.Path == call.Path }) {
 			return method
 		}
 	}
-	return "HEAD"
+	return "OPTIONS"
 }
 
 // sample is a value for a parameter: the document's example, or its default, or the first
