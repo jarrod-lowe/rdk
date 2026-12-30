@@ -5,6 +5,13 @@ output "issuer" {
   description = "Who the pool's tokens say they are from: their iss claim."
 }
 
+# For rdk's own live-updates alone, which has to name the pool to AWS. An issuer is what anything
+# else needs, so no other definition can refer to this.
+output "pool_id" {
+  value       = aws_cloudcontrolapi_resource.pool.id
+  description = "The pool's ID."
+}
+
 output "login_url" {
   value       = local.login
   description = "The address of the login pages, https and the host, with no path or slash after it."

@@ -672,3 +672,39 @@ hold the same values.
 - **Different `where` values in one connection.** An `http-api` takes one entry for each target, and so one value for all its calls.
 - **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
   it to `GET /openapi.json` and the calls that the API's document opens (DD-56).
+
+## Live updates: what is left
+
+**Why.** `kind: live-updates` (DD-60) tells open pages that something happened. These are left out of its first version.
+
+- **A domain name of the project's own,** in place of AWS's. The address is AWS's own, and changes if the definition gets another name.
+- **Sending from another repository.** `published-addresses` publishes where to send, but no other project's boundary allows it. An `external-api`
+  is the model: a definition that names the other project's channels, and a client for them.
+- **Cutting off a listener.** The check runs once, and AWS has no call that ends somebody's connection. If it gets one, a function could use it when
+  someone loses access.
+- **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
+- **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
+- **Room in the roles' template.** It is at 44,740 of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
+  for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
+
+## TypeScript for AppSync
+
+**Why.** The user asked for it (2026-12-30), with the design of live updates (W15, DD-60). There, a Go function decides who may listen to
+what. AppSync can run such a check itself, as a small program in JavaScript that reads a table directly. That needs no function, so nothing
+has to start first: in a trial, a start took listening from 0.4 to about 1 second. If rdk ever gets a kind for GraphQL, its resolvers
+are programs of the same sort.
+
+**What it would be.** The project writes TypeScript. rdk checks it, makes JavaScript of it, and deploys that with the API.
+
+**What it touches.**
+
+- **AppSync runs no TypeScript,** and only [a part of
+  JavaScript](https://docs.aws.amazon.com/appsync/latest/eventapi/runtime-reference-overview.html): for example no `async` and no access to the network.
+  So a program needs settings and checks of its own. AWS has a plugin for ESLint that finds what is not supported, and rdk uses oxlint.
+- **The tools and the box of `kind: typescript`** (DD-52), which already compile code with pinned tools and keep packages from tokens. A check
+  for AppSync should need no package but AWS's `@aws-appsync/utils`.
+- **Tests.** AWS runs a program for a test with `appsync:EvaluateCode`, which needs an AWS login. The pipeline's test job has none, on purpose, so the tests need
+  a stand-in.
+- **Whose rows it may read.** A function's `limits` (DD-37) narrow its credentials for each call. AppSync reads the table with one role for every
+  caller, so IAM can hold it to a kind of row, such as `LOGIN#`, but not to the caller's own.
+- **The definition of live updates,** where such a program would stand in place of `function`. Channels, messages and pages stay as they are.

@@ -1,0 +1,16 @@
+kind: live-updates
+name: live
+description: Tells open pages which threads changed
+user_pool: people
+scope: api
+function: may-listen
+alarm_policy: relaxed
+channels:
+  changes:
+    description: Threads that changed in one account
+    values: [account]
+    message: { type: Changes }
+  import-progress:
+    description: How far one import of an account is
+    values: [account, import-id]
+    message: { type: Progress }
