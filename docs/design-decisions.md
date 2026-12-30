@@ -3437,8 +3437,6 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 
 ---
 
----
-
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
