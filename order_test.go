@@ -342,7 +342,7 @@ func TestResolveAndBuildDoNotDependOnDefinitionOrder(t *testing.T) {
 	// Bootstrap is built from the same shuffled definitions; the comparison
 	// above covers every file, so check that it is really there.
 	for _, f := range []string{
-		"workloads-dev/account.yaml", "workloads-dev/roles.yaml", "workloads-dev/alarms.yaml", "workloads-dev/bootstrap.sh", "workloads-dev/README.md",
+		"workloads-dev/account.yaml", "workloads-dev/roles.yaml", "workloads-dev/bootstrap.sh", "workloads-dev/README.md",
 		"workloads-prod/bootstrap.sh", "workloads-prod/README.md",
 	} {
 		if _, ok := want.files["rdk-managed/bootstrap/"+f]; !ok {

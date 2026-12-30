@@ -77,6 +77,14 @@ Parameters:
     Description: The name of the policy of what the apply role may do for websites, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  AlarmTopic:
+    Type: String
+    Default: ""
+    Description: The ARN of the SNS topic that this environment's alarms go to, or nothing.
+    AllowedPattern: ^(arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]+)?$
+
+Conditions:
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopic, ""]]
 
 Resources:
   ReadPolicy:
@@ -333,7 +341,7 @@ Resources:
                   - sns:GetTopicAttributes
                 Resource:
                   - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+                  - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
                 Condition:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -425,7 +433,7 @@ Resources:
               - sns:GetTopicAttributes
             Resource:
               - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:rdk-alarms
+              - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -999,13 +1007,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "b2d88f3cdd8a205cc7d97c740e8fec869fab2ec3ba581a7aae86fa7251b2b680"
+    Value: "aaac602505476afebb7cab1b41e803f10a112f92e1299ad837a070329e993bed"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "a8c02e771d820e56a3b9e6a61aa23a9b490b61e9df42770a7d42aa0bbc0a2606"
+    Value: "5c744c54a4bb6b78ad9b649748d14e7a692e03b9b043829a1aa20a48e43fbd6f"
   Permissions1:
     Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

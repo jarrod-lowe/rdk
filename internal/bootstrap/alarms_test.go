@@ -12,234 +12,226 @@ import (
 )
 
 const (
-	alarmsStatus = "--stack-name rdk-alarms --query Stacks[0].StackStatus"
-	alarmsOutput = "AlarmsVersion"
-	topicCall    = "sns get-topic-attributes"
-	alarmsDeploy = "cloudformation deploy --region ap-southeast-2 --stack-name rdk-alarms --template-file alarms.yaml"
-	theTopic     = "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms"
-	ownTopic     = "arn:aws:sns:ap-southeast-2:333333333333:on-call"
+	oldStack   = "describe-stacks --region ap-southeast-2 --stack-name rdk-alarms"
+	topicCall  = "sns get-topic-attributes"
+	alarmsCall = "cloudwatch describe-alarms"
+	theTopic   = "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms" // which older versions of rdk made
+	ownTopic   = "arn:aws:sns:ap-southeast-2:333333333333:on-call"
+	oldPolicy  = `{"Version":"2012-10-17","Statement":[
+{"Sid":"AlarmsOfThisAccount","Effect":"Allow","Principal":{"Service":"cloudwatch.amazonaws.com"},"Action":"sns:Publish","Resource":"` + theTopic + `",
+ "Condition":{"ArnLike":{"aws:SourceArn":"arn:aws:cloudwatch:ap-southeast-2:111111111111:alarm:*"},"StringEquals":{"aws:SourceAccount":"111111111111"}}},
+{"Sid":"OnlyOverTLS","Effect":"Deny","Principal":"*","Action":"sns:Publish","Resource":"` + theTopic + `","Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}`
+
+	deleteStack = "cloudformation delete-stack --region ap-southeast-2 --stack-name rdk-alarms\ncloudformation wait stack-delete-complete --region ap-southeast-2 --stack-name rdk-alarms\n"
+	deleteTopic = "sns delete-topic --region ap-southeast-2 --topic-arn " + theTopic + "\n"
+	theQuestion = "Type yes: "
 )
 
-// The version keeps an older rdk from undoing what a newer one deployed, for every project
-// of the account. When the hash changes, raise AlarmsVersion, here and in alarms.yaml. The
-// comments do not count.
-func TestAlarmsVersionIsPinnedToTheTemplate(t *testing.T) {
-	t.Parallel()
-	const version, hash = 1, "f9e5519e27e772ced46db61dbe9be80b93bfcb188bf7b3da60529d02a790088c"
-	if got := hashOf(withoutComments(alarmsTemplate)); AlarmsVersion != version || got != hash {
-		t.Errorf("version %d with the hash %s, want %d with %s", AlarmsVersion, got, version, hash)
-	}
-	if got := at(t, parseYAML(t, string(alarmsTemplate)), "Outputs.AlarmsVersion.Value"); got != fmt.Sprint(version) {
-		t.Errorf("the output is %v, want %d", got, version)
-	}
+// What AWS says of the old stack and topic, and of the alarms.
+func stackThere(status, output string) rule {
+	return rule{match: oldStack, out: `{"Stacks":[{"StackStatus":"` + status + `","Outputs":[{"OutputKey":"` + output + `","OutputValue":"1"}]}]}`}
 }
 
-func TestTheTopicForAlarms(t *testing.T) {
-	t.Parallel()
-	doc := parseYAML(t, file(t, render(t, sample()), "workloads-dev/alarms.yaml"))
-	resources := at(t, doc, "Resources").(map[string]any)
-	if len(resources) != 2 {
-		t.Errorf("%d resources, want the topic and its policy", len(resources))
-	}
-	for name, r := range resources {
-		for _, policy := range []string{"DeletionPolicy", "UpdateReplacePolicy"} {
-			if got := r.(map[string]any)[policy]; got != "Retain" {
-				t.Errorf("%s of %s is %v: other projects' alarms use it", policy, name, got)
-			}
-		}
-	}
-	// No key, as CloudWatch cannot use AWS's own, and nobody's address.
-	if got := fmt.Sprint(at(t, doc, "Resources.Topic.Properties")); got != "map[TopicName:rdk-alarms]" {
-		t.Errorf("the topic has %s", got)
-	}
-
-	var policy struct{ Statement []map[string]any }
-	b, err := json.Marshal(at(t, doc, "Resources.TopicPolicy.Properties.PolicyDocument"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := strings.NewReplacer("${AWS::Partition}", "aws", "${AWS::Region}", "us-east-1", "${AWS::AccountId}", "111111111111", `"AWS::AccountId"`, `"111111111111"`).Replace(string(b))
-	if err := json.Unmarshal([]byte(text), &policy); err != nil {
-		t.Fatal(err)
-	}
-	if len(policy.Statement) != 2 {
-		t.Fatalf("%d statements:\n%s", len(policy.Statement), text)
-	}
-	allow, deny := policy.Statement[0], policy.Statement[1]
-	if fmt.Sprint(allow["Principal"]) != "map[Service:cloudwatch.amazonaws.com]" || allow["Effect"] != "Allow" || allow["Action"] != "sns:Publish" {
-		t.Errorf("the topic lets in %v", allow)
-	}
-	for _, c := range []struct {
-		name, account, arn string
-		want               bool
-	}{
-		{"an alarm of this account", "111111111111", alarmARN + "payroll-prod-x", true},
-		{"another account's alarm", "222222222222", "arn:aws:cloudwatch:us-east-1:222222222222:alarm:x", false},
-		{"another account's alarm, by a wrong ARN", "222222222222", alarmARN + "x", false},
-		{"what is no alarm", "111111111111", "arn:aws:cloudwatch:us-east-1:111111111111:metric-stream/x", false},
-		{"what does not say", "", "", false},
-	} {
-		k := keys{}
-		if c.arn != "" {
-			k = keys{"aws:SourceAccount": {c.account}, "aws:SourceArn": {c.arn}}
-		}
-		if got := conditions(t, allow, request{keys: k}); got != c.want {
-			t.Errorf("%s: allowed %v, want %v", c.name, got, c.want)
-		}
-	}
-	if deny["Effect"] != "Deny" || deny["Principal"] != "*" || deny["Action"] != "sns:Publish" || fmt.Sprint(deny["Condition"]) != "map[Bool:map[aws:SecureTransport:false]]" {
-		t.Errorf("sending without TLS is not refused: %v", deny)
-	}
+func topicThere(policy, subscribers string) rule {
+	b, _ := json.Marshal(map[string]any{"Attributes": map[string]string{"Policy": policy, "SubscriptionsConfirmed": subscribers, "TopicArn": theTopic}})
+	return rule{match: topicCall, out: string(b)}
 }
 
-// topics is the sample's deployment with each environment's topic for alarms.
-func topics(t *testing.T, of map[string]string) []fakeDeployment {
+func alarmsThere(kind, action, to string) rule {
+	return rule{match: alarmsCall, out: `{"MetricAlarms":[{"AlarmName":"innocent","AlarmActions":["` + theTopic + `-2"],"OKActions":[]}],"CompositeAlarms":[],"` + kind + `":[{"AlarmName":"payroll-prod-x","` + action + `":["` + to + `"]}]}`}
+}
+
+var (
+	noAlarms = rule{match: alarmsCall, out: `{"MetricAlarms":[],"CompositeAlarms":[],"LogAlarms":[]}`}
+	oldWay   = []rule{stackThere("CREATE_COMPLETE", "AlarmsVersion"), topicThere(oldPolicy, "3"), noAlarms}
+)
+
+// carriesOn fails the test unless the script did all else that it does, and asked nobody's name.
+func carriesOn(t *testing.T, name string, r result) {
 	t.Helper()
-	return []fakeDeployment{theDeployment(t, func(d map[string]any) {
-		for env, arn := range of {
-			sub(d, "environments", env)["alarm_topic"] = arn
-		}
-	})}
-}
-
-func TestScriptMakesTheTopicOnlyWhereItIsUsed(t *testing.T) {
-	t.Parallel()
-	own := map[string]string{"dev": ownTopic, "stage": ownTopic}
-	r := runWith(t, options{deployments: topics(t, own)})
-	if r.code != 0 || strings.Contains(r.calls, "rdk-alarms") || strings.Contains(r.calls, "aws sns") || strings.Contains(r.stdout, "nobody gets") {
-		t.Errorf("exit %d, with topics of the user's own:\n%s\n%s", r.code, r.stdout+r.stderr, r.calls)
+	if r.code != 0 || strings.Count(r.calls, firstDeploy) != 3 || !strings.Contains(r.stdout, "is complete") {
+		t.Errorf("%s: exit %d:\n%s\n%s", name, r.code, r.stdout+r.stderr, r.calls)
 	}
-	// Another account's topic of the same name is not rdk's here.
-	own["stage"] = "arn:aws:sns:ap-southeast-2:333333333333:rdk-alarms"
-	if r = runWith(t, options{deployments: topics(t, own)}); r.code != 0 || strings.Contains(r.calls, "rdk-alarms") {
-		t.Errorf("exit %d, with another account's topic:\n%s\n%s", r.code, r.stdout+r.stderr, r.calls)
-	}
-	// One environment is enough, and it is made once for both.
-	for _, of := range []map[string]string{nil, {"dev": ownTopic}} {
-		r = runWith(t, options{deployments: topics(t, of)})
-		if r.code != 0 || strings.Count(r.calls, alarmsDeploy) != 1 {
-			t.Errorf("exit %d, %v:\n%s\n%s", r.code, of, r.stdout+r.stderr, r.calls)
-		}
-	}
-	if !strings.Contains(r.params["alarms.yaml"], "TopicName: rdk-alarms") || strings.Contains(r.calls, "create-change-set") {
-		t.Errorf("deployed %q:\n%s", r.params["alarms.yaml"], r.calls)
-	}
-	// Only the region that needs it has it.
-	two := twoRegions(t)
-	two[0].json = strings.Replace(two[0].json, "arn:aws:sns:eu-west-1:111111111111:rdk-alarms", "arn:aws:sns:eu-west-1:333333333333:on-call", 1)
-	r = runWith(t, options{deployments: two})
-	if r.code != 0 || strings.Count(r.calls, "--stack-name rdk-alarms --template-file") != 1 || !strings.Contains(r.calls, alarmsDeploy) {
-		t.Errorf("exit %d:\n%s\n%s", r.code, r.stdout+r.stderr, r.calls)
+	if strings.Contains(r.calls, "list-subscriptions") || strings.Contains(r.calls, "get-subscription") {
+		t.Errorf("%s: it asked who gets the alarms:\n%s", name, r.calls)
 	}
 }
 
-func TestScriptSaysWhenNobodyGetsTheAlarms(t *testing.T) {
+func TestScriptRemovesTheOldTopicAfterAYes(t *testing.T) {
 	t.Parallel()
-	warning := []string{
-		"warning: nobody gets the alarms in ap-southeast-2",
-		"aws sns subscribe --region ap-southeast-2 --topic-arn " + theTopic + " --protocol email --notification-endpoint '<your address>'",
-		"aws sns confirm-subscription --region ap-southeast-2 --topic-arn " + theTopic + " --authenticate-on-unsubscribe true --token '<the token>'",
-	}
-	present := []rule{{match: alarmsStatus, out: "CREATE_COMPLETE"}, {match: alarmsOutput, out: "1"}}
+	capitals := strings.NewReplacer("sns:Publish", "SNS:Publish", `"Principal":"*"`, `"Principal":{"AWS":"*"}`, `"false"`, `false`, `"111111111111"`, `["111111111111"]`).Replace(oldPolicy)
 	for name, c := range map[string]struct {
 		rules []rule
-		want  []string
-		not   string
+		says  string
+		want  string
 	}{
-		"a new topic":                 {nil, warning, "note: cannot see"},
-		"nobody has confirmed":        {append(present, rule{match: topicCall, out: "0"}), warning, "note: cannot see"},
-		"someone gets them":           {append(present, rule{match: topicCall, out: "2"}), nil, "gets the alarms"},
-		"AWS does not say in the end": {append(present, rule{match: topicCall, do: `[ "$(grep -c 'sns get-topic' "$AWS_CALLS")" -gt 1 ] || { echo 1; exit 0; }`, err: "Throttling", rc: 254}), []string{"note: cannot see whether anyone gets the alarms in ap-southeast-2: Throttling"}, "warning: "},
+		"both are there":                {oldWay, "Delete the topic and its stack in the account workloads-dev (111111111111)?", deleteStack + deleteTopic},
+		"the policy in other words":     {[]rule{oldWay[0], topicThere(capitals, "3"), noAlarms}, "Delete the topic and its stack", deleteStack + deleteTopic},
+		"the stack was deleted before":  {oldWay[1:], "Delete the topic in the account", deleteTopic},
+		"the topic was deleted by hand": {[]rule{oldWay[0], noAlarms}, "Delete its stack, which is all that is left of it", deleteStack},
 	} {
-		r := runWith(t, options{}, c.rules...)
-		if r.code != 0 || !strings.Contains(r.stdout, "is complete") {
-			t.Errorf("%s: exit %d:\n%s", name, r.code, r.stdout+r.stderr)
+		r := runWith(t, options{answers: "yes\n"}, c.rules...)
+		carriesOn(t, name, r)
+		if !strings.Contains(r.stdout, c.says) || !strings.Contains(r.stdout, "nothing is left of it in ap-southeast-2") || strings.Contains(r.calls, topicCall) && strings.Contains(c.want, deleteTopic) && !strings.Contains(r.stdout, "Confirmed subscribers: 3. Deleting it ends their subscriptions too") {
+			t.Errorf("%s: it does not say %q in\n%s", name, c.says, r.stdout)
 		}
-		for _, want := range c.want {
-			if _, after, _ := strings.Cut(r.stdout, "is complete"); !strings.Contains(after, want) {
-				t.Errorf("%s: want %q at the end of:\n%s", name, want, r.stdout)
+		var deletions string
+		for _, call := range strings.SplitAfter(r.calls, "\n") {
+			if strings.Contains(call, "delete") {
+				deletions += call
 			}
 		}
-		if strings.Contains(r.stdout, c.not) {
-			t.Errorf("%s: %q in:\n%s", name, c.not, r.stdout)
+		if deletions != c.want {
+			t.Errorf("%s: it deletes\n%s\nwant\n%s", name, deletions, c.want)
 		}
-		// Who they are is never asked, so it is never shown.
-		if strings.Contains(r.calls, "list-subscriptions") || strings.Contains(r.calls, "get-subscription") {
-			t.Errorf("%s: it asked who gets the alarms:\n%s", name, r.calls)
+		// The question comes before every change, and the last look after it.
+		if first := strings.Index(r.stdout, ": deploying"); first < strings.Index(r.stdout, theQuestion) {
+			t.Errorf("%s: the question comes after a change:\n%s", name, r.stdout)
 		}
-	}
-}
-
-func TestScriptRunsAgainOverTheTopic(t *testing.T) {
-	t.Parallel()
-	for version, deploys := range map[string]bool{"1": true, "None": true, "2": false, "10": false} {
-		r := runWith(t, options{}, rule{match: alarmsStatus, out: "UPDATE_COMPLETE"}, rule{match: alarmsOutput, out: version}, rule{match: topicCall, out: "1"})
-		if r.code != 0 || strings.Contains(r.calls, alarmsDeploy) != deploys || strings.Contains(r.calls, "create-change-set") {
-			t.Errorf("version %s: exit %d:\n%s\n%s", version, r.code, r.stdout+r.stderr, r.calls)
-		}
-		if strings.Contains(r.stdout, "never downgraded") == deploys {
-			t.Errorf("version %s:\n%s", version, r.stdout)
+		if strings.LastIndex(r.calls, alarmsCall) < strings.LastIndex(r.calls, firstDeploy) {
+			t.Errorf("%s: it does not look at the alarms again:\n%s", name, r.calls)
 		}
 	}
 }
 
-// The topic outlives its stack. CloudFormation cannot make it again, so it is imported, and
-// the rest of the template, which an import cannot bring, is deployed after that.
-func TestScriptTakesATopicWithoutAStack(t *testing.T) {
+func TestScriptKeepsTheOldTopic(t *testing.T) {
 	t.Parallel()
-	r := runWith(t, options{}, rule{match: topicCall, out: "3"})
-	if r.code != 0 || !strings.Contains(r.stdout, "the topic is there, and its stack is not") {
-		t.Fatalf("exit %d:\n%s", r.code, r.stdout+r.stderr)
-	}
-	last := 0
-	for _, call := range []string{"create-change-set --region ap-southeast-2 --stack-name rdk-alarms --change-set-name adopt-", "wait change-set-create-complete", "execute-change-set --region ap-southeast-2 --stack-name rdk-alarms --change-set-name adopt-", "wait stack-import-complete", alarmsDeploy} {
-		i := strings.Index(r.calls, call)
-		if i < last {
-			t.Errorf("no %q in its place in:\n%s", call, r.calls)
-		}
-		last = i
-	}
-	if !strings.Contains(r.calls, "--change-set-type IMPORT") {
-		t.Errorf("no import:\n%s", r.calls)
-	}
-	var topic struct{ Resources map[string]map[string]any }
-	if err := json.Unmarshal([]byte(r.params["topic.json"]), &topic); err != nil {
-		t.Fatal(err)
-	}
-	if doc := parseYAML(t, string(alarmsTemplate)); len(topic.Resources) != 1 || fmt.Sprint(topic.Resources["Topic"]) != fmt.Sprint(at(t, doc, "Resources.Topic")) {
-		t.Errorf("imports %v, and the template has %v", topic.Resources, at(t, doc, "Resources.Topic"))
-	}
-	if got := strings.Join(strings.Fields(r.params["import.json"]), ""); got != `[{"ResourceType":"AWS::SNS::Topic","LogicalResourceId":"Topic","ResourceIdentifier":{"TopicArn":"`+theTopic+`"}}]` {
-		t.Errorf("imports %s", got)
-	}
-
-	for _, step := range []string{"create-change-set", "wait change-set-create-complete", "execute-change-set", "wait stack-import-complete"} {
-		r := runWith(t, options{}, rule{match: topicCall, out: "3"}, rule{match: "cloudformation " + step, err: "AWS says why", rc: 255})
-		if r.code == 0 || !strings.Contains(r.stderr, "AWS says why") || !strings.Contains(r.stderr, "was not taken into a stack") || !strings.Contains(r.stderr, "delete-stack --region ap-southeast-2 --stack-name rdk-alarms") || strings.Contains(r.calls, alarmsDeploy) {
-			t.Errorf("%s: exit %d:\n%s\n%s", step, r.code, r.stderr, r.calls)
-		}
-	}
-}
-
-func TestScriptStopsBeforeAnyChangeForTheTopic(t *testing.T) {
-	t.Parallel()
-	present := rule{match: alarmsStatus, out: "CREATE_COMPLETE"}
+	failing := func(match string) rule { return rule{match: match, err: "AccessDenied\nby AWS", rc: 254} }
+	stack, topic := oldWay[0], oldWay[1]
+	foreign := "it is not as rdk made it"
 	for name, c := range map[string]struct {
 		rules []rule
 		want  string
 	}{
-		"the stack has lost its topic": {[]rule{present}, "the topic rdk-alarms in ap-southeast-2 was deleted, but its stack is still there"},
-		"AWS does not say":             {[]rule{{match: topicCall, err: "AccessDenied", rc: 254}}, "cannot look up the topic rdk-alarms in ap-southeast-2: AccessDenied"},
-		"AWS says something else":      {[]rule{{match: topicCall, out: "None"}}, "cannot look up the topic rdk-alarms in ap-southeast-2: unexpected output"},
-		"the stack failed":             {[]rule{{match: alarmsStatus, out: "ROLLBACK_COMPLETE"}}, "the stack rdk-alarms in ap-southeast-2 failed to create"},
+		"an alarm sends to it":                  {[]rule{stack, topic, alarmsThere("MetricAlarms", "AlarmActions", theTopic)}, "alarms still send to it, 1 of them:\n  - payroll-prod-x\n"},
+		"one that only says when it is over":    {[]rule{stack, topic, alarmsThere("CompositeAlarms", "OKActions", theTopic)}, "  - payroll-prod-x\n"},
+		"one whose name cannot be shown":        {[]rule{stack, topic, {match: alarmsCall, out: `{"MetricAlarms":[{"AlarmName":"\u2800","AlarmActions":["` + theTopic + `"]}],"CompositeAlarms":[],"LogAlarms":[]}`}}, "alarms still send to it, 1 of them:\n  - (a name that cannot be shown)\n"},
+		"one on a log":                          {[]rule{stack, topic, alarmsThere("LogAlarms", "InsufficientDataActions", theTopic)}, "  - payroll-prod-x\n"},
+		"in use, and its stack is gone":         {[]rule{topic, alarmsThere("CompositeAlarms", "AlarmActions", theTopic)}, "  - payroll-prod-x\n"},
+		"another stack of that name":            {[]rule{stackThere("CREATE_COMPLETE", "TopicArn"), topic, noAlarms}, foreign},
+		"another topic of that name":            {[]rule{topicThere(`{"Statement":[{"Sid":"__default_statement_ID"}]}`, "1"), noAlarms}, foreign},
+		"a policy that lets in another account": {[]rule{stack, topicThere(strings.Replace(oldPolicy, `"aws:SourceAccount":"111111111111"`, `"aws:SourceAccount":["111111111111","222222222222"]`, 1), "1"), noAlarms}, foreign},
+		"a policy with more in it":              {[]rule{stack, topicThere(strings.Replace(oldPolicy, `"Statement":[`, `"Statement":[{"Sid":"More","Effect":"Allow","Principal":"*","Action":"sns:Publish","Resource":"x"},`, 1), "1"), noAlarms}, foreign},
+		"no policy at all":                      {[]rule{stack, topicThere("", "1"), noAlarms}, foreign},
+		"the stack cannot be seen":              {[]rule{failing(oldStack), topic, noAlarms}, "cannot look up its stack: AccessDenied by AWS"},
+		"the stack is busy":                     {[]rule{stackThere("DELETE_IN_PROGRESS", "AlarmsVersion"), topic, noAlarms}, "its stack is in the state DELETE_IN_PROGRESS"},
+		"no answer about the stack":             {[]rule{{match: oldStack}, topic, noAlarms}, "cannot look up its stack: unexpected output"},
+		"the topic cannot be seen":              {[]rule{stack, failing(topicCall), noAlarms}, "cannot look it up: AccessDenied by AWS"},
+		"no answer about the topic":             {[]rule{stack, {match: topicCall}, noAlarms}, "cannot look it up: unexpected output"},
+		"the alarms cannot be seen":             {[]rule{stack, topic, failing(alarmsCall)}, "cannot look up which alarms send to it: AccessDenied by AWS"},
+		"no answer about the alarms":            {[]rule{stack, topic, {match: alarmsCall}}, "cannot look up which alarms send to it: unexpected output"},
+		"not all of the alarms":                 {[]rule{stack, topic, {match: alarmsCall, out: `{"MetricAlarms":[],"NextToken":"x"}`}}, "cannot look up which alarms send to it: unexpected output"},
 	} {
-		if r := runWith(t, options{}, c.rules...); r.code == 0 || !strings.Contains(r.stderr, c.want) || strings.Contains(r.calls, firstDeploy) {
-			t.Errorf("%s: exit %d, want %q:\n%s\n%s", name, r.code, c.want, r.stderr, r.calls)
+		r := runWith(t, options{}, c.rules...)
+		out := r.stdout
+		carriesOn(t, name, r)
+		if !strings.Contains(out, "note: rdk-alarms in ap-southeast-2, where older versions of rdk sent alarms, stays as it is: ") || !strings.Contains(out, c.want) || strings.Contains(out, "innocent") {
+			t.Errorf("%s: want %q in\n%s", name, c.want, out)
+		}
+		if strings.Contains(r.calls, "delete") || strings.Contains(out, "to ask on") {
+			t.Errorf("%s: it asks, or deletes:\n%s\n%s", name, out, r.calls)
+		}
+		if c.want == foreign && !strings.Contains(out, "Look into who made it") {
+			t.Errorf("%s: no advice in\n%s", name, out)
 		}
 	}
-	r := runWith(t, options{}, rule{match: alarmsDeploy, err: "AccessDenied by AWS", rc: 255})
-	if r.code == 0 || !strings.Contains(r.stderr, "the stack rdk-alarms in ap-southeast-2 was not deployed. Done before it: rdk-terraform-state in ap-southeast-2, acme-dev-rdk-bootstrap in ap-southeast-2, acme-stage-rdk-bootstrap in ap-southeast-2. Not reached: none.") {
-		t.Errorf("exit %d:\n%s", r.code, r.stderr)
+
+	// Many alarms are counted.
+	var many []string
+	for i := range 25 {
+		many = append(many, fmt.Sprintf(`{"AlarmName":"a%02d","AlarmActions":["%s"]}`, i, theTopic))
+	}
+	r := runWith(t, options{}, stack, topic, rule{match: alarmsCall, out: `{"MetricAlarms":[` + strings.Join(many, ",") + `]}`})
+	carriesOn(t, "many", r)
+	if !strings.Contains(r.stdout, "25 of them") || !strings.Contains(r.stdout, "  - a19\n  and 5 more\n") {
+		t.Errorf("many alarms:\n%s", r.stdout)
+	}
+}
+
+func TestScriptKeepsTheOldTopicWithoutAYes(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		answers, want string
+	}{
+		"no":          {"no\n", "rdk-alarms in ap-southeast-2 stays as it is."},
+		"nothing":     {"\n", "rdk-alarms in ap-southeast-2 stays as it is."},
+		"no terminal": {"", "There is no terminal to ask on, so it stays."},
+	} {
+		r := runWith(t, options{answers: c.answers}, oldWay...)
+		carriesOn(t, name, r)
+		if !strings.Contains(r.stdout, c.want) || strings.Contains(r.calls, "delete") {
+			t.Errorf("%s: want %q in\n%s\n%s", name, c.want, r.stdout, r.calls)
+		}
+	}
+}
+
+func TestScriptSaysNothingOfATopicThatIsNotThere(t *testing.T) {
+	t.Parallel()
+	r := runWith(t, options{})
+	carriesOn(t, "neither", r)
+	if strings.Contains(r.stdout+r.stderr, "rdk-alarms") || strings.Contains(r.calls, alarmsCall) {
+		t.Errorf("%s\n%s", r.stdout, r.calls)
+	}
+}
+
+// The deployment can name the old topic, or a topic of the user's own that has its name.
+func TestScriptKeepsATopicThatTheDeploymentNames(t *testing.T) {
+	t.Parallel()
+	named := options{deployments: []fakeDeployment{theDeployment(t, func(d map[string]any) {
+		sub(d, "environments", "stage")["alarm_topic"] = theTopic
+		sub(d, "environments", "stage", "stack_parameters")["AlarmTopic"] = theTopic
+	})}}
+	r := runWith(t, named, oldWay...)
+	carriesOn(t, "named", r)
+	if !strings.Contains(r.stdout, "names it as alarm_topic, for stage. That works") || strings.Contains(r.stdout, "to ask on") || strings.Contains(r.calls, "delete") {
+		t.Errorf("%s\n%s", r.stdout, r.calls)
+	}
+	r = runWith(t, named, topicThere(`{"Statement":[]}`, "1"), noAlarms)
+	carriesOn(t, "their own", r)
+	if strings.Contains(r.stdout, "rdk-alarms") || strings.Contains(r.calls, "delete") {
+		t.Errorf("their own:\n%s\n%s", r.stdout, r.calls)
+	}
+}
+
+// The question can be open for long, and AWS can refuse. Neither stops the rest.
+func TestTheOldTopicAfterTheYes(t *testing.T) {
+	t.Parallel()
+	refused := func(match string) rule { return rule{match: match, err: "AccessDenied by AWS", rc: 255} }
+	late := alarmsThere("MetricAlarms", "AlarmActions", theTopic)
+	late.do = `[ "$(grep -c '` + alarmsCall + `' "$AWS_CALLS")" -gt 1 ] || { echo '{}'; exit 0; }`
+	for name, c := range map[string]struct {
+		rule rule
+		want string
+		not  string
+	}{
+		"an alarm was made meanwhile": {late, "alarms still send to it", "delete"},
+		"the stack cannot be deleted": {refused("delete-stack"), "note: the stack rdk-alarms in ap-southeast-2 was not deleted", "delete-topic"},
+		"the stack was not deleted":   {refused("wait stack-delete-complete"), "note: the stack rdk-alarms in ap-southeast-2 was not deleted", "delete-topic"},
+		"the topic cannot be deleted": {refused("delete-topic"), "note: the topic rdk-alarms in ap-southeast-2 was not deleted", "x x"},
+	} {
+		r := runWith(t, options{answers: "yes\n"}, append([]rule{c.rule}, oldWay...)...)
+		carriesOn(t, name, r)
+		if !strings.Contains(r.stdout, c.want) || strings.Contains(r.calls, c.not) || strings.Contains(r.stdout, "nothing is left") {
+			t.Errorf("%s: want %q in\n%s\n%s", name, c.want, r.stdout, r.calls)
+		}
+	}
+}
+
+// Each region has its own, and a no to one says nothing of the other.
+func TestTheOldTopicInEachRegion(t *testing.T) {
+	t.Parallel()
+	there := func(region string) []rule {
+		in := func(r rule) rule {
+			return rule{match: strings.ReplaceAll(r.match, "ap-southeast-2", region), out: strings.ReplaceAll(r.out, "ap-southeast-2", region)}
+		}
+		topic := in(oldWay[1])
+		topic.match += " --region " + region
+		return []rule{in(oldWay[0]), topic}
+	}
+	r := runWith(t, options{deployments: twoRegions(t), answers: "no\nyes\n"}, append(append(there("ap-southeast-2"), there("eu-west-1")...), noAlarms)...)
+	if r.code != 0 || strings.Count(r.stdout, theQuestion) != 2 || strings.Contains(r.calls, "delete-topic --region ap-southeast-2") ||
+		!strings.Contains(r.calls, "delete-topic --region eu-west-1 --topic-arn arn:aws:sns:eu-west-1:111111111111:rdk-alarms\n") {
+		t.Errorf("exit %d:\n%s\n%s", r.code, r.stdout+r.stderr, r.calls)
 	}
 }
 
@@ -247,63 +239,64 @@ func TestScriptStopsBeforeAnyChangeForTheTopic(t *testing.T) {
 func TestTheReadmesCommandsForAlarms(t *testing.T) {
 	t.Parallel()
 	readme := file(t, render(t, sample()), "workloads-dev/README.md")
-	section := func(from, to string) string {
-		_, rest, _ := strings.Cut(readme, from)
-		text, _, ok := strings.Cut(rest, to)
-		if !ok {
-			t.Fatalf("no text between %q and %q", from, to)
-		}
-		var blocks []string
-		for _, b := range regexp.MustCompile("(?s)```sh\n(.*?)```").FindAllStringSubmatch(text, -1) {
-			blocks = append(blocks, b[1])
-		}
-		return strings.Join(blocks, "\n")
+	_, rest, _ := strings.Cut(readme, "\n## Who gets the alarms\n")
+	text, _, ok := strings.Cut(rest, "\n### The topic that rdk made before\n")
+	if !ok {
+		t.Fatal("no text about who gets the alarms")
+	}
+	script := "account=111111111111\n"
+	for _, b := range regexp.MustCompile("(?s)```sh\n(.*?)```").FindAllStringSubmatch(text, -1) {
+		script += b[1]
 	}
 	dir := t.TempDir()
-	run := func(script string) (string, string) {
-		t.Helper()
-		calls := filepath.Join(t.TempDir(), "calls")
-		if err := os.WriteFile(filepath.Join(dir, "aws"), []byte("#!/bin/sh\necho \"$*\" >>\"$CALLS\"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command("bash", "-euc", "account=111111111111\nparams='"+dir+"'\ndeployment='"+dir+"/d.json'\n"+strings.NewReplacer("<a region that needs it>", "ap-southeast-2",
-			"<your address>", "someone@example.com", "<the address of the link>", "https://sns.example.com/confirmation.html?TopicArn=x&Token=abc123&Endpoint=y").Replace(script))
-		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CALLS="+calls)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v\n%s\n%s", err, script, out)
-		}
-		b, _ := os.ReadFile(calls)
-		return string(out), string(b)
-	}
-
-	two := twoRegions(t)[0].json
-	if err := os.WriteFile(filepath.Join(dir, "d.json"), []byte(strings.Replace(two, "arn:aws:sns:eu-west-1:111111111111:rdk-alarms", "arn:aws:sns:eu-west-1:333333333333:rdk-alarms", 1)), 0o644); err != nil {
+	calls := filepath.Join(dir, "calls")
+	fake := `#!/bin/sh
+echo "$*" >>"$CALLS"
+case "$*" in
+*get-caller-identity*) echo arn:aws-us-gov:iam::111111111111:user/x ;;
+*create-topic*) echo ` + theTopic + `-new ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := run(section("- A **stack for alarms**", "Template: `alarms.yaml`")); out != "ap-southeast-2\n" {
-		t.Errorf("the regions that need the topic are %q", out)
+	cmd := exec.Command("bash", "-euc", strings.NewReplacer("<a region of this account>", "us-gov-west-1",
+		"<your address>", "someone@example.com", "<the address of the link>", "https://sns.example.com/confirmation.html?TopicArn=x&Token=abc123&Endpoint=y").Replace(script))
+	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CALLS="+calls)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, script, out)
 	}
-	_, calls := run(section("## Who gets the alarms\n", "### If the stack for alarms was deleted\n"))
+	b, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const on = " --region us-gov-west-1 --topic-arn " + theTopic + "-new "
 	for _, want := range []string{
-		"sns get-topic-attributes --region ap-southeast-2 --topic-arn " + theTopic,
-		"sns subscribe --region ap-southeast-2 --topic-arn " + theTopic + " --protocol email --notification-endpoint someone@example.com\n",
-		"sns confirm-subscription --region ap-southeast-2 --topic-arn " + theTopic + " --token abc123 --authenticate-on-unsubscribe true\n",
+		"sns get-topic-attributes" + on,
+		"sns subscribe" + on + "--protocol email --notification-endpoint someone@example.com\n",
+		"sns confirm-subscription" + on + "--token abc123 --authenticate-on-unsubscribe true\n",
 	} {
-		if !strings.Contains(calls, want) {
-			t.Errorf("no call %q in:\n%s", want, calls)
+		if !strings.Contains(string(b), want) {
+			t.Errorf("no call %q in:\n%s", want, b)
 		}
 	}
-
-	// It imports what the script does.
-	_, calls = run(section("### If the stack for alarms was deleted\n", "## What the roles can do"))
-	script := runWith(t, options{}, rule{match: topicCall, out: "3"})
-	for _, f := range []string{"topic.json", "import.json"} {
-		if b, err := os.ReadFile(filepath.Join(dir, f)); err != nil || string(b) != script.params[f] {
-			t.Errorf("%v: %s is\n%s\nand the script's\n%s", err, f, b, script.params[f])
-		}
+	// The policy lets in alarms of this account, and nothing else.
+	_, after, _ := strings.Cut(string(b), "sns create-topic --region us-gov-west-1 --name on-call --attributes ")
+	var attributes struct{ Policy string }
+	if err := json.NewDecoder(strings.NewReader(after)).Decode(&attributes); err != nil {
+		t.Fatalf("%v in\n%s", err, b)
 	}
-	if !strings.Contains(calls, "--change-set-type IMPORT") || !strings.HasSuffix(calls, "wait stack-import-complete --region ap-southeast-2 --stack-name rdk-alarms\n") {
-		t.Errorf("the calls are\n%s", calls)
+	var policy struct{ Statement []map[string]any }
+	if err := json.Unmarshal([]byte(attributes.Policy), &policy); err != nil || len(policy.Statement) != 1 {
+		t.Fatalf("%v: %s", err, attributes.Policy)
+	}
+	s := policy.Statement[0]
+	if s["Effect"] != "Allow" || s["Action"] != "sns:Publish" || s["Resource"] != "arn:aws-us-gov:sns:us-gov-west-1:111111111111:on-call" || fmt.Sprint(s["Principal"]) != "map[Service:cloudwatch.amazonaws.com]" {
+		t.Errorf("the topic lets in %v", s)
+	}
+	for account, want := range map[string]bool{"111111111111": true, "222222222222": false} {
+		if got := conditions(t, s, request{keys: keys{"aws:SourceAccount": {account}}}); got != want {
+			t.Errorf("alarms of %s: %v, want %v", account, got, want)
+		}
 	}
 }

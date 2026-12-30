@@ -33,7 +33,7 @@ func sample() Spec {
 		Profile:     "standard",
 		Environments: []Environment{
 			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap", RolePath: "/rdk/acme/stage/", Boundary: "acme-stage-rdk-boundary", ReadPolicy: "acme-stage-rdk-read", DeployPolicy: "acme-stage-rdk-deploy", WebPolicy: "acme-stage-rdk-web", ParameterPath: "/acme/stage/", PublishedPath: "/published/stage/", ProjectPublishedPath: "/published/stage/acme/"},
-			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "dev", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap", RolePath: "/rdk/acme/dev/", Boundary: "acme-dev-rdk-boundary", ReadPolicy: "acme-dev-rdk-read", DeployPolicy: "acme-dev-rdk-deploy", WebPolicy: "acme-dev-rdk-web", ParameterPath: "/acme/dev/", PublishedPath: "/published/dev/", ProjectPublishedPath: "/published/dev/acme/"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "dev", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap", RolePath: "/rdk/acme/dev/", Boundary: "acme-dev-rdk-boundary", ReadPolicy: "acme-dev-rdk-read", DeployPolicy: "acme-dev-rdk-deploy", WebPolicy: "acme-dev-rdk-web", ParameterPath: "/acme/dev/", PublishedPath: "/published/dev/", ProjectPublishedPath: "/published/dev/acme/", AlarmTopic: "arn:aws:sns:ap-southeast-2:333333333333:on-call"},
 			{AccountName: "workloads-prod", Environment: naming.Environment{Name: "prod", Type: "prod", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap", RolePath: "/rdk/acme/prod/", Boundary: "acme-prod-rdk-boundary", ReadPolicy: "acme-prod-rdk-read", DeployPolicy: "acme-prod-rdk-deploy", WebPolicy: "acme-prod-rdk-web", ParameterPath: "/acme/prod/", PublishedPath: "/published/prod/", ProjectPublishedPath: "/published/prod/acme/"},
 		},
 	}
@@ -120,7 +120,7 @@ func TestAddWritesOneDirectoryPerAccountName(t *testing.T) {
 	// deployment's JSON, and bootstrap.sh writes what it deploys with.
 	want := []string{"github.sh", "protect.sh", "security.sh"} // one per repository, not per account
 	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
-		for _, f := range []string{"README.md", "account.yaml", "alarms.yaml", "bootstrap.sh", "roles.yaml"} {
+		for _, f := range []string{"README.md", "account.yaml", "bootstrap.sh", "roles.yaml"} {
 			want = append(want, acct+"/"+f)
 		}
 	}
@@ -551,7 +551,10 @@ func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
 		"StateBucket":  "rdk-terraform-state-222222222222-us-east-1-an",
 		"PlanRoleName": "acme-prod-rdk-plan", "ApplyRoleName": "acme-prod-rdk-apply",
 		"RolePath": "/rdk/acme/prod/", "BoundaryPolicyName": "acme-prod-rdk-boundary", "ReadPolicyName": "acme-prod-rdk-read", "DeployPolicyName": "acme-prod-rdk-deploy", "WebPolicyName": "acme-prod-rdk-web", "ParameterPath": "/acme/prod/",
-		"PublishedPath": "/published/prod/", "ProjectPublishedPath": "/published/prod/acme/",
+		"PublishedPath": "/published/prod/", "ProjectPublishedPath": "/published/prod/acme/", "AlarmTopic": "",
+	}
+	if got := RolesParametersMap(spec, spec.Environments[1])["AlarmTopic"]; got != ownTopic {
+		t.Errorf("the topic that the roles of dev may read is %q", got)
 	}
 	if len(roles) != len(want) {
 		t.Errorf("roles parameters = %v", roles)
@@ -619,7 +622,16 @@ func TestScriptShape(t *testing.T) {
 			code = append(code, line)
 		}
 	}
-	for _, banned := range []string{"delete-stack", "delete-bucket", "delete-open-id", "eval ", "origin"} {
+	// What it may delete is the old topic for alarms and its stack, by their own names, once each (DD-58).
+	for _, line := range []string{`aws cloudformation delete-stack --region "$1" --stack-name "$OLD_TOPIC"`, `aws sns delete-topic --region "$1" --topic-arn "$OLD_ARN"`} {
+		if strings.Count(text, line) != 1 {
+			t.Errorf("the script does not have this once: %s", line)
+		}
+		for i := range code {
+			code[i] = strings.Replace(code[i], line, "", 1)
+		}
+	}
+	for _, banned := range []string{"delete-stack", "delete-topic", "delete-bucket", "delete-open-id", "eval ", "origin"} {
 		if strings.Contains(strings.Join(code, "\n"), banned) {
 			t.Errorf("the script contains %q", banned)
 		}
@@ -774,7 +786,7 @@ func TestCfnLint(t *testing.T) {
 		t.Skip("cfn-lint is not installed")
 	}
 	dir := writeAccount(t, "workloads-dev")
-	for _, tmpl := range []string{"account.yaml", "alarms.yaml", "roles.yaml"} {
+	for _, tmpl := range []string{"account.yaml", "roles.yaml"} {
 		out, err := exec.Command(lint, filepath.Join(dir, tmpl), "--include-checks", "I").CombinedOutput()
 		if err != nil {
 			t.Errorf("cfn-lint %s: %v\n%s", tmpl, err, out)
@@ -1019,7 +1031,7 @@ func TestReadmeTablesListEveryParameter(t *testing.T) {
 	t.Parallel()
 	spec := sample()
 	text := file(t, render(t, spec), "workloads-dev/README.md")
-	data := map[string]bool{"RepositoryId": true, "RepositoryName": true, "RepositoryOwner": true, "RepositoryOwnerId": true, "StateBucket": true, "StatePrefix": true}
+	data := map[string]bool{"RepositoryId": true, "RepositoryName": true, "RepositoryOwner": true, "RepositoryOwnerId": true, "StateBucket": true, "StatePrefix": true, "AlarmTopic": true}
 	for _, p := range append(rolesParameters(spec, spec.Environments[1]), accountParameters(spec, false)...) {
 		rows := tableRows(text, p.ParameterKey)
 		if len(rows) == 0 {
@@ -1066,9 +1078,7 @@ func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
 		"or updates these stacks, in this repository or any other", "Never deploy an older",
 		"jq -r --arg a workloads-dev '.accounts[$a]'",
 		"./bootstrap.sh <host>/<owner>/<repo>",
-		"### Console: the stack for alarms, in each region that needs it", "### CLI: the stack for alarms, for each region that needs it",
-		"aws cloudformation deploy --region \"$region\" --stack-name rdk-alarms \\\n  --template-file alarms.yaml --no-fail-on-empty-changeset",
-		"- **The topic for alarms.** It is called `rdk-alarms`",
+		"## Who gets the alarms", "### The topic that rdk made before",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("README lacks %q", want)

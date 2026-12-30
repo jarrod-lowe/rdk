@@ -88,14 +88,16 @@ itself.
 
 ## The live test
 
-It has not run yet. It is for a project with a `dev` and a `prod` environment in an account for tests, deployed by the real deploy roles. The deploy roles already
-allow these settings, going by their policy, so no new `RolesVersion` is planned. The live test checks that.
+It ran on 30 December 2026, for buckets and APIs together, in a project with a `dev` and a `prod` environment in an account for tests. The real deploy roles
+deployed it, and needed no new permission.
 
-1. A page in Chromium on a listed address calls the API, uploads a file and reads it back.
-2. A page on another address can do none of these, and `dev`'s address doesn't work on `prod`.
-3. The app can read a 401, and S3's refusal to replace a file.
-4. A catch-all call works from a page, and its routes are swapped while requests are running.
-5. Taking `cors_origins` out closes both again, and the next plan shows no change.
+1. A page in Chromium on a listed address called the API, uploaded a file by a signed link and read it back.
+2. Pages on other addresses could do none of these. `dev`'s address did not work on `prod`, nor `prod`'s on `dev`.
+3. The listed page could read a 401 of the API, and S3's refusal to replace a file (412).
+4. A catch-all call worked from a page. Its routes were swapped both ways while requests were running, five each second, and each of those got its usual answer.
+5. Taking `cors_origins` out closed both. In API Gateway old and new answers to a preflight can alternate for a few seconds.
+6. The first try found a fault: the next plan had the change of the stage again, as AWS keeps a stage's description if it is told to have none. With a text for
+   both cases, the next plan was empty.
 
 ## What this rests on
 
@@ -110,7 +112,7 @@ Measured on 30 December 2026, in a small test API in Sydney, since deleted, and 
 | Calls refused with 401, 403 or 429 | Have the CORS headers |
 | Another site's page | A call with a login is never sent. A plain `GET` is sent, and the page can't read the answer |
 
-Not tried yet: S3's side, which is from AWS's documentation.
+S3's side was measured in the live test.
 
 ## Sources
 

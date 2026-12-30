@@ -751,7 +751,7 @@ func TestNoTerraformRunsWithoutAGuardAccount(t *testing.T) {
 			"short account":   func(e *depEnv) { e.Account = "12345" },
 			"newline account": func(e *depEnv) { e.Account = "111111111111\n" },
 			"empty region":    func(e *depEnv) { e.Region = "" },
-			"empty topic":     func(e *depEnv) { e.AlarmTopic = "" },
+			"no ARN as topic": func(e *depEnv) { e.AlarmTopic = "on-call" },
 			"FIFO topic":      func(e *depEnv) { e.AlarmTopic += ".fifo" },
 		} {
 			t.Run(script+" "+name, func(t *testing.T) {
@@ -1189,7 +1189,7 @@ func checkBootstrap(t *testing.T, mutate func(*depDoc)) *sandbox {
 // parameters wholesale (as key=value pairs).
 func stackDoc(status, repositoryID, hash string, params map[string]string) string {
 	p := map[string]string{
-		"ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
+		"AlarmTopic": "arn:aws:sns:ap-southeast-2:111111111111:on-call", "ApplyRoleName": "acme-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "acme-dev-rdk-plan",
 		"RolePath": "/rdk/acme/dev/", "BoundaryPolicyName": "acme-dev-rdk-boundary", "ReadPolicyName": "acme-dev-rdk-read", "DeployPolicyName": "acme-dev-rdk-deploy", "WebPolicyName": "acme-dev-rdk-web", "ParameterPath": "/acme/dev/",
 		"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/acme/",
 		"Project": "acme", "RepositoryId": repositoryID, "RepositoryName": "acme", "RepositoryOwner": "Acme-Org", "RepositoryOwnerId": "41766555", "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
@@ -1199,7 +1199,7 @@ func stackDoc(status, repositoryID, hash string, params map[string]string) strin
 	}
 	var list []map[string]string
 	for k, v := range p {
-		if v != "" {
+		if v != "" || k == "AlarmTopic" { // which can be empty
 			list = append(list, map[string]string{"ParameterKey": k, "ParameterValue": v})
 		}
 	}
@@ -1420,32 +1420,36 @@ func TestBootstrapCheckRolesVersion(t *testing.T) {
 	})
 }
 
-// Without the topic that alarms go to, a deployment would make alarms that tell nobody.
+// The topic is the user's own, so nothing about it stops a job (DD-58).
 func TestBootstrapCheckTopicForAlarms(t *testing.T) {
 	t.Parallel()
 	const (
-		see   = "(see rdk-managed/bootstrap/workloads-dev/README.md)"
-		ours  = "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms"
+		ours  = "arn:aws:sns:ap-southeast-2:111111111111:on-call"
 		own   = "arn:aws:sns:ap-southeast-2:333333333333:on-call"
+		old   = "arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms" // one that an older rdk made, and someone names now
 		quiet = "::"
+		read  = "rdk-managed/bootstrap/workloads-dev/README.md"
 	)
-	for _, c := range []struct {
-		name, topic, answer string
-		plan, apply         string // the annotation, or quiet
-		stops               bool   // an apply
-	}{
-		{"someone gets them", ours, "1", quiet, quiet, false},
-		{"it is not there", ours, "gone",
-			"::warning::the topic for alarms, rdk-alarms, does not exist in ap-southeast-2: the apply will fail until an administrator deploys the bootstrap stacks " + see,
-			"::error::the topic for alarms, rdk-alarms, does not exist in ap-southeast-2: nothing was applied; an administrator must deploy the bootstrap stacks first " + see, true},
-		{"nobody gets them", ours, "0",
-			"::warning::nobody gets the alarms of environment dev: the topic rdk-alarms in ap-southeast-2 has no confirmed subscriber. An administrator can add one (\"Who gets the alarms\" in rdk-managed/bootstrap/workloads-dev/README.md)", "", false},
-		{"AWS does not say", ours, "denied", "::notice::could not check whether anyone gets the alarms of environment dev: AWS does not let this job read the topic rdk-alarms in ap-southeast-2", "", false},
-		{"AWS says something else", ours, "x", "::notice::could not check whether anyone gets the alarms of environment dev: unexpected output", "", false},
-		{"their own, and someone gets them", own, "2", quiet, quiet, false},
-		{"their own, which this may not read", own, "denied", "::notice::could not check whether anyone gets the alarms of environment dev: AWS does not let this job read the topic on-call in ap-southeast-2, which the deployment file names as alarm_topic. See for yourself that someone does", "", false},
-		{"their own, and nobody gets them", own, "0", "::warning::nobody gets the alarms of environment dev: the topic on-call in ap-southeast-2 has no confirmed subscriber", "", false},
-		{"their own is not there", own, "gone", "::warning::the topic for alarms, on-call, does not exist in ap-southeast-2, so nobody gets the alarms of environment dev: correct alarm_topic in rdk/deployments/github.com/Acme-Org/acme.yaml, or make the topic", "", false},
+	gone := func(name string) string {
+		return "::warning::the topic for alarms, " + name + ", does not exist in ap-southeast-2, so nobody gets the alarms of environment dev: correct alarm_topic in rdk/deployments/github.com/Acme-Org/acme.yaml, or make the topic (\"Who gets the alarms\" in " + read + ")"
+	}
+	nobody := func(name string) string {
+		return "::warning::nobody gets the alarms of environment dev: the topic " + name + " in ap-southeast-2 has no confirmed subscriber. \"Who gets the alarms\" in " + read + " says how to add one"
+	}
+	const unsure = "::notice::could not check whether anyone gets the alarms of environment dev: "
+	const denied = unsure + "AWS does not let this job read the topic on-call in ap-southeast-2, which the deployment file names as alarm_topic. See for yourself that someone does. If it is new there, or the roles stack is behind, an administrator can let the job read it by deploying the bootstrap stacks again (see " + read + ")"
+	for _, c := range []struct{ name, topic, answer, want string }{
+		{"someone gets them", ours, "1", quiet},
+		{"it is not there", ours, "gone", gone("on-call")},
+		{"nobody gets them", ours, "0", nobody("on-call")},
+		{"AWS does not let it", ours, "denied", denied},
+		{"AWS says something else", ours, "x", unsure + "unexpected output"},
+		{"in another account, and someone gets them", own, "2", quiet},
+		{"in another account, which this may not read", own, "denied", denied},
+		{"in another account, and nobody gets them", own, "0", nobody("on-call")},
+		{"in another account, and not there", own, "gone", gone("on-call")},
+		{"rdk's old one is like any other", old, "gone", gone("rdk-alarms")},
+		{"no topic, as the alarms send nothing", "", "denied", quiet},
 	} {
 		for _, job := range []string{"plan", "apply"} {
 			t.Run(c.name+", "+job, func(t *testing.T) {
@@ -1453,37 +1457,59 @@ func TestBootstrapCheckTopicForAlarms(t *testing.T) {
 				s := checkBootstrap(t, func(d *depDoc) {
 					e := d.Environments["dev"]
 					e.AlarmTopic = c.topic
+					e.StackParameters["AlarmTopic"] = c.topic
 					d.Environments["dev"] = e
 				})
+				s.setStack(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, map[string]string{"AlarmTopic": c.topic}))
 				s.set("FAKE_TOPIC=" + c.answer)
-				want, code := c.plan, 0
-				if job == "apply" && c.apply != "" {
-					want = c.apply
+				code, out := s.run("check-bootstrap.sh", "dev", job)
+				if code != 0 {
+					t.Errorf("exit %d:\n%s", code, out)
 				}
-				if job == "apply" && c.stops {
-					code = 1
-				}
-				got, out := s.run("check-bootstrap.sh", "dev", job)
-				if got != code {
-					t.Errorf("exit %d, want %d:\n%s", got, code, out)
-				}
-				if want == quiet {
+				if c.want == quiet {
 					mustNotContain(t, "output", out, "::")
 				} else {
-					mustContain(t, "output", out, want)
+					mustContain(t, "output", out, c.want)
 					if n := strings.Count(out, "::"); n != 2 {
 						t.Errorf("more than one annotation:\n%s", out)
 					}
 				}
-				mustContain(t, "calls", s.log(), "sns get-topic-attributes --region ap-southeast-2 --topic-arn "+c.topic)
-				mustNotContain(t, "calls", s.log(), "list-subscriptions", "333333333333:rdk-alarms")
+				if c.topic == "" {
+					mustNotContain(t, "calls", s.log(), "sns")
+				} else {
+					mustContain(t, "calls", s.log(), "sns get-topic-attributes --region ap-southeast-2 --topic-arn "+c.topic)
+				}
+				mustNotContain(t, "calls", s.log(), "list-subscriptions")
 				// Another account's number is not for a public log.
 				mustNotContain(t, "output", out, "333333333333")
 			})
 		}
 	}
 
-	// Older roles may not read it, and what is wrong with them is said already.
+	// A topic that the roles were not deployed with is reported, and its account's number is not.
+	other := checkBootstrap(t, func(d *depDoc) {
+		e := d.Environments["dev"]
+		e.AlarmTopic = own
+		e.StackParameters["AlarmTopic"] = own
+		d.Environments["dev"] = e
+	})
+	if code, out := other.run("check-bootstrap.sh", "dev", "apply"); code != 0 || !strings.Contains(out, "deployed with different parameters") || strings.Contains(out, "333333333333") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+
+	// Roles from before a topic could be named (DD-58) deploy the same Terraform, so nothing
+	// stops: a warning says that they are behind, and a notice that they cannot read it.
+	for _, job := range []string{"plan", "apply"} {
+		s := checkBootstrap(t, nil)
+		s.setStack(strings.Replace(stackDoc("CREATE_COMPLETE", "1508062318", strings.Repeat("0", 64), nil), `"ParameterKey":"AlarmTopic"`, `"ParameterKey":"Earlier"`, 1))
+		s.set("FAKE_TOPIC=denied")
+		code, out := s.run("check-bootstrap.sh", "dev", job)
+		if code != 0 || !strings.Contains(out, "::warning::the roles stack") || !strings.Contains(out, denied) {
+			t.Errorf("exit %d in %s with roles from an older template:\n%s", code, job, out)
+		}
+	}
+
+	// Roles of an older version may not read it, and what is wrong with them is said already.
 	s := checkBootstrap(t, nil)
 	s.setStack(strings.Replace(stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, nil), `"OutputValue":"7"`, `"OutputValue":"6"`, 1))
 	s.set("FAKE_TOPIC=denied")
