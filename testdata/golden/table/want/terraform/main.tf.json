@@ -55,6 +55,7 @@
       "source": "./modules/dynamodb-table"
     },
     "reader": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "MAIN_TABLE_ARN": "${module.main.arn}",
         "MAIN_TABLE_NAME": "${module.main.name}",
@@ -63,6 +64,7 @@
       },
       "description": "Reads one person's threads",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"reader\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"reader\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"reader\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

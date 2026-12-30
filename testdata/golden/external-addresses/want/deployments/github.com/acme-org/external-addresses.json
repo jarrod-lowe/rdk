@@ -20,6 +20,7 @@
     "dev": {
       "account": "123456789012",
       "account_name": "workloads-dev",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
       "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
       "region": "ap-southeast-2",

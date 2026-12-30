@@ -119,7 +119,7 @@ func TestAddWritesOneDirectoryPerAccountName(t *testing.T) {
 	// deployment's JSON, and bootstrap.sh writes what it deploys with.
 	want := []string{"github.sh", "protect.sh", "security.sh"} // one per repository, not per account
 	for _, acct := range []string{"workloads-dev", "workloads-prod"} {
-		for _, f := range []string{"README.md", "account.yaml", "bootstrap.sh", "roles.yaml"} {
+		for _, f := range []string{"README.md", "account.yaml", "alarms.yaml", "bootstrap.sh", "roles.yaml"} {
 			want = append(want, acct+"/"+f)
 		}
 	}
@@ -613,7 +613,7 @@ func TestScriptShape(t *testing.T) {
 	// The error telling a person to delete a failed stack is theirs to run.
 	var code []string
 	for _, line := range strings.Split(text, "\n") {
-		if !strings.Contains(line, "die ") {
+		if !strings.Contains(line, "die ") && !strings.Contains(line, "stopped_at ") {
 			code = append(code, line)
 		}
 	}
@@ -772,7 +772,7 @@ func TestCfnLint(t *testing.T) {
 		t.Skip("cfn-lint is not installed")
 	}
 	dir := writeAccount(t, "workloads-dev")
-	for _, tmpl := range []string{"account.yaml", "roles.yaml"} {
+	for _, tmpl := range []string{"account.yaml", "alarms.yaml", "roles.yaml"} {
 		out, err := exec.Command(lint, filepath.Join(dir, tmpl), "--include-checks", "I").CombinedOutput()
 		if err != nil {
 			t.Errorf("cfn-lint %s: %v\n%s", tmpl, err, out)
@@ -951,6 +951,7 @@ esac
 		"cloudformation delete-stack --region eu-west-1 --stack-name state\n" + waits + " --region eu-west-1 --stack-name state\n",
 		"s3 ls --recursive --region eu-west-1 s3://state-111111111111-eu-west-1-an/\npager= s3 ls --recursive --region eu-west-2 s3://state-111111111111-eu-west-2-an/\n",
 		"s3api list-object-versions --region eu-west-1 --bucket state-111111111111-eu-west-1-an --output json\n",
+		"cloudformation delete-stack --region eu-west-1 --stack-name rdk-alarms\n" + waits + " --region eu-west-1 --stack-name rdk-alarms\npager= sns delete-topic --region eu-west-1 --topic-arn arn:aws:sns:eu-west-1:111111111111:rdk-alarms\n",
 		"iam delete-open-id-connect-provider --open-id-connect-provider-arn arn-of-the-provider\n",
 	} {
 		if !strings.Contains(got, "pager= "+want) {
@@ -1063,6 +1064,9 @@ func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
 		"or updates these stacks, in this repository or any other", "Never deploy an older",
 		"jq -r --arg a workloads-dev '.accounts[$a]'",
 		"./bootstrap.sh <host>/<owner>/<repo>",
+		"### Console: the stack for alarms, in each region that needs it", "### CLI: the stack for alarms, for each region that needs it",
+		"aws cloudformation deploy --region \"$region\" --stack-name rdk-alarms \\\n  --template-file alarms.yaml --no-fail-on-empty-changeset",
+		"- **The topic for alarms.** It is called `rdk-alarms`",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("README lacks %q", want)

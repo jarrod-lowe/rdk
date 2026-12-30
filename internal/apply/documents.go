@@ -308,13 +308,7 @@ func noPathVariable(name string, there []string) (summary, hint string) {
 
 // tooSlow reports a function that may run for longer than the API that calls it waits.
 func tooSlow(f parse.Definition, api string, most int, given settings.Table, envs []naming.Environment) []diag.Diagnostic {
-	types := settings.Types
-	if len(envs) > 0 {
-		types = nil
-		for _, e := range envs {
-			types = append(types, e.Type)
-		}
-	}
+	types := typesOf(envs)
 	for _, s := range given.All(f.Name) {
 		if s.Name != "timeout_seconds" {
 			continue
@@ -327,7 +321,7 @@ func tooSlow(f parse.Definition, api string, most int, given settings.Table, env
 			}
 		}
 		slices.Sort(over)
-		if over = slices.Compact(over); len(over) > 0 {
+		if len(over) > 0 {
 			return []diag.Diagnostic{{Code: diag.CodeAPIFunctionTimeout, File: f.File, Field: s.Name,
 				Summary: fmt.Sprintf("%q answers calls of the API %q, which waits %d seconds for an answer, and it may run for %d in an environment of the type %s", f.Name, api, most, longest, strings.Join(over, ", ")),
 				Hint:    fmt.Sprintf("set timeout_seconds to %d or less, here or in the policy that gives it; give work that takes longer to another function", most)}}

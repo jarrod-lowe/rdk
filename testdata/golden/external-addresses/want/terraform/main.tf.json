@@ -54,6 +54,7 @@
       "source": "../../terraform/page"
     },
     "reader": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
         "MAIL_LOGIN_ISSUER": "${module.mail.values[\"login/issuer\"]}",
         "MAIL_LOGIN_WEB_CLIENT_ID": "${module.mail.values[\"login/web-client-id\"]}",
@@ -62,6 +63,7 @@
       },
       "description": "Shows one email",
       "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"reader\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"reader\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"reader\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

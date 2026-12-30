@@ -34,7 +34,7 @@ func twoAccounts() Deployment {
 		Environments: map[string]DeployedEnvironment{
 			"dev":   {AccountName: "nonprod", Account: "123456789012", Region: "ap-southeast-2", Reviewers: nil},
 			"stage": {AccountName: "nonprod", Account: "123456789012", Region: "ap-southeast-2", Reviewers: []string{}},
-			"prod":  {AccountName: "prod", Account: "210987654321", Region: "us-gov-west-1", Reviewers: []string{"zed", "acme-org/platform"}},
+			"prod":  {AccountName: "prod", Account: "210987654321", Region: "us-gov-west-1", Reviewers: []string{"zed", "acme-org/platform"}, AlarmTopic: "arn:aws-us-gov:sns:us-gov-west-1:333333333333:on-call"},
 		},
 	}
 }
@@ -65,6 +65,7 @@ func TestOutputContent(t *testing.T) {
 		"environments": map[string]any{
 			"dev": map[string]any{
 				"account_name": "nonprod", "account": "123456789012", "region": "ap-southeast-2",
+				"alarm_topic":    "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
 				"plan_role_arn":  "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
 				"apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
 				"state_bucket":   "acme-state-123456789012-ap-southeast-2-an",
@@ -98,6 +99,9 @@ func TestOutputContent(t *testing.T) {
 	prod := envs["prod"].(map[string]any)
 	if prod["plan_role_arn"] != "arn:aws-us-gov:iam::210987654321:role/demo-prod-rdk-plan" {
 		t.Errorf("prod plan_role_arn = %v (partition comes from the region)", prod["plan_role_arn"])
+	}
+	if prod["alarm_topic"] != "arn:aws-us-gov:sns:us-gov-west-1:333333333333:on-call" {
+		t.Errorf("prod alarm_topic = %v, want the deployment's own", prod["alarm_topic"])
 	}
 	if diff := cmp.Diff([]any{"acme-org/platform", "zed"}, prod["reviewers"]); diff != "" {
 		t.Errorf("reviewers are sorted (-want +got):\n%s", diff)

@@ -20,6 +20,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -35,6 +36,7 @@ const (
 	// defaultLogRetentionDays is also the default in the module's variables.tf. A test
 	// compares the two.
 	defaultLogRetentionDays = 30
+	defaultErrors           = 1
 )
 
 // Kind is the lambda resource kind.
@@ -96,6 +98,8 @@ func (Kind) Schema() schema.Kind {
 			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
 				Description: fmt.Sprintf("How many days the function's logs are kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
+			alarm.PolicyField("the function", fmt.Sprintf("%d run that crashes, runs out of time or returns an error to AWS, in 5 minutes", defaultErrors), "",
+				alarm.Count("errors", defaultErrors, "failed runs in 5 minutes")),
 			{Name: "variables", Type: schema.MapType,
 				Description: "Environment variables of the function's own, by the names that it reads them by. Each is one value for every environment, or a mapping by type of environment: dev, stage, prod, or default for each type that is not listed. Not for secrets: the values are in this repository and in Terraform's state, and whoever can view the function in AWS sees them.",
 				Example:     "{ PAGE_SIZE: { default: 50, prod: 200 }, LOG_BODIES: false }", ByType: true,
@@ -112,9 +116,14 @@ func (Kind) Schema() schema.Kind {
 func (Kind) CreatesRoles() {}
 
 // NameInputs lists the inputs NameNeeds fills.
-func (Kind) NameInputs() []string { return []string{"log_group_name", "name", "role_name"} }
+func (Kind) NameInputs() []string {
+	return []string{"errors_alarm_name", "log_group_name", "name", "role_name"}
+}
 
-// NameNeeds is the function, its execution role and its log group, in that
+// MakesAlarms: every function has one, for what AWS counts as an error.
+func (Kind) MakesAlarms(map[string]any) bool { return true }
+
+// NameNeeds is the function, its execution role, its log group and its alarm, in that
 // order. The function and role are Flat names of at most 64 characters (AWS's
 // limit for both); the log group is a path of at most 512. None is global.
 func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, error) {
@@ -130,10 +139,15 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 	if err != nil {
 		return nil, err
 	}
+	errors, err := alarm.Need(env, "errors_alarm_name", "alarm for errors", "errors")
+	if err != nil {
+		return nil, err
+	}
 	return []naming.Need{
 		{Input: "name", Label: "function", Namespace: fn, Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}},
 		{Input: "role_name", Label: "execution role", Namespace: role, Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}},
 		{Input: "log_group_name", Label: "log group", Namespace: logs, Shape: naming.NameShape{Style: naming.Path, MinLength: 1, MaxLength: 512}},
+		errors,
 	}, nil
 }
 

@@ -22,8 +22,11 @@ const MaxReviewers = 6
 const idPattern = ghrepo.IDPattern
 
 const (
-	regionPattern   = `^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`
-	reviewerPattern = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`
+	regionPattern = `^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`
+	// alarmTopicPattern leaves no room for a topic that ends in .fifo, which CloudWatch
+	// cannot send to, nor for the ARN of a subscription.
+	alarmTopicPattern = `^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9_-]{1,256}$`
+	reviewerPattern   = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`
 )
 
 // Schema returns the deployment file's field metadata. Like a kind's, it is
@@ -71,7 +74,7 @@ func Schema() schema.Kind {
 				Description: "The data of each environment, by environment name. The file must have an entry for every environment defined, and no others.",
 				Example:     "{ dev: { region: ap-southeast-2 }, prod: { region: ap-southeast-2, reviewers: [alice] } }",
 				Item: &schema.Field{Type: schema.ObjectType,
-					Description: "One environment's region and reviewers.",
+					Description: "One environment's region, reviewers and topic for alarms.",
 					Example:     "{ region: ap-southeast-2, reviewers: [alice] }",
 					Fields: []schema.Field{
 						{Name: "region", Type: schema.StringType, Required: true,
@@ -90,6 +93,11 @@ func Schema() schema.Kind {
 								Example:     "acme-org/platform"},
 							Description: "Who must approve a deployment to this environment: GitHub users, or teams written org/team. Takes effect only on production environments; at most 6, GitHub's limit; no repeats (case is ignored, as GitHub's names are).",
 							Example:     "[acme-org/platform]"},
+						{Name: "alarm_topic", Type: schema.StringType,
+							Pattern:     alarmTopicPattern,
+							PatternHint: "the ARN of a standard SNS topic, such as arn:aws:sns:ap-southeast-2:111111111111:on-call; a FIFO topic cannot get alarms",
+							Description: "The ARN of the SNS topic that this environment's alarms go to, if you have one already. It must be a standard topic in the environment's own region, and can be in another account, whose owner then has to let CloudWatch in this account publish to it. Without it, alarms go to rdk-alarms, which bootstrap.sh makes in each account and region.",
+							Example:     "arn:aws:sns:ap-southeast-2:111111111111:on-call"},
 					}}},
 		},
 	}

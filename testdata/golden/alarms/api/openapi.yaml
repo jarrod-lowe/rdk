@@ -1,0 +1,13 @@
+openapi: 3.1.0
+info: { title: Mail, version: "1" }
+x-rdk-function: api
+security: [{ aws: [] }]
+paths:
+  /v1/threads:
+    get:
+      operationId: listThreads
+      summary: The newest threads
+      responses: { "200": { description: The threads } }
+components:
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }

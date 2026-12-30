@@ -71,3 +71,30 @@ variable "deletion_protection" {
   nullable    = false
   description = "Whether the apply role is refused when it deletes the queue."
 }
+
+variable "set_aside_alarm_name" {
+  type        = string
+  description = "Name of the alarm for messages that were set aside. It is only made if there is a function."
+}
+
+variable "waiting_alarm_name" {
+  type        = string
+  description = "Name of the alarm for a message that has waited too long. It is only made if there is a function."
+}
+
+variable "alarm" {
+  type = object({
+    set_aside      = optional(number, 1)
+    oldest_minutes = optional(number, 15)
+    send           = optional(bool, true)
+  })
+  default     = {}
+  nullable    = false
+  description = "From how many set-aside messages, and from how many minutes that the oldest message has waited, there is an alarm; and whether the alarms send messages."
+}
+
+variable "alarm_topic" {
+  type        = string
+  default     = null
+  description = "ARN of the SNS topic that gets a message when an alarm goes off, and when it is over. A queue without a function has no alarms, and no use for it."
+}

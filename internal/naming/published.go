@@ -56,6 +56,9 @@ func CheckPublishedName(path, name string) error {
 // have: a policy can put them in a name as they are.
 func IsFlat(s string) bool { return flatProblem(s) == "" }
 
+// EntryInput is the Input of a Need for one entry of a module's input that is a map of names.
+func EntryInput(input, entry string) string { return input + "/" + entry }
+
 // FlatPattern is IsFlat as a regular expression, for a field's schema.
 const FlatPattern = `^[a-z0-9]+(-[a-z0-9]+)*$`
 
