@@ -10,6 +10,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // files is an emitter that keeps what it gets.
@@ -134,5 +135,27 @@ func TestPackagesThatMayBeNew(t *testing.T) {
 	b, err := json.Marshal([]codecheck.TypeScriptApp{New().TypeScriptApp(map[string]any{"name": "web"}), got})
 	if want := `[{"name":"web"},{"name":"web","new_packages":["react@19.2.9"]}]`; err != nil || string(b) != want {
 		t.Errorf("%v: %s, want %s", err, b, want)
+	}
+}
+
+func TestTheBucketOfAnApp(t *testing.T) {
+	if app, ok := New().PublishedApp(map[string]any{"name": "web"}); ok {
+		t.Errorf("an app without a bucket is published: %+v", app)
+	}
+	if refs := New().References(map[string]any{"name": "web"}); len(refs) != 0 {
+		t.Errorf("%+v", refs)
+	}
+	for want, attrs := range map[int]map[string]any{
+		30: {"name": "web", "bucket": "files"},
+		7:  {"name": "web", "bucket": "files", "keep_old_files_days": 7},
+	} {
+		app, ok := New().PublishedApp(attrs)
+		if !ok || app != (schema.PublishedApp{Name: "web", Bucket: "files", KeepOldFilesDays: want}) {
+			t.Errorf("%v: %+v", attrs, app)
+		}
+	}
+	refs := New().References(map[string]any{"name": "web", "bucket": "files"})
+	if len(refs) != 1 || refs[0].Resource != "files" || refs[0].Output != "name" || refs[0].Kind != "s3-bucket" {
+		t.Errorf("%+v", refs)
 	}
 }

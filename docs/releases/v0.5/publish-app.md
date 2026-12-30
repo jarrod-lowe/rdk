@@ -1,0 +1,3 @@
+- **The pipeline can publish a web app.** Name a `bucket` in a `typescript` definition, and each deployment puts the app there, straight after Terraform. `index.html` comes last, so a deployment that fails leaves visitors the version that they had. Files of older versions stay for 30 days, or `keep_old_files_days`, for pages that are still open. With a `cdn` in front of the bucket, that is a whole website.
+
+  The bucket has to be the app's alone: `rdk apply` refuses one that something else can write to, and the first deployment stops if there are files in it. An app can no longer have a `public/assets/` or a `public/.rdk/`, with or without a bucket. Without a `bucket` nothing that is deployed changes, and none of this needs a new bootstrap. The README has an example.

@@ -51,6 +51,10 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["rdk/people.yaml"] += text
 			continue
 		}
+		if strings.HasPrefix(text, "bucket:") {
+			files["rdk/web.yaml"] += text
+			continue
+		}
 		if smoke, _, found := strings.Cut(files["rdk/smoke.yaml"], "connections:\n"); found && strings.HasPrefix(text, "connections:\n") {
 			files["rdk/smoke.yaml"] = smoke + text
 			continue
