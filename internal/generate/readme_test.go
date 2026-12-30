@@ -1,7 +1,6 @@
 package generate
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
@@ -212,7 +211,7 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - execution role: ` + "`demo-stage-thumbnailer`" + `
   - log group: ` + "`/demo/stage/thumbnailer`" + `
   - alarm for errors: ` + "`demo-stage-thumbnailer-errors`" + `
-` + fmt.Sprintf(alarmsText, "rdk-alarms") + `Whether alarms send messages: true in every environment (rdk's default).
+` + alarmsText + `Whether alarms send messages: true in every environment (rdk's default).
 
 When each goes off:
 

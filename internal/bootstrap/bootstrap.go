@@ -54,16 +54,6 @@ func withoutComments(source []byte) []byte {
 //go:embed static/account.yaml.tmpl
 var accountTemplate string
 
-// alarmsTemplate is the stack for the SNS topic that alarms go to, one for each account and
-// region (DD-47). It is the same for every project.
-//
-//go:embed static/alarms.yaml
-var alarmsTemplate []byte
-
-// AlarmsVersion is the version of alarmsTemplate: its AlarmsVersion output. bootstrap.sh
-// never deploys an older one over a newer.
-const AlarmsVersion = 1
-
 // templateHashPlaceholder stands, in the embedded roles.yaml, for the hash of
 // that file. Hashing the source with the placeholder in it means the hash does
 // not depend on itself.
@@ -96,7 +86,10 @@ func hashOf(b []byte) string {
 // login token (DD-46). Version 12's can neither make an alarm nor read one (DD-47). Versions
 // 13's and 14's can neither replace the first secret of a test login nor let the tests of a
 // deployment make one (DD-49). Version 15's cannot make the open route for an API's document (DD-48).
-const RolesVersion = 16
+// Version 16's can read the settings of rdk-alarms, which rdk no longer makes, and not those of
+// the environment's own topic for alarms (DD-58). There is no 17 to 20: other branches had taken
+// them when 21 was made. A gap does no harm, as only which one is higher counts.
+const RolesVersion = 21
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
@@ -109,7 +102,7 @@ func ProfileTag(name string) (string, bool) {
 }
 
 // Dir is where bootstrap files go, relative to the managed directory. One
-// subdirectory per account name follows: it holds the three templates, the
+// subdirectory per account name follows: it holds the two templates, the
 // script and the README, and no deployment data (an account's number, regions
 // and the stacks' parameters are in the deployment's JSON).
 const Dir = "bootstrap"
@@ -137,6 +130,9 @@ type Environment struct {
 	// which both roles may read, and ProjectPublishedPath this project's part, in which the
 	// apply role may write (DD-43).
 	PublishedPath, ProjectPublishedPath string
+	// AlarmTopic is the ARN of the SNS topic that the environment's alarms go to, which both
+	// roles may read the settings of, or empty if there is none (DD-58). The deployment gives it.
+	AlarmTopic string
 }
 
 // FillNames sets e's names from the naming table, where the naming run put them
@@ -217,9 +213,6 @@ func Add(set *repofs.FileSet, spec Spec) error {
 			return err
 		}
 		if err := set.Bytes(file("roles.yaml"), rolesYAML); err != nil {
-			return err
-		}
-		if err := set.Bytes(file("alarms.yaml"), alarmsTemplate); err != nil {
 			return err
 		}
 		if err := set.Executable(file("bootstrap.sh"), []byte(script(spec, acct))); err != nil {
@@ -327,6 +320,7 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 	owner, name, _ := strings.Cut(spec.Repository, "/")
 	// Sorted by key, so the file does not depend on how it was assembled.
 	return []parameter{
+		{"AlarmTopic", e.AlarmTopic},
 		{"ApplyRoleName", e.ApplyRole},
 		{"BoundaryPolicyName", e.Boundary},
 		{"DeployPolicyName", e.DeployPolicy},

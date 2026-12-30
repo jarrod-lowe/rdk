@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -57,6 +58,8 @@ func glob(pattern, s string) bool {
 // globs holds the compiled patterns, for tests that run in parallel.
 var globs sync.Map
 
+// list is a string or a list of them. One in a list that is not filled in can be an !If,
+// which the parser leaves as a list of its parts.
 func list(v any) []string {
 	switch x := v.(type) {
 	case string:
@@ -64,7 +67,7 @@ func list(v any) []string {
 	case []any:
 		var out []string
 		for _, e := range x {
-			out = append(out, e.(string))
+			out = append(out, list(e)...)
 		}
 		return out
 	}
@@ -152,7 +155,7 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary, read, deploy, stack, parameters, published, projectPublished string }
+type fill struct{ project, env, path, boundary, read, deploy, stack, parameters, published, projectPublished, topic string }
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -162,7 +165,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/"}
+	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -182,6 +185,12 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
 	).Replace(string(b))
+	// The parser drops !If and leaves its three parts.
+	const topic = `["HasAlarmTopic","AlarmTopic","AWS::NoValue"]`
+	if f.topic == "" {
+		text = strings.ReplaceAll(text, ","+topic, "")
+	}
+	text = strings.ReplaceAll(text, topic, strconv.Quote(f.topic))
 	if i := strings.Index(text, "${"); i >= 0 {
 		t.Fatalf("an unknown substitution: %.60s", text[i:])
 	}
@@ -287,6 +296,8 @@ const (
 	queueARN  = "arn:aws:sqs:us-east-1:111111111111:"
 	alarmARN  = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
 	topicARN  = "arn:aws:sns:us-east-1:111111111111:"
+	// onCallARN is the topic for alarms that the deployment names, here in another account.
+	onCallARN = "arn:aws:sns:us-east-1:222222222222:on-call"
 	// feedARN is an event source mapping, whose ARN has only an id.
 	feedARN = "arn:aws:lambda:us-east-1:111111111111:event-source-mapping:x"
 	// noARN is where AWS checks a call on nothing in particular, which only "*" matches.
@@ -441,7 +452,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	none := keys{}
 	via := func(service string) keys { return keys{"aws:CalledVia": {service}} }
 	acting := func(actions ...string) keys { return keys{"cloudwatch:AlarmActions": actions} }
-	toTopic := acting(topicARN+"rdk-alarms", "arn:aws:sns:us-east-1:222222222222:on-call")
+	toTopic := acting(topicARN+"alarms", onCallARN)
 	checkedBy := func(types ...string) keys { return keys{"apigateway:Request/RouteAuthorizationType": types} }
 	const account = "arn:aws:logs:us-east-1:111111111111:*"
 	const delivery = "logs:CreateLogDelivery logs:DeleteLogDelivery logs:GetLogDelivery logs:ListLogDeliveries logs:UpdateLogDelivery"
@@ -1112,7 +1123,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256)}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -1152,7 +1163,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
 	// it to 3,431: to make one is a statement, and to read them, which is here and not in the read
-	// policy, to leave that one's room to what definitions add.
+	// policy, to leave that one's room to what definitions add. Then the topic became the deployment's own (DD-58),
+	// whose name can have 256 characters: 3,801.
 	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("deploy policy %d", managed)
 	if managed > 4000 {
@@ -1174,7 +1186,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 16, "c6577ab9ebecabeed7b9b1361a3cf76e973341a3603fb08273a34119707ecb24"
+	const version, hash = 21, "63edacc7399c3f097141b177f09cd84c7970fbaa7e70b287427aed1b68579e5f"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

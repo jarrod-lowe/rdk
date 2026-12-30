@@ -2,11 +2,14 @@ package apply
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -53,6 +56,49 @@ func checkAlarms(defs []parse.Definition, given settings.Table, envs []naming.En
 			}
 			d.Summary += fmt.Sprintf(". That is so in environments of the %s %s", word, settings.And(where))
 			ds = append(ds, d)
+		}
+	}
+	return ds
+}
+
+// checkAlarmTopics reports each environment whose alarms send messages, and that has no topic to
+// send them to (DD-58). rdk makes none, so nobody would be told, and nothing would say so.
+func checkAlarmTopics(defs []parse.Definition, given settings.Table, deps []deployment.Deployment) []diag.Diagnostic {
+	// Whether alarms send is one answer for the whole project, so any definition with alarms will do.
+	var with string
+	var send settings.Setting
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if !kind.AlarmsOf(k, d.Attrs) || with != "" && d.Name > with {
+			continue
+		}
+		for _, s := range given.All(d.Name) {
+			if slices.Equal(s.Path, []string{kind.InputAlarm, kind.AlarmSend}) {
+				with, send = d.Name, s
+			}
+		}
+	}
+	types := map[string]string{}
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			types[d.Name] = environment.FromAttrs(d.Attrs).Type
+		}
+	}
+	var ds []diag.Diagnostic
+	for _, dep := range deps {
+		for _, name := range slices.Sorted(maps.Keys(dep.Environments)) {
+			e := dep.Environments[name]
+			if sends, _ := send.In[name].Value.(bool); !sends || e.AlarmTopic != "" {
+				continue
+			}
+			ds = append(ds, diag.Diagnostic{
+				Code:    diag.CodeDeploymentAlarmTopicMissing,
+				File:    e.File,
+				Field:   "environments." + name + ".alarm_topic",
+				Summary: fmt.Sprintf("the environment %q has alarms, such as those of %q, and no alarm_topic, so nobody would get them", name, with),
+				Hint: fmt.Sprintf("add alarm_topic, the ARN of an SNS topic in %s, to environments.%s in this deployment file (\"Get the alarms\" in rdk's README says how to make one); or, if nobody is to get them, have a kind: policy/alarms with send: { default: true, %s: false }, which holds for every environment of the type %s",
+					e.Region, name, types[name], types[name]),
+			})
 		}
 	}
 	return ds

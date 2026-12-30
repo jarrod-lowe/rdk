@@ -92,7 +92,7 @@ func deploymentFor(files map[string]string) (string, bool) {
 	}
 	b.WriteString("environments:\n")
 	for _, e := range slices.Sorted(maps.Keys(envs)) {
-		fmt.Fprintf(&b, "  %s: {region: ap-southeast-2}\n", e)
+		fmt.Fprintf(&b, "  %s: {region: ap-southeast-2, alarm_topic: \"arn:aws:sns:ap-southeast-2:100000000001:on-call\"}\n", e)
 	}
 	return b.String(), true
 }
