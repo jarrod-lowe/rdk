@@ -61,8 +61,8 @@ change nothing outside rdk's kinds.
 ## Managed policies for the apply role: what is left
 
 The first two are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
-names 3,431 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
-policies have 7,577 of 10,240. A test fails as any of them grows.
+names 5,824 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567. The inline
+policies have 7,603 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -496,7 +496,8 @@ For a queue in custom Terraform, or a change to the kind:
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
 - **A domain name (W8).** The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
-- **Alarms and a dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so they need a second alarm topic there.
+- **Alarms, and a place on the dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so its alarms need a second topic there. The
+  dashboard (DD-62) can show another Region already: the module of a `cdn` needs the output `dashboard`, and the dashboard's module a row for it.
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 
@@ -509,8 +510,18 @@ Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
 - **Default alarms for later kinds**: the delivery of events (R17 to R20), tests in production, and canary deployments.
-- **A dashboard (R26).**
 - **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
+
+## The dashboard: what is left
+
+`kind: dashboard` (DD-62) shows the alarms, APIs, functions, queues and tables of one project. Not done:
+
+- **CDNs (W17)**, as above.
+- **Graphs of `live-updates`** (DD-60), such as messages sent and pages that listen. Only their alarm is there.
+- **A link to the dashboard in the message of each alarm**, so that whoever gets one is a click from the graphs. The alarms' modules would need the dashboard's name, and
+  not its output, as it refers to them.
+- **Graphs of the project's own**, such as what AI models cost. `kind: alarms` has such a number already, but for its limit only.
+- **One page for several projects**, such as an app and the API behind it. Each project's deployment knows only its own parts.
 
 ## The check job's module check: what is left
 
@@ -684,7 +695,7 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 44,740 of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
+- **Room in the roles' template.** It is at 41,969 of the 51,200 bytes that CloudFormation takes inline (with the dashboard, DD-62), and the rest is for what definitions ask
   for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## TypeScript for AppSync

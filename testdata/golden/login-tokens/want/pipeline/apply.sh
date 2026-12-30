@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # apply.sh <environment>: applies one environment with the S3 backend. First it gets the settings
 # of the web apps, and checks them (app-settings.sh). It saves a plan,
-# checks it (check-deletions.sh), and applies that same plan. Then it replaces the first
+# checks it (check-dashboards.sh and check-deletions.sh), and applies that same plan. Then it replaces the first
 # secrets of the test logins that Terraform made (replace-secrets.sh), and publishes the web
 # apps that have a bucket, with those same settings (publish.sh).
 # If there are tests of the deployment (deploy-tests.sh), it saves what they need, and only
@@ -57,7 +57,11 @@ run_terraform -chdir="$tf" workspace select -or-create "$name"
 terraform_advice=apply run_terraform -chdir="$tf" plan -input=false -no-color -lock-timeout=10m \
   "${var_files[@]}" "-out=$plan"
 terraform -chdir="$tf" show -json "$plan" >"$plan_json"
-"$here/check-deletions.sh" "$name" "$plan_json"
+# Both, so that one run says all that is wrong.
+stopped=0
+"$here/check-dashboards.sh" "$name" "$plan_json" || stopped=1
+"$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
+[ "$stopped" -eq 0 ] || exit 1
 settings_changes "$plan_json"
 # The plan holds the variables: Terraform does not take them again.
 applied=0

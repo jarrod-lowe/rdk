@@ -12,28 +12,28 @@ import (
 )
 
 // A repository's template has no explanations, and says what the commented one says. The
-// parser drops CloudFormation's tags (!Sub), so the tokens are compared too.
+// parser drops CloudFormation's tags (!Sub), so the tokens are compared too, but for where they
+// are on a line, as the template is indented less (narrow).
 func TestTheTemplateWithoutCommentsSaysTheSame(t *testing.T) {
 	t.Parallel()
 	got, err := RolesTemplate(perm.Policy{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.ReplaceAll(string(got), hashOf(rolesTemplate), templateHashPlaceholder)
+	text := strings.ReplaceAll(string(got), BaseTemplateSHA256(), templateHashPlaceholder)
 	if !reflect.DeepEqual(parseYAML(t, text), parseYAML(t, string(commentedRoles))) {
 		t.Error("the two do not parse to the same")
 	}
 	type tok struct {
 		kind  token.Type
 		value string
-		col   int
 	}
 	tokens := func(text string) (all []tok, comments []string) {
 		for _, tk := range lexer.Tokenize(text) {
 			if tk.Type == token.CommentType {
 				comments = append(comments, tk.Value)
 			} else {
-				all = append(all, tok{tk.Type, tk.Value, tk.Position.Column})
+				all = append(all, tok{tk.Type, tk.Value})
 			}
 		}
 		return all, comments
@@ -57,5 +57,18 @@ func TestOnlyCommentsAreRemoved(t *testing.T) {
 	const want = "a: \"x # y\"\nb: 'z' # after\nc: |\n  # text\n  more\nd: >-\n  folded\n  # text\n\ne: x#y\nf: \"\n  # text\n  \"\n"
 	if got := string(withoutComments([]byte(source))); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestNarrow(t *testing.T) {
+	t.Parallel()
+	const source = "a:\n  b:\n    c:\n      - d: 1\n        e:\n          - f\n          - g: 2\n            h: 3\n      # why\n      - i: 4\n    j: 5\n\n  k:\n    l:\n      m:\n        n: 6\n      o: 7\n"
+	const want = "a:\n  b:\n    c:\n     - d: 1\n       e:\n        - f\n        - g: 2\n          h: 3\n     # why\n     - i: 4\n    j: 5\n\n  k:\n    l:\n     m:\n      n: 6\n     o: 7\n"
+	got := string(narrow([]byte(source)))
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if !reflect.DeepEqual(parseYAML(t, got), parseYAML(t, source)) {
+		t.Error("the two do not say the same")
 	}
 }
