@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
 )
 
@@ -301,51 +303,27 @@ func outputZones(e DeployedEnvironment) map[string]OutputZone {
 	return out
 }
 
-// DNSStackParameters is what the roles stack is told of the environment's names. Each is a list with
-// commas. CloudFormation takes no empty list, so one with nothing in it has a value that matches
-// nothing. bootstrap.sh looks up the ID of a route53 zone that has none here, and puts it in
-// DnsZoneArns and DnsZoneIds.
-func DNSStackParameters(e DeployedEnvironment) map[string]string {
-	part := pipeline.Partition(e.Region)
-	var arns, names, proofs, certificates, reads, writes, ids []string
-	for _, zone := range sortedKeys(e.DNSZones) {
-		z := e.DNSZones[zone]
-		if z.Type == ZoneByRole {
-			// Also without a name in use: the zone can still have records of one that was removed, and
-			// Terraform reads those with the role before it deletes them.
-			reads, writes = append(reads, z.ReadRole), append(writes, z.WriteRole)
-		}
-		if z.Type == ZoneNone || len(z.Names) == 0 {
-			continue
-		}
-		full := slices.Sorted(maps.Values(z.Names))
-		certificates = append(certificates, full...)
-		if z.Type == ZoneByRole {
-			continue
-		}
-		names = append(names, full...)
-		for _, n := range full {
-			proofs = append(proofs, "_*."+n)
-		}
-		if z.ZoneID != "" {
-			arns, ids = append(arns, fmt.Sprintf("arn:%s:route53:::hostedzone/%s", part, z.ZoneID)), append(ids, zone+"="+z.ZoneID)
+// bootstrapZones is the zones as the roles stack's parameters need them.
+func bootstrapZones(e DeployedEnvironment) []bootstrap.Zone {
+	var out []bootstrap.Zone
+	for _, name := range sortedKeys(e.DNSZones) {
+		z := e.DNSZones[name]
+		out = append(out, bootstrap.Zone{Definition: name, Type: z.Type, ID: z.ZoneID, ReadRole: z.ReadRole, WriteRole: z.WriteRole, Names: slices.Sorted(maps.Values(z.Names))})
+	}
+	return out
+}
+
+// CheckRoom reports each environment whose names and roles do not fit the policies of the roles stack.
+// Check says what else is wrong with them.
+func (d Deployment) CheckRoom() []diag.Diagnostic {
+	var out []diag.Diagnostic
+	for _, envName := range sortedKeys(d.Environments) {
+		e := d.Environments[envName]
+		env := bootstrap.Environment{Environment: naming.Environment{Name: envName, Account: e.Account, Region: e.Region}, Zones: bootstrapZones(e)}
+		if err := bootstrap.CheckZones(env); err != nil {
+			out = append(out, diag.Diagnostic{Code: diag.CodeDomainNamesTooMany, File: d.File, Field: "environments." + envName + ".dns_zones",
+				Summary: err.Error(), Hint: "use shorter names or role names, or move some of the names to another project"})
 		}
 	}
-	list := func(values []string, nothing string) string {
-		if len(values) == 0 {
-			return nothing
-		}
-		slices.Sort(values)
-		return strings.Join(slices.Compact(values), ",")
-	}
-	noRole := fmt.Sprintf("arn:%s:iam::000000000000:role/none", part)
-	return map[string]string{
-		"DnsZoneArns":      list(arns, fmt.Sprintf("arn:%s:route53:::hostedzone/NONE", part)),
-		"DnsNames":         list(names, "none.invalid"),
-		"DnsProofNames":    list(proofs, "_none.none.invalid"),
-		"CertificateNames": list(certificates, "none.invalid"),
-		"DnsReadRoles":     list(reads, noRole),
-		"DnsWriteRoles":    list(writes, noRole),
-		"DnsZoneIds":       list(ids, "none"),
-	}
+	return out
 }

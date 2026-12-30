@@ -86,7 +86,7 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		}
 	}
 	for envName, e := range d.Environments {
-		env := bootstrap.Environment{Environment: naming.Environment{Name: envName, Account: e.Account, Region: e.Region}}
+		env := bootstrap.Environment{Environment: naming.Environment{Name: envName, Account: e.Account, Region: e.Region}, Zones: bootstrapZones(e)}
 		if err := env.FillNames(names); err != nil {
 			return Output{}, fmt.Errorf("deployment %s: %w", d.Path, err)
 		}
@@ -97,15 +97,12 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		}
 		out.Environments[envName] = OutputEnvironment{
 			Account: e.Account, AccountName: e.AccountName,
-			AlarmTopic:   alarmTopic(e),
-			DNSZones:     outputZones(e),
-			ApplyRoleARN: pipeline.RoleARN(e.Region, e.Account, env.ApplyRole),
-			PlanRoleARN:  pipeline.RoleARN(e.Region, e.Account, env.PlanRole),
-			Region:       e.Region,
-			Reviewers:    reviewers,
-			// SEAM (DD-55): DNSStackParameters(e) has the values of the roles stack's DnsZoneArns, DnsNames,
-			// DnsProofNames, CertificateNames, DnsReadRoles, DnsWriteRoles and DnsZoneIds. They go in here
-			// once bootstrap.RolesParametersMap and roles.yaml have those parameters.
+			AlarmTopic:      alarmTopic(e),
+			DNSZones:        outputZones(e),
+			ApplyRoleARN:    pipeline.RoleARN(e.Region, e.Account, env.ApplyRole),
+			PlanRoleARN:     pipeline.RoleARN(e.Region, e.Account, env.PlanRole),
+			Region:          e.Region,
+			Reviewers:       reviewers,
 			StackParameters: bootstrap.RolesParametersMap(spec, env),
 			StateBucket:     bootstrap.StateBucketName(d.StatePrefix, e.Account, e.Region),
 		}

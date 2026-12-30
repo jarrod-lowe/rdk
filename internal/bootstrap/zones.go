@@ -126,11 +126,6 @@ const (
 func CheckZones(e Environment) error {
 	e.Zones = slices.Clone(e.Zones)
 	for i, z := range e.Zones {
-		for _, role := range []string{z.ReadRole, z.WriteRole} {
-			if strings.Contains(role, ",") {
-				return fmt.Errorf("environment %q: the role %q has a comma in its name, which IAM allows and a list in CloudFormation cannot have", e.Name, role)
-			}
-		}
 		if z.ID == "" { // bootstrap.sh finds it, and Route 53's have at most 32 characters
 			e.Zones[i].ID = strings.Repeat("Z", 32)
 		}

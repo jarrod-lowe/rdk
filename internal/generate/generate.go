@@ -434,7 +434,7 @@ func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, envs [
 	if err != nil {
 		return bootstrap.Spec{}, err
 	}
-	spec := bootstrap.Spec{Project: projectOf(defs), Profile: deployment.DefaultStateProfile, Permissions: policy}
+	spec := bootstrap.Spec{Project: projectOf(defs), Profile: deployment.DefaultStateProfile, Permissions: policy, DNSZones: len(zonesOf(defs)) > 0}
 	for _, dep := range deps {
 		if dep.StateProfile != "" && dep.StateProfile != spec.Profile {
 			return spec, fmt.Errorf("internal error: the deployment %s asks for the state profile %q, and only %q is generated", dep.Path, dep.StateProfile, spec.Profile)

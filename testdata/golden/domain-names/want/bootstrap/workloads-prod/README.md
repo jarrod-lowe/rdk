@@ -100,6 +100,63 @@ roles stacks that use its bucket. The stack for alarms can come at any time.
 
   Template: `alarms.yaml`.
 
+## Domain names
+
+The deployment file says, for each environment, in which zone its names are (`dns_zones`). Its JSON has
+the full names. No role of the pipeline makes, changes or deletes a zone, and neither does a script here.
+
+**Before a name can be deployed,** the name above it needs an A record: `example.com`, for
+`login.example.com`. Cognito refuses the name without one. Any address will do if nothing else uses it,
+such as `198.51.100.1`, which is nobody's. Its owner adds it. The scripts and the plan say if it is missing.
+
+### A zone in the environment's own account (`route53`)
+
+`bootstrap.sh` finds the zone with your login: a public one, with the longest name that the domain equals or is
+under. If there are several with that name, it stops, and the deployment file has to say which, as `zone_id`.
+It asks the internet, with `dig`, whether that zone is the one in use. It shows the zone, the names and the
+roles, and asks if any of them is new or goes.
+
+If you deploy in another way, do the same by hand. The JSON has every parameter but the zones' ids, as
+rdk never looks anything up. Where it has `hostedzone/NONE` and `none`, and the environment has names in such
+a zone, find the id:
+
+```sh
+aws route53 list-hosted-zones-by-name --dns-name <the zone's name> \
+  --query 'HostedZones[?!Config.PrivateZone].[Name,Id]' --output text
+```
+
+Then give these two parameters, with a comma between several:
+
+- `DnsZoneArns`: `arn:aws:route53:::hostedzone/<id>`. (In China or GovCloud, `aws-cn` or `aws-us-gov`.)
+- `DnsZoneIds`: `<the definition's name>=<id>`. The pipeline reads the id there.
+
+Or put `zone_id` in the deployment file: then the JSON has both.
+
+### A zone that is reached through roles (`by-role`)
+
+`../dns-roles.sh` makes the two roles, from `../dns-roles.yaml`. Someone with administrator access to the zone's
+account runs it, before or after this directory's script:
+
+```sh
+AWS_PROFILE=<an admin profile for the zone's account> ../dns-roles.sh
+```
+
+The roles get the names of every environment that names them, and trust those environments' plan and
+apply roles. Run it again when a name is added. A deployment stops while the roles lack one of its names.
+The template also works by hand, and says how in its comments.
+
+With roles of your own, put `zone_id` in the deployment file. The script then leaves them alone, and nothing
+checks what they allow. The one that writes has to change A and AAAA records for the names, and CNAME
+records for `_*.<name>`. Both have to read the zone (`route53:GetHostedZone`, `route53:ListResourceRecordSets`) and
+its changes (`route53:GetChange`). Any branch can use the one that reads, so it must not write.
+
+### To remove a name
+
+Merge, and let the deployment destroy its records and certificate. Then run the scripts again, from the main
+branch, and they take the name away from the roles. If you run them earlier, they keep it, and say "kept until its
+records are gone". For a name in a `by-role` zone, `bootstrap.sh` asks the internet, as it may not read the zone.
+A role or a whole zone is not kept: they show it with a `-`, and ask.
+
 ## Before you deploy, whichever way
 
 1. Make sure you are in the account whose number `$account` is. The templates

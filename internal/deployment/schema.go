@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/ghrepo"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -17,9 +18,9 @@ const DefaultStateProfile = "standard"
 
 // The types of a zone (DD-55): how the pipeline reaches it.
 const (
-	ZoneRoute53 = "route53"
-	ZoneByRole  = "by-role"
-	ZoneNone    = "none"
+	ZoneRoute53 = bootstrap.ZoneRoute53
+	ZoneByRole  = bootstrap.ZoneByRole
+	ZoneNone    = bootstrap.ZoneNone
 )
 
 // maxDomain is the longest name in DNS, written without a dot at the end.
@@ -39,7 +40,7 @@ const (
 	// zoneIDPattern is a Route 53 hosted zone's ID, without /hostedzone/ before it.
 	zoneIDPattern = `^Z[A-Z0-9]{1,31}$`
 	// roleARNPattern leaves out a role of AWS's own services, which nobody can assume.
-	roleARNPattern  = `^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$`
+	roleARNPattern  = `^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_/-]+$`
 	domainPattern   = `^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`
 	domainHint      = "a domain name in lowercase letters, digits, dashes and dots, with no dot at the end, such as example.com"
 	reviewerPattern = `^[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$`
@@ -127,7 +128,7 @@ func Schema() schema.Kind {
 func zoneField() *schema.Field {
 	role := func(name, does, example string) schema.Field {
 		return schema.Field{Name: name, Type: schema.StringType, Pattern: roleARNPattern,
-			PatternHint: "the ARN of an IAM role, such as " + example,
+			PatternHint: "the ARN of an IAM role without a comma in its name, such as " + example,
 			Description: "For the type by-role: the ARN of the role that " + does + " the zone. It cannot be the other one, nor a role that this project makes.",
 			Example:     example}
 	}

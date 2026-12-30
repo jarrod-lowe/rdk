@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -33,6 +35,7 @@ const (
 type fakeDomains struct {
 	mu           sync.Mutex
 	pools        *fakePools
+	envAccount   string
 	zoneAccount  string
 	certificates map[string]string    // by ARN: the name
 	records      map[string]fakeEntry // by name and type
@@ -56,7 +59,7 @@ type fakeEntry struct {
 }
 
 func newFakeDomains(zoneAccount string) *fakeDomains {
-	return &fakeDomains{pools: newFakePools(), zoneAccount: zoneAccount, certificates: map[string]string{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
+	return &fakeDomains{pools: newFakePools(), envAccount: domainEnvAccount, zoneAccount: zoneAccount, certificates: map[string]string{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
 }
 
 // signedFor is the access key, Region and service in a request's signature.
@@ -72,7 +75,7 @@ func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if signed == nil {
 		signed = []string{"", "", "", ""}
 	}
-	account, session := domainEnvAccount, ""
+	account, session := f.envAccount, ""
 	if key, inSession := strings.CutPrefix(signed[1], aSession); inSession {
 		account, session, _ = strings.Cut(key, "X")
 	}
@@ -91,12 +94,12 @@ func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/2013-04-01/"):
 		f.route53(w, r, account, session, raw)
 	case strings.HasPrefix(target, "CertificateManager."):
-		if signed[2] != "us-east-1" || account != domainEnvAccount {
+		if signed[2] != "us-east-1" || account != f.envAccount {
 			f.problems = append(f.problems, fmt.Sprintf("a certificate in %s, in the account %s", signed[2], account))
 		}
 		f.certificate(w, strings.TrimPrefix(target, "CertificateManager."), raw)
 	default:
-		if account != domainEnvAccount {
+		if account != f.envAccount {
 			f.problems = append(f.problems, "the zone's account is asked for "+target)
 		}
 		var in jsonMap
@@ -139,7 +142,7 @@ func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []by
 	switch action {
 	case "RequestCertificate":
 		f.made++
-		arn = fmt.Sprintf("arn:aws:acm:us-east-1:%s:certificate/%d", domainEnvAccount, f.made)
+		arn = fmt.Sprintf("arn:aws:acm:us-east-1:%s:certificate/%d", f.envAccount, f.made)
 		f.certificates[arn] = text(in["DomainName"])
 		tags, _ := json.Marshal(in["Tags"])
 		f.calls = append(f.calls, fmt.Sprintf("RequestCertificate %s by %s %s", in["DomainName"], in["ValidationMethod"], tags))
@@ -552,5 +555,170 @@ func TestARecordThatIsThereIsNotTakenOver(t *testing.T) {
 	}
 	if got := fake.entries()["login.example.com A"]; got.AliasTarget != nil || !slices.Equal(got.Values, theirs.Values) {
 		t.Errorf("the record is now %+v", got)
+	}
+}
+
+// Both halves of DD-55 together, with nothing written by hand between them: rdk apply writes the
+// deployment's JSON of the golden project, plan.sh makes the variables file from that, and Terraform
+// plans with it. Only aws and dig are stand-ins, and the servers. dev has no domain, test has zones
+// of its own, one with an ID and one that bootstrap.sh found, and prod reaches both by role.
+func TestThePipelinePlansTheGoldenDomainNames(t *testing.T) {
+	t.Parallel()
+	const found, here = "Z0FOUND", "Z0123456789ABCDEFGHIJ"
+	const far, farther = "arn:aws:iam::111122223333:role/dns-", "arn:aws:iam::444455556666:role/dns-"
+	type zone struct {
+		Type    string            `json:"type"`
+		ZoneID  string            `json:"zone_id"`
+		Role    string            `json:"role"`
+		Names   map[string]string `json:"names"`
+		Leaving []string          `json:"leaving"`
+	}
+	no := zone{Type: "none", Names: map[string]string{}, Leaving: []string{}}
+	none := func(z zone) zone { z.Names, z.Leaving = map[string]string{}, []string{}; return z }
+	login := func(z zone, asked, name string) zone {
+		z = none(z)
+		z.Names[asked] = name
+		return z
+	}
+	for env, c := range map[string]struct {
+		account string
+		ids     string // what bootstrap.sh found
+		zones   map[string]zone
+		records []string // each address
+		roles   []string // the roles of the sessions, in order
+	}{
+		"dev": {"123456789012", "none", map[string]zone{"main": no, "internal": no, "spare": no}, nil, nil},
+		"test": {"123456789012", "internal=" + here + ",main=" + found, map[string]zone{"main": login(zone{Type: "route53", ZoneID: found}, "login", "login.test.example.com"),
+			"internal": login(zone{Type: "route53", ZoneID: here}, "staff-login", "staff-login.test.example.net"), "spare": no}, []string{"login.test.example.com", "staff-login.test.example.net"}, nil},
+		"prod": {"210987654321", "none", map[string]zone{"main": login(zone{Type: "by-role", ZoneID: "Z0FAR", Role: far + "read"}, "login", "login.example.com"),
+			"internal": login(zone{Type: "by-role", ZoneID: "Z9876543210ZYXWVUTSRQ", Role: farther + "read"}, "staff-login", "signin.example.net"), "spare": none(zone{Type: "route53"})},
+			[]string{"login.example.com", "signin.example.net"}, []string{far + "read", farther + "read"}},
+	} {
+		t.Run(env, func(t *testing.T) {
+			t.Parallel()
+			fake := newFakeDomains(domainEnvAccount)
+			fake.envAccount = c.account
+			server := httptest.NewServer(fake)
+			t.Cleanup(server.Close)
+			tf, work, bin, tmp := terraformBinary(t), t.TempDir(), t.TempDir(), t.TempDir()
+			copyDir(t, filepath.Join("testdata", "golden", "domain-names", "rdk"), filepath.Join(work, "rdk"))
+			applyNew(t, work)
+			var doc struct {
+				Environments map[string]struct {
+					Parameters map[string]string `json:"stack_parameters"`
+				}
+			}
+			raw, err := os.ReadFile(filepath.Join(work, apply.ManagedDir, "deployments/github.com/acme-org/domain-names.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			stack := func(params map[string]string) string {
+				var list []jsonMap
+				for k, v := range params {
+					list = append(list, jsonMap{"ParameterKey": k, "ParameterValue": v})
+				}
+				b, _ := json.Marshal(jsonMap{"Stacks": []any{jsonMap{"StackStatus": "CREATE_COMPLETE", "Parameters": list}}})
+				return string(b)
+			}
+			params := doc.Environments[env].Parameters
+			params["DnsZoneIds"] = c.ids
+			writeFiles(t, bin, map[string]string{
+				"roles.json": stack(params), "far.json": stack(map[string]string{"ZoneId": "Z0FAR"}),
+				"aws": `#!/bin/sh
+case "$*" in
+  *assume-role*) echo '{"AccessKeyId": "x", "SecretAccessKey": "x", "SessionToken": "x"}' ;;
+  *"--stack-name rdk-dns-dns-read "*) cat "$(dirname "$0")/far.json" ;;
+  *describe-stacks*) cat "$(dirname "$0")/roles.json" ;;
+  *list-resource-record-sets*) echo '{"ResourceRecordSets": []}' ;;
+  *list-objects-v2*) echo '{}' ;;
+  *) echo "not known here: $*" >&2; exit 1 ;;
+esac
+`,
+				"dig": "#!/bin/sh\nexit 9\n",
+			})
+			for _, name := range []string{"aws", "dig"} {
+				if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(tf, filepath.Join(bin, "terraform")); err != nil {
+				t.Fatal(err)
+			}
+			cmd := terraformCommand("bash", work, filepath.Join(work, apply.ManagedDir, "pipeline", "plan.sh"), env)
+			cmd.Env = append(cmd.Env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "RUNNER_TEMP="+tmp, "TF_PLUGIN_CACHE_DIR="+providerMirror(t, tf),
+				"GITHUB_SERVER_URL=https://github.com", "GITHUB_REPOSITORY=acme-org/domain-names", "GITHUB_REPOSITORY_ID=1508062318", "GITHUB_REPOSITORY_OWNER_ID=41766555", "GITHUB_ACTIONS=true",
+				"AWS_ENDPOINT_URL="+server.URL, "AWS_ACCESS_KEY_ID=none", "AWS_SECRET_ACCESS_KEY=none")
+			out, err := terraformOutput(cmd)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			var vars struct {
+				Deployment struct {
+					Zones map[string]jsonMap `json:"dns_zones"`
+				}
+			}
+			raw, err = os.ReadFile(filepath.Join(tmp, "rdk-deployment-"+env+".tfvars.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &vars); err != nil {
+				t.Fatal(err)
+			}
+			var want map[string]jsonMap
+			b, _ := json.Marshal(c.zones)
+			_ = json.Unmarshal(b, &want)
+			if !reflect.DeepEqual(vars.Deployment.Zones, want) {
+				t.Errorf("the variables have\n%v\nwant\n%v", vars.Deployment.Zones, want)
+			}
+			// Terraform drops an attribute that its type lacks, and says nothing. So the keys are compared.
+			variables, err := os.ReadFile(filepath.Join(work, apply.ManagedDir, "terraform", "variables.tf.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, typ, _ := strings.Cut(string(variables), "dns_zones=map(object({")
+			typ, _, _ = strings.Cut(typ, "})")
+			var keys []string
+			for _, field := range strings.Split(typ, ",") {
+				key, _, _ := strings.Cut(field, "=")
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			for name, z := range vars.Deployment.Zones {
+				if got := slices.Sorted(maps.Keys(z)); !slices.Equal(got, keys) {
+					t.Errorf("%s: the scripts give %q, and Terraform takes %q", name, got, keys)
+				}
+			}
+			var addresses []string
+			for _, m := range regexp.MustCompile(`(?m)^ +\+ name +=? *"([^"]+)"\n(?: +\+ .*\n)*? +\+ type +=? *"A"`).FindAllStringSubmatch(out, -1) {
+				addresses = append(addresses, m[1])
+			}
+			slices.Sort(addresses)
+			if !slices.Equal(addresses, c.records) {
+				t.Errorf("the plan makes the addresses %q, want %q:\n%s", addresses, c.records, out)
+			}
+			for _, made := range []string{"aws_acm_certificate.login[0]", "aws_acm_certificate_validation.login[0]", "aws_cognito_user_pool_domain.own[0]"} {
+				if got := strings.Count(out, made+" will be created"); got != len(c.records) {
+					t.Errorf("%s is made %d times, want %d", made, got, len(c.records))
+				}
+			}
+			calls, problems := fake.seen()
+			if len(calls)+len(problems) != 0 {
+				t.Errorf("the plan makes the changes %q, and the problems %q", calls, problems)
+			}
+			var roles []string
+			for _, s := range fake.sessions {
+				roles = append(roles, s.Get("RoleArn"))
+				if s.Get("Policy") == "" {
+					t.Error("a session has no policy")
+				}
+			}
+			slices.Sort(roles)
+			if got := slices.Compact(roles); !slices.Equal(got, c.roles) {
+				t.Errorf("the sessions are with %q, want %q", got, c.roles)
+			}
+		})
 	}
 }

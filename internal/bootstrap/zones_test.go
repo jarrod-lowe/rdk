@@ -126,7 +126,6 @@ func TestTheRoomForNames(t *testing.T) {
 		"three common names":          {zone(long(30), "x"+long(30), "y"+long(30)), ""},
 		"one of the longest":          {zone(long(63)), ""},
 		"far too many":                {zone(strings.Split(strings.Repeat(long(60)+" ", 1)+strings.Join(manyNames(40), " "), " ")...), "the apply role's policy for websites would be"},
-		"a comma in a role":           {Environment{Environment: naming.Environment{Name: "dev"}, Zones: []Zone{{Definition: "far", Type: ZoneByRole, ReadRole: "arn:aws:iam::111122223333:role/a,b", WriteRole: "arn:aws:iam::111122223333:role/c"}}}, "has a comma"},
 		"too long for CloudFormation": {zone(manyNames(400)...), "and CloudFormation takes 4096"},
 	} {
 		err := CheckZones(c.env)

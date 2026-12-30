@@ -65,6 +65,7 @@ func checkZones(defs []parse.Definition, deps []deployment.Deployment, zones []d
 	}
 	for _, dep := range deps {
 		ds = append(ds, ownRoles(dep, names)...)
+		ds = append(ds, dep.CheckRoom()...)
 		ds = append(ds, dep.ZoneNotices(zones)...)
 	}
 	return ds

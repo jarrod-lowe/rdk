@@ -134,46 +134,41 @@ func TestResolvedGivesTheFullNamesInUse(t *testing.T) {
 	}
 }
 
-// The roles stack gets a value for each parameter, also with no name in use. bootstrap.sh finds
-// the IDs that are not here.
-func TestDNSStackParameters(t *testing.T) {
-	nothing := map[string]string{
-		"DnsZoneArns": "arn:aws:route53:::hostedzone/NONE", "DnsNames": "none.invalid", "DnsProofNames": "_none.none.invalid", "CertificateNames": "none.invalid",
-		"DnsReadRoles": "arn:aws:iam::000000000000:role/none", "DnsWriteRoles": "arn:aws:iam::000000000000:role/none", "DnsZoneIds": "none",
-	}
-	named := func(z DNSZone, names ...string) DNSZone {
-		z.Names = map[string]string{}
-		for _, n := range names {
-			z.Names[n] = n + ".example.com"
-		}
-		return z
-	}
-	withID := ours()
-	withID.ZoneID = aZoneID
-	for name, tt := range map[string]struct {
-		zones map[string]DNSZone
-		want  map[string]string // what differs from nothing
-	}{
-		"no zones":     {},
-		"nothing used": {map[string]DNSZone{"a": named(withID), "b": named(byRole()), "c": {Type: ZoneNone}}, map[string]string{"DnsReadRoles": readRole, "DnsWriteRoles": writeRole}},
-		"our own":      {map[string]DNSZone{"a": named(ours(), "y", "x")}, map[string]string{"DnsNames": "x.example.com,y.example.com", "DnsProofNames": "_*.x.example.com,_*.y.example.com", "CertificateNames": "x.example.com,y.example.com"}},
-		"by role":      {map[string]DNSZone{"a": named(byRole(), "x"), "b": named(byRole(), "y")}, map[string]string{"CertificateNames": "x.example.com,y.example.com", "DnsReadRoles": readRole, "DnsWriteRoles": writeRole}},
-		"both, and the ID": {map[string]DNSZone{"b": named(byRole(), "x"), "a": named(withID, "y"), "c": named(withID, "z")}, map[string]string{"DnsNames": "y.example.com,z.example.com", "DnsProofNames": "_*.y.example.com,_*.z.example.com",
-			"CertificateNames": "x.example.com,y.example.com,z.example.com", "DnsReadRoles": readRole, "DnsWriteRoles": writeRole, "DnsZoneArns": "arn:aws:route53:::hostedzone/" + aZoneID, "DnsZoneIds": "a=" + aZoneID + ",c=" + aZoneID}},
+// The JSON has the stack's parameters for the names. internal/bootstrap tests each of them.
+func TestOutputHasTheStacksParametersForNames(t *testing.T) {
+	d := twoAccounts()
+	dev := d.Environments["dev"]
+	here := ours()
+	here.ZoneID, here.Names = aZoneID, map[string]string{"b": "b.example.com", "a": "a.example.com"}
+	dev.DNSZones = map[string]DNSZone{"here": here, "there": byRole(), "gone": {Type: ZoneNone}}
+	d.Environments["dev"] = dev
+	got := mustOutput(t, d).Environments["dev"].StackParameters
+	for k, want := range map[string]string{
+		"DnsZoneArns": "arn:aws:route53:::hostedzone/" + aZoneID, "DnsNames": "a.example.com,b.example.com", "DnsProofNames": "_*.a.example.com,_*.b.example.com",
+		"CertificateNames": "a.example.com,b.example.com", "DnsReadRoles": readRole, "DnsWriteRoles": writeRole, "DnsZoneIds": "here=" + aZoneID,
 	} {
-		want := map[string]string{}
-		for k, v := range nothing {
-			want[k] = v
-			if other, ok := tt.want[k]; ok {
-				want[k] = other
-			}
-		}
-		if diff := cmp.Diff(want, DNSStackParameters(DeployedEnvironment{Region: "ap-southeast-2", DNSZones: tt.zones})); diff != "" {
-			t.Errorf("%s (-want +got):\n%s", name, diff)
+		if got[k] != want {
+			t.Errorf("%s is %q, want %q", k, got[k], want)
 		}
 	}
-	if got := DNSStackParameters(DeployedEnvironment{Region: "us-gov-west-1"}); got["DnsZoneArns"] != "arn:aws-us-gov:route53:::hostedzone/NONE" || got["DnsReadRoles"] != "arn:aws-us-gov:iam::000000000000:role/none" {
-		t.Errorf("another partition: %v", got)
+}
+
+// AWS would refuse the roles stack, and not say why.
+func TestCheckRoom(t *testing.T) {
+	d := twoAccounts()
+	if got := d.CheckRoom(); len(got) != 0 {
+		t.Errorf("without names: %+v", got)
+	}
+	dev, z := d.Environments["dev"], ours()
+	z.Names = map[string]string{}
+	for i := range 40 {
+		z.Names[fmt.Sprint(i)] = fmt.Sprintf("a-name-%d.example.com", i)
+	}
+	dev.DNSZones = map[string]DNSZone{"main": z}
+	d.Environments["dev"] = dev
+	got := d.CheckRoom()
+	if len(got) != 1 || got[0].Code != diag.CodeDomainNamesTooMany || got[0].File != d.File || got[0].Field != "environments.dev.dns_zones" || !strings.Contains(got[0].Summary, `"dev"`) || !strings.Contains(got[0].Summary, "IAM takes") {
+		t.Errorf("%+v", got)
 	}
 }
 

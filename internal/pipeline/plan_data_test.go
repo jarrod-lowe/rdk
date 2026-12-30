@@ -117,7 +117,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "dynamodbtable", "lambda", "publishedaddresses", "queue", "s3bucket", "userpool"} {
+	for _, kind := range []string{"alarms", "cdn", "dnszone", "dynamodbtable", "lambda", "publishedaddresses", "queue", "s3bucket", "userpool"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
@@ -138,11 +138,6 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	var got []string
 	for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(list, -1) {
 		got = append(got, m[1])
-	}
-	// The user pool's module makes this one once the other half of DD-55 is here.
-	if own := "aws_cognito_user_pool_domain.own"; !slices.Contains(want, own) {
-		want = append(want, own)
-		slices.Sort(want)
 	}
 	if len(want) < 9 || !slices.Equal(got, want) {
 		t.Errorf("the script has\n%v\nand the modules have\n%v", got, want)
