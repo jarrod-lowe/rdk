@@ -54,6 +54,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"queue":               "the kinds `queue` and `policy/queue` are new",
 	"deploy-tests":        "the kind `deploy-tests` is new, and so is `http-api`",
 	"open-call":           "the kinds `deploy-tests` and `http-api` are new, and so is a call that is open to anyone",
+	"typescript":          "the kind `typescript` is new",
 	"external-api":        "the kinds `external-api` and `deploy-tests` are new",
 	"test-login":          "the kinds `deploy-tests`, `http-api` and `user-pool` are new",
 }

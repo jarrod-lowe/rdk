@@ -1,6 +1,7 @@
 package deploytests
 
 import (
+	"errors"
 	"flag"
 	"maps"
 	"os"
@@ -26,9 +27,12 @@ var update = flag.Bool("update", false, "rewrite testdata from current output")
 // files is an emitter that keeps what it gets.
 type files struct{ managed, seeds map[string]string }
 
-func (f files) Managed(p string, b []byte) error        { f.managed[p] = string(b); return nil }
-func (f files) Shared(p string, b []byte) error         { return f.Managed(p, b) }
-func (f files) Seed(p string, b []byte) error           { f.seeds[p] = string(b); return nil }
+func (f files) Managed(p string, b []byte) error { f.managed[p] = string(b); return nil }
+func (f files) Shared(p string, b []byte) error  { return f.Managed(p, b) }
+func (f files) Seed(p string, b []byte) error    { f.seeds[p] = string(b); return nil }
+func (f files) SeedDir(string, map[string][]byte) error {
+	return errors.New("tests have no directory of their own to seed")
+}
 func (f files) SeedExecutable(p string, b []byte) error { return f.Seed(p, b) }
 
 // api is an http-api whose document has these paths.

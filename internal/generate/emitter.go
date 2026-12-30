@@ -74,6 +74,11 @@ func (e *emitter) SeedExecutable(path string, data []byte) error {
 	return e.seed(path, data, true)
 }
 
+// SeedDir adds a user-owned directory. The set refuses one that holds another seed.
+func (e *emitter) SeedDir(path string, files map[string][]byte) error {
+	return e.set.SeedDir(repofs.AtRepoRoot(path), files)
+}
+
 func (e *emitter) seed(path string, data []byte, executable bool) error {
 	if e.seeds[path] {
 		return fmt.Errorf("seed file %s is produced twice", path)

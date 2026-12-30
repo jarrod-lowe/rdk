@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 )
 
@@ -41,6 +42,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	externalapi.New(),
 	userpool.New(),
 	deploytests.New(),
+	typescript.New(),
 	policy.NewAlarms(),
 )...)
 
