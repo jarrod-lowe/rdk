@@ -56,13 +56,21 @@ func TestPermissionsAreCheckedAgainstTheProject(t *testing.T) {
 }
 
 // A template that CloudFormation would refuse is found here and not by the
-// administrator.
+// administrator. It goes through a bucket, so one of over 51,200 bytes is right (DD-68).
 func TestReasonsThatMakeTheTemplateTooLong(t *testing.T) {
-	extra := map[string]string{}
-	for i := range 200 {
-		extra[fmt.Sprintf("rdk/m%d.yaml", i)] = fmt.Sprintf("kind: terraform\nname: m%d\ndescription: d\npermissions:\n%s", i,
-			statement("sns:Publish", "*", "    without_tags: "+strings.Repeat("r", 200)+"\n"))
+	for modules, codes := range map[int][]string{200: nil, 4500: {diag.CodePermissionsTooLarge}} {
+		t.Run(fmt.Sprint(modules), func(t *testing.T) {
+			extra := map[string]string{}
+			for i := range modules {
+				extra[fmt.Sprintf("rdk/m%d.yaml", i)] = fmt.Sprintf("kind: terraform\nname: m%d\ndescription: d\npermissions:\n%s", i,
+					statement("sns:Publish", "*", "    without_tags: "+strings.Repeat("r", 200)+"\n"))
+			}
+			m := rawRepo(t, "", extra)
+			_, err := Run(m, "v")
+			wantCodes(t, err, codes...)
+			if written := len(moduleFiles(m)) != 0; written != (codes == nil) {
+				t.Errorf("written is %v", written)
+			}
+		})
 	}
-	_, err := Run(rawRepo(t, "", extra), "v")
-	wantCodes(t, err, diag.CodePermissionsTooLarge)
 }

@@ -30,6 +30,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 ACCOUNT_NAME=workloads-prod
 PROJECT=demo
+# Where in the state bucket the roles' templates go. No project's roles can write there.
+TEMPLATE_PREFIX=_rdk/templates/demo
 # The environments this account hosts, as "environment roles-stack".
 ROLES=(
   'prod-eu demo-prod-eu-rdk-bootstrap'
@@ -53,10 +55,23 @@ PARAMS_DIR=
 log() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# drop_change_set: deletes the change set that was made and not executed, if there is one. It
+# deletes no stack: a new one stays, empty, and the next run uses it.
+CHANGE_SET=
+CHANGE_REGION=
+drop_change_set() {
+  local id=$CHANGE_SET
+  CHANGE_SET=
+  [ -n "$id" ] || return 0
+  aws cloudformation delete-change-set --region "$CHANGE_REGION" --change-set-name "$id" >/dev/null ||
+    log "note: the change set $id was not deleted, for the reason above. Do not execute it" >&2
+}
+
 # The parameters, and copies of the files, are in a private temporary directory,
-# removed however the script ends.
+# removed however the script ends. So is a change set that was not executed.
 # shellcheck disable=SC2317,SC2329 # the trap runs it (its name in older versions, and in newer)
 cleanup() {
+  drop_change_set
   if [ -n "$PARAMS_DIR" ]; then
     cd /
     rm -rf -- "$PARAMS_DIR"
@@ -453,9 +468,10 @@ check_unchanged() {
   done
 }
 
-# stopped_at REGION STACK WHAT: says how far the changes came. AWS's reason is above it.
+# stopped_at REGION STACK WHAT [ADVICE]: says how far the changes came, and what to do. Without
+# advice of its own, AWS's reason is above it.
 stopped_at() {
-  local entry stack region before='' after='' found=no
+  local entry stack region before='' after='' found=no advice=${4-}
   for entry in "${STACKS[@]}"; do
     read -r stack region <<<"$entry"
     if [ "$stack $region" = "$2 $1" ]; then
@@ -466,7 +482,9 @@ stopped_at() {
       after="${after:+$after, }$stack in $region"
     fi
   done
-  die "$3. Done before it: ${before:-none}. Not reached: ${after:-none}. Correct what AWS says above, and run this again: what is done stays as it is. For AWS's reasons: aws cloudformation describe-stack-events --region $1 --stack-name $2"
+  [ -n "$advice" ] ||
+    advice="Correct what AWS says above, and run this again: what is done stays as it is. For AWS's reasons: aws cloudformation describe-stack-events --region $1 --stack-name $2"
+  die "$3. Done before it: ${before:-none}. Not reached: ${after:-none}. $advice"
 }
 
 # stack_output REGION STACK KEY: sets STACK_OUTPUT to the output's value, or to
@@ -857,6 +875,7 @@ sha256() {
 # check_files: stops unless roles.yaml and permissions.json are as rdk wrote them,
 # by the hashes in roles.yaml. That finds a file changed by hand or by a merge.
 # It does not find one changed on purpose, with its hash.
+TEMPLATE_SHA256=
 check_files() {
   local want got file again="run rdk apply and commit the result"
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
@@ -870,6 +889,7 @@ check_files() {
   [[ $want =~ ^[0-9a-f]{64}$ ]] || die "roles.yaml has no hash of itself: $again"
   got=$(LC_ALL=C sed "s/$want/@TEMPLATE_SHA256@/g" roles.yaml | sha256) || die "cannot take the SHA-256 of roles.yaml"
   [ "$got" = "$want" ] || die "roles.yaml is not as rdk wrote it: $again"
+  TEMPLATE_SHA256=$want
   [ -f "$PERMISSIONS" ] || return 0
   want=$(sed -n 's/^ *# The SHA-256 of .*permissions\.json, which bootstrap\.sh shows: \([0-9a-f]*\)$/\1/p' roles.yaml)
   got=$(sha256 <"$PERMISSIONS") || die "cannot take the SHA-256 of permissions.json"
@@ -1036,7 +1056,8 @@ approve_permissions() {
 
 # check_roles_stack REGION ENVIRONMENT STACK: stops unless the stack of one environment's
 # plan and apply roles can be deployed, and the person approves what it allows. It
-# changes nothing.
+# changes nothing. NEW_ROLES gets the environments whose stack has to be created.
+NEW_ROLES=
 check_roles_stack() {
   remember_stack "$1" "$3"
   stack_state "$1" "$3"
@@ -1046,6 +1067,8 @@ check_roles_stack() {
       die "$3 in $1 has no RepositoryId parameter, so it is not known to be for $REPOSITORY (id $REPOSITORY_ID); a stack made before rdk trusted GitHub's immutable subjects has none. If it is this repository's, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
     [ "$STACK_REPOSITORY_ID" = "$REPOSITORY_ID" ] ||
       die "$3 in $1 is deployed for the repository with id $STACK_REPOSITORY_ID, not $REPOSITORY (id $REPOSITORY_ID): another repository with project $PROJECT may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for $REPOSITORY, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
+  else
+    NEW_ROLES="$NEW_ROLES $2"
   fi
   approve_permissions "$1" "$2" "$3"
   check_names "$1" "$2" "$3"
@@ -1368,15 +1391,112 @@ make_api_role() {
     die "$API_ROLE was not made, for the reason above. No stack was changed. If something else made it just now, run this again"
 }
 
-# deploy_roles_stack REGION ENVIRONMENT STACK: after check_roles_stack.
+# SAME_TEMPLATE is whether the only answer of get-template has our template. roles.yaml is ASCII, as
+# CloudFormation gives back a "?" for any other character, so the two are compared exactly, but
+# for line ends after the last line.
+SAME_TEMPLATE='
+def ended: if endswith("\n") then .[:-1] | ended else . end;
+($held | length) == 1 and ($held[0].TemplateBody | type == "string" and ended == ($mine | ended))'
+
+# deploy_roles_stack REGION ENVIRONMENT STACK: after check_roles_stack, and after the region's
+# account stack, which makes the state bucket. The template goes through that bucket, as
+# CloudFormation takes at most 51,200 bytes in the call itself. Others may be able to write to the
+# bucket. So CloudFormation gets the version of the file that this sent, which nobody can change.
+# As a second check, this makes a change set, which changes nothing yet, and executes it only if
+# CloudFormation holds in it the template that was shown.
 deploy_roles_stack() {
-  log "$3: deploying the roles for environment $2 in $1"
-  aws cloudformation deploy --region "$1" --stack-name "$3" \
-    --template-file roles.yaml \
-    --parameter-overrides "file://$PARAMS_DIR/roles-$2.json" \
-    --capabilities CAPABILITY_NAMED_IAM \
-    --no-fail-on-empty-changeset ||
-    stopped_at "$1" "$3" "the stack $3 in $1 was not deployed"
+  local region=$1 env=$2 stack=$3 bucket=$STATE_PREFIX-$ACCOUNT-$1-an key=$TEMPLATE_PREFIX/$3.yaml
+  local type=UPDATE finished="stack-update-complete" domain=amazonaws.com failed out version ids id same advice
+  local other="the template that CloudFormation has for the stack $stack in $region"
+  failed="the stack $stack in $region was not deployed"
+  case " $NEW_ROLES " in
+    *" $env "*)
+      type=CREATE
+      finished="stack-create-complete"
+      ;;
+  esac
+  case $region in
+    cn-*) domain=amazonaws.com.cn ;;
+  esac
+  log "$stack: deploying the roles for environment $env in $region"
+  out=$(aws s3api put-object --region "$region" --bucket "$bucket" --key "$key" --body roles.yaml --output json) ||
+    stopped_at "$region" "$stack" "the template of the stack $stack in $region could not be put in the bucket $bucket, so the stack was not deployed"
+  # Without versioning there is none, or it is "null", which is whatever file is there.
+  version=$(printf '%s' "$out" | jq -ers 'select(length == 1) | .[0].VersionId | strings | select(test("^[!-~]+\\z") and . != "null")' 2>/dev/null) ||
+    stopped_at "$region" "$stack" "the bucket $bucket gave no usable version of the template of the stack $stack in $region, so the stack was not deployed" \
+      "The bucket needs versioning, which the account stack turns on: see that it is on, and run this again: aws s3api get-bucket-versioning --region $region --bucket $bucket"
+  advice="This script named the version of the file that CloudFormation had to read, so a file that somebody put in its place does not explain this by itself. Compare that version with roles.yaml before you run this again: aws s3api get-object --region $region --bucket $bucket --key $key --version-id $version sent.yaml"
+  out=$(aws cloudformation create-change-set --region "$region" --stack-name "$stack" \
+    --change-set-name "rdk-$(date -u +%Y%m%d%H%M%S)-$$" --change-set-type "$type" \
+    --template-url "https://s3.$region.$domain/$bucket/$key?versionId=$(jq -nr --arg v "$version" '$v | @uri')" \
+    --parameters "file://$PARAMS_DIR/roles-$env.json" \
+    --capabilities CAPABILITY_NAMED_IAM --output json) ||
+    stopped_at "$region" "$stack" "$failed"
+  ids=$(printf '%s' "$out" | jq -er '[.Id, .StackId] | if all(type == "string" and startswith("arn:")) then join(" ") else error("no ARN") end' 2>/dev/null) ||
+    stopped_at "$region" "$stack" "$failed: unexpected output from the AWS CLI when it made the change set"
+  read -r CHANGE_SET id <<<"$ids"
+  CHANGE_REGION=$region
+  await_change_set "$region" "$stack"
+  if [ "$CHANGES" = no ]; then
+    # Its template is the deployed one, which has a hash of itself.
+    stack_output "$region" "$stack" TemplateSha256
+    [ "$STACK_OUTPUT" = "$TEMPLATE_SHA256" ] ||
+      stopped_at "$region" "$stack" "$other is not the one that was sent, so the stack was not deployed" "$advice"
+    drop_change_set
+    log "$stack: nothing to change"
+    return 0
+  fi
+  aws cloudformation get-template --region "$region" --change-set-name "$CHANGE_SET" \
+    --template-stage Original --output json >held.json ||
+    stopped_at "$region" "$stack" "$other cannot be read, so the stack was not deployed"
+  same=$(jq -n --rawfile mine roles.yaml --slurpfile held held.json "$SAME_TEMPLATE") ||
+    stopped_at "$region" "$stack" "$other cannot be compared with the one that was sent, so the stack was not deployed"
+  [ "$same" = true ] ||
+    stopped_at "$region" "$stack" "$other is not the one that was sent, so the stack was not deployed" "$advice"
+  log "$stack: CloudFormation has the template that was sent; waiting for it to deploy that"
+  aws cloudformation execute-change-set --region "$region" --change-set-name "$CHANGE_SET" >/dev/null ||
+    stopped_at "$region" "$stack" "$failed"
+  CHANGE_SET=
+  aws cloudformation wait "$finished" --region "$region" --stack-name "$id" ||
+    stopped_at "$region" "$stack" "$failed"
+  log "$stack: deployed"
+}
+
+# await_change_set REGION STACK: waits until CHANGE_SET is made, and sets CHANGES to yes, or to no
+# if it would change nothing, which CloudFormation calls a failure.
+await_change_set() {
+  local out status reason began=$SECONDS
+  while :; do
+    out=$(aws cloudformation describe-change-set --region "$1" --change-set-name "$CHANGE_SET" \
+      --query '[Status, StatusReason]' --output json) ||
+      stopped_at "$1" "$2" "the stack $2 in $1 was not deployed"
+    status=$(printf '%s' "$out" | jq -er '.[0] | strings' 2>/dev/null) ||
+      stopped_at "$1" "$2" "the stack $2 in $1 was not deployed: unexpected output from the AWS CLI when it looked at the change set"
+    case $status in
+      CREATE_COMPLETE)
+        CHANGES=yes
+        return 0
+        ;;
+      CREATE_PENDING | CREATE_IN_PROGRESS)
+        [ $((SECONDS - began)) -lt 3600 ] ||
+          stopped_at "$1" "$2" "the stack $2 in $1 was not deployed: its change set is not ready after an hour"
+        sleep 2
+        ;;
+      FAILED)
+        reason=$(printf '%s' "$out" | jq -r '.[1] // "no reason given"') || reason='no reason given'
+        case $reason in
+          *"didn't contain changes"* | *"No updates are to be performed"*)
+            CHANGES=no
+            return 0
+            ;;
+        esac
+        terminal_width
+        printf '%s' "$reason" | show_aws "  AWS: " >&2
+        stopped_at "$1" "$2" "the stack $2 in $1 was not deployed: its change set failed"
+        ;;
+      *) stopped_at "$1" "$2" "the stack $2 in $1 was not deployed: the change set is in the state $status" ;;
+    esac
+  done
 }
 
 # The topic for alarms that older versions of rdk made in each region, with a stack of the
