@@ -3222,6 +3222,10 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 - **Each line has its Region**, so that a kind whose numbers are elsewhere, such as CloudFront's, can join.
 - **Names and numbers only**, as in the alarms. Nothing on the page shows a log.
 - **A dashboard has no Region**, so its name has to be free in the account.
+- **A dashboard that exists already is never taken over.** AWS makes and changes one by the same call, and does not say that there was one, so Terraform would replace it.
+  The pipeline asks AWS first (`check-dashboards.sh`), in the plan of a pull request and in the one right before an apply, and stops if there is one that the state does
+  not have. Only AWS's answer that there is none counts as free. The message says to find out whose it is, and not to delete it. It can also be left from a deployment
+  that stopped before its state was saved. The README's steps for a deployment by hand have the check too.
 - **`RolesVersion` is 25.** Both roles may read dashboards with the environment's names, and the apply role may write and delete them. The provider in use gives
   them no tags, so the name holds them. None may be listed. `DeployPolicy` is at 4,257 of 6,144 characters at the longest names, and `roles.yaml` at 41,477 of
   51,200 bytes. The inline policies of the apply role and the policy for reading are as they were.
@@ -3237,7 +3241,9 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 **Residual risk / still open.**
 
 - **Not tested in AWS yet.**
-- **A dashboard that someone made by hand with the same name is replaced**, as AWS makes and changes one by the same call, and does not say that there was one.
+- **A dashboard that someone makes between the check and the apply is replaced.** That is seconds, or longer if Terraform has much to make first, as the dashboard comes last.
+- **The check does not look at Terraform of your own.** A dashboard made there replaces one of the same name.
+- **A plan needs the new roles** once a project adds its dashboard, as the check stops if it may not ask.
 - **Everyone who may see CloudWatch in the account sees the page**, with the names of the project's parts.
 - **The page changes only with a deployment.** What a person changes there stays until then.
 - **A graph can have 500 lines**, so 250 tables, which rdk does not count.

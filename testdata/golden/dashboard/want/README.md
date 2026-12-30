@@ -297,6 +297,10 @@ name. It is there in every Region. Whoever may see an account's CloudWatch sees 
 rdk decides what is on the page, and the next deployment undoes a change that someone makes there. For a page
 of your own, choose **Actions** and **Save dashboard as**, with a name that does not start as these do.
 
+A dashboard that exists already is never taken over. If AWS has one with a name that a plan would make, and
+Terraform's state does not have it, the deployment stops before it changes anything. Find out whose it is
+before you do anything to it.
+
 ## Bootstrap
 
 Each account needs the shared Terraform state bucket and the deployment roles
@@ -686,8 +690,16 @@ terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfback
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
-terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
+plans=$(mktemp -d)
+terraform plan "-out=$plans/plan" "-var-file=environments/$env.tfvars.json" "-var-file=$vars" &&
+  terraform show -json "$plans/plan" >"$plans/plan.json" &&
+  ../pipeline/check-dashboards.sh "$env" "$plans/plan.json" && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
+rm -r -- "$plans"
 ```
+
+`check-dashboards.sh` stops if AWS already has a dashboard of the name that Terraform would make, as
+Terraform would replace it. The plan is made for that check, and can hold sensitive values, so it is
+deleted at the end. Terraform then makes another, and asks before it applies that one.
 
 When it is done, go back to where you were:
 

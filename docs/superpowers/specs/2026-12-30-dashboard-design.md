@@ -17,6 +17,10 @@ There are no other fields. rdk decides what is on the page, as it does for the a
 - **Every environment has the page** (DD-9), under a name such as `jmail-core-prod-health`.
 - **The name has to be free in the whole account**, as a dashboard has no Region. So `rdk apply` finds two environments whose names would clash, also when
   their Regions differ.
+- **One that exists already is never taken over.** AWS makes and changes a dashboard by the same call, so Terraform would replace it without a word. The pipeline
+  asks AWS first (`check-dashboards.sh`): in the plan of a pull request, and in the plan right before an apply. If there is one that Terraform's state does not have,
+  it stops with nothing changed, and says to find out whose it is. It stops too if AWS does not answer, or refuses to. It looks only at the dashboard of `kind: dashboard`,
+  also when that gets a new name. One that somebody makes between the check and the apply is still replaced.
 
 ## The page
 

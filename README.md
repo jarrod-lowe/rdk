@@ -1732,6 +1732,8 @@ its definition:
 - **There is nothing to keep up to date.** What you add to the project is on the page after the same deployment.
 - **To open it,** see "Dashboard" in `rdk-managed/README.md`, which has its name in each environment.
 - **Do not change it in the console,** as the next deployment undoes that. Save a copy under another name there.
+- **A dashboard that exists already is never taken over.** If AWS has one with that name, the deployment stops. Find out whose it is, as another project
+  or a person may use it, and choose another name if so.
 - **It has names and numbers only,** and nothing of what your code logs. Whoever may see CloudWatch in the account can see it.
 - **It does not show** buckets, CDNs, user pools, AI models or modules of your own.
 - **A project can have one.** `rdk apply` refuses a second, and one in a project that has nothing to show.

@@ -50,4 +50,8 @@ name. It is there in every Region. Whoever may see an account's CloudWatch sees 
 
 rdk decides what is on the page, and the next deployment undoes a change that someone makes there. For a page
 of your own, choose **Actions** and **Save dashboard as**, with a name that does not start as these do.
+
+A dashboard that exists already is never taken over. If AWS has one with a name that a plan would make, and
+Terraform's state does not have it, the deployment stops before it changes anything. Find out whose it is
+before you do anything to it.
 `

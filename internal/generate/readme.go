@@ -785,7 +785,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp) string {
+func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp, hasDashboard bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -842,18 +842,32 @@ func deploySection(envs []naming.Environment, testLoginPools []string, published
 	b.WriteString("  \"-backend-config=region=$(jq -er --arg e \"$env\" '.environments[$e].region' \"$deployment\")\"\n")
 	b.WriteString("terraform workspace select -or-create \"$env\"\n")
 	settings := appsWithSettings(published)
+	files, first := "\"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"", ""
 	if len(settings) > 0 {
 		b.WriteString("settings=$(mktemp -d)\n")
-		b.WriteString("../pipeline/app-settings.sh \"$env\" \"$settings\" && terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\" \\\n")
-		b.WriteString("  \"-var-file=$settings/app_settings.tfvars.json\"\n")
-	} else {
-		b.WriteString("terraform apply \"-var-file=environments/$env.tfvars.json\" \"-var-file=$vars\"\n")
+		files += " \\\n  \"-var-file=$settings/app_settings.tfvars.json\""
+		first = "../pipeline/app-settings.sh \"$env\" \"$settings\" && "
+	}
+	if hasDashboard {
+		b.WriteString("plans=$(mktemp -d)\n")
+		b.WriteString(first + "terraform plan \"-out=$plans/plan\" " + files + " &&\n")
+		b.WriteString("  terraform show -json \"$plans/plan\" >\"$plans/plan.json\" &&\n")
+		first = "  ../pipeline/check-dashboards.sh \"$env\" \"$plans/plan.json\" && "
+	}
+	b.WriteString(first + "terraform apply " + files + "\n")
+	if hasDashboard {
+		b.WriteString("rm -r -- \"$plans\"\n")
 	}
 	b.WriteString("```\n\n")
 	if len(settings) > 0 {
 		b.WriteString("`app-settings.sh` gets the settings of the web apps, and checks them, before anything is changed.\n")
 		b.WriteString("Without the last file, Terraform forgets the settings that it keeps, and nothing else happens:\n")
 		b.WriteString("the next deployment then shows all of them as new.\n\n")
+	}
+	if hasDashboard {
+		b.WriteString("`check-dashboards.sh` stops if AWS already has a dashboard of the name that Terraform would make, as\n")
+		b.WriteString("Terraform would replace it. The plan is made for that check, and can hold sensitive values, so it is\n")
+		b.WriteString("deleted at the end. Terraform then makes another, and asks before it applies that one.\n\n")
 	}
 	b.WriteString("When it is done, go back to where you were:\n\n```sh\ncd -\n```\n")
 	if len(testLoginPools) > 0 {

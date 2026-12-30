@@ -508,7 +508,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("- An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged\n")
 	w("  Terraform could point one at another topic of the account that lets CloudWatch publish.\n")
 	w("- An alarm that something else made, with a name that fits and none of rdk's tags, can be changed.\n")
-	w("  So can such a dashboard, and it can be deleted too. A deployment that makes one with its name replaces it.\n")
+	w("  So can such a dashboard, and it can be deleted too. The pipeline stops before `kind: dashboard` replaces\n  one that is there. It does not look at a dashboard in Terraform of your own.\n")
 	w("- AWS cannot limit origin access controls and pricing plans to a project. The apply role could delete\n")
 	w("  another project's origin access control, but AWS refuses that while a distribution uses it, and the\n")
 	w("  role cannot change one. It could end another project's Free plan: that site keeps working, and is\n")

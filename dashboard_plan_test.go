@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/dashboard"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/testfile"
 )
 
 // dashboardModuleTests look at what the module makes of what the kinds give it.
@@ -341,4 +343,70 @@ func TestADashboardThroughItsProjectsChanges(t *testing.T) {
 		t.Errorf("there is still %v and %v", fake.alarms, fake.queues)
 	}
 	t.Logf("the actions that it takes: %v", fake.used)
+}
+
+// The check knows the project's dashboard by what terraform show says of the modules, so it is tried
+// on real plans too: with one in the project's own Terraform, which it leaves alone.
+func TestTheDashboardCheckOnRealPlans(t *testing.T) {
+	t.Parallel()
+	tf, dir, work := terraformBinary(t), t.TempDir(), goldenProject(t, "dashboard")
+	applyNew(t, work)
+	fake := &fakeQueues{queues: map[string]jsonMap{}, tags: map[string]jsonMap{}, policies: map[string]string{}, mappings: map[string]jsonMap{}, alarms: fakeAlarms{}, used: map[string]bool{}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	if err := os.CopyFS(filepath.Join(dir, "terraform", "modules", "dashboard"), dashboard.New().ModuleFS()); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "terraform")
+	project := func(name string) {
+		t.Helper()
+		writeFiles(t, root, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
+"variable":{"deployment":{"default":{"region":"ap-southeast-2"}}},
+"provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"skip_requesting_account_id":true,"max_retries":1}},
+"module":{"health":{"source":"./modules/dashboard","name":%q,"project":"demo","environment":"dev","shown":{}}, "own":{"source":"../own"}}}`, name)})
+	}
+	writeFiles(t, filepath.Join(dir, "own"), map[string]string{"main.tf": "resource \"aws_cloudwatch_dashboard\" \"this\" {\n  dashboard_name = \"theirs\"\n  dashboard_body = jsonencode({ widgets = [] })\n}\n"})
+	project("demo-dev-health")
+	initTerraform(t, tf, root)
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := terraformAt(server.URL, tf, root, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	// This aws has the dashboards that are in the file.
+	bin, there := t.TempDir(), filepath.Join(t.TempDir(), "there")
+	if err := testfile.Write(filepath.Join(bin, "aws"), []byte(`#!/bin/sh
+[ "$1 $2 $3 $4 $5" = "cloudwatch get-dashboard --region ap-southeast-2 --dashboard-name" ] || exit 9
+if grep -qx -- "$6" "`+there+`"; then echo '{}'; else echo "An error occurred (ResourceNotFound) when calling the GetDashboard operation: none" >&2; exit 254; fi
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []struct {
+		name, exists string
+		stops        bool
+	}{
+		{"demo-dev-health", "theirs", false},
+		{"demo-dev-health", "demo-dev-health", true},
+		{"demo-dev-other", "demo-dev-health", false}, // from here, the first is the project's own
+		{"demo-dev-other", "demo-dev-other", true},
+		{"demo-dev-health", "demo-dev-health", false},
+	} {
+		if s.name == "demo-dev-other" && len(fake.alarms) == 0 {
+			run("apply", "-input=false", "-no-color", "-auto-approve")
+		}
+		project(s.name)
+		plan := filepath.Join(t.TempDir(), "plan")
+		run("plan", "-input=false", "-no-color", "-out="+plan)
+		writeFiles(t, filepath.Dir(plan), map[string]string{"plan.json": run("show", "-json", plan)})
+		writeFiles(t, filepath.Dir(there), map[string]string{"there": s.exists + "\n"})
+		cmd := exec.Command("bash", filepath.Join(work, apply.ManagedDir, "pipeline", "check-dashboards.sh"), "dev", plan+".json")
+		cmd.Env = append(os.Environ(), "GITHUB_ACTIONS=", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != s.stops || strings.Contains(string(out), "has one of that name already") != s.stops {
+			t.Errorf("%s, and there is %s: %v\n%s", s.name, s.exists, err, out)
+		}
+	}
 }
