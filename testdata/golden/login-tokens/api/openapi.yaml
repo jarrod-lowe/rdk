@@ -3,8 +3,7 @@ info:
   title: Notes
   version: "1"
   description: Notes of the people who log in
-  # No email, as everybody can read the repository.
-  contact: { name: Acme, url: "https://acme.test/help", x-lint-ignore: contact-properties }
+  contact: { name: Acme, url: "https://acme.test/help" }
   license: { name: MIT, url: "https://opensource.org/license/mit" }
 servers: [{ url: "https://notes.acme.test" }]
 x-rdk-function: notes

@@ -695,8 +695,7 @@ info:
   title: Mail
   version: "1"
   description: Mail for the app
-  # No email, as everybody can read the repository.
-  contact: { name: Acme, url: "https://acme.test/help", x-lint-ignore: contact-properties }
+  contact: { name: Acme, url: "https://acme.test/help" }
   license: { name: MIT, url: "https://opensource.org/license/mit" }
 servers: [{ url: "https://mail.acme.test" }]
 tags: [{ name: threads, description: Conversations }]

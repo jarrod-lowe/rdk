@@ -2812,6 +2812,8 @@ one finding with `x-lint-ignore` and a reason.
   - `oas3-unused-component` does not see what `x-amazon-apigateway-any-method` uses. `rdk-used-component` is there instead.
   - `duplicate-paths` and `oas3-no-$ref-siblings` can find nothing in this vacuum. `rdk apply` refuses both mistakes.
   - `oas2-…` are for Swagger 2, which rdk does not take.
+  - `contact-properties` asks for an email address, and many repositories are public. `info-contact` still asks for a contact, and a name or a link
+    is enough.
 - **From the `owasp` set, what the user asked for:** a limit for each text and array in a request, a pattern for each text, objects in a request that
   take no unknown fields, and a reply 429. A `format`, an `enum` or a `const` does instead of a pattern, as each says what the text can be. Not
   `owasp-rate-limit`, as API Gateway sends no headers about a limit.
@@ -2824,13 +2826,11 @@ one finding with `x-lint-ignore` and a reason.
 - **Two rules are JavaScript**, in `config/vacuum-functions`, which vacuum runs itself. vacuum's JSONPath cannot ask whether the security of a call leads to
   a scheme with a login token, nor whether anything uses a component. They get no line numbers, so their messages name the call or the
   component. A project's own `.vacuum.yaml` can use them too.
-- **rdk's own examples keep the rules**: the README, the golden projects and the good document of the test. They leave out an email address with
-  `x-lint-ignore: contact-properties`, as rdk's users often have public repositories.
+- **rdk's own examples keep the rules**: the README, the golden projects and the good document of the test.
 
 **Residual risk / still open.**
 
 - **A path such as `/threads:modify` needs an `x-lint-ignore`** for `paths-kebab-case`, though rdk and AWS take it. The rule finds real mistakes in other paths.
-- **`contact-properties` asks for an email address.** A public repository can leave it out only with an `x-lint-ignore`.
 - **`no-unnecessary-combinator` refuses an `allOf` of one schema.** OpenAPI 3.0 has no other way to put a description beside a `$ref`, and 3.1 has.
 - **A 403 or 401 of AWS's own has a short body that is not in the project's format**, whatever the document says.
 - **A new version of vacuum can have new rules.** They are off until somebody adds them, as the list is written out.

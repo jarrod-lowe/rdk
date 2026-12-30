@@ -10,10 +10,10 @@ rules:
   #   duplicate-paths and      can find nothing in this version of vacuum. rdk apply refuses
   #   oas3-no-$ref-siblings    both mistakes.
   #   oas2-...                 are for Swagger 2, which rdk does not take.
+  #   contact-properties       asks for an email address, which a public repository may not want.
   allof-conflicts: error
   camel-case-properties: error
   component-description: error
-  contact-properties: error
   description-duplication: error
   duplicated-entry-in-enum: error
   info-contact: error

@@ -439,7 +439,6 @@ var openAPIMistakes = map[string]openAPIMistake{
 	"allof-conflicts":                    {from: "    Word: {", to: "    Both: { allOf: [{ type: object, properties: { a: { type: string } } }, { type: object, properties: { a: { type: integer } } }] }\n    Word: {"},
 	"camel-case-properties":              {from: "        size: {", to: "        all_words: { type: integer, example: 3 }\n        size: {"},
 	"component-description":              {from: "type: object, description: A fault,", to: "type: object,"},
-	"contact-properties":                 {from: "{ name: Support,", to: "{"},
 	"description-duplication":            {from: "description: Its id,", to: "description: A trace,"},
 	"duplicated-entry-in-enum":           {from: "enum: [red, blue]", to: "enum: [red, red]"},
 	"info-contact":                       {from: "  contact: { name: Support, url: \"https://mail.test/help\", email: help@mail.test }\n", to: ""},
@@ -580,9 +579,10 @@ var goodOpenAPI = []openAPIMistake{
 	{from: "{ operationId: other }", to: `{ operationId: other, summary: Whatever is left, tags: [others], responses: { "204": { description: Fine }, "429": { $ref: "#/components/responses/Problem" }, "403": { $ref: "#/components/responses/Problem" } } }`},
 	// One of two checks.
 	{from: "security: [{ login: [api] }]", to: "security: [{ login: [api] }, { aws: [] }]"},
+	// A repository that anyone can read may not want an address.
+	{from: ", email: help@mail.test", to: ""},
 	// Each place that x-lint-ignore can be in.
 	{from: `  contact: { name: Support, url: "https://mail.test/help", email: help@mail.test }` + "\n", to: "  x-lint-ignore: info-contact\n"},
-	{from: ", email: help@mail.test", to: ", x-lint-ignore: contact-properties"},
 	{from: `  license: { name: MIT, url: "https://opensource.org/license/mit" }` + "\n", to: "  x-lint-ignore: [info-license, info-contact]\n"},
 	{from: `servers: [{ url: "https://mail.test", description: Production }]` + "\n", to: "x-lint-ignore: oas3-api-servers\n"},
 	{from: "    Word: {", to: "    Lost: { type: integer, description: Lost, example: 1, x-lint-ignore: rdk-used-component }\n    Word: {"},

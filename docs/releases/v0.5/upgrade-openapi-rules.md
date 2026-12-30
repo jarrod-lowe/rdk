@@ -2,7 +2,7 @@
 
   All of [vacuum](https://github.com/daveshanley/vacuum)'s rules for OpenAPI 3 that can work with rdk are now errors. So are some of its rules from OWASP, and some of rdk's own. Most documents need this:
 
-  - A description, a `contact`, a `license`, `servers` and `tags`. A description of each component, parameter and request's body, no two of them the same. One tag for each call, and a summary. `contact` has a name, a URL and an email address: to leave out the address, put `x-lint-ignore: contact-properties` beside the others.
+  - A description, a `contact`, a `license`, `servers` and `tags`. A description of each component, parameter and request's body, no two of them the same. One tag for each call, and a summary. In `contact`, a name or a link is enough.
   - An example of each schema and of each body, which fits.
   - A reply 403 for each call, as AWS gives it to a caller who may not make the call. A reply 401 too for a call with a login token. A reply 429 with a schema. `4XX` or `default` alone is no longer enough.
   - What is in each reply 200, 201 or 202. A type for each field, and `items` for each array. A `pattern`, a `format`, an `enum` or a `const` for each text, also in replies.
