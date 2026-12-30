@@ -412,7 +412,7 @@ stack_state() {
   fi
   case $out in
     REVIEW_IN_PROGRESS) STACK_STATE=missing ;;
-    ROLLBACK_COMPLETE) die "the stack $2 in $1 failed to create; delete it (aws cloudformation delete-stack --region $1 --stack-name $2) and run again" ;;
+    ROLLBACK_COMPLETE) die "the stack $2 in $1 failed to create. Its events say why (aws cloudformation describe-stack-events --region $1 --stack-name $2), and its parameter RepositoryId, if it has one, says whose it is. If it is this project's, or the account's stack for rdk, delete it (aws cloudformation delete-stack --region $1 --stack-name $2), and run this again" ;;
     *_FAILED | *_IN_PROGRESS) die "the stack $2 in $1 is in the state $out; wait for it, or fix it, and run again" ;;
     *) STACK_STATE=present ;;
   esac
@@ -1116,7 +1116,7 @@ check_internet_uses_zone() {
   fi
   [ -n "$DNS_ANSWER" ] ||
     die "the internet knows no name servers for $ZONE_NAME, so nothing in the zone $ZONE_ID would be found. Add an NS record for $ZONE_NAME where the domain above it is kept, or at its registrar, with: $(printf '%s' "$ZONE_SERVERS" | tr '\n' ' ')"
-  both=$(comm -12 <(printf '%s\n' "$DNS_ANSWER") <(printf '%s\n' "$ZONE_SERVERS")) || die "cannot compare the name servers of $ZONE_NAME"
+  both=$(LC_ALL=C comm -12 <(printf '%s\n' "$DNS_ANSWER") <(printf '%s\n' "$ZONE_SERVERS")) || die "cannot compare the name servers of $ZONE_NAME"
   [ -n "$both" ] ||
     die "the internet uses other name servers for $ZONE_NAME than the zone $ZONE_ID has, so nothing in it would be found. The internet has: $(printf '%s' "$DNS_ANSWER" | tr '\n' ' '). The zone has: $(printf '%s' "$ZONE_SERVERS" | tr '\n' ' '). Another zone may be the one in use, here or in another account"
   if [ "$DNS_ANSWER" != "$ZONE_SERVERS" ]; then

@@ -445,7 +445,7 @@ stack_state() {
   fi
   case $out in
     REVIEW_IN_PROGRESS) STACK_STATE=missing ;;
-    ROLLBACK_COMPLETE) die "the stack $2 in $1 failed to create; delete it (aws cloudformation delete-stack --region $1 --stack-name $2) and run again" ;;
+    ROLLBACK_COMPLETE) die "the stack $2 in $1 failed to create. Its events say why (aws cloudformation describe-stack-events --region $1 --stack-name $2), and its parameter RepositoryId, if it has one, says whose it is. If it is this project's, or the account's stack for rdk, delete it (aws cloudformation delete-stack --region $1 --stack-name $2), and run this again" ;;
     *_FAILED | *_IN_PROGRESS) die "the stack $2 in $1 is in the state $out; wait for it, or fix it, and run again" ;;
     *) STACK_STATE=present ;;
   esac

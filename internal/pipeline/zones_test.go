@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -86,6 +87,8 @@ func TestTheDeploymentVariableHasTheZones(t *testing.T) {
 			map[string]any{"main": zone{"type": "route53", "zone_id": "Z7", "role": "", "names": names(signIn)}}, "", nil},
 		"no id":                  {map[string]depZone{"main": ownZone("", signIn)}, map[string]string{"DnsZoneIds": "none"}, "", nil, nil, "", []string{"does not know the zone of dns_zones.main", "bootstrap.sh"}},
 		"an older stack":         {map[string]depZone{"main": ownZone("", signIn)}, nil, "", nil, nil, "", []string{"bootstrap.sh"}},
+		"a zone called none":     {map[string]depZone{"none": ownZone("")}, map[string]string{"DnsZoneIds": "none"}, "", nil, map[string]any{"none": zone{"type": "route53", "zone_id": "", "role": "", "names": zone{}}}, "", nil},
+		"and with a name":        {map[string]depZone{"none": ownZone("", signIn)}, map[string]string{"DnsZoneIds": "none"}, "", nil, nil, "", []string{"does not know the zone of dns_zones.none"}},
 		"no id, and none used":   {map[string]depZone{"main": ownZone("")}, map[string]string{"DnsZoneIds": "none"}, "", nil, map[string]any{"main": zone{"type": "route53", "zone_id": "", "role": "", "names": zone{}}}, "", nil},
 		"rdk's roles":            {map[string]depZone{"far": farZone("", signInFar)}, nil, dnsStackDoc(nil), nil, map[string]any{"far": zone{"type": "by-role", "zone_id": "Z0FAR", "role": zoneReader, "names": names(signInFar)}}, zoneWriter, nil},
 		"roles of one's own":     {map[string]depZone{"far": farZone("Z5", signInFar)}, nil, "", nil, map[string]any{"far": zone{"type": "by-role", "zone_id": "Z5", "role": zoneReader, "names": names(signInFar)}}, zoneWriter, nil},
@@ -311,6 +314,39 @@ func TestBootstrapCheckDomainNames(t *testing.T) {
 	}
 }
 
+// IAM takes minutes to use a role's new policy, also that of a role elsewhere.
+func TestBootstrapCheckWaitsForTheRolesOfAZone(t *testing.T) {
+	t.Parallel()
+	at := func(age time.Duration) string {
+		return time.Now().Add(-age).UTC().Format("2006-01-02T15:04:05.000000+00:00")
+	}
+	for n, c := range map[string]struct {
+		created, updated, job string
+		waits                 bool
+	}{
+		"just updated": {at(48 * time.Hour), at(time.Minute), "apply", true}, "just made": {at(time.Minute), "", "apply", true},
+		"long ago": {at(48 * time.Hour), at(time.Hour), "apply", false}, "no time": {"", "", "apply", false}, "a plan": {at(time.Minute), "", "plan", false},
+	} {
+		s := newSandbox(t, sample())
+		s.setZones(map[string]depZone{"far": farZone("", signInFar)})
+		own := stackDoc("CREATE_COMPLETE", "1508062318", testRolesHash, map[string]string{"CertificateNames": signInFar, "DnsReadRoles": zoneReader, "DnsWriteRoles": zoneWriter})
+		s.setStack(strings.Replace(own, `"StackStatus"`, `"CreationTime": "2020-01-01T00:00:00Z", "StackStatus"`, 1))
+		far := dnsStackDoc(nil)
+		if c.created != "" {
+			far = strings.Replace(far, `"StackStatus"`, `"CreationTime": "`+c.created+`", "StackStatus"`, 1)
+		}
+		if c.updated != "" {
+			far = strings.Replace(far, `"StackStatus"`, `"LastUpdatedTime": "`+c.updated+`", "StackStatus"`, 1)
+		}
+		s.set("FAKE_DNS_STACK=" + s.write("far.json", far))
+		s.fake("sleep", "#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\n")
+		code, out := s.run("check-bootstrap.sh", "dev", c.job)
+		if code != 0 || strings.Contains(s.log(), "sleep ") != c.waits || strings.Contains(out, "stack rdk-dns-dns-read changed") != c.waits {
+			t.Errorf("%s: exit %d:\n%s\n%s", n, code, out, s.log())
+		}
+	}
+}
+
 // change is one resource change of a plan. A side that is nil is not there.
 func change(address, typ string, before, after map[string]any, actions ...string) string {
 	b, _ := json.Marshal(map[string]any{"address": address, "type": typ, "change": map[string]any{"actions": actions, "before": before, "after": after}})
@@ -483,18 +519,26 @@ func TestCheckDeletionsKeepsALoginName(t *testing.T) {
 			stops bool
 			says  string
 		}{
-			"added":                   {[]string{pool(typ, "ACTIVE", "", signIn, "update"), change(loginDomain, dt, nil, domain("ours", signIn), "create")}, true, signIn + ", of the pool"},
-			"only the domain":         {[]string{pool(typ, "ACTIVE", "", "", "no-op"), change(loginDomain, dt, nil, domain("ours", signIn), "create")}, true, signIn},
-			"its pool is not known":   {[]string{pool(typ, "ACTIVE", "", "", "update"), change(loginDomain, dt, nil, domain("", signIn), "create")}, true, signIn},
-			"only the passkeys":       {[]string{pool(typ, "ACTIVE", "", signIn, "update")}, true, signIn},
-			"changed":                 {[]string{pool(typ, "ACTIVE", signIn, "in.example.com", "update"), change(loginDomain, dt, domain("ours", signIn), domain("ours", "in.example.com"), "delete", "create")}, true, "in.example.com and " + signIn},
-			"removed":                 {[]string{pool(typ, "ACTIVE", signIn, "", "update"), change(loginDomain, dt, domain("ours", signIn), nil, "delete")}, true, signIn},
-			"the pool is new":         {[]string{pool(typ, "ACTIVE", "", signIn, "create"), change(loginDomain, dt, nil, domain("", signIn), "create")}, false, ""},
-			"not protected":           {[]string{pool(typ, "INACTIVE", "", signIn, "update"), change(loginDomain, dt, nil, domain("ours", signIn), "create")}, false, ""},
-			"another pool's":          {[]string{pool(typ, "ACTIVE", "", "", "no-op"), change("module.staff.aws_cognito_user_pool_domain.name[0]", dt, nil, domain("", signIn), "create")}, false, ""},
-			"unchanged":               {[]string{pool(typ, "ACTIVE", signIn, signIn, "update"), change(loginDomain, dt, domain("ours", signIn), domain("ours", signIn), "no-op")}, false, ""},
-			"another setting of it":   {[]string{pool(typ, "ACTIVE", signIn, signIn, "no-op"), change(loginDomain, dt, domain("ours", signIn), domain("ours", signIn), "update")}, false, ""},
-			"an address of Cognito's": {[]string{pool(typ, "ACTIVE", "", "", "no-op"), change(loginDomain, dt, nil, domain("ours", "acme-dev-people"), "create")}, false, ""},
+			"added":                         {[]string{pool(typ, "ACTIVE", "", signIn, "update"), change(loginDomain, dt, nil, domain("ours", signIn), "create")}, true, signIn + ", of the pool"},
+			"only the domain":               {[]string{pool(typ, "ACTIVE", "", "", "no-op"), change(loginDomain, dt, nil, domain("ours", signIn), "create")}, true, signIn},
+			"its pool is not known":         {[]string{pool(typ, "ACTIVE", "", "", "update"), change(loginDomain, dt, nil, domain("", signIn), "create")}, true, signIn},
+			"only the passkeys":             {[]string{pool(typ, "ACTIVE", "", signIn, "update")}, true, signIn},
+			"changed":                       {[]string{pool(typ, "ACTIVE", signIn, "in.example.com", "update"), change(loginDomain, dt, domain("ours", signIn), domain("ours", "in.example.com"), "delete", "create")}, true, "in.example.com and " + signIn},
+			"removed":                       {[]string{pool(typ, "ACTIVE", signIn, "", "update"), change(loginDomain, dt, domain("ours", signIn), nil, "delete")}, true, signIn},
+			"the pool is new":               {[]string{pool(typ, "ACTIVE", "", signIn, "create"), change(loginDomain, dt, nil, domain("", signIn), "create")}, false, ""},
+			"not protected":                 {[]string{pool(typ, "INACTIVE", "", signIn, "update"), change(loginDomain, dt, nil, domain("ours", signIn), "create")}, false, ""},
+			"a retry, as the domain failed": {[]string{pool(typ, "ACTIVE", signIn, signIn, "no-op"), change(loginDomain, dt, nil, domain("ours", signIn), "create")}, false, ""},
+			"and the pool changes too":      {[]string{pool(typ, "ACTIVE", signIn, signIn, "update"), change(loginDomain, dt, nil, domain("", signIn), "create")}, false, ""},
+			"another name than passkeys'":   {[]string{pool(typ, "ACTIVE", signIn, signIn, "no-op"), change(loginDomain, dt, domain("ours", signIn), domain("ours", signIn), "no-op"), change("module.people.aws_cognito_user_pool_domain.more", dt, nil, domain("ours", "in.example.com"), "create")}, true, "in.example.com"},
+			// Only rdk's own module says that nobody can have used the name without these.
+			"given up, never made":      {[]string{pool(typ, "ACTIVE", signIn, "", "update")}, typ == ordinaryPoolType, signIn},
+			"another, first never made": {[]string{pool(typ, "ACTIVE", signIn, "in.example.com", "update"), change(loginDomain, dt, nil, domain("ours", "in.example.com"), "create")}, typ == ordinaryPoolType, signIn},
+			"given up, an address left": {[]string{pool(typ, "ACTIVE", signIn, "", "update"), change(recordAt, "aws_route53_record", recordOf("Z1", signIn, "A"), nil, "delete")}, true, signIn},
+			"given up, a domain left":   {[]string{pool(typ, "ACTIVE", signIn, "", "update"), change("aws_cognito_user_pool_domain.x", dt, domain("theirs", signIn), domain("theirs", signIn), "no-op")}, true, signIn},
+			"another pool's":            {[]string{pool(typ, "ACTIVE", "", "", "no-op"), change("module.staff.aws_cognito_user_pool_domain.name[0]", dt, nil, domain("", signIn), "create")}, false, ""},
+			"unchanged":                 {[]string{pool(typ, "ACTIVE", signIn, signIn, "update"), change(loginDomain, dt, domain("ours", signIn), domain("ours", signIn), "no-op")}, false, ""},
+			"another setting of it":     {[]string{pool(typ, "ACTIVE", signIn, signIn, "no-op"), change(loginDomain, dt, domain("ours", signIn), domain("ours", signIn), "update")}, false, ""},
+			"an address of Cognito's":   {[]string{pool(typ, "ACTIVE", "", "", "no-op"), change(loginDomain, dt, nil, domain("ours", "acme-dev-people"), "create")}, false, ""},
 		} {
 			s := newSandbox(t, sample())
 			code, out := s.run("check-deletions.sh", "dev", s.write("p.json", planOf(c.plan...)))
@@ -509,10 +553,28 @@ func TestCheckDeletionsKeepsALoginName(t *testing.T) {
 	}
 }
 
+// Somebody deleted the domain by hand: people had passkeys for it.
+func TestCheckDeletionsSeesADomainThatWasDeletedByHand(t *testing.T) {
+	t.Parallel()
+	side := func(rp string) map[string]any {
+		return map[string]any{"id": "ours", "type_name": "AWS::Cognito::UserPool", "properties": `{"DeletionProtection": "ACTIVE"}`, "desired_state": `{"WebAuthnRelyingPartyID": "` + rp + `"}`}
+	}
+	plan := planOf(change("module.people.aws_cloudcontrolapi_resource.pool", cloudControlType, side(signIn), side(""), "update"))
+	drift := change("module.people.aws_cognito_user_pool_domain.own[0]", "aws_cognito_user_pool_domain", map[string]any{"domain": signIn}, nil, "delete")
+	for text, stops := range map[string]bool{plan: false, strings.Replace(plan, `"resource_changes"`, `"resource_drift": [`+drift+`], "resource_changes"`, 1): true} {
+		s := newSandbox(t, sample())
+		if code, out := s.run("check-deletions.sh", "dev", s.write("p.json", text)); (code != 0) != stops {
+			t.Errorf("exit %d, want it to stop: %v\n%s", code, stops, out)
+		}
+	}
+}
+
 func TestPlanSummaryOfALoginName(t *testing.T) {
 	t.Parallel()
 	const dt = "aws_cognito_user_pool_domain"
 	there := change("module.people.aws_cognito_user_pool.pool", ordinaryPoolType, map[string]any{"id": "ours", "deletion_protection": "INACTIVE"}, map[string]any{"id": "ours", "deletion_protection": "INACTIVE"}, "no-op")
+	named := map[string]any{"id": "ours", "deletion_protection": "ACTIVE", "web_authn_configuration": []any{map[string]any{"relying_party_id": signIn}}}
+	retried := change("module.people.aws_cognito_user_pool.pool", ordinaryPoolType, named, named, "no-op")
 	made := change(loginDomain, dt, nil, map[string]any{"domain": signIn, "user_pool_id": "ours"}, "create")
 	gone := []string{
 		change("module.old.aws_route53_record.x", "aws_route53_record", recordOf("Z1", signIn, "A"), nil, "delete"),
@@ -523,7 +585,7 @@ func TestPlanSummaryOfALoginName(t *testing.T) {
 	for n, c := range map[string]struct {
 		plan []string
 		want bool
-	}{"a pool that is there": {[]string{there, made}, true}, "a new pool": {[]string{made}, false}, "what a name needs goes": {gone, false}} {
+	}{"a pool that is there": {[]string{there, made}, true}, "a retry": {[]string{retried, made}, false}, "a new pool": {[]string{made}, false}, "what a name needs goes": {gone, false}} {
 		s := newSandbox(t, sample())
 		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", planOf(c.plan...)))
 		if code != 0 || strings.Contains(out, warning) != c.want || strings.Contains(out, "resources of your own") || strings.Contains(out, signIn) {

@@ -327,3 +327,33 @@ func (d Deployment) CheckRoom() []diag.Diagnostic {
 	}
 	return out
 }
+
+// CheckRoleStacks reports two pairs of roles that dns-roles.sh would make in one stack: it is named
+// after the role that reads, without its signs. Neither IAM nor CloudFormation lets two names in one
+// account differ only in capitals. Roles of the owner's own, with a zone_id, are in no such stack.
+func (d Deployment) CheckRoleStacks() []diag.Diagnostic {
+	type first struct{ read, write, says string }
+	stacks := map[string]first{}
+	var out []diag.Diagnostic
+	for _, envName := range sortedKeys(d.Environments) {
+		zones := d.Environments[envName].DNSZones
+		for _, name := range sortedKeys(zones) {
+			z := zones[name]
+			arn := strings.Split(z.ReadRole, ":")
+			if z.Type != ZoneByRole || z.ZoneID != "" || len(arn) != 6 {
+				continue
+			}
+			stack := bootstrap.DNSRolesStack(z.ReadRole)
+			key := arn[4] + " " + strings.ToLower(stack)
+			was, there := stacks[key]
+			if !there {
+				stacks[key] = first{z.ReadRole, z.WriteRole, fmt.Sprintf("the zone %q in %q", name, envName)}
+			} else if was.read != z.ReadRole || was.write != z.WriteRole {
+				out = append(out, diag.Diagnostic{Code: diag.CodeDeploymentZoneRole, File: d.File, Field: "environments." + envName + ".dns_zones." + name + ".read_role",
+					Summary: fmt.Sprintf("the roles would be in the stack %s, and so would the other pair, of %s", stack, was.says),
+					Hint:    "name the same two roles in both places, or give each pair a read_role that differs in its letters or digits; or, with roles of your own, give the zone_id"})
+			}
+		}
+	}
+	return out
+}

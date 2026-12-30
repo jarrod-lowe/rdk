@@ -713,7 +713,7 @@ zone_id_from_roles_stack() {
   ids=$(aws cloudformation describe-stacks --region "$(deploy_get "$1" region)" --stack-name "$stack" --output json |
     jq -r '[.Stacks[0].Parameters[]? | select(.ParameterKey == "DnsZoneIds") | .ParameterValue][0] // ""') ||
     die "cannot read the ids of the zones in the roles stack $stack"
-  zone_id_found=$(printf '%s' "$ids" | jq -Rr --arg z "$2" 'split(",")[] | split("=") | select(.[0] == $z) | .[1]')
+  zone_id_found=$(printf '%s' "$ids" | jq -Rr --arg z "$2" 'split(",")[] | split("=") | select(length == 2 and .[0] == $z) | .[1]')
   [[ $zone_id_found =~ ^(Z[A-Z0-9]+)?$ ]] || die "the roles stack $stack has a malformed DnsZoneIds"
   [ -n "$zone_id_found" ] || [ "$3" = 0 ] ||
     die "the roles stack $stack does not know the zone of dns_zones.$2 of environment $1, so nothing can be planned or deployed: an administrator must run rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch, which finds it"

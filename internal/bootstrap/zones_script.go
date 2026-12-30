@@ -127,7 +127,7 @@ check_internet_uses_zone() {
   fi
   [ -n "$DNS_ANSWER" ] ||
     die "the internet knows no name servers for $ZONE_NAME, so nothing in the zone $ZONE_ID would be found. Add an NS record for $ZONE_NAME where the domain above it is kept, or at its registrar, with: $(printf '%s' "$ZONE_SERVERS" | tr '\n' ' ')"
-  both=$(comm -12 <(printf '%s\n' "$DNS_ANSWER") <(printf '%s\n' "$ZONE_SERVERS")) || die "cannot compare the name servers of $ZONE_NAME"
+  both=$(LC_ALL=C comm -12 <(printf '%s\n' "$DNS_ANSWER") <(printf '%s\n' "$ZONE_SERVERS")) || die "cannot compare the name servers of $ZONE_NAME"
   [ -n "$both" ] ||
     die "the internet uses other name servers for $ZONE_NAME than the zone $ZONE_ID has, so nothing in it would be found. The internet has: $(printf '%s' "$DNS_ANSWER" | tr '\n' ' '). The zone has: $(printf '%s' "$ZONE_SERVERS" | tr '\n' ' '). Another zone may be the one in use, here or in another account"
   if [ "$DNS_ANSWER" != "$ZONE_SERVERS" ]; then

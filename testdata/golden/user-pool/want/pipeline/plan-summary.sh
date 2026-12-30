@@ -185,12 +185,16 @@ jq -r --arg env "$name" --arg first "$first" --argjson sources "$sources" --argj
   def logins_deleted: [.resource_changes[]? | select(.type == "aws_cognito_user_pool_domain" and (.change.actions | index("delete")))
     | "`\(.address | shown_address)`"];
   # A pool that is there now and gets a domain name for its login pages. Taking one away is above.
+  # If its passkeys are for that name already, an earlier deployment stopped before it was made.
   def module_of: sub("\\.?[a-z0-9_]+\\.[A-Za-z0-9_-]+(\\[[^\\]]*\\])?$"; "");
+  def passkeys:
+    first((try (if has("web_authn_configuration") then .web_authn_configuration[0].relying_party_id
+                else .desired_state | fromjson | .WebAuthnRelyingPartyID end | strings) catch empty), "");
   def logins_named:
-    [pools | select(.change.before != null and (.change.actions | index("delete") | not)) | {mod: (.address | module_of), id: (.change.before.id // "")}] as $there
+    [pools | select(.change.before != null and (.change.actions | index("delete") | not)) | {mod: (.address | module_of), id: (.change.before.id // ""), was: (.change.before | passkeys), will: (.change.after // {} | passkeys)}] as $there
     | [.resource_changes[]? | select(.type == "aws_cognito_user_pool_domain" and .change.actions == ["create"] and (.change.after.domain | strings | contains(".")))
-      | (.address | module_of) as $mod | (.change.after.user_pool_id // "") as $id
-      | select(any($there[]; if $id == "" then .mod == $mod else .id == $id end))
+      | (.address | module_of) as $mod | (.change.after.user_pool_id // "") as $id | .change.after.domain as $name
+      | select(any($there[]; (if $id == "" then .mod == $mod else .id == $id end) and (.was == $name and .will == $name | not)))
       | "`\(.address | shown_address)`"];
   def listed: (.[:20] | join(", ")) + (if length > 20 then " and \(length - 20) more" else "" end);
   own_deleted as $own

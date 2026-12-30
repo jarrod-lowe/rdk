@@ -105,7 +105,7 @@ check_internet_uses_zone() {
   fi
   [ -n "$DNS_ANSWER" ] ||
     die "the internet knows no name servers for $ZONE_NAME, so nothing in the zone $ZONE_ID would be found. Add an NS record for $ZONE_NAME where the domain above it is kept, or at its registrar, with: $(printf '%s' "$ZONE_SERVERS" | tr '\n' ' ')"
-  both=$(comm -12 <(printf '%s\n' "$DNS_ANSWER") <(printf '%s\n' "$ZONE_SERVERS")) || die "cannot compare the name servers of $ZONE_NAME"
+  both=$(LC_ALL=C comm -12 <(printf '%s\n' "$DNS_ANSWER") <(printf '%s\n' "$ZONE_SERVERS")) || die "cannot compare the name servers of $ZONE_NAME"
   [ -n "$both" ] ||
     die "the internet uses other name servers for $ZONE_NAME than the zone $ZONE_ID has, so nothing in it would be found. The internet has: $(printf '%s' "$DNS_ANSWER" | tr '\n' ' '). The zone has: $(printf '%s' "$ZONE_SERVERS" | tr '\n' ' '). Another zone may be the one in use, here or in another account"
   if [ "$DNS_ANSWER" != "$ZONE_SERVERS" ]; then
@@ -223,6 +223,8 @@ def problem:
   ) // "";
 def account: split(":")[4];
 def role_name: split("/")[-1];
+# The name of a pair's stack, which internal/bootstrap has too (DNSRolesStack).
+def stack_name: "rdk-dns-" + (role_name | gsub("[^A-Za-z0-9]"; "-"));
 def role_path: "/" + (split("/")[1:-1] | map(. + "/") | add // "");
 # Every zone of every environment that the template can make the roles for.
 def uses: [.environments | to_entries[] | .key as $e | .value as $x | $x | zones[]
@@ -304,6 +306,8 @@ main() {
   [ "$VALUE" != 0 ] || die "the deployment $DEPLOYMENT has no zone of the type by-role without a zone_id, so there are no roles for this to make"
   deployment '[pairs[] | .read, .write] | group_by(.) | map(select(length > 1) | .[0]) | join(", ")'
   [ -z "$VALUE" ] || die "a role is in more than one pair of read_role and write_role: $VALUE. Each zone needs a pair of its own, and each pair two roles of its own"
+  deployment '[pairs[] | .read] | group_by([account, (stack_name | ascii_downcase)]) | map(select(length > 1) | join(" and ")) | join("; ")'
+  [ -z "$VALUE" ] || die "two pairs of roles would have one stack, as the names of the roles that read differ only in signs or capitals: $VALUE. Give one of them another name in rdk/deployments/$DEPLOYMENT.yaml"
   deployment '[pairs[] | select((.read | account) != (.write | account)) | .read + " and " + .write] | join("; ")'
   [ -z "$VALUE" ] || die "a pair of roles is in two accounts, and both have to be in the zone's: $VALUE"
 
@@ -331,10 +335,10 @@ main() {
     pair=$VALUE
     read_role=$(printf '%s' "$pair" | jq -r .read)
     write_role=$(printf '%s' "$pair" | jq -r .write)
+    stack=$(jq -rn --arg read "$read_role" "$ZONES \$read | stack_name") || die "cannot name the stack for $read_role"
     environments=$(printf '%s' "$pair" | jq -r '.environments | join(", ")')
     domains=$(printf '%s' "$pair" | jq -r '.domains[]')
     names=$(printf '%s' "$pair" | jq -r '.names[]')
-    stack=rdk-dns-$(printf '%s' "${read_role##*/}" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')
     log ""
     log "== $stack in $region: checking =="
     zone=
@@ -360,7 +364,7 @@ main() {
       state=$(printf '%s' "$out" | jq -er .StackStatus) || die "unexpected output from the AWS CLI for the stack $stack"
       case $state in
         REVIEW_IN_PROGRESS) state=missing ;;
-        ROLLBACK_COMPLETE) die "the stack $stack in $region failed to create; delete it (aws cloudformation delete-stack --region $region --stack-name $stack) and run again" ;;
+        ROLLBACK_COMPLETE) die "the stack $stack in $region failed to create. Its events say why (aws cloudformation describe-stack-events --region $region --stack-name $stack), and its parameter RepositoryId says whose it is. If it is this project's, delete it (aws cloudformation delete-stack --region $region --stack-name $stack), and run this again" ;;
         *_FAILED | *_IN_PROGRESS) die "the stack $stack in $region is in the state $state; wait for it, or fix it, and run again" ;;
         *)
           state=present

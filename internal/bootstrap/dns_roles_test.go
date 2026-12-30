@@ -297,6 +297,10 @@ func TestDNSRolesScript(t *testing.T) {
 		"roles of one's own":        {func(d map[string]any) { zone(d, "dev")["zone_id"] = "Z1"; zone(d, "prod")["zone_id"] = "Z1" }, good, allow, nil, 1, []string{"no roles for this to make"}, nil},
 		"one of one's own":          {func(d map[string]any) { zone(d, "dev")["zone_id"] = "Z1" }, good, allow, nil, 0, []string{"used by:  prod of"}, []string{"login.test."}},
 		"a role in two pairs":       {func(d map[string]any) { zone(d, "dev")["write_role"] = dnsWrite + "2" }, good, allow, nil, 1, []string{"more than one pair", dnsRead}, nil},
+		"two pairs, one stack": {func(d map[string]any) {
+			zone(d, "dev")["read_role"], zone(d, "dev")["write_role"] = "arn:aws:iam::333333333333:role/dns.read", dnsWrite+"2"
+		}, good, allow, nil, 1, []string{"would have one stack", dnsRead, "role/dns.read"}, nil},
+		"a stack that failed": {nil, good, allow, []rule{{match: "describe-stacks", out: `{"StackStatus":"ROLLBACK_COMPLETE"}`}}, 1, []string{"describe-stack-events", "RepositoryId", "If it is this project's"}, nil},
 		"a pair in two accounts": {func(d map[string]any) {
 			delete(sub(d, "environments", "dev"), "dns_zones")
 			zone(d, "prod")["write_role"] = "arn:aws:iam::444444444444:role/w"

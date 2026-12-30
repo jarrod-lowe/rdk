@@ -7,6 +7,10 @@
 #
 # So it is with a domain name for the login pages of such a pool, if the pool is there now: to
 # add, change or take away the name also stops the passkeys, as they belong to the name.
+# A deployment that failed can have left a pool whose passkeys are for a name that it never got.
+# Then to give the pool that name changes nothing for anyone. Nor does another name, or none, if
+# the pool is one that rdk made, and nothing of the first name was made: no domain, and no address,
+# which comes after the domain. A pool of your own can have passkeys that are used elsewhere.
 #
 # It fails for a CloudFront distribution too, unless it has the tag rdk:deletable already.
 # AWS refuses the apply role to delete another one, but Terraform first ends its pricing plan
@@ -46,10 +50,12 @@ found=$(jq -nr '
   input
   | if (.format_version | type) == "string" then . else error("not a plan") end
   | (.resource_changes // [] | list | map(.change.actions |= list)) as $all
+  # What somebody changed or deleted outside Terraform since the last deployment.
+  | (.resource_drift // [] | list) as $drift
   | [$all[]
       | select(.type == "aws_cognito_user_pool"
           or (.type == "aws_cloudcontrolapi_resource" and .change.before.type_name == "AWS::Cognito::UserPool"))
-      | {address, goes: goes, id: (.change.before.id // ""), protection: protection, there: (.change.before != null),
+      | {address, type, goes: goes, id: (.change.before.id // ""), protection: protection, there: (.change.before != null),
          was: passkeys(.change.before // {}), will: passkeys(.change.after // .change.before // {})}
       | select(.protection != "INACTIVE")] as $pools
   | [$pools[] | select(.goes)
@@ -64,11 +70,16 @@ found=$(jq -nr '
       | "\($login.change.before.domain | tostring | shown), which is \($login.address | shown)"
         + (if .protection == "ACTIVE" then "" else " (the plan does not say if its pool is protected)" end)],
     [$pools[] | select(.there and (.goes | not)) | . as $pool
+      | (.was != "" and .type == "aws_cloudcontrolapi_resource"
+          and ([$all[], $drift[] | .type as $type | .change.before | objects
+              | select(($type == "aws_cognito_user_pool_domain" and .domain == $pool.was)
+                  or ($type == "aws_route53_record" and (.type | IN("A", "AAAA")) and (.name | strings | ascii_downcase | rtrimstr(".")) == $pool.was))] == [])) as $unused
       | ([$all[] | select(.type == "aws_cognito_user_pool_domain" and .change.actions != ["no-op"] and .change.before.domain != .change.after.domain)
           | ([.change.before, .change.after | objects | .user_pool_id | strings]) as $of
           | select(if $of == [] then (.address | module_of) == ($pool.address | module_of) else $pool.id != "" and ($of | index([$pool.id])) != null end)
+          | select((.change.before == null and ($unused or (.change.after.domain == $pool.was and $pool.was == $pool.will))) | not)
           | .change.before.domain, .change.after.domain | strings | select(contains("."))]
-        + (if .was != .will then [.was, .will | select(. != "")] else [] end)
+        + (if .was != .will and ($unused | not) then [.was, .will | select(. != "")] else [] end)
         | unique) as $names
       | select($names != [])
       | ($names | map(shown) | join(" and ")) + ", of the pool \(.address | shown)"

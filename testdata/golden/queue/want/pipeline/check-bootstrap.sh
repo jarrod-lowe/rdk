@@ -255,6 +255,7 @@ fi
 
 # The roles that dns-roles.sh made for a zone have a list of names too, for all the environments
 # that use them. With roles of the owner's own, which have a zone_id beside them, nothing can say.
+far_stacks=()
 dns_rows=$(jq -r --arg e "$name" '[.environments[]] as $all | .environments[$e].dns_zones // {} | to_entries[]
   | select(.value.type == "by-role" and .value.zone_id == "") | .value as $z
   | [.key, $z.read_role, $z.write_role, ([$z.names[]] | join(",") | if . == "" then "-" else . end),
@@ -271,6 +272,7 @@ while IFS=$'\t' read -r zone read_role write_role zone_names all_names <&3; do
     *) ;;
   esac
   read_dns_roles_stack "$name" "$zone" "$read_role" "$role"
+  far_stacks+=("$dns_stack" "$dns_stack_json")
   far_names=$(printf '%s' "$dns_stack_json" | jq -r --arg want "$zone_names" --arg all "$all_names" --arg write "${write_role##*/}" --arg id "$want_repository_id" '
     ([.Stacks[0].Parameters[] | {(.ParameterKey): .ParameterValue}] | add) as $have
     | if $have.RepositoryId != $id or $have.WriteRoleName != $write then "!"
@@ -406,8 +408,12 @@ fi
 # go back and forth meanwhile. The stack says when its last change began, which
 # is a minute or so before it ended.
 settle=360
+# age_of <describe-stacks JSON> sets age to the seconds since that change, or to nothing sensible.
+age_of() {
+  age=$(printf '%s' "$1" | jq -r '.Stacks[0] | (.LastUpdatedTime // .CreationTime // "") | try ((.[0:19] + "Z") | fromdate | now - . | floor) catch ""') || age=
+}
 if [ "$job" = apply ] && { [ -n "$want_permissions$extra" ] || [ "$(jq -r --arg e "$name" '[.environments[$e].dns_zones // {} | .[].names[]] | length' "$deployment_json")" != 0 ]; }; then
-  age=$(printf '%s' "$stack_json" | jq -r '.Stacks[0] | (.LastUpdatedTime // .CreationTime // "") | try ((.[0:19] + "Z") | fromdate | now - . | floor) catch ""') || age=
+  age_of "$stack_json"
   if ! [[ $age =~ ^[0-9]{1,10}$ ]]; then
     notice "cannot tell when the roles stack $stack last changed (the CLI's answer has no time, or one in the future): waiting $settle seconds, in case IAM does not use its permissions yet"
     sleep "$settle"
@@ -416,6 +422,17 @@ if [ "$job" = apply ] && { [ -n "$want_permissions$extra" ] || [ "$(jq -r --arg 
     sleep "$((settle - age))"
   fi
 fi
+# The same for the roles of zones elsewhere. Without a time this does not wait, as their stack is
+# seldom changed, and a deployment that comes too early changes nothing in the zone.
+set -- ${far_stacks[@]+"${far_stacks[@]}"}
+while [ "$job" = apply ] && [ "$#" -gt 1 ]; do
+  age_of "$2"
+  if [[ $age =~ ^[0-9]{1,10}$ ]] && [ "$age" -lt "$settle" ]; then
+    notice "the stack $1 changed $age seconds ago: waiting $((settle - age)) seconds, as IAM takes some minutes to use the new permissions of its roles"
+    sleep "$((settle - age))"
+  fi
+  shift 2
+done
 
 # The hash is the stack's own report of the template it was deployed from;
 # CloudFormation does not return a template as it was sent, so the text cannot

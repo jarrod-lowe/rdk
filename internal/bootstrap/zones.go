@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -104,6 +105,14 @@ func zoneParameters(e Environment) []parameter {
 		{"DnsZoneArns", list(arns, noZoneARN(part))},
 		{"DnsZoneIds", list(ids, noZoneIDs)},
 	}
+}
+
+var notInStackName = regexp.MustCompile("[^A-Za-z0-9]")
+
+// DNSRolesStack is the name of the stack that dns-roles.sh makes for a pair of roles, by the ARN
+// of the one that reads. The script and the pipeline's lib.sh have the same.
+func DNSRolesStack(readRole string) string {
+	return "rdk-dns-" + notInStackName.ReplaceAllString(readRole[strings.LastIndex(readRole, "/")+1:], "-")
 }
 
 // webOwn, planOwn and applyOwn are the lengths of the policies that hold an environment's

@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"encoding/json"
 	"maps"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -300,6 +301,20 @@ func TestScriptRefusesMalformedZones(t *testing.T) {
 		r := runWith(t, options{deployments: []fakeDeployment{theDeployment(t, func(d map[string]any) { putZones(d, zones...); spoil(d) })}, args: []string{"--allow-new"}})
 		if r.code == 0 || !strings.Contains(r.stderr, want) || strings.Contains(r.calls, "deploy ") {
 			t.Errorf("exit %d, want %q:\n%s", r.code, want, r.stderr)
+		}
+	}
+}
+
+// comm stops if its input is not in the order of its own locale, and a Mac's is not C's.
+func TestTheScriptsSortInOneOrder(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{"what both have": scriptDNS, "dns-roles.sh": dnsRolesScript()} {
+		for _, line := range strings.Split(text, "\n") {
+			for _, m := range regexp.MustCompile(`(\S+ )?\b(comm -|sort -u)`).FindAllStringSubmatch(line, -1) {
+				if m[1] != "LC_ALL=C " && !strings.HasSuffix(m[1], "(LC_ALL=C ") {
+					t.Errorf("%s: %q does not say LC_ALL=C: %s", name, m[2], line)
+				}
+			}
 		}
 	}
 }

@@ -326,7 +326,7 @@ func TestScriptFailsLoudly(t *testing.T) {
 		}, "Throttling", "", false},
 		{"stack failed to create", []rule{
 			{match: statusCall, out: "ROLLBACK_COMPLETE"},
-		}, "failed to create; delete it (aws cloudformation delete-stack --region ap-southeast-2 --stack-name rdk-terraform-state) and run again", "", false},
+		}, "failed to create. Its events say why (aws cloudformation describe-stack-events --region ap-southeast-2 --stack-name rdk-terraform-state)", "", false},
 		{"stack update rollback failed", []rule{
 			{match: statusCall, out: "UPDATE_ROLLBACK_FAILED"},
 		}, "UPDATE_ROLLBACK_FAILED", "", false},
