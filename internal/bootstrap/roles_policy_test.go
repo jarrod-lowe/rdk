@@ -367,13 +367,14 @@ const (
 
 	// A profile is in the model's region, and AWS makes up the end of its ARN.
 	// So does an API's, and there is no account in it. callARN is how that of a call starts.
-	apisARN    = "arn:aws:apigateway:us-east-1::/apis"
-	apiARN     = apisARN + "/a1b2c3d4e5"
-	apiTags    = "arn:aws:apigateway:us-east-1::/tags/arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fapis%2Fa1b2c3d4e5"
-	callARN    = "arn:aws:execute-api:us-east-1:111111111111:a1b2c3d4e5"
-	profileARN = "arn:aws:bedrock:us-west-2:111111111111:application-inference-profile/abc123def456"
-	modelARN   = "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
-	crossARN   = "arn:aws:bedrock:us-west-2:111111111111:inference-profile/us.example.model-v1:0"
+	apisARN     = "arn:aws:apigateway:us-east-1::/apis"
+	apiNamesARN = "arn:aws:apigateway:us-east-1::/domainnames"
+	apiARN      = apisARN + "/a1b2c3d4e5"
+	apiTags     = "arn:aws:apigateway:us-east-1::/tags/arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fapis%2Fa1b2c3d4e5"
+	callARN     = "arn:aws:execute-api:us-east-1:111111111111:a1b2c3d4e5"
+	profileARN  = "arn:aws:bedrock:us-west-2:111111111111:application-inference-profile/abc123def456"
+	modelARN    = "arn:aws:bedrock:us-west-2::foundation-model/cohere.rerank-v3-5:0"
+	crossARN    = "arn:aws:bedrock:us-west-2:111111111111:inference-profile/us.example.model-v1:0"
 
 	// A user pool's ARN has only an id too, and the account. For making one, AWS has none.
 	poolARN  = "arn:aws:cognito-idp:us-east-1:111111111111:userpool/us-east-1_AbCdEfGhI"
@@ -425,8 +426,8 @@ func (c policyCase) requests() []request {
 // what exists already has only the resource's own.
 func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
-	// (measured), whoever's the API is.
-	api := r.action == "apigateway:POST" && (r.resource == apisARN || strings.HasSuffix(r.resource, "/stages"))
+	// (measured), whoever's the API is. A name of an API's own is taken to be as an API (not measured).
+	api := r.action == "apigateway:POST" && (r.resource == apisARN || r.resource == apiNamesARN || strings.HasSuffix(r.resource, "/stages"))
 	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter"}, r.action) {
 		return r
 	}
@@ -786,7 +787,22 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"replace an API with a document that rdk did not read", false, "apigateway:PUT", apiARN, own},
 		{"create an API from one", false, "apigateway:PUT", apisARN, send},
 		{"make other things in API Gateway", false, "apigateway:POST apigateway:PUT apigateway:PATCH apigateway:DELETE", "arn:aws:apigateway:us-east-1::/restapis", made},
-		{"make a domain name", false, "apigateway:POST", "arn:aws:apigateway:us-east-1::/domainnames", made},
+		// A name of an API's own (DD-69). The one that makes it has no name in its ARN.
+		{"make a name for an API", true, "apigateway:POST", apiNamesARN, send},
+		{"change a name, and delete it", true, "apigateway:PATCH apigateway:DELETE", apiNamesARN + "/api.example.com", own},
+		{"say which API a name leads to, change that and end it", true, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiNamesARN + "/api.example.com/apimappings/abc", own},
+		{"make a name untagged", false, "apigateway:POST", apiNamesARN, none},
+		{"make a name with only one tag", false, "apigateway:POST", apiNamesARN, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"make a name for another project", false, "apigateway:POST", apiNamesARN, tags("RequestTag", "other", "dev")},
+		{"make a name for another environment", false, "apigateway:POST", apiNamesARN, tags("RequestTag", "acme", "prod")},
+		{"change another project's name", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiNamesARN + "/api.example.com", other},
+		{"change another environment's name", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiNamesARN + "/api.example.com", sibling},
+		{"change a name that nobody tagged", false, "apigateway:POST apigateway:PATCH apigateway:DELETE", apiNamesARN + "/api.example.com", none},
+		{"take another project's name", false, "apigateway:PATCH", apiNamesARN + "/api.example.com", merge(other, send)},
+		{"give its name to another project", false, "apigateway:PATCH", apiNamesARN + "/api.example.com", merge(own, tags("RequestTag", "other", "dev"))},
+		{"lead another project's name to its API", false, "apigateway:POST", apiNamesARN + "/api.example.com/apimappings", other},
+		{"let another account use a name", false, "apigateway:UpdateDomainNamePolicy apigateway:PUT", apiNamesARN + "/api.example.com", own},
+		{"make the role that AWS needs for a name, which bootstrap.sh does", false, "iam:CreateServiceLinkedRole", "arn:aws:iam::111111111111:role/aws-service-role/ops.apigateway.amazonaws.com/AWSServiceRoleForAPIGateway", merge(own, send)},
 		{"change the account's settings, such as the role for logs", false, "apigateway:PATCH", "arn:aws:apigateway:us-east-1::/account", own},
 		{"make a key for an API", false, "apigateway:POST apigateway:GET", "arn:aws:apigateway:us-east-1::/apikeys", made},
 		{"call an API", false, "execute-api:Invoke execute-api:ManageConnections", callARN + "/$default/GET/x", own},
@@ -1437,7 +1453,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
 	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.
 	// Domain names (DD-55) took it to 8,200: three denials, of every role but those of zones, and of
-	// others' CDNs, as Cognito needs a permission that has no resource to name.)
+	// others' CDNs, as Cognito needs a permission that has no resource to name. Names for APIs (DD-69) took it
+	// to 8,308, with two ARNs.)
 	if total > 8500 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1464,7 +1481,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
-	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 43,559. The rest of the 51,200 is for what the definitions add: their permissions, their access, and who asks for each.
+	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 43,559. It was 44,045 when that was merged, and names for APIs (DD-69) to 44,288. The rest of the 51,200 is for what the definitions add: their permissions, their access, and who asks for each.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
@@ -1478,7 +1495,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 29, "9d94e5430f8c419c20e34a29d9c991e614ac4f061ffb5d138154caa054710692"
+	const version, hash = 36, "419eac5e3c6851578a99a5a7e98379695ef72b97c9c7ea63212f18791d6e42ca"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

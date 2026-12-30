@@ -133,8 +133,9 @@ func hashOf(b []byte) string {
 // that sends one (DD-60). Version 23's can neither make a dashboard nor read one (DD-62). Those of
 // versions before 26 do not let the tests in a browser log in with another project's test login (DD-63). Version
 // 26's know nothing of domain names: no certificate, no record and no role that reaches a zone
-// elsewhere (DD-55). Nothing here has the numbers from 18 to 22, 24, 27 and 28.
-const RolesVersion = 29
+// elsewhere (DD-55). Version 29's cannot give an API a name of its own (DD-69). Nothing here has
+// the numbers from 18 to 22, 24, 27, 28, and from 30 to 35.
+const RolesVersion = 36
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
@@ -225,6 +226,9 @@ type Spec struct {
 	// DNSZones is whether the project has a dns-zone. Then dns-roles.sh and its template are
 	// written, for a deployment file that reaches a zone by role.
 	DNSZones bool
+	// NameKinds is the kind of the definition that asks each zone for each name, by the zone's
+	// definition and the name as asked for: what a name needs beside its records differs.
+	NameKinds map[string]map[string]string
 }
 
 // Add writes the bootstrap files for every account the environments name into
