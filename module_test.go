@@ -1035,16 +1035,59 @@ var httpAPITests = map[string]string{
     error_message = "null turns the limit of an open call off"
   }
 `),
-	"openrole.tftest.hcl":    openFault("GET /open", `authorization = "AWS_IAM"`, "GET /open", ""),
-	"opentoken.tftest.hcl":   openFault("GET /open", `authorization = "JWT", pool = "people", scope = "demo/api"`, "GET /open", ""),
-	"openpool.tftest.hcl":    openFault("GET /open", `authorization = "NONE", pool = "people"`, "GET /open", ""),
-	"openscope.tftest.hcl":   openFault("GET /open", `authorization = "NONE", scope = "demo/api"`, "GET /open", ""),
-	"openany.tftest.hcl":     openFault("ANY /open", `authorization = "NONE"`, "ANY /open", ""),
-	"openrest.tftest.hcl":    openFault("GET /open/{path+}", `authorization = "NONE"`, "GET /open/{path+}", ""),
-	"openother.tftest.hcl":   openFault("GET /open", `authorization = "NONE"`, "GET /other", ""),
-	"opennoroute.tftest.hcl": openFault("GET /open", `authorization = "AWS_IAM"`, "GET /other", ""),
-	"openzero.tftest.hcl":    openFault("GET /open", `authorization = "NONE"`, "GET /open", "requests_per_second = 0"),
-	"openburst.tftest.hcl":   openFault("GET /open", `authorization = "NONE"`, "GET /open", "burst = 0"),
+	// Web pages open no call, and AWS itself answers a browser's check.
+	"pages.tftest.hcl": httpAPITest(`
+  variables {
+    pools  = { `+aPool+` }
+    routes = {
+      "GET /threads"   = { function = "mail", authorization = "AWS_IAM" }
+      "GET /{path+}"   = { `+loginRoute+` }
+      "PATCH /{path+}" = { `+loginRoute+` }
+    }
+    cors_origins         = ["https://app.example.com", "http://localhost:5173"]
+    cors_methods         = ["GET", "PATCH"]
+    cors_request_headers = ["authorization", "content-type"]
+    cors_reply_headers   = ["etag"]
+  }`, `
+  assert {
+    condition = length(aws_apigatewayv2_api.this.cors_configuration) == 1 && alltrue([for c in aws_apigatewayv2_api.this.cors_configuration :
+      c.allow_origins == toset(["https://app.example.com", "http://localhost:5173"]) && c.allow_methods == toset(["GET", "PATCH"]) &&
+      c.allow_headers == toset(["authorization", "content-type"]) && c.expose_headers == toset(["etag"]) && c.max_age == 7200 && c.allow_credentials != true
+    ])
+    error_message = "a browser is told something else"
+  }
+  assert {
+    condition     = { for key, r in aws_apigatewayv2_route.this : key => r.authorization_type } == { "GET /threads" = "AWS_IAM", "GET /{path+}" = "JWT", "PATCH /{path+}" = "JWT" }
+    error_message = "a call is open, or missing"
+  }
+`),
+	"nopages.tftest.hcl": httpAPITest(`
+  variables {
+    routes       = { "GET /{path+}" = { function = "mail", authorization = "AWS_IAM" } }
+    cors_methods = ["GET"]
+  }`, `
+  assert {
+    condition     = length(aws_apigatewayv2_api.this.cors_configuration) == 0
+    error_message = "a browser is told something, with no page"
+  }
+`),
+	// A route that takes the browser's check stops the plan, and so does a *. An open route for each
+	// method is refused as any other is.
+	"pagesany.tftest.hcl":     pagesFault("ANY /{path+}", "AWS_IAM", `"https://app.example.com"`, `"authorization"`),
+	"pagesoptions.tftest.hcl": pagesFault("OPTIONS /{path+}", "AWS_IAM", `"https://app.example.com"`, `"authorization"`),
+	"pagesopen.tftest.hcl":    pagesFault("GET /{path+}", "NONE", `"https://app.example.com"`, `"authorization"`),
+	"pagesorigin.tftest.hcl":  pagesFault("GET /{path+}", "AWS_IAM", `"https://*.example.com"`, `"authorization"`),
+	"pagesheader.tftest.hcl":  pagesFault("GET /{path+}", "AWS_IAM", `"https://app.example.com"`, `"*"`),
+	"openrole.tftest.hcl":     openFault("GET /open", `authorization = "AWS_IAM"`, "GET /open", ""),
+	"opentoken.tftest.hcl":    openFault("GET /open", `authorization = "JWT", pool = "people", scope = "demo/api"`, "GET /open", ""),
+	"openpool.tftest.hcl":     openFault("GET /open", `authorization = "NONE", pool = "people"`, "GET /open", ""),
+	"openscope.tftest.hcl":    openFault("GET /open", `authorization = "NONE", scope = "demo/api"`, "GET /open", ""),
+	"openany.tftest.hcl":      openFault("ANY /open", `authorization = "NONE"`, "ANY /open", ""),
+	"openrest.tftest.hcl":     openFault("GET /open/{path+}", `authorization = "NONE"`, "GET /open/{path+}", ""),
+	"openother.tftest.hcl":    openFault("GET /open", `authorization = "NONE"`, "GET /other", ""),
+	"opennoroute.tftest.hcl":  openFault("GET /open", `authorization = "AWS_IAM"`, "GET /other", ""),
+	"openzero.tftest.hcl":     openFault("GET /open", `authorization = "NONE"`, "GET /open", "requests_per_second = 0"),
+	"openburst.tftest.hcl":    openFault("GET /open", `authorization = "NONE"`, "GET /open", "burst = 0"),
 	// Nor can the document's own path be a call of the project's, with a check or without.
 	"documentget.tftest.hcl": reservedPath("GET"),
 	"documentany.tftest.hcl": reservedPath("ANY"),
@@ -1077,6 +1120,20 @@ func openFault(key, check, listed, limits string) string {
     pools       = { `+aPool+` }
     routes      = { "`+key+`" = { function = "mail", `+check+` } }
     open_routes = { "`+listed+`" = { `+limits+` } }
+  }
+  expect_failures = [aws_apigatewayv2_api.this]
+`, "")
+}
+
+// pagesFault is a module test in which a call of an API for web pages, a page or a header stops the plan.
+func pagesFault(key, check, origin, header string) string {
+	return httpAPITest(`
+  command = plan
+  variables {
+    routes               = { "`+key+`" = { function = "mail", authorization = "`+check+`" } }
+    cors_origins         = [`+origin+`]
+    cors_methods         = ["GET"]
+    cors_request_headers = [`+header+`]
   }
   expect_failures = [aws_apigatewayv2_api.this]
 `, "")
