@@ -144,7 +144,7 @@ func TestACallThatIsAddedGetsAFileOfItsOwn(t *testing.T) {
 func TestAValueForAVariable(t *testing.T) {
 	to := api(t, "core", everySort, "getThread")
 	to.Settings["where"] = map[string]any{"id": "email"}
-	out := generated(t, "smoke", to)
+	out := generated(t, "smoke", append(testLogins("tester"), to)...) // the value is the API's, whatever comes before it
 	if seed := out.seeds["deploy-tests/smoke/core_get_thread_call_test.go"]; strings.Count(seed, `"email"`) != 2 || strings.Contains(seed, `"a1"`) {
 		t.Errorf("the tests do not send the value:\n%s", seed)
 	}

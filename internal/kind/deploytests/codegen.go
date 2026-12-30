@@ -204,7 +204,7 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 		}
 		methods := taken{"unsigned": true, "withoutretry": true, "loggedinas": true} // the client's own
 		for _, call := range calls {
-			c := describeCall(call, doc, httpapi.Where(ctx.Connected[i].Settings))
+			c := describeCall(call, doc, httpapi.Where(apis[i].Settings))
 			c.apiData, c.Definition = api, d
 			c.Method, c.Base = methods.take(call.GoName, ""), names.take(api.Func+call.GoName, "", "Request")
 			api.Calls = append(api.Calls, c)
