@@ -43,12 +43,13 @@
     "dev": {
       "account": "123456789012",
       "account_name": "workloads-dev",
-      "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:555555555555:on-call",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
       "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "arn:aws:sns:ap-southeast-2:555555555555:on-call",
         "ApplyRoleName": "demo-dev-rdk-apply",
         "BoundaryPolicyName": "demo-dev-rdk-boundary",
         "DeployPolicyName": "demo-dev-rdk-deploy",
@@ -71,12 +72,13 @@
     "prod-eu": {
       "account": "210987654321",
       "account_name": "workloads-prod",
-      "alarm_topic": "arn:aws:sns:eu-west-1:210987654321:rdk-alarms",
+      "alarm_topic": "arn:aws:sns:eu-west-1:555555555555:on-call",
       "apply_role_arn": "arn:aws:iam::210987654321:role/demo-prod-eu-rdk-apply",
       "plan_role_arn": "arn:aws:iam::210987654321:role/demo-prod-eu-rdk-plan",
       "region": "eu-west-1",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "arn:aws:sns:eu-west-1:555555555555:on-call",
         "ApplyRoleName": "demo-prod-eu-rdk-apply",
         "BoundaryPolicyName": "demo-prod-eu-rdk-boundary",
         "DeployPolicyName": "demo-prod-eu-rdk-deploy",
@@ -99,12 +101,13 @@
     "prod-us": {
       "account": "210987654321",
       "account_name": "workloads-prod",
-      "alarm_topic": "arn:aws:sns:us-east-1:210987654321:rdk-alarms",
+      "alarm_topic": "arn:aws:sns:us-east-1:555555555555:on-call",
       "apply_role_arn": "arn:aws:iam::210987654321:role/demo-prod-us-rdk-apply",
       "plan_role_arn": "arn:aws:iam::210987654321:role/demo-prod-us-rdk-plan",
       "region": "us-east-1",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "arn:aws:sns:us-east-1:555555555555:on-call",
         "ApplyRoleName": "demo-prod-us-rdk-apply",
         "BoundaryPolicyName": "demo-prod-us-rdk-boundary",
         "DeployPolicyName": "demo-prod-us-rdk-deploy",

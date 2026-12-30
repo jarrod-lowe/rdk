@@ -95,6 +95,6 @@ variable "alarm" {
 
 variable "alarm_topic" {
   type        = string
-  default     = null
-  description = "ARN of the SNS topic that gets a message when an alarm goes off, and when it is over. A queue without a function has no alarms, and no use for it."
+  default     = ""
+  description = "ARN of the SNS topic that gets a message when an alarm goes off, and when it is over. Empty if there is none, and then an alarm tells nobody. A queue without a function has no alarms, and no use for it."
 }

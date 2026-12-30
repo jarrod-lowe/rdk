@@ -33,12 +33,13 @@
     "dev": {
       "account": "123456789012",
       "account_name": "workloads-dev",
-      "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
       "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "demo-dev-rdk-apply",
         "BoundaryPolicyName": "demo-dev-rdk-boundary",
         "DeployPolicyName": "demo-dev-rdk-deploy",
@@ -61,7 +62,7 @@
     "prod": {
       "account": "210987654321",
       "account_name": "workloads-prod",
-      "alarm_topic": "arn:aws:sns:us-east-1:210987654321:rdk-alarms",
+      "alarm_topic": "",
       "apply_role_arn": "arn:aws:iam::210987654321:role/demo-prod-rdk-apply",
       "plan_role_arn": "arn:aws:iam::210987654321:role/demo-prod-rdk-plan",
       "region": "us-east-1",
@@ -69,6 +70,7 @@
         "octocat"
       ],
       "stack_parameters": {
+        "AlarmTopic": "",
         "ApplyRoleName": "demo-prod-rdk-apply",
         "BoundaryPolicyName": "demo-prod-rdk-boundary",
         "DeployPolicyName": "demo-prod-rdk-deploy",
