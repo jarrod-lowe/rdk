@@ -131,6 +131,10 @@ var userPoolModuleTests = map[string]string{
     error_message = "the login address, the scopes or the client IDs are wrong"
   }
   assert {
+    condition     = output.client_scopes == { web = "openid demo/api" } && toset(split(" ", output.client_scopes["web"])) == aws_cognito_user_pool_client.this["web"].allowed_oauth_scopes
+    error_message = "the scopes that an app is told to ask for are not those that it may have"
+  }
+  assert {
     condition     = output.logout_addresses["web"] == "https://demo-dev-people.auth.ap-southeast-2.amazoncognito.com/logout?client_id=abc123&logout_uri=https%3A%2F%2Fapp.example.com%2F"
     error_message = "the logout address is wrong"
   }
@@ -632,5 +636,49 @@ func TestASecondUserPoolOfTheSameNameStopsTheDeployment(t *testing.T) {
 	fake.mu.Unlock()
 	if out, err := run("apply", "-auto-approve"); err != nil || len(fake.domains) != 1 || len(fake.pools) != 1 {
 		t.Errorf("it is still stopped: %v\n%s", err, out)
+	}
+}
+
+// A function that answers people's calls of an API can have the details of their pool: the API
+// needs the function and the pool, and the pool needs neither, so Terraform can order them.
+func TestAFunctionBehindAnAPIHasItsUserPool(t *testing.T) {
+	tf, err := exec.LookPath("terraform")
+	if err != nil {
+		if os.Getenv("RDK_REQUIRE_TOOLS") != "" {
+			t.Fatal("terraform is not installed")
+		}
+		t.Skip("terraform is not installed; CI installs it")
+	}
+	t.Parallel()
+	server := httptest.NewServer(newFakePools())
+	defer server.Close()
+	p := newDeployedProject(t, tf, server.URL, "demo", map[string]string{
+		"go.mod":        "module example.com/demo\n\ngo 1.26\n",
+		"rdk/core.yaml": "kind: http-api\nname: core\ndescription: d\nopenapi: api/openapi.yaml\n",
+		"rdk/me.yaml":   "kind: lambda\nname: me\ndescription: d\nconnections:\n  people: [{ apps: [web] }, { apps: [phone-app, web] }]\n",
+		"rdk/people.yaml": "kind: user-pool\nname: people\ndescription: d\nscopes: { api: Use it, admin: Run it }\nclients:\n" +
+			"  web: { description: d, return_to: [\"https://app.example.com/a\"], log_out_to: [\"https://app.example.com/\"], scopes: [api] }\n" +
+			"  phone-app: { description: d, return_to: [\"https://app.example.com/b\"], log_out_to: [\"https://app.example.com/\"] }\n",
+		"api/openapi.yaml": `openapi: 3.1.0
+info: { title: t, version: "1" }
+x-rdk-function: me
+security: [{ login: [api] }]
+components: { securitySchemes: { login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people } } }
+paths:
+  /me:
+    get: { operationId: getMe, responses: { "200": { description: d } } }
+`,
+		".rdk/build/me.zip": "not really a zip",
+	})
+	out, err := p.run(t, "plan.sh")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// The variables are not known before the deployment, as the pool's ID is not. What they are is
+	// in the tests of the pool's module and of what rdk apply writes.
+	for _, want := range []string{`module.core.aws_apigatewayv2_authorizer.this["people"]`, "module.me.aws_lambda_function.this", `module.people.aws_cognito_user_pool_client.this["phone-app"]`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the plan does not have %s:\n%s", want, out)
+		}
 	}
 }

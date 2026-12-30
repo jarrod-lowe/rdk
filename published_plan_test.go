@@ -169,7 +169,7 @@ func newDeployedProject(t *testing.T, tf, api, project string, files map[string]
 			"  accounts:\n    workloads-dev: \"123456789012\"\nenvironments:\n  dev: {region: ap-southeast-2}\n",
 	}, map[string]string{}
 	for name, text := range files {
-		if strings.HasPrefix(name, "rdk/") || strings.HasPrefix(name, schema.FetchedDir+"/") {
+		if strings.HasPrefix(name, "rdk/") || strings.HasPrefix(name, schema.FetchedDir+"/") || strings.HasPrefix(name, "api/") || name == "go.mod" {
 			definitions[name] = text
 		} else {
 			modules[name] = text

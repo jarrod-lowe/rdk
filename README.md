@@ -1081,6 +1081,34 @@ then logs them out of the page.
 A module of yours can have the pool's `issuer`, `login_url`, `client_ids`, `scopes`, `logout_addresses` and
 `passkey_addresses`, as it has the outputs of anything else. None of them is secret.
 
+### Give a function what an app needs
+
+A function can tell an app how to log people in, so that nobody copies addresses and IDs into the app. It connects to the pool,
+and names the apps. This is `rdk/clients.yaml`, for a function that answers a call of [an API](#give-functions-an-api):
+
+```yaml
+kind: lambda
+name: clients
+description: Tells an app how to connect
+connections:
+  people: [{ apps: [web, cli] }]
+```
+
+The function gets these variables, with the values of the environment that it is in:
+
+| Variable | What it is |
+| --- | --- |
+| `PEOPLE_ISSUER` | Who the pool's tokens are from |
+| `PEOPLE_LOGIN_URL` | The address of the login pages, with no slash after it |
+| `PEOPLE_WEB_CLIENT_ID`, `PEOPLE_CLI_CLIENT_ID` | The ID of each app that you named |
+| `PEOPLE_WEB_SCOPES`, `PEOPLE_CLI_SCOPES` | The scopes that the app can ask for, as it sends them at a login: `openid notes/api` |
+
+- **None of this is secret,** and the function may do nothing in the pool: it cannot see people, or change anything.
+- **The names begin with the pool's.** A dash in the name of a pool or an app is an underscore.
+- **They count towards the 4 KB** that Lambda allows for all variables of a function.
+- **A function cannot have a test login.** Only [the tests after a deployment](#let-the-tests-log-in) can.
+- **A module of yours can connect in the same way,** and gets the values in `var.people`, such as `var.people.web_client_id`.
+
 ### How long a login lasts
 
 Someone stays logged in for 30 days. That counts from the login, and using the app does not extend it. A policy can give another number by
