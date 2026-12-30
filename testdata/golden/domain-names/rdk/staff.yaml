@@ -1,0 +1,11 @@
+kind: user-pool
+name: staff
+description: The people who work here
+scopes: { admin: Read the accounts and close one }
+clients:
+  web:
+    description: The admin pages
+    return_to: [https://admin.example.net/callback]
+    log_out_to: [https://admin.example.net/]
+connections:
+  internal: [{ name: staff-login }]

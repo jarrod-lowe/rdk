@@ -31,6 +31,16 @@ type Environment struct {
 	Reviewers []string // never nil
 	// AlarmTopic is the ARN of the SNS topic that alarms go to, or empty if there is none.
 	AlarmTopic string
+	// DNSZones is what each zone is here, by the name of its definition. Never nil in a file.
+	DNSZones map[string]DNSZone
+}
+
+// DNSZone is what one zone is in one environment (DD-55). What a type does not have is empty.
+type DNSZone struct {
+	Type, Domain, ZoneID, ReadRole, WriteRole string
+	// Names is full names by the name asked for: in a file, those it gives, and in a
+	// Deployment, that of each name in use.
+	Names map[string]string
 }
 
 // File is one parsed, schema-validated deployment file. It has not been
@@ -64,7 +74,8 @@ type DeployedEnvironment struct {
 	Region      string
 	Reviewers   []string // never nil
 	AlarmTopic  string   // the ARN of the SNS topic for alarms, or empty if there is none
-	File        string   // repo-relative file that holds this data, for messages
+	DNSZones    map[string]DNSZone
+	File        string // repo-relative file that holds this data, for messages
 }
 
 // Deployment is where one deployment of the shared definitions runs, resolved

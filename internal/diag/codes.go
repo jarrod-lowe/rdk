@@ -188,6 +188,16 @@ const (
 	CodeDeploymentEnvironmentUnknown = "deployment-environment-unknown"
 	CodeDeploymentAlarmTopicRegion   = "deployment-alarm-topic-region"
 	CodeDeploymentAlarmTopicMissing  = "deployment-alarm-topic-missing"
+	CodeDeploymentZoneMissing        = "deployment-zone-missing"
+	CodeDeploymentZoneUnknown        = "deployment-zone-unknown"
+	CodeDeploymentZoneSettings       = "deployment-zone-settings"
+	CodeDeploymentZoneRole           = "deployment-zone-role"
+	CodeDeploymentZonePartition      = "deployment-zone-partition"
+	CodeDeploymentZoneNone           = "deployment-zone-none"
+	CodeDomainNameTwice              = "domain-name-twice"
+	CodeDomainNameUnknown            = "domain-name-unknown"
+	CodeDomainNameTooLong            = "domain-name-too-long"
+	CodeDomainNamesTooMany           = "domain-names-too-many"
 	CodeDeploymentMissingForOrigin   = "deployment-missing-for-origin"
 	CodeDeploymentIDsMissing         = "deployment-ids-missing"
 	CodeFieldMoved                   = "field-moved"
@@ -333,6 +343,8 @@ var all = []string{
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown, CodeDeploymentAlarmTopicRegion, CodeDeploymentAlarmTopicMissing,
+	CodeDeploymentZoneMissing, CodeDeploymentZoneUnknown, CodeDeploymentZoneSettings, CodeDeploymentZoneRole, CodeDeploymentZonePartition, CodeDeploymentZoneNone,
+	CodeDomainNameTwice, CodeDomainNameUnknown, CodeDomainNameTooLong, CodeDomainNamesTooMany,
 	CodeDeploymentMissingForOrigin, CodeDeploymentIDsMissing, CodeFieldMoved,
 	CodeFieldNotScalar, CodeInputValueOrRef, CodeInputNameReserved, CodeInputNameClash,
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown, CodeReferenceKind,
@@ -363,6 +375,7 @@ var warnings = map[string]bool{
 	CodeProductionUnreviewed:       true,
 	CodeMovesUnchecked:             true,
 	CodeDeploymentMissingForOrigin: true,
+	CodeDeploymentZoneNone:         true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
 	CodeGlacierRemovedEarly: true, CodeTableProvisioned: true,

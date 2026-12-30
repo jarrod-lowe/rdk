@@ -506,11 +506,22 @@ For a queue in custom Terraform, or a change to the kind:
 
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
-- **A domain name (W8).** The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
+- **A domain name (W8).** It is to come from a [`dns-zone`](#domain-names-what-is-left). The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
 - **Alarms, and a place on the dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so its alarms need a second topic there. The
   dashboard (DD-62) can show another Region already: the module of a `cdn` needs the output `dashboard`, and the dashboard's module a row for it.
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
+
+## Domain names: what is left
+
+`kind: dns-zone` (DD-55) gives a user pool a login address of its own. Not done:
+
+- **A live test in AWS.** It has to show whether a pool takes the name for its passkeys before the custom domain exists, whether the certificate in
+  `us-east-1` gets the project's tags, and how long Cognito holds an old certificate.
+- **`managed` zones (part 2)**, which `bootstrap.sh` makes.
+- **Names for HTTP APIs (part 3)**, and for CDNs after that.
+- **`by-hand`**, where rdk lists the records and waits; a script of the project's; NS and DNSSEC records in a parent zone; and moving a name to another zone.
+- **Names in `rdk explain`**, with where each full name came from.
 
 ## Alarms: what is left
 
@@ -723,7 +734,7 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 43,705 of the 51,200 bytes that CloudFormation takes inline (with vector buckets, DD-67), and the rest is for what definitions ask
+- **Room in the roles' template.** It is at 45,155 of the 51,200 bytes that CloudFormation takes inline (with domain names, DD-55, and vector buckets, DD-67), and the rest is for what definitions ask
   for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## TypeScript for AppSync
