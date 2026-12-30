@@ -7,38 +7,50 @@ paths:
     get:
       operationId: listThreads
       summary: The newest threads
-      parameters: [{ name: limit, in: query, schema: { type: integer, maximum: 100 }, example: 20 }]
-      responses: { "200": { description: The threads } }
+      parameters: [{ name: limit, in: query, description: How many, schema: { type: integer, minimum: 1, maximum: 100 }, example: 20 }]
+      responses:
+        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }
+        "403": { description: You may not }
   /v1/threads:modify:
     post:
       operationId: modifyThreads
       summary: Label threads
       requestBody:
+        description: The threads to label
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/Change" } } }
-      responses: { "204": { description: Done } }
+      responses:
+        "204": { description: Done }
+        "403": { description: You may not }
   /v1/threads/count:
     get:
       operationId: countThreads
       summary: How many threads there are
-      responses: { "200": { description: The number } }
+      responses:
+        "200": { description: The number, content: { application/json: { schema: { type: integer } } } }
+        "403": { description: You may not }
   /v1/threads/{id}:
     get:
       operationId: getThread
       summary: One thread
-      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
-      responses: { "200": { description: The thread } }
+      parameters: [{ name: id, in: path, required: true, description: The thread, schema: { type: string, maxLength: 64 }, example: a1 }]
+      responses:
+        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "404": { description: There is no such thread }
   /v1/labels:
     get:
       operationId: listLabels
       x-rdk-function: labels
       summary: Every label
-      responses: { "200": { description: The labels } }
+      responses:
+        "200": { description: The labels, content: { application/json: { schema: { type: array, items: { type: string } } } } }
+        "403": { description: You may not }
 components:
   schemas:
     Change:
       type: object
       required: [ids]
-      properties: { ids: { type: array, items: { type: string } } }
+      properties: { ids: { type: array, maxItems: 100, items: { type: string, maxLength: 64 } } }
+    Thread: { type: object, required: [subject], properties: { subject: { type: string } } }
   securitySchemes:
     aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }

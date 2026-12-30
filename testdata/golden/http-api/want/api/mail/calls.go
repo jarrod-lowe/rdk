@@ -37,10 +37,11 @@ type Calls interface {
 // ListThreadsRequest is a request to GET /v1/threads, checked against the API's document.
 type ListThreadsRequest struct {
 	Caller httpapi.Caller `json:"-"`
-	Limit  *int64
+	// How many
+	Limit *int64
 }
 
-// ListThreadsReply is an answer to GET /v1/threads: ListThreads200.
+// ListThreadsReply is an answer to GET /v1/threads: ListThreads200 or ListThreads403.
 type ListThreadsReply interface {
 	replyListThreads() httpapi.Reply
 }
@@ -49,12 +50,27 @@ type ListThreadsReply interface {
 //
 // The threads
 type ListThreads200 struct {
+	Body []Thread
 }
 
 func (r ListThreads200) replyListThreads() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.ListThreads200",
-		Status: 200,
+		Schema:      "reply.ListThreads200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// ListThreads403 is the answer 403 to GET /v1/threads.
+//
+// You may not
+type ListThreads403 struct {
+}
+
+func (r ListThreads403) replyListThreads() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.ListThreads403",
+		Status: 403,
 	}
 }
 
@@ -63,7 +79,7 @@ type CountThreadsRequest struct {
 	Caller httpapi.Caller `json:"-"`
 }
 
-// CountThreadsReply is an answer to GET /v1/threads/count: CountThreads200.
+// CountThreadsReply is an answer to GET /v1/threads/count: CountThreads200 or CountThreads403.
 type CountThreadsReply interface {
 	replyCountThreads() httpapi.Reply
 }
@@ -72,22 +88,38 @@ type CountThreadsReply interface {
 //
 // The number
 type CountThreads200 struct {
+	Body int64
 }
 
 func (r CountThreads200) replyCountThreads() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.CountThreads200",
-		Status: 200,
+		Schema:      "reply.CountThreads200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// CountThreads403 is the answer 403 to GET /v1/threads/count.
+//
+// You may not
+type CountThreads403 struct {
+}
+
+func (r CountThreads403) replyCountThreads() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.CountThreads403",
+		Status: 403,
 	}
 }
 
 // GetThreadRequest is a request to GET /v1/threads/{id}, checked against the API's document.
 type GetThreadRequest struct {
 	Caller httpapi.Caller `json:"-"`
-	Id     string
+	// The thread
+	Id string
 }
 
-// GetThreadReply is an answer to GET /v1/threads/{id}: GetThread200.
+// GetThreadReply is an answer to GET /v1/threads/{id}: GetThread200 or GetThread404.
 type GetThreadReply interface {
 	replyGetThread() httpapi.Reply
 }
@@ -96,22 +128,38 @@ type GetThreadReply interface {
 //
 // The thread
 type GetThread200 struct {
+	Body Thread
 }
 
 func (r GetThread200) replyGetThread() httpapi.Reply {
 	return httpapi.Reply{
-		Schema: "reply.GetThread200",
-		Status: 200,
+		Schema:      "reply.GetThread200",
+		Status:      200,
+		ContentType: "application/json", Body: r.Body,
+	}
+}
+
+// GetThread404 is the answer 404 to GET /v1/threads/{id}.
+//
+// There is no such thread
+type GetThread404 struct {
+}
+
+func (r GetThread404) replyGetThread() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.GetThread404",
+		Status: 404,
 	}
 }
 
 // ModifyThreadsRequest is a request to POST /v1/threads:modify, checked against the API's document.
 type ModifyThreadsRequest struct {
 	Caller httpapi.Caller `json:"-"`
-	Body   Change
+	// The threads to label
+	Body Change
 }
 
-// ModifyThreadsReply is an answer to POST /v1/threads:modify: ModifyThreads204.
+// ModifyThreadsReply is an answer to POST /v1/threads:modify: ModifyThreads204 or ModifyThreads403.
 type ModifyThreadsReply interface {
 	replyModifyThreads() httpapi.Reply
 }
@@ -126,5 +174,18 @@ func (r ModifyThreads204) replyModifyThreads() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ModifyThreads204",
 		Status: 204,
+	}
+}
+
+// ModifyThreads403 is the answer 403 to POST /v1/threads:modify.
+//
+// You may not
+type ModifyThreads403 struct {
+}
+
+func (r ModifyThreads403) replyModifyThreads() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.ModifyThreads403",
+		Status: 403,
 	}
 }

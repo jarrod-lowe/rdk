@@ -28,11 +28,13 @@ type Calls interface {
 // PrepareMessageRequest is a request to POST /types/{type}/accounts/{acct}/messages:prepare, checked against the API's document.
 type PrepareMessageRequest struct {
 	Caller httpapi.Caller `json:"-"`
-	Type   string
-	Acct   string
+	// What kind of message
+	Type string
+	// The account
+	Acct string
 }
 
-// PrepareMessageReply is an answer to POST /types/{type}/accounts/{acct}/messages:prepare: PrepareMessage204.
+// PrepareMessageReply is an answer to POST /types/{type}/accounts/{acct}/messages:prepare: PrepareMessage204 or PrepareMessage403.
 type PrepareMessageReply interface {
 	replyPrepareMessage() httpapi.Reply
 }
@@ -50,13 +52,27 @@ func (r PrepareMessage204) replyPrepareMessage() httpapi.Reply {
 	}
 }
 
+// PrepareMessage403 is the answer 403 to POST /types/{type}/accounts/{acct}/messages:prepare.
+//
+// You may not
+type PrepareMessage403 struct {
+}
+
+func (r PrepareMessage403) replyPrepareMessage() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.PrepareMessage403",
+		Status: 403,
+	}
+}
+
 // ResolveAddressesRequest is a request to POST /types/{type}/addresses:resolve, checked against the API's document.
 type ResolveAddressesRequest struct {
 	Caller httpapi.Caller `json:"-"`
-	Type   string
+	// What kind of message
+	Type string
 }
 
-// ResolveAddressesReply is an answer to POST /types/{type}/addresses:resolve: ResolveAddresses204.
+// ResolveAddressesReply is an answer to POST /types/{type}/addresses:resolve: ResolveAddresses204 or ResolveAddresses403.
 type ResolveAddressesReply interface {
 	replyResolveAddresses() httpapi.Reply
 }
@@ -71,5 +87,18 @@ func (r ResolveAddresses204) replyResolveAddresses() httpapi.Reply {
 	return httpapi.Reply{
 		Schema: "reply.ResolveAddresses204",
 		Status: 204,
+	}
+}
+
+// ResolveAddresses403 is the answer 403 to POST /types/{type}/addresses:resolve.
+//
+// You may not
+type ResolveAddresses403 struct {
+}
+
+func (r ResolveAddresses403) replyResolveAddresses() httpapi.Reply {
+	return httpapi.Reply{
+		Schema: "reply.ResolveAddresses403",
+		Status: 403,
 	}
 }

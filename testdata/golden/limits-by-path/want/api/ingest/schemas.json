@@ -11,15 +11,23 @@
     "reply.PrepareMessage204": {
       "type": "object"
     },
+    "reply.PrepareMessage403": {
+      "type": "object"
+    },
     "reply.ResolveAddresses204": {
+      "type": "object"
+    },
+    "reply.ResolveAddresses403": {
       "type": "object"
     },
     "request.PrepareMessage": {
       "properties": {
         "Acct": {
+          "maxLength": 64,
           "type": "string"
         },
         "Type": {
+          "maxLength": 64,
           "type": "string"
         }
       },
@@ -32,6 +40,7 @@
     "request.ResolveAddresses": {
       "properties": {
         "Type": {
+          "maxLength": 64,
           "type": "string"
         }
       },
