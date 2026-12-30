@@ -1226,12 +1226,9 @@ list them itself, or change their settings. React needs no settings: add it, and
 
 ### Publish it
 
-Name a bucket in the definition. The pipeline then puts the app there in each deployment, straight after Terraform:
+Name a bucket at the end of `rdk/web.yaml`. The pipeline then puts the app there in each deployment, straight after Terraform:
 
 ```yaml
-kind: typescript
-name: web
-description: The web app
 bucket: site-files
 keep_old_files_days: 30 # the default
 ```
