@@ -3355,7 +3355,7 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 - **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#in-prod-testing-tests-that-run-all-the-time).
 - **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work.
 - **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. How often is not known.
-- **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows how much is used, and by names what there is.
+- **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
 
 ---
 
