@@ -8,6 +8,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // codeChecks is what the kinds of the definitions ask for. The pipeline adds the
@@ -48,6 +49,21 @@ func typeScriptApps(defs []parse.Definition) []codecheck.TypeScriptApp {
 		}
 	}
 	slices.SortFunc(out, func(a, b codecheck.TypeScriptApp) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// publishedApps is the apps that the pipeline publishes to a bucket, sorted by name.
+func publishedApps(defs []parse.Definition) []schema.PublishedApp {
+	var out []schema.PublishedApp
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if t, ok := k.(kind.TypeScriptApp); ok {
+			if app, published := t.PublishedApp(d.Attrs); published {
+				out = append(out, app)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b schema.PublishedApp) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 

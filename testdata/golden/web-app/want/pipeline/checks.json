@@ -1,0 +1,18 @@
+{
+  "checks": [
+    "hook-check",
+    "markdown",
+    "secrets",
+    "shell",
+    "ts-lint",
+    "ts-test",
+    "ts-vuln",
+    "workflows"
+  ],
+  "typescript": [
+    {
+      "name": "web",
+      "settings": true
+    }
+  ]
+}
