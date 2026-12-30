@@ -371,7 +371,7 @@ func TestTheBoxIsClosed(t *testing.T) {
 	for _, tool := range []string{"docker", "podman"} {
 		s := boxRepo(t)
 		s.fakeBox(tool, "exit 0")
-		s.set("HTTPS_PROXY=http://user:" + "password@proxy", "GITHUB_TOKEN=planted", "FAKE_IMAGE=1")
+		s.set("HTTPS_PROXY=http://user:"+"password@proxy", "GITHUB_TOKEN=planted", "FAKE_IMAGE=1")
 		code, out := s.lib("read_apps; start_work; box_tool=" + tool + "\nmkdir \"$work/a\" \"$work/b\"; box \"$work/a\" \"$work/b\" yes x.mjs run\n")
 		if code != 0 {
 			t.Fatalf("%s: exit %d:\n%s", tool, code, out)
