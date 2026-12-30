@@ -477,7 +477,9 @@ what keeps failing. Not done:
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
 - **Delay (R24) and pausing (R25).** For events from a table (R20), see [Events](#events-what-is-left).
-- **A function that serves a queue and something else**, such as a schedule (R23).
+- **A schedule that calls a function** (R23). It would connect to the function as a queue does (DD-71), as `nightly: [{}]`, with nothing that has to be set
+  (`kind.FunctionConnector`).
+- **A function that serves a queue and something else**, such as a schedule.
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
   `kms:Decrypt`. SQS's default encryption needs neither.
@@ -723,7 +725,7 @@ hold the same values.
 
 - **The live test**, with the roles that rdk makes. A trial with other roles passed. The design has the list of what is not shown yet. If a permission is wrong,
   the roles change again, and everyone has to bootstrap again.
-- **Part 3: the queue's connection** (R20). A queue says which events it wants. The Terraform provider cannot make the subscriber, so that goes through
+- **Part 3: the queue's connection** (R20). A queue says which events it wants, beside its connection to its function (DD-71). The Terraform provider cannot make the subscriber, so that goes through
   Cloud Control, as user pools do in part.
 
 Part 2 left these for later:

@@ -218,7 +218,8 @@ global catalogue of typed connections to offers owned by kinds (spec:
 - **Declared exactly once, always by the consumer**, the resource that uses the
   target. **For a trigger that is its source** (the user's decision, 2026-12-25):
   the schedule, API, bucket or queue that starts the work names the function, as it is
-  the one that needs the function's ARN. One rule, so readers always know where to look:
+  the one that needs the function's ARN. (A queue does so under `connections` since DD-71, and its own kind says
+  what there is to set.) One rule, so readers always know where to look:
 
   ```yaml
   connections:
@@ -2546,7 +2547,7 @@ would let `dev` call `prod`.
 **Decision (the user's, 2026-12-29).** `kind: queue` is an SQS queue that gives its messages to a function, one at a time. A message
 that keeps failing is set aside alone. The design is `docs/superpowers/specs/2026-12-29-queue-design.md`.
 
-- **The queue names the function**, as an API does. One function can serve several queues, but not a queue and an API. How a kind
+- **The queue names the function**, as an API does. (Since DD-71 it connects to it.) One function can serve several queues, but not a queue and an API. How a kind
   calls a function is now in one place for both kinds (`kind.FunctionCaller`).
 - **The numbers for trying again are in a policy** (`policy/queue`), and a queue names a set of waits. A policy always applies: the default
   one waits 1, 5, 15 and 60 minutes. The list also sets the number of tries.
@@ -3444,6 +3445,45 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **The table's connection has not been in AWS yet.** The design lists what its live test has to show.
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
 - The rest is in the [backlog](backlog.md#events-what-is-left).
+
+## DD-71 — A queue connects to its function
+
+**Decision (the user's, 2026-12-31).** A queue names its function under `connections`, as every other use of another resource is named (DD-6). What is
+about how the function gets the messages is in that connection: `message`, `retry_policy`, `max_concurrent`, `messages_per_call` and `alarm_policy`.
+A schedule is to do the same, so this comes before it.
+
+```yaml
+kind: queue
+name: index-mail
+description: Emails that wait to be indexed
+connections:
+  indexer:
+    - message: { type: IndexJob }
+      retry_policy: patient
+```
+
+- **The calling kind says what there is to set,** and not the function's (`schema.Kind.CallFields`, `kind.FunctionConnector`). This is the one offer that
+  is not the target's. How often to try again is a matter of the queue, its policy has the names for it, and a function would have to know every kind that calls it.
+  The connection may have nothing to set at all: `nightly: [{}]` for a schedule.
+- **A function still offers itself to modules** (DD-23), with `profile: invoke` and a service. What a connection to a function can say so depends on who connects.
+- **A queue has one function at most,** and `rdk apply` refuses a second: SQS would share the messages out, and not give each to both.
+- **`policy/queue` does not change,** `defaults` included. A connection can name an entry of the policy about its own kind, as it could already of the policy
+  about its target (DD-64).
+- **Nothing that is deployed changes,** nor any Go code. The connection gives the queue no access: the queue's module takes what it needs of the
+  function from the function's outputs, as before. rdk's README now lists the connection at both ends.
+- **A function can still send to the queue that calls it.** Each connects to the other. That is no loop for Terraform, as the queue itself needs only
+  the function's timeout. A test has Terraform look for a loop there.
+- **The old fields are refused** (`field-moved`), with the same settings in the new form to copy. There is no compatibility mode.
+- **`live-updates` keeps `function`,** and an `http-api` names functions in its document. Neither hands over work: a function is there how the thing itself answers.
+
+**Not chosen.** Settings that the `lambda` kind offers, one set for each kind that calls (above). A connection from the function to the queue, as a trigger
+belongs to its source (DD-6). `kind: queue` with both forms, as then there are two places to look.
+
+**Residual risk / still open.**
+
+- **Every definition of a queue with a function has to be edited.** It is refused until then, and what is deployed stays as it is.
+- **A definition with a queue is no longer tested in the upgrade from the last release,** as that one cannot read it. The golden projects show that the Terraform is the same.
+- **`rdk explain` leaves out a connection with a mistake,** as it does for a table's. `rdk apply` reports it.
 
 ---
 

@@ -5,6 +5,22 @@
 (`2026-12-29-limited-credentials-design.md`) and what the HTTP API made for kinds that call functions
 (`2026-12-29-http-api-design.md`).
 
+**Changed on 31 December 2026 (DD-71):** the queue names its function under `connections`, and the settings that need a function are in that
+connection: `message`, `retry_policy`, `max_concurrent`, `messages_per_call` and `alarm_policy` (DD-47). What each means, its default, the policy and what is deployed did not
+change. The rest of this page has the first form. The definition below is now:
+
+```yaml
+kind: queue
+name: received
+description: Emails that ses-mail has handed over
+connections:
+  receive:
+    - message: { type: Delivery }
+      retry_policy: patient
+senders:
+  - rule: { default: ses-mail-test-to-jmail, prod: ses-mail-prod-to-jmail }
+```
+
 A kind, `queue`, holds messages and gives them to a function one at a time. A message that keeps failing is set aside alone.
 
 ## The definition
@@ -127,7 +143,7 @@ SQS has no deletion protection of its own, so the deploy role provides it. The r
 
 If someone removes or renames the definition without step 1, the deploy fails and both queues stay, with their messages. **The function is already disconnected by then.** Messages wait until the definition is put back and deployed. The plan in the pull request warns first.
 
-**Taking `function` away from a queue** deletes its set-aside queue, so it needs step 1 first too.
+**Taking `function` away from a queue** (now its connection to the function) deletes its set-aside queue, so it needs step 1 first too.
 
 ## Permissions
 

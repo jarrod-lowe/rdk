@@ -55,6 +55,8 @@ connections:
           now: [{ above: 200 }]
 ```
 
+Since DD-71 the queue names its function under `connections` too, beside `events`: `review: [{ message: { type: OrderToReview } }]`.
+
 The table and the queue both connect to the bus. The bus doesn't list who sends or listens. A bus can have many of each, and one table or queue can have several entries for the same bus.
 
 ### The bus
