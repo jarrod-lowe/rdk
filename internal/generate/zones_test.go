@@ -30,11 +30,11 @@ func TestZonesAreInTheVariableOnlyIfThereAreAny(t *testing.T) {
 		t.Errorf("without a zone: %s", v)
 	}
 	deployment := parseJSON(t, variable(zoneDefs()))["variable"].(map[string]any)["deployment"].(map[string]any)
-	if typ := deployment["type"].(string); !strings.Contains(typ, "dns_zones=map(object({type=string,zone_id=string,role=string,names=map(string)}))") {
+	if typ := deployment["type"].(string); !strings.Contains(typ, "dns_zones=map(object({type=string,zone_id=string,role=string,names=map(string),leaving=list(string)}))") {
 		t.Errorf("the type is %s", typ)
 	}
-	if checks := deployment["validation"].([]any); len(checks) != 4 {
-		t.Errorf("%d validations, want 4", len(checks))
+	if checks := deployment["validation"].([]any); len(checks) != 5 {
+		t.Errorf("%d validations, want 5", len(checks))
 	}
 }
 
@@ -90,7 +90,7 @@ func TestEachZoneHasAProviderOfItsOwn(t *testing.T) {
 func TestTheReadmeWritesTheZonesForADeploymentByHand(t *testing.T) {
 	table := tableFor("dev")
 	readme := buildFiles(t, append(zoneDefs(), envDef("dev", "dev")), table)["rdk-managed/README.md"]
-	line := regexp.MustCompile(`(?m)^jq -e --arg e "\$env" --arg ids "\$zone_ids" '(.*)' "\$deployment" >"\$vars"$`).FindStringSubmatch(readme)
+	line := regexp.MustCompile(`(?m)^jq -e --arg e "\$env" --arg ids "\$zone_ids" --arg leaving "\$leaving" '(.*)' "\$deployment" >"\$vars"$`).FindStringSubmatch(readme)
 	if line == nil {
 		t.Fatal("the README has no such command")
 	}
@@ -101,7 +101,7 @@ func TestTheReadmeWritesTheZonesForADeploymentByHand(t *testing.T) {
 	if err != nil {
 		t.Skip("jq is not installed")
 	}
-	cmd := exec.Command(jq, "-c", "--arg", "e", "dev", "--arg", "ids", "main=Z01,other=Z02", line[1]+" | .deployment.dns_zones")
+	cmd := exec.Command(jq, "-c", "--arg", "e", "dev", "--arg", "ids", "main=Z01,other=Z02", "--arg", "leaving", "main=z.example.com,main=a.example.com", line[1]+" | .deployment.dns_zones")
 	cmd.Stdin = strings.NewReader(`{"repository":"acme/app","environments":{"dev":{"dns_zones":{
 		"main":{"type":"route53","domain":"example.com","zone_id":"","read_role":"","write_role":"","names":{"login":"login.example.com"}},
 		"eu-names":{"type":"by-role","domain":"example.net","zone_id":"Z03","read_role":"r","write_role":"w","names":{}},
@@ -110,8 +110,8 @@ func TestTheReadmeWritesTheZonesForADeploymentByHand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	want := parseJSON(t, `{"main":{"type":"route53","zone_id":"Z01","role":"","names":{"login":"login.example.com"}},
-		"eu-names":{"type":"by-role","zone_id":"Z03","role":"w","names":{}},"spare":{"type":"none","zone_id":"","role":"","names":{}}}`)
+	want := parseJSON(t, `{"main":{"type":"route53","zone_id":"Z01","role":"","names":{"login":"login.example.com"},"leaving":["a.example.com","z.example.com"]},
+		"eu-names":{"type":"by-role","zone_id":"Z03","role":"w","names":{},"leaving":[]},"spare":{"type":"none","zone_id":"","role":"","names":{},"leaving":[]}}`)
 	if diff := cmp.Diff(want, parseJSON(t, string(out))); diff != "" {
 		t.Errorf("(-want +got):\n%s", diff)
 	}

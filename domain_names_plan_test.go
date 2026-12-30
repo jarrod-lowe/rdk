@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -61,7 +62,7 @@ func newFakeDomains(zoneAccount string) *fakeDomains {
 // signedFor is the access key, Region and service in a request's signature.
 var signedFor = regexp.MustCompile(`Credential=([^/]+)/[0-9]+/([^/]+)/([^/]+)/`)
 
-// aSession starts the access key of a session, and its account is the rest.
+// aSession starts the access key of a session. Its account, an X and its number are the rest.
 const aSession = "SESSION"
 
 func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,9 +72,9 @@ func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if signed == nil {
 		signed = []string{"", "", "", ""}
 	}
-	account, inSession := strings.CutPrefix(signed[1], aSession)
-	if !inSession {
-		account = domainEnvAccount
+	account, session := domainEnvAccount, ""
+	if key, inSession := strings.CutPrefix(signed[1], aSession); inSession {
+		account, session, _ = strings.Cut(key, "X")
 	}
 	target := r.Header.Get("X-Amz-Target")
 	f.mu.Lock()
@@ -82,13 +83,13 @@ func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case form.Get("Action") == "AssumeRole":
 		f.sessions = append(f.sessions, form)
 		w.Header().Set("Content-Type", "text/xml")
-		_, _ = fmt.Fprintf(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials><AccessKeyId>%s%s</AccessKeyId><SecretAccessKey>x</SecretAccessKey><SessionToken>x</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>`,
-			aSession, strings.Split(form.Get("RoleArn"), ":")[4])
+		_, _ = fmt.Fprintf(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials><AccessKeyId>%s%sX%d</AccessKeyId><SecretAccessKey>x</SecretAccessKey><SessionToken>x</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>`,
+			aSession, strings.Split(form.Get("RoleArn"), ":")[4], len(f.sessions)-1)
 	case form.Get("Action") == "GetCallerIdentity":
 		w.Header().Set("Content-Type", "text/xml")
 		_, _ = fmt.Fprintf(w, `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:sts::%[1]s:assumed-role/x/y</Arn><UserId>x</UserId><Account>%[1]s</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`, account)
 	case strings.HasPrefix(r.URL.Path, "/2013-04-01/"):
-		f.route53(w, r, account, raw)
+		f.route53(w, r, account, session, raw)
 	case strings.HasPrefix(target, "CertificateManager."):
 		if signed[2] != "us-east-1" || account != domainEnvAccount {
 			f.problems = append(f.problems, fmt.Sprintf("a certificate in %s, in the account %s", signed[2], account))
@@ -177,7 +178,7 @@ func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []by
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-func (f *fakeDomains) route53(w http.ResponseWriter, r *http.Request, account string, raw []byte) {
+func (f *fakeDomains) route53(w http.ResponseWriter, r *http.Request, account, session string, raw []byte) {
 	const ns = `xmlns="https://route53.amazonaws.com/doc/2013-04-01/"`
 	zone := "/2013-04-01/hostedzone/" + domainZoneID
 	w.Header().Set("Content-Type", "text/xml")
@@ -229,6 +230,10 @@ func (f *fakeDomains) route53(w http.ResponseWriter, r *http.Request, account st
 			e := c.ResourceRecordSet
 			key := strings.TrimSuffix(e.Name, ".") + " " + e.Type
 			f.calls = append(f.calls, c.Action+" "+key)
+			if session != "" && !f.allowed(session, strings.TrimSuffix(e.Name, "."), e.Type) {
+				refuse(http.StatusForbidden, "AccessDenied", "the session's policy does not allow "+key)
+				return
+			}
 			if _, there := f.records[key]; there && c.Action == "CREATE" {
 				refuse(http.StatusBadRequest, "InvalidChangeBatch", "[Tried to create resource record set [name='"+e.Name+"', type='"+e.Type+"'] but it already exists]")
 				return
@@ -244,6 +249,36 @@ func (f *fakeDomains) route53(w http.ResponseWriter, r *http.Request, account st
 		f.problems = append(f.problems, "not known here: "+r.Method+" "+r.URL.String())
 		refuse(http.StatusBadRequest, "InvalidInput", "not known here")
 	}
+}
+
+// allowed is whether the policy of a session lets it change a record.
+func (f *fakeDomains) allowed(session, name, recordType string) bool {
+	number, _ := strconv.Atoi(session)
+	const names, types = "route53:ChangeResourceRecordSetsNormalizedRecordNames", "route53:ChangeResourceRecordSetsRecordTypes"
+	var policy struct {
+		Statement []struct {
+			Resource  string
+			Condition map[string]map[string]any
+		}
+	}
+	if err := json.Unmarshal([]byte(f.sessions[number].Get("Policy")), &policy); err != nil {
+		f.problems = append(f.problems, err.Error())
+	}
+	has := func(list any, fits func(string) bool) bool {
+		values, _ := list.([]any)
+		return slices.ContainsFunc(values, func(v any) bool { return fits(text(v)) })
+	}
+	for _, s := range policy.Statement {
+		exact, like := s.Condition["ForAllValues:StringEquals"], s.Condition["ForAllValues:StringLike"]
+		if strings.HasSuffix(s.Resource, "/"+domainZoneID) && has(exact[types], func(v string) bool { return v == recordType }) &&
+			(has(exact[names], func(v string) bool { return v == name }) || has(like[names], func(v string) bool {
+				start, end, _ := strings.Cut(v, "*")
+				return strings.HasPrefix(name, start) && strings.HasSuffix(name, end)
+			})) {
+			return true
+		}
+	}
+	return false
 }
 
 // seen is each change since the last time but the pools' own, and what is wrong.
@@ -271,8 +306,8 @@ func (f *fakeDomains) relyingParty() any {
 }
 
 // domainProject is a whole project with one environment, a pool and a zone, and what runs terraform
-// on what rdk generates for it. zone is the deployment file's entry, or "" for no zone at all.
-func domainProject(t *testing.T, fake *fakeDomains) (generate func(zone, vars string), run func(args ...string) (string, error)) {
+// on what rdk generates for it. zone is the deployment file's entry, or "" for no zone at all. With unused, nothing asks it for a name.
+func domainProject(t *testing.T, fake *fakeDomains) (generate func(zone, vars string, unused ...string), run func(args ...string) (string, error)) {
 	t.Helper()
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
@@ -293,12 +328,15 @@ func domainProject(t *testing.T, fake *fakeDomains) (generate func(zone, vars st
 		"rdk/config.yaml": "kind: config\nname: demo\n",
 		"rdk/dev.yaml":    "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: dev\n",
 	})
-	generate = func(zone, vars string) {
+	generate = func(zone, vars string, unused ...string) {
 		t.Helper()
 		pool := "kind: user-pool\nname: people\ndescription: Everyone\nscopes: { api: Read }\nclients: { web: { description: d, return_to: [https://app.example.com/callback], log_out_to: [https://app.example.com/] } }\n"
 		zones, main := "", "# nothing\nkind: dns-zone\nname: spare\ndescription: d\n"
 		if zone != "" {
-			pool, main = pool+"connections: { main: [{ name: login }] }\n", "kind: dns-zone\nname: main\ndescription: d\n"
+			if len(unused) == 0 {
+				pool += "connections: { main: [{ name: login }] }\n"
+			}
+			main = "kind: dns-zone\nname: main\ndescription: d\n"
 			zones = "main: " + zone
 		} else {
 			zones = "spare: { type: none }"
@@ -320,9 +358,9 @@ func domainProject(t *testing.T, fake *fakeDomains) (generate func(zone, vars st
 
 const (
 	noZone     = `{ type: none }`
-	noZoneVars = `{"main": {"type": "none", "zone_id": "", "role": "", "names": {}}}`
+	noZoneVars = `{"main": {"type": "none", "zone_id": "", "role": "", "names": {}, "leaving": []}}`
 	ownZone    = `{ type: route53, domain: example.com }`
-	ownVars    = `{"main": {"type": "route53", "zone_id": "` + domainZoneID + `", "role": "", "names": {"login": "login.example.com"}}}`
+	ownVars    = `{"main": {"type": "route53", "zone_id": "` + domainZoneID + `", "role": "", "names": {"login": "login.example.com"}, "leaving": []}}`
 )
 
 // A name in a zone of another account: the certificate and the pool are in the environment's own,
@@ -332,7 +370,7 @@ func TestALoginNameInAnotherAccountsZone(t *testing.T) {
 	fake := newFakeDomains(domainZoneAccount)
 	generate, run := domainProject(t, fake)
 	generate(`{ type: by-role, domain: example.com, zone_id: `+domainZoneID+`, read_role: "arn:aws:iam::`+domainZoneAccount+`:role/dns-read", write_role: "arn:aws:iam::`+domainZoneAccount+`:role/dns-write" }`,
-		`{"main": {"type": "by-role", "zone_id": "`+domainZoneID+`", "role": "arn:aws:iam::`+domainZoneAccount+`:role/dns-write", "names": {"login": "login.example.com"}}}`)
+		`{"main": {"type": "by-role", "zone_id": "`+domainZoneID+`", "role": "arn:aws:iam::`+domainZoneAccount+`:role/dns-write", "names": {"login": "login.example.com"}, "leaving": []}}`)
 	out, err := run("apply", "-auto-approve")
 	calls, problems := fake.seen()
 	if err != nil || len(problems) > 0 {
@@ -382,6 +420,56 @@ func TestALoginNameInAnotherAccountsZone(t *testing.T) {
 	}
 	if out, err := run("plan", "-detailed-exitcode"); err != nil {
 		t.Errorf("there is still something to change: %v\n%s", err, out)
+	}
+}
+
+// The last name of a zone in another account goes. The plan of the pull request has no old names, and
+// reads the records with the role. The deployment has them, and may delete them.
+func TestALoginNameLeavesAnotherAccountsZone(t *testing.T) {
+	t.Parallel()
+	fake := newFakeDomains(domainZoneAccount)
+	generate, run := domainProject(t, fake)
+	zone := `{ type: by-role, domain: example.com, zone_id: ` + domainZoneID + `, read_role: "arn:aws:iam::` + domainZoneAccount + `:role/dns-read", write_role: "arn:aws:iam::` + domainZoneAccount + `:role/dns-write"`
+	vars := func(id, names, leaving string) string {
+		return `{"main": {"type": "by-role", "zone_id": "` + id + `", "role": "arn:aws:iam::` + domainZoneAccount + `:role/dns-write", "names": {` + names + `}, "leaving": [` + leaving + `]}}`
+	}
+	must := func(what string, args ...string) {
+		t.Helper()
+		out, err := run(args...)
+		if calls, problems := fake.seen(); err != nil || len(problems) > 0 {
+			t.Fatalf("%s: %v\n%s\n%q\n%q", what, err, out, calls, problems)
+		}
+	}
+	generate(zone+" }", vars(domainZoneID, `"login": "login.example.com"`, ""))
+	must("the first name", "apply", "-auto-approve")
+	generate(zone+", names: { login: signin.example.com } }", vars(domainZoneID, `"login": "signin.example.com"`, ""))
+	if out, err := run("apply", "-auto-approve"); err == nil || !strings.Contains(out, "AccessDenied") {
+		t.Fatalf("the old name is not said to leave, and its records go: %v\n%s", err, out)
+	}
+	generate(zone+", names: { login: signin.example.com } }", vars(domainZoneID, `"login": "signin.example.com"`, `"login.example.com"`))
+	must("another name", "apply", "-auto-approve")
+	if got := slices.Sorted(maps.Keys(fake.entries())); !slices.Equal(got, []string{"_abc123.signin.example.com CNAME", "signin.example.com A"}) {
+		t.Fatalf("the records are %q", got)
+	}
+	generate(zone+" }", vars("", "", ""), "unused")
+	must("a plan without names or an ID", "plan")
+	generate(zone+" }", vars(domainZoneID, "", `"signin.example.com"`), "unused")
+	must("no name", "apply", "-auto-approve")
+	if got := fake.entries(); len(got) != 0 {
+		t.Errorf("left: %v", got)
+	}
+	// More than AWS takes is refused before anything is asked.
+	many := make([]string, 12)
+	for i := range many {
+		many[i] = fmt.Sprintf(`"a-name-that-is-long-%d.example.com"`, i)
+	}
+	generate(zone+" }", vars(domainZoneID, "", strings.Join(many, ", ")), "unused")
+	if out, err := run("plan"); err == nil || !strings.Contains(strings.Join(strings.Fields(out), " "), "Change or remove fewer names") {
+		t.Errorf("want too many names refused: %v\n%s", err, out)
+	}
+	generate(noZone, strings.Replace(noZoneVars, `"leaving": []`, `"leaving": ["login.example.com"]`, 1))
+	if out, err := run("plan"); err == nil || !strings.Contains(out, "dns_zones must have") {
+		t.Errorf("want old names refused where there is no domain: %v\n%s", err, out)
 	}
 }
 

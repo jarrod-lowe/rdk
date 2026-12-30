@@ -134,8 +134,8 @@ func checkZones(f File, v View) []diag.Diagnostic {
 				}
 				made = append(made, madeName{name, envName, zone.Name, u.Name, at})
 			}
-			if over := SessionPolicySize(slices.Collect(maps.Values(full))) - maxSessionPolicy; z.Type == ZoneByRole && over > 0 {
-				bad(diag.CodeDomainNamesTooMany, at, fmt.Sprintf("the %d names of this zone make the policy of the pipeline's session %d characters too long: AWS takes %d", len(full), over, maxSessionPolicy),
+			if over := SessionPolicySize(slices.Collect(maps.Values(full))) - MaxSessionPolicy; z.Type == ZoneByRole && over > 0 {
+				bad(diag.CodeDomainNamesTooMany, at, fmt.Sprintf("the %d names of this zone make the policy of the pipeline's session %d characters too long: AWS takes %d", len(full), over, MaxSessionPolicy),
 					"split the names over two zones, which can have the same domain and roles, or use shorter names")
 			}
 		}
@@ -236,9 +236,9 @@ func clashes(file string, made []madeName) []diag.Diagnostic {
 	return out
 }
 
-// maxSessionPolicy is the longest policy that AWS takes for a session of a role, in characters:
+// MaxSessionPolicy is the longest policy that AWS takes for a session of a role, in characters:
 // https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html
-const maxSessionPolicy = 2048
+const MaxSessionPolicy = 2048
 
 // SessionPolicySize is a little more than the length of the policy that Terraform asks for with a
 // session of a zone's role, for these full names, each of which is in it twice. What writes it is
@@ -310,13 +310,17 @@ func DNSStackParameters(e DeployedEnvironment) map[string]string {
 	var arns, names, proofs, certificates, reads, writes, ids []string
 	for _, zone := range sortedKeys(e.DNSZones) {
 		z := e.DNSZones[zone]
+		if z.Type == ZoneByRole {
+			// Also without a name in use: the zone can still have records of one that was removed, and
+			// Terraform reads those with the role before it deletes them.
+			reads, writes = append(reads, z.ReadRole), append(writes, z.WriteRole)
+		}
 		if z.Type == ZoneNone || len(z.Names) == 0 {
 			continue
 		}
 		full := slices.Sorted(maps.Values(z.Names))
 		certificates = append(certificates, full...)
 		if z.Type == ZoneByRole {
-			reads, writes = append(reads, z.ReadRole), append(writes, z.WriteRole)
 			continue
 		}
 		names = append(names, full...)

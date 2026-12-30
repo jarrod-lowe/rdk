@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -49,8 +50,9 @@ func zoneInputs(d parse.Definition, zone kind.ZoneKeeper, node connect.Node) (ma
 
 // zonesType is the zones in the deployment variable. role is empty where the zone is in the
 // environment's own account, and otherwise the role to use: one that reads in a plan, and one that
-// writes in a deployment. The scripts choose.
-const zonesType = "dns_zones=map(object({type=string,zone_id=string,role=string,names=map(string)}))"
+// writes in a deployment. The scripts choose. leaving is the full names that this environment no longer
+// has, and whose records Terraform is to delete in this deployment.
+const zonesType = "dns_zones=map(object({type=string,zone_id=string,role=string,names=map(string),leaving=list(string)}))"
 
 // zonesValidation refuses a zone that the module would do something wrong with. The ID can be
 // missing only where no name needs it.
@@ -58,25 +60,38 @@ func zonesValidation() map[string]any {
 	return map[string]any{
 		"condition": "${alltrue([for zone in values(var.deployment.dns_zones) : contains([\"route53\", \"by-role\", \"none\"], zone.type) && " +
 			"(zone.type == \"by-role\" ? can(regex(\"^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$\", zone.role)) : zone.role == \"\") && " +
-			"(zone.type == \"none\" || length(zone.names) == 0 ? true : can(regex(\"^Z[A-Z0-9]+$\", zone.zone_id))) && " +
-			"alltrue([for name in values(zone.names) : zone.type != \"none\" && can(regex(\"^[a-z0-9-]+([.][a-z0-9-]+)+$\", name))])])}",
-		"error_message": "Each of the deployment's dns_zones must have a type, an ID if it has names, a role if its type is by-role, and full names in small letters: pass the variables file written from the deployment's JSON (see the README).",
+			"(zone.type == \"none\" || length(zone.names) + length(zone.leaving) == 0 ? true : can(regex(\"^Z[A-Z0-9]+$\", zone.zone_id))) && " +
+			"alltrue([for name in concat(values(zone.names), zone.leaving) : zone.type != \"none\" && can(regex(\"^[a-z0-9-]+([.][a-z0-9-]+)+$\", name))])])}",
+		"error_message": "Each of the deployment's dns_zones must have a type, an ID if it has names, a role if its type is by-role, and full names in small letters, and none if its type is none: pass the variables file written from the deployment's JSON (see the README).",
+	}
+}
+
+// zonesSizeValidation refuses more names than fit in the policy of a session: internal/deployment has
+// counted those in use, and not those that are leaving.
+func zonesSizeValidation() map[string]any {
+	none, one := deployment.SessionPolicySize(nil), deployment.SessionPolicySize([]string{""})
+	return map[string]any{
+		"condition": fmt.Sprintf("${alltrue([for zone in values(var.deployment.dns_zones) : zone.type != \"by-role\" || "+
+			"%d + sum(concat([0], [for name in concat(values(zone.names), zone.leaving) : %d + 2 * length(name)])) <= %d])}", none, one-none, deployment.MaxSessionPolicy),
+		"error_message": fmt.Sprintf("A zone of the type by-role has too many names in one deployment: those in use, and the old ones whose records are to be deleted, do not fit in the %d characters that AWS takes for a session's policy. "+
+			"Change or remove fewer names at a time: give some of them their old names back, deploy, and then change the rest.", deployment.MaxSessionPolicy),
 	}
 }
 
 const (
 	zoneRoles    = "dns_roles"
+	zoneNames    = "dns_names"
 	zonePolicies = "dns_session_policies"
 )
 
-// zoneLocals is the role to use for each zone that has one and any name, and the policy of the
-// session with it, by zone. Without a name there is nothing to do in the zone, and the pipeline's
-// roles may not use its roles.
+// zoneLocals is the role to use for each zone that has one, and the policy of the session with it,
+// by zone. A zone without a name has them too, as Terraform reads the records of the last one with
+// the role before it deletes them.
 //
 // The policy is the most that the session may do, whatever the role may: it reads this zone, and
-// changes the records of this environment's names. One role can be for several environments, and
+// changes the records of this environment's names, and of those that are leaving. One role can be for several environments, and
 // this stops a mistake in one from reaching another. A plan's role can only read. AWS takes 2,048
-// characters: internal/deployment refuses more names than fit.
+// characters: see zonesSizeValidation.
 func zoneLocals(project string, zones []string) map[string]any {
 	const (
 		names = "route53:ChangeResourceRecordSetsNormalizedRecordNames"
@@ -86,23 +101,27 @@ func zoneLocals(project string, zones []string) map[string]any {
 	for _, name := range zones {
 		zone := fmt.Sprintf("var.deployment.dns_zones[%q]", name)
 		// The role is empty, and the policy unused, where the zone is in the environment's account.
+		allowed := fmt.Sprintf("local.%s[%q]", zoneNames, name)
+		// Only a zone with no names can be without an ID here.
 		arn := fmt.Sprintf(`arn:${try(split(":", %s.role)[1], "aws")}:route53:::`, zone)
 		change := func(condition map[string]any) map[string]any {
 			// ForAllValues passes without the key, so each has to be there.
 			condition["Null"] = map[string]any{names: "false", types: "false"}
 			return map[string]any{"Effect": "Allow", "Action": "route53:ChangeResourceRecordSets",
-				"Resource": arn + "hostedzone/${" + zone + ".zone_id}", "Condition": condition}
+				"Resource": arn + "hostedzone/${coalesce(" + zone + ".zone_id, \"*\")}", "Condition": condition}
 		}
 		policies[name] = map[string]any{"Version": "2012-10-17", "Statement": []any{
-			map[string]any{"Effect": "Allow", "Action": []string{"route53:GetHostedZone", "route53:ListResourceRecordSets"}, "Resource": arn + "hostedzone/${" + zone + ".zone_id}"},
+			map[string]any{"Effect": "Allow", "Action": []string{"route53:GetHostedZone", "route53:ListResourceRecordSets"}, "Resource": arn + "hostedzone/${coalesce(" + zone + ".zone_id, \"*\")}"},
 			map[string]any{"Effect": "Allow", "Action": "route53:GetChange", "Resource": arn + "change/*"},
-			change(map[string]any{"ForAllValues:StringEquals": map[string]any{names: "${values(" + zone + ".names)}", types: []string{"A", "AAAA"}}}),
-			change(map[string]any{"ForAllValues:StringLike": map[string]any{names: "${[for name in values(" + zone + ".names) : \"_*.${name}\"]}"},
+			change(map[string]any{"ForAllValues:StringEquals": map[string]any{names: "${" + allowed + "}", types: []string{"A", "AAAA"}}}),
+			change(map[string]any{"ForAllValues:StringLike": map[string]any{names: "${[for name in " + allowed + " : \"_*.${name}\"]}"},
 				"ForAllValues:StringEquals": map[string]any{types: []string{"CNAME"}}}),
 		}}
 	}
 	return map[string]any{
-		zoneRoles:    `${{ for name, zone in var.deployment.dns_zones : name => zone.role if zone.role != "" && length(zone.names) > 0 }}`,
+		zoneRoles: `${{ for name, zone in var.deployment.dns_zones : name => zone.role if zone.role != "" }}`,
+		// IAM is given a name that nothing has in place of an empty list.
+		zoneNames:    `${{ for name, zone in var.deployment.dns_zones : name => coalescelist(distinct(concat(values(zone.names), zone.leaving)), ["none.invalid"]) }}`,
 		zonePolicies: policies,
 		// CloudTrail in the zone's account shows it, so that its owner can see whose change it was.
 		"dns_session_name": `${substr("rdk-` + project + `-${var.environment.name}", 0, 64)}`,
@@ -130,6 +149,7 @@ func zoneProviderDoc(zone string) map[string]any {
 }
 
 // zonesOfTheJSON is the part of the README's jq that makes dns_zones for a deployment by hand,
-// where $ids is the IDs that the JSON does not have.
+// where $ids is the IDs that the JSON does not have, and $leaving the old names.
 const zonesOfTheJSON = "dns_zones: (.environments[$e].dns_zones | with_entries(.key as $zone | .value |= {type, names, role: .write_role, " +
-	"zone_id: (if .zone_id != \"\" then .zone_id else ([$ids | split(\",\")[] | split(\"=\") | select(.[0] == $zone) | .[1]][0] // \"\") end)})), "
+	"zone_id: (if .zone_id != \"\" then .zone_id else ([$ids | split(\",\")[] | split(\"=\") | select(.[0] == $zone) | .[1]][0] // \"\") end), " +
+	"leaving: [$leaving | split(\",\")[] | split(\"=\") | select(.[0] == $zone) | .[1]] | sort})), "

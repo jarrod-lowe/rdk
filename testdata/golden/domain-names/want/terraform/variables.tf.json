@@ -2,7 +2,7 @@
   "variable": {
     "deployment": {
       "description": "Where this deployment runs the environment, from the deployment's JSON (rdk-managed/deployments/). The provider refuses any other account.",
-      "type": "object({account=string,region=string,alarm_topic=string,dns_zones=map(object({type=string,zone_id=string,role=string,names=map(string)}))})",
+      "type": "object({account=string,region=string,alarm_topic=string,dns_zones=map(object({type=string,zone_id=string,role=string,names=map(string),leaving=list(string)}))})",
       "validation": [
         {
           "condition": "${can(regex(\"^[0-9]{12}$\", var.deployment.account))}",
@@ -17,8 +17,12 @@
           "error_message": "The deployment's alarm_topic must be the ARN of a standard SNS topic: pass the variables file written from the deployment's JSON (see the README)."
         },
         {
-          "condition": "${alltrue([for zone in values(var.deployment.dns_zones) : contains([\"route53\", \"by-role\", \"none\"], zone.type) \u0026\u0026 (zone.type == \"by-role\" ? can(regex(\"^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$\", zone.role)) : zone.role == \"\") \u0026\u0026 (zone.type == \"none\" || length(zone.names) == 0 ? true : can(regex(\"^Z[A-Z0-9]+$\", zone.zone_id))) \u0026\u0026 alltrue([for name in values(zone.names) : zone.type != \"none\" \u0026\u0026 can(regex(\"^[a-z0-9-]+([.][a-z0-9-]+)+$\", name))])])}",
-          "error_message": "Each of the deployment's dns_zones must have a type, an ID if it has names, a role if its type is by-role, and full names in small letters: pass the variables file written from the deployment's JSON (see the README)."
+          "condition": "${alltrue([for zone in values(var.deployment.dns_zones) : contains([\"route53\", \"by-role\", \"none\"], zone.type) \u0026\u0026 (zone.type == \"by-role\" ? can(regex(\"^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$\", zone.role)) : zone.role == \"\") \u0026\u0026 (zone.type == \"none\" || length(zone.names) + length(zone.leaving) == 0 ? true : can(regex(\"^Z[A-Z0-9]+$\", zone.zone_id))) \u0026\u0026 alltrue([for name in concat(values(zone.names), zone.leaving) : zone.type != \"none\" \u0026\u0026 can(regex(\"^[a-z0-9-]+([.][a-z0-9-]+)+$\", name))])])}",
+          "error_message": "Each of the deployment's dns_zones must have a type, an ID if it has names, a role if its type is by-role, and full names in small letters, and none if its type is none: pass the variables file written from the deployment's JSON (see the README)."
+        },
+        {
+          "condition": "${alltrue([for zone in values(var.deployment.dns_zones) : zone.type != \"by-role\" || 1210 + sum(concat([0], [for name in concat(values(zone.names), zone.leaving) : 9 + 2 * length(name)])) \u003c= 2048])}",
+          "error_message": "A zone of the type by-role has too many names in one deployment: those in use, and the old ones whose records are to be deleted, do not fit in the 2048 characters that AWS takes for a session's policy. Change or remove fewer names at a time: give some of them their old names back, deploy, and then change the rest."
         }
       ]
     },

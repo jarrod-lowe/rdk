@@ -498,7 +498,7 @@ func variablesDoc(given settings.Table, tested, zones bool) map[string]any {
 	}
 	if zones {
 		checks, _ := deployment["validation"].([]any)
-		deployment["validation"] = append(checks, zonesValidation())
+		deployment["validation"] = append(checks, zonesValidation(), zonesSizeValidation())
 	}
 	if given.Varies() {
 		description := "What the project's policies give to this environment, where it differs between environments: definition, setting, then value."

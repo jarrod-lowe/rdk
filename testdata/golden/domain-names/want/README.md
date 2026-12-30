@@ -561,6 +561,9 @@ stack, and for `by-role` in the outputs of the stack that made its two roles. Pu
 such as `main=Z0123456789`, with commas between them, or leave it empty. For `by-role`, your credentials
 have to be able to assume the `write_role`.
 
+If you changed or removed a name since the last deployment, put the old full name in `leaving`, such as
+`main=login.example.com`, so that Terraform may delete its records. Otherwise leave it empty.
+
 Set `deployment` to the path of your deployment's JSON and `env` to one of:
 `dev`, `prod`, `test`.
 
@@ -568,10 +571,11 @@ Set `deployment` to the path of your deployment's JSON and `env` to one of:
 deployment="$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json"
 env=<environment>
 zone_ids=<ids>
+leaving=<old names>
 
 cd "$(git rev-parse --show-toplevel)/rdk-managed/terraform"
 vars=$(mktemp -d)/deployment.tfvars.json
-jq -e --arg e "$env" --arg ids "$zone_ids" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, dns_zones: (.environments[$e].dns_zones | with_entries(.key as $zone | .value |= {type, names, role: .write_role, zone_id: (if .zone_id != "" then .zone_id else ([$ids | split(",")[] | split("=") | select(.[0] == $zone) | .[1]][0] // "") end)})), repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
+jq -e --arg e "$env" --arg ids "$zone_ids" --arg leaving "$leaving" '(.repository | split("/")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, dns_zones: (.environments[$e].dns_zones | with_entries(.key as $zone | .value |= {type, names, role: .write_role, zone_id: (if .zone_id != "" then .zone_id else ([$ids | split(",")[] | split("=") | select(.[0] == $zone) | .[1]][0] // "") end), leaving: [$leaving | split(",")[] | split("=") | select(.[0] == $zone) | .[1]] | sort})), repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' "$deployment" >"$vars"
 terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"

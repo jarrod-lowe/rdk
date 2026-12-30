@@ -2898,7 +2898,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 - **A name always has a certificate**, in the Region that the using resource needs. The kind that uses the name makes it. The zone's module makes every record.
 - **Each zone has a provider of its own.** It uses the zone's role if there is one, and only that zone's module gets it. So nothing else can be made
   with the role by mistake.
-- **A session with a role is limited to this environment's names**, as one write role can serve several environments. This stops mistakes. It does not stop someone who
+- **A session with a role is limited to this environment's names**, and the old ones that it is to delete, as one write role can serve several environments. This stops mistakes. It does not stop someone who
   changes the pipeline's code on purpose. Only separate roles do.
 - **The two modules use each other's outputs without a cycle.** The proofs and the addresses are two inputs of the zone's module. The order is the certificate,
   its proof, the custom domain, and its address.
@@ -2911,8 +2911,8 @@ wants a name without one. Asking AWS for the zone in `rdk apply` (rule 2).
 **Residual risk / still open.**
 
 - **Nothing has been tried in AWS.** Tests use servers that pretend to be Cognito, ACM and Route 53, and they check no permissions.
-- **A name that goes has records to delete.** The session and the roles have the names that are in use now, so AWS would refuse to delete those of an old one. This is to
-  be settled before the first release with names.
+- **A change of a name needs `bootstrap.sh` twice**, and `dns-roles.sh` for `by-role`: before the deployment, and after it to drop the old name. The session with
+  a role gets the old names from the scripts (`leaving`), so that Terraform can delete their records.
 - **About 8 names of 30 characters fit in one `by-role` zone**, as AWS takes 2,048 characters for a session's policy. `rdk apply` refuses more, and two
   definitions can have one domain.
 - **A definition that goes while its records exist stops the deployment**, as Terraform then has no provider for them. The README says which goes first.

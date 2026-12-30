@@ -64,7 +64,7 @@ func TestCheckZones(t *testing.T) {
 		"a full name of its own":        {dev: one(func(z *DNSZone) { z.Names = map[string]string{"login": "signin.example.net"} }), prod: none},
 		"one role for two environments": {dev: role(func(*DNSZone) {}), prod: role(func(z *DNSZone) { z.Domain = "example.net" })},
 		"no entry":                      {dev: nil, prod: none, want: []string{diag.CodeDeploymentZoneMissing + dev}, says: "type: none"},
-		"an entry for no zone":          {dev: map[string]DNSZone{"main": {Type: ZoneNone}, "mian": {Type: ZoneNone}}, prod: none, want: []string{diag.CodeDeploymentZoneUnknown + " environments.dev.dns_zones.mian"}, says: `"mian"`},
+		"an entry for no zone":          {dev: map[string]DNSZone{"main": {Type: ZoneNone}, "other": {Type: ZoneNone}}, prod: none, want: []string{diag.CodeDeploymentZoneUnknown + " environments.dev.dns_zones.other"}, says: `"other"`},
 		"no domain":                     {dev: one(func(z *DNSZone) { z.Domain = "" }), prod: none, want: []string{diag.CodeDeploymentZoneSettings + dev + ".domain"}, says: "needs domain"},
 		"none with a domain":            {dev: one(func(z *DNSZone) { z.Type = ZoneNone }), prod: none, want: []string{diag.CodeDeploymentZoneSettings + dev + ".domain"}, says: "takes no domain"},
 		"none with names and an ID":     {dev: map[string]DNSZone{"main": {Type: ZoneNone, ZoneID: aZoneID, Names: map[string]string{"login": "a.example.com"}}}, prod: none, want: []string{diag.CodeDeploymentZoneSettings + dev + ".names", diag.CodeDeploymentZoneSettings + dev + ".zone_id"}},
@@ -74,8 +74,8 @@ func TestCheckZones(t *testing.T) {
 		"another entry writes with the role that reads here": {dev: role(func(*DNSZone) {}), prod: role(func(z *DNSZone) { z.Domain, z.ReadRole, z.WriteRole = "example.net", readRole+"-2", readRole }),
 			want: []string{diag.CodeDeploymentZoneRole + dev + ".read_role", diag.CodeDeploymentZoneRole + " environments.prod.dns_zones.main.write_role"}, says: `the write_role of the zone "main" in "prod"`},
 		"a role of another partition": {dev: role(func(z *DNSZone) { z.ReadRole = strings.Replace(readRole, "aws", "aws-cn", 1) }), prod: none, want: []string{diag.CodeDeploymentZoneRole + dev + ".read_role"}, says: "aws-cn"},
-		"a full name that nothing asks for": {dev: one(func(z *DNSZone) { z.Names = map[string]string{"logn": "signin.example.net"} }), prod: none,
-			want: []string{diag.CodeDomainNameUnknown + dev + ".names.logn"}, says: "it is asked for login"},
+		"a full name that nothing asks for": {dev: one(func(z *DNSZone) { z.Names = map[string]string{"signin": "signin.example.net"} }), prod: none,
+			want: []string{diag.CodeDomainNameUnknown + dev + ".names.signin"}, says: "it is asked for login"},
 		"one name in two environments": {dev: one(func(*DNSZone) {}), prod: one(func(*DNSZone) {}), want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: `and so is the name "login" of the zone "main" in "dev"`},
 		"inside another": {dev: one(func(*DNSZone) {}), prod: one(func(z *DNSZone) { z.Domain = "login.example.com" }),
 			want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: "is login.login.example.com, which is inside login.example.com"},
@@ -155,7 +155,7 @@ func TestDNSStackParameters(t *testing.T) {
 		want  map[string]string // what differs from nothing
 	}{
 		"no zones":     {},
-		"nothing used": {zones: map[string]DNSZone{"a": named(withID), "b": named(byRole()), "c": {Type: ZoneNone}}},
+		"nothing used": {map[string]DNSZone{"a": named(withID), "b": named(byRole()), "c": {Type: ZoneNone}}, map[string]string{"DnsReadRoles": readRole, "DnsWriteRoles": writeRole}},
 		"our own":      {map[string]DNSZone{"a": named(ours(), "y", "x")}, map[string]string{"DnsNames": "x.example.com,y.example.com", "DnsProofNames": "_*.x.example.com,_*.y.example.com", "CertificateNames": "x.example.com,y.example.com"}},
 		"by role":      {map[string]DNSZone{"a": named(byRole(), "x"), "b": named(byRole(), "y")}, map[string]string{"CertificateNames": "x.example.com,y.example.com", "DnsReadRoles": readRole, "DnsWriteRoles": writeRole}},
 		"both, and the ID": {map[string]DNSZone{"b": named(byRole(), "x"), "a": named(withID, "y"), "c": named(withID, "z")}, map[string]string{"DnsNames": "y.example.com,z.example.com", "DnsProofNames": "_*.y.example.com,_*.z.example.com",

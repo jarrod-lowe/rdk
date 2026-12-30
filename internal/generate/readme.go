@@ -829,7 +829,9 @@ func deploySection(envs []naming.Environment, testLoginPools []string, zones boo
 		b.WriteString("stack, and for `by-role` in the outputs of the stack that made its two roles. Put them in `zone_ids`,\n")
 		b.WriteString("such as `main=Z0123456789`, with commas between them, or leave it empty. For `by-role`, your credentials\n")
 		b.WriteString("have to be able to assume the `write_role`.\n\n")
-		zoneIDs, zonesArg, zonesField = "zone_ids=<ids>\n", " --arg ids \"$zone_ids\"", zonesOfTheJSON
+		b.WriteString("If you changed or removed a name since the last deployment, put the old full name in `leaving`, such as\n")
+		b.WriteString("`main=login.example.com`, so that Terraform may delete its records. Otherwise leave it empty.\n\n")
+		zoneIDs, zonesArg, zonesField = "zone_ids=<ids>\nleaving=<old names>\n", " --arg ids \"$zone_ids\" --arg leaving \"$leaving\"", zonesOfTheJSON
 	}
 	b.WriteString("Set `deployment` to the path of your deployment's JSON and `env` to one of:\n" + strings.Join(names, ", ") + ".\n\n")
 	b.WriteString("```sh\n")

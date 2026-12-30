@@ -59,6 +59,7 @@ environments:
 
 - a zone that an environment doesn't describe, or an entry for a zone that no definition has
 - a full name used twice in one deployment, or one name inside another. Proving the outer one needs records like `_x.<name>`, which could reach those of the inner one
+- more names than fit in a session of a `by-role` zone, which is about 8 of 30 characters. AWS takes 2,048 characters for its policy. A second `dns-zone` can have the same domain and roles
 - a login name of more than 63 characters, which is Cognito's limit
 - the same role for reading and writing, or a role that this project makes itself
 - a Region outside the `aws` partition, for a user pool's name, as `us-east-1` isn't there
@@ -76,6 +77,12 @@ For each name, in the environment's own account unless it says otherwise:
 - The published login address, and those for logging out and adding a passkey, use the new name. The issuer stays.
 - With `none`, none of these is made. This changes rule 4 of the philosophy: how a zone is reached may decide which DNS parts are made, and nothing else may.
 - Cognito refuses a name until the name above it has an address record. Its owner adds that. `bootstrap.sh`, `dns-roles.sh` and the plan check for it, and say what to add.
+
+## Changing or removing
+
+**A name:** change the files, and run `rdk apply`. Then run `bootstrap.sh`, and `dns-roles.sh` too if the zone is `by-role`. Deploy, and run them again. The first run allows the new name, and keeps the old one while it has a record in the zone. The second drops the old one.
+
+**A `dns-zone` definition:** first remove the connections to it, and deploy as above. Then remove the definition and its entries in the deployment files. The other order fails, as Terraform needs the zone's provider to delete its records.
 
 ## What stops a deployment
 
@@ -104,7 +111,8 @@ Each is an error in the plan and in the deployment, before anything changes:
 
 - **No role of the pipeline makes, changes or deletes a zone.**
 - Both roles are denied `sts:AssumeRole` since DD-34. The denial gets one exception: the roles that the deployment file names, which an administrator approves in `bootstrap.sh`.
-- With no name in use, the parameters hold values that match nothing.
+- With no name in use, the parameters hold values that match nothing. The roles of a `by-role` zone stay in theirs, as Terraform needs them to read and delete the records of its last name.
+- An old name stays allowed while it has a record in the zone. `bootstrap.sh` looks, and drops it when it is run after the deployment.
 
 `bootstrap.sh` looks up the zone's ID for `route53`. It checks that the internet uses that zone, stops if several match, and shows the zone, the names and the roles before it asks. The IDs go in the stack's parameters, where the pipeline reads them.
 
@@ -113,7 +121,8 @@ Each is an error in the plan and in the deployment, before anything changes:
 `rdk-managed/bootstrap/` gets `dns-roles.yaml`, a CloudFormation template for the two roles, and `dns-roles.sh`. Someone with access to the zone's account runs the script. It finds the zone, shows what it will do, and deploys the template after a yes. The roles get the names in the deployment file.
 
 - The read role trusts the plan roles of the environments that name it, and the write role their apply roles. The trust names the account, with `aws:PrincipalArn` as a condition, so it doesn't matter which is made first.
-- The write role allows the names of all those environments. Terraform therefore asks for a session limited to the environment's own names. That stops mistakes, and not someone who changes the pipeline's code on purpose. Separate roles stop both.
+- The write role allows the names of all those environments. Terraform therefore asks for a session limited to the environment's own names, and to its old ones whose records it is to delete. If they don't all fit in the session's policy, the plan of the deployment fails and says to change fewer names at a time. That stops mistakes, and not someone who changes the pipeline's code on purpose. Separate roles stop both.
+- `dns-roles.sh` keeps an old name while it has a record in the zone, and drops it when it is run again after the deployment.
 - The read role may also read the roles' own stack. From there the pipeline takes the zone's ID, and checks the names.
 - With roles of the owner's own, the deployment file has `zone_id`. rdk can't see what those roles allow, or whether the read role can write.
 
@@ -133,9 +142,9 @@ The deployment's JSON has, for each environment:
 
 `names` has the full name of each name in use. Every key is always there, and empty where it has no value.
 
-Terraform's `deployment` variable gets `dns_zones`, a map with `type`, `zone_id`, `role` and `names`. The scripts fill it in: `role` is the read role in a plan, and the write role in a deployment, which makes its own plan. `zone_id` is the one in the JSON, or the one that the stack has. The variable has it only if the project has a `dns-zone`.
+Terraform's `deployment` variable gets `dns_zones`, a map with `type`, `zone_id`, `role`, `names` and `leaving`. The scripts fill it in: `role` is the read role in a plan, and the write role in a deployment, which makes its own plan. `zone_id` is the one in the JSON, or the one that the stack has. `leaving` is a sorted list of full names. Each has an A or AAAA record in this environment's own Terraform state, and `names` no longer has it. It is empty in a plan, which deletes nothing, and in most deployments. A zone of type `none` has none. The variable has `dns_zones` only if the project has a `dns-zone`.
 
-Each `dns-zone` gets a provider of its own, which uses `role` if there is one. Only its module gets that provider, and it makes every record. What uses a name makes the certificate and gives the zone's module the records to make.
+Each `dns-zone` gets a provider of its own, which uses `role` if there is one, also when no name is in use. Only its module gets that provider, and it makes every record. What uses a name makes the certificate and gives the zone's module the records to make.
 
 The roles stack has these parameters. Each is a list, except the last:
 
