@@ -35,6 +35,9 @@ type fakeSignalStore struct {
 func (f *fakeSignalStore) Materialize(string, *repofs.FileSet) error {
 	panic("fakeSignalStore.Materialize: unexpected call")
 }
+func (f *fakeSignalStore) Update(string, map[string][]byte, []string) error {
+	panic("fakeSignalStore.Update: unexpected call")
+}
 func (f *fakeSignalStore) Seed(string, []byte) error {
 	panic("fakeSignalStore.Seed: unexpected call")
 }

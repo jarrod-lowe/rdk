@@ -49,6 +49,9 @@ type Publication struct {
 type Wanted struct {
 	Project string
 	Values  []WantedValue // sorted
+	// One is true for a definition that is about one address. Others can then read the rest of
+	// the project's, and otherwise one definition has all that is read of a project.
+	One bool
 }
 
 // WantedValue is one value of one address.

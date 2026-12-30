@@ -94,10 +94,10 @@ func TestTestsComeAndGo(t *testing.T) {
 func TestWhatTestsConnectTo(t *testing.T) {
 	for name, tt := range map[string]struct{ yaml, code, says string }{
 		"nothing":         {"kind: deploy-tests\nname: smoke\ndescription: d\n", diag.CodeConnectionMissing, "core"},
-		"a table":         {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { notes: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
-		"a queue":         {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { jobs: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
+		"a table":         {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { notes: [{}] }\n", diag.CodeConnectionTargetRefused, "external-api or http-api or user-pool"},
+		"a queue":         {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { jobs: [{}] }\n", diag.CodeConnectionTargetRefused, "external-api or http-api or user-pool"},
 		"a user pool":     {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { people: [{ test_login: tester }] }\n", diag.CodeConnectionTestLoginUnknown, "add it to people: test_logins"},
-		"other addresses": {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { elsewhere: [{}] }\n", diag.CodeConnectionTargetRefused, "http-api"},
+		"other addresses": {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { elsewhere: [{}] }\n", diag.CodeConnectionTargetRefused, "external-api or http-api or user-pool"},
 		"another call":    {smoke("getThreads"), diag.CodeConnectionCallUnknown, "getThreads"},
 		"a bad name":      {strings.Replace(smoke("listThreads"), "name: smoke", "name: main", 1), diag.CodeBadDeployTestsName, "main"},
 	} {

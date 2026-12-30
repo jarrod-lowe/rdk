@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/addresslookup"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -30,7 +31,7 @@ func New() Kind {
 	if err != nil {
 		panic(err) // unreachable: "module" is a valid path and //go:embed guarantees the subtree at compile time
 	}
-	return Kind{module: sub}
+	return Kind{module: addresslookup.In(sub)}
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.

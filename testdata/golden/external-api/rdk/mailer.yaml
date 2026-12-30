@@ -1,0 +1,6 @@
+kind: external-api
+name: mailer
+description: Sends letters
+project: acme-mailer
+address: letters
+openapi: https://api.mailer.example/openapi.json
