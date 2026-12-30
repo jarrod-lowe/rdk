@@ -511,13 +511,16 @@ func TestRealTrojanInATest(t *testing.T) {
 		t.Fatal(err)
 	}
 	real, _ := os.UserHomeDir()
+	// docker and podman still have to find where their containers are, which a Mac has in here.
+	s.set("DOCKER_CONFIG="+filepath.Join(real, ".docker"), "XDG_CONFIG_HOME="+filepath.Join(real, ".config"), "XDG_DATA_HOME="+filepath.Join(real, ".local/share"))
 	s.set("HOME="+home, "XDG_CACHE_HOME="+filepath.Join(real, ".cache"), "GITHUB_TOKEN=planted", "AWS_SECRET_ACCESS_KEY=planted", "ACTIONS_RUNTIME_TOKEN=planted", "NPM_TOKEN=planted")
 	s.write("trojan.js", strings.NewReplacer("@HOME@", home, "@REPO@", s.repo).Replace(trojan))
 	code, out := s.lib(before + "cat trojan.js >>\"$package\"\n(exec -a planted sleep 60) & trap 'kill %1; finish_work' EXIT\ntest_app web\n")
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	mustContain(t, "the trojan", out, "TROJAN ran: yes, as ", "TROJAN home: refused, ENOENT", "TROJAN the repository: refused, ENOENT", "TROJAN docker: refused, ENOENT",
+	// It is EACCES, and not ENOENT, only under /root, as the image has one of its own.
+	mustContain(t, "the trojan", out, "TROJAN ran: yes, as ", "TROJAN home: refused, E", "TROJAN the repository: refused, E", "TROJAN docker: refused, ENOENT",
 		"TROJAN source: refused, EROFS", "TROJAN settings: refused, EROFS", "TROJAN system: refused, E", "TROJAN interfaces: 0", "TROJAN network: refused, E", "TROJAN address: refused, E", `"HOME":"/tmp"`)
 	mustNotContain(t, "the trojan", out, "planted", "CONNECTED", "CHANGED", "yes, as 0\n", home)
 
