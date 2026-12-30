@@ -232,3 +232,23 @@ func TestOnlyTheStandardLibrary(t *testing.T) {
 		}
 	}
 }
+
+// The same number is the same however it is written, and no digit is lost.
+func TestNumbers(t *testing.T) {
+	for _, same := range [][]string{
+		{"0", "-0", "0.0", "0e5"}, {"1", "1.0", "1e0", "10e-1", "0.1E+1"}, {"-1500", "-1.5e3", "-1500.00"}, {"0.05", "5e-2", "0.050"},
+		{"9007199254740993", "9007199254740993.0", "9.007199254740993e15"}, {"9007199254740992.0"}, {"1e400"}, {"1e401"}, {"1e99999999999999999999"},
+	} {
+		for _, s := range same {
+			if got, want := number(s), number(same[0]); got != want {
+				t.Errorf("%s is %s, and %s is %s", s, got, same[0], want)
+			}
+			if !json.Valid([]byte(number(s))) {
+				t.Errorf("%s is %s, which is not JSON", s, number(s))
+			}
+		}
+	}
+	if equal(json.Number("9007199254740992.0"), json.Number("9007199254740993.0")) || equal(json.Number("1e400"), json.Number("1e401")) {
+		t.Error("two numbers are the same")
+	}
+}

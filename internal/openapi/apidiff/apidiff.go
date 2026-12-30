@@ -536,19 +536,11 @@ func text(v any) string {
 	return string(b)
 }
 
-// plain writes each number in one way: 1.0 and 1e0 as 1. A large whole number stays as it is, as
-// it has more digits than a float64.
+// plain writes each number in one way: 1.0 and 10e-1 as 1.
 func plain(v any) any {
 	switch v := v.(type) {
 	case json.Number:
-		if !strings.ContainsAny(string(v), ".eE") {
-			return v
-		}
-		f, err := strconv.ParseFloat(string(v), 64)
-		if err != nil {
-			return string(v)
-		}
-		return json.Number(strconv.FormatFloat(f, 'f', -1, 64))
+		return json.Number(number(string(v)))
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
@@ -563,6 +555,35 @@ func plain(v any) any {
 		return out
 	}
 	return v
+}
+
+// number is the same text for the same number, with all of its digits, which a float64 does not
+// keep: a whole number, and a power of ten if there is one.
+func number(s string) string {
+	mantissa, power, _ := strings.Cut(strings.ToLower(s), "e")
+	exponent := 0
+	if power != "" {
+		var err error
+		if exponent, err = strconv.Atoi(power); err != nil {
+			return s // more than anybody can mean
+		}
+	}
+	mantissa, minus := strings.CutPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0"
+	}
+	exponent -= len(fraction)
+	trimmed := strings.TrimRight(digits, "0")
+	exponent += len(digits) - len(trimmed)
+	if minus {
+		trimmed = "-" + trimmed
+	}
+	if exponent == 0 {
+		return trimmed
+	}
+	return trimmed + "e" + strconv.Itoa(exponent)
 }
 
 const maxText = 80
