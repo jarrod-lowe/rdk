@@ -150,7 +150,11 @@ check_package_json() {
       ((.dependencies, .devDependencies, .optionalDependencies, .peerDependencies)
         | select(. != null) | if type == "object" then keys[] else "" end
         | select(. == "" or IN($ours[]))
-        | if . == "" then "a list of packages is not an object" else "\(.) comes with rdk, in the version that rdk was tested with: remove it" end)
+        | if . == "" then "a list of packages is not an object" else "\(.) comes with rdk, in the version that rdk was tested with: remove it" end),
+      # pnpm would ask git or the address before the lock file can be compared.
+      ((.dependencies, .devDependencies, .optionalDependencies) | objects | to_entries[]
+        | select(.value | (type == "string" and test("^[0-9^~<>=*x][0-9A-Za-z^~<>=*. |-]*\\z")) | not)
+        | "\(.key) is not a version from the npm registry, such as 19.2.0 or ^19.2.0")
       end' "$dir/package.json" 2>&1) || problems="it cannot be read as JSON: $problems"
   [ -z "$problems" ] || stop "$dir/package.json: $problems"
 }

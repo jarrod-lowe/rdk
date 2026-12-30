@@ -124,6 +124,25 @@ func TestTheScriptsArguments(t *testing.T) {
 	}
 }
 
+func TestALockFileThatIsALinkIsNotWrittenTo(t *testing.T) {
+	t.Parallel()
+	s := fakeChecks(t, nil)
+	s.withApps(oneApp, "web")
+	lock := filepath.Join(s.repo, "typescript/web/pnpm-lock.yaml")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../other", lock); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := s.run("typescript.sh", "update", "web"); code == 0 || !strings.Contains(out, "is a link") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if s.callsOf("pnpm") != "" {
+		t.Errorf("pnpm ran:\n%s", s.log())
+	}
+}
+
 // --- what an app may say of packages ---
 
 func TestAnAppHasNoSettingsForPackages(t *testing.T) {
@@ -142,6 +161,12 @@ func TestAnAppHasNoSettingsForPackages(t *testing.T) {
 		"rdk's own, hidden":    {"package.json", pkg(`, "peerDependencies": {"vite": "8"}`), "vite comes with rdk"},
 		"a list that is not":   {"package.json", pkg(`, "dependencies": ["react"]`), "is not an object"},
 		"not JSON":             {"package.json", "{", "cannot be read as JSON"},
+		"git":                  {"package.json", pkg(`, "dependencies": {"x": "git+ssh://example.com/x"}`), "x is not a version from the npm registry"},
+		"git, for short":       {"package.json", pkg(`, "devDependencies": {"x": "someone/x"}`), "x is not a version from the npm registry"},
+		"an address":           {"package.json", pkg(`, "optionalDependencies": {"x": "https://example.com/x.tgz"}`), "x is not a version from the npm registry"},
+		"a directory":          {"package.json", pkg(`, "dependencies": {"x": "file:../../x"}`), "x is not a version from the npm registry"},
+		"another package":      {"package.json", pkg(`, "dependencies": {"x": "npm:evil@1.0.0"}`), "x is not a version from the npm registry"},
+		"no version":           {"package.json", pkg(`, "dependencies": {"x": 1}`), "x is not a version from the npm registry"},
 		"no lock file":         {"pnpm-lock.yaml", "", "update web makes one"},
 		"a lock file with git": {"pnpm-lock.yaml", "lockfileVersion: '9.0'\npackages:\n  x@git+https://example.com:\n", "something in it that rdk does not accept"},
 	} {

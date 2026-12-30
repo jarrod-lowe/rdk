@@ -79,6 +79,7 @@ change_packages() {
     fi
   done
   check_package_json "$app"
+  [ ! -L "typescript/$app/pnpm-lock.yaml" ] || stop "typescript/$app/pnpm-lock.yaml is a link, and what it leads to would be changed: remove it"
   while IFS= read -r spec; do [ -z "$spec" ] || new+=("$spec"); done <<<"$(new_packages "$app")"
   pnpm_directory "$dir" "typescript/$app/package.json" ${new[@]+"${new[@]}"}
   # An update of everything begins with no lock file, so that it also raises what packages use

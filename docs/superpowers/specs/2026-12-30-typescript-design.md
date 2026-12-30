@@ -46,7 +46,7 @@ styles have a hash in their names, so a browser can keep them.
    another's name and a changed hash are found too.
 2. **The packages are downloaded, and nothing runs.** pnpm works in an empty directory with rdk's settings, and gets none of the person's variables or
    settings. A project's own `.npmrc`, `pnpm-workspace.yaml` or `.pnpmfile` is an error, as are the parts of `package.json` that change where a
-   package comes from.
+   package comes from, and a package there that is anything but versions from the npm registry.
 3. **The tests, and the build, each run in a container of their own.** It has:
    - no network, no privileges and no way to get any, and a user that is not root;
    - no variables from outside, not even those for a proxy, which can have a password;
