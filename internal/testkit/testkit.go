@@ -2,9 +2,13 @@
 package testkit
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"hash/fnv"
+	"maps"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,13 +23,13 @@ const Parts = 4
 const PartVariable = "RDK_TEST_PART"
 
 // Main runs a package's tests, for its TestMain, or only those of the part that
-// PartVariable names. All belong to the part home, but the ones that elsewhere lists by
-// name, under theirs. So each test is in one part, and one that is new, or has a new
-// name, is in home. A package that does not use this runs whole in every part.
-func Main(m *testing.M, home int, elsewhere map[int][]string) int {
+// PartVariable names. listed gives the slow tests a part each. The others, and so any new
+// test, are spread over the parts in rest by their names. So each test is in one part. A
+// package that does not use this runs whole in every part, which is waste if it is slow.
+func Main(m *testing.M, rest []int, listed map[int][]string) int {
 	if value := os.Getenv(PartVariable); value != "" {
 		flag.Parse()
-		run, skip, err := selection(value, home, elsewhere)
+		tests, err := testsOf(value, rest, listed)
 		if err == nil && (flag.Lookup("test.run").Value.String() != "" || flag.Lookup("test.skip").Value.String() != "") {
 			err = fmt.Errorf("%s cannot be used with -run or -skip", PartVariable)
 		}
@@ -33,40 +37,76 @@ func Main(m *testing.M, home int, elsewhere map[int][]string) int {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			return 2
 		}
-		if run == nothing {
+		if len(tests) == 0 { // not a pattern, as go test warns of one that matches no test
 			return 0
 		}
-		_ = flag.Set("test.run", run)
-		_ = flag.Set("test.skip", skip)
+		_ = flag.Set("test.run", only(tests))
 	}
 	return m.Run()
 }
 
-// nothing stands for a part with no tests. It is not a pattern, as go test warns of one
-// that matches no test.
-const nothing = "nothing"
+// testsOf is selection for the tests of this program, which it asks for their names.
+func testsOf(part string, rest []int, listed map[int][]string) ([]string, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(program, "-test.list=.")
+	cmd.Env = append(os.Environ(), PartVariable+"=")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("the tests cannot be listed: %w", err)
+	}
+	there := strings.Fields(string(out))
+	if len(there) == 0 {
+		return nil, errors.New("this package has no tests to divide")
+	}
+	return selection(part, there, rest, listed)
+}
 
-// selection is go test's -run and -skip for a part.
-func selection(part string, home int, elsewhere map[int][]string) (run, skip string, err error) {
+// selection is those of the tests there that are in a part.
+func selection(part string, there []string, rest []int, listed map[int][]string) ([]string, error) {
 	n, err := strconv.Atoi(part)
 	if err != nil || n < 1 || n > Parts {
-		return "", "", fmt.Errorf("%s is %q, which is not a number from 1 to %d", PartVariable, part, Parts)
+		return nil, fmt.Errorf("%s is %q, which is not a number from 1 to %d", PartVariable, part, Parts)
 	}
-	if n != home {
-		if len(elsewhere[n]) == 0 {
-			return nothing, "", nil
+	if len(rest) == 0 {
+		return nil, errors.New("there is no part for the tests that are not listed")
+	}
+	for i, p := range rest {
+		if slices.Contains(rest[:i], p) {
+			return nil, fmt.Errorf("part %d has the tests that are not listed twice", p)
 		}
-		return only(elsewhere[n]), "", nil
 	}
-	var others []string
-	for _, tests := range elsewhere {
-		others = append(others, tests...)
+	for _, p := range slices.Concat(rest, slices.Collect(maps.Keys(listed))) {
+		if p < 1 || p > Parts {
+			return nil, fmt.Errorf("there is no part %d", p)
+		}
 	}
-	if len(others) == 0 {
-		return "", "", nil
+	of := map[string]int{}
+	for p, tests := range listed {
+		for _, name := range tests {
+			if of[name] != 0 {
+				return nil, fmt.Errorf("%s is listed twice", name)
+			}
+			if !slices.Contains(there, name) {
+				return nil, fmt.Errorf("there is no test %s, and part %d lists it", name, p)
+			}
+			of[name] = p
+		}
 	}
-	slices.Sort(others)
-	return "", only(others), nil
+	var in []string
+	for _, name := range there {
+		if of[name] == 0 {
+			h := fnv.New32a()
+			_, _ = h.Write([]byte(name))
+			of[name] = rest[int(h.Sum32())%len(rest)]
+		}
+		if of[name] == n {
+			in = append(in, name)
+		}
+	}
+	return in, nil
 }
 
 // only is a pattern for these tests, and no others.
