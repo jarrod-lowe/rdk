@@ -117,7 +117,7 @@ func (Kind) Schema() schema.Kind {
 				Description: fmt.Sprintf("How many days the log of requests is kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
 			cors.OriginsField("make the API's calls, which opens none: AWS checks who makes each as before"),
-			alarm.PolicyField("the API", fmt.Sprintf("%d answer in the 500s in 5 minutes", defaultErrors), "",
+			alarm.PolicyField("the API", fmt.Sprintf("%d answer in the 500s in 5 minutes", defaultErrors),
 				alarm.Count("errors", defaultErrors, "answers in the 500s in 5 minutes")),
 		},
 	}

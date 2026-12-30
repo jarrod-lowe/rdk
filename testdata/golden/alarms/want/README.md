@@ -787,10 +787,24 @@ Values used by:
 
 ### enrich (lambda)
 
+Connected from:
+
+- import (queue)
+  - Settings: `message: { type: ImportJob }`
+- summarise (queue)
+  - Settings: `alarm_policy: relaxed`, `message: { type: SummaryJob }`
+
 Values used by:
 
 - spending (alarms): `log_group_name`, to watch the log for ai-month
 - spending (alarms): `log_group_name`, to watch the log for tokens
+
+### import (queue)
+
+Connects to:
+
+- enrich (lambda)
+  - Settings: `message: { type: ImportJob }`
 
 ### sign-ins (alarms)
 
@@ -804,3 +818,10 @@ Uses values of:
 
 - enrich (lambda): `log_group_name`, to watch the log for ai-month
 - enrich (lambda): `log_group_name`, to watch the log for tokens
+
+### summarise (queue)
+
+Connects to:
+
+- enrich (lambda)
+  - Settings: `alarm_policy: relaxed`, `message: { type: SummaryJob }`

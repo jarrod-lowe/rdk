@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -138,6 +139,31 @@ func TestAPolicyHasABlockForWhatAConnectionNames(t *testing.T) {
 	}
 	if fe := s.Validate(map[string]any{}); fe == nil || fe.Summary != "the policy has no retention, no retries and no defaults, so it says nothing" {
 		t.Errorf("%+v", fe)
+	}
+}
+
+// What a definition says in its connection to the function that it calls is in the policy about its own
+// kind, before the rest.
+func TestAPolicyHasABlockForWhatACallNames(t *testing.T) {
+	caller := bucket
+	caller.CallFields = []schema.Field{
+		{Name: "retry_policy", Type: schema.IdentifierType, EntriesIn: "retries", Description: "d", Example: "patient", Entry: []schema.Field{
+			{Name: "minutes", Type: schema.IntType, RdkDefault: 5, Description: "d", Example: "5"},
+		}},
+		{Name: "most", Type: schema.IntType, RdkDefault: 5, Description: "d", Example: "5"},
+		{Name: "message", Type: schema.TypeRefType, Required: true, Description: "d", Example: "{ type: Job }"},
+	}
+	s := New("policy/bucket", caller).Schema()
+	if block, ok := s.Field("retries"); !ok || block.Description != "What a bucket's connection to its function can ask for with retry_policy, by the names that you choose." {
+		t.Errorf("%+v", block)
+	}
+	var names []string
+	defaults, _ := s.Field("defaults")
+	for _, f := range defaults.Fields {
+		names = append(names, f.Name)
+	}
+	if got := strings.Join(names, " "); got != "retry most retention" {
+		t.Errorf("the defaults are for %s", got)
 	}
 }
 

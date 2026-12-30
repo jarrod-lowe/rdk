@@ -1,5 +1,6 @@
 kind: queue
 name: jobs
 description: Emails that wait for a summary
-function: worker
-message: { type: SummaryJob }
+connections:
+  worker:
+    - message: { type: SummaryJob }

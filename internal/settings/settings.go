@@ -175,8 +175,7 @@ type item struct {
 	// from is the kind of policy that gives the setting to the whole project (policy.Alarms). No
 	// definition has a say in it. It is empty for every other setting.
 	from string
-	// use is for a setting of an entry of the policy about another kind, which a connection to that kind
-	// asks for. It is nil for every other setting.
+	// use is for a setting of an entry that a connection asks for. It is nil for every other setting.
 	use *schema.EntryUse
 }
 
@@ -210,13 +209,36 @@ func fieldIn(fields []schema.Field, name string) schema.Field {
 	return fields[n] // a test over the registry checks that When names one
 }
 
-// itemsOf is the settings that d has, in the order of the kind's fields.
+// itemsOf is the settings that d has, in the order of the kind's fields. Those of the connection to its
+// function are first, and those of its other connections last.
 func itemsOf(d parse.Definition) []item {
 	k, ok := kind.Lookup(d.Kind)
 	if !ok {
 		return nil
 	}
 	var out []item
+	var uses []schema.EntryUse
+	if u, ok := k.(kind.EntryUser); ok {
+		uses = u.EntryUses(d.Attrs)
+	}
+	use := func(wanted func(schema.EntryUse) bool) {
+		for _, u := range uses {
+			if !wanted(u) {
+				continue
+			}
+			for _, s := range u.Field.Entry {
+				out = append(out, item{path: append(slices.Clone(u.To), s.Name), field: s, entry: u.Field.EntryBlock(), beside: u.Field.Entry, use: &u})
+			}
+		}
+	}
+	if c, ok := k.(kind.FunctionConnector); ok && len(c.CallsFunctions(d.Attrs)) > 0 {
+		for _, f := range k.Schema().CallFields { // kind.ConnectionReader has put their values in the attributes
+			if f.RdkDefault != nil {
+				out = append(out, item{path: []string{f.Name}, field: f})
+			}
+			use(func(u schema.EntryUse) bool { return u.About == d.Kind && u.Field.Name == f.Name })
+		}
+	}
 	for _, f := range k.Schema().Fields {
 		if _, has := d.Attrs[f.Needs]; f.Needs != "" && !has {
 			continue
@@ -239,13 +261,7 @@ func itemsOf(d parse.Definition) []item {
 			}
 		}
 	}
-	if u, ok := k.(kind.EntryUser); ok {
-		for _, use := range u.EntryUses(d.Attrs) {
-			for _, s := range use.Field.Entry {
-				out = append(out, item{path: append(slices.Clone(use.To), s.Name), field: s, entry: use.Field.EntryBlock(), beside: use.Field.Entry, use: &use})
-			}
-		}
-	}
+	use(func(u schema.EntryUse) bool { return u.About != d.Kind })
 	if kind.AlarmsOf(k, d.Attrs) {
 		out = append(out, item{path: []string{kind.InputAlarm, kind.AlarmSend}, field: policy.SendField(), from: policy.Alarms})
 	}

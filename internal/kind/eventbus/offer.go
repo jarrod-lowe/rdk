@@ -39,7 +39,7 @@ func AlarmPolicy() schema.Field {
 		return f
 	}
 	return alarm.PolicyField("a table that sends events",
-		fmt.Sprintf("%d event that was not sent, for events that have waited %d minutes for the bus, for a relay that is %d minutes behind, and for %d crash of it", unsent, minutes, minutes, failed), "",
+		fmt.Sprintf("%d event that was not sent, for events that have waited %d minutes for the bus, for a relay that is %d minutes behind, and for %d crash of it", unsent, minutes, minutes, failed),
 		alarm.Count("unsent", unsent, "events that did not reach the bus"),
 		ofADay("waiting_minutes", "events that wait for the bus"),
 		ofADay("behind_minutes", "a relay that has not read a change yet"),

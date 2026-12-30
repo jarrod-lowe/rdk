@@ -104,7 +104,7 @@ func (Kind) Schema() schema.Kind {
 							Description: "The Go type of a message, which is yours to write: { type: <Name> }. It is sent as JSON, and everyone who listens gets all of it. rdk makes the type's file once, in handlers/<name>/.",
 							Example:     "{ type: Changes }"},
 					}}},
-			alarm.PolicyField("the live updates", fmt.Sprintf("%d errors of AWS's own in 5 minutes", defaultErrors), "",
+			alarm.PolicyField("the live updates", fmt.Sprintf("%d errors of AWS's own in 5 minutes", defaultErrors),
 				alarm.Count("errors", defaultErrors, "errors of AWS's own, among the answers to requests to send, in 5 minutes")),
 		},
 	}

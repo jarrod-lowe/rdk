@@ -262,11 +262,11 @@ const (
 	CodeAPIFunctionTypes      = "api-function-types"
 	CodeAPIFunctionTimeout    = "api-function-timeout"
 
-	CodeFunctionCallersMixed = "function-callers-mixed"
-	CodeQueueFunctionUnknown = "queue-function-unknown"
-	CodeQueueFunctionTypes   = "queue-function-types"
-	CodeQueueMethodClash     = "queue-method-clash"
-	CodeQueueSender          = "queue-sender"
+	CodeFunctionCallersMixed  = "function-callers-mixed"
+	CodeQueueFunctionsSeveral = "queue-functions-several"
+	CodeQueueFunctionTypes    = "queue-function-types"
+	CodeQueueMethodClash      = "queue-method-clash"
+	CodeQueueSender           = "queue-sender"
 
 	CodeLiveUpdatesName            = "live-updates-name"
 	CodeLiveUpdatesChannel         = "live-updates-channel"
@@ -353,7 +353,7 @@ var all = []string{
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
 	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
-	CodeFunctionCallersMixed, CodeQueueFunctionUnknown, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
+	CodeFunctionCallersMixed, CodeQueueFunctionsSeveral, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender,
 	CodeLiveUpdatesName, CodeLiveUpdatesChannel, CodeLiveUpdatesFunctionUnknown, CodeLiveUpdatesFunctionTypes, CodeLiveUpdatesFunctionShared,
 	CodeCDNBucket, CodeCDNStorage,
 	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves, CodeAppAddress, CodeAppSampleMissing,

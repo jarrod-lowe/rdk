@@ -112,7 +112,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-addresses":  {true, false},
 		"external-api":        {true, false},
 		"external-user-pool":  {true, false},
-		"queue":               {true, false},
+		"queue":               {true, true},
 		"event-bus":           {true, false},
 		"live-updates":        {true, false},
 	} {

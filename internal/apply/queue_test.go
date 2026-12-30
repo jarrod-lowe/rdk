@@ -11,7 +11,12 @@ import (
 )
 
 func queueYAML(name, function, message string) string {
-	return "kind: queue\nname: " + name + "\ndescription: d\nfunction: " + function + "\nmessage: { type: " + message + " }\n"
+	return queueWith(name, function, "message: { type: "+message+" }")
+}
+
+// queueWith is a queue whose connection to the function has these settings.
+func queueWith(name, function string, settings ...string) string {
+	return "kind: queue\nname: " + name + "\ndescription: d\nconnections:\n  " + function + ":\n    - " + strings.Join(settings, "\n      ") + "\n"
 }
 
 func queueFiles(more map[string]string) map[string]string {
@@ -64,14 +69,20 @@ func TestMistakesWithAQueue(t *testing.T) {
 		files                   map[string]string
 		code, file, field, hint string
 	}{
-		"no such function":  {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "mial", "Job")}, diag.CodeQueueFunctionUnknown, "jobs.yaml", "function", `"mail"`},
-		"another kind":      {map[string]string{"rdk/mail.yaml": "kind: s3-bucket\nname: mail\ndescription: d\n"}, diag.CodeQueueFunctionUnknown, "jobs.yaml", "function", "kind: lambda"},
+		"no such function":  {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "mial", "Job")}, diag.CodeConnectionTargetUnknown, "jobs.yaml", "connections.mial", `"mail"`},
+		"another kind":      {map[string]string{"rdk/mail.yaml": "kind: s3-bucket\nname: mail\ndescription: d\n"}, diag.CodeConnectionTargetRefused, "jobs.yaml", "connections.mail", "remove the connection"},
 		"its own input":     {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "input: { type: In }\n"}, diag.CodeQueueFunctionTypes, "mail.yaml", "input", "remove input"},
 		"its own output":    {map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "output: { type: Out }\n"}, diag.CodeQueueFunctionTypes, "mail.yaml", "output", "remove output"},
 		"an API as well":    {map[string]string{"rdk/core.yaml": apiYAML, "api/openapi.yaml": apiText}, diag.CodeFunctionCallersMixed, "", "", "a function of its own"},
 		"the same method":   {map[string]string{"rdk/job-s.yaml": queueYAML("job-s", "mail", "Job"), "rdk/jobs.yaml": queueYAML("job--s", "mail", "Job")}, diag.CodeQueueMethodClash, "", "name", "more than dashes"},
-		"types in one file": {map[string]string{"rdk/more.yaml": queueYAML("more", "mail", "JOB")}, diag.CodeBadTypeRef, "more.yaml", "message", "one type for both"},
+		"types in one file": {map[string]string{"rdk/more.yaml": queueYAML("more", "mail", "JOB")}, diag.CodeBadTypeRef, "more.yaml", "connections.mail[0].message", "one type for both"},
 		"a token's limit":   {map[string]string{"rdk/photos.yaml": photosYAML, "rdk/mail.yaml": limitedMail("caller.role")}, diag.CodeLimitInputMismatch, "mail.yaml", "limits.own.values.user.from", "input."},
+		"no message":        {map[string]string{"rdk/jobs.yaml": queueWith("jobs", "mail", "max_concurrent: 3")}, diag.CodeMissingField, "jobs.yaml", "connections.mail[0].message", "type: IndexJob"},
+		"rdk's own type":    {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "mail", "Handler")}, diag.CodeBadTypeRef, "jobs.yaml", "connections.mail[0].message", "rename the type"},
+		"two entries":       {map[string]string{"rdk/jobs.yaml": queueWith("jobs", "mail", "message: { type: Job }\n    - message: { type: More }")}, diag.CodeConnectionMultiple, "jobs.yaml", "connections.mail", "keep one"},
+		"two functions":     {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "mail", "Job") + "  other: [{ message: { type: Job } }]\n", "rdk/other.yaml": behindAnAPI("other")}, diag.CodeQueueFunctionsSeveral, "jobs.yaml", "connections.other", "a queue of its own"},
+		"no such policy":    {map[string]string{"rdk/jobs.yaml": queueWith("jobs", "mail", "message: { type: Job }", "retry_policy: patient")}, diag.CodePolicyEntryUnknown, "jobs.yaml", "connections.mail[0].retry_policy", "kind: policy/queue"},
+		"itself":            {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "jobs", "Job")}, diag.CodeConnectionSelf, "jobs.yaml", "connections.jobs", "a different resource"},
 		"a clash of names":  {map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "dev"), "rdk/aside.yaml": queueYAML("jobs-set-aside", "mail", "Job")}, diag.CodeNameClash, "", "", ""},
 	} {
 		_, err := Run(repoOf(t, queueFiles(tt.files)), "v")
@@ -100,7 +111,7 @@ func TestAnAlarmThatIsTooSoon(t *testing.T) {
 		"no waits": {map[string]string{"rdk/mail.yaml": timeout("900"), "rdk/queues.yaml": queues("retries:\n  once: { waits_seconds: { default: [] } }\ndefaults:\n  retry: { default: once }\n")},
 			[]string{"one try of 900 seconds", "900 seconds"}, []string{"to 16 or more"}},
 		"a policy that is longer": {map[string]string{"rdk/mail.yaml": timeout("180"), "rdk/queues.yaml": queues("alarms:\n  relaxed: { oldest_minutes: { default: 16 } }\ndefaults:\n  alarm: { default: relaxed }\n")}, nil, nil},
-		"a policy that is shorter, in one type": {map[string]string{"rdk/queues.yaml": queues("alarms:\n  strict: { oldest_minutes: { default: 15, prod: 5 } }\n"), "rdk/jobs.yaml": queueYAML("jobs", "mail", "Job") + "alarm_policy: strict\n"},
+		"a policy that is shorter, in one type": {map[string]string{"rdk/queues.yaml": queues("alarms:\n  strict: { oldest_minutes: { default: 15, prod: 5 } }\n"), "rdk/jobs.yaml": queueWith("jobs", "mail", "message: { type: Job }", "alarm_policy: strict")},
 			[]string{`5 minutes (alarm "strict" in rdk/queues.yaml)`, "390 seconds", "type prod"}, []string{"to 7 or more"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -114,7 +125,7 @@ func TestAnAlarmThatIsTooSoon(t *testing.T) {
 				return
 			}
 			var d *diag.Error
-			if !errors.As(err, &d) || d.Code != diag.CodeAlarmTooSoon || d.File != "jobs.yaml" || d.Field != "alarm_policy" {
+			if !errors.As(err, &d) || d.Code != diag.CodeAlarmTooSoon || d.File != "jobs.yaml" || d.Field != "connections.mail[0].alarm_policy" {
 				t.Fatalf("%+v", err)
 			}
 			for _, want := range tt.says {
@@ -133,10 +144,63 @@ func TestAnAlarmThatIsTooSoon(t *testing.T) {
 	files := queueFiles(map[string]string{"rdk/mail.yaml": timeout("180")})
 	_, err := Run(repoOf(t, files), "v")
 	wantCodes(t, err, diag.CodeAlarmTooSoon)
-	// Without a function there is no alarm, and with it alone no policy for one.
-	files["rdk/jobs.yaml"] = "kind: queue\nname: jobs\ndescription: d\nalarm_policy: relaxed\n"
-	_, err = Run(repoOf(t, files), "v")
-	wantCodes(t, err, diag.CodeFieldNeedsAnother)
+}
+
+// One mistake in a connection is one message: the function's definition is right as it is, and must
+// not be said to lack an input.
+func TestAMistakeInAConnectionIsNotTheFunctions(t *testing.T) {
+	for name, jobs := range map[string]string{
+		"no message":     queueWith("jobs", "mail", "max_concurrent: 3"),
+		"no such field":  queueWith("jobs", "mail", "message: { type: Job }", "retry: patient"),
+		"rdk's own type": queueYAML("jobs", "mail", "Handler"),
+	} {
+		_, err := Run(repoOf(t, queueFiles(map[string]string{"rdk/jobs.yaml": jobs})), "v")
+		if ds := diagsOf(err); len(ds) != 1 || ds[0].File != "jobs.yaml" {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
+}
+
+// What a queue had at the top level before DD-71 is refused, and the hint has the same settings where
+// they belong now. Every queue is told in one run.
+func TestTheOldFormOfAQueue(t *testing.T) {
+	old := "kind: queue\nname: jobs\ndescription: d\nfunction: mail\nmessage: { type: Job }\nretry_policy: patient\nmax_concurrent: 7\n"
+	_, err := Run(repoOf(t, queueFiles(map[string]string{"rdk/jobs.yaml": old, "rdk/more.yaml": strings.Replace(old, "name: jobs", "name: more", 1)})), "v")
+	ds := diagsOf(err)
+	if len(ds) != 2 || ds[0].File != "jobs.yaml" || ds[1].File != "more.yaml" {
+		t.Fatalf("%+v", err)
+	}
+	want := "write them in the connection to the function:\n  connections:\n    mail:\n      - message: { type: Job }\n        retry_policy: patient\n        max_concurrent: 7"
+	if d := ds[0]; d.Code != diag.CodeFieldMoved || d.Field != "function" || !strings.Contains(d.Summary, "function, message, retry_policy and max_concurrent") || d.Hint != want {
+		t.Errorf("%+v", d)
+	}
+	// What the hint shows is right.
+	files := queueFiles(map[string]string{"rdk/jobs.yaml": "kind: queue\nname: jobs\ndescription: d\n" + strings.ReplaceAll(strings.SplitN(want, "\n", 2)[1], "\n  ", "\n")[2:] + "\n",
+		"rdk/queues.yaml": "kind: policy/queue\nname: queues\ndescription: d\nretries: { patient: { waits_seconds: { default: [60] } } }\n"})
+	m := repoOf(t, files)
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatalf("%v\n%s", err, files["rdk/jobs.yaml"])
+	}
+	if got := moduleInputs(t, m.ReadFile, "jobs"); fmt.Sprintf("%v %v %v", got["max_concurrent"], got["retry"], got["function_arn"]) != "7 map[waits_seconds:[60]] ${module.mail.function_arn}" {
+		t.Errorf("%v", got)
+	}
+}
+
+// A function can put work back in the queue that calls it. That is a loop of connections and none of
+// values, so nothing here refuses it. TestTerraformValidate shows the same of Terraform, with the golden
+// project "queue", whose function sender is one.
+func TestAFunctionThatSendsToItsOwnQueue(t *testing.T) {
+	m := repoOf(t, queueFiles(map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "connections: { jobs: [{ profile: send }] }\n"}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(moduleInputs(t, m.ReadFile, "mail")); !strings.Contains(got, "JOBS_QUEUE_URL:${module.jobs.url}") || !strings.Contains(got, "${module.jobs.for_function}") {
+		t.Error(got)
+	}
+	// All of the function that the queue itself needs is its timeout, which depends on nothing.
+	if got := moduleInputs(t, m.ReadFile, "jobs"); got["function_timeout_seconds"] != "${module.mail.timeout_seconds}" {
+		t.Errorf("%v", got)
+	}
 }
 
 // What becomes of the user's files when queues come, go and get other names. rdk changes none

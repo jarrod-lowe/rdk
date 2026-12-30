@@ -385,6 +385,11 @@ func settingText(v any) string {
 		return escapeNewlines(v)
 	case bool, int, int64, float64:
 		return fmt.Sprint(v)
+	case schema.TypeRef:
+		if v.AWS != "" {
+			return "{ aws: " + v.AWS + " }"
+		}
+		return "{ type: " + v.Type + " }"
 	}
 	j, err := json.Marshal(v) // sorted map keys, so deterministic
 	if err != nil {

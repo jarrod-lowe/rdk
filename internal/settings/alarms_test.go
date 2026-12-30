@@ -7,6 +7,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
@@ -14,12 +16,17 @@ func alarmPolicy(file string, send values) parse.Definition {
 	return parse.Definition{Kind: "policy/alarms", Name: file, File: file, Attrs: m{"send": send}}
 }
 
+// calling is the attributes of a definition whose connection to a function has these settings.
+func calling(function string, settings m) m {
+	return lambda.WithFunction(m{}, []emit.Connected{{Target: function, Kind: lambda.Name, Settings: settings}})
+}
+
 // policy/alarms holds for every definition that has alarms, whatever its kind.
 func TestWhetherAlarmsSend(t *testing.T) {
 	defs := []parse.Definition{
 		env("dev", "dev"), env("prod", "prod"),
 		function("api", m{}),
-		{Kind: "queue", Name: "jobs", File: "jobs.yaml", Attrs: m{"function": "api"}},
+		{Kind: "queue", Name: "jobs", File: "jobs.yaml", Attrs: calling("api", m{})},
 		{Kind: "queue", Name: "store", File: "store.yaml", Attrs: m{}}, // no function, and so no alarms
 		{Kind: "s3-bucket", Name: "photos", File: "photos.yaml", Attrs: m{}},
 	}
@@ -69,7 +76,7 @@ func TestWhenAlarmsGoOff(t *testing.T) {
 	defs := []parse.Definition{
 		env("dev", "dev"), env("prod", "prod"),
 		function("api", m{"alarm_policy": "some"}),
-		{Kind: "queue", Name: "jobs", File: "jobs.yaml", Attrs: m{"function": "api", "alarm_policy": "slow"}},
+		{Kind: "queue", Name: "jobs", File: "jobs.yaml", Attrs: calling("api", m{"alarm_policy": "slow"})},
 		{Kind: "policy/queue", Name: "q", File: "q.yaml", Attrs: m{"alarms": m{"slow": m{"oldest_minutes": m{"default": 60, "prod": 30}}}}},
 		{Kind: "policy/lambda", Name: "l", File: "l.yaml", Attrs: m{"alarms": m{"some": m{"errors": m{"default": 5}}}}},
 	}
@@ -85,7 +92,7 @@ func TestWhenAlarmsGoOff(t *testing.T) {
 		t.Errorf("%+v", of)
 	}
 	_, ds = Resolve(slices.DeleteFunc(defs, func(d parse.Definition) bool { return d.Kind == "policy/queue" }))
-	if len(ds) != 1 || ds[0].Code != diag.CodePolicyEntryUnknown || ds[0].Field != "alarm_policy" {
+	if len(ds) != 1 || ds[0].Code != diag.CodePolicyEntryUnknown || ds[0].Field != "connections.api[0].alarm_policy" {
 		t.Errorf("%+v", ds)
 	} else if want := "add a file such as rdk/alarms.yaml:\n  kind: policy/queue\n  name: alarms\n  description: What each name for alarm means\n  alarms:\n    slow: { set_aside: { default: 1 }, oldest_minutes: { default: 15 } }"; ds[0].Hint != want {
 		t.Error(cmp.Diff(want, ds[0].Hint))

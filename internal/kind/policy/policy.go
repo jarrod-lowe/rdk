@@ -55,7 +55,7 @@ func New(name string, about schema.Kind) Kind {
 			Item: &schema.Field{Type: schema.ObjectType, Fields: settings,
 				Description: "What one name means. rdk's own value holds for what it leaves out.", Example: example}})
 	}
-	if defaults, example := byType(slices.Concat(about.Fields, about.ConnectionFields), false, func(f schema.Field) bool { return f.RdkDefault != nil || len(f.Entry) > 0 }); len(defaults) > 0 {
+	if defaults, example := byType(about.PolicyFields(), false, func(f schema.Field) bool { return f.RdkDefault != nil || len(f.Entry) > 0 }); len(defaults) > 0 {
 		k.blocks = append(k.blocks, schema.Field{Name: "defaults", Type: schema.ObjectType, Fields: defaults,
 			Description: "What each " + about.Name + " gets for a setting that its definition leaves out. A type of environment with no value gets rdk's own default.",
 			Example:     example})
@@ -63,7 +63,8 @@ func New(name string, about schema.Kind) Kind {
 	return k
 }
 
-// asks is what has the field f, which names an entry: a definition of the kind, or a connection to it.
+// asks is what has the field f, which names an entry: a definition of the kind, its connection to the function
+// that it calls, or a connection to it.
 func asks(about schema.Kind, f schema.Field) string {
 	name := "a " + about.Name
 	if strings.ContainsRune("aeiou", rune(about.Name[0])) {
@@ -71,6 +72,9 @@ func asks(about schema.Kind, f schema.Field) string {
 	}
 	if _, own := about.Field(f.Name); own {
 		return name
+	}
+	if slices.ContainsFunc(about.CallFields, func(c schema.Field) bool { return c.Name == f.Name }) {
+		return name + "'s connection to its function"
 	}
 	return "a connection to " + name
 }

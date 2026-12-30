@@ -561,7 +561,7 @@ func offerers(c parse.Definition, caps []offer.Capability, byName map[string]par
 		if !ok || n == c.Name || limited && !slices.Contains(only.TargetKinds(), k.Name()) {
 			continue
 		}
-		if _, o, offers := kind.OfferOf(k, byName[n].Attrs); offers && !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(caps, need) }) {
+		if _, o, offers := kind.OfferTo(ck, k, byName[n].Attrs); offers && !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(caps, need) }) {
 			out = append(out, n)
 		}
 	}
@@ -607,7 +607,7 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		})
 	}
 	tk, _ := lookup(t.Kind)
-	off, o, ok := kind.OfferOf(tk, t.Attrs)
+	off, o, ok := kind.OfferTo(ck, tk, t.Attrs)
 	if _, each := tk.(kind.DefinitionOfferer); each && !ok {
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionTargetNoOffer, File: c.File, Field: field,

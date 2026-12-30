@@ -57,6 +57,17 @@ func readDocuments(store repofs.Store, defs []parse.Definition) ([]parse.Definit
 func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) {
 	out := slices.Clone(defs)
 	callers := generate.Callers(defs)
+	// A connection with a mistake calls nothing yet. The resolver reports the mistake, and what the
+	// function lacks because of it would only hide that.
+	named := map[string]bool{}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if _, calls := k.(kind.FunctionConnector); calls {
+			for _, c := range d.Connections {
+				named[c.Target] = true
+			}
+		}
+	}
 	var ds []diag.Diagnostic
 	for i, d := range out {
 		if d.Kind != "lambda" {
@@ -86,10 +97,10 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 				fallthrough
 			case typ != "":
 				attrs[field] = schema.TypeRef{AWS: typ}
-			case !stated:
+			case !stated && !named[d.Name]:
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeMissingField, File: d.File, Field: field,
 					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api, queue or live-updates names the function %q", field, d.Name),
-					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, or decides who may listen to live-updates, put function: %s in that definition, and none here", field, d.Name, d.Name)})
+					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, name it under the queue's connections; or if it decides who may listen to live-updates, put function: %s there. Then there is none here", field, d.Name, d.Name)})
 			}
 		}
 		out[i].Attrs = attrs
@@ -150,7 +161,7 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 				if same := slices.IndexFunc(callers[name][:i], func(b generate.Caller) bool {
 					return b.Message != c.Message && lambda.TypeFileName(b.Message) == lambda.TypeFileName(c.Message)
 				}); same >= 0 {
-					ds = append(ds, diag.Diagnostic{Code: diag.CodeBadTypeRef, File: c.File, Field: "message",
+					ds = append(ds, diag.Diagnostic{Code: diag.CodeBadTypeRef, File: c.File, Field: c.MessageField,
 						Summary: fmt.Sprintf("the type %q, and %q of the %s %q, would both be seeded into %s", c.Message, callers[name][same].Message, c.Kind, callers[name][same].Name, lambda.TypeFileName(c.Message)),
 						Hint:    "rename one of them so the two differ in more than capitalisation, or use one type for both"})
 				}

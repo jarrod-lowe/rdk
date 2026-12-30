@@ -453,7 +453,7 @@ clients.web.log_out_to  https://a.example.com/                      https://a.ex
 // Its waits are a list. The default policy is rdk's own, and another replaces the list whole.
 // What policy/alarms says is for every alarm of the project.
 func TestAQueue(t *testing.T) {
-	queue := "kind: queue\nname: jobs\ndescription: d\nfunction: worker\nmessage: { type: Job }\nsenders: [{ rule: { default: test-rule, prod: live } }]\n"
+	queue := "kind: queue\nname: jobs\ndescription: d\nconnections: { worker: [{ message: { type: Job } }] }\nsenders: [{ rule: { default: test-rule, prod: live } }]\n"
 	files := map[string]string{"dev.yaml": dev, "prod.yaml": prod, "jobs.yaml": queue, "worker.yaml": "kind: lambda\nname: worker\ndescription: d\n"}
 	for want, policies := range map[string]map[string]string{`
                       dev                   prod-eu

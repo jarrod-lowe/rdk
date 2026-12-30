@@ -315,6 +315,15 @@ func TestRegisteredFieldsAreCoherent(t *testing.T) {
 				t.Errorf("%s: the connection's field %s names no entry of a policy, or is a definition's field too", k.Name(), f.Name)
 			}
 		}
+		for _, p := range fieldProblems(k.Name()+" connection to a function", k.Schema().CallFields) {
+			t.Error(p)
+		}
+		for _, f := range k.Schema().CallFields {
+			_, connected := k.(kind.FunctionConnector)
+			if _, own := k.Schema().Field(f.Name); own || f.Needs != "" || !connected {
+				t.Errorf("%s: %s of the connection to a function is a definition's field too, or needs one, or the kind connects to no function", k.Name(), f.Name)
+			}
+		}
 		if o, ok := k.(kind.Offerer); ok {
 			for _, p := range fieldProblems(k.Name()+" offer", o.Offer().Settings) {
 				t.Error(p)

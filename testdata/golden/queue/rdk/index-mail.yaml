@@ -1,9 +1,10 @@
 kind: queue
 name: index-mail
 description: Emails that wait to be indexed
-function: worker
-message: { type: IndexJob }
-retry_policy: quick
+connections:
+  worker:
+    - message: { type: IndexJob }
+      retry_policy: quick
 senders:
   - rule: { default: mail-arrived-test, prod: mail-arrived }
   - rule: imported

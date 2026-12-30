@@ -1,6 +1,7 @@
 kind: queue
 name: summarise
 description: Emails that wait for a summary
-function: enrich
-message: { type: SummaryJob }
-alarm_policy: relaxed
+connections:
+  enrich:
+    - message: { type: SummaryJob }
+      alarm_policy: relaxed
