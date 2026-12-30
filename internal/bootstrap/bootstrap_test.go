@@ -32,9 +32,9 @@ func sample() Spec {
 		StatePrefix: "rdk-terraform-state",
 		Profile:     "standard",
 		Environments: []Environment{
-			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap", RolePath: "/rdk/acme/stage/", Boundary: "acme-stage-rdk-boundary", ReadPolicy: "acme-stage-rdk-read", DeployPolicy: "acme-stage-rdk-deploy", ParameterPath: "/acme/stage/", PublishedPath: "/published/stage/", ProjectPublishedPath: "/published/stage/acme/"},
-			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "dev", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap", RolePath: "/rdk/acme/dev/", Boundary: "acme-dev-rdk-boundary", ReadPolicy: "acme-dev-rdk-read", DeployPolicy: "acme-dev-rdk-deploy", ParameterPath: "/acme/dev/", PublishedPath: "/published/dev/", ProjectPublishedPath: "/published/dev/acme/"},
-			{AccountName: "workloads-prod", Environment: naming.Environment{Name: "prod", Type: "prod", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap", RolePath: "/rdk/acme/prod/", Boundary: "acme-prod-rdk-boundary", ReadPolicy: "acme-prod-rdk-read", DeployPolicy: "acme-prod-rdk-deploy", ParameterPath: "/acme/prod/", PublishedPath: "/published/prod/", ProjectPublishedPath: "/published/prod/acme/"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "stage", Type: "stage", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-stage-rdk-plan", ApplyRole: "acme-stage-rdk-apply", Stack: "acme-stage-rdk-bootstrap", RolePath: "/rdk/acme/stage/", Boundary: "acme-stage-rdk-boundary", ReadPolicy: "acme-stage-rdk-read", DeployPolicy: "acme-stage-rdk-deploy", WebPolicy: "acme-stage-rdk-web", ParameterPath: "/acme/stage/", PublishedPath: "/published/stage/", ProjectPublishedPath: "/published/stage/acme/"},
+			{AccountName: "workloads-dev", Environment: naming.Environment{Name: "dev", Type: "dev", Account: "111111111111", Region: "ap-southeast-2"}, PlanRole: "acme-dev-rdk-plan", ApplyRole: "acme-dev-rdk-apply", Stack: "acme-dev-rdk-bootstrap", RolePath: "/rdk/acme/dev/", Boundary: "acme-dev-rdk-boundary", ReadPolicy: "acme-dev-rdk-read", DeployPolicy: "acme-dev-rdk-deploy", WebPolicy: "acme-dev-rdk-web", ParameterPath: "/acme/dev/", PublishedPath: "/published/dev/", ProjectPublishedPath: "/published/dev/acme/"},
+			{AccountName: "workloads-prod", Environment: naming.Environment{Name: "prod", Type: "prod", Account: "222222222222", Region: "us-east-1"}, PlanRole: "acme-prod-rdk-plan", ApplyRole: "acme-prod-rdk-apply", Stack: "acme-prod-rdk-bootstrap", RolePath: "/rdk/acme/prod/", Boundary: "acme-prod-rdk-boundary", ReadPolicy: "acme-prod-rdk-read", DeployPolicy: "acme-prod-rdk-deploy", WebPolicy: "acme-prod-rdk-web", ParameterPath: "/acme/prod/", PublishedPath: "/published/prod/", ProjectPublishedPath: "/published/prod/acme/"},
 		},
 	}
 }
@@ -89,6 +89,7 @@ func TestNeedsAskForTheRolesAndTheStack(t *testing.T) {
 		{InputBoundary, "permissions boundary", "boundary", "aws/iam-policy/222222222222", 128},
 		{InputRead, "read policy", "read", "aws/iam-policy/222222222222", 128},
 		{InputDeploy, "deploy policy", "deploy", "aws/iam-policy/222222222222", 128},
+		{InputWeb, "web policy", "web", "aws/iam-policy/222222222222", 128},
 		{InputStack, "bootstrap stack", "bootstrap", "aws/cloudformation-stack/222222222222/us-east-1", 128},
 	}
 	if len(needs) != len(wants) {
@@ -178,6 +179,7 @@ func TestAddRefusesWhatCannotBeRendered(t *testing.T) {
 		"no boundary":      func(s *Spec) { s.Environments[0].Boundary = "" },
 		"no read policy":   func(s *Spec) { s.Environments[0].ReadPolicy = "" },
 		"no deploy policy": func(s *Spec) { s.Environments[0].DeployPolicy = "" },
+		"no web policy":    func(s *Spec) { s.Environments[0].WebPolicy = "" },
 		"no parameters":    func(s *Spec) { s.Environments[0].ParameterPath = "" },
 		"all parameters":   func(s *Spec) { s.Environments[0].ParameterPath = "/" },
 		"no addresses":     func(s *Spec) { s.Environments[0].PublishedPath = "" },
@@ -474,9 +476,9 @@ func TestRolesTrust(t *testing.T) {
 		}
 	}
 	// Neither has a policy of AWS's, which AWS changes: what both may read is in one of
-	// this stack's, and what the apply role may change in its inline policies and another.
-	// Any branch can use the plan role, so it never has that one.
-	for role, want := range map[string][]string{"PlanRole": {"ReadPolicy"}, "ApplyRole": {"ReadPolicy", "DeployPolicy"}} {
+	// this stack's, and what the apply role may change in its inline policies and two others.
+	// Any branch can use the plan role, so it never has those.
+	for role, want := range map[string][]string{"PlanRole": {"ReadPolicy"}, "ApplyRole": {"ReadPolicy", "DeployPolicy", "WebPolicy"}} {
 		if got := list(at(t, doc, "Resources."+role+".Properties.ManagedPolicyArns")); !slices.Equal(got, want) {
 			t.Errorf("%s managed policies = %v", role, got)
 		}
@@ -548,7 +550,7 @@ func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
 		"Environment": "prod", "Project": "acme",
 		"StateBucket":  "rdk-terraform-state-222222222222-us-east-1-an",
 		"PlanRoleName": "acme-prod-rdk-plan", "ApplyRoleName": "acme-prod-rdk-apply",
-		"RolePath": "/rdk/acme/prod/", "BoundaryPolicyName": "acme-prod-rdk-boundary", "ReadPolicyName": "acme-prod-rdk-read", "DeployPolicyName": "acme-prod-rdk-deploy", "ParameterPath": "/acme/prod/",
+		"RolePath": "/rdk/acme/prod/", "BoundaryPolicyName": "acme-prod-rdk-boundary", "ReadPolicyName": "acme-prod-rdk-read", "DeployPolicyName": "acme-prod-rdk-deploy", "WebPolicyName": "acme-prod-rdk-web", "ParameterPath": "/acme/prod/",
 		"PublishedPath": "/published/prod/", "ProjectPublishedPath": "/published/prod/acme/",
 	}
 	if len(roles) != len(want) {

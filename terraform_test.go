@@ -137,9 +137,9 @@ func providerMirror(t *testing.T, tf string) string {
 // in the part that has the slow tests of other packages. Go runs four tests of a package at once
 // in CI, and starts them in no order: with its two halves and two more, none of them waits.
 var slowTests = map[int][]string{
-	1: {"TestGoldenProjectsPassTheirChecks"},
+	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson"},
 	2: {"TestAFunctionGetsItsVariablesInOneApply", "TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline"},
-	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved"},
+	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestACDNThroughItsChanges"},
 	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
 }
 

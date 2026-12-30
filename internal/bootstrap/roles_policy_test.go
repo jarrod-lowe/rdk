@@ -152,7 +152,7 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary, read, deploy, stack, parameters, published, projectPublished string }
+type fill struct{ project, env, path, boundary, read, deploy, web, stack, parameters, published, projectPublished string }
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -162,7 +162,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/"}
+	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/"}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -177,7 +177,7 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 	text := strings.NewReplacer(
 		"${Project}", project, "${Environment}", env,
 		"${AWS::Partition}", "aws", "${AWS::Region}", "us-east-1", "${AWS::AccountId}", "111111111111",
-		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${DeployPolicyName}", f.deploy, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
+		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${DeployPolicyName}", f.deploy, "${WebPolicyName}", f.web, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
 		"${PublishedPath}", f.published, "${ProjectPublishedPath}", f.projectPublished,
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
@@ -197,12 +197,13 @@ func applyStatements(t *testing.T, f fill) []map[string]any {
 }
 
 // roleStatements is every statement of one deploy role: of its inline policies, of the
-// managed one that only the apply role has, and of the policy that both have.
+// two managed ones that only the apply role has, and of the policy that both have.
 func roleStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
 	t.Helper()
 	out := append(inlineStatements(t, template, role, f), readStatements(t, template, f)...)
 	if role == "ApplyRole" {
 		out = append(out, deployStatements(t, template, f)...)
+		out = append(out, webStatements(t, template, f)...)
 	}
 	if resources := template["Resources"].(map[string]any); role == "ApplyRole" && resources[perm.PolicyName] != nil {
 		var doc struct{ Statement []map[string]any }
@@ -219,6 +220,14 @@ func readStatements(t *testing.T, template map[string]any, f fill) []map[string]
 	var doc struct{ Statement []map[string]any }
 	filled(t, template, "Resources.ReadPolicy.Properties.PolicyDocument", f, &doc)
 	return append(doc.Statement, publishedStatements(t, template, "PlanRole", f)...)
+}
+
+// webStatements is every statement of WebPolicy, which only the apply role has too.
+func webStatements(t *testing.T, template map[string]any, f fill) []map[string]any {
+	t.Helper()
+	var doc struct{ Statement []map[string]any }
+	filled(t, template, "Resources.WebPolicy.Properties.PolicyDocument", f, &doc)
+	return doc.Statement
 }
 
 // deployStatements is every statement of DeployPolicy, which only the apply role has.
@@ -281,6 +290,10 @@ const (
 	policyARN = "arn:aws:iam::111111111111:policy/"
 	stateARN  = "arn:aws:s3:::state-111111111111-us-east-1-an"
 	stackARN  = "arn:aws:cloudformation:us-east-1:111111111111:stack/"
+	cdnARN    = "arn:aws:cloudfront::111111111111:distribution/E1A2B3C4D5E6F7"
+	edgeARN   = "arn:aws:cloudfront::111111111111:function/"
+	accessARN = "arn:aws:cloudfront::111111111111:origin-access-control/E2QWRUHAPOMQZL"
+	wallARN   = "arn:aws:wafv2:us-east-1:111111111111:global/webacl/"
 	oidcARN   = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"
 	bucketARN = "arn:aws:s3:::"
 	tableARN  = "arn:aws:dynamodb:us-east-1:111111111111:table/"
@@ -399,6 +412,13 @@ const addressChanges = "ssm:PutParameter ssm:DeleteParameter ssm:AddTagsToResour
 
 // tableChanges is what the apply role may do to a table that is there, but for its tags.
 const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
+
+// edgeChanges is what the apply role may do to a CDN's function that is there, but for its tags, and
+// wallChanges to its firewall.
+const (
+	edgeChanges = "cloudfront:UpdateFunction cloudfront:PublishFunction cloudfront:DeleteFunction"
+	wallChanges = "wafv2:UpdateWebACL wafv2:DeleteWebACL"
+)
 
 // queueChanges is what the apply role may do to a queue that is there, but for its tags and for
 // deleting it.
@@ -791,6 +811,64 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change a parameter that is no address", false, addressChanges, "arn:aws:ssm:us-east-1:111111111111:parameter/acme/dev/x", merge(own, send)},
 		{"write parameters in other ways", false, "ssm:DeleteParameters ssm:LabelParameterVersion ssm:UnlabelParameterVersion ssm:PutResourcePolicy ssm:SendCommand", publishedARN + "dev/acme/api/url", merge(own, send)},
 
+		// A CDN, which only its tags hold, and what is made with it. That AWS counts the tags in the
+		// request for TagResource as one is made (made) is not measured, and AWS does not say it.
+		{"make a CDN and its function", true, "cloudfront:CreateDistribution cloudfront:CreateFunction", noARN, send},
+		{"tag them as they are made", true, "cloudfront:TagResource", cdnARN, made},
+		{"tag the function as it is made", true, "cloudfront:TagResource", edgeARN + "acme-dev-site", made},
+		{"make a firewall", true, "wafv2:CreateWebACL wafv2:TagResource", wallARN + "acme-dev-site/0f", made},
+		{"change a CDN", true, "cloudfront:UpdateDistribution", cdnARN, own},
+		{"change and delete its function", true, edgeChanges, edgeARN + "acme-dev-site", own},
+		{"change and delete its firewall", true, wallChanges, wallARN + "acme-dev-site/0f", own},
+		{"change the description of a CDN", true, "cloudfront:TagResource", cdnARN, merge(own, purpose)},
+		{"take some other tag off a CDN", true, "cloudfront:UntagResource", cdnARN, merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"change the tags of a firewall", true, "wafv2:TagResource", wallARN + "acme-dev-site/0f", merge(own, purpose)},
+		{"take some other tag off a firewall", true, "wafv2:UntagResource", wallARN + "acme-dev-site/0f", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
+		{"say that a CDN may go", true, "cloudfront:TagResource", cdnARN, merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
+		{"delete a CDN that may go", true, "cloudfront:DeleteDistribution", cdnARN, merge(own, deletable)},
+		{"let a CDN sign what it asks of a bucket, and end that", true, "cloudfront:CreateOriginAccessControl cloudfront:DeleteOriginAccessControl", accessARN, none},
+		{"start and end a pricing plan", true, "pricingplanmanager:CreateSubscription pricingplanmanager:CancelSubscription", noARN, none},
+		{"let AWS see what a CDN has served, which it asks for before it starts a plan", true, "cloudwatch:GetMetricData", noARN, none},
+		{"approve a plan that costs money, or change to one", false, "pricingplanmanager:ApprovePaidSubscription pricingplanmanager:UpdateSubscription pricingplanmanager:AssociateResourcesToSubscription pricingplanmanager:DisassociateResourcesFromSubscription pricingplanmanager:CancelSubscriptionChange", noARN, merge(own, send)},
+		{"change how any CDN signs", false, "cloudfront:UpdateOriginAccessControl", accessARN, merge(own, send)},
+		{"delete a CDN that does not say it may go", false, "cloudfront:DeleteDistribution", cdnARN, own},
+		{"delete a CDN that says it may not", false, "cloudfront:DeleteDistribution", cdnARN, merge(own, keys{"aws:ResourceTag/rdk:deletable": {"false"}})},
+		{"delete another project's CDN that may go", false, "cloudfront:DeleteDistribution", cdnARN, merge(other, deletable)},
+		{"delete another environment's CDN that may go", false, "cloudfront:DeleteDistribution", cdnARN, merge(sibling, deletable)},
+		{"delete a CDN that may go and says not whose it is", false, "cloudfront:DeleteDistribution", cdnARN, deletable},
+		{"make a CDN or its function untagged", false, "cloudfront:CreateDistribution cloudfront:CreateFunction", noARN, none},
+		{"make one with only one tag", false, "cloudfront:CreateDistribution cloudfront:CreateFunction", noARN, keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"make one with only the other tag", false, "cloudfront:CreateDistribution cloudfront:CreateFunction", noARN, keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}}},
+		{"make one for another project", false, "cloudfront:CreateDistribution cloudfront:CreateFunction", noARN, tags("RequestTag", "other", "dev")},
+		{"make one for another environment", false, "cloudfront:CreateDistribution cloudfront:CreateFunction", noARN, tags("RequestTag", "acme", "prod")},
+		{"make a firewall untagged", false, "wafv2:CreateWebACL", wallARN + "acme-dev-site/0f", none},
+		{"make a firewall with another name", false, "wafv2:CreateWebACL wafv2:TagResource", wallARN + "acme-prod-site/0f", made},
+		{"make a firewall that is not for a CDN", false, "wafv2:CreateWebACL", "arn:aws:wafv2:us-east-1:111111111111:regional/webacl/acme-dev-site/0f", made},
+		{"change an untagged CDN", false, "cloudfront:UpdateDistribution", cdnARN, none},
+		{"take an untagged CDN", false, "cloudfront:TagResource cloudfront:UpdateDistribution", cdnARN, send},
+		{"tag an untagged CDN with something else", false, "cloudfront:TagResource cloudfront:UntagResource", cdnARN, purpose},
+		{"change a CDN with only one of the tags", false, "cloudfront:UpdateDistribution cloudfront:TagResource", cdnARN, keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"change a CDN with only the other tag", false, "cloudfront:UpdateDistribution cloudfront:TagResource", cdnARN, keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"change another project's CDN", false, "cloudfront:UpdateDistribution cloudfront:UntagResource", cdnARN, other},
+		{"change another environment's CDN", false, "cloudfront:UpdateDistribution cloudfront:UntagResource", cdnARN, sibling},
+		{"take another project's CDN", false, "cloudfront:TagResource", cdnARN, merge(other, send)},
+		{"take another environment's CDN", false, "cloudfront:TagResource", cdnARN, merge(sibling, send)},
+		{"give its CDN to another project", false, "cloudfront:TagResource", cdnARN, merge(own, tags("RequestTag", "other", "dev"))},
+		{"give its CDN to another environment", false, "cloudfront:TagResource", cdnARN, merge(own, tags("RequestTag", "acme", "prod"))},
+		{"take a tag off its CDN", false, "cloudfront:UntagResource", cdnARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"take a tag off its firewall", false, "wafv2:UntagResource", wallARN + "acme-dev-site/0f", merge(own, keys{"aws:TagKeys": {"rdk:environment"}})},
+		{"give its firewall to another project", false, "wafv2:TagResource", wallARN + "acme-dev-site/0f", merge(own, tags("RequestTag", "other", "dev"))},
+		{"change another project's function whose name overlaps", false, edgeChanges, edgeARN + "acme-dev-x-site", other},
+		{"change another environment's function", false, edgeChanges, edgeARN + "acme-prod-site", sibling},
+		{"change a function of CloudFront by its tags alone", false, edgeChanges, edgeARN + "payroll", own},
+		{"change an untagged function of CloudFront", false, edgeChanges + " cloudfront:TagResource", edgeARN + "acme-dev-site", send},
+		{"change another project's firewall whose name overlaps", false, wallChanges, wallARN + "acme-dev-x-site/0f", other},
+		{"change another environment's firewall", false, wallChanges, wallARN + "acme-prod-site/0f", sibling},
+		{"change a firewall by its tags alone", false, wallChanges, wallARN + "payroll/0f", own},
+		{"change an untagged firewall", false, wallChanges + " wafv2:TagResource", wallARN + "acme-dev-site/0f", send},
+		{"do more with CloudFront", false, "cloudfront:CreateInvalidation cloudfront:CopyDistribution cloudfront:CreateDistributionTenant cloudfront:CreateCachePolicy cloudfront:CreateResponseHeadersPolicy cloudfront:CreateRealtimeLogConfig cloudfront:CreatePublicKey cloudfront:CreateKeyValueStore cloudfront:AssociateDistributionWebACL cloudfront:DisassociateDistributionWebACL", cdnARN, merge(own, send)},
+		{"do more with firewalls", false, "wafv2:AssociateWebACL wafv2:DisassociateWebACL wafv2:PutLoggingConfiguration wafv2:PutPermissionPolicy", wallARN + "acme-dev-site/0f", merge(own, send)},
+
 		// Everything rdk has no kind for.
 		{"use another service", false, "ssm:PutParameter kinesis:CreateStream ec2:RunInstances", "*", merge(own, send)},
 		{"change a role that is not its own at all", false, "iam:PutRolePolicy iam:AttachRolePolicy iam:UpdateRole iam:DeleteRole", roleARN + "admin", merge(own, bounded)},
@@ -819,6 +897,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"the policy of what its services need", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-deploy", merge(own, send)},
 		{"taking that from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-deploy"}})},
 		{"giving that to the plan role", false, "iam:AttachRolePolicy", roleARN + "acme-dev-rdk-plan", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-deploy"}})},
+		{"the policy for websites", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-web", merge(own, send)},
+		{"taking that one from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-web"}})},
 		{"reading that policy", true, "iam:GetPolicy iam:GetPolicyVersion", policyARN + "acme-dev-rdk-deploy", none},
 		{"taking what it may read from either role", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-plan", own},
 		{"reading a queue", true, "sqs:GetQueueAttributes sqs:GetQueueUrl sqs:ListQueues sqs:ListQueueTags", "*", own},
@@ -886,7 +966,11 @@ func TestEveryActionIsTested(t *testing.T) {
 	// But for what both roles have, which TestEveryActionOfTheReadPolicyIsTested has.
 	own := append(inlinePolicy(t, rolesDoc(t), "ApplyRole", "deploy-rdk", f), inlinePolicy(t, rolesDoc(t), "ApplyRole", "guard-rdk", f)...)
 	own = append(own, deployStatements(t, rolesDoc(t), f)...)
-	own = slices.DeleteFunc(own, func(s map[string]any) bool { return s["Sid"] == "ReadAlarms" })
+	own = append(own, webStatements(t, rolesDoc(t), f)...)
+	own = slices.DeleteFunc(own, func(s map[string]any) bool {
+		sid, _ := s["Sid"].(string)
+		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts"}, sid)
+	})
 	statements := append(slices.Clone(own), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
 	everyActionMatters(t, own, func() bool {
@@ -1046,11 +1130,16 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"NoState":       "exact key in the state bucket",
 		"Unlock":        "exact key in the state bucket",
 		"CloudControl":  "AWS has no condition for these, and judges what each does to a pool by itself",
+
+		"ReadUntaggedParts":   "AWS has no tags for an origin access control or a pricing plan",
+		"ChangeUntaggedParts": "the same, and TestThePlansThatCostMoneyAreNobodys has what is not allowed",
 	}
 	seen := map[string]bool{}
 	var managed []map[string]any
-	for _, s := range at(t, rolesDoc(t), "Resources.DeployPolicy.Properties.PolicyDocument.Statement").([]any) {
-		managed = append(managed, s.(map[string]any))
+	for _, policy := range []string{"DeployPolicy", "WebPolicy"} {
+		for _, s := range at(t, rolesDoc(t), "Resources."+policy+".Properties.PolicyDocument.Statement").([]any) {
+			managed = append(managed, s.(map[string]any))
+		}
 	}
 	for _, s := range append(managed, statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk")...) {
 		sid, _ := s["Sid"].(string)
@@ -1058,7 +1147,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
 		}
 		for _, r := range list(s["Resource"]) {
-			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools"}, sid) {
+			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts"}, sid) {
 				t.Errorf("%s allows its actions on everything", sid)
 			}
 		}
@@ -1073,7 +1162,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 				continue // that a tag is not there: this limits further, and compares nothing
 			}
 			for key, v := range block.(map[string]any) {
-				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues asks for that beside them
+				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues and DeleteOwnCdns ask for that beside them
 					both[tag]++
 					if want := map[string]string{TagProject: "${Project}", TagEnvironment: "${Environment}"}[tag]; v != want {
 						t.Errorf("%s compares %s with %v, want %s", sid, key, v, want)
@@ -1112,7 +1201,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -1146,7 +1235,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// what definitions add. Queues (DD-44) took it to 9,626: a queue goes only with a tag that says
 	// so, which is a statement, and so is whose function an event source mapping may feed. Then DeployPolicy
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
-	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406.)
+	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
+	// WebPolicy, in KeepRdk, took it to 7,577.)
 	if total > 7700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1158,10 +1248,17 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	if managed > 4000 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
+	// It began at 2,567. Domain names (W7) are to come here too, with about 2,500.
+	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
+	t.Logf("web policy %d", web)
+	if web > 3500 {
+		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves less than the 2,500 that domain names need", web)
+	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
-	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. The rest of the 51,200 is for what the definitions add: their
+	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
+	// to 39,803, with WebPolicy. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 35500 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 40500 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1174,7 +1271,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 16, "c6577ab9ebecabeed7b9b1361a3cf76e973341a3603fb08273a34119707ecb24"
+	const version, hash = 17, "a8c02e771d820e56a3b9e6a61aa23a9b490b61e9df42770a7d42aa0bbc0a2606"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1488,7 +1585,7 @@ func TestBoundaryFits(t *testing.T) {
 func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
-	f.path, f.boundary, f.deploy = "/teams/blue/dev/of.acme/", "limits-of-dev", "deploys-dev"
+	f.path, f.boundary, f.deploy, f.web = "/teams/blue/dev/of.acme/", "limits-of-dev", "deploys-dev", "sites-dev"
 	statements := applyStatements(t, f)
 	k := keys{
 		"aws:RequestTag/rdk:project": {"acme"}, "aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:project", "rdk:environment"},
@@ -1509,7 +1606,7 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"limits-of-dev", "deploys-dev"} {
+	for _, name := range []string{"limits-of-dev", "deploys-dev", "sites-dev"} {
 		if _, deny := verdict(t, statements, request{action: "iam:CreatePolicyVersion", resource: policyARN + name}); !deny {
 			t.Errorf("a new version of the policy %s is not denied", name)
 		}
@@ -1520,11 +1617,11 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 // rdk's own roles and policy are not in the path.
 func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	t.Parallel()
-	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") || strings.Contains(string(rolesTemplate), "-rdk-deploy") {
+	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") || strings.Contains(string(rolesTemplate), "-rdk-deploy") || strings.Contains(string(rolesTemplate), "-rdk-web") {
 		t.Error("roles.yaml builds the default policy's path or a policy's name")
 	}
 	doc := rolesDoc(t)
-	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy", "DeployPolicy"} {
+	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy", "DeployPolicy", "WebPolicy"} {
 		if p, ok := at(t, doc, "Resources."+res+".Properties").(map[string]any)["Path"]; ok {
 			t.Errorf("%s has the path %v; without one it cannot be inside any RolePath", res, p)
 		}
@@ -1537,6 +1634,9 @@ func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	}
 	if got := at(t, doc, "Resources.DeployPolicy.Properties.ManagedPolicyName"); got != "DeployPolicyName" {
 		t.Errorf("the deploy policy's name is %v, want the parameter", got)
+	}
+	if got := at(t, doc, "Resources.WebPolicy.Properties.ManagedPolicyName"); got != "WebPolicyName" {
+		t.Errorf("the web policy's name is %v, want the parameter", got)
 	}
 }
 
@@ -1575,6 +1675,7 @@ func TestThePoliciesDescriptionsNeverChange(t *testing.T) {
 		"Boundary":     "The most that any role rdk deploys in this environment may do.",
 		"ReadPolicy":   "What the plan and apply roles of this environment may read, and what they never may.",
 		"DeployPolicy": "The rest of what the apply role of this environment may do, beside its inline policies.",
+		"WebPolicy":    "What the apply role of this environment may do for websites, beside its other policies.",
 	} {
 		if got := at(t, rolesDoc(t), "Resources."+resource+".Properties.Description"); got != deployed {
 			t.Errorf("%s's Description is %q; it can never be anything but %q", resource, got, deployed)
@@ -1613,17 +1714,39 @@ func TestTheBoundaryIsDeletedBeforeTheRoles(t *testing.T) {
 	}
 }
 
-// The role attaches DeployPolicy (TestRolesTrust), so CloudFormation makes it first and deletes
-// it last. If it named the role too, or waited for it, each would wait for the other.
-func TestTheDeployPolicyDoesNotWaitForTheRole(t *testing.T) {
+// The role attaches DeployPolicy and WebPolicy (TestRolesTrust), so CloudFormation makes them first and
+// deletes them last. If one named the role too, or waited for it, each would wait for the other.
+func TestTheManagedPoliciesDoNotWaitForTheRole(t *testing.T) {
 	t.Parallel()
-	policy := at(t, rolesDoc(t), "Resources.DeployPolicy").(map[string]any)
-	for _, field := range []string{"Roles", "Users", "Groups"} {
-		if policy["Properties"].(map[string]any)[field] != nil {
-			t.Errorf("the policy attaches itself to %s", field)
+	for _, name := range []string{"DeployPolicy", "WebPolicy"} {
+		policy := at(t, rolesDoc(t), "Resources."+name).(map[string]any)
+		for _, field := range []string{"Roles", "Users", "Groups"} {
+			if policy["Properties"].(map[string]any)[field] != nil {
+				t.Errorf("%s attaches itself to %s", name, field)
+			}
+		}
+		if policy["DependsOn"] != nil {
+			t.Errorf("%s depends on %v", name, policy["DependsOn"])
 		}
 	}
-	if policy["DependsOn"] != nil {
-		t.Errorf("the policy depends on %v", policy["DependsOn"])
+}
+
+// AWS has no way to hold pricing plans to a project, so what is not there matters most. The plan
+// that rdk uses is free. No statement may let the role start, approve or change to one that is not,
+// or change an origin access control, which could be another project's.
+func TestThePlansThatCostMoneyAreNobodys(t *testing.T) {
+	t.Parallel()
+	f := byDefault(t, "acme", "dev")
+	for _, role := range []string{"PlanRole", "ApplyRole"} {
+		for _, s := range roleStatements(t, rolesDoc(t), role, f) {
+			if s["Effect"] != "Allow" {
+				continue
+			}
+			for _, a := range actions(s) {
+				if strings.HasPrefix(a, "pricingplanmanager:") && !slices.Contains([]string{"pricingplanmanager:GetSubscription", "pricingplanmanager:CreateSubscription", "pricingplanmanager:CancelSubscription"}, a) {
+					t.Errorf("%s: %v allows %s", role, s["Sid"], a)
+				}
+			}
+		}
 	}
 }

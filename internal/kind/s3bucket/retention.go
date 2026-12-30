@@ -90,10 +90,12 @@ func validate(attrs map[string]any) *schema.FieldError {
 // CheckSettings refuses a folder that keeps files longer than what it is in, which is the
 // bucket or another folder. S3 applies the rules of both and the shorter time holds, so
 // the longer one would do nothing.
+//
+// It refuses storage that a CDN would make expensive too: see servedFromGlacier.
 func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError {
 	folders, _ := attrs[foldersField].(map[string]any)
 	names := slices.Sorted(maps.Keys(folders))
-	var out []schema.FieldError
+	out := servedFromGlacier(attrs, in)
 	for _, folder := range names {
 		entry, _ := folders[folder].(map[string]any)
 		field := strings.Join([]string{foldersField, folder, retentionField}, ".")
@@ -120,6 +122,27 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 		}
 	}
 	return append(out, removedEarly(attrs, names, in)...)
+}
+
+// servedFromGlacier refuses a CDN for files in Glacier Instant Retrieval, where a read costs
+// about 23 times more.
+func servedFromGlacier(attrs map[string]any, in []schema.Settings) []schema.FieldError {
+	cdn, ok := attrs[ServedByField].(string)
+	if !ok {
+		return nil
+	}
+	var where []string
+	for _, v := range in {
+		if c, _ := v.Get(storageBlock, class); c == glacierInstant {
+			where = append(where, v.Where)
+		}
+	}
+	if len(where) == 0 {
+		return nil
+	}
+	return []schema.FieldError{{Code: diag.CodeCDNStorage, Field: ServedByField,
+		Summary: fmt.Sprintf("the CDN %q would serve this bucket's files from %s %s, where S3 charges about 23 times more for each read", cdn, glacierInstant, strings.Join(where, " and ")),
+		Hint:    fmt.Sprintf("give the bucket a storage_policy whose class is %s, in every type of environment, or keep the CDN's files in a bucket of their own", intelligentTiering)}}
 }
 
 // glacierDays is what AWS charges for, at the least, for a file that has been in Glacier

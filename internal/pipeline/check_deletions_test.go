@@ -245,6 +245,74 @@ func TestCheckDeletionsNamesBoth(t *testing.T) {
 	mustContain(t, "messages", out, "module.staff."+cloudControlType+".this", domainAddress)
 }
 
+// cdnChange is one change of a CloudFront distribution, with the state's tags before it as JSON.
+func cdnChange(address, before, after string, actions ...string) string {
+	side := func(tags string) string {
+		if tags == "" {
+			return "null"
+		}
+		return `{"id": "hunter2", "tags": ` + tags + `, "tags_all": ` + tags + `}`
+	}
+	list, _ := json.Marshal(actions)
+	return `{"address": "` + address + `", "type": "aws_cloudfront_distribution", "change": {"actions": ` + string(list) + `, "before": ` + side(before) + `, "after": ` + side(after) + `}}`
+}
+
+const (
+	cdnAddress      = "module.site.aws_cloudfront_distribution.this"
+	refusedCDN      = "deletes or replaces a CDN"
+	deletableTags   = `{"Purpose": "hunter2", "rdk:deletable": "true"}`
+	undeletableTags = `{"Purpose": "hunter2"}`
+)
+
+// Terraform turns a CDN off before it asks AWS to delete it. So a plan stops that deletes one
+// which the apply role may not delete. The tags that AWS has now count, and not the plan's.
+func TestCheckDeletionsKeepsACDN(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change  string
+		refused bool
+	}{
+		"protected, deleted":             {cdnChange(cdnAddress, undeletableTags, "", "delete"), true},
+		"protected, replaced":            {cdnChange(cdnAddress, undeletableTags, undeletableTags, "delete", "create"), true},
+		"protected, replaced, new first": {cdnChange(cdnAddress, undeletableTags, undeletableTags, "create", "delete"), true},
+		"protection off in that plan":    {cdnChange(cdnAddress, undeletableTags, deletableTags, "delete", "create"), true},
+		"no tags":                        {cdnChange(cdnAddress, "null", "", "delete"), true},
+		"another value":                  {cdnChange(cdnAddress, `{"rdk:deletable": "false"}`, "", "delete"), true},
+		"in a module of the user's":      {cdnChange("module.mine.aws_cloudfront_distribution.x", undeletableTags, "", "delete"), true},
+		"unprotected, deleted":           {cdnChange(cdnAddress, deletableTags, "", "delete"), false},
+		"protection turned off":          {cdnChange(cdnAddress, undeletableTags, deletableTags, "update"), false},
+		"changed":                        {cdnChange(cdnAddress, undeletableTags, undeletableTags, "update"), false},
+		"made":                           {cdnChange(cdnAddress, "", undeletableTags, "create"), false},
+		"not changed":                    {cdnChange(cdnAddress, undeletableTags, undeletableTags, "no-op"), false},
+		"left to AWS":                    {cdnChange(cdnAddress, undeletableTags, "", "forget"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			code, out := s.run("check-deletions.sh", "dev", s.write("p.json", planOf(c.change)))
+			mustNotContain(t, "output", out, "hunter2", "jq:", refusedDeletion)
+			if !c.refused {
+				if code != 0 || strings.Contains(out, "::") {
+					t.Fatalf("exit %d:\n%s", code, out)
+				}
+				return
+			}
+			if code != 1 || strings.Count(out, "::error::") != 1 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			mustContain(t, "message", out, refusedCDN, "The plan for dev", ".aws_cloudfront_distribution.", "Nothing has been changed", "turned it off", "deletion_protection: false", "Then remove")
+		})
+	}
+	// Every CDN is named, and what is said of one hides nothing of a pool.
+	s := newSandbox(t, sample())
+	pool := poolChange{typ: cloudControlType, before: "ACTIVE", actions: []string{"delete"}}.json(t)
+	code, out := s.run("check-deletions.sh", "dev", s.write("p.json", planOf(pool, cdnChange(cdnAddress, undeletableTags, "", "delete"), cdnChange("module.old.aws_cloudfront_distribution.this", deletableTags, "", "delete"), cdnChange("module.docs.aws_cloudfront_distribution.this", undeletableTags, "", "delete"))))
+	if code != 1 || strings.Count(out, "::error::") != 2 {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	mustContain(t, "messages", out, refusedDeletion, poolAddress, cdnAddress+", module.docs.")
+	mustNotContain(t, "messages", out, "module.old")
+}
+
 // A plan that can't be read says nothing about pools, so it does not pass.
 func TestCheckDeletionsRefusesWhatIsNoPlan(t *testing.T) {
 	t.Parallel()
