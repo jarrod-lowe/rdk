@@ -40,3 +40,17 @@ func TestATokenIsInNoError(t *testing.T) {
 		t.Errorf("%q, %v", token, err)
 	}
 }
+
+// Another project's pool lets in only the projects that it names, and nothing before this can tell.
+func TestARefusalSaysWhatAnotherProjectHasToDo(t *testing.T) {
+	pool, _ := loginable(t)
+	pool.before = func(_ string, _ int, w http.ResponseWriter) bool {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"__type":"AccessDeniedException"}`))
+		return true
+	}
+	_, err := Token(t.Context(), os.Getenv("RDK_API_PEOPLE_TEST_LOGIN_TESTER"), "tester", t.Logf)
+	if err == nil || !strings.Contains(err.Error(), "AccessDeniedException") || !strings.Contains(err.Error(), "used_by_projects") {
+		t.Errorf("%v", err)
+	}
+}

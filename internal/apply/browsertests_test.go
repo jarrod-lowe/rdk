@@ -3,6 +3,7 @@ package apply
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,9 @@ const pagesYAML = "kind: browser-tests\nname: pages\ndescription: d\nconnections
 
 // loginYAML is the tests with a login of the pool peopleYAML.
 const loginYAML = "kind: browser-tests\nname: pages\ndescription: d\nconnections: { site: [{}], people: [{ test_login: tester }] }\n"
+
+// theirPoolYAML is a pool of another project, for the tests of loginYAML.
+const theirPoolYAML = "kind: external-user-pool\nname: people\ndescription: d\nproject: core\naddress: login\n"
 
 const peopleYAML = "kind: user-pool\nname: people\ndescription: d\nscopes: { api: Use it, admin: Change it }\nclients: { web: { description: d, return_to: [\"https://a.example.com/\"], log_out_to: [\"https://a.example.com/\"] } }\n" +
 	"test_logins: { tester: { description: d, scopes: [api] }, other: { description: d } }\n"
@@ -246,5 +250,82 @@ func TestBrowserTestsThatLogIn(t *testing.T) {
 	if len(module) != 2 || strings.Contains(variables, "repository") || strings.Contains(fileText(t, m, "rdk-managed/terraform/environments/dev.tfvars.json"), "acme-dev-pages") ||
 		strings.Contains(fileText(t, m, "rdk-managed/pipeline/environments.json"), `"login"`) {
 		t.Errorf("there is something of a role without a login: %v", module)
+	}
+}
+
+// A login of another project's pool is as one of this project's own, except for where the module finds it.
+func TestBrowserTestsThatLogInAtAnotherProject(t *testing.T) {
+	m := repoOf(t, siteFiles(map[string]string{"rdk/pages.yaml": loginYAML, "rdk/people.yaml": theirPoolYAML}))
+	res, err := Run(m, "v")
+	if err != nil || len(res.Warnings) > 0 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	var main struct{ Module map[string]map[string]any }
+	if err := json.Unmarshal([]byte(fileText(t, m, "rdk-managed/terraform/main.tf.json")), &main); err != nil {
+		t.Fatal(err)
+	}
+	pages, _ := json.Marshal(main.Module["pages"])
+	for _, want := range []string{`"actions":["cognito-idp:AddUserPoolClientSecret","cognito-idp:DeleteUserPoolClientSecret","cognito-idp:ListUserPoolClientSecrets"]`,
+		`"resources":["${module.people.test_logins_arn[\"tester\"]}"]`, `"RDK_LOGIN":"${module.people.test_logins[\"tester\"]}"`} {
+		if !strings.Contains(string(pages), want) {
+			t.Errorf("the module does not get %s:\n%s", want, pages)
+		}
+	}
+	if n := strings.Count(string(pages), `"effect"`); n != 1 {
+		t.Errorf("the role may do %d things", n)
+	}
+	if people, _ := json.Marshal(main.Module["people"]); !strings.Contains(string(people), `"test_logins":["tester"]`) {
+		t.Errorf("the module of the pool gets %s", people)
+	}
+	names := fileText(t, m, "rdk-managed/terraform/environments/dev.tfvars.json")
+	if !strings.Contains(names, `"/published/dev/core/login/tester-test-login"`) || !strings.Contains(names, `"acme-dev-pages"`) {
+		t.Errorf("the names are %s", names)
+	}
+	if !strings.Contains(fileText(t, m, "rdk-managed/pipeline/environments.json"), `"login": true`) || !has(m, "rdk-managed/browser-login/main.go") {
+		t.Error("the pipeline does not know of the login")
+	}
+	if text := fileText(t, m, "browser-tests/pages/logs-in.spec.ts"); !strings.Contains(text, "the test login tester of people.") || !strings.Contains(text, "the project core gives the login.") || strings.Contains(text, "@") {
+		t.Errorf("it does not say what it logs in to:\n%s", text)
+	}
+
+	// Two tests that share a login look it up once.
+	m = repoOf(t, siteFiles(map[string]string{"rdk/pages.yaml": loginYAML, "rdk/more.yaml": strings.Replace(loginYAML, "pages", "more", 1), "rdk/people.yaml": theirPoolYAML}))
+	if _, err := Run(m, "v"); err != nil || strings.Count(fileText(t, m, "rdk-managed/terraform/environments/dev.tfvars.json"), "tester-test-login\":") != 1 {
+		t.Errorf("%v, or it is there twice", err)
+	}
+
+	// Without a connection there is nothing to look for, so no plan stops for it.
+	m = repoOf(t, siteFiles(map[string]string{"rdk/people.yaml": theirPoolYAML}))
+	if _, err := Run(m, "v"); err != nil || strings.Contains(fileText(t, m, "rdk-managed/terraform/environments/dev.tfvars.json"), "test-login") {
+		t.Errorf("%v, or it looks for a login that nothing uses", err)
+	}
+}
+
+func TestWhatMayUseALoginOfAnotherProject(t *testing.T) {
+	tests := func(connections string) string {
+		return strings.Replace(pagesYAML, "{ site: [{}] }", connections, 1)
+	}
+	for name, tt := range map[string]struct {
+		more       map[string]string
+		code, says string
+	}{
+		"no login named":  {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{}] }")}, diag.CodeMissingField, "test_login"},
+		"no name":         {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{ test_login: \"A b\" }] }")}, "", "test_logins"},
+		"an app":          {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{ test_login: a, apps: [web] }] }")}, "", "apps"},
+		"two logins":      {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{ test_login: a }, { test_login: b }] }")}, diag.CodeConnectionMultiple, "takes one"},
+		"and one of ours": {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], people: [{ test_login: a }], staff: [{ test_login: tester }] }"), "rdk/staff.yaml": strings.Replace(peopleYAML, "name: people", "name: staff", 1)}, diag.CodeConnectionKeyCollision, `"people" and "staff"`},
+		"this project":    {map[string]string{"rdk/people.yaml": strings.Replace(theirPoolYAML, "core", "acme", 1)}, diag.CodeExternalOwnProject, "acme"},
+		"deploy-tests":    {map[string]string{"go.mod": "module example.com/x\n", "rdk/smoke.yaml": "kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { people: [{ test_login: a }] }\n"}, diag.CodeConnectionTargetRefused, "external-user-pool"},
+		"a function":      {map[string]string{"go.mod": "module example.com/x\n", "rdk/f.yaml": "kind: lambda\nname: f\ndescription: d\nconnections: { people: [{ test_login: a }] }\n"}, diag.CodeConnectionCapabilityMissing, "test-login"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"rdk/people.yaml": theirPoolYAML}
+			maps.Copy(files, tt.more)
+			_, err := Run(repoOf(t, siteFiles(files)), "v")
+			var e *diag.Error
+			if !errors.As(err, &e) || tt.code != "" && e.Code != tt.code || !strings.Contains(err.Error()+e.Hint, tt.says) {
+				t.Errorf("%v", err)
+			}
+		})
 	}
 }
