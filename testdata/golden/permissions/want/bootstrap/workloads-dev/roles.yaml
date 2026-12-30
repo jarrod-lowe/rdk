@@ -116,6 +116,8 @@ Resources:
           - logs:List*
           - s3:Get*
           - s3:List*
+          - s3vectors:GetVectorBucket
+          - s3vectors:ListTagsForResource
           - sqs:Get*
           - sqs:List*
          Resource:
@@ -128,6 +130,7 @@ Resources:
           - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
           - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
           - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
           - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
          Condition:
           StringEqualsIfExists:
@@ -742,6 +745,10 @@ Resources:
              - lambda:*
              - logs:*
              - s3:*
+             - s3vectors:CreateVectorBucket
+             - s3vectors:DeleteVectorBucket
+             - s3vectors:TagResource
+             - s3vectors:UntagResource
              - iam:TagRole
              - iam:UntagRole
              - ssm:AddTagsToResource
@@ -761,6 +768,7 @@ Resources:
              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
@@ -1078,6 +1086,24 @@ Resources:
           StringEquals:
            aws:ResourceTag/rdk:project: !Sub ${Project}
            aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: UseOwnVectors
+         Effect: Allow
+         Action:
+          - s3vectors:CreateIndex
+          - s3vectors:DeleteIndex
+          - s3vectors:DeleteVectors
+          - s3vectors:GetIndex
+          - s3vectors:GetVectors
+          - s3vectors:ListIndexes
+          - s3vectors:ListVectors
+          - s3vectors:PutVectors
+          - s3vectors:QueryVectors
+          - s3vectors:UpdateMetadataConfiguration
+         Resource: !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
+           s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
        - Sid: UseOwnQueues
          Effect: Allow
          Action:
@@ -1159,7 +1185,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "26"
+    Value: "35"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -1171,13 +1197,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "9ef1b4e56db8f6c62aeb99c5c7d52ea00f07dc8f9c0562738c99ad7bb20c25db"
+    Value: "70293df3cb15285a07c2dc556e5a88c6da8f82394af36c66ada4a512de42b1d9"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "60793f7504bfd7cb6ca01285c9f69745a848c63a8662b1264de746edb084cf1a"
+    Value: "1e7c02bbeeb0838c75e909f9728870cabf49131356fdfbdbb9d38c2ea8424fa0"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

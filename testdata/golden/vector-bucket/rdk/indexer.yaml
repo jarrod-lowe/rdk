@@ -1,0 +1,10 @@
+kind: lambda
+name: indexer
+description: Makes the indexes, and fills them
+input: { type: Note }
+output: { type: Indexed }
+connections:
+  search:
+    - { profile: make-indexes, index: "notes-*" }
+    - { profile: fill, index: "notes-*" }
+    - { profile: list-indexes }

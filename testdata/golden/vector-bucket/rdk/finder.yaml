@@ -1,0 +1,14 @@
+kind: lambda
+name: finder
+description: Searches the caller's own index
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  search: [{ profile: search }]
+limits:
+  own-index:
+    description: The caller's own notes
+    values:
+      user: { from: token.sub }
+    allow:
+      search: [{ profile: search, index: "${user}" }]

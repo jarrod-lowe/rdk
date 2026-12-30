@@ -116,6 +116,8 @@ Resources:
           - logs:List*
           - s3:Get*
           - s3:List*
+          - s3vectors:GetVectorBucket
+          - s3vectors:ListTagsForResource
           - sqs:Get*
           - sqs:List*
          Resource:
@@ -128,6 +130,7 @@ Resources:
           - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
           - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
           - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
           - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
          Condition:
           StringEqualsIfExists:
@@ -708,6 +711,10 @@ Resources:
              - lambda:*
              - logs:*
              - s3:*
+             - s3vectors:CreateVectorBucket
+             - s3vectors:DeleteVectorBucket
+             - s3vectors:TagResource
+             - s3vectors:UntagResource
              - iam:TagRole
              - iam:UntagRole
              - ssm:AddTagsToResource
@@ -727,6 +734,7 @@ Resources:
              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
@@ -968,6 +976,24 @@ Resources:
           StringEquals:
            aws:ResourceTag/rdk:project: !Sub ${Project}
            aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: UseOwnVectors
+         Effect: Allow
+         Action:
+          - s3vectors:CreateIndex
+          - s3vectors:DeleteIndex
+          - s3vectors:DeleteVectors
+          - s3vectors:GetIndex
+          - s3vectors:GetVectors
+          - s3vectors:ListIndexes
+          - s3vectors:ListVectors
+          - s3vectors:PutVectors
+          - s3vectors:QueryVectors
+          - s3vectors:UpdateMetadataConfiguration
+         Resource: !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
+           s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
        - Sid: UseOwnQueues
          Effect: Allow
          Action:
@@ -1049,7 +1075,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "26"
+    Value: "35"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -1061,4 +1087,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "60793f7504bfd7cb6ca01285c9f69745a848c63a8662b1264de746edb084cf1a"
+    Value: "1e7c02bbeeb0838c75e909f9728870cabf49131356fdfbdbb9d38c2ea8424fa0"

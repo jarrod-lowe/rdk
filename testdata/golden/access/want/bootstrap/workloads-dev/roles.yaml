@@ -116,6 +116,8 @@ Resources:
           - logs:List*
           - s3:Get*
           - s3:List*
+          - s3vectors:GetVectorBucket
+          - s3vectors:ListTagsForResource
           - sqs:Get*
           - sqs:List*
          Resource:
@@ -128,6 +130,7 @@ Resources:
           - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
           - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
           - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+          - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
           - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
          Condition:
           StringEqualsIfExists:
@@ -722,6 +725,10 @@ Resources:
              - lambda:*
              - logs:*
              - s3:*
+             - s3vectors:CreateVectorBucket
+             - s3vectors:DeleteVectorBucket
+             - s3vectors:TagResource
+             - s3vectors:UntagResource
              - iam:TagRole
              - iam:UntagRole
              - ssm:AddTagsToResource
@@ -741,6 +748,7 @@ Resources:
              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
              - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+             - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
@@ -1009,6 +1017,24 @@ Resources:
           StringEquals:
            aws:ResourceTag/rdk:project: !Sub ${Project}
            aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       - Sid: UseOwnVectors
+         Effect: Allow
+         Action:
+          - s3vectors:CreateIndex
+          - s3vectors:DeleteIndex
+          - s3vectors:DeleteVectors
+          - s3vectors:GetIndex
+          - s3vectors:GetVectors
+          - s3vectors:ListIndexes
+          - s3vectors:ListVectors
+          - s3vectors:PutVectors
+          - s3vectors:QueryVectors
+          - s3vectors:UpdateMetadataConfiguration
+         Resource: !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
+         Condition:
+          StringEquals:
+           s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
+           s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
        - Sid: UseOwnQueues
          Effect: Allow
          Action:
@@ -1111,7 +1137,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "26"
+    Value: "35"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -1123,7 +1149,7 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "7639983b93cf7ba77d2e3d8ccec3e33c911fefe884003edab64ef7f408e87340"
+    Value: "140a2aa145ca468b6ade8e1250107829056b5f1ce60d1715f2a6e6794014aeea"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
   # What the statements of Permissions ask for,
   # and what those that begin with Access give, in the boundary. Each is a
@@ -1131,6 +1157,6 @@ Outputs:
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "60793f7504bfd7cb6ca01285c9f69745a848c63a8662b1264de746edb084cf1a"
+    Value: "1e7c02bbeeb0838c75e909f9728870cabf49131356fdfbdbb9d38c2ea8424fa0"
   Permissions1:
     Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7
