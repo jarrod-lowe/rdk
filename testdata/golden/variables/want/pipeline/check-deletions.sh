@@ -52,6 +52,10 @@ found=$(jq -nr '
   | (.resource_changes // [] | list | map(.change.actions |= list)) as $all
   # What somebody changed or deleted outside Terraform since the last deployment.
   | (.resource_drift // [] | list) as $drift
+  # The pools of the module that rdk makes, which has the domain and the records in this same state. A pool in
+  # Terraform of your own can have them elsewhere.
+  | [.configuration.root_module.module_calls // {} | to_entries[]
+      | select(.value.source == "./modules/user-pool") | "module.\(.key).aws_cloudcontrolapi_resource.pool"] as $ours
   | [$all[]
       | select(.type == "aws_cognito_user_pool"
           or (.type == "aws_cloudcontrolapi_resource" and .change.before.type_name == "AWS::Cognito::UserPool"))
@@ -70,7 +74,7 @@ found=$(jq -nr '
       | "\($login.change.before.domain | tostring | shown), which is \($login.address | shown)"
         + (if .protection == "ACTIVE" then "" else " (the plan does not say if its pool is protected)" end)],
     [$pools[] | select(.there and (.goes | not)) | . as $pool
-      | (.was != "" and .type == "aws_cloudcontrolapi_resource"
+      | (.was != "" and (.address | IN($ours[]))
           and ([$all[], $drift[] | .type as $type | .change.before | objects
               | select(($type == "aws_cognito_user_pool_domain" and .domain == $pool.was)
                   or ($type == "aws_route53_record" and (.type | IN("A", "AAAA")) and (.name | strings | ascii_downcase | rtrimstr(".")) == $pool.was))] == [])) as $unused

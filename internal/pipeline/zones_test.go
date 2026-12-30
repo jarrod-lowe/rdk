@@ -476,6 +476,11 @@ func TestCheckRecordsLooksAboveALoginName(t *testing.T) {
 	}
 }
 
+// callsPool is a plan in which the module people has that source.
+func callsPool(plan, source string) string {
+	return strings.Replace(plan, `"resource_changes"`, `"configuration": {"root_module": {"module_calls": {"people": {"source": "`+source+`"}}}}, "resource_changes"`, 1)
+}
+
 // A passkey belongs to the name that people log in at. So a protected pool that is there keeps it.
 func TestCheckDeletionsKeepsALoginName(t *testing.T) {
 	t.Parallel()
@@ -541,7 +546,7 @@ func TestCheckDeletionsKeepsALoginName(t *testing.T) {
 			"an address of Cognito's":   {[]string{pool(typ, "ACTIVE", "", "", "no-op"), change(loginDomain, dt, nil, domain("ours", "acme-dev-people"), "create")}, false, ""},
 		} {
 			s := newSandbox(t, sample())
-			code, out := s.run("check-deletions.sh", "dev", s.write("p.json", planOf(c.plan...)))
+			code, out := s.run("check-deletions.sh", "dev", s.write("p.json", callsPool(planOf(c.plan...), "./modules/user-pool")))
 			if (code != 0) != c.stops || strings.Contains(out, refused) != c.stops || c.stops && strings.Count(out, "::error::") != 1 || !c.stops && strings.Contains(out, "::") {
 				t.Errorf("%s/%s: exit %d:\n%s", n, typ, code, out)
 				continue
@@ -559,12 +564,41 @@ func TestCheckDeletionsSeesADomainThatWasDeletedByHand(t *testing.T) {
 	side := func(rp string) map[string]any {
 		return map[string]any{"id": "ours", "type_name": "AWS::Cognito::UserPool", "properties": `{"DeletionProtection": "ACTIVE"}`, "desired_state": `{"WebAuthnRelyingPartyID": "` + rp + `"}`}
 	}
-	plan := planOf(change("module.people.aws_cloudcontrolapi_resource.pool", cloudControlType, side(signIn), side(""), "update"))
+	plan := callsPool(planOf(change("module.people.aws_cloudcontrolapi_resource.pool", cloudControlType, side(signIn), side(""), "update")), "./modules/user-pool")
 	drift := change("module.people.aws_cognito_user_pool_domain.own[0]", "aws_cognito_user_pool_domain", map[string]any{"domain": signIn}, nil, "delete")
 	for text, stops := range map[string]bool{plan: false, strings.Replace(plan, `"resource_changes"`, `"resource_drift": [`+drift+`], "resource_changes"`, 1): true} {
 		s := newSandbox(t, sample())
 		if code, out := s.run("check-deletions.sh", "dev", s.write("p.json", text)); (code != 0) != stops {
 			t.Errorf("exit %d, want it to stop: %v\n%s", code, stops, out)
+		}
+	}
+}
+
+// Only rdk's own module keeps a pool, its domain and its records in one state. A pool of somebody's own
+// Terraform can have them elsewhere, so a plan without them does not say that nobody used the name.
+func TestCheckDeletionsKeepsTheNameOfAPoolOfYourOwn(t *testing.T) {
+	t.Parallel()
+	side := func(rp string) map[string]any {
+		return map[string]any{"id": "ours", "type_name": "AWS::Cognito::UserPool", "properties": `{"DeletionProtection": "ACTIVE"}`, "desired_state": `{"WebAuthnRelyingPartyID": "` + rp + `"}`}
+	}
+	pool := func(address string) string {
+		return planOf(change(address, cloudControlType, side(signIn), side(""), "update"))
+	}
+	const ours, rdks = "module.people.aws_cloudcontrolapi_resource.pool", "./modules/user-pool"
+	for n, c := range map[string]struct {
+		plan  string
+		stops bool
+	}{
+		"rdk's":                       {callsPool(pool(ours), rdks), false},
+		"a module of your own":        {callsPool(pool(ours), "../terraform/people"), true},
+		"in a module of a module":     {callsPool(pool("module.mine."+ours), rdks), true},
+		"another module":              {callsPool(pool("module.news.aws_cloudcontrolapi_resource.pool"), rdks), true},
+		"in no module":                {callsPool(pool("aws_cloudcontrolapi_resource.pool"), rdks), true},
+		"the plan does not say whose": {pool(ours), true},
+	} {
+		s := newSandbox(t, sample())
+		if code, out := s.run("check-deletions.sh", "dev", s.write("p.json", c.plan)); (code != 0) != c.stops || strings.Contains(out, "cannot read the plan") {
+			t.Errorf("%s: exit %d, want it to stop: %v\n%s", n, code, c.stops, out)
 		}
 	}
 }
