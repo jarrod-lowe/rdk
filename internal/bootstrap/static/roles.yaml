@@ -401,6 +401,25 @@ Resources:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        # The settings of the environment's secrets, and never a value, which ReadPolicy refuses
+        # (DD-61). The apply role has the same, in DeployPolicy.
+        - PolicyName: secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # "If exists" as in ReadOwnSettings: one that is gone has no tags. The settings say
+              # when there was a value, which the pipeline looks at after a deployment. Terraform
+              # asks for the secret's own policy too, which rdk never makes.
+              - Sid: ReadSecretSettings
+                Effect: Allow
+                Action:
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:GetResourcePolicy
+                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+                Condition:
+                  StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
         # The environment's CDNs, and what is made with them (DD-54). The apply role has the same, in
         # WebPolicy.
         - PolicyName: websites
@@ -495,6 +514,31 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
                 aws:ResourceTag/rdk:deletable: "true"
+          # The same for a secret (DD-61). AWS keeps it for the days that the request says, and an
+          # administrator can restore it until then. So the request has to say 30, which is the most.
+          # One to delete it at once says none, and is refused.
+          - Sid: DeleteOwnSecrets
+            Effect: Allow
+            Action: secretsmanager:DeleteSecret
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+              NumericEquals:
+                secretsmanager:RecoveryWindowInDays: "30"
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:deletable: "true"
+          # The same as the plan role has, where it is explained. A test compares them.
+          - Sid: ReadSecretSettings
+            Effect: Allow
+            Action:
+              - secretsmanager:DescribeSecret
+              - secretsmanager:GetResourcePolicy
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # An alarm (DD-47). AWS shows IAM no tags for a new one, not even the request's
           # (measured), so the name holds it, and the tags if it has any. The provider then
           # tags it by a permission of its own, which is in ChangeOwn with the rest.
@@ -796,6 +840,12 @@ Resources:
               # queue and a new mapping (measured, for DD-23). A queue's policy is one of its
               # settings, and IAM cannot say what may be in it.
               #
+              # Of Secrets Manager's, only what makes an empty secret and tags it (DD-61). Never
+              # UpdateSecret, which can also replace the value, PutSecretValue,
+              # UpdateSecretVersionStage, which brings an old one back, or PutResourcePolicy, which
+              # says who may read it. DeleteOwnSecrets has the rest. A new secret can be made with a
+              # value, which IAM cannot see, and which rdk's module never gives.
+              #
               # Of CloudWatch's, only those for an alarm that is there. PutOwnAlarms makes and
               # changes one. logs:* has the metric filters of the project's own log groups.
               - Sid: ChangeOwn
@@ -820,6 +870,9 @@ Resources:
                   - s3:*
                   - iam:TagRole
                   - iam:UntagRole
+                  - secretsmanager:CreateSecret
+                  - secretsmanager:TagResource
+                  - secretsmanager:UntagResource
                   - ssm:AddTagsToResource
                   - ssm:DeleteParameter
                   - ssm:PutParameter
@@ -839,6 +892,7 @@ Resources:
                   # The buckets and their objects: * matches a slash too.
                   - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
                   - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
                 Condition:
@@ -1187,6 +1241,18 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What connections to secrets grant (DD-61): the value in use and the one before it, and
+          # no older one. A call that names neither label is refused. A secret's tags count from the
+          # start.
+          - Sid: ReadOwnSecrets
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                secretsmanager:VersionStage: [AWSCURRENT, AWSPREVIOUS]
           # What connections to models grant, in any region. A profile's ARN has no name
           # in it, so its tags alone say whose it is, and they are there from the start.
           - Sid: UseOwnModels
@@ -1249,7 +1315,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "17"
+    Value: "24"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:

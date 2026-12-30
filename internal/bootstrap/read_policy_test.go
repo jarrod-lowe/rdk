@@ -100,6 +100,7 @@ func readCalls() []policyCase {
 		{"table", table, tableARN + "acme-dev-main", tableARN + "payroll"},
 		{"alarm", "cloudwatch:DescribeAlarms cloudwatch:ListTagsForResource", alarmARN + "acme-dev-api-errors", alarmARN + "payroll"},
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
+		{"secret", "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", secretARN + "payroll-AbCdEf"},
 		{"function of a CDN", "cloudfront:DescribeFunction cloudfront:GetFunction cloudfront:ListTagsForResource", edgeARN + "acme-dev-site", edgeARN + "payroll"},
 		{"firewall", "wafv2:GetWebACL wafv2:ListTagsForResource", wallARN + "acme-dev-site/0f", wallARN + "payroll/0f"},
 	} {
@@ -284,6 +285,17 @@ func TestBothRolesReadTheSameOfAlarms(t *testing.T) {
 	}
 }
 
+// And this.
+func TestBothRolesReadTheSameOfSecrets(t *testing.T) {
+	t.Parallel()
+	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
+	plan := inlinePolicy(t, doc, "PlanRole", "secrets", f)
+	apply := slices.DeleteFunc(deployStatements(t, doc, f), func(s map[string]any) bool { return s["Sid"] != "ReadSecretSettings" })
+	if len(plan) != 1 || !reflect.DeepEqual(plan, apply) {
+		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+	}
+}
+
 // And so is this, in the plan role and in WebPolicy.
 func TestBothRolesReadTheSameOfWebsites(t *testing.T) {
 	t.Parallel()
@@ -300,6 +312,7 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
 	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "alarms", f)...)
+	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "secrets", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "websites", f)...)
 	refused, calls := readRefused(), readCalls()
 	everyActionMatters(t, statements, func() bool {

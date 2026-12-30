@@ -34,7 +34,7 @@ func TestTooMuchForOneRole(t *testing.T) {
 		"two policies of a function":  {both, "", 30, 30, "fn.yaml"},
 		"one policy for a module":     {"", "connections:\n  one: [{ profile: x }]\n", 60, 1, "nightly.yaml"},
 		"two for a module, two roles": {"", both, 30, 30, ""},
-		"nobody connects":             {"", "", 60, 60, ""},
+		"nobody connects":             {"", "", 55, 55, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", c.one), "rdk/two.yaml": manyActions("two", c.two),
