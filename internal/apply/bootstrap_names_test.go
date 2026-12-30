@@ -90,7 +90,7 @@ func TestARdkNameThePolicyCannotMakeIsReportedWithoutAResourceHint(t *testing.T)
 	}}
 	defs := defsOf(t, map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev")})
 	_, ds := NameTable(defs, p)
-	if len(ds) != 7 {
+	if len(ds) != 8 {
 		t.Fatalf("diagnostics = %+v", ds)
 	}
 	for _, d := range ds {

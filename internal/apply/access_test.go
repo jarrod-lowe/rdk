@@ -249,7 +249,9 @@ func TestTooMuchAccess(t *testing.T) {
 	if !errors.As(err, &d) || d.File != "big.yaml" || d.Field != "access" || !strings.Contains(d.Summary, "6144") || !strings.Contains(d.Summary, "big (") || !strings.Contains(d.Summary, "small (") || strings.Index(d.Summary, "big (") > strings.Index(d.Summary, "small (") {
 		t.Errorf("%+v", err)
 	}
-	if _, err := Run(rawRepo(t, "", map[string]string{"rdk/big.yaml": module("big", 8, "")}), "v"); err != nil {
+	// 8 of these are 2,248 characters, and fitted before the boundary had what events need (DD-64), which
+	// leaves 1,825.
+	if _, err := Run(rawRepo(t, "", map[string]string{"rdk/big.yaml": module("big", 6, "")}), "v"); err != nil {
 		t.Error(err)
 	}
 }
