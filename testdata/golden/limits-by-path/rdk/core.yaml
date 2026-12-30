@@ -1,0 +1,4 @@
+kind: http-api
+name: core
+description: What other services call
+openapi: api/openapi.yaml

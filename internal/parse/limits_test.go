@@ -118,6 +118,33 @@ func TestALimitWithIDsFromRows(t *testing.T) {
 	}
 }
 
+// A value can be what the path names, also beside an id from rows, and a limit can have none.
+func TestALimitByThePathAndOneForAll(t *testing.T) {
+	d, err := parseLimiter(t, `limits:
+  addresses:
+    description: d
+    allow: { main: [{}] }
+  one-account:
+    description: d
+    values:
+      account: { from: path.acct }
+      dotted: { from: path.a.b-c_1 }
+      team: { from: rows, in: main, partition: "L#${caller.role}", sort: "T#${team}" }
+    allow: { main: [{}] }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Limits[0].Values != nil || len(d.Limits[0].Allow) != 1 {
+		t.Errorf("the limit for all = %+v", d.Limits[0])
+	}
+	got := d.Limits[1].Values
+	want := []offer.LimitValue{{Name: "account", Source: offer.FromPath, Detail: "acct"}, {Name: "dotted", Source: offer.FromPath, Detail: "a.b-c_1"}}
+	if len(got) != 3 || !reflect.DeepEqual(got[:2], want) || got[0].From() != "path.acct" || got[2].Source != offer.FromRows {
+		t.Errorf("values = %+v", got)
+	}
+}
+
 func TestLimitsThatAreWrong(t *testing.T) {
 	limit := func(more string) string { return "limits:\n  own:\n    description: d\n" + more }
 	const value, allow = "    values: { user: { from: token.sub } }\n", "    allow: { uploads: [{}] }\n"
@@ -133,8 +160,8 @@ func TestLimitsThatAreWrong(t *testing.T) {
 		"an empty description":     {"limits:\n  own:\n    description: \"\"\n" + value + allow, diag.CodeEmptyField, "limits.own.description", ""},
 		"a placeholder in words":   {"limits:\n  own:\n    description: ${user}\n" + value + allow, diag.CodeTemplateSyntax, "limits.own.description", ""},
 		"an unknown field":         {limit(value + allow + "    alow: {}\n"), diag.CodeUnknownField, "limits.own.alow", `"allow"`},
-		"no values":                {limit(allow), diag.CodeMissingField, "limits.own.values", ""},
-		"empty values":             {limit("    values: {}\n" + allow), diag.CodeBadLimits, "limits.own.values", "same for every caller"},
+		"empty values":             {limit("    values: {}\n" + allow), diag.CodeBadLimits, "limits.own.values", "leave values out"},
+		"values of nothing":        {limit("    values:\n" + allow), diag.CodeBadLimits, "limits.own.values", ""},
 		"values not a mapping":     {limit("    values: [a]\n" + allow), diag.CodeBadLimits, "limits.own.values", ""},
 		"a bad value name":         {limit("    values: { \"env:X\": { from: token.sub } }\n" + allow), diag.CodeBadLimits, "limits.own.values.env:X", ""},
 		"a value not a mapping":    {limit("    values: { user: token.sub }\n" + allow), diag.CodeBadLimits, "limits.own.values.user", "from: token.sub"},
@@ -172,6 +199,11 @@ func TestLimitsThatAreWrong(t *testing.T) {
 		"a table for another source":      {limit("    values: { user: { from: token.sub, in: main } }\n" + allow), diag.CodeUnknownField, "limits.own.values.user.in", "from: rows"},
 		"a sort for another source":       {limit("    values: { user: { from: token.sub, sort: 'A#${user}' } }\n" + allow), diag.CodeUnknownField, "limits.own.values.user.sort", "from: rows"},
 		"rows with no source":             {limit("    values: { user: { in: main, sort: a } }\n" + allow), diag.CodeMissingField, "limits.own.values.user.from", ""},
+		"a partition by the path":         {rows("in: main, partition: 'L#${path.id}', sort: 'ACCT#${user}'"), diag.CodeLimitSourceUnknown, "limits.own.values.user.partition", "caller's own"},
+		"no variable":                     {from("path"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "path.id"},
+		"the rest of a path":              {from("path.rest+"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "one whole segment"},
+		"a variable with its braces":      {from("\"path.{id}\""), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "path.id"},
+		"nearly a path":                   {from("pth.id"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", `"path"`},
 		"another source":                  {from("header.x"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", "types"},
 		"nearly a source":                 {from("tokn.sub"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", `"token"`},
 		"no claim":                        {from("token"), diag.CodeLimitSourceUnknown, "limits.own.values.user.from", ""},
