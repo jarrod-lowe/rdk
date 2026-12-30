@@ -130,15 +130,23 @@ func providerMirror(t *testing.T, tf string) string {
 	return filepath.Join(mirror.dir, ".terraform", "providers")
 }
 
-// slowTests are the parts in which CI runs the slowest of these tests, so that they do
-// not wait for each other. The other tests are in part 1, and part 4 is for other packages.
+// slowTests are the parts in which CI runs the slowest of these tests: some 25 seconds or
+// more. The others, and any new one, are spread over the parts in otherTests by their names.
+//
+// Most of a queue's test is the provider's waits for SQS, which take minutes and no CPU. So it is
+// in the part that has the slow tests of other packages. Go runs four tests of a package at once
+// in CI, and starts them in no order: with its two halves and two more, none of them waits.
 var slowTests = map[int][]string{
-	2: {"TestAFunctionGetsItsVariablesInOneApply", "TestAnAddressMovesToAnotherDefinition", "TestATableThroughItsChanges"},
-	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange", "TestAUserPoolThroughItsChanges"},
+	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson"},
+	2: {"TestAFunctionGetsItsVariablesInOneApply", "TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline"},
+	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestACDNThroughItsChanges"},
+	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition", "TestOpenCallsComeAndGo"},
 }
 
+var otherTests = []int{1, 2, 3}
+
 func TestMain(m *testing.M) {
-	code := testkit.Main(m, 1, slowTests)
+	code := testkit.Main(m, otherTests, slowTests)
 	for _, mirror := range mirrors {
 		if mirror.dir != "" {
 			_ = os.RemoveAll(mirror.dir)

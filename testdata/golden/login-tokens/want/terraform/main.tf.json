@@ -26,6 +26,14 @@
   "module": {
     "accounts": {
       "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "PEOPLE_CLI_CLIENT_ID": "${module.people.client_ids[\"cli\"]}",
+        "PEOPLE_CLI_SCOPES": "${module.people.client_scopes[\"cli\"]}",
+        "PEOPLE_ISSUER": "${module.people.issuer}",
+        "PEOPLE_LOGIN_URL": "${module.people.login_url}",
+        "PEOPLE_WEB_CLIENT_ID": "${module.people.client_ids[\"web\"]}",
+        "PEOPLE_WEB_SCOPES": "${module.people.client_scopes[\"web\"]}"
+      },
       "description": "Answers the calls about every account",
       "environment": "${var.environment}",
       "errors_alarm_name": "${replace(replace(var.names[\"accounts\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

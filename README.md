@@ -491,6 +491,75 @@ limits:
 - **A limit can have no `values`**, as `addresses` has none. It is then the same for every caller, and its credentials can do less than all that
   the function may.
 
+## Show a bucket's files as a website
+
+A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`. `rdk/site.yaml` makes one:
+
+```yaml
+kind: cdn
+name: site
+description: The web app
+bucket: site-files
+unknown_paths: start-page
+```
+
+The bucket has to name the CDN too, in `rdk/site-files.yaml`. Without that `rdk apply` stops, so one wrong name cannot show everyone the files
+of another bucket:
+
+```yaml
+kind: s3-bucket
+name: site-files
+description: The web app's files
+served_by: site
+```
+
+- **Everyone can read every file in that bucket,** old versions excepted, so keep nothing else in it. The bucket itself stays closed: only the CDN can read it.
+- **`/` is the file `index.html`.** With `unknown_paths: start-page`, so is a path such as `/inbox/42`, for an app that has pages of its own. A path whose
+  last part has a dot, such as a missing `/app.js`, is still a 404. Without the setting, every path that is not a file is a 404.
+- **Mark your files.** The CDN keeps a file for as long as its `Cache-Control` says, and for a day if it says nothing. Upload `index.html`
+  with `Cache-Control: no-cache`, and the CDN serves an old one for a second at most.
+- **Safe headers are sent with every file.** Browsers then use HTTPS only, and no other site can show yours inside itself.
+- **rdk does not put files in the bucket.** The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
+  too, as `url`.
+- A bucket whose storage is `glacier-instant` cannot have a CDN, as each read costs much more there.
+
+### What a website costs
+
+A CDN is on CloudFront's Free plan, which costs nothing however many visitors come. AWS may slow it down after 1 million requests or 100 GB in
+a month. S3 still charges for files that are not in the cache, so a firewall refuses an address that asks for more than 2,000 in 5
+minutes (`requests_per_address`).
+
+**AWS allows three Free plans in an account**, for all its projects together, and none while the account is on the AWS Free Tier. A deployment that needs one
+more fails, and a new site stays closed. **But its CDN and firewall then exist, and are charged by use**, about US$6 a month or more. Choose the other way
+to pay, or delete the CDN. A CDN that was already open on `pay-as-you-go` stays open if AWS refuses its move to the Free plan, and the
+firewall is charged too.
+
+A policy can choose the other way to pay, by type of environment, as in `rdk/cdns.yaml`:
+
+```yaml
+kind: policy/cdn
+name: cdns
+description: How CDNs are paid for
+defaults:
+  plan: { default: pay-as-you-go, prod: free }
+```
+
+**`pay-as-you-go` has no hard limit**, and no firewall. The first 10 million requests and 1 TB in a month are free. A change of plan keeps the CDN and
+its address. Leaving the Free plan takes a minute longer, as rdk waits until CloudFront knows that the plan has ended.
+
+### Delete a CDN
+
+Every CDN has deletion protection, as its address is gone for good with it:
+
+1. Set `deletion_protection: false` in its definition, and deploy.
+2. Remove the definition, and the bucket's `served_by`, and deploy again.
+
+If you start with the second step, the pipeline stops before it changes anything. The check also covers an `aws_cloudfront_distribution` in Terraform of
+your own, which needs the tag `rdk:deletable` with the value `true` first.
+
+**If the first deployment of a CDN fails halfway**, the next may stop because it would delete that CDN. Nobody can reach the site yet, so
+disable that distribution and delete it in the CloudFront console, and deploy again.
+
 ## Keep rows in a table
 
 `rdk/main.yaml` is all that a DynamoDB table needs:
@@ -1123,6 +1192,35 @@ then logs them out of the page.
 A module of yours can have the pool's `issuer`, `login_url`, `client_ids`, `scopes`, `logout_addresses` and
 `passkey_addresses`, as it has the outputs of anything else. None of them is secret.
 
+### Give a function what an app needs
+
+A function can tell an app how to log people in, so that nobody copies addresses and IDs into the app. It connects to the pool,
+and names the apps. This is `rdk/clients.yaml`, for the function that answers
+[the open call of an API](#open-a-route-on-purpose):
+
+```yaml
+kind: lambda
+name: clients
+description: Tells an app how to connect
+connections:
+  people: [{ apps: [web, cli] }]
+```
+
+The function gets these variables, with the values of the environment that it is in:
+
+| Variable | What it is |
+| --- | --- |
+| `PEOPLE_ISSUER` | Who the pool's tokens are from |
+| `PEOPLE_LOGIN_URL` | The address of the login pages, with no slash after it |
+| `PEOPLE_WEB_CLIENT_ID`, `PEOPLE_CLI_CLIENT_ID` | The ID of each app that you named |
+| `PEOPLE_WEB_SCOPES`, `PEOPLE_CLI_SCOPES` | The scopes that the app can ask for, as it sends them at a login: `openid notes/api` |
+
+- **None of this is secret,** and the function may do nothing in the pool: it cannot see people, or change anything.
+- **The names begin with the pool's.** A dash in the name of a pool or an app is an underscore.
+- **They count towards the 4 KB** that Lambda allows for all variables of a function.
+- **A function cannot have a test login.** Only [the tests after a deployment](#let-the-tests-log-in) can.
+- **A module of yours can connect in the same way,** and gets the values in `var.people`, such as `var.people.web_client_id`.
+
 ### How long a login lasts
 
 Someone stays logged in for 30 days. That counts from the login, and using the app does not extend it. A policy can give another number by
@@ -1452,11 +1550,11 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
 - **Never publish a secret.** The addresses are plain text in SSM Parameter Store. Every rdk project in the account
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
-- **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool` or a module of your own. A bucket,
+- **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn` or a module of your own. A bucket,
   a table, a function and an AI model belong to their own project.
-- **An API, a queue and a user pool need only `target`**, and have no `values` to choose. An API publishes `url` and
+- **An API, a queue, a user pool and a CDN need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
-  pool publishes `issuer`, `login-url`, and `<client>-client-id` for each of its clients, such as `web-client-id`.
+  pool publishes `issuer`, `login-url`, and `<client>-client-id` for each of its clients, such as `web-client-id`. A CDN publishes `url`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a
   `published-addresses` is called does not matter to others, so an address can move to another file, and nothing changes in AWS.
 

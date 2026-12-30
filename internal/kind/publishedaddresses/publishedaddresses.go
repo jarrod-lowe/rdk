@@ -67,7 +67,7 @@ func (Kind) Schema() schema.Kind {
 					Example:     "{ target: raw-email, values: { url: endpoint_url } }",
 					Fields: []schema.Field{
 						{Name: targetField, Type: schema.IdentifierType, Required: true,
-							Description: "The definition that the address is of. It must be an entry point: an http-api, a queue, a user-pool, or a module of your own (kind: terraform).",
+							Description: "The definition that the address is of. It must be an entry point: an http-api, a queue, a user-pool, a cdn, or a module of your own (kind: terraform).",
 							Example:     "raw-email"},
 						{Name: valuesField, Type: schema.MapType,
 							Description: "Only for a module of your own, as an http-api and a queue always have url and arn, and a user-pool has issuer, login-url and <client>-client-id for each client. The values that the address has, each with the module's output that holds it. " +

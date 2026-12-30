@@ -62,5 +62,9 @@
   {
     "ParameterKey": "StateBucket",
     "ParameterValue": "rdk-terraform-state-222222222222-us-east-1-an"
+  },
+  {
+    "ParameterKey": "WebPolicyName",
+    "ParameterValue": "acme-prod-rdk-web"
   }
 ]

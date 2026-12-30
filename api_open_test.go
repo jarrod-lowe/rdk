@@ -73,7 +73,7 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 			t.Fatalf("%s: %v\n%s\n%v\nnot known: %v", s.name, err, out, calls, other)
 		}
 		t.Logf("%s:\n%s", s.name, strings.Join(calls, "\n"))
-		inOrder(t, s.name, calls, s.order)
+		apiCallsInOrder(t, s.name, calls, s.order)
 		if out, err := terraformAt(server.URL, tf, dir, "plan", "-detailed-exitcode", "-input=false", "-no-color"); err != nil {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
@@ -106,7 +106,7 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("destroy: %v\n%s\n%v", err, out, calls)
 	}
-	inOrder(t, "destroy", calls, []string{"DELETE stages", "DELETE routes", "DELETE integrations", "DELETE apis"})
+	apiCallsInOrder(t, "destroy", calls, []string{"DELETE stages", "DELETE routes", "DELETE integrations", "DELETE apis"})
 	for name, parts := range fake.parts {
 		if len(parts) > 0 {
 			t.Errorf("destroy leaves %s: %v", name, parts)
@@ -116,7 +116,7 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 
 // inOrder checks that each change is there, and that no change of its sort comes after the first of
 // the next.
-func inOrder(t *testing.T, name string, calls, order []string) {
+func apiCallsInOrder(t *testing.T, name string, calls, order []string) {
 	t.Helper()
 	is := func(want string) func(string) bool {
 		return func(call string) bool { return strings.HasPrefix(call, want) }

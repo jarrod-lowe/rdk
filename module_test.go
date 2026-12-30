@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarms"
@@ -190,6 +193,56 @@ run "never" {
   assert {
     condition     = length(aws_s3_bucket_lifecycle_configuration.this.rule) == 3
     error_message = "something is removed that should be kept"
+  }
+}
+`,
+	// One CDN may read and list, and nobody else gets anything.
+	"cdn.tftest.hcl": `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+}
+
+run "cdn" {
+  variables {
+    name          = "demo-dev-site-123456789012"
+    description   = "d"
+    account_local = false
+    cdn_arn       = "arn:aws:cloudfront::123456789012:distribution/E1"
+  }
+  assert {
+    condition = jsondecode(aws_s3_bucket_policy.this.policy).Statement == [
+      {
+        Sid       = "OnlyHTTPS"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = ["arn:aws:s3:::demo-dev-site-123456789012", "arn:aws:s3:::demo-dev-site-123456789012/*"]
+        Condition = { Bool = { "aws:SecureTransport" = "false" } }
+      },
+      {
+        Sid       = "ListByCDN"
+        Effect    = "Allow"
+        Principal = { Service = "cloudfront.amazonaws.com" }
+        Action    = "s3:ListBucket"
+        Resource  = "arn:aws:s3:::demo-dev-site-123456789012"
+        Condition = { StringEquals = { "AWS:SourceArn" = "arn:aws:cloudfront::123456789012:distribution/E1" } }
+      },
+      {
+        Sid       = "ReadByCDN"
+        Effect    = "Allow"
+        Principal = { Service = "cloudfront.amazonaws.com" }
+        Action    = "s3:GetObject"
+        Resource  = "arn:aws:s3:::demo-dev-site-123456789012/*"
+        Condition = { StringEquals = { "AWS:SourceArn" = "arn:aws:cloudfront::123456789012:distribution/E1" } }
+      },
+    ]
+    error_message = "the policy is ${aws_s3_bucket_policy.this.policy}"
+  }
+  assert {
+    condition     = aws_s3_bucket_public_access_block.this.block_public_policy && aws_s3_bucket_public_access_block.this.restrict_public_buckets
+    error_message = "a CDN opens the bucket itself"
   }
 }
 `,
@@ -441,18 +494,8 @@ func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 	t.Helper()
 	tf := terraformBinary(t)
 	dir := t.TempDir()
-	files, err := fs.Glob(module, "*.tf")
-	if err != nil {
+	if err := os.CopyFS(dir, module); err != nil {
 		t.Fatal(err)
-	}
-	for _, name := range files {
-		b, err := fs.ReadFile(module, name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
-			t.Fatal(err)
-		}
 	}
 	// The module leaves the provider's version to the root, so pin it here as
 	// the generated root does.
@@ -1343,4 +1386,212 @@ run "no_leave" {
 func TestDeployTestsModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, deploytests.New().ModuleFS(), deployTestsModuleTests)
+}
+
+// cdnTest is a test of the cdn module, likewise.
+func cdnTest(variables, asserts string) string {
+	return `
+mock_provider "aws" {
+  mock_resource "aws_cloudfront_distribution" {
+    defaults = { arn = "arn:aws:cloudfront::123456789012:distribution/E1", id = "E1", domain_name = "d1.cloudfront.net" }
+  }
+  mock_resource "aws_cloudfront_function" {
+    defaults = { arn = "arn:aws:cloudfront::123456789012:function/demo-dev-site" }
+  }
+  mock_resource "aws_cloudfront_origin_access_control" {
+    defaults = { id = "A1" }
+  }
+  mock_resource "aws_wafv2_web_acl" {
+    defaults = { arn = "arn:aws:wafv2:us-east-1:123456789012:global/webacl/demo-dev-site/0f" }
+  }
+}
+
+variables {
+  function_name      = "demo-dev-site"
+  access_name        = "demo-dev-site"
+  firewall_name      = "demo-dev-site"
+  description        = "The web app, for all"
+  bucket_domain_name = "demo-dev-files.s3.ap-southeast-2.amazonaws.com"
+  unknown_paths      = "not-found"
+}
+
+run "cdn" {
+  variables {
+    ` + variables + `
+  }
+` + asserts + `
+}
+`
+}
+
+var cdnModuleTests = map[string]string{
+	"free.tftest.hcl": cdnTest("", `
+  assert {
+    condition     = one(aws_cloudfront_distribution.this.origin).domain_name == var.bucket_domain_name && one(aws_cloudfront_distribution.this.origin).origin_access_control_id == "A1" && length(one(aws_cloudfront_distribution.this.origin).s3_origin_config) == 0
+    error_message = "the files do not come from the bucket, with signed requests"
+  }
+  assert {
+    condition     = aws_cloudfront_origin_access_control.this.signing_behavior == "always" && aws_cloudfront_origin_access_control.this.signing_protocol == "sigv4" && aws_cloudfront_origin_access_control.this.origin_access_control_origin_type == "s3"
+    error_message = "not every request to the bucket is signed"
+  }
+  assert {
+    condition = alltrue([
+      aws_cloudfront_distribution.this.enabled, aws_cloudfront_distribution.this.is_ipv6_enabled, aws_cloudfront_distribution.this.http_version == "http2and3",
+      aws_cloudfront_distribution.this.price_class == "PriceClass_All", aws_cloudfront_distribution.this.default_root_object == "index.html",
+      aws_cloudfront_distribution.this.viewer_certificate[0].cloudfront_default_certificate, aws_cloudfront_distribution.this.comment == "The web app, for all",
+    ])
+    error_message = "a setting of the CDN is not right"
+  }
+  assert {
+    condition     = length(aws_cloudfront_distribution.this.logging_config) + length(aws_cloudfront_distribution.this.custom_error_response) + length(aws_cloudfront_distribution.this.ordered_cache_behavior) == 0
+    error_message = "the CDN has logs, error pages or a second rule for its cache"
+  }
+  assert {
+    condition = alltrue([for b in aws_cloudfront_distribution.this.default_cache_behavior : alltrue([
+      b.viewer_protocol_policy == "redirect-to-https", b.compress, toset(b.allowed_methods) == toset(["GET", "HEAD"]),
+      b.cache_policy_id == "658327ea-f89d-4fab-a63d-7e88639e58f6", b.response_headers_policy_id == "67f7725c-6f97-4210-82d7-5512b31e9d03",
+      one(b.function_association).event_type == "viewer-request", one(b.function_association).function_arn == aws_cloudfront_function.this.arn,
+    ])])
+    error_message = "what the CDN does with a request is not right"
+  }
+  assert {
+    condition     = aws_cloudfront_function.this.runtime == "cloudfront-js-2.0" && aws_cloudfront_function.this.publish && startswith(aws_cloudfront_function.this.code, "const startPage = false;\n//") && endswith(aws_cloudfront_function.this.code, "}\n")
+    error_message = "the function for the paths is not right"
+  }
+  assert {
+    condition     = aws_wafv2_web_acl.this[0].region == "us-east-1" && aws_wafv2_web_acl.this[0].scope == "CLOUDFRONT" && length(aws_wafv2_web_acl.this[0].default_action[0].allow) == 1
+    error_message = "the firewall is not CloudFront's, or does not let ordinary requests in"
+  }
+  assert {
+    condition = alltrue([for r in aws_wafv2_web_acl.this[0].rule : alltrue([
+      r.statement[0].rate_based_statement[0].limit == 2000, r.statement[0].rate_based_statement[0].evaluation_window_sec == 300,
+      r.statement[0].rate_based_statement[0].aggregate_key_type == "IP", length(r.action[0].block) == 1, !r.visibility_config[0].sampled_requests_enabled,
+    ])]) && length(aws_wafv2_web_acl.this[0].rule) == 1 && !aws_wafv2_web_acl.this[0].visibility_config[0].sampled_requests_enabled
+    error_message = "the firewall does not stop an address after 2,000 requests in 5 minutes, or keeps visitors' addresses"
+  }
+  assert {
+    condition     = aws_cloudfront_distribution.this.web_acl_id == aws_wafv2_web_acl.this[0].arn
+    error_message = "the CDN does not have the firewall"
+  }
+  assert {
+    condition     = aws_pricingplanmanager_subscription.this[0].plan_family == "CloudFront" && aws_pricingplanmanager_subscription.this[0].plan_tier == "FREE" && aws_pricingplanmanager_subscription.this[0].approval_mode == null && toset(aws_pricingplanmanager_subscription.this[0].resource_arns) == toset([aws_cloudfront_distribution.this.arn, aws_wafv2_web_acl.this[0].arn])
+    error_message = "the CDN and its firewall are not on the Free plan"
+  }
+  assert {
+    condition     = aws_cloudfront_distribution.this.tags == tomap({ Purpose = "The web app for all" }) && aws_cloudfront_function.this.tags == aws_cloudfront_distribution.this.tags && aws_wafv2_web_acl.this[0].tags == aws_cloudfront_distribution.this.tags
+    error_message = "the tags are not right: ${jsonencode(aws_cloudfront_distribution.this.tags)}"
+  }
+  assert {
+    condition     = [output.arn, output.id, output.domain_name, output.url] == ["arn:aws:cloudfront::123456789012:distribution/E1", "E1", "d1.cloudfront.net", "https://d1.cloudfront.net"]
+    error_message = "the outputs are not right"
+  }
+`),
+	"by_use.tftest.hcl": cdnTest(`
+    plan                = "pay-as-you-go"
+    unknown_paths       = "start-page"
+    deletion_protection = false
+    description         = "`+strings.Repeat("ö ", 150)+`"`, `
+  assert {
+    condition     = length(aws_wafv2_web_acl.this) + length(aws_pricingplanmanager_subscription.this) == 0 && try(length(aws_cloudfront_distribution.this.web_acl_id), 0) == 0
+    error_message = "a CDN that is charged by use has a firewall or a plan"
+  }
+  assert {
+    condition     = startswith(aws_cloudfront_function.this.code, "const startPage = true;\n")
+    error_message = "unknown paths do not get the start page"
+  }
+  assert {
+    condition     = aws_cloudfront_distribution.this.tags["rdk:deletable"] == "true" && !contains(keys(aws_cloudfront_function.this.tags), "rdk:deletable")
+    error_message = "without its protection the CDN lacks the tag to delete it by"
+  }
+  assert {
+    condition     = aws_cloudfront_distribution.this.comment == "${join(" ", [for i in range(42) : "ö"])} ö"
+    error_message = "a long description is not cut at 128 bytes, but is ${aws_cloudfront_distribution.this.comment}"
+  }
+`),
+	"rate.tftest.hcl": cdnTest(`requests_per_address = 50`, `
+  assert {
+    condition     = one(aws_wafv2_web_acl.this[0].rule).statement[0].rate_based_statement[0].limit == 50
+    error_message = "requests_per_address is not used"
+  }
+`),
+}
+
+// TestCDNModule applies the module with a mocked provider.
+func TestCDNModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, quickCDN(t, "0"), cdnModuleTests)
+}
+
+// The CDN needs the bucket's domain name, and the bucket's policy the CDN's ARN. Terraform must find
+// an order for that: to make both, to take the CDN away, to put one before a bucket that was there,
+// and, at the end of the test, to delete all of it.
+func TestACDNAndItsBucketAreNoCycle(t *testing.T) {
+	t.Parallel()
+	root := fstest.MapFS{"main.tf": {Data: []byte(`
+variable "served" {
+  type = bool
+}
+
+variable "plan" {
+  type = string
+}
+
+module "files" {
+  source        = "./files"
+  name          = "demo-dev-files"
+  account_local = false
+  description   = "d"
+  cdn_arn       = one(module.site[*].arn)
+}
+
+module "site" {
+  count              = var.served ? 1 : 0
+  source             = "./site"
+  function_name      = "demo-dev-site"
+  access_name        = "demo-dev-site"
+  firewall_name      = "demo-dev-site"
+  description        = "d"
+  unknown_paths      = "not-found"
+  plan               = var.plan
+  bucket_domain_name = module.files.regional_domain_name
+}
+
+# Whatever writes to the bucket still waits for all its settings, the policy among them.
+output "bucket" {
+  value = module.files.name
+}
+`)}}
+	for name, module := range map[string]fs.FS{"files": s3bucket.New().ModuleFS(), "site": quickCDN(t, "0")} {
+		files, err := fs.ReadDir(module, ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			b, err := fs.ReadFile(module, f.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root[name+"/"+f.Name()] = &fstest.MapFile{Data: b}
+		}
+	}
+	const mock = `mock_provider "aws" {
+  mock_resource "aws_cloudfront_distribution" {
+    defaults = { arn = "arn:aws:cloudfront::123456789012:distribution/E1" }
+  }
+  mock_resource "aws_cloudfront_function" {
+    defaults = { arn = "arn:aws:cloudfront::123456789012:function/demo-dev-site" }
+  }
+  mock_resource "aws_wafv2_web_acl" {
+    defaults = { arn = "arn:aws:wafv2:us-east-1:123456789012:global/webacl/demo-dev-site/0f" }
+  }
+}
+`
+	run := func(name string, served bool, plan string) string {
+		return fmt.Sprintf("run %q {\n  variables {\n    served = %v\n    plan   = %q\n  }\n}\n", name, served, plan)
+	}
+	const free, byUse = "free", "pay-as-you-go"
+	testModule(t, root, map[string]string{
+		"both.tftest.hcl":   mock + run("made_together", true, free) + run("charged_by_use", true, byUse) + run("free_again", true, free) + run("without_the_cdn", false, free) + run("with_it_again", true, free),
+		"before.tftest.hcl": mock + run("the_bucket_alone", false, free) + run("a_cdn_later", true, byUse) + run("then_free", true, free),
+	})
 }

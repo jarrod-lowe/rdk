@@ -1,0 +1,6 @@
+kind: published-addresses
+name: entry-points
+description: Where the web app is, for the login's settings
+addresses:
+  web:
+    target: site

@@ -98,6 +98,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"config":              {false, false},
 		"ai-model":            {true, false},
 		"alarms":              {false, false},
+		"cdn":                 {false, false},
 		"deploy-tests":        {false, true},
 		"dynamodb-table":      {true, false},
 		"http-api":            {true, false},
@@ -281,6 +282,7 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 		}
 		// These are contracts with the projects that read them, so a change breaks those.
 		if want := map[string][]string{
+			"cdn":       {"url=url"},
 			"http-api":  {"arn=execution_arn", "url=url"},
 			"queue":     {"arn=arn", "url=url"},
 			"user-pool": {"issuer=issuer", "login-url=login_url", `phone-app-client-id=client_ids["phone-app"]`, `web-client-id=client_ids["web"]`},
@@ -297,7 +299,7 @@ func TestWhatAKindPublishesExists(t *testing.T) {
 		}
 	}
 	// A bucket, a table, a function or a model is not an entry point for other projects (DD-43).
-	if len(sources) != 4 || !sources["terraform"] || !sources["http-api"] || !sources["queue"] || !sources["user-pool"] {
+	if len(sources) != 5 || !sources["terraform"] || !sources["cdn"] || !sources["http-api"] || !sources["queue"] || !sources["user-pool"] {
 		t.Errorf("the kinds that can be published are %v", sources)
 	}
 }

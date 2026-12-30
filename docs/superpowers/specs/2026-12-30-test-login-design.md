@@ -29,7 +29,7 @@ defaults:
   allow_test_logins: { default: true, prod: false }   # the default policy
 ```
 
-- **A pool can have several test logins.** Only `deploy-tests` can connect to one. A function cannot.
+- **A pool can have several test logins.** Only `deploy-tests` can connect to one. A function cannot. (Since DD-56 it can connect to the pool for the details of its apps.)
 - **Only a policy can say `allow_test_logins`.** In a definition it would hold in every environment, production too.
 - **Test logins are never published**, and are not in the module's `client_ids`.
 - **An API that takes the pool's logins takes its test logins too**, with the same checks. Its definition does not change.
@@ -41,7 +41,7 @@ defaults:
 | Tests that name a call for logins, with no test login that has its scope | The test could not pass | `connection-test-login-missing` |
 | A connection to a test login that the pool does not have | The same | `connection-test-login-unknown` |
 | Tests with a login and no API | Nothing would be tested | `connection-no-calls` |
-| A function that connects to a user pool | It has a role and no login | `connection-target-refused` |
+| A function that connects to a test login | It has a role and no login | `connection-capability-missing` |
 | A function that names a call for logins | The same | `connection-call-token` |
 | `allow_test_logins` in a pool's definition | Production would have test logins by mistake | `pool-test-logins-policy` |
 | A scope that only a test login may ask for | Where test logins are off, nobody could make the call | `api-scope-no-client` |
