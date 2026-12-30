@@ -230,10 +230,15 @@ func TestTheRelayIsAWholeModule(t *testing.T) {
 	if tests, _ := filepath.Glob(filepath.Join(dir, "*", "*_test.go")); len(tests) > 0 {
 		t.Errorf("a project gets rdk's own tests: %v", tests)
 	}
-	before, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if err != nil {
-		t.Fatal(err)
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
+	goMod, goSum := read("go.mod"), read("go.sum")
 	run := func(goflags string, args ...string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "go", args...)
@@ -245,11 +250,10 @@ func TestTheRelayIsAWholeModule(t *testing.T) {
 	}
 	run("-mod=readonly", "build", "-o", filepath.Join(t.TempDir(), "x"), ".")
 	run("", "mod", "tidy")
-	after, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff(string(before), string(after)); diff != "" {
+	if diff := cmp.Diff(goMod, read("go.mod")); diff != "" {
 		t.Errorf("go mod tidy changes go.mod, so relayDirect or relayIndirect is not right (-rdk's +tidy's):\n%s", diff)
+	}
+	if diff := cmp.Diff(goSum, read("go.sum")); diff != "" {
+		t.Errorf("go mod tidy changes go.sum, so relayTestSums is not right (-rdk's +tidy's):\n%s", diff)
 	}
 }

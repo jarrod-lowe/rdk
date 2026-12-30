@@ -448,6 +448,11 @@ What is left: somebody who runs Terraform by hand has to add that, or run it aga
 A table's relay waits for the last subscriber on each bus that it sends to. A subscriber needs the bus, the two queues, and the role. None of those needs a function: the queue takes
 only the function's timeout, which is a fixed number. So a queue's function may use the table that sends the events. The golden project `queue-events` does.
 
+### A repair of part 2
+
+The pipeline of a project with Go code of its own asks `go mod tidy` about every module, and it refused the relay's `go.sum`: that lacked what the tests of `aws-lambda-go` need. rdk writes
+those lines now, and a test holds the whole file to `go mod tidy`.
+
 ### Sizes, against the limits
 
 | What | Size | Limit |
