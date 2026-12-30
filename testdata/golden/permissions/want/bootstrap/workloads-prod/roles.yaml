@@ -1036,6 +1036,18 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          - Sid: LogInTestsElsewhere
+            Effect: Allow
+            Action:
+              - cognito-idp:AddUserPoolClientSecret
+              - cognito-idp:DeleteUserPoolClientSecret
+              - cognito-idp:ListUserPoolClientSecrets
+            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              StringLike:
+                aws:ResourceTag/rdk:test-logins-for: !Sub "*/${Project}/*"
           - Sid: NeverTheState
             Effect: Deny
             Action:
@@ -1046,7 +1058,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "17"
+    Value: "26"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -1058,13 +1070,13 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "264278cde32df3288e2dd8a3f70ea2f0f1b4ea41f72e4f299a2215723ef54459"
+    Value: "8f5a390fbe844c4e311a94a68e00183e7f759b9116c0e53ca1e8cf59d4601825"
   # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
   # What the statements of Permissions ask for. Each is a
   # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
   # TemplateSha256 of this template without the permissions, by which the pipeline knows
   # whether the rest is out of date while they differ.
   BaseSha256:
-    Value: "5c744c54a4bb6b78ad9b649748d14e7a692e03b9b043829a1aa20a48e43fbd6f"
+    Value: "124feac05c9874e33b68a0cdb9347bfabf6c748e147eb43f7a3aa968c07f5f55"
   Permissions1:
     Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

@@ -1,0 +1,89 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "pages": {
+      "environment": "${var.environment.name}",
+      "policy_statements": [
+        {
+          "actions": [
+            "cognito-idp:AddUserPoolClientSecret",
+            "cognito-idp:DeleteUserPoolClientSecret",
+            "cognito-idp:ListUserPoolClientSecrets"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.people.test_logins_arn[\"web\"]}"
+          ]
+        }
+      ],
+      "repository": "${var.deployment.repository}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"pages\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/browser-tests",
+      "values": {
+        "RDK_LOGIN": "${module.people.test_logins[\"web\"]}",
+        "RDK_SITE_URL": "${module.site.url}"
+      }
+    },
+    "people": {
+      "address": "login",
+      "names": {
+        "login/web-test-login": "${var.names[\"people\"][\"login/web-test-login\"]}"
+      },
+      "path": "${var.names[\"people\"][\"path\"]}",
+      "project": "acme-core",
+      "source": "./modules/external-user-pool",
+      "test_logins": [
+        "web"
+      ]
+    },
+    "site": {
+      "access_name": "${replace(replace(var.names[\"site\"][\"access_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "bucket_domain_name": "${module.site-files.regional_domain_name}",
+      "description": "The web app, for everyone",
+      "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/cdn",
+      "unknown_paths": "start-page"
+    },
+    "site-files": {
+      "account_local": true,
+      "cdn_arn": "${module.site.arn}",
+      "description": "The web app's files",
+      "name": "${replace(replace(var.names[\"site-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    }
+  },
+  "output": {
+    "rdk_browser_tests": {
+      "description": "For rdk's pipeline, which runs these tests in a browser after the deployment: for each definition, the address of the site, and for those that log in, how to and with which role.",
+      "value": {
+        "pages": "${module.pages.tests}"
+      }
+    }
+  }
+}

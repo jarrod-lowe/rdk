@@ -35,12 +35,14 @@ const previousRdk = "v0.5.13"
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
-	"cdn":          "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
-	"cors":         "a bucket's `cors_origins` is new",
-	"open-call":    "a call that is open to anyone is new",
-	"pool-details": "a connection's `apps` is new",
-	"typescript":   "the kind `typescript` is new",
-	"web-app":      "the kinds `typescript` and `cdn` are new",
+	"cdn":                "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
+	"cors":               "a bucket's `cors_origins` is new",
+	"external-user-pool": "the kinds `cdn`, `browser-tests` and `external-user-pool` are new",
+	"open-call":          "a call that is open to anyone is new",
+	"pool-details":       "a connection's `apps` is new",
+	"shared-test-login":  "a test login's `used_by_projects` is new",
+	"typescript":         "the kind `typescript` is new",
+	"web-app":            "the kinds `typescript` and `cdn` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
