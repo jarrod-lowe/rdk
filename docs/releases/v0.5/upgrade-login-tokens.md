@@ -1,4 +1,4 @@
-- **A call of an `http-api` can take a login token of the project's own user pool, and an administrator has to run `bootstrap.sh` again in every account**, whether or not you use this. Until then every apply stops before it changes anything, and a plan warns. The new roles can make routes that check a login token. An open route still needs an approved `permissions`.
+- **A call of an `http-api` can take a login token of the project's own user pool, and an administrator has to run `bootstrap.sh` again in every account**, whether or not you use this. Until then every apply stops before it changes anything, and a plan warns. The new roles can make routes that check a login token.
 
   In the OpenAPI document, a security scheme with `x-rdk-auth: token` and `x-rdk-user-pool: people` stands for the pool's tokens, and `security: [{ login: [api] }]` asks a call for one scope. AWS refuses everyone else before your code runs, and the generated code checks again. `request.Caller` is then the person and the app, with the time of the login, and `limits` can use `token.sub`. One API can have calls for logins and calls for roles, for different functions.
 

@@ -524,7 +524,7 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
                 Condition:
                   ForAllValues:StringEquals:
-                    apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT]
+                    apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
@@ -805,7 +805,7 @@ Resources:
 
 Outputs:
   RolesVersion:
-    Value: "15"
+    Value: "16"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
@@ -817,4 +817,4 @@ Outputs:
   ProjectPublishedPath:
     Value: !Ref ProjectPublishedPath
   TemplateSha256:
-    Value: "93859aa3c4676ab63a1f084e758bb4ce2264bd1f525bb96c4f9699221195eea8"
+    Value: "c6577ab9ebecabeed7b9b1361a3cf76e973341a3603fb08273a34119707ecb24"

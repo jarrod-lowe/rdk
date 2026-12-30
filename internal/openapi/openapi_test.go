@@ -617,6 +617,7 @@ func FuzzParse(f *testing.F) {
 		document("3.1.0", "security: [{login: [api]}]\nx-rdk-function: a", "  /a: {get: "+op("a")+"}", ""),
 		call("3.0.3"), call("3.1.0", "requestBody: {content: {application/json: {schema: {}}}}"), path("/{id+}"),
 		schema("3.1.0", "{oneOf: [{const: a}, {type: 'null'}]}"), schema("3.0.3", "{allOf: [{$ref: '#/components/schemas/Other'}, {type: object}]}"),
+		document("3.1.0", secure, "  /a: {x-amazon-apigateway-any-method: "+op("a", "x-b: {c: 1}")+", get: "+op("b")+"}", "  x-c: 1"),
 		schema("3.1.0", "{type: integer, minimum: 1e400}"), schema("3.1.0", "{$ref: '#'}"), schema("3.1.0", "{$ref: '#/%zz/~2'}"),
 	} {
 		f.Add([]byte(s))
@@ -639,6 +640,7 @@ func FuzzParse(f *testing.F) {
 					t.Fatalf("an incomplete call: %+v", c)
 				}
 			}
+			checkRoundTrip(t, d)
 		}
 	})
 }
