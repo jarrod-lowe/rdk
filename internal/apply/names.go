@@ -180,6 +180,7 @@ func requestNames(defs []parse.Definition, envs []naming.Environment, policy nam
 		// every resource: a user resource that happens to be named like one
 		// (rdk-plan, in the right environment) is found as the clash it is.
 		answers = append(answers, nameBootstrap(namer, project, env, files[bootstrap.Resource], &table, &ds, internal)...)
+		answers = append(answers, nameHelpers(resources, lookup, namer, project, env, files[bootstrap.Resource], &table, &ds, internal)...)
 		roleFile := files[bootstrap.Resource]
 		p, err := namer.RolePath(project, pathEnvironment(env))
 		if err != nil {
@@ -297,6 +298,38 @@ func nameBootstrap(namer naming.Namer, project string, env naming.Environment, f
 		internal(file, "rdk cannot describe the names its own roles need in environment %q: %v", env.Name, err)
 		return nil
 	}
+	return nameOwn(needs, bootstrap.Resource, namer, project, env, file, table, ds, internal)
+}
+
+// nameHelpers does the same for the functions of rdk's own that the definitions need (DD-65). The
+// deployment's permissions cover only names that begin as a resource's do.
+func nameHelpers(resources []parse.Definition, lookup func(string) (kind.Kind, bool), namer naming.Namer, project string, env naming.Environment, file string, table *naming.Table, ds *[]diag.Diagnostic, internal func(file, format string, args ...any)) []answered {
+	var kinds []kind.Kind
+	for _, d := range resources {
+		if k, ok := lookup(d.Kind); ok {
+			kinds = append(kinds, k)
+		}
+	}
+	var out []answered
+	for _, h := range kind.HelpersOf(kinds) {
+		needs, err := h.NameNeeds(env)
+		if err != nil {
+			internal(file, "rdk cannot describe the names that its helper %q needs in environment %q: %v", h.Name, env.Name, err)
+			continue
+		}
+		for _, a := range nameOwn(needs, h.Call(), namer, project, env, file, table, ds, internal) {
+			if prefix := bootstrap.NamePrefix(project, env.Name, a.req.Shape.Style); !strings.HasPrefix(a.name, prefix) {
+				internal(file, "naming policy returned %q for the %s %q in environment %q, which does not begin with %q; the deployment's permissions cover no other name", a.name, a.req.Tag, h.Name, env.Name, prefix)
+				continue
+			}
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// nameOwn asks for names of rdk's own, which the table has under key.
+func nameOwn(needs []naming.Need, key string, namer naming.Namer, project string, env naming.Environment, file string, table *naming.Table, ds *[]diag.Diagnostic, internal func(file, format string, args ...any)) []answered {
 	var out []answered
 	for order, need := range needs {
 		req := request(project, env, bootstrap.Resource, need)
@@ -315,7 +348,7 @@ func nameBootstrap(namer naming.Namer, project string, env naming.Environment, f
 			continue
 		}
 		out = append(out, answered{req, name})
-		table.Set(env.Name, bootstrap.Resource, naming.Item{Input: need.Input, Label: need.Label, Name: name, Order: order})
+		table.Set(env.Name, key, naming.Item{Input: need.Input, Label: need.Label, Name: name, Order: order})
 	}
 	return out
 }

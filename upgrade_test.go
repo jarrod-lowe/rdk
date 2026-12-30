@@ -43,6 +43,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"live-updates":       "the kinds `live-updates` and `policy/live-updates` are new",
 	"open-call":          "a call that is open to anyone is new",
 	"pool-details":       "a connection's `apps` is new",
+	"secret":             "the kind `secret` is new",
 	"shared-test-login":  "a test login's `used_by_projects` is new",
 	"typescript":         "the kind `typescript` is new",
 	"web-app":            "the kinds `typescript` and `cdn` are new",

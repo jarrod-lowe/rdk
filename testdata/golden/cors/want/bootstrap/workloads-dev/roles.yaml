@@ -144,6 +144,8 @@ Resources:
       - logs:List*
       - s3:Get*
       - s3:List*
+      - secretsmanager:DescribeSecret
+      - secretsmanager:GetResourcePolicy
       - sqs:Get*
       - sqs:List*
       Resource:
@@ -156,6 +158,7 @@ Resources:
       - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
       - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
       Condition:
        StringEqualsIfExists:
@@ -824,6 +827,9 @@ Resources:
         - s3:*
         - iam:TagRole
         - iam:UntagRole
+        - secretsmanager:CreateSecret
+        - secretsmanager:TagResource
+        - secretsmanager:UntagResource
         - ssm:AddTagsToResource
         - ssm:DeleteParameter
         - ssm:PutParameter
@@ -842,6 +848,7 @@ Resources:
         - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
         - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
         - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
         Condition:
@@ -920,6 +927,17 @@ Resources:
         Effect: Allow
         Action: s3:DeleteObject
         Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
+      - Sid: DeleteOwnSecrets
+        Effect: Allow
+        Action: secretsmanager:DeleteSecret
+        Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+        Condition:
+         NumericEquals:
+          secretsmanager:RecoveryWindowInDays: "30"
+         StringEquals:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          aws:ResourceTag/rdk:deletable: "true"
    - PolicyName: guard-rdk
      PolicyDocument:
       Version: "2012-10-17"
@@ -1062,18 +1080,16 @@ Resources:
       - logs:CreateLogStream
       - logs:PutLogEvents
       Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-    - Sid: SendTraces
+    - Sid: NoResourceToName
       Effect: Allow
       Action:
+      - cloudwatch:GetMetricStatistics
+      - sts:GetScopedCredentials
       - xray:GetSamplingRules
       - xray:GetSamplingStatisticSummaries
       - xray:GetSamplingTargets
       - xray:PutTelemetryRecords
       - xray:PutTraceSegments
-      Resource: "*"
-    - Sid: LimitCallers
-      Effect: Allow
-      Action: sts:GetScopedCredentials
       Resource: "*"
     - Sid: UseOwnBuckets
       Effect: Allow
@@ -1119,6 +1135,15 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ReadOwnSecrets
+      Effect: Allow
+      Action: secretsmanager:GetSecretValue
+      Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        secretsmanager:VersionStage: [AWSCURRENT, AWSPREVIOUS]
     - Sid: UseOwnModels
       Effect: Allow
       Action:
@@ -1187,7 +1212,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "29"
+  Value: "32"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1201,4 +1226,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "9d94e5430f8c419c20e34a29d9c991e614ac4f061ffb5d138154caa054710692"
+  Value: "fcd7b653de4863e9727730b0155b7a67938669ef8c68690e1563a2486c026373"

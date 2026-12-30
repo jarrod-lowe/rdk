@@ -520,6 +520,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
     and `/acme/<environment>/*` for log groups);
   - give a queue to a function by an event source mapping, only with those tags, and only to a
     function of this environment;
+  - create empty secrets in AWS Secrets Manager, only with those tags and names, and change their
+    tags. It cannot read, set or replace a secret's value, bring an old one back, or say who may read it;
   - create Bedrock application inference profiles, each for one model, in any
     region, only with those tags. AWS gives them no name to hold them to;
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
@@ -568,8 +570,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     the environment's IAM path and with its permissions boundary:
     - `dev`: path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue or a distribution can be deleted only if it also has the tag `rdk:deletable`, which rdk
-    gives it when its definition has `deletion_protection: false`;
+    boundary. A queue, a secret or a distribution can be deleted only if it also has the tag
+    `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
+    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it;
   - pass such roles to Lambda and AppSync, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
@@ -585,6 +588,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   and login addresses of every pool in the account and region.
 - Both roles can read the settings of this environment's alarms, and those of the topic that they go to:
   how many get what is sent to it, but not who. They can read the dashboards with this environment's names too.
+- Both roles can read the settings of this environment's secrets: whether there is a value and since when,
+  but not the value.
 - Both roles can read the settings of this environment's CloudFront distributions, functions and
   firewalls. A distribution has no name, so they can read one with neither tag too, with any secret
   header that it sends to its origin. They can also read every origin access control and pricing
@@ -613,12 +618,13 @@ A project with an older rdk makes it again when someone runs that project's `boo
   send X-Ray traces, ask for credentials that can do less than the role itself
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
-  but never scan one, send, receive and delete messages in its queues, call HTTP APIs and this
-  environment's own functions, send its live updates, and add, list
+  but never scan one, send, receive and delete messages in its queues, read the current and the previous
+  value of its secrets, call HTTP APIs and this environment's own functions, send its live updates, and add, list
   and delete the secrets of the apps in its user pools, for the tests of a deployment to log
   in (a list never shows a secret). It can do the last in a user pool of another project too, if that
   has the same `rdk:environment` and names this project in its tag `rdk:test-logins-for`, which only
-  that project can set. It cannot use this environment's state bucket. The
+  that project can set. And it can read any number that CloudWatch has for the account, which
+  rdk's own function does for the alarms of CDNs. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 
@@ -671,6 +677,11 @@ apply job runs can use everything it may do, on purpose, and these remain:
   distribution with or without the tag `rdk:deletable`.
 - If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can
   delete every queue of it, with or without the tag `rdk:deletable`.
+- The apply role can make a new secret with a value in it, which AWS does not show to its permissions.
+  rdk's own Terraform never does, as the value would be in the state.
+- Merged code can add a function that reads a secret of this environment and sends it anywhere.
+- If a definition is allowed `secretsmanager:*` on this environment's names, the apply role can replace
+  or delete every secret of it. It still cannot read one.
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
