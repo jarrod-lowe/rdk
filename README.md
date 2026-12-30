@@ -1437,7 +1437,7 @@ environments:
 | --- | --- | --- |
 | `route53` | A public zone of Route 53 in the environment's own account | `domain`. `zone_id` too, if the account has several zones of that name |
 | `by-role` | A zone of Route 53 that is reached through two roles, usually in another account | `domain`, `read_role` and `write_role`. `zone_id` too, if you made the roles yourself |
-| `none` | No domain. Cognito's address stays, and `rdk apply` says so each time | Nothing |
+| `none` | No domain. The address that AWS gives stays, and `rdk apply` says so each time | Nothing |
 
 - **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
   does not fit, add `names: { login: signin.example.com }` to the zone's entry.
