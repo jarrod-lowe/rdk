@@ -2055,7 +2055,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, and 34 since DD-66). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, and 33 since DD-66). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3002,7 +3002,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 - **A CDN whose creation fails halfway needs a person**, who deletes it in the console. The other parts are made again by the next deployment.
 - **The apply role can read any CloudWatch metric in the account** (`cloudwatch:GetMetricData`), as AWS asks for that before it starts a plan. They are
   numbers only.
-- **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
+- *(Superseded by DD-65.)* **There are no alarms.** CloudFront's numbers are in `us-east-1` only, and an environment's alarm topic is in its own Region.
 
 ---
 
@@ -3238,6 +3238,56 @@ The deploy roles and the pipeline:
 - **An AWS CLI that does not know alarms on logs (`LogAlarm`)** refuses the call, or leaves them out. In the first case the topic stays.
 - **A region that no environment uses any more is not looked at.** The removal steps in the account's README have the commands.
 
+## DD-61 — A secret that only a function reads
+
+**Decision (the user's, 2026-12-30).** `kind: secret` is an empty secret in AWS Secrets Manager. An administrator puts its value in by hand, and only functions that
+connect to it can read it. Its spec is `docs/superpowers/specs/2026-12-30-secret-design.md`. Secrets in SSM Parameter Store are another kind, if one is ever made.
+
+Why: a key has to come from somewhere, and each of the easy ways leaves a copy: in the repository, in Terraform's state, in a plan that any branch can make, or in a
+variable that everyone who can see the function can see.
+
+- **The value never passes rdk, Terraform or the pipeline.** `rdk-managed/pipeline/secret.sh` hands it to the AWS CLI through a pipe, on an administrator's computer: not as an
+  argument, in a file, or on the screen, and also with `bash -x`. The CLI can keep a history of what it sends, so the script points that at `/dev/null`. No command shows a value.
+- **The apply role makes a secret and cannot set one.** It has no `PutSecretValue`, `UpdateSecret`, `UpdateSecretVersionStage` or `PutResourcePolicy`, and reading was denied to both roles
+  already (DD-34). `UpdateSecret` also changes the description, so that is in the tag `Purpose`, and the secret has none of its own. AWS does not show IAM whether a new secret
+  comes with a value, so that much the role could do.
+- **It may delete a secret only with the tag `rdk:deletable`,** as with a queue (DD-44), and only with AWS's 30 days to restore it, which IAM can see.
+- **A function gets the value from rdk's Go code,** in a package of its own with a function for each secret. The value prints as `[secret]` wherever it ends up by mistake.
+- **A read always names the version by its stage,** `AWSCURRENT` or `AWSPREVIOUS`, and the function's policy and the permissions boundary both ask for one of the two. So nothing older can be read,
+  and a read that names no stage is refused.
+- **The current value and the one before it.** A key cannot change everywhere in one moment. The current one is read first: if a value is set between the two reads, the function
+  sees that the two are one version, and reads again. An old value lasts until someone ends it, as only a person knows when nothing uses it.
+- **Five minutes in memory, and an hour if AWS does not answer.** Then a function goes on with what it has. It does not when AWS refuses, or when the secret is gone, as that may be on purpose.
+- **With `limits`,** rdk's code reads the secret with the role's own credentials, as it does for rows, and does not give those to the user's code. A limit cannot name a secret.
+- **A deployment succeeds without a value,** and the pipeline then warns with the command to run. A function has to be there before a person can know that it wants a key.
+- **Only a `lambda` connects.** `deploy-tests` runs with what a pull request says, and a custom module would put the value in the state.
+- **AWS's own key** (`aws/secretsmanager`) encrypts it, which costs nothing and needs no permission.
+- **The permissions of both roles changed, so `RolesVersion` is 30.** The numbers up to 29 are taken. Reading the settings of a secret is in the policy that both roles have, in the statement for the other kinds.
+  `DeleteOwnSecrets` is in the apply role's inline policy, as live updates (DD-60) and the dashboard (DD-62) left no room in `DeployPolicy`, and `WebPolicy`'s is for domain names.
+- **Sizes at the longest names:** the apply role's inline policies have 8,801 of 10,240 characters, where they had 8,200. The plan role's own and `DeployPolicy` are as they were.
+  The policy for reading has 5,245 of 6,144, where it had 5,079, so what definitions add to it has 899 left. rdk's own part of the boundary has 4,476 of 6,144, where it had 4,095, so a
+  repository's own `access` has 1,668 left. rdk's own `roles.yaml` has 45,415 of 51,200 bytes, where it had 44,045, so 5,785 are left for all that definitions ask for.
+- **The live test in AWS passed** on 2026-12-30, in two environments, with the real deploy roles, and the design lists what it showed. A new value reached the functions after 131 to 312
+  seconds. `undo` moves `AWSPREVIOUS` by itself. No KMS permission is needed. The function's policy and the boundary each hold a read to the two stages, alone too.
+  The roles had version 24 then, with `DeleteOwnSecrets` in `DeployPolicy`, and reading the settings in a statement of its own in each role. Both moved afterwards. What they allow, and
+  their conditions, are the same, but this was not tried again in AWS.
+
+**Not chosen.**
+
+- Terraform's write-only arguments: the value stays out of the state, but the pipeline has to have it.
+- A value in a function's variable: everyone who can see the function sees it.
+- Rotation by AWS: it needs a function for each sort of secret, and none of those that are wanted now can be changed by one.
+- AWS's caching library for Go: it finds versions by their IDs, which the policies do not allow, serves an old value without an end and without a word when AWS refuses, and knows no
+  previous value. AWS's Lambda extension is a second program in each function, with the same questions.
+- `kind: secret` for SSM Parameter Store too: it has no previous value to read by name, and other permissions.
+
+**Residual risk / still open.**
+
+- **Who can merge to `main` can write a function that gives a secret away,** and after `Reveal` the text is the code's to look after.
+- **A custom module can still make secrets,** and with `secretsmanager` in `permissions` give them values. Those are in the state.
+- **Nothing says that a secret is old** (backlog).
+- **For five minutes two functions can differ** about which value is current. The README says to try a failed check again.
+
 ---
 
 ## DD-59 — Publishing a web app to a bucket
@@ -3372,7 +3422,65 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 - **Everyone who may see CloudWatch in the account sees the page**, with the names of the project's parts.
 - **The page changes only with a deployment.** What a person changes there stays until then.
 - **A graph can have 500 metrics and expressions**, and a count takes two. So 250 functions or 125 tables fit, which rdk does not count.
-- A CDN is not on the page yet. That and the rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+- A CDN is on the page since DD-65. The rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+
+---
+
+## DD-65 — An alarm for each CDN, by a function that reads another Region
+
+**Decision (the user's, 2026-12-31).** Every `cdn` gets an alarm by itself, which goes off at 5 or more answers in the 500s within 5 minutes, and a row on the dashboard. The
+design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
+
+- **It sends to the environment's `alarm_topic`, as the other alarms do.** CloudFront's numbers are only in `us-east-1`, and an alarm sees only its own Region. So the alarm is in the
+  environment's Region, and asks a function of rdk's own for the number (CloudWatch's connected data sources). Nobody names a second topic.
+- **One function for each environment**, however many CDNs it has, and none without a CDN. A kind says that its module needs such a helper (`kind.HelperUser`), and the
+  spine adds each helper once, as `rdk_cdn_numbers`. No definition can have that name.
+- **The function is Python, in a zip that rdk has in it**, with the same text beside it to read. A project with a CDN may have no Go code, and this needs no build and no new provider. A test
+  compares the two.
+- **The number is the highest count of 5 minutes in a row that ended in the last 10**, as CloudFront's numbers come late. So the alarm goes on for about 15 minutes after the last failure.
+- **If the function does not answer, that sends a message too**, as nobody watches the CDN then. An error is never a 0.
+- **Answers in the 400s are a graph and no alarm**, as anyone can ask for a path that is not there.
+- **`RolesVersion` is 32.** The boundary lets a role read any number of the account (`cloudwatch:GetMetricStatistics`), as AWS has no resource for it. No connection grants it, and `access`
+  with it needs approval as before. rdk's own part of the boundary is 4,451 of 6,144 characters (was 4,476), and `roles.yaml` 45,390 of 51,200 bytes. The deploy roles have nothing new.
+
+**Not chosen.**
+
+- A second topic in `us-east-1` for each environment: everyone would have to subscribe twice.
+- One function for each CDN: they would all be the same.
+- Copies of the numbers in the environment's Region: each costs more than the function, which would still have to run.
+
+**Residual risk / still open.**
+
+- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#in-prod-testing-tests-that-run-all-the-time).
+- **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
+- **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
+- **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
+
+---
+
+## DD-66 — One domain name inside another, and a CDN's own name
+
+**Decision (the user's, 2026-12-31).** A `cdn` can have a name of its own from a `dns-zone`, and one name may be inside another: a site at `example.com` with its logins at
+`login.example.com`, or production at `example.com` with development at `dev.example.com`. The design is `docs/superpowers/specs/2026-12-31-cdn-names-design.md`. It has two
+parts. The first, names inside each other, is built. The CDN's name is still to come.
+
+- **The permission to prove a name is held to that name.** DD-55 allowed `_*.<name>`, which reaches the proofs of every name inside it, so it refused such names. The pattern is now an underscore, exactly 32 `?`, a dot
+  and the name, as in AWS's own records. The apply role has it, and so do the role that writes to a zone elsewhere and the session with that.
+- **A record proves the name that is left without its first label,** and no name above that. Every check that asks whose a record is goes by this.
+- **`rdk apply` refuses only the same full name twice,** in all environments together.
+- **`RolesVersion` is 33,** as the older roles could change the proofs of a name inside theirs. `DNSRolesVersion` is 2.
+- **For the CDN:** a temporary redirect from its old address, a fixed minimum of TLS 1.2, and no change of a live site's name while it has deletion protection.
+
+**Not chosen.** The exact name of each record in the role: AWS says it only once the certificate exists. A pair of roles for each name, which is a lot of work for whoever has the zone's account.
+
+**Residual risk / still open.**
+
+- **It isn't a perfect wall.** A `?` of IAM matches a dot too, so a made-up `_<28 characters>.dev.example.com` still fits the pattern of `example.com`. A real proof has 32 characters before its first dot,
+  and doesn't fit.
+- **AWS promises no length for these records.** Its example has 32 characters. With another length no new certificate could be proved until rdk has another pattern.
+- **Not tried in AWS yet.**
+- **Less room.** About 8 names of 30 characters fit in one `by-role` zone, by rdk's count, where 12 did. About 9 fit in an environment's own zones, where 11 did.
+- **Nothing says that `dns-roles.sh` has yet to run again** after the upgrade. The older roles work, and the session's own policy is narrow already.
 
 ---
 
@@ -3445,32 +3553,6 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 
 ---
 
-## DD-66 — One domain name inside another, and a CDN's own name
-
-**Decision (the user's, 2026-12-31).** A `cdn` can have a name of its own from a `dns-zone`, and one name may be inside another: a site at `example.com` with its logins at
-`login.example.com`, or production at `example.com` with development at `dev.example.com`. The design is `docs/superpowers/specs/2026-12-31-cdn-names-design.md`. It has two
-parts. The first, names inside each other, is built. The CDN's name is still to come.
-
-- **The permission to prove a name is held to that name.** DD-55 allowed `_*.<name>`, which reaches the proofs of every name inside it, so it refused such names. The pattern is now an underscore, exactly 32 `?`, a dot
-  and the name, as in AWS's own records. The apply role has it, and so do the role that writes to a zone elsewhere and the session with that.
-- **A record proves the name that is left without its first label,** and no name above that. Every check that asks whose a record is goes by this.
-- **`rdk apply` refuses only the same full name twice,** in all environments together.
-- **`RolesVersion` is 34,** as the older roles could change the proofs of a name inside theirs. Nothing has the numbers from 30 to 33. `DNSRolesVersion` is 2.
-- **For the CDN:** a temporary redirect from its old address, a fixed minimum of TLS 1.2, and no change of a live site's name while it has deletion protection.
-
-**Not chosen.** The exact name of each record in the role: AWS says it only once the certificate exists. A pair of roles for each name, which is a lot of work for whoever has the zone's account.
-
-**Residual risk / still open.**
-
-- **It isn't a perfect wall.** A `?` of IAM matches a dot too, so a made-up `_<28 characters>.dev.example.com` still fits the pattern of `example.com`. A real proof has 32 characters before its first dot,
-  and doesn't fit.
-- **AWS promises no length for these records.** Its example has 32 characters. With another length no new certificate could be proved until rdk has another pattern.
-- **Not tried in AWS yet.**
-- **Less room.** About 8 names of 30 characters fit in one `by-role` zone, by rdk's count, where 12 did. About 9 fit in an environment's own zones, where 11 did.
-- **Nothing says that `dns-roles.sh` has yet to run again** after the upgrade. The older roles work, and the session's own policy is narrow already.
-
----
-
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3509,7 +3591,7 @@ parts. The first, names inside each other, is built. The CDN's name is still to 
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; DD-51: or of what its path names; residual: a role that names another account, code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
-| — An alarm that nobody gets (new) | DD-58: `rdk apply` refuses an environment whose alarms send and that names no topic; DD-47: the pipeline warns while the topic has no confirmed subscriber; residual: nothing looks between two runs |
+| — An alarm that nobody gets (new) | DD-58: `rdk apply` refuses an environment whose alarms send and that names no topic; DD-47: the pipeline warns while the topic has no confirmed subscriber; residual: nothing looks between two runs; DD-65: a CDN's alarm also tells if the function behind it does not answer |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
@@ -3522,6 +3604,7 @@ parts. The first, names inside each other, is built. The CDN's name is still to 
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
+| — A secret with copies in the repository and the state (new) | DD-61: rdk makes it empty, a person sets it, and only connected functions read it; residual: what the code does with it |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
 
 ---

@@ -64,7 +64,7 @@ is empty, make one, with a `README.md` for example, and push it.
 
    [Write a function](#write-a-function) adds one that uses the bucket.
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
-   region of `dev`. A function, an API or a queue also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
+   region of `dev`. A function, an API, a queue or a CDN also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
    needed too. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, commit everything, and push the branch.
 5. **Before you open the pull request**, an administrator of each AWS account prepares it,
@@ -230,7 +230,7 @@ Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in
 `RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`.
 
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
-whoever can view the function in AWS sees them.
+whoever can view the function in AWS sees them. For those there is [`kind: secret`](#keep-a-secret).
 
 ## Sizes and defaults
 
@@ -444,7 +444,7 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
   as that is what ends it in the folder's name.
 - **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
 - **A bucket's `folder` can hold a value, and so can the `rows` of a table**, as [below](#let-each-caller-reach-only-their-own-rows). An `ai-model` that the function connects to is in every limit
-  already, so do not name it.
+  already, so do not name it. Nor name a `secret`: the function reads it [in another way](#read-it-in-a-function).
 
 This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
@@ -556,6 +556,8 @@ served_by: site
 A CDN is on CloudFront's Free plan, which costs nothing however many visitors come. AWS may slow it down after 1 million requests or 100 GB in
 a month. S3 still charges for files that are not in the cache, so a firewall refuses an address that asks for more than 2,000 in 5
 minutes (`requests_per_address`).
+
+Its [alarm](#know-when-something-goes-wrong) costs under US$1 a month in each environment, on either plan.
 
 **AWS allows three Free plans in an account**, for all its projects together, and none while the account is on the AWS Free Tier. A deployment that needs one
 more fails, and a new site stays closed. **But its CDN and firewall then exist, and are charged by use**, about US$6 a month or more. Choose the other way
@@ -1937,9 +1939,159 @@ model's ID.
 - **A function with `limits` can use its models with the credentials of any limit**, and no limit names them. A
   model is the same for every caller, so do not write in `limits` who may use it: check that in the code.
 
+## Keep a secret
+
+A signing key, or the key of another company's API, belongs in no repository. `rdk/push-key.yaml` describes one, and
+[a function](#write-a-function), in `rdk/notify.yaml`, lists it in `connections`:
+
+```yaml
+kind: secret
+name: push-key
+description: Signs the notifications to phones
+```
+
+```yaml
+kind: lambda
+name: notify
+description: Sends notifications
+input: { type: Notification }
+output: { type: Receipt }
+connections:
+  push-key: [{}]
+```
+
+The deployment makes an empty secret in AWS Secrets Manager, in each environment. Then an administrator of the account gives it its
+value, on their own computer, in a checkout of the repository:
+
+```sh
+rdk-managed/pipeline/secret.sh set test push-key
+```
+
+It asks for the value, and does not show it. That is for one line. A value of several lines, or a long one, has to come from a pipe:
+
+```sh
+rdk-managed/pipeline/secret.sh set test push-key < key.pem
+```
+
+- **rdk never has the value.** It is not in the repository, in Terraform's state or a plan, or in a log of the pipeline. The two deploy roles
+  cannot read or replace it.
+- **Each environment has a value of its own.** Until it has one, the pipeline warns after every deployment, with the command to run.
+- **The script uses the AWS login that is active,** which has to be for the environment's account. It drops the line breaks at the end of a value, and
+  keeps all else. A value is text of up to 65,536 bytes, without Windows line breaks. Turn anything else into text first, for example with base64.
+- **Only a `lambda` can read a secret,** and only the secrets that it connects to. Tests after a deployment, modules of your own and other
+  projects cannot.
+- **`secret.sh status test push-key`** says whether there is a value, and since when. No command shows one.
+- **A secret costs US$0.40 a month in each environment,** and US$0.05 for each 10,000 reads (Sydney, December 2026). A function that is busy
+  all month reads it for about US$0.09.
+
+This is for secrets in Secrets Manager only. Those in SSM Parameter Store are something else, which rdk has no kind for yet.
+
+### Read it in a function
+
+rdk makes a package for each function, with one Go function for each secret. This signs messages, and checks signatures, in
+`handlers/notify/signature.go`:
+
+```go
+package notify
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"errors"
+
+	"github.com/acme/notes/rdk-managed/lambda/notify/secrets"
+	"github.com/acme/notes/rdk-managed/secret"
+)
+
+// sign uses the current value.
+func sign(ctx context.Context, message []byte) ([]byte, error) {
+	key, err := secrets.PushKey(ctx)
+	if errors.Is(err, secret.ErrNotSet) {
+		return nil, errors.New("nobody has set the key in this environment yet")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hash(message, key.Current), nil
+}
+
+// signed accepts the current value, and the one before it if there is one.
+func signed(ctx context.Context, message, signature []byte) (bool, error) {
+	key, err := secrets.PushKey(ctx)
+	if err != nil {
+		return false, err
+	}
+	return hmac.Equal(signature, hash(message, key.Current)) ||
+		key.Previous != nil && hmac.Equal(signature, hash(message, *key.Previous)), nil
+}
+
+func hash(message []byte, key secret.Value) []byte {
+	h := hmac.New(sha256.New, []byte(key.Reveal()))
+	h.Write(message)
+	return h.Sum(nil)
+}
+```
+
+- **Call it each time you need the value,** and do not keep the value yourself. rdk keeps it in memory for five minutes, and never writes it anywhere.
+- **Only `Reveal` gives the text.** A value that is printed by mistake, in a log, an error or JSON, shows as `[secret]`. What you do with the text is
+  up to you: do not log it.
+- **If Secrets Manager does not answer,** the function goes on with the value it has, for up to an hour, and logs a warning. If AWS says no, or the secret
+  is deleted, it stops at the end of the five minutes.
+- **With [`limits`](#let-each-caller-reach-only-what-is-theirs)** it works in the same way. A secret is the same for every caller, so check in the code who may
+  have something signed.
+- **In a test of your own,** `secret.NewValue("anything")` makes a value.
+
+A project with a function that reads a secret needs one more Go module, which `rdk apply` names.
+
+### Replace a secret
+
+`set` asks before it replaces a value. In a pipe, add `--replace`. Then:
+
+1. Functions get the new value as `Current`, and the one before it as `Previous`. Sign with `Current`, and accept both, as above.
+2. **For five minutes some copies of a function have the new value and others only the old one.** So if one function signs and another checks, a check
+   that fails should be tried again some minutes later.
+3. When nothing needs the old value any more, end it: `rdk-managed/pipeline/secret.sh end-previous test push-key`. A copy that is running
+   can have it for five minutes more.
+
+An old value has no time limit, and there is only one: another `set` ends it. If the new value is wrong, `rdk-managed/pipeline/secret.sh undo test push-key` makes the
+old one current again.
+
+**If a secret has leaked,** the old value has to go at once: first replace it where it is used, such as at the other company, then `set`, and `end-previous`.
+
+### Delete a secret
+
+The deploy role can delete a secret only when its definition allows it:
+
+1. Set `deletion_protection: false` in the definition, and deploy.
+2. Remove the definition and its connections, and deploy again.
+
+Without the first step the deployment fails, and the secret stays with its value. A new name for a secret takes the same two steps, and the new one is
+empty. The plan in the pull request warns of each.
+
+AWS keeps a deleted secret for 30 days, without cost, and until then nothing else can have its name. So a definition that comes back in that time makes the
+deployment fail. First find out why it was deleted, and whether its value is still needed. Then an administrator does one of these, with the secret's name in AWS,
+such as `notes-test-push-key`:
+
+- **To have it back with its value,** restore it, and then give it to Terraform again. For that, follow "Deploying by hand" in
+  `rdk-managed/README.md` as far as `terraform workspace select`, and then import it:
+
+  ```sh
+  aws secretsmanager restore-secret --secret-id <name>
+  terraform import "-var-file=environments/$env.tfvars.json" "-var-file=$vars" module.push-key.aws_secretsmanager_secret.this <ARN>
+  ```
+
+- **To begin with an empty one,** delete it for good. Nobody can undo that:
+
+  ```sh
+  aws secretsmanager delete-secret --secret-id <name> --force-delete-without-recovery
+  ```
+
+Then run the deployment again.
+
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API, queue and `live-updates` by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue, CDN and `live-updates` by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -1947,6 +2099,7 @@ of each has names and numbers only.
 | A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
 | An API | It gives one answer in the 500s in 5 minutes |
 | A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
+| A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 
 - **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
@@ -1956,6 +2109,9 @@ of each has names and numbers only.
   is about that, or the queue's. A message that fails and works on a later try sends nothing, but a crash does.
 - **A call that you have not written yet answers 501,** which counts for the API's alarm. So [the tests after a deployment](#test-what-was-deployed)
   set it off, until you write the call.
+- **The alarm of a CDN goes on for about 15 minutes after the last failure,** as CloudFront's numbers come late. They are only in `us-east-1`, so a function of
+  rdk's own reads them. If you get a message that says `INSUFFICIENT_DATA`, that function does not answer, and nothing watches the CDN: look in the function's log.
+- **A website that nobody can reach sets nothing off,** as it has no visits. Nor do answers in the 400s, which the [dashboard](#see-how-it-is-doing) shows.
 - **An alarm cannot be left out,** but its limit can be raised.
 
 ### Get the alarms
@@ -2008,7 +2164,7 @@ alarms:
     oldest_minutes: { default: 60, prod: 30 }
 ```
 
-A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, a `policy/http-api` or a `policy/live-updates` the limit is `errors`, how many in 5
+A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
 minutes. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
@@ -2064,7 +2220,7 @@ at all, AWS keeps to the last number that it has, so the alarm stays on for long
 `message` is the whole message of the line. **rdk cannot check that your code logs it.** So have the function log the line once, and look
 for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
 
-In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number.
+In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number. That of a CDN is under US$1 with its function.
 
 ## See how it is doing
 
@@ -2081,6 +2237,7 @@ its definition:
 
 | For | Graphs |
 | --- | --- |
+| CDNs | Visits, answers in the 500s and in the 400s, both in percent |
 | APIs | Calls, answers in the 500s, the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
 | Queues | Messages that wait, the age of the oldest, messages that were set aside |
@@ -2093,7 +2250,7 @@ its definition:
   or a person may use it, and choose another name if so.
 - **It has names and numbers only,** and nothing of what your code logs. Whoever may see CloudWatch in the account can see it.
 - **Live updates have their alarm there,** and no graph.
-- **It does not show** buckets, CDNs, user pools, AI models or modules of your own.
+- **It does not show** buckets, user pools, AI models or modules of your own.
 - **A project can have one.** `rdk apply` refuses a second, and one in a project that has nothing to show.
 
 AWS charges US$3 a month for each dashboard, by the hour, so for each environment. The first three in an AWS organisation are free if each has at most
@@ -2153,7 +2310,7 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
 - **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn`, a `live-updates` or a module of your own. A bucket,
-  a table, a function and an AI model belong to their own project.
+  a table, a function, a secret and an AI model belong to their own project.
 - **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
   pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. For a test

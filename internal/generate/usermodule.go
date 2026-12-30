@@ -9,6 +9,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -71,7 +72,21 @@ func moduleSource(d parse.Definition) string {
 	if u, ok := userModule(d); ok {
 		return userModuleSource(u.ModuleDir(d.Name))
 	}
-	return "./modules/" + d.Kind
+	return moduleDir(d.Kind)
+}
+
+// moduleDir is where the root finds a module of rdk's own.
+func moduleDir(name string) string { return "./modules/" + name }
+
+// helpersOf is the functions of rdk's own that the definitions need (DD-65).
+func helpersOf(defs []parse.Definition) []helper.Helper {
+	var kinds []kind.Kind
+	for _, d := range defs {
+		if k, ok := kind.Lookup(d.Kind); ok {
+			kinds = append(kinds, k)
+		}
+	}
+	return kind.HelpersOf(kinds)
 }
 
 // rdkInput is what every module of the user's is given: the name the policy chose

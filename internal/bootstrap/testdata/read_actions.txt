@@ -665,6 +665,8 @@ sagemaker:GetRecord refused
 schemas:SearchSchemas named
 sdb:DomainMetadata named
 secretsmanager:BatchGetSecretValue refused
+secretsmanager:DescribeSecret settings
+secretsmanager:GetResourcePolicy settings
 secretsmanager:GetSecretValue refused
 securityhub:GetFindings open what a scan found
 servicecatalog:SearchProducts named
