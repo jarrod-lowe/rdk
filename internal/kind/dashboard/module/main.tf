@@ -58,7 +58,11 @@ locals {
   lines = {
     for graph in local.graphs : graph => flatten([
       for name, s in var.shown : [
-        for l in lookup(s.lines, graph, []) : merge(l, { label = join(" ", compact([name, l.part])) })
+        for l in lookup(s.lines, graph, []) : {
+          name   = concat([l.namespace, l.metric], flatten([for k, v in l.dimensions : [k, v]]))
+          label  = join(" ", compact([name, l.part]))
+          region = l.region
+        }
       ]
     ])
   }
@@ -103,11 +107,14 @@ locals {
         # AWS wants one for the graph. Each line has its own, as CloudFront's numbers are only in us-east-1.
         region = data.aws_region.current.region
         yAxis  = { left = { min = 0 } }
-        metrics = [for l in local.lines[g.graph] : concat(
-          [l.namespace, l.metric],
-          flatten([for name, value in l.dimensions : [name, value]]),
-          [{ label = l.label, region = l.region }],
-        )]
+        # AWS has no number for a time when nothing happened. In a count that is a 0. Without it, one
+        # failure on a quiet day would be a dot that nobody sees (measured), and not a line that goes up.
+        # So a count is a hidden metric, and an expression that fills it.
+        metrics = concat(
+          [for n, l in local.lines[g.graph] : concat(l.name, [{ label = l.label, region = l.region }]) if g.stat != "Sum"],
+          [for n, l in local.lines[g.graph] : concat(l.name, [{ id = "m${n}", visible = false, region = l.region }]) if g.stat == "Sum"],
+          [for n, l in local.lines[g.graph] : [{ expression = "FILL(m${n}, 0)", label = l.label, region = l.region }] if g.stat == "Sum"],
+        )
       }
     }]]),
   )

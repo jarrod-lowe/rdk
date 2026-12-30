@@ -3221,6 +3221,7 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 - **One graph for each question, with a line for each thing**, and not a graph for each thing. Ten functions are then as easy to look at as one.
 - **Each line has its Region**, so that a kind whose numbers are elsewhere, such as CloudFront's, can join.
 - **Names and numbers only**, as in the alarms. Nothing on the page shows a log.
+- **A count is 0 where AWS has no number**, by an expression. As it was at first, one failure on a quiet day was a dot that nobody would see (measured).
 - **A dashboard has no Region**, so its name has to be free in the account.
 - **A dashboard that exists already is never taken over.** AWS makes and changes one by the same call, and does not say that there was one, so Terraform would replace it.
   The pipeline asks AWS first (`check-dashboards.sh`), in the plan of a pull request and in the one right before an apply, and stops if there is one that the state does
@@ -3246,7 +3247,7 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 - **A plan needs the new roles** once a project adds its dashboard, as the check stops if it may not ask.
 - **Everyone who may see CloudWatch in the account sees the page**, with the names of the project's parts.
 - **The page changes only with a deployment.** What a person changes there stays until then.
-- **A graph can have 500 lines**, so 250 tables, which rdk does not count.
+- **A graph can have 500 metrics and expressions**, and a count takes two. So 250 functions or 125 tables fit, which rdk does not count.
 - A CDN is not on the page yet. That and the rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
 
 ---

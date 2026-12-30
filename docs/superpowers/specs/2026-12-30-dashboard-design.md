@@ -38,6 +38,7 @@ A row is there only if the project has such a thing. Each graph answers one ques
 - **It opens on the last 24 hours.** The console can show other times.
 - **The times are those that 95% are faster than** (p95). An average hides a slow few.
 - **Names and numbers only.** No part of it shows a log.
+- **A count is 0 where AWS has no number**, so that a single failure is a line that goes up. A time has a dot there, as 0 would be wrong.
 - **An alarm widget takes 100 alarms**, so more alarms get another widget.
 - **Not shown:** buckets, user pools, AI models and modules of your own (`kind: terraform`). A `cdn` comes with its alarms (W17).
 

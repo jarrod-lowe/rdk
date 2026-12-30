@@ -69,13 +69,15 @@ run "regions" {
   }
   assert {
     condition = jsonencode(jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets[1].properties.metrics) == jsonencode([
-      ["AWS/ApiGateway", "Count", "ApiId", "a1", { label = "core", region = "ap-southeast-2" }],
-      ["AWS/CloudFront", "Requests", "DistributionId", "E1", "Region", "Global", { label = "site", region = "us-east-1" }],
+      ["AWS/ApiGateway", "Count", "ApiId", "a1", { id = "m0", region = "ap-southeast-2", visible = false }],
+      ["AWS/CloudFront", "Requests", "DistributionId", "E1", "Region", "Global", { id = "m1", region = "us-east-1", visible = false }],
+      [{ expression = "FILL(m0, 0)", label = "core", region = "ap-southeast-2" }],
+      [{ expression = "FILL(m1, 0)", label = "site", region = "us-east-1" }],
     ])
     error_message = "the lines are ${jsonencode(jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets[1].properties.metrics)}"
   }
   assert {
-    condition     = [for m in jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets[2].properties.metrics : m[4].label] == ["rows reads", "rows writes"]
+    condition     = [for m in jsondecode(aws_cloudwatch_dashboard.this.dashboard_body).widgets[2].properties.metrics : m[0].label if length(m) == 1] == ["rows reads", "rows writes"]
     error_message = "a table's two lines cannot be told apart"
   }
 }
@@ -139,8 +141,23 @@ func pageOf(t *testing.T, body string) []string {
 			line += fmt.Sprintf(" of %d", len(w.Properties.Alarms))
 		case "metric":
 			line += " " + w.Properties.Stat
+			// A count has its label in the expression that fills it.
+			filled := map[string]any{}
 			for _, m := range w.Properties.Metrics {
-				line += fmt.Sprintf(" [%v %v %v]", m[1], m[len(m)-2], m[len(m)-1].(map[string]any)["label"])
+				if o := m[len(m)-1].(map[string]any); len(m) == 1 {
+					filled[o["expression"].(string)] = o["label"]
+				}
+			}
+			for _, m := range w.Properties.Metrics {
+				if len(m) == 1 {
+					continue
+				}
+				o := m[len(m)-1].(map[string]any)
+				label := o["label"]
+				if o["visible"] == false {
+					label = filled[fmt.Sprintf("FILL(%v, 0)", o["id"])]
+				}
+				line += fmt.Sprintf(" [%v %v %v]", m[1], m[len(m)-2], label)
 			}
 		}
 		out = append(out, line)
