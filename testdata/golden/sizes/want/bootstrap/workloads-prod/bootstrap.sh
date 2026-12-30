@@ -1155,6 +1155,32 @@ warn_of_record() {
   log "  the record is in use, choose another name."
 }
 
+# records_left REGION ZONE_ID NAME: sets LEFT to the sorts of record that a deployment has yet to
+# delete for a name which the definitions no longer have: its addresses, or the proof of its
+# certificate. The roles need the name until then. LEFT is empty if there are none.
+records_left() {
+  local region=$1 zone=$2 name=$3 start out
+  LEFT=
+  # AWS gives a page of records from a name on, and other names below this one can fill it. So it
+  # is asked for the proof too, whose first label begins with _.
+  for start in "$name" "_.$name"; do
+    if ! out=$(aws route53 list-resource-record-sets --region "$region" --hosted-zone-id "$zone" --start-record-name "$start" --no-paginate --output json 2>&1); then
+      case $out in
+        *NoSuchHostedZone*) return 0 ;;
+        *) ;;
+      esac
+      log "  warning: cannot read the zone $zone, so it is not known whether $name still has records there."
+      LEFT="perhaps still"
+      return 0
+    fi
+    LEFT=$(printf '%s' "$out" | jq -r --arg n "$name." '[.ResourceRecordSets[]
+      | select((.Name == $n and (.Type | IN("A", "AAAA")))
+          or (.Type == "CNAME" and (.Name | startswith("_") and endswith("." + $n) and (rtrimstr("." + $n) | contains(".") | not)) and any(.ResourceRecords[]?; .Value | contains("acm-validations"))))
+      | .Type] | unique | join(" and ")') || die "unexpected output from the AWS CLI when it read the records of the zone $zone"
+    [ -z "$LEFT" ] || return 0
+  done
+}
+
 # NAMES_CHANGE compares the roles stack's parameters for domain names with those it has now, for
 # what comes and goes. The values that stand for nothing are neither.
 NAMES_CHANGE='
@@ -1164,11 +1190,29 @@ def values($k): (map(select(.ParameterKey == $k))[0].ParameterValue // "") | spl
 | def minus($a; $b): [$keys[] as $k | (($a | values($k)) - ($b | values($k)))[]] | unique;
   {new: minus($want[0]; $have), gone: minus($have; $want[0])}'
 
+# KEEP_NAMES adds to the roles stack's parameters the zones that were found, and the names that are
+# on their way out.
+KEEP_NAMES='
+def split_list: split(",") | map(select(. != ""));
+($kept | split_list) as $kept
+| ($arns | split_list) as $arns
+| ($ids | split_list) as $ids
+| {DnsZoneArns: $arns, DnsZoneIds: $ids, DnsNames: $kept, DnsProofNames: ($kept | map("_*." + .)), CertificateNames: ($kept + ($far | split_list))} as $more
+| map(.ParameterKey as $k | if ($more[$k] // []) == [] then . else
+    .ParameterValue |= (split(",") | map(select(IN("none", "none.invalid", "_none.none.invalid") or endswith(":hostedzone/NONE") | not)) + $more[$k] | unique | join(",")) end)'
+
+# LEAVING is the names of one parameter that the stack has and the definitions do not. A name that
+# only CertificateNames has is in a zone that is reached through roles.
+LEAVING='
+def values($of; $k): ($of | map(select(.ParameterKey == $k))[0].ParameterValue // "") | split(",") | map(select(IN("", "none.invalid") | not));
+($want[0]) as $want
+| values($have; $of) - values($want; $of) - (if $of == "DnsNames" then [] else values($have; "DnsNames") end) | unique | .[]'
+
 # check_names REGION ENVIRONMENT STACK: finds the zones of one environment's domain names, puts
 # their ids in the stack's parameters, shows what the roles may do with them, and asks if that is
 # not what the stack has. It changes nothing.
 check_names() {
-  local region=$1 env=$2 stack=$3 rows zone type domain id read_role write_role names name have='[]' changes new gone arns='' ids='' partition file=$PARAMS_DIR/roles-$2.json
+  local region=$1 env=$2 stack=$3 rows zone type domain id read_role write_role names name have='[]' changes new gone arns='' ids='' kept='' far='' leaving deployed_zones partition file=$PARAMS_DIR/roles-$2.json
   if [ "$STACK_STATE" = present ]; then
     have=$(aws cloudformation describe-stacks --region "$region" --stack-name "$stack" --query 'Stacks[0].Parameters' --output json) ||
       die "cannot read the parameters of stack $stack in $region"
@@ -1214,9 +1258,36 @@ check_names() {
       fi
     done
   done 3<<<"$rows"
-  if [ -n "$arns" ]; then
-    jq --arg arns "$arns" --arg ids "$ids" 'def listed: split(",") | unique | join(",");
-      map(if .ParameterKey == "DnsZoneArns" then .ParameterValue = ($arns | listed) elif .ParameterKey == "DnsZoneIds" then .ParameterValue = ($ids | listed) else . end)' "$file" >"$file.new" ||
+  # Names on their way out: a deployment deletes their records with these roles.
+  leaving=$(jq -nr --argjson have "$have" --slurpfile want "$file" --arg of DnsNames "$LEAVING") || die "cannot compare the domain names of environment $env"
+  deployed_zones=$(printf '%s' "$have" | jq -r 'map(select(.ParameterKey == "DnsZoneArns"))[0].ParameterValue // "" | split(",")[] | split("/")[-1] | select(IN("", "NONE") | not)') ||
+    die "cannot read the zones of stack $stack"
+  for name in $leaving; do
+    for id in $deployed_zones; do
+      records_left "$region" "$id" "$name"
+      [ -n "$LEFT" ] || continue
+      log "  $name: kept until its records are gone ($LEFT in the zone $id). Run this again after the deployment."
+      kept="${kept:+$kept,}$name"
+      arns="${arns:+$arns,}arn:$partition:route53:::hostedzone/$id"
+    done
+  done
+  # The pipeline needs the id of such a zone too, also if no name is left in it. One that was found
+  # above, for the same definition, comes first.
+  ids=$(printf '%s' "$have" | jq -r --arg ids "$ids" --arg arns "$arns" 'map(select(.ParameterKey == "DnsZoneIds"))[0].ParameterValue // "" | split(",") as $was
+    | ($ids | split(",")) as $ids | ($arns | split(",") | map(split("/")[-1])) as $zones
+    | $ids + ($was | map(select(split("=") as $z | ($zones | index([$z[1]])) and ($ids | any(startswith($z[0] + "=")) | not)))) | join(",")') ||
+    die "cannot read the zones of stack $stack"
+  leaving=$(jq -nr --argjson have "$have" --slurpfile want "$file" --arg of CertificateNames "$LEAVING") || die "cannot compare the domain names of environment $env"
+  for name in $leaving; do
+    # This login may not read a zone that is elsewhere, but the internet can say.
+    ask_dns "$name" A
+    if [ "$DNS_ASKED" = no ] || [ -n "$DNS_ANSWER" ]; then
+      log "  $name: kept until its records are gone (the internet $([ "$DNS_ASKED" = yes ] && echo "still has an address for it" || echo "cannot be asked")). Run this again after the deployment."
+      far="${far:+$far,}$name"
+    fi
+  done
+  if [ -n "$arns$far" ]; then
+    jq --arg arns "$arns" --arg ids "$ids" --arg kept "$kept" --arg far "$far" "$KEEP_NAMES" "$file" >"$file.new" ||
       die "cannot write the parameters of the roles stack $stack"
     mv -- "$file.new" "$file"
   fi

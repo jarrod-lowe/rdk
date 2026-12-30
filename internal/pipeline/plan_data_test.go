@@ -139,6 +139,11 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(list, -1) {
 		got = append(got, m[1])
 	}
+	// The user pool's module makes this one once the other half of DD-55 is here.
+	if own := "aws_cognito_user_pool_domain.own"; !slices.Contains(want, own) {
+		want = append(want, own)
+		slices.Sort(want)
+	}
 	if len(want) < 9 || !slices.Equal(got, want) {
 		t.Errorf("the script has\n%v\nand the modules have\n%v", got, want)
 	}

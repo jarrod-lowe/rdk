@@ -9,7 +9,8 @@
 #
 # For each pair of a read_role and a write_role in that account, it finds the zone, shows the zone,
 # the names and who may use the roles, asks, and deploys dns-roles.yaml as a stack. The roles get
-# the names of every environment that uses the pair. It is safe to run again, and never changes a
+# the names of every environment that uses the pair. A name that they had, and no environment has
+# now, stays while it has records, so that a deployment can delete them. It is safe to run again, and never changes a
 # record or a zone. A zone that has a zone_id in the deployment file is left out: its roles are your
 # own. The branch that this is in could have changed this script, so run rdk apply on it first with
 # your own copy of rdk, and see that no committed file changes.
@@ -26,7 +27,9 @@ DEPLOYMENTS=$PWD/../deployments
 VERSION=@DNS_ROLES_VERSION@
 
 log() { printf '%s\n' "$*"; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'error: %s\n' "$*" >&2; exit 1
+}
 
 command -v aws >/dev/null 2>&1 || die "the AWS CLI (aws) is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -125,7 +128,7 @@ def minus($a; $b):
 
 main() {
   local argument arguments=() allow_new=no allow_removal=no problem caller partition region count i pair stack file
-  local read_role write_role environments domains names domain name id have state version new gone zone role out
+  local read_role write_role environments domains names domain name kept have state version new gone zone role out
   for argument in "$@"; do
     case $argument in
       --allow-new) allow_new=yes ;;
@@ -238,6 +241,25 @@ main() {
       printf '%s' "$have" | jq -e --arg n "$name" 'any(.[]; .ParameterKey == "Names" and (.ParameterValue | split(",") | index([$n])))' >/dev/null ||
         warn_of_record "$region" "$name"
     done
+    # Names on their way out: a deployment deletes their records with these roles. If the zone is
+    # another now, the roles cannot be for both.
+    kept=
+    for name in $(printf '%s' "$have" | jq -r --arg zone "$zone" --slurpfile want "$stack.json" '
+      def of($k): map(select(.ParameterKey == $k))[0].ParameterValue // "";
+      select(of("ZoneId") == $zone) | (of("Names") | split(",")) - ($want[0] | of("Names") | split(",")) - ["", "none.invalid"] | unique | .[]'); do
+      records_left "$region" "$zone" "$name"
+      [ -n "$LEFT" ] || continue
+      log "  $name: kept until its records are gone ($LEFT in the zone $zone). Run this again after the deployment."
+      kept="${kept:+$kept,}$name"
+    done
+    if [ -n "$kept" ]; then
+      jq --arg kept "$kept" '($kept | split(",")) as $kept
+        | {Names: $kept, ProofNames: ($kept | map("_*." + .))} as $more
+        | map(.ParameterKey as $k | if $more[$k] then
+            .ParameterValue |= (split(",") | map(select(IN("none.invalid", "_none.none.invalid") | not)) + $more[$k] | unique | join(",")) else . end)' "$stack.json" >"$stack.new" ||
+        die "cannot write the parameters of the stack $stack"
+      mv -- "$stack.new" "$stack.json"
+    fi
     new=$(jq -r --argjson have "$have" "$CHANGE minus(\$is; \$was) | \"  + \" + ." "$stack.json") || die "cannot compare the parameters of the stack $stack"
     gone=$(jq -r --argjson have "$have" "$CHANGE minus(\$was; \$is) | \"  - \" + ." "$stack.json") || die "cannot compare the parameters of the stack $stack"
     if [ -z "$new" ] && [ -z "$gone" ]; then

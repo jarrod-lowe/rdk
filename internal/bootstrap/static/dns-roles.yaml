@@ -169,6 +169,9 @@ Outputs:
   # Nothing in the template needs it. dns-roles.sh compares the parameter.
   RepositoryId:
     Value: !Ref RepositoryId
+  # For whoever deploys by hand, and has no zone_id in the deployment file.
+  ZoneId:
+    Value: !Ref ZoneId
   ReadRoleArn:
     Value: !GetAtt ReadRole.Arn
   WriteRoleArn:

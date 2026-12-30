@@ -250,15 +250,18 @@ if [ "$deployed_roles" -ge "$want_roles" ]; then
     warn "$behind: the apply will fail until an administrator reviews them and runs rdk-managed/bootstrap/$account_name/bootstrap.sh from this branch (see $readme).$together"
   fi
   [ -z "$names_more" ] ||
-    notice "the roles stack $stack in $region allows domain names, zones or roles that this branch does not have: $names_more. If no other branch needs them, an administrator should run bootstrap.sh from the main branch, $after. Not before: what was made with them must be destroyed first (see $readme)"
+    notice "the roles stack $stack in $region allows domain names, zones or roles that this branch does not have: $names_more. If no other branch needs them, an administrator should run bootstrap.sh again from the main branch, $after, and it takes them away (see $readme)"
 fi
 
 # The roles that dns-roles.sh made for a zone have a list of names too, for all the environments
 # that use them. With roles of the owner's own, which have a zone_id beside them, nothing can say.
-dns_rows=$(jq -r --arg e "$name" '.environments[$e].dns_zones // {} | to_entries[]
-  | select(.value.type == "by-role" and .value.zone_id == "") | [.key, .value.read_role, .value.write_role, ([.value.names[]] | join(","))] | @tsv' "$deployment_json") ||
+dns_rows=$(jq -r --arg e "$name" '[.environments[]] as $all | .environments[$e].dns_zones // {} | to_entries[]
+  | select(.value.type == "by-role" and .value.zone_id == "") | .value as $z
+  | [.key, $z.read_role, $z.write_role, ([$z.names[]] | join(",") | if . == "" then "-" else . end),
+      ([$all[].dns_zones // {} | .[] | select(.read_role == $z.read_role) | .names[]] | unique | join(","))] | @tsv' "$deployment_json") ||
   die "cannot read the domain names of environment $name in the deployment $deployment_name"
-while IFS=$'\t' read -r zone read_role write_role zone_names <&3; do
+while IFS=$'\t' read -r zone read_role write_role zone_names all_names <&3; do
+  [ "$zone_names" != - ] || zone_names=
   [ -n "$zone" ] && [ "$deployed_roles" -ge "$want_roles" ] || continue
   role=$read_role
   [ "$job" = plan ] || role=$write_role
@@ -268,15 +271,26 @@ while IFS=$'\t' read -r zone read_role write_role zone_names <&3; do
     *) ;;
   esac
   read_dns_roles_stack "$name" "$zone" "$read_role" "$role"
-  far_lack=$(printf '%s' "$dns_stack_json" | jq -r --arg want "$zone_names" --arg write "${write_role##*/}" --arg id "$want_repository_id" '
+  far_names=$(printf '%s' "$dns_stack_json" | jq -r --arg want "$zone_names" --arg all "$all_names" --arg write "${write_role##*/}" --arg id "$want_repository_id" '
     ([.Stacks[0].Parameters[] | {(.ParameterKey): .ParameterValue}] | add) as $have
     | if $have.RepositoryId != $id or $have.WriteRoleName != $write then "!"
-      else ($want | split(",")) - ($have.Names | split(",")) | join(", ") end') ||
+      else ($have.Names | split(",") - ["none.invalid"]) as $names
+        | (($want | split(",")) - $names - [""] | join(", ")), ($names - ($all | split(",")) | join(", ")) end') ||
     die "cannot read the parameters of the stack $dns_stack: unexpected output from the AWS CLI"
+  {
+    read -r far_lack || true
+    read -r far_more || true
+  } <<<"$far_names"
   [ "$far_lack" != '!' ] ||
     die "the stack $dns_stack is for another repository, or another pair of roles than dns_zones.$zone of environment $name has: choose other names for the roles in rdk/deployments/$deployment_name.yaml, and run rdk-managed/bootstrap/dns-roles.sh"
-  [ -z "$far_lack" ] ||
-    die "the roles for dns_zones.$zone of environment $name lack these names: $far_lack. Nothing was changed. Someone with access to their account must run rdk-managed/bootstrap/dns-roles.sh from this branch, which shows the names and asks. Then run this again"
+  if [ -n "$far_lack" ]; then
+    behind="the roles for dns_zones.$zone of environment $name lack these names: $far_lack"
+    fix="run rdk-managed/bootstrap/dns-roles.sh from this branch, which shows the names and asks"
+    [ "$job" = plan ] || die "$behind. Nothing was changed. Someone with access to their account must $fix. Then run this again"
+    warn "$behind. The apply will fail until someone with access to their account has $fix"
+  fi
+  [ -z "$far_more" ] ||
+    notice "the roles for dns_zones.$zone of environment $name allow names that no environment of this branch has: $far_more. If no other branch needs them, someone with access to their account should run rdk-managed/bootstrap/dns-roles.sh again from the main branch, once this is deployed to every environment that uses those roles, and it takes them away"
 done 3<<<"$dns_rows"
 
 # -- what the repository's own Terraform needs ------------------------------

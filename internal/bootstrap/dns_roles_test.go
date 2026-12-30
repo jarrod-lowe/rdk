@@ -17,9 +17,12 @@ import (
 // raise DNSRolesVersion, here and in dns-roles.yaml. The comments do not count.
 func TestDNSRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 1, "0bbdc12f6ae92ca89861bdb6a3291adb190ecb2711d922a43897075a32e1e15e"
+	const version, hash = 1, "1a36750e19bcf1e038044027a77faa92e28d8bb91f214e5a9f607f8849c959b1"
 	if got := hashOf(withoutComments(dnsRolesTemplate)); DNSRolesVersion != version || got != hash {
 		t.Errorf("version %d with the hash %s, want %d with %s", DNSRolesVersion, got, version, hash)
+	}
+	if got := at(t, parseYAML(t, string(dnsRolesTemplate)), "Outputs.ZoneId.Value"); got != "ZoneId" {
+		t.Errorf("the output ZoneId is %v: rdk's README says that the id is there", got)
 	}
 	if got := at(t, parseYAML(t, string(dnsRolesTemplate)), "Outputs.DnsRolesVersion.Value"); got != fmt.Sprint(version) {
 		t.Errorf("the output is %v, want %d", got, version)
@@ -261,6 +264,7 @@ func TestDNSRolesScript(t *testing.T) {
 	zone := func(d map[string]any, env string) map[string]any {
 		return sub(d, "environments", env, "dns_zones", "main")
 	}
+	oldToo := map[string]string{"Names": "login.example.com,login.test.example.com,old.example.com", "ProofNames": "_*.login.example.com,_*.login.test.example.com,_*.old.example.com"}
 	for n, tc := range map[string]struct {
 		mutate func(map[string]any)
 		dns    map[string]string
@@ -272,13 +276,17 @@ func TestDNSRolesScript(t *testing.T) {
 	}{
 		"new": {nil, good, allow, nil, 0, []string{"zone:     example.com (Z0123)", "to read:  " + dnsRead, "to write: " + dnsWrite, "used by:  dev, prod of github.com/Acme-Org/acme",
 			"+ the name login.example.com", "+ the name login.test.example.com", "+ to write, by arn:aws:iam::222222222222:role/acme-prod-rdk-apply", "Allowed by --allow-new", "deploying the roles in us-east-1"}, []string{"warning"}},
-		"nobody to ask":             {nil, good, nil, nil, 1, []string{"There is no terminal", "--allow-new"}, nil},
-		"the deployment's name":     {nil, good, []string{"--allow-new", "github.com/Acme-Org/acme"}, nil, 0, nil, nil},
-		"another deployment's":      {nil, good, []string{"github.com/x/y"}, nil, 1, []string{"no such deployment"}, nil},
-		"as deployed":               {nil, good, nil, []rule{dnsDeployed(t, nil)}, 0, []string{"These are as deployed"}, []string{"Allow"}},
-		"a name more":               {nil, good, nil, []rule{dnsDeployed(t, map[string]string{"Names": "login.example.com"})}, 1, []string{"+ the name login.test.example.com"}, []string{"+ the name login.example.com", "- "}},
-		"a name less":               {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"Names": "login.example.com,login.test.example.com,x.example.com"})}, 1, []string{"- the name x.example.com", "--allow-removal", "destroyed first"}, []string{"+ "}},
-		"a name less, allowed":      {nil, good, []string{"--allow-removal"}, []rule{dnsDeployed(t, map[string]string{"Names": "login.example.com,login.test.example.com,x.example.com"})}, 0, nil, nil},
+		"nobody to ask":         {nil, good, nil, nil, 1, []string{"There is no terminal", "--allow-new"}, nil},
+		"the deployment's name": {nil, good, []string{"--allow-new", "github.com/Acme-Org/acme"}, nil, 0, nil, nil},
+		"another deployment's":  {nil, good, []string{"github.com/x/y"}, nil, 1, []string{"no such deployment"}, nil},
+		"as deployed":           {nil, good, nil, []rule{dnsDeployed(t, nil)}, 0, []string{"These are as deployed"}, []string{"Allow"}},
+		"a name more":           {nil, good, nil, []rule{dnsDeployed(t, map[string]string{"Names": "login.example.com"})}, 1, []string{"+ the name login.test.example.com"}, []string{"+ the name login.example.com", "- "}},
+		"a name less":           {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"Names": "login.example.com,login.test.example.com,x.example.com"})}, 1, []string{"- the name x.example.com", "--allow-removal", "destroyed first"}, []string{"+ "}},
+		"a name less, allowed":  {nil, good, []string{"--allow-removal"}, []rule{dnsDeployed(t, map[string]string{"Names": "login.example.com,login.test.example.com,x.example.com"})}, 0, nil, nil},
+		"a name less, with a record": {nil, good, nil, []rule{dnsDeployed(t, oldToo), {match: "--start-record-name", out: `{"ResourceRecordSets":[{"Name":"old.example.com.","Type":"A","AliasTarget":{"DNSName":"d1.example.org."}}]}`}}, 0,
+			[]string{"old.example.com: kept until its records are gone (A in the zone Z0123)", "These are as deployed"}, []string{"- ", "+ "}},
+		"a name less, with a proof": {nil, good, nil, []rule{dnsDeployed(t, oldToo), {match: "--start-record-name _.old.example.com ", out: `{"ResourceRecordSets":[{"Name":"_0f.old.example.com.","Type":"CNAME","ResourceRecords":[{"Value":"_1a.acm-validations.aws."}]}]}`}}, 0,
+			[]string{"old.example.com: kept until its records are gone (CNAME in"}, []string{"- "}},
 		"another repository's":      {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"RepositoryId": "9"})}, 1, []string{"another repository or another pair"}, nil},
 		"another pair's":            {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"WriteRoleName": "x"})}, 1, []string{"another repository or another pair"}, nil},
 		"a newer one":               {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"version": "2"})}, 1, []string{"newer than this repository's 1"}, nil},
@@ -320,6 +328,12 @@ func TestDNSRolesScript(t *testing.T) {
 			}
 			if deployed := strings.Contains(r.calls, "cloudformation deploy"); deployed != (tc.code == 0 || n == "the deployment fails") {
 				t.Errorf("deployed: %v\n%s", deployed, r.calls)
+			}
+			if strings.HasPrefix(n, "a name less, with") {
+				got := parameterValues(t, r.params["all"])
+				if got["Names"] != oldToo["Names"] || got["ProofNames"] != oldToo["ProofNames"] {
+					t.Errorf("the parameters are %v", got)
+				}
 			}
 			if n == "new" {
 				want := map[string]string{}

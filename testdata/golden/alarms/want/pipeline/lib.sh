@@ -628,7 +628,8 @@ deploy_get() {
 # variable's own validation refuses anything else again, in terraform.
 #
 # A zone that is reached by role gets the role that reads, for a plan, or the one that
-# writes. The zones are there only if the project has a dns-zone.
+# writes. The zones are there only if the project has a dns-zone. No name of theirs is on its way
+# out yet: apply.sh adds those (add_leaving), and a plan changes nothing.
 write_deployment_vars() {
   local use=$3 zones='{}' rows zone type id read_role write_role names role
   [ -n "$deployment_json" ] || return 1
@@ -656,7 +657,7 @@ write_deployment_vars() {
       esac
       id=$zone_id_found
     fi
-    zones=$(printf '%s' "$zones" | jq -c --arg z "$zone" --arg t "$type" --arg i "$id" --arg r "$role" '.[$z] = {type: $t, zone_id: $i, role: $r}') ||
+    zones=$(printf '%s' "$zones" | jq -c --arg z "$zone" --arg t "$type" --arg i "$id" --arg r "$role" '.[$z] = {type: $t, zone_id: $i, role: $r, leaving: []}') ||
       die "could not write the domain names of environment $1"
   done <<<"$rows"
   jq -e --arg e "$1" --argjson zones "$zones" \
@@ -668,6 +669,34 @@ write_deployment_vars() {
         + (if $zones == {} then {} else {dns_zones: ($zones | with_entries(.value.names = $x.dns_zones[.key].names))} end))}' \
     "$deployment_json" >"$2" ||
     die "could not write the deployment variables for environment $1 from the deployment $deployment_name"
+}
+
+# add_leaving <environment> <file> <terraform directory> puts in the variables file, for each
+# zone, the names whose address records are in Terraform's state and which the zone no longer has.
+# The deployment deletes those records, so it has to be allowed to. It needs an initialized
+# directory with the workspace selected. The state can hold secrets: it goes from Terraform to jq,
+# which says nothing of it if it fails.
+add_leaving() {
+  local leaving
+  [ "$(jq '.deployment.dns_zones // {} | length' "$2")" != 0 ] || return 0
+  # shellcheck disable=SC2016 # the $ are the variables of jq
+  leaving=$(terraform -chdir="$3" show -json | jq -ec --slurpfile vars "$2" '
+    if (.format_version | type) == "string" then . else error("not a state") end
+    | [.values.root_module.child_modules[]?] as $modules
+    | $vars[0].deployment.dns_zones
+    | with_entries(.key as $zone | .value |= if .type == "none" then [] else ([.names[]] as $names
+        | [$modules[] | select(.address == "module." + $zone) | .resources[]?
+            | select(.mode == "managed" and .type == "aws_route53_record") | .values
+            | select(.type | IN("A", "AAAA")) | .name | ascii_downcase | rtrimstr(".")]
+        | unique - $names) end)' 2>/dev/null) ||
+    die "cannot read Terraform's state of environment $1, so nothing says which names are on their way out. Nothing has been changed."
+  jq --argjson leaving "$leaving" '.deployment.dns_zones |= with_entries(.value.leaving = $leaving[.key])' "$2" >"$2.new" ||
+    die "could not write the deployment variables for environment $1"
+  mv -- "$2.new" "$2"
+  leaving=$(jq -r '[.deployment.dns_zones[] | select(.leaving != [] and .zone_id == "") | .leaving[]] | join(", ")' "$2") ||
+    die "could not read the deployment variables for environment $1"
+  [ -z "$leaving" ] ||
+    die "the roles stack does not know the zone of names that are on their way out of environment $1: $leaving. Nothing has been changed. An administrator must run rdk-managed/bootstrap/$(deploy_get "$1" account_name)/bootstrap.sh from this branch, or put the zone_id in rdk/deployments/$deployment_name.yaml"
 }
 
 # zone_id_from_roles_stack <environment> <zone> <how many names> sets zone_id_found to the id

@@ -25,10 +25,7 @@ import (
 // $CALLS and answers as the test's environment says.
 
 const fakeAWS = `#!/bin/sh
-case "$*" in
-*"sts assume-role"*) echo "aws $*" >> "$CALLS" ;;
-*) echo "aws $*${AWS_SESSION_TOKEN:+ (as $AWS_SESSION_TOKEN)}" >> "$CALLS" ;;
-esac
+echo "aws $*${AWS_SESSION_TOKEN:+ (as $AWS_SESSION_TOKEN)}" >> "$CALLS"
 case "$*" in
 *"sts assume-role"*)
   if [ -n "${FAKE_ASSUME:-}" ]; then echo 'An error occurred (AccessDenied) when calling the AssumeRole operation: not authorized to perform: sts:AssumeRole' >&2; exit 254; fi
@@ -116,7 +113,9 @@ plan)
   for a in "$@"; do
     case "$a" in -out=*) echo "a saved plan" > "${a#-out=}" ;; esac
   done ;;
-show) if [ -n "${FAKE_PLAN_JSON:-}" ]; then cat "$FAKE_PLAN_JSON"; else echo '{"format_version": "1.2"}'; fi ;;
+show) if [ $# = 2 ]; then # the state, and not a plan
+    if [ -n "${FAKE_STATE_JSON:-}" ]; then cat "$FAKE_STATE_JSON"; else echo '{"format_version": "1.0"}'; fi
+  elif [ -n "${FAKE_PLAN_JSON:-}" ]; then cat "$FAKE_PLAN_JSON"; else echo '{"format_version": "1.2"}'; fi ;;
 apply) # only a plan that was saved
   for a in "$@"; do :; done
   [ "$(cat "$a")" = "a saved plan" ] || exit 9 ;;

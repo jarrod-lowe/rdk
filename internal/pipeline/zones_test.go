@@ -131,10 +131,98 @@ func TestTheDeploymentVariableHasTheZones(t *testing.T) {
 						z.(map[string]any)["role"] = zoneReader
 					}
 				}
+				for _, z := range got { // see TestNamesThatAreLeaving
+					if l, ok := z.(map[string]any)["leaving"].([]any); !ok || len(l) != 0 {
+						t.Errorf("leaving is not an empty list: %v", z)
+					}
+					delete(z.(map[string]any), "leaving")
+				}
 				if has && !reflect.DeepEqual(got, c.plan) {
 					t.Errorf("got  %v\nwant %v", got, c.plan)
 				}
 			})
+		}
+	}
+}
+
+// A name on its way out has records to delete, which Terraform's state knows and the deployment
+// no longer does. A plan only reads, so it has none.
+func TestNamesThatAreLeaving(t *testing.T) {
+	t.Parallel()
+	in := func(module, typ string, values map[string]any) map[string]any {
+		return map[string]any{"address": module + "." + typ + ".x", "mode": "managed", "type": typ, "values": values}
+	}
+	of := func(module string, resources ...map[string]any) map[string]any {
+		return map[string]any{"address": module, "resources": resources}
+	}
+	rr := func(module, name, typ string) map[string]any {
+		return in(module, "aws_route53_record", recordOf("Z5", name, typ))
+	}
+	const far, main = "module.far", "module.main"
+	state := func(modules ...map[string]any) string {
+		b, _ := json.Marshal(map[string]any{"format_version": "1.0", "values": map[string]any{"root_module": map[string]any{"child_modules": modules}}})
+		return string(b)
+	}
+	full := state(
+		of(far, rr(far, signInFar, "A"), rr(far, "old.example.net", "A"), rr(far, "old.example.net", "AAAA"), rr(far, "App.example.net.", "AAAA"),
+			rr(far, "_0f.proof.example.net", "CNAME"), rr(far, "text.example.net", "TXT"), in(far, "aws_sqs_queue", map[string]any{"name": "hunter2"})),
+		of("module.raw", rr("module.raw", "raw.example.net", "A")),
+		of("module.off", rr("module.off", "off.example.com", "A")),
+		of(main, rr(main, "gone.example.com", "A")))
+	for n, c := range map[string]struct {
+		state     string
+		fail, ids string
+		far, main []any
+	}{
+		"some":      {full, "", "main=Z0123", []any{"app.example.net", "old.example.net"}, []any{"gone.example.com"}},
+		"no state":  {"", "", "none", []any{}, []any{}},
+		"nonsense":  {`{"values": "hunter2"}`, "", "none", nil, nil},
+		"no answer": {full, "show", "main=Z0123", nil, nil},
+		"no zone":   {full, "", "none", nil, nil},
+	} {
+		for _, script := range []string{"plan.sh", "apply.sh"} {
+			s := newSandbox(t, sample())
+			s.setZones(map[string]depZone{"far": farZone("Z5", signInFar), "main": ownZone(""), "off": noZone()})
+			s.setNames(map[string]string{"DnsZoneIds": c.ids})
+			if c.state != "" {
+				s.set("FAKE_STATE_JSON=" + s.write("state.json", c.state))
+			}
+			if c.fail != "" && script == "apply.sh" {
+				s.set("FAKE_TF_FAIL="+c.fail, "FAKE_TF_STDERR="+s.write("err", "no\n"))
+			}
+			code, out := s.run(script, "dev")
+			mustNotContain(t, "output", out, "hunter2", "old.example.net")
+			if script == "apply.sh" && c.far == nil {
+				if code == 0 || strings.Contains(s.log(), "terraform plan") || !strings.Contains(out, "::error::") {
+					t.Errorf("%s: exit %d:\n%s", n, code, out)
+				}
+				continue
+			}
+			if code != 0 {
+				t.Errorf("%s/%s: exit %d:\n%s", n, script, code, out)
+				continue
+			}
+			want := map[string][]any{"far": c.far, "main": c.main, "off": {}}
+			if script == "plan.sh" {
+				want = map[string][]any{"far": {}, "main": {}, "off": {}}
+			}
+			var doc struct {
+				Deployment struct {
+					Account string
+					Zones   map[string]struct {
+						Type    string
+						Leaving []any
+					} `json:"dns_zones"`
+				}
+			}
+			if err := json.Unmarshal([]byte(s.file(filepath.Join(s.tmp, "rdk-deployment-dev.tfvars.json"))), &doc); err != nil {
+				t.Fatal(err)
+			}
+			for zone, w := range want {
+				if z := doc.Deployment.Zones[zone]; !reflect.DeepEqual(z.Leaving, w) || z.Type == "" || doc.Deployment.Account == "" {
+					t.Errorf("%s/%s: %s: %v, want %v", n, script, zone, z, w)
+				}
+			}
 		}
 	}
 }
@@ -185,9 +273,10 @@ func TestBootstrapCheckDomainNames(t *testing.T) {
 		"all of it is":        {map[string]depZone{"main": ownZone("", signIn)}, nil, "", nil, 0, 1, []string{lacks + signIn}, nil},
 		"another zone's id":   {map[string]depZone{"main": ownZone("Z0999", signIn)}, own, "", nil, 0, 1, []string{lacks + "main=Z0999"}, nil},
 		"the same id":         {map[string]depZone{"main": ownZone("Z0123", signIn)}, own, "", nil, 0, 0, nil, []string{"::error", "::warning"}},
-		"a name more":         {map[string]depZone{"main": ownZone("", signIn)}, but("DnsNames", signIn+",old.example.com"), "", nil, 0, 0, []string{"::notice::", allows + "old.example.com", "destroyed first"}, []string{"::error", "::warning"}},
+		"a name more":         {map[string]depZone{"main": ownZone("", signIn)}, but("DnsNames", signIn+",old.example.com"), "", nil, 0, 0, []string{"::notice::", allows + "old.example.com", "bootstrap.sh again", "deployed"}, []string{"::error", "::warning"}},
 		"by role":             {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(nil), nil, 0, 0, nil, []string{"::error", "::warning"}},
-		"the roles lack it":   {map[string]depZone{"far": farZone("", signInFar, "x.example.net")}, map[string]string{"CertificateNames": signInFar + ",x.example.net", "DnsReadRoles": zoneReader, "DnsWriteRoles": zoneWriter}, dnsStackDoc(nil), nil, 1, 1, []string{"lack these names: x.example.net", "dns-roles.sh"}, nil},
+		"the roles lack it":   {map[string]depZone{"far": farZone("", signInFar, "x.example.net")}, map[string]string{"CertificateNames": signInFar + ",x.example.net", "DnsReadRoles": zoneReader, "DnsWriteRoles": zoneWriter}, dnsStackDoc(nil), nil, 0, 1, []string{"lack these names: x.example.net", "dns-roles.sh"}, nil},
+		"the roles have more": {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"Names": signInFar + ",old.example.net"}), nil, 0, 0, []string{"::notice::", "allow names that no environment of this branch has: old.example.net", "dns-roles.sh again", "deployed"}, []string{"::error", "::warning"}},
 		"another project's":   {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"RepositoryId": "7"}), nil, 1, 1, []string{"is for another repository"}, nil},
 		"another pair":        {map[string]depZone{"far": farZone("", signInFar)}, far, dnsStackDoc(map[string]string{"WriteRoleName": "x"}), nil, 1, 1, []string{"another pair of roles"}, nil},
 		"no roles there":      {map[string]depZone{"far": farZone("", signInFar)}, far, "", []string{"FAKE_ASSUME=denied"}, 1, 1, []string{"cannot read the stack rdk-dns-dns-read", "dns-roles.sh"}, nil},

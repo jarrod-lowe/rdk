@@ -39,6 +39,7 @@ run_terraform -chdir="$tf" init -input=false -no-color -lockfile=readonly -recon
   "-backend-config=bucket=$bucket" \
   "-backend-config=region=$region"
 run_terraform -chdir="$tf" workspace select -or-create "$name"
+add_leaving "$name" "$deployment_vars" "$tf"
 # -lock-timeout: a pull request's plan does not lock (it is advisory), but a
 # second apply, or a manual run, may hold the lock; wait for it rather than fail.
 # The lock is free between the two. If the state changes then, Terraform refuses the plan

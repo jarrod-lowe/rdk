@@ -188,7 +188,7 @@ func TestScriptAsksAboutNames(t *testing.T) {
 			list = append(list, map[string]string{"ParameterKey": k, "ParameterValue": v})
 		}
 		b, _ := json.Marshal(list)
-		// "A record there" would be a warning on a first run only.
+		// The record of the name in use says nothing of another. "A record there" would be a warning on a first run only.
 		return append([]rule{
 			{match: "--stack-name acme-dev-rdk-bootstrap --query Stacks[0].StackStatus", out: "UPDATE_COMPLETE"},
 			{match: "--stack-name acme-dev-rdk-bootstrap --query Stacks[0].Parameters --output json", out: string(b)},
@@ -199,22 +199,48 @@ func TestScriptAsksAboutNames(t *testing.T) {
 	had.ID = "Z0123"
 	more := had
 	more.Names = []string{name, "old.test.example.com"}
+	// left is a zone in which something that this project no longer has is left.
+	left := func(name, kind string) []rule {
+		value := "192.0.2.1"
+		if kind == "CNAME" {
+			value = "_1a.acm-validations.aws."
+		}
+		return []rule{{match: "--start-record-name", out: `{"ResourceRecordSets":[{"Name":"` + name + `.","Type":"` + kind + `","ResourceRecords":[{"Value":"` + value + `"}]}]}`}}
+	}
+	had2 := func(names ...string) map[string]string {
+		return map[string]string{"DnsNames": strings.Join(names, ","), "CertificateNames": strings.Join(names, ","), "DnsProofNames": "_*." + strings.Join(names, ",_*."), "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123", "DnsZoneIds": "main=Z0123"}
+	}
+	farNow := Zone{Definition: "far", Type: ZoneByRole, ReadRole: "arn:aws:iam::111122223333:role/dns-read", WriteRole: "arn:aws:iam::111122223333:role/dns-write", Names: []string{"in.example.net"}}
+	farThen, farGone := farNow, farNow
+	farThen.Names, farGone.Names = []string{"in.example.net", "out.example.net"}, []string{"in.example.net", "none.example.net"}
+	dns["out.example.net A"] = "192.0.2.1"
 	for n, tc := range map[string]struct {
-		zones []Zone
-		rules []rule
-		args  []string
-		code  int
-		want  []string
-		not   []string
+		zones  []Zone
+		rules  []rule
+		args   []string
+		code   int
+		want   []string
+		not    []string
+		params map[string]string // some of what is deployed
 	}{
-		"new":                   {[]Zone{local}, stack(), nil, 1, []string{"+ " + name, "There is no terminal", "--allow-new", "already has a record"}, nil},
-		"as deployed":           {[]Zone{local}, stack(had), nil, 0, []string{"These are as deployed"}, []string{"Allow", "already has a record"}},
-		"one goes":              {[]Zone{local}, stack(more), nil, 1, []string{"- old.test.example.com", "--allow-removal", "destroyed first"}, []string{"+ "}},
-		"one goes, allowed":     {[]Zone{local}, stack(more), []string{"--allow-removal"}, 0, nil, nil},
-		"removal is not adding": {[]Zone{local}, stack(), []string{"--allow-removal"}, 1, []string{"--allow-new"}, nil},
-		"all go":                {nil, stack(had), nil, 1, []string{"- " + name, "--allow-removal"}, nil},
-		"never any":             {nil, stack(), nil, 0, nil, []string{"domain names"}},
-		"another zone":          {[]Zone{local}, stack(Zone{Definition: "main", Type: ZoneRoute53, ID: "Z9", Names: []string{name}}), []string{"--allow-new"}, 1, []string{"+ arn:aws:route53:::hostedzone/Z0123", "- arn:aws:route53:::hostedzone/Z9"}, nil},
+		"new":               {[]Zone{local}, stack(), nil, 1, []string{"+ " + name, "There is no terminal", "--allow-new", "already has a record"}, nil, nil},
+		"as deployed":       {[]Zone{local}, stack(had), nil, 0, []string{"These are as deployed"}, []string{"Allow", "already has a record"}, nil},
+		"one goes":          {[]Zone{local}, stack(more), nil, 1, []string{"- old.test.example.com", "--allow-removal", "destroyed first"}, []string{"+ "}, nil},
+		"one goes, allowed": {[]Zone{local}, stack(more), []string{"--allow-removal"}, 0, nil, nil, nil},
+		"one goes, with a record": {[]Zone{local}, append(left("old.test.example.com", "A"), stack(more)...), nil, 0,
+			[]string{"old.test.example.com: kept until its records are gone (A in the zone Z0123)", "These are as deployed"}, []string{"- old", "+ "}, had2(name, "old.test.example.com")},
+		"one goes, with a proof": {[]Zone{local}, append(left("_0f.old.test.example.com", "CNAME"), stack(more)...), nil, 0,
+			[]string{"old.test.example.com: kept until its records are gone (CNAME in"}, []string{"- old"}, had2(name, "old.test.example.com")},
+		"the name below has one":          {[]Zone{local}, append(left("x.old.test.example.com", "A"), stack(more)...), nil, 1, []string{"- old.test.example.com"}, []string{"kept until"}, nil},
+		"nobody can look":                 {[]Zone{local}, append([]rule{{match: "list-resource-record-sets", err: "AccessDenied", rc: 254}}, stack(more)...), nil, 0, []string{"warning: cannot read", "old.test.example.com: kept"}, nil, had2(name, "old.test.example.com")},
+		"the zone is gone":                {[]Zone{local}, append([]rule{{match: "list-resource-record-sets", err: "An error occurred (NoSuchHostedZone)", rc: 254}}, stack(more)...), nil, 1, []string{"- old.test.example.com"}, []string{"kept until"}, nil},
+		"all go, with a record":           {[]Zone{{Definition: "main", Type: ZoneRoute53}}, append(left(name, "AAAA"), stack(had)...), nil, 0, []string{name + ": kept until its records are gone (AAAA"}, []string{"- "}, had2(name)},
+		"one by role goes, with a record": {[]Zone{farNow}, stack(farThen), nil, 0, []string{"out.example.net: kept until its records are gone (the internet"}, []string{"- "}, map[string]string{"CertificateNames": "in.example.net,out.example.net", "DnsNames": "none.invalid"}},
+		"one by role goes":                {[]Zone{farNow}, stack(farGone), nil, 1, []string{"- none.example.net", "--allow-removal"}, []string{"kept until"}, nil},
+		"removal is not adding":           {[]Zone{local}, stack(), []string{"--allow-removal"}, 1, []string{"--allow-new"}, nil, nil},
+		"all go":                          {nil, append([]rule{{match: "list-resource-record-sets", out: `{"ResourceRecordSets":[]}`}}, stack(had)...), nil, 1, []string{"- " + name, "--allow-removal"}, nil, nil},
+		"never any":                       {nil, stack(), nil, 0, nil, []string{"domain names"}, nil},
+		"another zone":                    {[]Zone{local}, stack(Zone{Definition: "main", Type: ZoneRoute53, ID: "Z9", Names: []string{name}}), []string{"--allow-new"}, 1, []string{"+ arn:aws:route53:::hostedzone/Z0123", "- arn:aws:route53:::hostedzone/Z9"}, nil, nil},
 	} {
 		t.Run(n, func(t *testing.T) {
 			t.Parallel()
@@ -235,6 +261,11 @@ func TestScriptAsksAboutNames(t *testing.T) {
 			}
 			if tc.code != 0 && strings.Contains(r.calls, "cloudformation deploy") {
 				t.Error("something was deployed")
+			}
+			for k, want := range tc.params {
+				if got := parameterValues(t, deployedParameters(t, r))[k]; got != want {
+					t.Errorf("%s is %q, want %q", k, got, want)
+				}
 			}
 		})
 	}

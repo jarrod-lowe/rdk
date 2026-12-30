@@ -54,6 +54,8 @@ its changes (` + "`route53:GetChange`" + `). Any branch can use the one that rea
 
 ### To remove a name
 
-Merge first, and let the deployment destroy its records and certificate. Then run the scripts from the main
-branch. The other way round, the deployment may not remove them.
+Merge, and let the deployment destroy its records and certificate. Then run the scripts again, from the main
+branch, and they take the name away from the roles. If you run them earlier, they keep it, and say "kept until its
+records are gone". For a name in a ` + "`by-role`" + ` zone, ` + "`bootstrap.sh`" + ` asks the internet, as it may not read the zone.
+A role or a whole zone is not kept: they show it with a ` + "`-`" + `, and ask.
 `

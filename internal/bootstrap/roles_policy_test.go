@@ -1368,7 +1368,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
-	// to 39,803, with WebPolicy. Domain names (DD-55) took it to 39,099: seven parameters, and
+	// to 39,803, with WebPolicy. Domain names (DD-55) took it to 39,108: seven parameters, and
 	// what reads them is in each role. (It was 46,309 until indentLess took its indentation away.) The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 40000 {
