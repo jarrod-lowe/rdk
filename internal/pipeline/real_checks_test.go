@@ -548,7 +548,9 @@ var moreOpenAPIMistakes = []struct {
 	{"rdk-login-reply", openAPIMistake{from: "{ operationId: other }", to: `{ operationId: other, security: [{ login: [api] }], responses: { "204": { description: Fine } } }`}},                                                           // a call of any method
 	{"rdk-used-component", openAPIMistake{from: "  parameters:\n    # Only", to: "  headers: { Lost: { description: Lost, schema: { type: integer } } }\n  parameters:\n    # Only"}},                                                      // a component of another kind
 	{"rdk-used-component", openAPIMistake{from: "    Word: {", to: "    Lost: { type: object, properties: { more: { $ref: \"#/components/schemas/Lost\" } } }\n    Word: {"}},                                                              // used only by itself
-	{"rdk-used-component", openAPIMistake{from: "security: [{ login: [api] }]", to: "security: []"}},                                                                                                                                       // a check that no call has
+	{"rdk-used-component", openAPIMistake{from: "example: { text: No } } } }", to: "example: { text: No, more: { $ref: \"#/components/responses/Lost\" } } } } }\n    Lost: { description: Lost }"}},                                       // named only by data
+	{"rdk-used-component", openAPIMistake{from: "security: [{ login: [api] }]\n      responses:\n", to: "security: []\n      responses:\n        \"200\": { description: Me, content: { application/json: { schema: { $ref: \"#/components/schemas/Problem\" }, example: { text: No, security: [{ login: [] }] } } } }\n"}},
+	{"rdk-used-component", openAPIMistake{from: "security: [{ login: [api] }]", to: "security: []"}}, // a check that no call has
 }
 
 // goodOpenAPI are changes that the rules have nothing to say about.
@@ -569,6 +571,9 @@ var goodOpenAPI = []openAPIMistake{
 	{from: "labels: { type: array, items: { type: string, format: uuid }", to: "labels: { type: array, prefixItems: [{ type: string, format: uuid }]"},
 	// Data in an example that looks like a schema with an allOf.
 	{from: `maxLength: 4 }, example: { a: b } }`, to: "maxLength: 4 }, example: { a: b }, x-was: { allOf: [{ type: object }] } }\n        kept: { type: object, additionalProperties: true, x-lint-ignore: owasp-no-additionalProperties, example: { allOf: [{ type: object }] } }"},
+	// Data with fields like those of OpenAPI, and a field of a schema with such a name.
+	{from: `maxLength: 4 }, example: { a: b } }`, to: "maxLength: 4 }, example: { $ref: \"#/components/schemas/50%\", security: abc } }"},
+	{from: "    Problem: { type: object, description: A fault, required: [text], example: { text: No }, properties: {", to: "    Used: { type: integer, description: A number, example: 1 }\n    Problem: { type: object, description: A fault, required: [text], example: { text: No }, properties: { example: { $ref: \"#/components/schemas/Used\" },"},
 	// An object in a reply that an allOf makes can have more fields.
 	{from: "from: {", to: "both: { allOf: [{ $ref: \"#/components/schemas/Problem\" }, { type: object, properties: { a: { type: boolean, example: true } } }], example: { text: No, a: true } }\n        from: {"},
 	// A call of any method that says what it answers.
