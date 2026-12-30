@@ -692,7 +692,14 @@ This is `api/openapi.yaml`:
 
 ```yaml
 openapi: 3.1.0
-info: { title: Mail, version: "1" }
+info:
+  title: Mail
+  version: "1"
+  description: Mail for the app
+  contact: { name: Acme, url: "https://acme.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://mail.acme.test" }]
+tags: [{ name: threads, description: Conversations }]
 x-rdk-function: mail            # answers every call that names no other
 security: [{ aws: [] }]         # for every call that has none of its own
 paths:
@@ -700,17 +707,34 @@ paths:
     get:
       operationId: getThread
       summary: One thread
-      parameters: [{ name: id, in: path, required: true, description: Its ID, schema: { type: string, maxLength: 64 }, example: a1 }]
+      tags: [threads]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "200": { $ref: "#/components/responses/Thread" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: There is no such thread }
+        "429": { $ref: "#/components/responses/TooMany" }
   /v1/{path+}:
     x-amazon-apigateway-any-method: { operationId: other, x-rdk-function: old }
 components:
+  parameters:
+    Id: { name: id, in: path, required: true, description: Its ID, schema: { type: string, pattern: "^[a-z0-9]+$", maxLength: 64 }, example: a1 }
+  responses:
+    Forbidden: { description: You may not make this call }
+    Thread: { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" }, example: { subject: Lunch } } } }
+    TooMany: { description: Too many calls at once, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Slow down } } } }
   schemas:
-    Thread: { type: object, required: [subject], properties: { subject: { type: string }, unread: { type: boolean } } }
+    Message:
+      type: object
+      description: What AWS answers by itself
+      properties: { message: { type: string, pattern: "^.*$", example: Slow down } }
+    Thread:
+      type: object
+      description: One conversation
+      required: [subject]
+      properties: { subject: { type: string, pattern: "^.*$", example: Lunch }, unread: { type: boolean, example: true } }
   securitySchemes:
-    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }
 ```
 
 - **Each call goes to one function.** `{path+}` takes the rest of a path, and `x-amazon-apigateway-any-method` any method.
@@ -722,10 +746,18 @@ components:
 - **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
   document has them.
 - **Mistakes in the document stop `rdk apply`,** with the file and the line.
-- **The code check `openapi` looks for what is allowed and poor,** with [vacuum](https://github.com/daveshanley/vacuum). Each call says
-  what it does, and what it answers when it refuses. Each reply 200, 201 or 202 says what is in it, and each field has a type. In a
-  request, each text has a `maxLength`, also one with a `format`, each list a `maxItems`, and each integer a least and a greatest value or an
-  `enum`. rdk refuses a request with more. To look on your laptop: `rdk-managed/pipeline/code-checks.sh openapi`.
+- **The code check `openapi` looks for what is allowed and poor,** with [vacuum](https://github.com/daveshanley/vacuum). All of what it
+  finds are errors. To look on your laptop: `rdk-managed/pipeline/code-checks.sh openapi`.
+  - The document has a description, a contact, a licence, servers and tags. Each call has a tag and says what it does. Each component has a
+    description, and something uses it. There are examples, and they fit their schemas.
+  - Each reply 200, 201 or 202 says what is in it. Each call has a reply 403, as AWS gives it to a role that may not make the call, and
+    a reply 429 with a schema. A call with a login token has a reply 401 too.
+  - Each field has a type, and each text a `pattern`, a `format`, an `enum` or a `const`.
+  - In a request, each text has a `maxLength`, also one with a `format`, each list a `maxItems`, and each integer a least and a greatest
+    value or an `enum`. Each object has `additionalProperties: false`, or a schema for the fields that it does not name. rdk refuses a
+    request that does not fit.
+- **To accept what the check finds,** put `x-lint-ignore: <rule>` in the part of the document that it names, and the reason in a comment
+  above that. A path such as `/v1/threads:modify` needs it, with `paths-kebab-case`.
 
 ### Write the calls
 
@@ -772,14 +804,17 @@ paths:
     get:
       operationId: listMyThreads
       summary: The threads of the person who is logged in
+      tags: [threads]
       x-rdk-function: my-mail
       security: [{ login: [api] }]      # one scope, by its name in the pool
       responses:
-        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }
-        "403": { description: The login is not good enough }
+        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } }, example: [{ subject: Lunch }] } } }
+        "401": { description: There is no login token or it is too old }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
 components:
   securitySchemes:
-    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people, description: The login of a person }
 ```
 
 - **AWS checks the token before any code runs:** that this pool issued it to one of its apps, that it has not expired, and that it has the

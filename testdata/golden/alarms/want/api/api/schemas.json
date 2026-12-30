@@ -12,6 +12,7 @@
       "properties": {
         "Body": {
           "items": {
+            "pattern": "^[0-9a-f]+$",
             "type": "string"
           },
           "type": "array"
@@ -25,7 +26,30 @@
     "reply.ListThreads403": {
       "type": "object"
     },
+    "reply.ListThreads429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Message"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
     "request.ListThreads": {
+      "type": "object"
+    },
+    "schema.Message": {
+      "properties": {
+        "message": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
       "type": "object"
     }
   },
