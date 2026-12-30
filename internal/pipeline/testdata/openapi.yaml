@@ -1,30 +1,88 @@
+# A document with nothing for the check to find. The tests make one mistake at a time in it, so a
+# line here is often one that a test looks for.
 openapi: 3.1.0
 info: { title: Mail, version: "1" }
 x-rdk-function: api
 security: [{ aws: [] }]
+tags: [{ name: threads, description: Threads }]
 paths:
+  /v1/threads:
+    parameters:
+      - { name: x-trace, in: header, description: A trace, schema: { type: string, maxLength: 10 } }
+    get:
+      operationId: listThreads
+      summary: The newest threads
+      tags: [threads]
+      parameters:
+        - { name: size, in: query, description: How many, schema: { type: integer, minimum: 1, maximum: 9 } }
+        - { name: score, in: query, description: The least score, schema: { type: number } }
+        - { name: state, in: query, description: Only these, schema: { type: integer, enum: [1, 2] } }
+        - { name: after, in: query, description: A word or nothing, schema: { type: [string, "null"], maxLength: 9 } }
+      responses:
+        "200": { $ref: "#/components/responses/Threads" }
+        4XX: { $ref: "#/components/responses/Problem" }
+    head:
+      operationId: headThreads
+      summary: Whether there are threads
+      responses:
+        "200": { description: A HEAD has no body }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: makeThread
+      summary: Make a thread
+      requestBody: { $ref: "#/components/requestBodies/Change" }
+      responses:
+        "201": { description: Made, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
   /v1/threads:modify:
     post:
       operationId: modifyThreads
       summary: Label threads
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: "#/components/schemas/Change" } } }
-      responses: { "200": { description: Done } }
+      requestBody: { $ref: "#/components/requestBodies/Change" }
+      responses:
+        "204": { description: Done }
+        "404": { description: There is no such thread }
   /v1/threads/{id}:
     get:
       operationId: getThread
       summary: One thread
-      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a }]
-      responses: { "200": { description: The thread } }
+      parameters: [{ name: id, in: path, required: true, description: Its id, schema: { type: string, maxLength: 20 }, example: a }]
+      responses:
+        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
+        "404": { description: There is no such thread }
   /v1/{path+}:
     x-rdk-function: old
     x-amazon-apigateway-any-method: { operationId: other }
 components:
+  requestBodies:
+    Change:
+      description: What to change
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/Change" } } }
+  responses:
+    Threads: { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }
+    Problem: { description: What went wrong, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }
   schemas:
     Change:
       type: object
       required: [ids]
-      properties: { ids: { type: array, items: { type: string } } }
+      properties:
+        ids: { type: array, maxItems: 5, items: { type: string, maxLength: 20 } }
+        priority: { type: [integer, "null"], minimum: 1, maximum: 5 }
+        words: { type: [array, "null"], maxItems: 3, items: { $ref: "#/components/schemas/Word" } }
+        type: { type: string, enum: [array, integer] }
+        notes: { type: object, additionalProperties: { type: string, maxLength: 4 } }
+    # Nothing here has a limit, as it is only in replies.
+    Thread:
+      type: object
+      required: [subject]
+      properties:
+        subject: { type: string }
+        size: { type: integer }
+        labels: { type: array, items: { type: string } }
+        kind: { const: mail }
+        from: { oneOf: [{ type: string }, { type: integer }] }
+    Problem: { type: object, required: [text], properties: { text: { type: string } } }
+    Word: { type: string, enum: [red, blue] }
   securitySchemes:
     aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }

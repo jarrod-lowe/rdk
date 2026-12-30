@@ -657,7 +657,7 @@ paths:
     get:
       operationId: getThread
       summary: One thread
-      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
+      parameters: [{ name: id, in: path, required: true, description: Its ID, schema: { type: string, maxLength: 64 }, example: a1 }]
       responses:
         "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" } } } }
         "404": { description: There is no such thread }
@@ -677,8 +677,11 @@ components:
   `rdk apply` refuses a call with no `security`, with `[]`, or with a check that rdk does not know.
 - **A function belongs to one API,** and answers in 30 seconds or less. Its own definition has no `input` or `output`, as the
   document has them.
-- **Mistakes in the document stop `rdk apply`,** with the file and the line. The pipeline also looks for poor style, with
-  [vacuum](https://github.com/daveshanley/vacuum).
+- **Mistakes in the document stop `rdk apply`,** with the file and the line.
+- **The code check `openapi` looks for what is allowed and poor,** with [vacuum](https://github.com/daveshanley/vacuum). Each call says
+  what it does, and what it answers when it refuses. Each reply 200, 201 or 202 says what is in it, and each field has a type. In a
+  request, each text has a `maxLength`, also one with a `format`, each list a `maxItems`, and each integer a least and a greatest value or an
+  `enum`. rdk refuses a request with more. To look on your laptop: `rdk-managed/pipeline/code-checks.sh openapi`.
 
 ### Write the calls
 
@@ -727,7 +730,9 @@ paths:
       summary: The threads of the person who is logged in
       x-rdk-function: my-mail
       security: [{ login: [api] }]      # one scope, by its name in the pool
-      responses: { "200": { description: The threads } }
+      responses:
+        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Thread" } } } } }
+        "403": { description: The login is not good enough }
 components:
   securitySchemes:
     login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people }

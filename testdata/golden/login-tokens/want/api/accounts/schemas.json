@@ -11,9 +11,13 @@
     "reply.CloseAccount204": {
       "type": "object"
     },
+    "reply.CloseAccount404": {
+      "type": "object"
+    },
     "request.CloseAccount": {
       "properties": {
         "Id": {
+          "maxLength": 64,
           "type": "string"
         }
       },

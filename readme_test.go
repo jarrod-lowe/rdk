@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -94,6 +95,12 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	mustGo(t, work, nil, "mod", "tidy")
 	mustGo(t, work, nil, "vet", "./...")
 	mustGo(t, work, nil, "run", "./rdk-managed/build")
+	// What someone copies also passes the check of the document.
+	check := exec.Command(filepath.Join(work, apply.ManagedDir, "pipeline/code-checks.sh"), "openapi")
+	check.Env = append(os.Environ(), "RUNNER_TEMP=", "GITHUB_ACTIONS=")
+	if out, err := check.CombinedOutput(); err != nil {
+		t.Errorf("the README's OpenAPI document does not pass its check: %v\n%s", err, out)
+	}
 	if out := mustGo(t, work, nil, "fmt", "./handlers/...", "./deploy-tests/..."); out != "" { // it names what it changed
 		t.Errorf("the README's Go is not formatted: %s", out)
 	}

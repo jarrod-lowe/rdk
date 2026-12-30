@@ -7,7 +7,9 @@ paths:
     get:
       operationId: listThreads
       summary: The newest threads
-      responses: { "200": { description: The threads } }
+      responses:
+        "200": { description: The threads, content: { application/json: { schema: { type: array, items: { type: string } } } } }
+        "403": { description: You may not }
 components:
   securitySchemes:
     aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }

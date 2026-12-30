@@ -2263,8 +2263,8 @@ call goes to the function that the document names, and none can be open to every
   condition on `apigateway:Request/RouteAuthorizationType`, and AWS then refused a new open route, one that says nothing
   of who checks it, and opening one that is there. It is on the permission and not a denial, so a module of the user's can ask for
   an open route in `permissions`, which an administrator approves. `rdk explain` and the README say how.
-- **The code check `openapi` runs vacuum**, for what is valid but poor, with a short list of rules. `rdk apply` has found by then
-  what is wrong.
+- **The code check `openapi` runs vacuum**, for what is valid but poor. `rdk apply` has found by then what is wrong. The list of rules was
+  short, and DD-50 made it longer.
 
 **Not chosen.** Importing the document into API Gateway, which would hand the document's own `x-amazon-*` words to AWS, an open route
 among them. One permission for each route on a function, which would reach Lambda's limit on a function's policy.
@@ -2728,6 +2728,45 @@ The deploy roles:
 
 ---
 
+## DD-50 — What an OpenAPI document has to say
+
+**Decision (the user's, 2026-12-30).** The code check `openapi` (DD-39) also finds what a document leaves out, and what it finds are
+errors. Use of rdk showed that the first rules let too much through: a reply that did not say what is in it, a field with no type, and a text
+of any length in a request. The one thing that they said of a call without a summary was a warning, which nobody saw.
+
+- **What a reader needs:** a summary or description of each call, and a description of its body and its parameters. What is in each reply 200,
+  201 or 202, a type for each field, and what is in an array. A reply for a refused request, which can be `4XX` or `default`. Tags that are
+  defined.
+- **The size of a request:** each text has a longest length, each array a largest number of items, and each integer a least and a greatest
+  value. rdk's generated code keeps to these (DD-39), so they are real limits and not only words. Replies need none, as the project
+  makes them itself. A text with a `format` needs a length too: vacuum's rule asks for it, and some formats have no end.
+- **Four rules are rdk's own**, named `rdk-`, where vacuum has none or its own is wrong for this. vacuum's rule for a refused request does not know
+  `4XX` or `default`. Its rule for integers is also for replies, and for an integer with an `enum`.
+- **A warning is counted in the check's last line**, which is all that is shown of a check that passes beside others. Only a component that
+  looks unused still warns, as vacuum does not see what `x-amazon-apigateway-any-method` uses. vacuum itself adds a warning
+  for a schema that contains itself.
+- **Each rule has a document that breaks it in a test**, with the real vacuum, and a rule without one fails the test. That showed two
+  rules that could find nothing, which are gone: `duplicate-paths`, as a file with one path twice is not read at all, and
+  `oas3-no-$ref-siblings`, which is empty in this vacuum. `rdk apply` refuses both mistakes.
+- **A project's own `.vacuum.yaml` replaces all the rules**, as for every check (DD-32). To accept one finding, `x-lint-ignore` is there.
+- **Only the project's own documents are checked.** One that rdk publishes is made from a document that was checked, and is corrected there. A copy of
+  another project's document is that project's to correct.
+
+**Not chosen.** Rules about examples, contact, licence, servers and descriptions of every component, which ask for much text and find no
+mistakes. Rules about names, as `camelCase` is taste, and vacuum's rule for paths refuses `/threads:modify`. The other rules of vacuum's
+set for OWASP, which ask for replies such as 429 and 500 in each call, and a pattern for each text. All of them as warnings, which do not change
+what anybody does.
+
+**Residual risk / still open.**
+
+- **An integer without limits is not found in the body of a request that contains itself**, as vacuum does not follow it there. Texts and arrays are.
+- **vacuum's two rules for the size of a text and an array do not look into an `allOf`** if the schema around it repeats the `type`. Then they
+  ask for a limit that is there. To put it right, leave out the `type` that is repeated. rdk's own rules take the limit from the `allOf`.
+- **vacuum's rules do not look into `x-amazon-apigateway-any-method`.** rdk's own four do, and so does `rdk apply`, for mistakes.
+- **A document that passed can fail** after an upgrade of rdk. The release's notes say so.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -2771,4 +2810,5 @@ The deploy roles:
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A login that a project weakens by accident (new) | DD-42: every security setting of a user pool is fixed; residual: each app has to log out of the login page itself |
 | — What any branch can read (new) | DD-34: no `ReadOnlyAccess`; a list of settings, and a denial of what is stored; a definition can open its own plain parameters |
+| — An API that does not say what it takes and gives (new) | DD-50: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |

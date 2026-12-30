@@ -7,14 +7,18 @@ paths:
     get:
       operationId: listNotes
       summary: Your own notes
-      responses: { "200": { description: The notes } }
+      responses:
+        "200": { description: The notes, content: { application/json: { schema: { type: array, items: { type: string } } } } }
+        "403": { description: You may not }
   /v1/notes/count:
     get:
       operationId: countNotes
       x-rdk-function: reports
       security: [{ aws: [] }]
       summary: How many notes there are
-      responses: { "200": { description: The number } }
+      responses:
+        "200": { description: The number, content: { application/json: { schema: { type: integer } } } }
+        "403": { description: You may not }
   /v1/files/{path+}:
     x-amazon-apigateway-any-method:
       operationId: files
@@ -25,8 +29,10 @@ paths:
       x-rdk-function: accounts
       security: [{ login: [admin] }]
       summary: Close an account
-      parameters: [{ name: id, in: path, required: true, schema: { type: string }, example: a1 }]
-      responses: { "204": { description: Closed } }
+      parameters: [{ name: id, in: path, required: true, description: The account, schema: { type: string, maxLength: 64 }, example: a1 }]
+      responses:
+        "204": { description: Closed }
+        "404": { description: There is no such account }
 components:
   securitySchemes:
     aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam }

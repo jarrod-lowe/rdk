@@ -9,20 +9,60 @@
       "minimum": -9223372036854775808
     },
     "reply.GetSecret200": {
+      "properties": {
+        "Body": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetSecret403": {
       "type": "object"
     },
     "reply.GetStartup200": {
+      "properties": {
+        "Body": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetStartup403": {
       "type": "object"
     },
     "reply.GetThread200": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Thread"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.GetThread404": {
       "type": "object"
     },
     "reply.ModifyThreads204": {
       "type": "object"
     },
+    "reply.ModifyThreads403": {
+      "type": "object"
+    },
     "request.GetSecret": {
       "properties": {
         "Id": {
+          "maxLength": 64,
           "type": "string"
         }
       },
@@ -37,6 +77,7 @@
     "request.GetThread": {
       "properties": {
         "Id": {
+          "maxLength": 64,
           "type": "string"
         }
       },
@@ -46,6 +87,17 @@
       "type": "object"
     },
     "request.ModifyThreads": {
+      "type": "object"
+    },
+    "schema.Thread": {
+      "properties": {
+        "subject": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject"
+      ],
       "type": "object"
     }
   },
