@@ -26,6 +26,9 @@ playwright_image=mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610
 box_image=$node_image
 box_options=()
 
+# The token of the test login that the tests use, if they do: browser-tests.sh sets it.
+login_token=
+
 # shellcheck disable=SC2154 # checks_lib_dir is in checks-lib.sh
 tools_of_rdk=$(cd "$checks_lib_dir/../typescript" 2>/dev/null && pwd) || tools_of_rdk=
 browser_of_rdk=$(cd "$checks_lib_dir/../browser-tests" 2>/dev/null && pwd) || browser_of_rdk=
@@ -115,7 +118,7 @@ close_live() {
 }
 
 # quietly <command>... runs a command whose output can have text of a package's in it. None of
-# it is a command for GitHub, or for a terminal. (The word cannot be guessed, so the output
+# it is a command for GitHub, or for a terminal, and a login's token is not in it. (The word cannot be guessed, so the output
 # cannot end this.)
 quietly() {
   local word='' status=0
@@ -123,10 +126,42 @@ quietly() {
     word=rdk-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
     printf '::stop-commands::%s\n' "$word"
   fi
-  "$@" 2>&1 </dev/null | LC_ALL=C tr -d '\000-\010\013-\037\177' || status=$?
+  "$@" 2>&1 </dev/null | LC_ALL=C tr -d '\000-\010\013-\037\177' | hide_login || status=$?
   [ -z "$word" ] || printf '\n::%s::\n' "$word"
   return "$status"
 }
+
+# hide_login passes on text without the token of a test login, if login_token has one: a page, a test
+# or an error can print it. Its last part, the signature, is hidden alone too: without that the rest
+# is worth nothing.
+hide_login() {
+  if [ -z "$login_token" ]; then
+    cat
+    return
+  fi
+  RDK_LOGIN_TOKEN=$login_token LC_ALL=C awk '
+    function without(text, secret,   out, at) {
+      while ((at = index(text, secret)) > 0) {
+        out = out substr(text, 1, at - 1) "(the login token)"
+        text = substr(text, at + length(secret))
+      }
+      return out text
+    }
+    BEGIN { token = ENVIRON["RDK_LOGIN_TOKEN"]; n = split(token, part, ".") }
+    { line = without($0, token); if (length(part[n]) >= 16) line = without(line, part[n]); print line; fflush() }'
+}
+
+# hide_login_defs is the same for a text in jq, with the token in the variable RDK_LOGIN_TOKEN.
+# shellcheck disable=SC2016,SC2034 # the $ is of jq, and browser-tests.sh uses it
+hide_login_defs='
+  def without_login:
+    ($ENV.RDK_LOGIN_TOKEN // "") as $token
+    | if $token == "" then . else
+        ($token | split(".") | last) as $end
+        | split($token) | join("(the login token)")
+        | if ($end | length) >= 16 then split($end) | join("(the login token)") else . end
+      end;
+'
 
 # try <command>... is quietly for one whose output matters only when it fails.
 try() {
@@ -486,7 +521,7 @@ stage_browser_tests() {
   pnpm_directory "$dir" "$browser_of_rdk/package.json"
   cp "$browser_of_rdk/pnpm-lock.yaml" "$dir/"
   install_packages "$dir"
-  for file in inside.mjs playwright.config.mjs rdk.ts reporter.mjs tsconfig.json; do cp "$browser_of_rdk/$file" "$dir/"; done
+  for file in inside.mjs login.mjs playwright.config.mjs rdk.ts reporter.mjs tsconfig.json; do cp "$browser_of_rdk/$file" "$dir/"; done
   chmod -R a+rX "$1"
 }
 

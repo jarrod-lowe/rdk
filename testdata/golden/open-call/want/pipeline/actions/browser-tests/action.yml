@@ -12,6 +12,15 @@ runs:
       with:
         name: rdk-browser-tests-${{ inputs.environment }}
         path: ${{ runner.temp }}/rdk-browser-tests
+    # rdk's own program gets the token for tests that log in. Others need no Go.
+    - id: login
+      shell: bash
+      run: if [ -f rdk-managed/browser-login/go.mod ]; then echo "go=yes" >>"$GITHUB_OUTPUT"; fi
+    - if: steps.login.outputs.go == 'yes'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: rdk-managed/browser-login/go.mod
+        cache: false
     - name: Test
       shell: bash
       env:

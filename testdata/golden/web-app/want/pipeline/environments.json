@@ -44,6 +44,9 @@
   "production": [
     "prod"
   ],
+  "test_login_pools": [
+    "people"
+  ],
   "published_apps": [
     {
       "name": "web",
@@ -68,6 +71,11 @@
     }
   ],
   "browser_tests": [
+    {
+      "name": "logged-in",
+      "app": "web",
+      "login": true
+    },
     {
       "name": "pages",
       "app": "web"
