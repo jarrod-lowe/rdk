@@ -1639,8 +1639,8 @@ var queueModuleTests = map[string]string{
     error_message = "EventBridge can send to the set-aside queue, or the function can read the records"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.set_aside[0].threshold == 1 && aws_cloudwatch_metric_alarm.waiting[0].threshold == 900 && aws_cloudwatch_metric_alarm.undelivered[0].threshold == 3 && aws_cloudwatch_metric_alarm.unrecorded[0].threshold == 1 && length(output.dashboard.alarms) == 4
-    error_message = "the four alarms do not have their own limits"
+    condition     = aws_cloudwatch_metric_alarm.set_aside[0].threshold == 1 && aws_cloudwatch_metric_alarm.waiting[0].threshold == 900 && aws_cloudwatch_metric_alarm.undelivered[0].threshold == 3 && aws_cloudwatch_metric_alarm.unrecorded[0].threshold == 1 && aws_cloudwatch_metric_alarm.stopped[0].threshold == 0 && length(output.dashboard.alarms) == 5
+    error_message = "the five alarms do not have their own limits"
   }
   assert {
     condition     = output.for_function.waits_seconds == tolist([60, 300, 900, 3600]) && output.subscriptions["events/0"].keep_trying_minutes == 60
