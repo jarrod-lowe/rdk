@@ -1,0 +1,5 @@
+kind: external-policies
+name: data-rules
+description: How long we keep what people give us
+repository: https://github.com/acme-data/policies
+version: v3.0.1

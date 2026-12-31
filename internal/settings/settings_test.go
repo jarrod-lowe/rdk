@@ -536,7 +536,7 @@ func TestOnAndOff(t *testing.T) {
 			if len(ds)+len(more) > 0 {
 				t.Fatalf("%+v %+v", ds, more)
 			}
-			r := rules{entries, byDefault}
+			r := rules{entries: entries, defaults: byDefault}
 			s := r.setting(tt.d, tt.i, envs)
 			if s.In["dev"].Value != tt.dev || s.In["live"].Value != tt.live || s.Same != tt.same || s.given != tt.given {
 				t.Errorf("%+v", s)

@@ -31,10 +31,10 @@ func (a answers) RoundTrip(r *http.Request) (*http.Response, error) {
 	return w.Result(), nil
 }
 
-func noGH(context.Context, ...string) ([]byte, error) { return nil, errors.New("no gh") }
+func noGH(context.Context, int, ...string) ([]byte, error) { return nil, errors.New("no gh") }
 
 func TestDownload(t *testing.T) {
-	d := downloader{gh: func(context.Context, ...string) ([]byte, error) { t.Error("gh was asked"); return nil, nil },
+	d := downloader{gh: func(context.Context, int, ...string) ([]byte, error) { t.Error("gh was asked"); return nil, nil },
 		transport: answers(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "" || strings.Contains(r.Header.Get("Referer"), "s3cret") {
 				t.Errorf("%s got %v", r.URL.Host, r.Header)
@@ -157,7 +157,7 @@ func TestGHFirst(t *testing.T) {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte("public"))
 	})}
-	d.gh = func(context.Context, ...string) ([]byte, error) { return []byte("private"), nil }
+	d.gh = func(context.Context, int, ...string) ([]byte, error) { return []byte("private"), nil }
 	if raw, err := d.get(t.Context(), address); err != nil || string(raw) != "private" {
 		t.Errorf("%q, %v", raw, err)
 	}
@@ -171,6 +171,48 @@ func TestGHFirst(t *testing.T) {
 	}
 }
 
+// An archive of a repository can be larger than a document. It has every file, and gh is asked for the
+// tag by its whole name, as a branch can have the short one.
+func TestAnArchiveOnGitHub(t *testing.T) {
+	const address = "https://codeload.github.com/acme/rdk-policies/tar.gz/refs/tags/v1.2.0"
+	size := maxSize + 1
+	d := downloader{transport: answers(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.String() != address {
+			t.Errorf("it asked for %s", r.URL)
+		}
+		_, _ = w.Write(make([]byte, size))
+	})}
+	d.gh = func(_ context.Context, most int, args ...string) ([]byte, error) {
+		if most != maxArchive || args[len(args)-1] != "repos/acme/rdk-policies/tarball/refs/tags/v1.2.0" {
+			t.Errorf("%d, %q", most, args)
+		}
+		return []byte("private"), nil
+	}
+	if raw, err := d.get(t.Context(), address); err != nil || string(raw) != "private" {
+		t.Errorf("%q, %v", raw, err)
+	}
+	d.gh = noGH
+	if raw, err := d.get(t.Context(), address); err != nil || len(raw) != size {
+		t.Errorf("%d bytes, %v", len(raw), err)
+	}
+	size = maxArchive + 1
+	if _, err := d.get(t.Context(), address); !errors.Is(err, tooLarge(maxArchive)) || !strings.Contains(err.Error(), "larger than 32 MiB") {
+		t.Error(err)
+	}
+	for _, other := range []string{
+		"https://codeload.github.com/acme/rdk-policies/tar.gz/refs/heads/main", "https://codeload.github.com/acme/../tar.gz/refs/tags/v1",
+		"https://codeload.github.com/acme/x/tar.gz/refs/tags/..", "https://codeload.github.com.evil.example/acme/x/tar.gz/refs/tags/v1",
+	} {
+		u, err := url.Parse(other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := gitHubArchive(u); ok {
+			t.Errorf("%s is one", other)
+		}
+	}
+}
+
 // What gh says when it fails can name an account, so nobody sees it.
 func TestRunGH(t *testing.T) {
 	bin := t.TempDir()
@@ -181,19 +223,19 @@ func TestRunGH(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
 	gh(`printf '%s,' "$@" "$GH_PROMPT_DISABLED"`)
-	if raw, err := runGH(t.Context(), "api", "x y"); err != nil || !slices.Equal(strings.Split(string(raw), ","), []string{"api", "x y", "1", ""}) {
+	if raw, err := runGH(t.Context(), maxSize, "api", "x y"); err != nil || !slices.Equal(strings.Split(string(raw), ","), []string{"api", "x y", "1", ""}) {
 		t.Errorf("%q, %v", raw, err)
 	}
 	gh("echo s3cret; echo s3cret >&2; exit 4")
-	if raw, err := runGH(t.Context(), "api"); err == nil || raw != nil || strings.Contains(err.Error(), "s3cret") {
+	if raw, err := runGH(t.Context(), maxSize, "api"); err == nil || raw != nil || strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("%q, %v", raw, err)
 	}
 	gh("head -c 3000000 /dev/zero")
-	if _, err := runGH(t.Context(), "api"); !errors.Is(err, errTooLarge) {
+	if _, err := runGH(t.Context(), maxSize, "api"); !errors.Is(err, tooLarge(maxSize)) {
 		t.Error(err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if _, err := runGH(t.Context(), "api"); err == nil {
+	if _, err := runGH(t.Context(), maxSize, "api"); err == nil {
 		t.Error("there was no gh")
 	}
 }
