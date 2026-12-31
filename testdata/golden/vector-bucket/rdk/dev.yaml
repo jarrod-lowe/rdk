@@ -1,0 +1,5 @@
+kind: environment
+name: dev
+description: Development
+type: dev
+account: workloads-dev

@@ -537,6 +537,15 @@ type ConnectionChecker interface {
 	CheckConnection(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError
 }
 
+// LimitEntryChecker is an optional capability of a Target: it refuses settings that are right for a
+// connection, and wrong in a limit (DD-37), as no value of the caller could narrow them. The
+// resolver calls it before Effects. The error's Field is within the entry, and its Code must be
+// registered, as for ConnectionChecker.
+type LimitEntryChecker interface {
+	Target
+	CheckLimitEntry(settings map[string]any) *schema.FieldError
+}
+
 // CodeForConsumer is an optional capability of a Target: a function that connects to it gets code
 // for that, which this kind writes and not the function's own (DD-61).
 type CodeForConsumer interface {

@@ -2055,7 +2055,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, and 33 since DD-66). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, and 35 since DD-66). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2524,7 +2524,7 @@ goes wrong when something is replaced. To read the other's Terraform state inste
   1,403 characters that were left for what `permissions` add, at the longest names, and projects that fit before would have been refused.
   Now the shared policy is 20 characters shorter than it was. Only a project that opens a path of parameters gets a longer
   one, by one ARN. The two paths may have at most 64 characters, as each is in those policies several times.
-- **A repository's `roles.yaml` has no explanations**, as it was about 300 bytes from the 51,200 that CloudFormation takes in the call. They are
+- **A repository's `roles.yaml` has no explanations**, as it was about 300 bytes from the 51,200 that CloudFormation takes in the call (until DD-68). They are
   in rdk's own copy, and its first line says where. Who asks for each permission, and why, is still in the template and in
   `permissions.json`, as a person reads that before approving. A test compares the two by what they say.
 - **The values are shown in plans.** They are not secret, and a changed address should be seen in a review.
@@ -3266,7 +3266,7 @@ variable that everyone who can see the function can see.
   `DeleteOwnSecrets` is in the apply role's inline policy, as live updates (DD-60) and the dashboard (DD-62) left no room in `DeployPolicy`, and `WebPolicy`'s is for domain names.
 - **Sizes at the longest names:** the apply role's inline policies have 8,801 of 10,240 characters, where they had 8,200. The plan role's own and `DeployPolicy` are as they were.
   The policy for reading has 5,245 of 6,144, where it had 5,079, so what definitions add to it has 899 left. rdk's own part of the boundary has 4,476 of 6,144, where it had 4,095, so a
-  repository's own `access` has 1,668 left. rdk's own `roles.yaml` has 45,415 of 51,200 bytes, where it had 44,045, so 5,785 are left for all that definitions ask for.
+  repository's own `access` has 1,668 left. rdk's own `roles.yaml` has 45,415 of 51,200 bytes, where it had 44,045, so 5,785 are left for all that definitions ask for (until DD-68, which made the limit 1 MB).
 - **The live test in AWS passed** on 2026-12-30, in two environments, with the real deploy roles, and the design lists what it showed. A new value reached the functions after 131 to 312
   seconds. `undo` moves `AWSPREVIOUS` by itself. No KMS permission is needed. The function's policy and the boundary each hold a read to the two stages, alone too.
   The roles had version 24 then, with `DeleteOwnSecrets` in `DeployPolicy`, and reading the settings in a statement of its own in each role. Both moved afterwards. What they allow, and
@@ -3403,7 +3403,7 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
   them no tags, so the name holds them. None may be listed. `DeployPolicy` is at 5,824 of 6,144 characters at the longest names, and `roles.yaml` at 41,969 of
   51,200 bytes. The inline policies of the apply role and the policy for reading are as they were.
 - **`roles.yaml` is indented less.** With live updates (DD-60) and this, it was 45,523 bytes, and a project with many permissions of its own no longer fitted
-  the 51,200. One space for each deep level, and not two, takes off 3,554 bytes and changes nothing of what it says, which a test checks.
+  the 51,200. One space for each deep level, and not two, takes off 3,554 bytes and changes nothing of what it says, which a test checks. (Since DD-68 the limit is 1 MB.)
 
 **Not chosen.**
 
@@ -3468,7 +3468,7 @@ parts, names inside each other and the CDN's name. Both are built.
   and the name, as in AWS's own records. The apply role has it, and so do the role that writes to a zone elsewhere and the session with that.
 - **A record proves the name that is left without its first label,** and no name above that. Every check that asks whose a record is goes by this.
 - **`rdk apply` refuses only the same full name twice,** in all environments together.
-- **`RolesVersion` is 33,** as the older roles could change the proofs of a name inside theirs. `DNSRolesVersion` is 2.
+- **`RolesVersion` is 35,** as the older roles could change the proofs of a name inside theirs. `DNSRolesVersion` is 2.
 - **For the CDN:** a temporary redirect from its old address, a fixed minimum of TLS 1.2, and no change of a live site's name while it has deletion protection.
 - **The redirect starts only once the certificate is proved.** A proof can take half an hour, or fail. The site stays as it was until then.
 - **The CDN's `url` is its own name, and `domain_name` stays CloudFront's.** People and tests use the first. The second is for a DNS record of the user's own, which has to lead to CloudFront.
@@ -3523,7 +3523,7 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
   one and for logging out. It answers other sites' scripts (CORS) only where Cognito does. The app's own code runs unchanged. The relay passes nothing to that host, whatever the app may use.
 - **Not Playwright's own way to answer a request,** as that approves every cross-site check.
 - **The browser trusts the stand-in by the hash of its key,** which is made in the container for each run. Nothing else gets that trust, and nothing outside knows the key.
-- **The ID token has no signature.** Nobody but Cognito can make one, and a test login gets no ID token at all.
+- **The ID token is made up, and its signature proves nothing.** Nobody but Cognito can make a real one, and a test login gets no ID token at all. The header is as Cognito's (RS256 and a `kid`), and the signature is random. At first the header said `alg: none`, with no signature, which login libraries refuse (corrected on 31 December 2026). They need not check the signature of a token that came straight from the login's own address (OpenID Connect Core 3.1.3.7). An app that does check it refuses the token, and there is no JWKS endpoint to change that. A test logs in with such a library, oauth4webapi.
 - **npm code is never within reach of a token of AWS or GitHub.** The script gets the credentials outside the container, in a process of their own that ends before the tests begin. They are in no file that the container sees and in no
   variable of the command that starts it. The access token goes in by a variable whose value is in no argument.
 - **DD-49's own code gets the token,** in a small Go program. It is a module of its own in the project, so that a project without Go code gets no `go.mod`, and the job sets up Go only if there is one.
@@ -3558,6 +3558,89 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 - **Any project in the account can read the pool's ID and the app's ID** of a shared login. Neither lets anyone in.
 - **One account only,** as with all that is published.
 - The rest is in the [backlog](backlog.md#tests-in-a-browser-what-is-left).
+
+---
+
+## DD-67 — Vector buckets
+
+**Decision (the user's, 2026-12-30).** `kind: vector-bucket` makes an S3 Vectors bucket, for searches by meaning. Terraform makes the bucket, and the project's functions make,
+fill, search and delete the indexes in it. The design is `docs/superpowers/specs/2026-12-30-vector-bucket-design.md`.
+
+**Why.** It costs only what is used, with no server that runs all the time. Projects often need an index for each user or model, which only running code knows.
+
+- **There is nothing to choose** but a name and a description. S3's own encryption key is free. There is no `force_destroy`, as it deletes all vectors.
+- **Five profiles, and none is the default:** `search`, `fill`, `make-indexes`, `delete-indexes` and `list-indexes`. None is the obvious one, and an entry that lacks it is refused with all five
+  in the message.
+- **`search` can read vectors.** AWS asks for `GetVectors` when a search has a filter or returns what is stored with a vector.
+- **`index` holds a profile to one index, or to those whose names start so,** and works in `limits` (DD-37). It takes no variable of IAM's, and no `*` but at the end. AWS checks `ListIndexes` on
+  the bucket, so `rdk apply` refuses `index` with `list-indexes`, and `list-indexes` in a limit.
+- **A kind can now refuse a limit's entry** (`kind.LimitEntryChecker`), as the check of a connection did not see those.
+- **The apply role gets no action on an index.** IAM's `*` matches a slash, so the pattern for the project's buckets covers the indexes in them too. The four actions that it has are written out, and a test
+  tries each that is about an index. So no Terraform of rdk's can delete vectors.
+- **The boundary goes by the tags of the bucket,** `s3vectors:VectorBucketTag/<key>`, and not by `aws:ResourceTag`. An index that a function makes has no tags. Functions may not add any: whoever sets tags could pass one
+  thing off as another's.
+- **Neither deploy role reads a vector** (DD-34), nor the name of an index.
+- **`RolesVersion` is 33,** for every repository, as they share one template. At the longest names the boundary's own part is 560 characters longer (5,011 of 6,144), so a repository's own `access` has
+  1,133 left. The inline policies of the apply role are 201 longer (9,002 of 10,240). `roles.yaml` is at 46,709 bytes, and CloudFormation takes 1 MB (DD-68).
+- **What both roles read of a vector bucket is beside live updates,** in the plan role and in `DeployPolicy` (5,975 of 6,144), and not in `ReadPolicy`. There, one `permissions` statement for a path of plain parameters
+  would no longer have fitted. The next kind has no room in `DeployPolicy`.
+
+**Not chosen.** Indexes in YAML: Terraform cannot set the fields for text search yet, and most changes to an index would replace it. OpenSearch Serverless, which is charged while nobody searches. Deletion
+protection by a tag, as for a queue: AWS refuses to delete a bucket with an index anyway.
+
+**Residual risk / still open.**
+
+- **AWS does what it documents (live test, 2026-12-31).** The tags in the request count when a bucket is made. `VectorBucketTag` holds for each action of a function: one whose own policy allowed all of
+  `s3vectors` was refused another environment's bucket, by the boundary, and could use its own. Two plans were empty after functions made indexes. Deleting a bucket that has an index gives `ConflictException`, and the vectors stay.
+- **AWS is slow to learn and to forget a permission.** What was taken from a role still worked now and then for about seven minutes, and what a role in use was given was still refused now and then after
+  two and a half. In a first deployment, all worked within 13 seconds.
+- **AWS has no backups of vectors.** A function with `delete-indexes` or `fill` can lose them. The README says to keep what they were made from.
+- **An empty bucket goes with its definition,** without a second step.
+- **Nobody is told of an index that is no longer used.** It costs its storage until a function or a person deletes it.
+- No alarms, no graphs on the dashboard, and no connection from `deploy-tests`. What else is left is in the [backlog](backlog.md#vector-buckets-what-is-left).
+
+---
+
+## DD-68 — The roles' template goes through the state bucket, and is read back
+
+**Decision (the user's, 2026-12-30).** `bootstrap.sh` gives CloudFormation each `roles.yaml` from rdk's state bucket, and not in the call itself. Before anything is deployed, it reads back the template that
+CloudFormation has, and stops if that is not the one that the person approved. This is always so, and not only for a long template, so that there is one way to test. The commands in the README do the same.
+
+**Why.** CloudFormation takes 51,200 bytes in a call, and 1 MB from a bucket. The largest golden project was at 50,577, and each new kind adds to every project's template. But others may be able to
+write to a bucket: someone with wide rights in S3 could replace the file after it was sent, and an administrator would then deploy what that person wrote.
+
+- **No new resource.** The account stack makes the bucket, and is deployed first in each region. `account.yaml` stays in the call: it is small, and makes the bucket.
+- **The file is `_rdk/templates/<project>/<stack>.yaml`.** No project can be called `_rdk`. The bucket's policy lets a role with a project's tag write only under
+  `<project>/<environment>/`, whatever else the role is allowed. So no pipeline can change what an administrator deploys next. A test holds both. Each run writes the file again, and never uses one that is
+  there. So one copy for each stack stays, and older versions go after 90 days.
+- **CloudFormation gets the version of the file** (the user's idea), as `?versionId=` in the address, which its user guide describes. The script takes it from the answer to its own upload. Nobody can change a version, so a file
+  that somebody puts in its place is not read, and does not stop the bootstrap either. If S3 names no version, or says `null`, versioning is off, and the script stops.
+- **The template is read back all the same,** as a second check. It asks CloudFormation itself, and does not rest on the address having been understood.
+- **A change set, in calls of our own.** The script makes one, reads its template with `get-template`, compares, and only then executes it. A change set keeps the template that it was made with, so what was
+  compared is what is deployed. It is named by the ARN that AWS gave for it.
+- **Not `aws cloudformation deploy --no-execute-changeset`.** That gives the ARN only inside a text for people, and says "no changes" in one too. It also picks the file's name by its MD5, and uses a file
+  of that name that is already there, unless it gets `--force-upload`. With calls of our own the answers are JSON.
+- **They are compared exactly,** but for line ends after the last line. CloudFormation gives characters outside ASCII back as `?`. To let those pass would let a changed one pass too. So rdk writes them in `roles.yaml` as
+  YAML's escapes, such as `\u00fc`, which say the same. `permissions.json`, which the approver reads, has them as before.
+- **When nothing changes,** CloudFormation makes a change set that failed, and says so. The script then compares the hash of the template that the stack has, its output `TemplateSha256`. Otherwise an
+  older template, put in place of this one, would look like a run where all was well.
+- **A change set that is not executed is deleted,** also after Ctrl-C. Only one that AWS makes in the moment of the Ctrl-C can stay, and nothing executes it. No stack ever is. A new stack stays, empty, as `REVIEW_IN_PROGRESS`, and the next run uses it, as before.
+- **`RolesVersion` and the bucket's profile stay as they are.** `roles.yaml` is the same, byte for byte, unless a definition's text has a character outside ASCII. Then its hash is another one, and the pipeline
+  asks for a bootstrap.
+- **`rdk apply` refuses a template of over 1,000,000 bytes.** IAM's limits on each policy stay, and are reached long before that.
+
+**Not chosen.** Compact JSON: it would save about 7,900 bytes, but nobody could review it, and it would fill up again. A second stack: it would move policies that live projects use. The bucket only for a long template: two
+ways, of which the second is seldom tried. A bucket of its own: one more thing to make, and to remove. Deleting the file after each run: the bucket has versions, so it would stay all the same.
+
+**Residual risk / still open.**
+
+- **The console does not compare.** It sends the file through a bucket of its own, `cf-templates-…`. The README says so.
+- **Whoever can delete versions in the bucket can stop a bootstrap,** by deleting this one in the moment before CloudFormation reads it. So can someone who turns versioning off. Nothing wrong is deployed. Such a person can change every project's state too.
+- **`dns-roles.sh` still sends its template in the call,** as that is small and the same for every project.
+- **The live test in AWS passed** on 2026-12-30, with two environments in one account. CloudFormation gave a template of 45,390 bytes and one of 54,692 back byte for byte, and read the version that was named in the address. A file that was
+  overwritten right after it was sent was ignored, and ours deployed. A wrong template that did reach CloudFormation was refused, for a new stack, for one that was there, and when it was the deployed one, and nothing was executed. When nothing
+  changes, the change set is `FAILED`, with "The submitted information didn't contain changes. Submit different information to create a change set." IAM's simulator refuses a project's roles the prefix.
+- **Not tested:** that CloudFormation gives characters outside ASCII back as `?`. The template has none, so nothing depends on it. An escape does reach IAM as the character.
 
 ---
 
@@ -3605,6 +3688,7 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: a change of a name needs two bootstraps |
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
+| — One person's search that finds another's things (new) | DD-67: `limits` hold a caller to an index of their own, and none may list the indexes; residual: only where the definition has a limit |
 | — A page that hears what is not for it (new) | DD-60: a check in Go for each channel, which refuses until it is written and whenever it fails; residual: it runs once, so someone who loses access hears more until the connection ends |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
 | — A page that is empty though its API works (new) | DD-63: the pipeline opens the site in a real browser after each deployment; residual: only in Chromium, and without Cognito's own login pages |

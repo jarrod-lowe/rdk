@@ -296,6 +296,14 @@ func (f *fakeDomains) seen() (calls, problems []string) {
 	return calls, slices.Clone(f.problems)
 }
 
+// settle puts what a test reads by itself in order with the requests before and after it.
+func (f *fakeDomains) settle() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pools.mu.Lock()
+	defer f.pools.mu.Unlock()
+}
+
 func (f *fakeDomains) entries() map[string]fakeEntry {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -329,6 +337,10 @@ func domainProject(t *testing.T, fake *fakeDomains) (generate func(zone, vars st
 		}
 		cmd := terraformCommand(tf, dir, args...)
 		cmd.Env = append(cmd.Env, "AWS_ENDPOINT_URL="+server.URL, "AWS_ACCESS_KEY_ID=none", "AWS_SECRET_ACCESS_KEY=none")
+		// Tests read the fake between two runs. The race detector can't see that terraform keeps the
+		// two apart, as it is another process, but it sees the lock.
+		fake.settle()
+		defer fake.settle()
 		return terraformOutput(cmd)
 	}
 	writeFiles(t, work, map[string]string{

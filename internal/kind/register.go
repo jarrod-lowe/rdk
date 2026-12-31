@@ -25,6 +25,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/secret"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
+	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
 )
 
 // registry holds every kind keyed by name; regErr captures a duplicate-name
@@ -41,6 +42,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	lambda.New(),
 	s3bucket.New(),
 	dynamodbtable.New(),
+	vectorbucket.New(),
 	queue.New(),
 	secret.New(),
 	liveupdates.New(),

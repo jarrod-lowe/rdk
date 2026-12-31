@@ -228,6 +228,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- Lambda functions, with their permissions and URLs\n")
 			b.WriteString("- CloudWatch log groups\n")
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
+			b.WriteString("- S3 vector buckets, but not the indexes in them\n")
 			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
 			b.WriteString("- SQS queues, and the event source mappings that give their messages to this environment's\n  functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin\n  access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
@@ -246,7 +247,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, the project's buckets, tables, queues, secrets, functions and live updates, HTTP APIs, and models through the project's own Bedrock application\n")
+			b.WriteString("traces, the project's buckets, vector buckets, tables, queues, secrets, functions and live updates, HTTP APIs, and models through the project's own Bedrock application\n")
 			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
@@ -1051,7 +1052,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates and roles,\nmake and delete its secrets, but not read or replace their values, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates and roles,\nmake and delete its secrets, but not read or replace their values, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {
@@ -1186,8 +1187,9 @@ then shows.
 - **Nobody sees Cognito's login pages.** The browser gets an answer of rdk's in their place, as if someone had
   logged in, and your app's own code goes on from there. The access token is a real one, and the API
   takes it. It has the scopes of the test login, whatever the app asks for.
-- **The ID token has no signature**, and no name or email address, as a test login is no person. An
-  app that checks the signature cannot be tested so.
+- **The ID token is made up by rdk.** It looks like Cognito's, so the usual login libraries take it, but its
+  signature proves nothing. It has no name or email address, as a test login is no person. An app that
+  checks the signature refuses it, and cannot be tested so.
 - **What this does not test** is all that Cognito does itself: its pages, passkeys, and whether the app's
   ` + "`return_to`" + ` and ` + "`log_out_to`" + ` are right. The log says what rdk refused in the place of the login pages.
 - **The token is taken out of the log**, and is good for 15 minutes. Print it nowhere all the same.
