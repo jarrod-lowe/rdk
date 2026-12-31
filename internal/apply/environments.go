@@ -57,8 +57,10 @@ const maxBucketNameLen = 63
 // so the checks that follow can run and report with it, and the problems are
 // returned as errors the caller must stop on. The deployments are in file
 // order, and the diagnostics sorted, whatever the order of files.
-func resolveDeployments(defs []parse.Definition, files []deployment.File) ([]deployment.Deployment, []diag.Diagnostic) {
-	var view deployment.View
+//
+// zones is the zones of domain names, with what asks them for names.
+func resolveDeployments(defs []parse.Definition, files []deployment.File, zones []deployment.ViewZone) ([]deployment.Deployment, []diag.Diagnostic) {
+	view := deployment.View{Zones: zones}
 	accountOf := map[string]string{} // environment name -> account name
 	for _, d := range defs {
 		if d.Kind == "environment" {
@@ -96,7 +98,7 @@ func resolveDeployments(defs []parse.Definition, files []deployment.File) ([]dep
 				continue // Check has said so
 			}
 			dep.Environments[name] = deployment.DeployedEnvironment{
-				AccountName: acct, Account: number, Region: e.Region, Reviewers: slices.Clone(e.Reviewers), AlarmTopic: e.AlarmTopic, File: f.File,
+				AccountName: acct, Account: number, Region: e.Region, Reviewers: slices.Clone(e.Reviewers), AlarmTopic: e.AlarmTopic, DNSZones: e.Resolved(zones), File: f.File,
 			}
 		}
 		deps = append(deps, dep)

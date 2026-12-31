@@ -121,13 +121,13 @@ func TestTheReadmeOfAPublishedApp(t *testing.T) {
 			t.Errorf("the section lacks %q:\n%s", want, apps)
 		}
 	}
-	if by := deploySection(environmentsOf(defs), nil, published, false); !strings.Contains(by, "/typescript.sh\" build\n") || !strings.Contains(by, "/publish.sh\" \"$env\"\n") {
+	if by := deploySection(environmentsOf(defs), nil, false, published, false); !strings.Contains(by, "/typescript.sh\" build\n") || !strings.Contains(by, "/publish.sh\" \"$env\"\n") {
 		t.Errorf("deploying by hand:\n%s", by)
 	}
 
 	// The settings of an app: only if there is one that has some.
 	const byHand = "app-settings.sh \"$env\" \"$settings\" && terraform apply "
-	apply := func(p []schema.PublishedApp) string { return deploySection(environmentsOf(defs), nil, p, false) }
+	apply := func(p []schema.PublishedApp) string { return deploySection(environmentsOf(defs), nil, false, p, false) }
 	if strings.Contains(apps, "settings.sample.json") || strings.Contains(apply(published), "settings=") {
 		t.Error("settings are named, and no app has any")
 	}
@@ -146,7 +146,7 @@ func TestTheReadmeOfAPublishedApp(t *testing.T) {
 		t.Error("there is a check of dashboards, and no dashboard")
 	}
 	for n, p := range map[string][]schema.PublishedApp{"alone": nil, "with settings": published} {
-		by := deploySection(environmentsOf(defs), nil, p, true)
+		by := deploySection(environmentsOf(defs), nil, false, p, true)
 		if !strings.Contains(by, check+"terraform apply ") || strings.Count(by, "-var-file=$settings") != map[string]int{"with settings": 2}[n] {
 			t.Errorf("deploying a dashboard by hand, %s:\n%s", n, by)
 		}

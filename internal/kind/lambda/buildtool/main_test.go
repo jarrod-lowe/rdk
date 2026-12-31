@@ -742,11 +742,40 @@ func TestARepositoryWithNoGoOfItsOwnBuildsTheRelay(t *testing.T) {
 	if code, _, stderr := runIn(root, f); code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, stderr)
 	}
-	if len(f.calls) != 2 {
-		t.Errorf("go ran %v, want only the lookup and the build of the relay", f.calls)
+	if len(f.calls) != 1 {
+		t.Errorf("go ran %v, want only the build of the relay", f.calls)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".rdk", "build", "orders.zip")); err != nil {
 		t.Error(err)
+	}
+}
+
+// Go looks for a go.mod in every folder above, and one there is another project's.
+func TestAGoModAboveTheRepositoryIsNotItsOwn(t *testing.T) {
+	above := t.TempDir()
+	root := filepath.Join(above, "project")
+	withTables(t, root, "orders")
+	if err := os.WriteFile(filepath.Join(above, "go.mod"), []byte("module example.com/above\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	var stdout, stderr bytes.Buffer
+	f := &fakeRunner{gomod: filepath.Join(above, "go.mod")}
+	if code := run(nil, &stdout, &stderr, f); code != 0 {
+		t.Fatalf("exit = %d, stderr: %s", code, &stderr)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rdk", "build", "orders.zip")); err != nil {
+		t.Error(err)
+	}
+	// In a folder of a repository with a go.mod, that one still says where the root is.
+	root = withTables(t, repo(t), "orders")
+	below := filepath.Join(root, "handlers")
+	if err := os.MkdirAll(below, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(below)
+	if code, _, stderr := runIn(root, &fakeRunner{}); code != 0 {
+		t.Errorf("exit = %d, stderr: %s", code, stderr)
 	}
 }
 

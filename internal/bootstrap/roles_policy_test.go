@@ -97,6 +97,8 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 			switch op {
 			case "StringEquals":
 				ok = present && slices.Contains(want, have[0])
+			case "NumericEquals":
+				ok = present && slices.Contains(want, have[0])
 			case "StringEqualsIfExists":
 				ok = !present || slices.Contains(want, have[0])
 			case "StringNotEquals": // true when the key is missing
@@ -155,7 +157,32 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 }
 
 // fill is the parameters that a test fills the roles template in with.
-type fill struct{ project, env, path, boundary, read, deploy, web, events, stack, parameters, published, projectPublished, topic string }
+type fill struct {
+	project, env, path, boundary, read, deploy, web, events, stack, parameters, published, projectPublished, topic string
+	dns                                                                                                            names
+}
+
+// names is the parameters for domain names. The zero value is an environment without any.
+type names struct{ zones, own, proofs, certificates, readRoles, writeRoles []string }
+
+// The zones, names and roles of the tests. acme-dev has a name in a zone of its own account,
+// and one in a zone that it reaches by role.
+const (
+	zoneID       = "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ"
+	changeID     = "arn:aws:route53:::change/C0123456789ABCDEFGHIJ"
+	ownName      = "login.example.com"
+	elsewhere    = "login.example.net"
+	zoneReader   = "arn:aws:iam::222222222222:role/dns-read"
+	zoneWriter   = "arn:aws:iam::222222222222:role/dns-write"
+	certARN      = "arn:aws:acm:us-east-1:111111111111:certificate/0f0f0f0f-0f0f-0f0f-0f0f-0f0f0f0f0f0f"
+	recordNames  = "route53:ChangeResourceRecordSetsNormalizedRecordNames"
+	recordTypes  = "route53:ChangeResourceRecordSetsRecordTypes"
+	firstNameTag = "aws:PrincipalTag/rdk:domain-name"
+)
+
+func withNames() names {
+	return names{[]string{zoneID}, []string{ownName}, []string{"_*." + ownName}, []string{ownName, elsewhere}, []string{zoneReader}, []string{zoneWriter}}
+}
 
 // byDefault is them for a project and environment as the default policy has it.
 func byDefault(t *testing.T, project, env string) fill {
@@ -165,7 +192,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "events", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN}
+	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "events", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN, withNames()}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -185,6 +212,18 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
 	).Replace(string(b))
+	none := parametersMap(zoneParameters(Environment{}))
+	for param, values := range map[string][]string{"DnsZoneArns": f.dns.zones, "DnsNames": f.dns.own, "DnsProofNames": f.dns.proofs,
+		"CertificateNames": f.dns.certificates, "DnsReadRoles": f.dns.readRoles, "DnsWriteRoles": f.dns.writeRoles} {
+		if values == nil {
+			values = []string{none[param]}
+		}
+		list, err := json.Marshal(values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text = strings.ReplaceAll(text, `"`+param+`"`, string(list))
+	}
 	// The parser drops !If and leaves its three parts.
 	const topic = `["HasAlarmTopic","AlarmTopic","AWS::NoValue"]`
 	if f.topic == "" {
@@ -323,8 +362,11 @@ const (
 	namespaceARN = liveARN + "/channelNamespace/"
 	sourceARN    = liveARN + "/datasources/"
 	tableARN     = "arn:aws:dynamodb:us-east-1:111111111111:table/"
+	vectorARN    = "arn:aws:s3vectors:us-east-1:111111111111:bucket/"
 	queueARN     = "arn:aws:sqs:us-east-1:111111111111:"
-	alarmARN     = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
+	// secretARN is a secret's, but for the end that AWS chooses, which has six characters.
+	secretARN = "arn:aws:secretsmanager:us-east-1:111111111111:secret:"
+	alarmARN  = "arn:aws:cloudwatch:us-east-1:111111111111:alarm:"
 	// AWS's ARN of a dashboard has no Region.
 	dashboardARN = "arn:aws:cloudwatch::111111111111:dashboard/"
 	topicARN     = "arn:aws:sns:us-east-1:111111111111:"
@@ -396,14 +438,15 @@ func (c policyCase) requests() []request {
 
 // atCreation adds what AWS does to a call that creates: the tags in the request
 // are the new resource's tags too, though it does not exist yet. Live tests showed it for all of
-// these. The event buses and their subscribers (DD-64) are not here, as the trial showed only that
-// AWS has the tags in the request. For the tagging that AWS checks along with them, a case gives both (made); tagging
+// these but a vector bucket, for which AWS's list of condition keys says it (DD-67). The event buses and their
+// subscribers (DD-64) are not here, as the trial showed only that AWS has the tags in the request.
+// For the tagging that AWS checks along with them, a case gives both (made); tagging
 // what exists already has only the resource's own.
 func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
 	// (measured), whoever's the API is.
 	api := r.action == "apigateway:POST" && (r.resource == apisARN || strings.HasSuffix(r.resource, "/stages"))
-	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter"}, r.action) {
+	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter", "secretsmanager:CreateSecret", "s3vectors:CreateVectorBucket"}, r.action) {
 		return r
 	}
 	k := maps.Clone(r.keys)
@@ -447,6 +490,13 @@ const addressChanges = "ssm:PutParameter ssm:DeleteParameter ssm:AddTagsToResour
 // tableChanges is what the apply role may do to a table that is there, but for its tags.
 const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
 
+// indexUses is every action on an index of a vector bucket or on what is in one, and vectorUses those
+// that connections grant.
+const (
+	vectorUses = "s3vectors:CreateIndex s3vectors:DeleteIndex s3vectors:DeleteVectors s3vectors:GetIndex s3vectors:GetVectors s3vectors:ListVectors s3vectors:PutVectors s3vectors:QueryVectors s3vectors:UpdateMetadataConfiguration"
+	indexUses  = vectorUses + " s3vectors:UpdateIndexMode"
+)
+
 // edgeChanges is what the apply role may do to a CDN's function that is there, but for its tags, and
 // wallChanges to its firewall.
 const (
@@ -463,6 +513,10 @@ const (
 	busChanges        = "events:UpdateEventBus events:UntagResource"
 	subscriberChanges = "events:UpdateSubscriber events:DeleteSubscriber events:UntagResource"
 )
+
+// secretValues is every action that reads, sets or brings back a secret's value, or says who may.
+const secretValues = "secretsmanager:GetSecretValue secretsmanager:BatchGetSecretValue secretsmanager:PutSecretValue secretsmanager:UpdateSecret " +
+	"secretsmanager:UpdateSecretVersionStage secretsmanager:RotateSecret secretsmanager:ReplicateSecretToRegions secretsmanager:PutResourcePolicy secretsmanager:DeleteResourcePolicy secretsmanager:RestoreSecret"
 
 // messages is every action that sends, shows, moves or deletes what is in a queue.
 const messages = "sqs:SendMessage sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:PurgeQueue sqs:StartMessageMoveTask sqs:CancelMessageMoveTask"
@@ -497,7 +551,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
 	purpose := keys{"aws:RequestTag/Purpose": {"p"}, "aws:TagKeys": {"Purpose"}}
 	opens := keys{"aws:RequestTag/rdk:test-logins-for": {"/other/"}, "aws:TagKeys": {"rdk:test-logins-for"}}
+	ofBucket := keys{"s3vectors:VectorBucketTag/rdk:project": {"acme"}, "s3vectors:VectorBucketTag/rdk:environment": {"dev"}}
 	deletable := keys{"aws:ResourceTag/rdk:deletable": {"true"}}
+	thirtyDays := keys{"secretsmanager:RecoveryWindowInDays": {"30"}}
 	toOurs, toTheirs := keys{"lambda:FunctionArn": {fnARN + "acme-dev-worker"}}, keys{"lambda:FunctionArn": {fnARN + "acme-prod-worker"}}
 	none := keys{}
 	via := func(service string) keys { return keys{"aws:CalledVia": {service}} }
@@ -507,9 +563,85 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	const liveChanges = "appsync:CreateChannelNamespace appsync:UpdateChannelNamespace appsync:DeleteChannelNamespace"
 	const sourceChanges = "appsync:GetDataSource appsync:CreateDataSource appsync:UpdateDataSource appsync:DeleteDataSource"
 	const account = "arn:aws:logs:us-east-1:111111111111:*"
+	const changeRecords = "route53:ChangeResourceRecordSets"
+	records := func(names, types []string) keys { return keys{recordNames: names, recordTypes: types} }
+	record := func(name, sort string) keys { return records([]string{name}, []string{sort}) }
+	certificate := func(method string, names ...string) keys {
+		return keys{"acm:DomainNames": names, "acm:ValidationMethod": {method}}
+	}
+	named := keys{firstNameTag: {ownName}}
+	serving := merge(named, via("cognito-idp.amazonaws.com"))
 	const delivery = "logs:CreateLogDelivery logs:DeleteLogDelivery logs:GetLogDelivery logs:ListLogDeliveries logs:UpdateLogDelivery"
 
 	applyCases = []policyCase{
+		// Domain names (DD-55): records in a zone of this account, by their exact names.
+		{"point its name at something", true, changeRecords, zoneID, records([]string{ownName}, []string{"A", "AAAA"})},
+		{"prove its name", true, changeRecords, zoneID, record("_0f1e2d."+ownName, "CNAME")},
+		{"point another environment's name", false, changeRecords, zoneID, record("login.prod.example.com", "A")},
+		{"point its name and another's in one request", false, changeRecords, zoneID, records([]string{ownName, "example.com"}, []string{"A"})},
+		{"point the name above its own, or one below", false, changeRecords, zoneID, record("example.com", "A")},
+		{"point a name below its own", false, changeRecords, zoneID, record("x."+ownName, "A")},
+		{"point a name that only ends like its own", false, changeRecords, zoneID, record("my"+ownName, "A")},
+		{"take the email of its name", false, changeRecords, zoneID, record(ownName, "MX")},
+		{"write a text at its name", false, changeRecords, zoneID, record(ownName, "TXT")},
+		{"give its name to other name servers", false, changeRecords, zoneID, record(ownName, "NS")},
+		{"alias its name with a CNAME", false, changeRecords, zoneID, record(ownName, "CNAME")},
+		{"an address and a text in one request", false, changeRecords, zoneID, records([]string{ownName}, []string{"A", "TXT"})},
+		{"prove another name", false, changeRecords, zoneID, record("_0f1e2d.login.prod.example.com", "CNAME")},
+		{"prove the name above its own", false, changeRecords, zoneID, record("_0f1e2d.example.com", "CNAME")},
+		{"a CNAME below its name that proves nothing", false, changeRecords, zoneID, record("www."+ownName, "CNAME")},
+		{"a text where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "TXT")},
+		{"an address where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "A")},
+		{"a request that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"A"}}},
+		{"a request that does not show its types", false, changeRecords, zoneID, keys{recordNames: {ownName}}},
+		{"one for a proof that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"CNAME"}}},
+		{"one for a proof that does not show its types", false, changeRecords, zoneID, keys{recordNames: {"_0f1e2d." + ownName}}},
+		{"a request that shows neither", false, changeRecords, zoneID, none},
+		{"its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record(ownName, "A")},
+		{"the proof of its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record("_0f1e2d."+ownName, "CNAME")},
+		{"its name elsewhere, without the role for that", false, changeRecords, zoneID, record(elsewhere, "A")},
+		{"make, change or delete a zone", false, "route53:CreateHostedZone route53:DeleteHostedZone route53:UpdateHostedZoneComment route53:ChangeTagsForResource route53:AssociateVPCWithHostedZone route53:CreateKeySigningKey route53:EnableHostedZoneDNSSEC", zoneID, own},
+
+		{"ask for a certificate of a name in a zone here", true, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", ownName))},
+		{"ask for a certificate of a name in a zone elsewhere", true, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", elsewhere))},
+		{"ask for a certificate of another name", false, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", "example.com"))},
+		{"ask for a certificate of every name below", false, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", "*.example.com"))},
+		{"add another name to a certificate", false, "acm:RequestCertificate", noARN, merge(send, certificate("DNS", ownName, "login.prod.example.com"))},
+		{"ask for a certificate without saying for what", false, "acm:RequestCertificate", noARN, merge(send, keys{"acm:ValidationMethod": {"DNS"}})},
+		{"ask for a certificate that an email proves", false, "acm:RequestCertificate", noARN, merge(send, certificate("EMAIL", ownName))},
+		{"ask for a certificate without saying how it is proved", false, "acm:RequestCertificate", noARN, merge(send, keys{"acm:DomainNames": {ownName}})},
+		{"ask for a certificate without tags", false, "acm:RequestCertificate", noARN, certificate("DNS", ownName)},
+		{"ask for a certificate with only one of the tags", false, "acm:RequestCertificate", noARN, merge(certificate("DNS", ownName), keys{"aws:RequestTag/rdk:project": {"acme"}})},
+		{"ask for a certificate for another environment", false, "acm:RequestCertificate", noARN, merge(certificate("DNS", ownName), tags("RequestTag", "acme", "prod"))},
+		{"tag its certificate as it is made", true, "acm:AddTagsToCertificate", certARN, made},
+		{"change and delete its certificate", true, "acm:AddTagsToCertificate acm:RemoveTagsFromCertificate acm:DeleteCertificate", certARN, own},
+		{"delete another project's certificate", false, "acm:DeleteCertificate acm:AddTagsToCertificate", certARN, other},
+		{"delete another environment's certificate", false, "acm:DeleteCertificate acm:AddTagsToCertificate", certARN, sibling},
+		{"delete a certificate without tags", false, "acm:DeleteCertificate", certARN, none},
+		{"take a certificate without tags", false, "acm:AddTagsToCertificate", certARN, send},
+		{"take a tag off its certificate", false, "acm:RemoveTagsFromCertificate", certARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"do more with certificates", false, "acm:ImportCertificate acm:ExportCertificate acm:PutAccountConfiguration acm:UpdateCertificateOptions acm:ResendValidationEmail", certARN, own},
+
+		{"take on the role that writes elsewhere", true, "sts:AssumeRole", zoneWriter, none},
+		{"take on the role that reads elsewhere", false, "sts:AssumeRole", zoneReader, none},
+		{"take on another role there", false, "sts:AssumeRole", "arn:aws:iam::222222222222:role/dns-write-2", none},
+		{"take on the same role of another account", false, "sts:AssumeRole", "arn:aws:iam::333333333333:role/dns-write", none},
+
+		// Cognito changes a distribution of AWS's own, which has no tags of anyone's. It asks with
+		// this role's credentials, and only then is it allowed.
+		{"let Cognito serve its name", true, "cloudfront:UpdateDistribution", cdnARN, serving},
+		{"let Cognito serve its name, whatever the distribution", true, "cloudfront:UpdateDistribution", noARN, serving},
+		{"let Cognito serve its name, by way of another service", true, "cloudfront:UpdateDistribution", cdnARN, merge(named, keys{"aws:CalledVia": {"cloudformation.amazonaws.com", "cognito-idp.amazonaws.com"}})},
+		{"change an untagged CDN itself because it has a name", false, "cloudfront:UpdateDistribution", cdnARN, named},
+		{"let another service change an untagged CDN because it has a name", false, "cloudfront:UpdateDistribution", cdnARN, merge(named, via("cloudformation.amazonaws.com"))},
+		{"let Cognito change another project's CDN", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, other)},
+		{"let Cognito change another environment's CDN", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, sibling)},
+		{"let Cognito change a CDN that shows only another project", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{"aws:ResourceTag/rdk:project": {"other"}})},
+		{"let Cognito change a CDN that shows only another environment", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{"aws:ResourceTag/rdk:environment": {"prod"}})},
+		{"let Cognito serve a name without having one", false, "cloudfront:UpdateDistribution", cdnARN, merge(serving, keys{firstNameTag: {noName}})},
+		{"let Cognito serve a name without saying whether it has one", false, "cloudfront:UpdateDistribution", cdnARN, via("cognito-idp.amazonaws.com")},
+		{"do more to a CDN because it has a name", false, "cloudfront:DeleteDistribution cloudfront:TagResource cloudfront:AssociateAlias cloudfront:CreateInvalidation", cdnARN, serving},
+
 		// What the generated Terraform does.
 		{"create a function", true, "lambda:CreateFunction lambda:TagResource", fnARN + "acme-dev-api", made},
 		{"change a function", true, "lambda:UpdateFunctionCode lambda:UpdateFunctionConfiguration lambda:DeleteFunction", fnARN + "acme-dev-api", own},
@@ -522,6 +654,10 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"say which web pages may use a bucket", true, "s3:PutBucketCORS s3:GetBucketCORS", bucketARN + "acme-dev-photos", own},
 		{"create a table", true, "dynamodb:CreateTable dynamodb:TagResource", tableARN + "acme-dev-main", made},
 		{"change a table", true, "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable", tableARN + "acme-dev-main", own},
+		{"create a vector bucket", true, "s3vectors:CreateVectorBucket s3vectors:TagResource", vectorARN + "acme-dev-search", made},
+		{"delete a vector bucket, which AWS refuses while it has an index", true, "s3vectors:DeleteVectorBucket", vectorARN + "acme-dev-search", own},
+		{"change a vector bucket's description tag", true, "s3vectors:TagResource", vectorARN + "acme-dev-search", merge(own, purpose)},
+		{"take a tag off a vector bucket", true, "s3vectors:UntagResource", vectorARN + "acme-dev-search", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		// AWS counts the tags in the request for a new parameter (measured, in DD-26's spec).
 		{"publish an address", true, "ssm:PutParameter ssm:AddTagsToResource", publishedARN + "dev/acme/api/url", made},
 		{"change an address", true, "ssm:PutParameter ssm:DeleteParameter", publishedARN + "dev/acme/api/url", own},
@@ -551,6 +687,11 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change which events a queue gets, or end it", true, subscriberChanges, subscriberARN + "acme-dev-reviews-events/b2", own},
 		{"let EventBridge use its role", true, "iam:PassRole", ownRole + "acme-dev-reviews-delivery", keys{"iam:PassedToService": {"events.amazonaws.com"}}},
 		{"have a table's changes in a stream", true, "dynamodb:UpdateTable", tableARN + "acme-dev-main", own},
+		{"read the settings of a secret", true, "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", own},
+		{"create a secret", true, "secretsmanager:CreateSecret secretsmanager:TagResource", secretARN + "acme-dev-push-key", made},
+		{"say that a secret may go", true, "secretsmanager:TagResource", secretARN + "acme-dev-push-key-AbCdEf", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
+		{"take that back, of a secret", true, "secretsmanager:UntagResource", secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
+		{"delete a secret that may go", true, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable, thirtyDays)},
 		{"give a queue to its function", true, "lambda:CreateEventSourceMapping lambda:TagResource", feedARN, merge(made, toOurs)},
 		{"change how its function gets messages", true, "lambda:UpdateEventSourceMapping", feedARN, merge(own, toOurs)},
 		{"take a queue from its function", true, "lambda:DeleteEventSourceMapping", feedARN, merge(own, toOurs)},
@@ -838,8 +979,32 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change another project's table whose name overlaps", false, tableChanges, tableARN + "acme-dev-x-main", other},
 		{"change another environment's table", false, tableChanges, tableARN + "acme-prod-main", sibling},
 
+		// Vector buckets: never an index, whose ARN the bucket's pattern matches too, whichever tags count.
+		{"use, make or delete an index", false, indexUses, vectorARN + "acme-dev-search/index/notes", merge(own, send, ofBucket)},
+		{"tag an index", false, "s3vectors:TagResource s3vectors:UntagResource", vectorARN + "acme-dev-search/index/notes", merge(ofBucket, purpose)},
+		{"see which indexes there are", false, "s3vectors:ListIndexes", vectorARN + "acme-dev-search", merge(own, ofBucket)},
+		{"let someone into a vector bucket, or change what rdk does not", false, "s3vectors:PutVectorBucketPolicy s3vectors:DeleteVectorBucketPolicy s3vectors:PutVectorBucketLogging s3vectors:PutVectorBucketDefaultIndexMode", vectorARN + "acme-dev-search", merge(own, ofBucket)},
+		{"create a vector bucket untagged", false, "s3vectors:CreateVectorBucket", vectorARN + "acme-dev-search", none},
+		{"create a vector bucket with another name", false, "s3vectors:CreateVectorBucket s3vectors:TagResource", vectorARN + "acme-prod-search", made},
+		{"take an untagged vector bucket", false, "s3vectors:TagResource", vectorARN + "acme-dev-search", send},
+		{"delete an untagged vector bucket", false, "s3vectors:DeleteVectorBucket", vectorARN + "acme-dev-search", none},
+		{"delete a vector bucket by its tags alone", false, "s3vectors:DeleteVectorBucket", vectorARN + "payroll", own},
+		{"delete another project's vector bucket whose name overlaps", false, "s3vectors:DeleteVectorBucket", vectorARN + "acme-dev-x-search", other},
+		{"delete another environment's vector bucket", false, "s3vectors:DeleteVectorBucket", vectorARN + "acme-prod-search", sibling},
+
 		// Queues: the settings and never the messages. One goes only once it says that it may.
 		{"touch the messages of a queue", false, messages, queueARN + "acme-dev-jobs", merge(own, deletable)},
+		{"read or set a secret, or say who may", false, secretValues, secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable)},
+		{"delete a secret that does not say it may go", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(own, thirtyDays)},
+		{"delete a secret at once", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable, keys{"secretsmanager:ForceDeleteWithoutRecovery": {"true"}})},
+		{"delete a secret sooner", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(own, deletable, keys{"secretsmanager:RecoveryWindowInDays": {"7"}})},
+		{"delete another project's secret that may go", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-x-key-AbCdEf", merge(other, deletable, thirtyDays)},
+		{"delete another environment's secret that may go", false, "secretsmanager:DeleteSecret", secretARN + "acme-dev-push-key-AbCdEf", merge(sibling, deletable, thirtyDays)},
+		{"delete a secret by its tags alone", false, "secretsmanager:DeleteSecret secretsmanager:TagResource secretsmanager:UntagResource", secretARN + "payroll-AbCdEf", merge(own, deletable, thirtyDays)},
+		{"create a secret untagged", false, "secretsmanager:CreateSecret", secretARN + "acme-dev-push-key", none},
+		{"create a secret with another name", false, "secretsmanager:CreateSecret secretsmanager:TagResource", secretARN + "acme-prod-push-key", made},
+		{"take an untagged secret", false, "secretsmanager:TagResource", secretARN + "acme-dev-push-key-AbCdEf", send},
+		{"change the tags of another project's secret", false, "secretsmanager:TagResource secretsmanager:UntagResource", secretARN + "acme-dev-x-key-AbCdEf", other},
 		{"delete a queue that does not say it may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", own},
 		{"delete a queue that says it may not", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(own, keys{"aws:ResourceTag/rdk:deletable": {"false"}})},
 		{"delete another project's queue that may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-x-jobs", merge(other, deletable)},
@@ -1063,6 +1228,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"other tags", true, "dynamodb:TagResource dynamodb:UntagResource", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"a wrong project tag on a user pool", false, "cognito-idp:CreateUserPool cognito-idp:UpdateUserPool cognito-idp:TagResource", poolARN, merge(own, tags("RequestTag", "other", "dev"))},
 		{"removing a tag of a user pool", false, "cognito-idp:UntagResource", poolARN, merge(own, keys{"aws:TagKeys": {"rdk:project"}})},
+		{"becoming a role that trusts it", false, "sts:AssumeRole", ownRole + "acme-dev-api", none},
+		{"becoming the role that reads a zone elsewhere", false, "sts:AssumeRole", zoneReader, none},
+		{"becoming the one that writes there", true, "sts:AssumeRole", zoneWriter, none},
 		{"the state bucket", false, "s3:DeleteBucket s3:PutBucketPolicy s3:PutBucketAbac s3:TagResource", stateARN, own},
 		{"its state's old versions", false, "s3:DeleteObjectVersion", stateARN + "/acme/dev/terraform.tfstate", none},
 		// Terraform lists the bucket to find its workspaces, and the bootstrap
@@ -1110,7 +1278,7 @@ func TestEveryActionIsTested(t *testing.T) {
 	own = append(own, eventsStatements(t, rolesDoc(t), f)...)
 	own = slices.DeleteFunc(own, func(s map[string]any) bool {
 		sid, _ := s["Sid"].(string)
-		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates", "ReadEvents"}, sid)
+		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadZones", "ReadLiveUpdates", "ReadEvents"}, sid)
 	})
 	statements := append(slices.Clone(own), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
@@ -1207,7 +1375,7 @@ func TestDefaultPolicyNamesMatchTheApplyRole(t *testing.T) {
 		style          naming.Style
 	}{
 		{"lambda:CreateFunction", fnARN, naming.Flat}, {"s3:CreateBucket", bucketARN, naming.Flat},
-		{"dynamodb:CreateTable", tableARN, naming.Flat}, {"iam:CreateRole", strings.TrimSuffix(roleARN, "/") + byDefault(t, "acme", "dev").path, naming.Flat}, {"logs:CreateLogGroup", logARN, naming.Path},
+		{"dynamodb:CreateTable", tableARN, naming.Flat}, {"s3vectors:CreateVectorBucket", vectorARN, naming.Flat}, {"iam:CreateRole", strings.TrimSuffix(roleARN, "/") + byDefault(t, "acme", "dev").path, naming.Flat}, {"logs:CreateLogGroup", logARN, naming.Path},
 	} {
 		name, err := naming.Default{}.NewNamer().Name(naming.NameRequest{
 			Data:  naming.NameData{Project: "acme", Environment: env, Resource: "api"},
@@ -1276,6 +1444,12 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 
 		"ReadUntaggedParts":   "AWS has no tags for an origin access control or a pricing plan",
 		"ChangeUntaggedParts": "the same, and TestThePlansThatCostMoneyAreNobodys has what is not allowed",
+
+		"ReadZones":            "AWS has no conditions on a zone's tags; the zones are the deployment's own",
+		"ChangeOwnNames":       "records have no tags; the exact names hold these",
+		"ProveOwnNames":        "the same",
+		"LetCognitoServeNames": "the distribution is AWS's own, without tags, and it works only through Cognito; guard-rdk denies those with another's",
+		"ReachZones":           "the roles that the deployment file names, each of which has to trust this one",
 	}
 	seen := map[string]bool{}
 	var managed []map[string]any
@@ -1290,7 +1464,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
 		}
 		for _, r := range list(s["Resource"]) {
-			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateLiveUpdates", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts"}, sid) {
+			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateLiveUpdates", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts", "RequestCertificates", "LetCognitoServeNames"}, sid) {
 				t.Errorf("%s allows its actions on everything", sid)
 			}
 		}
@@ -1305,7 +1479,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 				continue // that a tag is not there: this limits further, and compares nothing
 			}
 			for key, v := range block.(map[string]any) {
-				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues, DeleteOwnBuses and DeleteOwnCdns ask for that beside them
+				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues, DeleteOwnSecrets, DeleteOwnBuses and DeleteOwnCdns ask for that beside them
 					both[tag]++
 					if want := map[string]string{TagProject: "${Project}", TagEnvironment: "${Environment}"}[tag]; v != want {
 						t.Errorf("%s compares %s with %v, want %s", sid, key, v, want)
@@ -1344,7 +1518,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("v", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256)}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("v", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256), names{}}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -1380,8 +1554,12 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
 	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.
-	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 7,797.)
-	if total > 7900 {
+	// Domain names (DD-55) took it to 8,200: three denials, of every role but those of zones, and of
+	// others' CDNs, as Cognito needs a permission that has no resource to name. Secrets (DD-61) took it to
+	// 8,801: DeployPolicy had no room for DeleteOwnSecrets, so that is here.
+	// Vector buckets (DD-67) took it to 9,002: an ARN, and four actions written out, as a wildcard would reach indexes.
+	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 9,196.)
+	if total > 9300 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
@@ -1390,16 +1568,20 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// whose name can have 256 characters: 3,801. Live updates (DD-60) took it to 5,368: AWS holds an API, a
 	// namespace and a data source in three ways, and WebPolicy's room is for domain names.
 	// The dashboard (DD-62) took it to 5,824, with a statement of its own, as its ARN has no Region and it has no tags.
+	// DeleteOwnSecrets (DD-61) would take it over the limit, so that is inline.
+	// Vector buckets (DD-67) took it to 5,975: reading them is here, in a statement that was there, as ReadPolicy's room is for what definitions add.
 	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("deploy policy %d", managed)
-	if managed > 5900 {
+	if managed > 6000 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
-	// It began at 2,567. Domain names (W7) are to come here too, with about 2,500.
+	// It began at 2,567. Domain names (DD-55) took it to 4,691, without a name: records and
+	// certificates have no name in their ARN, so each needs its conditions. The rest is for the
+	// names themselves, about four times the length of each: CheckZones counts them.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("web policy %d", web)
-	if web > 3500 {
-		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves less than the 2,500 that domain names need", web)
+	if web > 4800 {
+		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves too little for domain names", web)
 	}
 	// It began at 1,938 (DD-64), all that the three parts of events need. What is new is held by the tags in the
 	// request, which is a statement of its own.
@@ -1411,11 +1593,12 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
-	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Logging in to another project's pool (DD-63) took it to 42,494. Events (DD-64) took it to
-	// 45,086, with no indentation of a list in its key either. The rest of the 51,200 is for what the definitions add: their
-	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45500 {
-		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
+	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
+	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three. Vector
+	// buckets (DD-67) took it to 46,709, and events (DD-64) to 49,847.
+	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
+		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 50,000: is that meant?", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
 	}
@@ -1427,7 +1610,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 33, "0bd515c57e31a7ec10ca559a8ec887b0cd60e03c328186da171095298a41a17b"
+	const version, hash = 34, "02d9be21c25faeb4c2efad6f4f1626de7f8a2d6e4cc6c777fe9d55f3c4d37d6c"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1447,6 +1630,11 @@ func boundaryCases() []policyCase {
 	other := keys{"aws:ResourceTag/rdk:project": {"acme-dev"}, "aws:ResourceTag/rdk:environment": {"x"}}
 	sibling := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}
 	none := keys{}
+	labelled := func(k keys, label string) keys {
+		out := maps.Clone(k)
+		out["secretsmanager:VersionStage"] = []string{label}
+		return out
+	}
 	// lets is the tags of another project's pool, whose test logins are for the projects in value too.
 	lets := func(environment, value string) keys {
 		return keys{"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {environment}, "aws:ResourceTag/rdk:test-logins-for": {value}}
@@ -1456,14 +1644,37 @@ func boundaryCases() []policyCase {
 	const rows = "dynamodb:BatchGetItem dynamodb:BatchWriteItem dynamodb:ConditionCheckItem dynamodb:DeleteItem dynamodb:GetItem dynamodb:PutItem dynamodb:Query dynamodb:UpdateItem"
 	const streams = "dynamodb:GetRecords dynamodb:GetShardIterator dynamodb:DescribeStream"
 	const sends = "events:PutRawEvents"
+	// ofBucket is the tags of the vector bucket that a call is on or that has the index. A function's
+	// index has none of its own.
+	ofBucket := func(project, environment string) keys {
+		return keys{"s3vectors:VectorBucketTag/rdk:project": {project}, "s3vectors:VectorBucketTag/rdk:environment": {environment}}
+	}
+	const index = vectorARN + "acme-dev-search/index/notes"
 	return []policyCase{
 		{"write its logs", true, "logs:CreateLogStream logs:PutLogEvents", logARN + "/acme/dev/api:log-stream:2026/12/25/[$LATEST]0", none},
 		{"send traces", true, "xray:PutTraceSegments xray:PutTelemetryRecords xray:GetSamplingRules xray:GetSamplingTargets xray:GetSamplingStatisticSummaries", "*", none},
 		{"ask for credentials that can do less", true, "sts:GetScopedCredentials", "*", none},
+		{"read numbers, whose they are being no matter", true, "cloudwatch:GetMetricStatistics", "*", none},
+		{"read them in the way that costs from the first, or find out which there are", false, "cloudwatch:GetMetricData cloudwatch:ListMetrics cloudwatch:GetMetricWidgetImage", "*", own},
+		{"change alarms, dashboards or numbers", false, "cloudwatch:PutMetricAlarm cloudwatch:DeleteAlarms cloudwatch:DisableAlarmActions cloudwatch:SetAlarmState cloudwatch:PutDashboard cloudwatch:PutMetricData", "*", own},
 		{"use its buckets' objects", true, objects, bucketARN + "acme-dev-photos/a/b", own},
 		{"list its buckets", true, "s3:ListBucket", bucketARN + "acme-dev-photos", own},
 		{"use a bucket whose tags do not count yet", true, objects, bucketARN + "acme-dev-photos/a", none},
 		{"use the rows of its tables", true, rows, tableARN + "acme-dev-main", own},
+
+		{"make, fill, search and delete the indexes of its vector buckets", true, vectorUses, index, ofBucket("acme", "dev")},
+		{"see which indexes there are", true, "s3vectors:ListIndexes", vectorARN + "acme-dev-search", ofBucket("acme", "dev")},
+		{"use an index of a bucket with no tags", false, vectorUses, index, none},
+		{"use an index by tags of its own", false, vectorUses, index, own},
+		{"use an index of a bucket with one of the tags", false, vectorUses, index, keys{"s3vectors:VectorBucketTag/rdk:project": {"acme"}}},
+		{"use an index of a bucket with the other tag", false, vectorUses, index, keys{"s3vectors:VectorBucketTag/rdk:environment": {"dev"}}},
+		{"use an index of another project's bucket whose name overlaps", false, vectorUses, vectorARN + "acme-dev-x-search/index/notes", ofBucket("acme-dev", "x")},
+		{"use an index of another environment's bucket", false, vectorUses, vectorARN + "acme-prod-search/index/notes", ofBucket("acme", "prod")},
+		{"use an index of a bucket with another name, by its tags alone", false, vectorUses, vectorARN + "payroll/index/notes", ofBucket("acme", "dev")},
+		{"see the indexes of another environment's bucket", false, "s3vectors:ListIndexes", vectorARN + "acme-prod-search", ofBucket("acme", "prod")},
+		{"tag an index", false, "s3vectors:TagResource s3vectors:UntagResource s3vectors:UpdateIndexMode", index, ofBucket("acme", "dev")},
+		{"change a vector bucket, or make or delete one", false, "s3vectors:CreateVectorBucket s3vectors:DeleteVectorBucket s3vectors:TagResource s3vectors:PutVectorBucketPolicy s3vectors:PutVectorBucketLogging s3vectors:PutVectorBucketDefaultIndexMode", vectorARN + "acme-dev-search", ofBucket("acme", "dev")},
+		{"see the vector buckets of the account", false, "s3vectors:ListVectorBuckets", noARN, none},
 
 		{"handle its queues' messages, and send some", true, handle, queueARN + "acme-dev-jobs", own},
 		{"use a queue with no tags", false, handle, queueARN + "acme-dev-jobs", none},
@@ -1473,6 +1684,17 @@ func boundaryCases() []policyCase {
 		{"use another environment's queue", false, handle, queueARN + "acme-prod-jobs", sibling},
 		{"use a queue with another name, by its tags alone", false, handle, queueARN + "payroll", own},
 		{"change a queue, empty it, or move its messages", false, "sqs:SetQueueAttributes sqs:DeleteQueue sqs:TagQueue sqs:PurgeQueue sqs:StartMessageMoveTask sqs:AddPermission", queueARN + "acme-dev-jobs", own},
+
+		{"read its secrets, by the label in use and the one before", true, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSCURRENT")},
+		{"read the value before", true, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSPREVIOUS")},
+		{"read a value with another label", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSPENDING")},
+		{"read a value without a label, or by its id", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", own},
+		{"read a secret with no tags", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(none, "AWSCURRENT")},
+		{"read a secret with one of the tags", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-push-key-AbCdEf", labelled(keys{"aws:ResourceTag/rdk:project": {"acme"}}, "AWSCURRENT")},
+		{"read another project's secret whose name overlaps", false, "secretsmanager:GetSecretValue", secretARN + "acme-dev-x-key-AbCdEf", labelled(other, "AWSCURRENT")},
+		{"read another environment's secret", false, "secretsmanager:GetSecretValue", secretARN + "acme-prod-push-key-AbCdEf", labelled(sibling, "AWSCURRENT")},
+		{"read a secret with another name, by its tags alone", false, "secretsmanager:GetSecretValue", secretARN + "payroll-AbCdEf", labelled(own, "AWSCURRENT")},
+		{"set a secret, or say who may read it", false, strings.TrimPrefix(secretValues, "secretsmanager:GetSecretValue ") + " secretsmanager:DeleteSecret secretsmanager:TagResource", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSCURRENT")},
 
 		// AWS ignores tags for this one (measured), so the name alone holds it.
 		{"send live updates", true, "appsync:EventPublish", namespaceARN + "acme-dev-changes", none},
@@ -1597,6 +1819,87 @@ func TestBoundaryLimitsTheExecutionRoles(t *testing.T) {
 	})
 }
 
+// eachWithEach calls f with every action that the statements or the cases of the boundary have, on every
+// resource of its service and with every tag that a case has. AWS never asks about an action on another
+// service's ARN: its list of actions has the kinds of ARN of each.
+func eachWithEach(statements []map[string]any, f func(request)) {
+	actions := map[string]bool{}
+	type on struct {
+		resource string
+		keys     keys
+	}
+	var places []on
+	for _, s := range statements {
+		for _, a := range list(s["Action"]) {
+			actions[a] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, c := range boundaryCases() {
+		for _, r := range c.requests() {
+			actions[r.action] = true
+			if id := fmt.Sprint(r.resource, r.keys); !seen[id] {
+				seen[id] = true
+				places = append(places, on{r.resource, r.keys})
+			}
+		}
+	}
+	for a := range actions {
+		service, _, _ := strings.Cut(a, ":")
+		for _, p := range places {
+			if arn := strings.Split(p.resource, ":"); len(arn) < 3 || arn[2] == service {
+				f(request{a, p.resource, p.keys})
+			}
+		}
+	}
+}
+
+// UseOwnTagged is one statement for the sake of its length. IAM allows each of its actions on each of
+// its resources. So it may have one resource for each service, and then it allows what a statement
+// for each service would.
+func TestOneStatementAllowsWhatOneForEachServiceWould(t *testing.T) {
+	t.Parallel()
+	together := boundaryStatements(t, byDefault(t, "acme", "dev"))
+	i := slices.IndexFunc(together, func(s map[string]any) bool { return s["Sid"] == "UseOwnTagged" })
+	if i < 0 {
+		t.Fatal("the boundary has no UseOwnTagged")
+	}
+	actions, resources := map[string][]any{}, map[string]string{}
+	for _, a := range list(together[i]["Action"]) {
+		service, _, _ := strings.Cut(a, ":")
+		actions[service] = append(actions[service], a)
+	}
+	for _, r := range list(together[i]["Resource"]) {
+		service := strings.Split(r, ":")[2]
+		if resources[service] != "" || actions[service] == nil {
+			t.Errorf("%s: want one resource for each service that has an action", r)
+		}
+		resources[service] = r
+	}
+	apart := slices.Delete(slices.Clone(together), i, i+1)
+	for service, a := range actions {
+		if resources[service] == "" {
+			t.Errorf("%v has no resource", a)
+		}
+		apart = append(apart, map[string]any{"Effect": "Allow", "Action": a, "Resource": resources[service], "Condition": together[i]["Condition"]})
+	}
+	n, allowed := 0, 0
+	eachWithEach(together, func(r request) {
+		a, d := verdict(t, together, r)
+		a2, d2 := verdict(t, apart, r)
+		if a != a2 || d != d2 {
+			t.Errorf("%s on %s with %v: allowed %v and denied %v, and apart %v and %v", r.action, r.resource, r.keys, a, d, a2, d2)
+		}
+		n++
+		if a && !d {
+			allowed++
+		}
+	})
+	if t.Logf("%d of %d requests are allowed", allowed, n); allowed < 100 {
+		t.Error("that is too few to say anything")
+	}
+}
+
 // The state's bucket can have a name that fits a project's, as its prefix is the
 // deployment's choice. No function may read it: state holds secrets.
 func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
@@ -1620,10 +1923,11 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "user-pool": poolARN, "external-user-pool": poolARN, "event-bus": busARN + "acme-dev-photos"}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "vector-bucket": vectorARN + "acme-dev-photos", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "secret": secretARN + "acme-dev-photos-AbCdEf", "user-pool": poolARN, "external-user-pool": poolARN, "event-bus": busARN + "acme-dev-photos"}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
-	tags := map[string]keys{"dynamodb-table": own, "queue": own, "user-pool": own, "event-bus": own,
+	tags := map[string]keys{"dynamodb-table": own, "queue": own, "secret": own, "user-pool": own, "event-bus": own,
+		"vector-bucket":      {"s3vectors:VectorBucketTag/rdk:project": {"acme"}, "s3vectors:VectorBucketTag/rdk:environment": {"dev"}}, // an index has none
 		"external-user-pool": {"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
 	documents := map[string][]request{"ai-model": {
@@ -1686,9 +1990,20 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 				for _, action := range p.Actions {
 					for _, res := range p.Resources {
 						granted++
-						r := request{action: action, resource: res.Render(func(_, suffix string) string { return arn + suffix }), keys: tags[k.Name()]}
-						if allow, deny := verdict(t, statements, r); !allow || deny {
-							t.Errorf("%s %v grants %s on %s, which the boundary refuses", k.Name(), settings, r.action, r.resource)
+						on := res.Render(func(_, suffix string) string { return arn + suffix })
+						calls := []request{{action: action, resource: on, keys: tags[k.Name()]}}
+						if k.Name() == "secret" { // the boundary asks for the label that the connection's condition has
+							calls = nil
+							for _, label := range p.Condition[0].Keys[0].Values {
+								with := maps.Clone(own)
+								with[p.Condition[0].Keys[0].Name] = []string{label}
+								calls = append(calls, request{action: action, resource: on, keys: with})
+							}
+						}
+						for _, r := range calls {
+							if allow, deny := verdict(t, statements, r); !allow || deny {
+								t.Errorf("%s %v grants %s on %s, which the boundary refuses", k.Name(), settings, r.action, r.resource)
+							}
 						}
 					}
 				}
@@ -1768,7 +2083,10 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 	return out
 }
 
-// IAM takes no more than 6,144 characters, without whitespace, in a managed policy.
+// IAM takes no more than 6,144 characters, without whitespace, in a managed policy. Vector buckets
+// (DD-67) took it from 4,364 to 4,924, with ten actions written out, so that none tags an index or
+// changes a bucket. Events (DD-64) would have taken it to 5,298, and so what has the same condition is
+// one statement since, UseOwnTagged. That took it to 4,535.
 func TestBoundaryFits(t *testing.T) {
 	t.Parallel()
 	b, err := json.Marshal(boundaryStatements(t, longest()))
@@ -1776,7 +2094,7 @@ func TestBoundaryFits(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
-	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 4500 {
+	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5000 {
 		t.Errorf("the boundary is %d characters, close to IAM's 6,144", n)
 	}
 }

@@ -93,16 +93,21 @@ process.exit();
 
 func TestTheStandInKeepsCognitosTimes(t *testing.T) {
 	t.Parallel()
+	runWithLogin(t, map[string][]byte{"test.mjs": []byte(standInTest)})
+}
+
+// runWithLogin runs test.mjs, with these files and the stand-in beside it.
+func runWithLogin(t *testing.T, files map[string][]byte) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal("node is not installed, and the stand-in for the login pages must not pass without a test of it")
 	}
 	dir := t.TempDir()
-	content, err := runtimeFS.ReadFile("runtime/login.mjs")
-	if err != nil {
+	if files["login.mjs"], err = runtimeFS.ReadFile("runtime/login.mjs"); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range map[string][]byte{"login.mjs": content, "test.mjs": []byte(standInTest)} {
+	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil {
 			t.Fatal(err)
 		}

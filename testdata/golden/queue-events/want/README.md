@@ -326,6 +326,11 @@ rdk makes these by itself, in every environment:
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
+  of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
+  and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
+  function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
+  can reach sets nothing off, as it has no visits.
 - A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
   (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
   (`alarm.relay_errors`).
@@ -388,6 +393,9 @@ moves the messages to the queue of waiting events. The relay takes them from the
 aws sqs start-message-move-task --source-arn <the unsent queue's ARN> --destination-arn <the waiting queue's ARN>
 ```
 
+If the cause was a permission, wait some minutes after the change before you do this: AWS can go on refusing for that
+long, and an event with a short `retry_policy` then goes straight back.
+
 What cannot be sent comes back. Read such a message only if you may see the table's data, and then delete it.
 
 A change stays in the table's stream for 24 hours. **If the relay has not read it by then, it gives no event.**
@@ -404,6 +412,9 @@ as `m.Body`, and beside it `m.Event`, `m.Change`, `m.EventID` and `m.HappenedAt`
 sent to the queue in any other way. An event can come twice, with the same `m.EventID`, and events can come in any order.
 
 A new subscriber gets the events from then on. AWS takes 24 changes of a filter in 24 hours.
+
+AWS compares numbers up to 9,007,199,254,740,992. A larger number, or one with more than about 16 digits, passes no
+number test, and nothing says so. Test it in the `refine` of the table's event, which compares all digits.
 
 AWS makes and deletes one subscriber of a bus at a time. The pipeline sees to that. If you run Terraform yourself for a
 change that takes a subscriber away and makes or changes another, add `-parallelism=1`. If AWS still says that the bus is being
@@ -779,7 +790,8 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates, event buses and roles, and
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,
+make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
 boundary and tags.

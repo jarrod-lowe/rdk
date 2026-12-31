@@ -47,7 +47,7 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 			t.Errorf("%s is not %v in the module", name, value)
 		}
 	}
-	for _, name := range append(New().NameInputs(), "description", unknownField, "bucket_domain_name") {
+	for _, name := range append(New().NameInputs(), "description", unknownField, "bucket_domain_name", "alarm_topic", "helper_function") {
 		_, block, ok := strings.Cut(string(b), `variable "`+name+`" {`)
 		if block, _, _ = strings.Cut(block, "\n}"); !ok || strings.Contains(block, "default ") {
 			t.Errorf("the module has no variable %s, or a default that rdk never uses", name)
@@ -72,6 +72,7 @@ func TestNameNeeds(t *testing.T) {
 		{Input: "function_name", Label: "CloudFront function", Namespace: "aws/cloudfront-function/123456789012", Shape: short},
 		{Input: "access_name", Label: "origin access control", Namespace: "aws/cloudfront-origin-access-control/123456789012", Shape: short},
 		{Input: "firewall_name", Label: "firewall", Namespace: "aws/wafv2-global-web-acl/123456789012", Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 101}},
+		{Input: "errors_alarm_name", Label: "alarm for errors", Namespace: "aws/cloudwatch-alarm/123456789012/ap-southeast-2", Qualifier: "errors", Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 255}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)

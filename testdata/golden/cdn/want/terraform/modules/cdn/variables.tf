@@ -45,3 +45,28 @@ variable "deletion_protection" {
   default     = true
   description = "Whether a deployment that would delete the CDN is refused."
 }
+
+variable "errors_alarm_name" {
+  type        = string
+  description = "Name of the alarm for answers in the 500s, as chosen by the naming policy."
+}
+
+variable "alarm" {
+  type = object({
+    errors = optional(number, 5)
+    send   = optional(bool, true)
+  })
+  default     = {}
+  nullable    = false
+  description = "From how many answers in the 500s within 5 minutes there is an alarm, and whether it sends messages."
+}
+
+variable "alarm_topic" {
+  type        = string
+  description = "ARN of the SNS topic that gets a message when an alarm goes off, and when it is over. Empty if there is none, and then an alarm tells nobody."
+}
+
+variable "helper_function" {
+  type        = string
+  description = "Name of rdk's function that reads the numbers of CDNs, which the project has once."
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -152,6 +153,8 @@ type moduleCall struct {
 	Inputs map[string]any
 	// Untagged gives the module the provider without tags, beside the usual one.
 	Untagged bool
+	// Provider is the alias of the one provider that the module gets in place of the usual one.
+	Provider string
 }
 
 // newModuleCall builds a module call, rejecting inputs that would collide with
@@ -177,6 +180,9 @@ func (m moduleCall) MarshalJSON() ([]byte, error) {
 	obj[sourceKey] = m.Source
 	if m.Untagged {
 		obj[providersKey] = map[string]string{"aws": "aws", "aws." + untagged: "aws." + untagged}
+	}
+	if m.Provider != "" {
+		obj[providersKey] = map[string]string{"aws": "aws." + m.Provider}
 	}
 	for name, v := range m.Inputs {
 		obj[name] = v
@@ -294,6 +300,22 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		if u, ok := r.(kind.HelperUser); ok {
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputHelperFunction: "${module." + u.Helper().Call() + "." + helper.Output + "}"}); err != nil {
+				return tfRoot{}, err
+			}
+		}
+		zone, isZone := r.(kind.ZoneKeeper)
+		if isZone {
+			node, _ := graph.Node(d.Name)
+			extra, err := zoneInputs(d, zone, node)
+			if err != nil {
+				return tfRoot{}, err
+			}
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, extra); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		if _, shows := r.(kind.Dashboard); shows {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputShown: shownBy(defs)}); err != nil {
 				return tfRoot{}, err
@@ -304,6 +326,9 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			return tfRoot{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)
 		}
 		_, call.Untagged = r.(kind.UntaggedCreator)
+		if isZone {
+			call.Provider = zoneProvider(d.Name)
+		}
 		if _, tests := r.(kind.DeployTester); tests {
 			tested[d.Name] = "${module." + d.Name + "." + kind.OutputTests + "}"
 		}
@@ -311,6 +336,17 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			opened[d.Name] = "${module." + d.Name + "." + kind.OutputTests + "}"
 		}
 		modules[d.Name] = call
+	}
+	for _, h := range helpersOf(defs) {
+		inputs := roleInputs()
+		for _, in := range helper.NameInputs() {
+			inputs[in] = nameExpression(h.Call(), in)
+		}
+		call, err := newModuleCall(moduleDir(h.Name), inputs)
+		if err != nil {
+			return tfRoot{}, fmt.Errorf("the helper %q: %w", h.Name, err)
+		}
+		modules[h.Call()] = call
 	}
 	if len(opened) > 0 {
 		outputs[pipeline.BrowserTestsOutput] = map[string]any{"value": opened,
@@ -475,18 +511,25 @@ func nameExpression(resource, input string) string {
 // The settings variable is there only when a setting, or a variable of a function,
 // differs between environments. The deployment's repository is there only for tests of a
 // deployment whose role trusts it (trustsRepository). The file always has it, and
-// Terraform leaves out what the type does not have.
+// Terraform leaves out what the type does not have. The same goes for the zones (kind.ZoneKeeper).
 //
 // The variable for the settings of apps is there only if an app has some. It has a default, so that
 // a person can plan without them. Terraform then forgets the last ones.
-func variablesDoc(given settings.Table, tested, appSettings bool) map[string]any {
+func variablesDoc(given settings.Table, tested, zones, appSettings bool) map[string]any {
+	fields := "account=string,region=string,alarm_topic=string"
+	if tested {
+		fields += ",repository=object({owner=string,owner_id=string,name=string,id=string})"
+	}
+	if zones {
+		fields += "," + zonesType
+	}
 	variables := map[string]any{
 		"environment": map[string]any{
 			"type":        "object({name=string,type=string})",
 			"description": "The environment this stack is deployed to, from the file for it in environments/.",
 		},
 		"deployment": map[string]any{
-			"type":        "object({account=string,region=string,alarm_topic=string})",
+			"type":        "object({" + fields + "})",
 			"description": "Where this deployment runs the environment, from the deployment's JSON (rdk-managed/deployments/). The provider refuses any other account.",
 			"validation": []any{
 				map[string]any{
@@ -512,14 +555,17 @@ func variablesDoc(given settings.Table, tested, appSettings bool) map[string]any
 			"description": "Physical names chosen by rdk's naming policy for this environment: resource, module input, then name. Terraform only looks them up, replacing \"{account}\" and \"{region}\" in a name with the deployment's account number and region.",
 		},
 	}
+	deployment, _ := variables["deployment"].(map[string]any)
 	if tested {
-		deployment, _ := variables["deployment"].(map[string]any)
-		deployment["type"] = "object({account=string,region=string,alarm_topic=string,repository=object({owner=string,owner_id=string,name=string,id=string})})"
 		checks, _ := deployment["validation"].([]any)
 		deployment["validation"] = append(checks, map[string]any{
 			"condition":     `${can(regex("^[A-Za-z0-9-]+$", var.deployment.repository.owner)) && can(regex("^[A-Za-z0-9._-]+$", var.deployment.repository.name)) && can(regex("^[0-9]+$", var.deployment.repository.owner_id)) && can(regex("^[0-9]+$", var.deployment.repository.id))}`,
 			"error_message": "The deployment's repository must have an owner, a name and both of GitHub's ids: pass the variables file written from the deployment's JSON (see the README).",
 		})
+	}
+	if zones {
+		checks, _ := deployment["validation"].([]any)
+		deployment["validation"] = append(checks, zonesValidation(), zonesSizeValidation())
 	}
 	if given.Varies() {
 		description := "What the project's policies give to this environment, where it differs between environments: definition, setting, then value."
@@ -551,8 +597,9 @@ func variablesDoc(given settings.Table, tested, appSettings bool) map[string]any
 // only what already does (DD-21), so no module may set one of these itself. The queue kind has
 // another rdk: tag, rdk:deletable, without which the role may not delete a queue (DD-44).
 //
-// The second has no tags, and is otherwise the same: see untagged.
-func providersDoc(project string) map[string]any {
+// The second has no tags, and is otherwise the same: see untagged. Each of zones has one more: see
+// zoneProviderDoc.
+func providersDoc(project string, zones []string) map[string]any {
 	provider := func() map[string]any {
 		return map[string]any{
 			"region":              "${var.deployment.region}",
@@ -565,7 +612,16 @@ func providersDoc(project string) map[string]any {
 		bootstrap.TagEnvironment: "${var.environment.name}",
 	}}}
 	plain["alias"] = untagged
-	return map[string]any{"provider": map[string]any{"aws": []any{tagged, plain}}}
+	providers := []any{tagged, plain}
+	doc := map[string]any{}
+	if len(zones) > 0 {
+		doc["locals"] = zoneLocals(project, zones)
+		for _, zone := range zones {
+			providers = append(providers, zoneProviderDoc(zone))
+		}
+	}
+	doc["provider"] = map[string]any{"aws": providers}
+	return doc
 }
 
 // checkNames confirms that every Named resource has every name input it
@@ -581,6 +637,13 @@ func checkNames(defs []parse.Definition, graph connect.Graph, env naming.Environ
 		for _, in := range inputs {
 			if _, have := names.Get(env.Name, d.Name, in); !have {
 				return fmt.Errorf("%s: internal error: no name for input %q of %q in environment %q", d.File, in, d.Name, env.Name)
+			}
+		}
+	}
+	for _, h := range helpersOf(defs) {
+		for _, in := range helper.NameInputs() {
+			if _, have := names.Get(env.Name, h.Call(), in); !have {
+				return fmt.Errorf("internal error: no name for input %q of the helper %q in environment %q", in, h.Name, env.Name)
 			}
 		}
 	}

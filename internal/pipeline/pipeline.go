@@ -117,6 +117,9 @@ type Spec struct {
 	// TestLoginPools is the names of the definitions of user pools that have test logins, sorted
 	// (DD-49): replace-secrets.sh looks in those.
 	TestLoginPools []string
+	// Secrets is the names of the definitions of secrets, sorted (DD-61): secret.sh and
+	// check-secrets.sh look at those.
+	Secrets []string
 	// PublishedApps is the apps that are published to a bucket, sorted by name (DD-59):
 	// publish.sh does that.
 	PublishedApps []schema.PublishedApp
@@ -241,6 +244,8 @@ type document struct {
 	Fetched []string `json:"fetched,omitempty"`
 	// TestLoginPools too.
 	TestLoginPools []string `json:"test_login_pools,omitempty"`
+	// Secrets too.
+	Secrets []string `json:"secrets,omitempty"`
 	// PublishedApps too.
 	PublishedApps []schema.PublishedApp `json:"published_apps,omitempty"`
 	// BrowserTests too.
@@ -279,7 +284,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:

@@ -51,24 +51,25 @@ func TestTheTemplateWithoutCommentsSaysTheSame(t *testing.T) {
 	}
 }
 
+// The tokens above say nothing of how far in each is, and what they parse to does.
+func TestIndentation(t *testing.T) {
+	t.Parallel()
+	const source = "a:\n  b:\n    # of the item\n    - c: 1\n      d:\n        - x\n        - y\n      e:\n        f: 2\n\n    - g\n  h: >-\n    some\n    text\n# last\ni: 3\n  # end\n"
+	const want = "a:\n b:\n # of the item\n - c: 1\n   d:\n   - x\n   - y\n   e:\n    f: 2\n\n - g\n h: >-\n  some\n  text\n# last\ni: 3\n# end\n"
+	got := string(indentLess([]byte(source)))
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if !reflect.DeepEqual(parseYAML(t, got), parseYAML(t, source)) {
+		t.Error("the two do not parse to the same")
+	}
+}
+
 func TestOnlyCommentsAreRemoved(t *testing.T) {
 	t.Parallel()
 	const source = "# one\na: \"x # y\"\nb: 'z' # after\n  # two\nc: |\n  # text\n  more\nd: >-\n  folded\n  # text\n\n# three\ne: x#y\nf: \"\n  # text\n  \"\n"
 	const want = "a: \"x # y\"\nb: 'z' # after\nc: |\n  # text\n  more\nd: >-\n  folded\n  # text\n\ne: x#y\nf: \"\n  # text\n  \"\n"
 	if got := string(withoutComments([]byte(source))); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestNarrow(t *testing.T) {
-	t.Parallel()
-	const source = "a:\n  b:\n    c:\n      - d: 1\n        e:\n          - f\n          - g: 2\n            h: 3\n      # why\n      - i: 4\n    j: 5\n\n  k:\n    l:\n      m:\n        n: 6\n      o: 7\n"
-	const want = "a:\n  b:\n    c:\n     - d: 1\n       e:\n       - f\n       - g: 2\n         h: 3\n     # why\n     - i: 4\n    j: 5\n\n  k:\n    l:\n     m:\n      n: 6\n     o: 7\n"
-	got := string(narrow([]byte(source)))
-	if got != want {
-		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
-	if !reflect.DeepEqual(parseYAML(t, got), parseYAML(t, source)) {
-		t.Error("the two do not say the same")
 	}
 }

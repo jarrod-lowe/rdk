@@ -115,8 +115,9 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "dashboard", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "userpool"} {
+	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "secret", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		inside, _ := filepath.Glob("../kind/" + kind + "/module/*/*.tf")
 		files = append(files, inside...)
@@ -126,6 +127,9 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, m := range regexp.MustCompile(`(?m)^resource "([a-z0-9_]+)" "([a-z0-9_]+)"`).FindAllStringSubmatch(string(tf), -1) {
+				if ofNames[m[1]] {
+					continue // the script knows these by their type (of_names)
+				}
 				want = append(want, m[1]+"."+m[2])
 			}
 		}
@@ -468,6 +472,40 @@ func TestPlanSummaryWarnsAboutTables(t *testing.T) {
 	}
 }
 
+// AWS keeps no copy of vectors, and refuses to delete a vector bucket that has an index.
+func TestPlanSummaryWarnsAboutVectorBuckets(t *testing.T) {
+	const (
+		deleted = "**Warning:** this deletes or replaces a vector bucket: "
+		bucket  = "`module.search.aws_s3vectors_vector_bucket.this`"
+		custom  = "`module.news.aws_s3vectors_vector_bucket.x`"
+	)
+	for name, c := range map[string]struct {
+		address, actions string
+		want             bool
+	}{
+		"deleted":               {bucket, `"delete"`, true},
+		"replaced":              {bucket, `"delete", "create"`, true},
+		"deleted, a custom one": {custom, `"delete"`, true},
+		"another change":        {bucket, `"update"`, false},
+		"new":                   {bucket, `"create"`, false},
+		"forgotten":             {bucket, `"forget"`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {"news": {"source": "../../terraform/news"}}}`)
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+strings.Trim(c.address, "`")+`", "type": "aws_s3vectors_vector_bucket", "change": {"actions": [`+c.actions+`], "before": {"vector_bucket_name": "hunter2"}}}]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if strings.Contains(out, deleted+c.address+". While it has an index, AWS refuses that") != c.want || strings.Contains(out, deleted) != c.want {
+				t.Errorf("want a warning: %v\n%s", c.want, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one bucket
+		})
+	}
+}
+
 // The address of a CDN goes with it. The pipeline goes by the same tag as for a queue.
 func TestPlanSummaryWarnsAboutCDNs(t *testing.T) {
 	const (
@@ -511,6 +549,36 @@ func TestPlanSummaryWarnsAboutCDNs(t *testing.T) {
 			}
 			mustNotContain(t, "summary", out, "hunter2", dataWarning)
 		})
+	}
+}
+
+// A secret goes with its value. The pipeline goes by the same tag as for a queue, and the rest of
+// what counts as losing protection is tested there.
+func TestPlanSummaryWarnsAboutSecrets(t *testing.T) {
+	const (
+		address = "`module.push-key.aws_secretsmanager_secret.this`"
+		deleted = "**Warning:** this deletes or replaces a secret, with its value: " + address + "."
+		loses   = "**Warning:** this turns off the deletion protection of a secret, or may do so."
+		on, off = `{"name": "hunter2", "tags_all": {"Purpose": "hunter2"}}`, `{"name": "hunter2", "tags_all": {"rdk:deletable": "true"}}`
+	)
+	for name, c := range map[string]struct {
+		change                string
+		wantDeleted, wantLoss bool
+	}{
+		"deleted":        {`"actions": ["delete"], "before": ` + off + `, "after": null`, true, false},
+		"replaced":       {`"actions": ["delete", "create"], "before": ` + on + `, "after": ` + on, true, false},
+		"protection off": {`"actions": ["update"], "before": ` + on + `, "after": ` + off, false, true},
+		"another change": {`"actions": ["update"], "before": ` + on + `, "after": ` + on, false, false},
+		"new":            {`"actions": ["create"], "before": null, "after": ` + on, false, false},
+	} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", `{"module": {"push-key": {"source": "../../terraform/push-key"}}}`)
+		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+			`{"resource_changes": [{"address": "`+strings.Trim(address, "`")+`", "type": "aws_secretsmanager_secret", "change": {`+c.change+`}}]}`))
+		if code != 0 || strings.Contains(out, deleted) != c.wantDeleted || strings.Contains(out, loses) != c.wantLoss {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
+		mustNotContain(t, name, out, "hunter2", dataWarning)
 	}
 }
 

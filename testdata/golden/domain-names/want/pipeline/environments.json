@@ -1,0 +1,65 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "dev",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "02d9be21c25faeb4c2efad6f4f1626de7f8a2d6e4cc6c777fe9d55f3c4d37d6c",
+      "roles_version": 34,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary",
+      "parameter_path": "/demo/dev/",
+      "published_path": "/published/dev/",
+      "project_published_path": "/published/dev/demo/"
+    },
+    {
+      "name": "prod",
+      "type": "prod",
+      "account_name": "workloads-prod",
+      "state_key": "demo/prod/terraform.tfstate",
+      "stack": "demo-prod-rdk-bootstrap",
+      "roles_template_sha256": "02d9be21c25faeb4c2efad6f4f1626de7f8a2d6e4cc6c777fe9d55f3c4d37d6c",
+      "roles_version": 34,
+      "plan_role": "demo-prod-rdk-plan",
+      "apply_role": "demo-prod-rdk-apply",
+      "role_path": "/rdk/demo/prod/",
+      "role_boundary": "demo-prod-rdk-boundary",
+      "parameter_path": "/demo/prod/",
+      "published_path": "/published/prod/",
+      "project_published_path": "/published/prod/demo/"
+    },
+    {
+      "name": "test",
+      "type": "stage",
+      "account_name": "workloads-dev",
+      "state_key": "demo/test/terraform.tfstate",
+      "stack": "demo-test-rdk-bootstrap",
+      "roles_template_sha256": "02d9be21c25faeb4c2efad6f4f1626de7f8a2d6e4cc6c777fe9d55f3c4d37d6c",
+      "roles_version": 34,
+      "plan_role": "demo-test-rdk-plan",
+      "apply_role": "demo-test-rdk-apply",
+      "role_path": "/rdk/demo/test/",
+      "role_boundary": "demo-test-rdk-boundary",
+      "parameter_path": "/demo/test/",
+      "published_path": "/published/test/",
+      "project_published_path": "/published/test/demo/"
+    }
+  ],
+  "all": [
+    "dev",
+    "prod",
+    "test"
+  ],
+  "first_wave": [
+    "dev",
+    "test"
+  ],
+  "production": [
+    "prod"
+  ]
+}

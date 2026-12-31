@@ -1,0 +1,3 @@
+kind: dns-zone
+name: spare
+description: A domain that nothing uses yet
