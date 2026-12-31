@@ -785,6 +785,8 @@ A trial and the live test in AWS passed on 31 December 2026. The live test did n
 - **All subscribers deleted without `-parallelism=1`.** If that works, `apply.sh` need not be so slow when a whole project goes (9 minutes for 47 things).
 - **The alarms for a relay that is behind, and for one that crashes.**
 - **An event of over 1,000,000 bytes,** which leaves a note and an alarm.
+- **A table's `filter` for one exact number that is very large or very small.** AWS compares the text of the number there, and rdk writes all its digits. If DynamoDB
+  sends an exponent (`1E-100`), the filter never passes. `refine` compares the numbers themselves.
 - **The pipeline on GitHub.** The test applied the Terraform by hand.
 - **The boundary with `UseOwnTagged`,** which put five statements in one after the test. A test in the repository finds that it allows the same.
 
