@@ -119,7 +119,8 @@ In the Sandbox, with one `route53` and one `by-role` zone. Mostly AWS Config's r
 
 ## IPv6
 
-Built on 31 December 2026, after the live test above, and not yet tried in AWS **[M]**.
+Built on 31 December 2026, after the live test above, and tried in AWS the same evening **[M]**: a live name changed in place, in 38 seconds of Terraform (30 of them for the new record), and
+answered every call meanwhile, one each second. It kept its certificate, its A record and all its tags. Six of Route 53's health checkers then got a 200 at its IPv6 address.
 
 - **The name is `dualstack`** (`ip_address_type`). [AWS changes that in place][ipname], and so does Terraform's provider, which waits until the name is ready again.
 - **AWS's own address stays with IPv4.** [A name need not have the same type as its API][ipname], so the name answers over IPv6 without a change there.
