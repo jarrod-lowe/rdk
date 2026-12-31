@@ -79,7 +79,7 @@ The plan in a pull request warns when a bucket:
 
 - **The lock is added in place.** The bucket is not replaced, and its files stay without a lock.
 - **It is for the whole bucket**, as S3 has no default for a folder.
-- **Links for uploads should sign a checksum.** AWS's documentation says that an upload with a lock needs `Content-MD5` or a checksum.
+- **Links for uploads should sign a checksum.** S3 refuses an upload to a bucket with a lock that has neither `Content-MD5` nor a checksum, also of a part (seen in the live test). The plan of a new lock warns of it.
 - **The profiles of connections stay as they are**, and none can change a file's lock.
 
 ## The live test

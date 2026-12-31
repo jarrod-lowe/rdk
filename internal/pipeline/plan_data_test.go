@@ -726,6 +726,8 @@ func TestPlanSummaryWarnsOfLocks(t *testing.T) {
 		"new":             {change(create, "null", lock("GOVERNANCE", 1)), "", map[string]string{permanent: " (1 day, governance)."}},
 		"new, and strict": {change(create, "null", lock("COMPLIANCE", 3650)), "", map[string]string{permanent: " (3650 days, compliance).", strict: " (3650 days)."}},
 		"in years":        {change(create, "null", `{"rule": [{"default_retention": [{"mode": "GOVERNANCE", "days": null, "years": 2}]}]}`), "", map[string]string{permanent: " (730 days, governance)."}},
+		// The provider's state has zero days for a lock in years, and not null.
+		"in years, gone":  {change(gone, `{"rule": [{"default_retention": [{"mode": "GOVERNANCE", "days": 0, "years": 2}]}]}`, "null"), "", map[string]string{weaker: " (no lock)."}},
 		"longer":          {change(update, lock("GOVERNANCE", 1), lock("GOVERNANCE", 30)), "", nil},
 		"shorter":         {change(update, lock("GOVERNANCE", 30), lock("GOVERNANCE", 1)), "", map[string]string{weaker: " (from 30 days to 1 day)."}},
 		"now strict":      {change(update, lock("GOVERNANCE", 30), lock("COMPLIANCE", 30)), "", map[string]string{strict: " (30 days)."}},

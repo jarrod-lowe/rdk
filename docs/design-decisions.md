@@ -3638,7 +3638,10 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 - **A wrong number of days in compliance mode cannot be put right** for a file that has it.
 - **`versions: false` after a lock was removed** is not caught by `rdk apply`, which does not know what was deployed. S3 refuses it, and the deployment fails.
 - **Letting one function delete locked files** is a later step. It cannot work in compliance mode.
-- **Not tested in AWS yet:** any of this.
+- **An upload without a checksum is refused** once a bucket has a lock (seen in AWS, with signed links, for a whole file and for a part). So a link that was signed without one stops
+  working. rdk signs no links, so all it can do is say so, in the plan and in the README.
+- **Tested in AWS on 31 December 2026,** with a lock of one day: adding it to a bucket in use, both modes, the refusals, upload links, and turning it off again. Not tested: a lock of more than two days, a
+  file after its lock has ended, and the S3 console.
 
 ---
 

@@ -159,7 +159,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
       | "`\(.address | shown_address)`"];
   # What the locks of buckets are for new files, before and after: no days is no lock.
   def locks:
-    def lock: (([objects | .rule[]? | .default_retention[]?])[0] // {}) | {mode: (.mode // "" | ascii_downcase), days: (.days // ((.years // 0) * 365))};
+    def lock: (([objects | .rule[]? | .default_retention[]?])[0] // {}) | {mode: (.mode // "" | ascii_downcase), days: (if (.days // 0) > 0 then .days else (.years // 0) * 365 end)};
     [.resource_changes[]? | select(.type == "aws_s3_bucket_object_lock_configuration" and (.change.actions | index("create") or index("update") or index("delete")))
       | {shown: "`\(.address | shown_address)`", bucket: (.change.before // {} | .bucket), gone: (.change.actions | index("create") or index("update") | not),
          from: (.change.before | lock), to: (.change.after | lock),
@@ -307,7 +307,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
           (if ($shorter | length) > 0 then "**Warning:** this keeps logs for a shorter time, or may do so. Logs that are older than the new time are deleted: \($shorter | listed).\n" else empty end),
           (if ($sooner | length) > 0 then "**Warning:** this removes files from a bucket sooner than now, or may do so. S3 also deletes those that are already older than the new time: \($sooner | listed).\n" else empty end),
           (if ($paused | length) > 0 then "**Warning:** this pauses the versions of a bucket, or may do so. A file that is then replaced or deleted is gone at once, and the old versions there are stay until their time: \($paused | listed).\n" else empty end),
-          (if ($locked | length) > 0 then "**Warning:** this locks the new files of a bucket, and that is permanent: S3 never lets the bucket turn off versions again. The number of days can change later, but not for a file that is there: \($locked | listed).\n" else empty end),
+          (if ($locked | length) > 0 then "**Warning:** this locks the new files of a bucket, and that is permanent: S3 never lets the bucket turn off versions again. The number of days can change later, but not for a file that is there. S3 also refuses every upload without a checksum from then on, such as with a signed link that has none: \($locked | listed).\n" else empty end),
           (if ($strict | length) > 0 then "**Warning:** nobody can delete a new file of this bucket for good before its days are over, not even an administrator, and nothing can shorten that afterwards. Check the number of days: \($strict | listed).\n" else empty end),
           (if ($unlocked | length) > 0 then "**Warning:** this locks the new files of a bucket for a shorter time than now, or less strictly, or no longer, or may do so. Files that are there keep their lock: \($unlocked | listed).\n" else empty end),
           (if ($logs_deleted | length) > 0 then "**Warning:** this deletes log groups, with all the logs in them: \($logs_deleted | listed).\n" else empty end),

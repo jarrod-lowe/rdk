@@ -367,8 +367,9 @@ A bucket asks for it with `lock_policy: keep-safe`. With nothing said, the mode 
 - **A plain delete still works.** It hides the file, and the locked version stays. In the S3 console, **Show versions** has it.
 - **Only new files are locked**, and the lock is for the whole bucket. Keep files that must go sooner in a bucket of their own.
 - **Old versions stay until their lock ends**, even if a retention has fewer days. `rdk apply` warns of that.
-- **Sign a checksum into upload links.** S3 asks for one with each upload to a bucket with a lock. The AWS SDKs send one with an
-  ordinary upload.
+- **Sign a checksum into upload links.** A bucket with a lock refuses every upload without a `Content-MD5` or an
+  `x-amz-checksum-` header, also of a part of a file. So links that work today can stop working when a bucket gets a lock.
+  The AWS SDKs send one with an ordinary upload.
 
 The plan in the pull request warns of a new lock, of `compliance` with its days, and of a lock that goes or gets weaker.
 
