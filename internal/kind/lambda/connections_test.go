@@ -27,9 +27,9 @@ func render(t *testing.T, effects ...offer.Effect) []offer.Rendered {
 	return out
 }
 
-func TestIsAConsumerWithPrincipalAndKeyValue(t *testing.T) {
+func TestWhatAFunctionCanReceive(t *testing.T) {
 	k := New()
-	if got, want := k.Capabilities(), []offer.Capability{offer.Principal, offer.KeyValue}; !reflect.DeepEqual(got, want) {
+	if got, want := k.Capabilities(), []offer.Capability{offer.Principal, offer.KeyValue, offer.Secret}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Capabilities = %v, want %v", got, want)
 	}
 }

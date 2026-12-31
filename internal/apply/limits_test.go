@@ -242,6 +242,32 @@ func TestLimitsWithATable(t *testing.T) {
 	}
 }
 
+// A limit holds a caller to an index of their own. One that names no vector bucket lets nothing of
+// it through.
+func TestLimitsWithAVectorBucket(t *testing.T) {
+	run := func(allow string) (string, error) {
+		m := limitedRepo(t, map[string]string{"rdk/dev.yaml": devYAML,
+			"rdk/files.yaml":  strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  search: [{ profile: search }]\n", 1) + allow,
+			"rdk/search.yaml": "kind: vector-bucket\nname: search\ndescription: d\n"})
+		if _, err := applyLimits(m); err != nil {
+			return "", err
+		}
+		b, err := m.ReadFile("rdk-managed/lambda/files/limits/limits.go")
+		return string(b), err
+	}
+	limits, err := run("")
+	if err != nil || strings.Contains(limits, "s3vectors") {
+		t.Errorf("a limit must let nothing of the vector bucket through: %v\n%s", err, limits)
+	}
+	limits, err = run("      search: [{ profile: search, index: \"${user}\" }]\n")
+	const want = `"Action":["s3vectors:GetIndex","s3vectors:GetVectors","s3vectors:ListVectors","s3vectors:QueryVectors"],"Resource":"${env:SEARCH_VECTOR_BUCKET_ARN}/index/${user}"}`
+	if err != nil || !strings.Contains(limits, want) {
+		t.Errorf("limits.go lacks %s: %v\n%s", want, err, limits)
+	}
+	_, err = run("      search: [{ profile: list-indexes }]\n")
+	wantCodes(t, err, diag.CodeLimitTargetCannotNarrow)
+}
+
 // Every limit of a function that uses a model lets it, and AWS's limit on a policy counts that.
 func TestLimitsWithAModel(t *testing.T) {
 	const model = "kind: ai-model\nname: haiku\ndescription: d\nmodel: au.anthropic.claude-haiku-4-5-20251001-v1:0\n"

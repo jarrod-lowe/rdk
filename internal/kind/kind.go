@@ -7,11 +7,14 @@ package kind
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -290,6 +293,66 @@ func AlarmsOf(k Kind, attrs map[string]any) bool {
 	return ok && a.MakesAlarms(attrs)
 }
 
+// InputHelperFunction is the module input of a HelperUser that receives the function's name. The spine fills it.
+const InputHelperFunction = "helper_function"
+
+// HelperUser is an optional capability of a Resource: its module needs a function of rdk's own, which
+// the project has once, for all the definitions that need it (DD-65). The root calls the function's
+// module beside theirs, so it comes with the first of them and goes with the last.
+type HelperUser interface {
+	Resource
+	Helper() helper.Helper
+}
+
+// HelpersOf is the helpers that definitions of these kinds need, each once, sorted by name.
+func HelpersOf(kinds []Kind) []helper.Helper {
+	var out []helper.Helper
+	for _, k := range kinds {
+		if u, ok := k.(HelperUser); ok {
+			out = append(out, u.Helper())
+		}
+	}
+	slices.SortFunc(out, func(a, b helper.Helper) int { return strings.Compare(a.Name, b.Name) })
+	return slices.CompactFunc(out, func(a, b helper.Helper) bool { return a.Name == b.Name })
+}
+
+// The module inputs that the spine fills for a ZoneKeeper, and the outputs that the module of a
+// DomainUser has for it. The two inputs with records are apart as a name's address is known only
+// once its certificate is proved: in one input they would be a cycle.
+const (
+	// InputZone is the zone in this environment: an object with its type, zone_id and names, from
+	// the deployment.
+	InputZone = "zone"
+	// InputAsked is the names that are asked for, as a list. It is the same in every environment.
+	InputAsked = "asked"
+	// InputProofs and InputAddresses are, by the name asked for, the DomainUser's two outputs.
+	InputProofs    = "proofs"
+	InputAddresses = "addresses"
+	// OutputDomainProof is the record that proves the certificate, as an object with a name, a
+	// type and a value, and OutputDomainAddress what the name leads to, with a target and its
+	// zone_id. Both are null without a domain.
+	OutputDomainProof   = "domain_proof"
+	OutputDomainAddress = "domain_address"
+)
+
+// ZoneKeeper is an optional capability of an Offerer that is a Resource: its definitions are zones
+// of domain names (DD-55). Its module makes every record, and gets a provider of its own, as the
+// zone can be in another account.
+type ZoneKeeper interface {
+	Resource
+	Offerer
+	// AskedName is the name that a connection with these settings asks for.
+	AskedName(settings map[string]any) string
+}
+
+// DomainUser is what a Consumer with the capability offer.DomainName has to be: its module makes
+// the certificate, in the Region where it is needed, and has the two outputs for the records.
+type DomainUser interface {
+	Consumer
+	Resource
+	DomainUse() offer.DomainUse
+}
+
 // OutputDashboard is the output of a Shown's module. It is an object with alarms, a list of the ARNs of
 // all its alarms, and lines, a map from the name of a graph to a list of the module's lines in it.
 // Each line has the namespace, metric and dimensions of a metric, its region, and a part if the
@@ -469,6 +532,27 @@ type ConnectionChecker interface {
 	Target
 	// consumer is what the one that connects can receive, as for Effects.
 	CheckConnection(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError
+}
+
+// LimitEntryChecker is an optional capability of a Target: it refuses settings that are right for a
+// connection, and wrong in a limit (DD-37), as no value of the caller could narrow them. The
+// resolver calls it before Effects. The error's Field is within the entry, and its Code must be
+// registered, as for ConnectionChecker.
+type LimitEntryChecker interface {
+	Target
+	CheckLimitEntry(settings map[string]any) *schema.FieldError
+}
+
+// CodeForConsumer is an optional capability of a Target: a function that connects to it gets code
+// for that, which this kind writes and not the function's own (DD-61).
+type CodeForConsumer interface {
+	Target
+	// GenerateForConsumer emits the code for one function, once: targets are all of this kind that
+	// it connects to, in the graph's order.
+	GenerateForConsumer(function string, targets []emit.Connected, ctx emit.Context, out emit.Emitter) error
+	// ConsumerGoRequires is the modules that this code imports directly. A project with no
+	// function that connects to the kind is not asked for them.
+	ConsumerGoRequires() []emit.GoRequire
 }
 
 // OfferOf is what a definition of kind k with these attributes offers. ok is false
