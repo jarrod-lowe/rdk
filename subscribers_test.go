@@ -38,6 +38,31 @@ func (f *fakeSubscribers) seen() (calls []string, refused int) {
 	return calls, refused
 }
 
+// tags is the tags of each subscriber, by its ARN.
+func (f *fakeSubscribers) tags() map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for arn, is := range f.subscribers {
+		b, _ := json.Marshal(is["Tags"])
+		out[arn] = string(b)
+	}
+	return out
+}
+
+// withoutTags is all else of all of them, as JSON.
+func (f *fakeSubscribers) withoutTags() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]jsonMap{}
+	for arn, is := range f.subscribers {
+		out[arn] = maps.Clone(is)
+		delete(out[arn], "Tags")
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
 func (f *fakeSubscribers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	_, action, ok := strings.Cut(r.Header.Get("X-Amz-Target"), "CloudApiService.")
@@ -130,6 +155,9 @@ func (f *fakeSubscribers) call(action string, in jsonMap) (jsonMap, string) {
 			path := strings.Split(strings.TrimPrefix(text(p["path"]), "/"), "/")
 			if list, ok := is[path[0]].([]any); ok && len(path) == 2 && p["op"] == "add" {
 				is[path[0]] = slices.Insert(list, int(path[1][0]-'0'), p["value"])
+				continue
+			} else if ok && len(path) == 2 && p["op"] == "remove" {
+				is[path[0]] = slices.Delete(list, int(path[1][0]-'0'), int(path[1][0]-'0')+1)
 				continue
 			}
 			var at any = is
@@ -253,7 +281,9 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 		{"another set", map[string][]string{"a": {"1"}, "bb": {"1"}, "d": {"1"}}, []string{"-parallelism=1"}, []string{"deleted " + c, "deleted " + b0, "made " + a, "made " + d}, false, ""},
 		{"classifications", map[string][]string{"a": {"1"}, "bb": {"1"}, "d": {"1"}}, nil, []string{"changed " + a, "changed demo-dev-bb-events-0", "changed " + d}, false, "internal"},
 		{"another classification", map[string][]string{"a": {"1"}, "bb": {"1"}, "d": {"1"}}, nil, []string{"changed " + a, "changed demo-dev-bb-events-0", "changed " + d}, false, "protected"},
+		{"no classifications again", map[string][]string{"a": {"1"}, "bb": {"1"}, "d": {"1"}}, nil, []string{"changed " + a, "changed demo-dev-bb-events-0", "changed " + d}, false, ""},
 	} {
+		before := fake.withoutTags()
 		writeFiles(t, dir, map[string]string{"main.tf.json": subscribersOf(t, s.queues, s.classification)})
 		if i == 0 {
 			initTerraform(t, tf, dir)
@@ -272,6 +302,18 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 		if !slices.Equal(calls, s.calls) {
 			t.Errorf("%s: AWS got\n%v\nand not\n%v", s.name, calls, s.calls)
 		}
+		if strings.Contains(s.name, "classification") && fake.withoutTags() != before {
+			t.Errorf("%s: more than the tags changed: %s\nand before\n%s", s.name, fake.withoutTags(), before)
+		}
+		for name, tags := range fake.tags() {
+			want := `{"Key":"rdk:environment","Value":"dev"},{"Key":"rdk:project","Value":"demo"}]`
+			if s.classification != "" {
+				want = `{"Key":"rdk:classification","Value":"` + s.classification + `"},` + want
+			}
+			if tags != "["+want {
+				t.Errorf("%s: the tags of %s are %s", s.name, name, tags)
+			}
+		}
 		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
@@ -280,8 +322,7 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 	fake.mu.Lock()
 	for _, is := range fake.subscribers {
 		attributes, _ := json.Marshal(is["InvokeConfiguration"])
-		tags, _ := json.Marshal(is["Tags"])
-		if !strings.Contains(string(attributes), `"change":{"DataType":"String","StringValue":"{% $events.Metadata.change %}"}`) || string(tags) != `[{"Key":"rdk:classification","Value":"protected"},{"Key":"rdk:environment","Value":"dev"},{"Key":"rdk:project","Value":"demo"}]` || is["Transformer"] != nil {
+		if !strings.Contains(string(attributes), `"change":{"DataType":"String","StringValue":"{% $events.Metadata.change %}"}`) || is["Transformer"] != nil {
 			t.Errorf("%v", is)
 		}
 	}
