@@ -223,12 +223,14 @@ value in a definition comes before a default.
 - `main`: `capacity.mode` is on-demand in every environment (rdk's default)
 - `main`: `capacity.max_read_units` is 1000 in every environment (capacity `small`, from `rdk/tables.yaml`, by a default)
 - `main`: `capacity.max_write_units` is 500 in `dev`, unlimited in `prod`, 500 in `stage` (capacity `small`, from `rdk/tables.yaml`, by a default)
+- `main`: `backup.days` is none in `dev`, 7 in `prod`, 7 in `stage` (backup `personal-data`, from `rdk/tables.yaml`, by a default)
 - `main`: `deletion_protection` is false in `dev` (a default, from `rdk/tables.yaml`), true in `prod` (rdk's default), true in `stage` (rdk's default)
 - `sessions`: `capacity.mode` is on-demand in `dev`, provisioned in `prod`, on-demand in `stage` (capacity `steady`, from `rdk/tables.yaml`)
 - `sessions`: `capacity.max_read_units` is 12000 in `dev` (rdk's default), not used in `prod` (capacity.mode is provisioned), 12000 in `stage` (rdk's default)
 - `sessions`: `capacity.max_write_units` is 4000 in `dev` (rdk's default), not used in `prod` (capacity.mode is provisioned), 4000 in `stage` (rdk's default)
 - `sessions`: `capacity.read_units` is not used in `dev` (capacity.mode is on-demand), 20 in `prod` (capacity `steady`, from `rdk/tables.yaml`), not used in `stage` (capacity.mode is on-demand)
 - `sessions`: `capacity.write_units` is not used in `dev` (capacity.mode is on-demand), 10 in `prod` (capacity `steady`, from `rdk/tables.yaml`), not used in `stage` (capacity.mode is on-demand)
+- `sessions`: `backup.days` is 1 in every environment (backup `brief`, from `rdk/tables.yaml`)
 - `sessions`: `deletion_protection` is false in every environment (from `rdk/sessions.yaml`)
 
 ## Alarms
@@ -686,7 +688,7 @@ project and environment, and tagged for them. Without `permissions` that is only
 - CloudWatch log groups
 - S3 buckets, with their settings, such as notifications
 - S3 vector buckets, but not the indexes in them
-- DynamoDB tables, with their expiry, but not their backups
+- DynamoDB tables, with their expiry and point-in-time backups, but no way to copy or restore one
 - SQS queues, and the event source mappings that give their messages to this environment's
   functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`
 - CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin

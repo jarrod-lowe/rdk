@@ -856,6 +856,7 @@ Resources:
         - dynamodb:DeleteTable
         - dynamodb:TagResource
         - dynamodb:UntagResource
+        - dynamodb:UpdateContinuousBackups
         - dynamodb:UpdateTable
         - dynamodb:UpdateTimeToLive
         - lambda:*
@@ -1302,7 +1303,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "33"
+  Value: "34"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1316,13 +1317,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "362901e96c528904db5b7e584c14e53c00817a5efd0a78fbd4dd7706258ea489"
+  Value: "d5059bd6dbeb276662ed87c04f990d76c196e26ebcf0ef0e4b7af05443b65b40"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "0fffa5f3ce732bd8b28bf18a66447e4b5bd40438c06f5e2591df49d771ce9e04"
+  Value: "c3b21ddfa7f08d3f2692b88f3c78a5e6498221f476f044aa2b1b620c9415db6c"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

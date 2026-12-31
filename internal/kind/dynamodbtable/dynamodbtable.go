@@ -79,6 +79,10 @@ func (Kind) Schema() schema.Kind {
 				Description: "How the table is paid for, and how fast it can be read and written, by a name that a policy of yours defines. The default is a policy's. " +
 					"Without one the table is on-demand in every environment: AWS charges for what is read and written, up to a rate that stops runaway code.",
 				Example: "small"},
+			{Name: backupField, Type: schema.IdentifierType, Entry: backup,
+				Description: "How long the table's backups go back, by a name that a policy of yours defines. The default is a policy's. " +
+					"With the default policy, an administrator can restore the table to any second of the last 35 days, in every environment.",
+				Example: "personal-data"},
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
 				Description: "Whether AWS refuses to delete the table. Default true. To delete a table, set this to false and deploy, and then remove the definition and deploy again. All rows go with it.",
 				Example:     "false"},
@@ -118,12 +122,12 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 
 // ModuleCall maps definition attrs to module inputs. The mapping is identity except for
 // the name, which the root module fills from the naming policy's answer (kind.Named), and
-// the name of a policy's entry: internal/settings gives the module what that says. The
+// the names of a policy's entries: internal/settings gives the module what those say. The
 // module has rdk's own values for what nobody says.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
-		if k != "name" && k != capacityField {
+		if k != "name" && k != capacityField && k != backupField {
 			inputs[k] = v
 		}
 	}

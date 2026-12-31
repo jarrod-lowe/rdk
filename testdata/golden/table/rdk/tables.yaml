@@ -1,6 +1,6 @@
 kind: policy/dynamodb-table
 name: tables
-description: How tables are paid for
+description: How tables are paid for, and backed up
 capacity:
   small:
     max_read_units: { default: 1000 }
@@ -9,6 +9,12 @@ capacity:
     mode: { default: on-demand, prod: provisioned }
     read_units: { prod: 20 }
     write_units: { prod: 10 }
+backup:
+  personal-data:
+    days: { default: 7, dev: none }
+  brief:
+    days: { default: 1 }
 defaults:
   capacity: { default: small }
+  backup: { default: personal-data }
   deletion_protection: { dev: false }

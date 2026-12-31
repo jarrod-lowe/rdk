@@ -1050,7 +1050,8 @@ Resources:
               #
               # Of DynamoDB's actions, only what Terraform calls. A write of a row can
               # return the old one, and an export, a restore or a table's own policy are
-              # ways around ReadPolicy too (DD-40).
+              # ways around ReadPolicy too (DD-40). UpdateContinuousBackups turns backups on and
+              # off, which IAM cannot tell apart, and reads none (DD-75).
               #
               # Of parameters, only what the project publishes (DD-43), in its own path. AWS counts
               # the tags in the request for a new one (measured).
@@ -1092,6 +1093,7 @@ Resources:
                   - dynamodb:DeleteTable
                   - dynamodb:TagResource
                   - dynamodb:UntagResource
+                  - dynamodb:UpdateContinuousBackups
                   - dynamodb:UpdateTable
                   - dynamodb:UpdateTimeToLive
                   - lambda:*
@@ -1650,7 +1652,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "33"
+    Value: "34"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

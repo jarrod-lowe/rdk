@@ -842,6 +842,7 @@ Resources:
         - dynamodb:DeleteTable
         - dynamodb:TagResource
         - dynamodb:UntagResource
+        - dynamodb:UpdateContinuousBackups
         - dynamodb:UpdateTable
         - dynamodb:UpdateTimeToLive
         - lambda:*
@@ -1305,7 +1306,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "33"
+  Value: "34"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1319,7 +1320,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "4a1f353344ee7a3d64cc6eef74100ddc21417223a75648e7dbbd295161b03f59"
+  Value: "e7d2bfcfe7ef6df4a4b41f1d2f5714e370b99142b770b6045d8e6ede885c87ba"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1327,6 +1328,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "0fffa5f3ce732bd8b28bf18a66447e4b5bd40438c06f5e2591df49d771ce9e04"
+  Value: "c3b21ddfa7f08d3f2692b88f3c78a5e6498221f476f044aa2b1b620c9415db6c"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

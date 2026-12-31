@@ -828,6 +828,7 @@ Resources:
         - dynamodb:DeleteTable
         - dynamodb:TagResource
         - dynamodb:UntagResource
+        - dynamodb:UpdateContinuousBackups
         - dynamodb:UpdateTable
         - dynamodb:UpdateTimeToLive
         - lambda:*
@@ -1243,7 +1244,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "33"
+  Value: "34"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1257,4 +1258,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "0fffa5f3ce732bd8b28bf18a66447e4b5bd40438c06f5e2591df49d771ce9e04"
+  Value: "c3b21ddfa7f08d3f2692b88f3c78a5e6498221f476f044aa2b1b620c9415db6c"

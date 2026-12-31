@@ -229,7 +229,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- CloudWatch log groups\n")
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
 			b.WriteString("- S3 vector buckets, but not the indexes in them\n")
-			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
+			b.WriteString("- DynamoDB tables, with their expiry and point-in-time backups, but no way to copy or restore one\n")
 			b.WriteString("- SQS queues, and the event source mappings that give their messages to this environment's\n  functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin\n  access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")

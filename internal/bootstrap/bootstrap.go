@@ -135,9 +135,10 @@ func hashOf(b []byte) string {
 // 26's know nothing of domain names: no certificate, no record and no role that reaches a zone
 // elsewhere (DD-55). Version 29's can neither make a secret nor let a function read one (DD-61).
 // Version 30's boundary refuses rdk's own function the numbers of CDNs (DD-65). Version 32's can
-// neither make a vector bucket nor let a function use one (DD-67). Nothing here has the numbers from
+// neither make a vector bucket nor let a function use one (DD-67). Version 33's cannot turn on
+// a table's backups (DD-75). Nothing here has the numbers from
 // 18 to 22, 24, 27, 28 and 31.
-const RolesVersion = 33
+const RolesVersion = 34
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
