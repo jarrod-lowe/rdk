@@ -3446,6 +3446,57 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
 - The rest is in the [backlog](backlog.md#events-what-is-left).
 
+## DD-70 — Schedules
+
+**Decision (the user's, 2026-12-31).** `kind: schedule` starts something at set times, with Amazon EventBridge Scheduler. It connects to queues, which get a
+message, and to functions, which get a run. The design is `docs/superpowers/specs/2026-12-31-schedule-design.md`.
+
+```yaml
+kind: schedule
+name: daily-sweep
+description: Finds anything that was missed
+time: "03:30"
+time_zone: Pacific/Auckland
+connections:
+  jobs:
+    - message: { task: daily-sweep, due: "${due_at}" }
+```
+
+- **What starts is under `connections`,** as for a queue's function (DD-71). A schedule can have several, and each is a schedule of its own in AWS, so that
+  one which fails does not hold up the others.
+- **A schedule may start a function directly, and `rdk apply` warns of it.** A run that fails three times is then lost. rdk puts no queue in between by itself:
+  whoever wants one adds it.
+- **The queue makes the offer, and it depends on who connects** (`kind.ConsumerOfferer`). To a function it offers `profile: send` and values. To a schedule, which can only send
+  one message (`offer.SendsMessage`), it offers `message`. So a function cannot set a `message`, and a schedule cannot choose a profile.
+- **No cron in a definition.** `time` with days, or `every`. `every` has to divide an hour or a day, and becomes a cron expression in UTC and not a rate. A
+  rate counts from when the schedule was made, which is another time in each environment.
+- **A time that the clocks skip is refused.** AWS would not run it on that day, and says so nowhere. rdk looks at each day of the schedule in the ten years from 2027. The years are written in the
+  code, so that the same definition gets the same answer tomorrow (DD-1).
+- **rdk has its own copy of the time zones** (IANA's 2026c, 408 KB). Go's `time.LoadLocation` takes the computer's copy first, and even `time/tzdata` is only its last resort. Two computers could
+  then disagree. So rdk reads the file itself.
+- **A time zone is the name of a place, or `UTC`.** An offset and a name such as `EST` have no summer time.
+- **`${due_at}` is all that a message can have filled in.** A text that looks like one of AWS's own keywords is refused, as AWS would replace it.
+- **AWS keeps trying for 24 hours,** and one alarm for each definition counts what it could not start (`policy/schedule`, DD-47). Only a group of schedules has numbers and tags, so each definition
+  has one group.
+- **One role for each definition.** It can start those functions and send to those queues, and nothing else. Only the definition's own group can use it.
+- **An error or a panic goes to Lambda as an error,** and rdk's code does not catch it as it does for a queue. Else AWS would not try again, and the function's alarm would not go off.
+- **`EventsPolicy` has the permissions** (DD-64), and `RolesVersion` is 37. The numbers between are for other changes. The policy has 2,924 of 6,144 characters at the longest names,
+  where it had 1,938. The apply role's own policy has 7,823 of 10,240, and the plan role's 3,923. The boundary did not change: it allowed a role to start functions and send to queues already.
+- **`roles.yaml` is indented by one space for every level,** and not only for the deep ones (DD-62, DD-64). With schedules, rdk's test project that asks for the most
+  permissions had 948 bytes more than the 51,200. Now it has 1,582 left. Without a repository's own statements the file has 44,413, where it had 45,086. It says the same, which a test checks.
+
+**Not chosen.** EventBridge's older scheduled rules, which know no time zones. A queue that rdk makes by itself between a schedule and a function. `profile: send` with a `message` beside
+it, as each consumer could then set half of what is there.
+
+**Residual risk / still open.**
+
+- **It has not been in AWS yet.** The design lists what its live test has to show.
+- **A schedule has no tags,** only its group. So the group's name alone holds the apply role: it can change the schedules in another project's group whose name begins with this environment's.
+  It cannot change or delete that group, nor give a schedule a role that is not this environment's.
+- **AWS's copy of the time zones may be another than rdk's,** for some weeks after a country changes its rules. An rdk release brings the newer one.
+- **Nothing tells of a schedule that AWS never tried to run.**
+- The rest is in the [backlog](backlog.md#schedules-what-is-left).
+
 ## DD-71 — A queue connects to its function
 
 **Decision (the user's, 2026-12-31).** A queue names its function under `connections`, as every other use of another resource is named (DD-6). What is

@@ -325,7 +325,7 @@ failure, which goes to the environment's topic as the others do (DD-47). Policie
 **Open questions.**
 
 - Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
-- What runs them: a function on a schedule, or CloudWatch Synthetics, which charges for each run and calls its tests canaries.
+- What runs them: a function on a schedule (DD-70), or CloudWatch Synthetics, which charges for each run and calls its tests canaries.
   That is another thing from the canary deployments below.
 - Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
   its counts, and cleared away.
@@ -477,9 +477,6 @@ what keeps failing. Not done:
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
 - **Delay (R24) and pausing (R25).** For events from a table (R20), see [Events](#events-what-is-left).
-- **A schedule that calls a function** (R23). It would connect to the function as a queue does (DD-71), as `nightly: [{}]`, with nothing that has to be set
-  (`kind.FunctionConnector`).
-- **A function that serves a queue and something else**, such as a schedule.
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
   `kms:Decrypt`. SQS's default encryption needs neither.
@@ -493,6 +490,16 @@ For a queue in custom Terraform, or a change to the kind:
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
 
+## Schedules: what is left
+
+`kind: schedule` (DD-70) starts functions and sends messages to queues. Not done:
+
+- **Event buses as targets** (DD-64).
+- **Cron expressions, days 29 to 31, particular months, and times that come once.**
+- **Pausing by hand** that a deployment does not undo. `enabled: false` in the definition is the lasting way.
+- **An alarm for a schedule that AWS never tried to run.** That belongs with the [tests in production](#in-prod-testing-tests-that-run-all-the-time), which would see that the work was not done.
+- **Newer time zones without a new rdk.** rdk's copy is in `internal/kind/schedule/zoneinfo/`, and someone has to renew it when IANA has a release. Nothing reminds them yet.
+
 ## CDNs: what is left
 
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
@@ -505,7 +512,7 @@ For a queue in custom Terraform, or a change to the kind:
 
 ## Alarms: what is left
 
-Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions log. Not done:
+Alarms (DD-47, DD-58) are for queues, functions, APIs and schedules, and for what functions log. Not done:
 
 - **A second Region, for a CDN.** A `cdn` (DD-54) has none yet. They have to be in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
   its own Region. So an environment would name a second topic, in that Region, in a field beside `alarm_topic`. rdk would make neither, so it needs no stack there (DD-58). Each module knows only the topic that it is given.
@@ -516,7 +523,7 @@ Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions
 
 ## The dashboard: what is left
 
-`kind: dashboard` (DD-62) shows the alarms, APIs, functions, queues and tables of one project. Not done:
+`kind: dashboard` (DD-62) shows the alarms, APIs, functions, queues, schedules and tables of one project. Not done:
 
 - **CDNs (W17)**, as above.
 - **Graphs of `live-updates`** (DD-60), such as messages sent and pages that listen. Only their alarm is there.
@@ -715,8 +722,8 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 45,086 (DD-64) of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
-  for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
+- **Room in the roles' template.** It is at 44,413 (DD-70) of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
+  for. Less indentation has made room three times, and there is hardly any left to take away. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## Events: what is left
 
