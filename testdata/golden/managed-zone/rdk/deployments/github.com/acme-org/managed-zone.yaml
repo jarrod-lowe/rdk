@@ -1,0 +1,27 @@
+github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  accounts:
+    workloads-dev: "123456789012"
+    workloads-prod: "210987654321"
+environments:
+  # These two share the zone, as they have one account and one domain.
+  dev:
+    region: ap-southeast-2
+    alarm_topic: arn:aws:sns:ap-southeast-2:123456789012:on-call
+    dns_zones:
+      main: { type: managed, domain: dev.example.com }
+  test:
+    region: ap-southeast-2
+    alarm_topic: arn:aws:sns:ap-southeast-2:123456789012:on-call
+    dns_zones:
+      main:
+        type: managed
+        domain: dev.example.com
+        names: { login: login-test.dev.example.com }
+  prod:
+    region: ap-southeast-2
+    alarm_topic: arn:aws:sns:ap-southeast-2:210987654321:on-call
+    dns_zones:
+      main: { type: managed, domain: example.com }

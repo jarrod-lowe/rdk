@@ -107,6 +107,12 @@ exit 0
 	}
 }
 
+// withoutTagsHome is a file without the Region where AWS keeps the tags of Route 53's zones, which nobody
+// chooses (DD-77).
+func withoutTagsHome(content string) string {
+	return strings.ReplaceAll(content, "local region=us-east-1 ", "")
+}
+
 // TestBootstrapTreeHoldsNoDeploymentData: the bootstrap directories are named
 // by account name and hold no deployment data at all: no account number,
 // region, repository, id, reviewer or state prefix is in any file under
@@ -122,6 +128,7 @@ func TestBootstrapTreeHoldsNoDeploymentData(t *testing.T) {
 				t.Fatalf("only %d files checked", len(want))
 			}
 			for rel, content := range want {
+				content = withoutTagsHome(content)
 				for _, v := range slices.Concat(accounts, regions, others) {
 					if strings.Contains(content, v) || strings.Contains(rel, v) {
 						t.Errorf("%s holds %s", rel, v)
