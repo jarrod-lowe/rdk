@@ -1,0 +1,6 @@
+# It uses the table whose events it handles: the queue, the function and the table make a ring, and Terraform none.
+kind: lambda
+name: review
+description: Asks somebody to look at an order, and marks it
+connections:
+  orders: [{ profile: read-write }]

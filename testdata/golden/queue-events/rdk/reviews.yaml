@@ -1,0 +1,11 @@
+kind: queue
+name: reviews
+description: Orders that a person should look at
+function: review
+message: { type: OrderToReview }
+connections:
+  events:
+    - events: [order-needs-review]
+      filter: # which events this queue gets
+        total:
+          now: [{ above: 200 }]

@@ -43,6 +43,17 @@ type Message[T any] struct {
 	SentAt time.Time
 	// Try is 1 the first time, and one more each time after that.
 	Try int
+
+	// The rest is for an event that came from an event bus. In a message that was sent to the queue in
+	// any other way, all of them are empty.
+
+	// Event is the event's name, and Change what happened to the row that it is about: added, changed,
+	// removed or expired.
+	Event, Change string
+	// EventID is the same each time that this event comes, also if it is sent again from the bus. ID is not.
+	EventID string
+	// HappenedAt is when the row changed.
+	HappenedAt time.Time
 }
 
 // Route is how the messages of one queue are handled. To and Limited make one.
@@ -57,7 +68,7 @@ func To[T any](method func(context.Context, Message[T]) error) Route {
 		if err != nil {
 			return err
 		}
-		return method(ctx, Message[T]{body, raw.ID, raw.SentAt, raw.Try})
+		return method(ctx, Message[T]{body, raw.ID, raw.SentAt, raw.Try, raw.Event, raw.Change, raw.EventID, raw.HappenedAt})
 	}}
 }
 
@@ -141,6 +152,7 @@ func (d *Dispatcher) Handle(ctx context.Context, event events.SQSEvent) (events.
 func (d *Dispatcher) one(ctx context.Context, record events.SQSMessage) bool {
 	message := Message[string]{Body: record.Body, ID: record.MessageId, SentAt: sentAt(record)}
 	message.Try, _ = strconv.Atoi(record.Attributes["ApproximateReceiveCount"])
+	message.Event, message.Change, message.EventID, message.HappenedAt = eventOf(record)
 	name := record.EventSourceARN[strings.LastIndexByte(record.EventSourceARN, ':')+1:]
 	q, ok := d.queues[name]
 	if !ok {
@@ -188,6 +200,24 @@ func call(ctx context.Context, log *slog.Logger, route Route, message Message[st
 		log.ErrorContext(ctx, "the message failed: the method returned an error", "error", fmt.Sprint(err))
 	}
 	return false
+}
+
+// eventOf is what the subscriber (the module's subscriber/) puts beside an event. Without all of it, or with a time that is none,
+// the message is not from there, and it is empty.
+func eventOf(record events.SQSMessage) (event, change, id string, at time.Time) {
+	var is [4]string
+	for i, name := range []string{"event", "change", "id", "time"} {
+		a := record.MessageAttributes[name]
+		if a.StringValue == nil || *a.StringValue == "" {
+			return "", "", "", time.Time{}
+		}
+		is[i] = *a.StringValue
+	}
+	at, err := time.Parse(time.RFC3339, is[3])
+	if err != nil {
+		return "", "", "", time.Time{}
+	}
+	return is[0], is[1], is[2], at.UTC()
 }
 
 func sentAt(record events.SQSMessage) time.Time {

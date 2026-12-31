@@ -176,6 +176,9 @@ func isPool(kind string) bool { return kind == poolKind || kind == externaluserp
 // TargetKinds is what the tests can connect to: the site, and a login to use on it.
 func (Kind) TargetKinds() []string { return []string{siteKind, externaluserpool.Name, poolKind} }
 
+// NeedsConnection marks a definition without one as a mistake.
+func (Kind) NeedsConnection() {}
+
 // Capabilities lists what the tests can receive: the address of a site, and a login with the
 // permissions that getting a token of it takes.
 func (Kind) Capabilities() []offer.Capability {

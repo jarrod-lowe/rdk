@@ -35,6 +35,8 @@ type Context struct {
 // Connected is the other end of a connection, as the resolver checked it.
 type Connected struct {
 	Target, Kind string
+	// Entry is which of the entries for the target it is, from 0.
+	Entry int
 	// Attrs are the target's, with what its document says, and Settings the connection's.
 	Attrs, Settings map[string]any
 }

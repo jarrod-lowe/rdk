@@ -21,8 +21,10 @@ func offerProblems(kinds []Kind) []string {
 		if !ok {
 			continue
 		}
-		if err := o.Offer().Validate(); err != nil {
-			out = append(out, k.Name()+": "+err.Error())
+		for _, offers := range OffersOf(o) {
+			if err := offers.Validate(); err != nil {
+				out = append(out, k.Name()+": "+err.Error())
+			}
 		}
 	}
 	return out
@@ -102,7 +104,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"cdn":                 {true, true},
 		"dashboard":           {false, false},
 		"deploy-tests":        {false, true},
-		"dynamodb-table":      {true, false},
+		"dynamodb-table":      {true, true},
 		"vector-bucket":       {true, false},
 		"http-api":            {true, true},
 		"s3-bucket":           {true, false},
@@ -114,8 +116,8 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-addresses":  {true, false},
 		"external-api":        {true, false},
 		"external-user-pool":  {true, false},
-		"queue":               {true, false},
-		"event-bus":           {false, false},
+		"queue":               {true, true},
+		"event-bus":           {true, false},
 		"secret":              {true, false},
 		"live-updates":        {true, false},
 	} {

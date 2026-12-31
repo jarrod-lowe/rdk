@@ -37,6 +37,7 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	if err != nil {
 		return Explanation{}, warnings, err
 	}
+	defs = connect.WithConnections(defs, kind.Lookup)
 	d, err := find(defs, dir, name)
 	if err != nil {
 		return Explanation{}, warnings, err

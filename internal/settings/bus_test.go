@@ -6,6 +6,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
@@ -66,5 +68,63 @@ func TestTheRetriesOfABusAreChecked(t *testing.T) {
 		if len(ds) != 1 || ds[0].Code != tt.want[0] || ds[0].Field != tt.want[1] || (tt.want[2] != "" && ds[0].Hint != tt.want[2]) {
 			t.Errorf("%s: %+v", name, ds)
 		}
+	}
+}
+
+// A table's events ask for entries of the policy about the bus.
+func TestTheSettingsOfATablesEvents(t *testing.T) {
+	policy := busPolicy(m{
+		"retries":  m{"short": m{"keep_trying_minutes": m{"default": 60, "prod": 90}}, "usual": m{"keep_trying_minutes": m{"default": 600}}},
+		"alarms":   m{"calm": m{"waiting_minutes": m{"default": 45}}},
+		"defaults": m{"retry": m{"default": "usual"}},
+	})
+	table := func(alarm, retry string) parse.Definition {
+		event := func(name string, more m) m {
+			out := m{"event": name, "on": []string{"added"}, "reshape": m{"id": "${new.id}"}}
+			for k, v := range more {
+				if v != "" {
+					out[k] = v
+				}
+			}
+			return out
+		}
+		attrs := dynamodbtable.New().WithConnections(m{"name": "orders", "partition_key": "PK"}, []emit.Connected{
+			{Target: "events", Kind: "event-bus", Entry: 0, Settings: event("a", m{"retry_policy": retry})},
+			{Target: "events", Kind: "event-bus", Entry: 1, Settings: event("b", m{"alarm_policy": alarm})},
+		})
+		return parse.Definition{Kind: "dynamodb-table", Name: "orders", File: "orders.yaml", Attrs: attrs}
+	}
+	envs := []parse.Definition{env("dev", "dev"), env("live", "prod"), busDef(m{})}
+	got, ds := Resolve(append([]parse.Definition{policy, table("calm", "short")}, envs...))
+	if len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	said := map[string]any{}
+	for _, s := range got.All("orders") {
+		said[s.Name] = s.In["live"].Value
+	}
+	for name, want := range map[string]any{"retries.events/a.keep_trying_minutes": 90, "retries.events/b.keep_trying_minutes": 600, "alarm.waiting_minutes": 45, "alarm.behind_minutes": 15, "alarm.unsent": 1} {
+		if said[name] != want {
+			t.Errorf("%s is %v, want %v", name, said[name], want)
+		}
+	}
+	for field, d := range map[string]parse.Definition{
+		"connections.events[0].retry_policy": table("", "shrot"),
+		"connections.events[1].alarm_policy": table("clam", ""),
+	} {
+		_, ds := Resolve(append([]parse.Definition{policy, d}, envs...))
+		if len(ds) != 1 || ds[0].Code != diag.CodePolicyEntryUnknown || ds[0].File != "orders.yaml" || ds[0].Field != field {
+			t.Errorf("%s: %+v", field, ds)
+		}
+	}
+	// A table that sends nothing has none of them.
+	got, ds = Resolve(append([]parse.Definition{policy, {Kind: "dynamodb-table", Name: "orders", File: "orders.yaml", Attrs: m{"name": "orders"}}}, envs...))
+	for _, s := range got.All("orders") {
+		if s.Path[0] == "retries" || s.Path[0] == "alarm" {
+			t.Errorf("%s, of a table without events", s.Name)
+		}
+	}
+	if len(ds) > 0 {
+		t.Error(ds)
 	}
 }

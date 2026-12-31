@@ -458,6 +458,81 @@ var tableModuleTests = map[string]string{
     condition     = aws_dynamodb_table.this.tags.Purpose == var.description
     error_message = "a description that AWS takes was changed: ${aws_dynamodb_table.this.tags.Purpose}"
   }`),
+	"silent.tftest.hcl": tableTest(`description = "Rows"`, `
+  assert {
+    condition     = aws_dynamodb_table.this.stream_enabled == false && length(aws_lambda_function.relay) + length(aws_sqs_queue.waiting) + length(aws_iam_role.relay) + length(output.dashboard.alarms) == 0
+    error_message = "a table that sends nothing has a stream or a relay"
+  }`),
+	"relay.zip": "not really a zip",
+	"events.tftest.hcl": applied(relayTest("", `
+  assert {
+    condition     = aws_dynamodb_table.this.stream_enabled && aws_dynamodb_table.this.stream_view_type == "NEW_AND_OLD_IMAGES"
+    error_message = "the table has no stream with both copies"
+  }
+  assert {
+    condition     = aws_iam_role.relay[0].permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev" && aws_iam_role.relay[0].path == "/teams/dev/"
+    error_message = "the role is not one that the apply role can make: ${aws_iam_role.relay[0].permissions_boundary}"
+  }
+  assert {
+    condition     = toset(flatten([for s in data.aws_iam_policy_document.relay[0].statement : s.actions if contains(s.resources, "*")])) == toset(["dynamodb:ListStreams"])
+    error_message = "something other than ListStreams is allowed on everything"
+  }
+  assert {
+    condition     = one([for s in data.aws_iam_policy_document.relay[0].statement : s if contains(s.actions, "events:PutRawEvents")]).resources == toset(values(var.buses))
+    error_message = "the relay cannot send to its two buses, or to more"
+  }
+  assert {
+    condition     = !anytrue([for s in data.aws_iam_policy_document.relay[0].statement : anytrue([for a in s.actions : contains(["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:PutItem"], a)])])
+    error_message = "the relay can use the table"
+  }
+  assert {
+    condition     = aws_lambda_function.relay[0].environment[0].variables == tomap({ BUSES = jsonencode(var.buses), KEEP_TRYING = "{}", WAITING_QUEUE = aws_sqs_queue.waiting[0].url, UNSENT_QUEUE = aws_sqs_queue.unsent[0].url })
+    error_message = "the relay's variables are ${jsonencode(aws_lambda_function.relay[0].environment[0].variables)}"
+  }
+  assert {
+    condition     = toset([for f in one(aws_lambda_event_source_mapping.stream[0].filter_criteria).filter : f.pattern]) == toset(var.relay.filters)
+    error_message = "the filters are not there"
+  }
+  assert {
+    condition     = aws_lambda_event_source_mapping.stream[0].starting_position == "TRIM_HORIZON" && aws_lambda_event_source_mapping.stream[0].maximum_retry_attempts == -1 && aws_lambda_event_source_mapping.stream[0].maximum_record_age_in_seconds == -1 && aws_lambda_event_source_mapping.stream[0].bisect_batch_on_function_error && contains(aws_lambda_event_source_mapping.stream[0].function_response_types, "ReportBatchItemFailures") && contains(aws_lambda_event_source_mapping.waiting[0].function_response_types, "ReportBatchItemFailures")
+    error_message = "a change can be given up"
+  }
+  assert {
+    condition     = alltrue([for q in [aws_sqs_queue.waiting[0], aws_sqs_queue.unsent[0]] : q.message_retention_seconds == 1209600 && q.max_message_size == 1048576 && q.tags["rdk:deletable"] == "true"])
+    error_message = "a queue does not keep each event for 14 days, or cannot be deleted"
+  }
+  assert {
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.waiting[0].redrive_policy).maxReceiveCount > 27
+    error_message = "SQS gives up before the relay does"
+  }
+  assert {
+    condition     = alltrue([for a in [aws_cloudwatch_metric_alarm.unsent[0], aws_cloudwatch_metric_alarm.waiting[0], aws_cloudwatch_metric_alarm.behind[0], aws_cloudwatch_metric_alarm.relay_errors[0]] : a.alarm_actions == toset([var.alarm_topic]) && a.ok_actions == toset([var.alarm_topic]) && a.actions_enabled && length(a.alarm_description) < 1024])
+    error_message = "an alarm tells nobody"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.behind[0].threshold == 900000 && aws_cloudwatch_metric_alarm.waiting[0].evaluation_periods == 15 && length(output.dashboard.alarms) == 4
+    error_message = "the limits are not the default ones, or the dashboard lacks an alarm"
+  }`)),
+	"events-policy.tftest.hcl": applied(relayTest(`
+    retries = { "events/a" = { keep_trying_minutes = 60 }, "other/b" = { keep_trying_minutes = 1440 } }
+    alarm   = { unsent = 3, waiting_minutes = 60, behind_minutes = 1, relay_errors = 5, send = false }`, `
+  assert {
+    condition     = aws_lambda_function.relay[0].environment[0].variables["KEEP_TRYING"] == jsonencode({ "events/a" = 60 })
+    error_message = "the relay does not try for as long as the policy says: ${aws_lambda_function.relay[0].environment[0].variables["KEEP_TRYING"]}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.unsent[0].threshold == 3 && aws_cloudwatch_metric_alarm.waiting[0].evaluation_periods == 60 && aws_cloudwatch_metric_alarm.behind[0].threshold == 60000 && aws_cloudwatch_metric_alarm.relay_errors[0].threshold == 5
+    error_message = "the limits are not the policy's"
+  }
+  assert {
+    condition     = !anytrue([for a in [aws_cloudwatch_metric_alarm.unsent[0], aws_cloudwatch_metric_alarm.waiting[0], aws_cloudwatch_metric_alarm.behind[0], aws_cloudwatch_metric_alarm.relay_errors[0]] : a.actions_enabled])
+    error_message = "an alarm sends messages that nobody wants"
+  }`)),
+	"every-change.tftest.hcl": applied(strings.Replace(relayTest("", `
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.stream[0].filter_criteria) == 0
+    error_message = "there is an empty filter"
+  }`), `filters = ["{\"a\":1}", "{\"b\":2}"]`, "filters = []", 1)),
 	"unlimited.tftest.hcl": tableTest(`
     description = "@,!"
     capacity    = { max_read_units = "unlimited", max_write_units = "500" }`, `
@@ -474,6 +549,55 @@ var tableModuleTests = map[string]string{
     condition     = aws_dynamodb_table.this.tags.Purpose == join("", [for i in range(256) : "é"])
     error_message = "the tag is not cut at 256 characters"
   }`),
+}
+
+// tableRelay is a table that sends two events, to two buses.
+const tableRelay = `
+    description = "Orders"
+    relay_names = ` + relayNamesInput + `
+    relay       = { events = ["events/a", "other/b"], filters = ["{\"a\":1}", "{\"b\":2}"], zip_path = "relay.zip" }
+    buses       = { events = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/1", other = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-other/1" }
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"`
+
+// relayMocks is for command = apply, which also shows that Terraform can order it all, and then
+// delete it.
+const relayMocks = `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_dynamodb_table" {
+    defaults = { stream_arn = "arn:aws-cn:dynamodb:cn-north-1:123456789012:table/demo-dev-main/stream/x" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::123456789012:role/teams/dev/demo-dev-main-relay" }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-main-relay" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/main/relay" }
+  }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws-cn:sqs:cn-north-1:123456789012:queue", url = "https://sqs.example/queue" }
+  }
+}
+`
+
+func relayTest(variables, asserts string) string {
+	return relayMocks + strings.Replace(tableTest(tableRelay+variables, asserts), "mock_provider \"aws\" {}", "", 1)
+}
+
+func applied(test string) string {
+	return strings.Replace(test, "command = plan", "command = apply", 1)
 }
 
 func tableTest(variables, asserts string) string {
@@ -1380,7 +1504,76 @@ const aFunction = `
     function_role_name       = "demo-dev-worker"
     function_timeout_seconds = 60`
 
+const someEvents = `
+    events = {
+      "events/0" = { bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N0", data = "D0" }
+      "events/1" = { bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N1" }
+    }
+    event_names = {
+      role = "demo-dev-jobs-delivery", undelivered = "demo-dev-jobs-undelivered", undelivered_alarm = "demo-dev-jobs-undelivered", unrecorded_alarm = "demo-dev-jobs-unrecorded"
+      "events/0" = "demo-dev-jobs-events-0", "events/1" = "demo-dev-jobs-events-1"
+    }
+    subscribers = {
+      "events/0" = "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-events-0/s1"
+      "events/1" = "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-events-1/s2"
+    }
+    retries            = { "events/0" = { keep_trying_minutes = 60 } }
+    alarm              = { undelivered = 3 }
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"`
+
 var queueModuleTests = map[string]string{
+	"events.tftest.hcl": queueTest(someEvents, `
+  assert {
+    condition     = aws_iam_role.delivery[0].permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev" && aws_iam_role.delivery[0].path == "/teams/dev/" && aws_iam_role.delivery[0].name == "demo-dev-jobs-delivery"
+    error_message = "the role is not one that the apply role can make"
+  }
+  assert {
+    condition     = one(one(data.aws_iam_policy_document.delivery_trust[0].statement).principals).identifiers == toset(["events.amazonaws.com"])
+    error_message = "something else could use the role"
+  }
+  assert {
+    condition = jsonencode({ for c in one(data.aws_iam_policy_document.delivery_trust[0].statement).condition : "${c.test} ${c.variable}" => sort(c.values) }) == jsonencode({
+      "StringEquals aws:SourceAccount" = ["123456789012"]
+      "ArnLike aws:SourceArn"          = [for n in ["events-0", "events-1", "replay"] : "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-${n}/*"]
+    })
+    error_message = "the role is not only for this queue's subscribers"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.delivery[0].statement).actions == toset(["sqs:SendMessage"]) && one(data.aws_iam_policy_document.delivery[0].statement).resources == toset([aws_sqs_queue.this.arn, aws_sqs_queue.undelivered[0].arn])
+    error_message = "the role may do more than send to the two queues"
+  }
+  assert {
+    condition     = aws_sqs_queue.undelivered[0].name == "demo-dev-jobs-undelivered" && aws_sqs_queue.undelivered[0].message_retention_seconds == 1209600 && aws_sqs_queue.undelivered[0].sqs_managed_sse_enabled && aws_sqs_queue.undelivered[0].tags["rdk:deletable"] == "true"
+    error_message = "the queue of records does not have its name, 14 days, encryption and leave to be deleted"
+  }
+  assert {
+    condition = output.subscriptions["events/0"] == {
+      name  = "demo-dev-jobs-events-0", bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N0", data = "D0"
+      queue = aws_sqs_queue.this.arn, undelivered = aws_sqs_queue.undelivered[0].arn, role = aws_iam_role.delivery[0].arn, keep_trying_minutes = 60
+    } && output.subscriptions["events/1"].keep_trying_minutes == 1440 && output.subscriptions["events/1"].data == null
+    error_message = "a subscriber is not told what it needs: ${jsonencode(output.subscriptions)}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.undelivered[0].dimensions == tomap({ QueueName = "demo-dev-jobs-undelivered" }) && aws_cloudwatch_metric_alarm.undelivered[0].threshold == 3 && aws_cloudwatch_metric_alarm.undelivered[0].treat_missing_data == "ignore" && strcontains(aws_cloudwatch_metric_alarm.undelivered[0].alarm_description, "3 events or more did not reach")
+    error_message = "the alarm is not about three records"
+  }
+  assert {
+    condition = { for q in aws_cloudwatch_metric_alarm.unrecorded[0].metric_query : q.id => one(q.metric[*].dimensions) if length(q.metric) > 0 } == {
+      s0 = tomap({ EventBus = "demo-dev-events/b1", Subscriber = "demo-dev-jobs-events-0/s1" })
+      s1 = tomap({ EventBus = "demo-dev-events/b1", Subscriber = "demo-dev-jobs-events-1/s2" })
+    }
+    error_message = "the alarm does not look at both subscribers"
+  }
+  assert {
+    condition     = alltrue([for q in aws_cloudwatch_metric_alarm.unrecorded[0].metric_query : length(q.metric) == 0 ? q.return_data && q.expression == "SUM(METRICS())" : one(q.metric).namespace == "AWS/EventsV2" && one(q.metric).metric_name == "OnFailureDestinationFailed" && one(q.metric).stat == "Sum"]) && aws_cloudwatch_metric_alarm.unrecorded[0].threshold == 1
+    error_message = "the alarm is not about events without a record"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_sqs_queue.set_aside) == 0 && length(output.dashboard.alarms) == 2 && [for l in output.dashboard.lines.queue_set_aside : l.part] == ["undelivered"]
+    error_message = "a queue without a function has something of a function's, or the dashboard misses something"
+  }
+`),
 	// Without a function the queue only holds messages.
 	"alone.tftest.hcl": queueTest("", `
   assert {
@@ -1388,8 +1581,8 @@ var queueModuleTests = map[string]string{
     error_message = "the queue does not have its name, 14 days and encryption"
   }
   assert {
-    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) == 0
-    error_message = "a queue without a function and senders has something of theirs"
+    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) + length(aws_iam_role.delivery) + length(aws_sqs_queue.undelivered) + length(aws_cloudwatch_metric_alarm.undelivered) + length(aws_cloudwatch_metric_alarm.unrecorded) == 0
+    error_message = "a queue without a function, senders and events has something of theirs"
   }
   assert {
     condition     = aws_sqs_queue.this.tags == tomap({ Purpose = "Jobs that wait" })

@@ -29,7 +29,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	files["rdk-fetched/mailer/openapi.json"] = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256"}}},
 "paths": {"/v1/letters/{type}": {"post": {"operationId": "sendLetter", "security": [{"aws": []}], "parameters": [{"name": "type", "in": "path", "required": true, "schema": {"type": "string"}}],
 "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "d"}}}}}}`
-	for _, f := range []string{"mail", "old", "my-mail", "indexer"} { // the functions of the README's API and queue, which it only describes
+	for _, f := range []string{"mail", "old", "my-mail", "indexer", "review"} { // the functions of the README's API and queues, which it only describes
 		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\n"
 	}
 	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
@@ -91,7 +91,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		} else if m[2] == "yaml" {
 			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
 		} else {
-			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer", "maylisten": "may-listen", "live": "live", "smoke_test": "smoke", "invite": "invite", "notify": "notify"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
+			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer", "review": "review", "maylisten": "may-listen", "live": "live", "smoke_test": "smoke", "invite": "invite", "notify": "notify"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
 			of := declares.FindStringSubmatch(text) // the file of a call or a queue has only a method
 			if of == nil {
 				of = []string{"", "a method of " + dir}
@@ -100,7 +100,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			if dir == "smoke" {
 				top, of = "deploy-tests/", []string{"", "a test"}
 			}
-			file = top + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go", "NotesChanged": "notes_changed_type.go", "a method of notify": "signature.go", "a method of may-listen": "notes_channel.go", "a test": "core_get_thread_call_test.go"}[of[1]]
+			file = top + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "OrderToReview": "order_to_review_type.go", "a method of review": "reviews_queue.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go", "NotesChanged": "notes_changed_type.go", "a method of notify": "signature.go", "a method of may-listen": "notes_channel.go", "a test": "core_get_thread_call_test.go"}[of[1]]
 		}
 		if _, twice := files[file]; twice {
 			t.Errorf("the README has two examples of %s", file)
@@ -110,8 +110,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 81 {
-		t.Fatalf("found %d files, want 81: the README's examples are not where this test looks", len(files))
+	if len(files) != 86 {
+		t.Fatalf("found %d files, want 86: the README's examples are not where this test looks", len(files))
 	}
 	// The calls of ingest, which the README gives in words.
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `

@@ -3571,38 +3571,58 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 
 **Decision (the user's, 2026-12-31).** A table says which of its rows give events, and what is in them. A queue says which events it wants. An event bus
 of Amazon EventBridge is between them, and keeps each event for some days. The design is
-`docs/superpowers/specs/2026-12-31-events-design.md`. It is built in three parts, and only the first is there: `kind: event-bus`,
-`kind: policy/event-bus`, and the permissions for all three.
+`docs/superpowers/specs/2026-12-31-events-design.md`. It is built in three parts. The first is `kind: event-bus`,
+`kind: policy/event-bus`, and the permissions for all three. The second is the table's connection, and the third the queue's.
 
-- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues will connect to it.
-- **A function of rdk's reads the table's stream** (part 2), and not a Pipe. It can compare the old row with the new one, and numbers. It sets aside the
+- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues connect to it.
+- **A function of rdk's reads the table's stream**, the relay, and not a Pipe. It can compare the old row with the new one, and numbers. It sets aside the
   event itself, and not only its place in the stream. The design compares the two.
 - **Nobody writes code to choose or shape an event.** The definition says it, and rdk's function carries it out.
 - **How long a bus keeps events is in a policy** (`retention_policy`, 14 days by default), as for a bucket. How long to try to deliver one is in the
-  same policy (`retries`, a day by default), as it is about the bus. A table or a queue will ask for it by name.
+  same policy (`retries`, a day by default), as it is about the bus. A table and a queue ask for it by name.
 - **The apply role can delete a bus only with the tag `rdk:deletable`,** as for a queue (DD-44). EventBridge has no protection of its own.
 - **All the permissions come at once,** so that people bootstrap once. `RolesVersion` is 34.
 - **The apply role gets `EventsPolicy`** (DD-22). It makes and changes buses and subscribers with the project's names and tags. The name and the tags
   in the request hold what is new, and the name and its own tags what exists (measured). It can neither send an event nor read one, and cannot let another account in. It may give EventBridge a role in the environment's path.
 - **The plan role reads the settings** of the same buses and subscribers. No setting shows an event.
-- **The boundary lets a role read the streams of the environment's tables, and send to its buses.** Only a policy of the role's own gives it either. No
-  definition can ask for either yet.
+- **The boundary lets a role read the streams of the environment's tables, and send to its buses.** Only a policy of the role's own gives it either, and
+  only the relay's has one.
 - **The boundary has 4,632 of 6,144 characters** at the longest names, where it had 5,011, so a repository's own `access` has 1,512 left, where it had 1,133. With events it would have been 5,395, which
   left too little. So what asks for the environment's own tags and nothing else is one statement now, `UseOwnTagged`: tables, queues, buses, functions, models and login tests. The actions that have no resource
   to name share one too. That allows the same, as an action of one service matches no ARN of another. A test holds it to one kind of ARN for each service, and compares it with a statement for each.
 - **`roles.yaml` has 49,847 bytes,** where it had 46,709, and CloudFormation takes 1 MB (DD-68).
+- **The relay is one Go module in `rdk-managed/`,** the same in every project, with each table's settings beside it as data. So a project without Go code needs
+  no `go.mod`, and one with some gets no new requirement. The build program makes one zip for each table.
+- **The relay does every test again.** Several filters of one trigger are joined by "or", and AWS does not say which of them let a row in. So AWS's filter
+  only saves calls. One table of cases holds the two to the same answers, and AWS's own matcher agreed with each.
+- **What a bus refuses waits, whatever the reason.** AWS's answer that an event is not valid may be about rdk or a permission too, and to wait loses nothing.
+- **Nothing of a row is in a log, an error or an alarm.** A change that the relay cannot read leaves a note of its place in the stream only.
 
-**Not chosen.** A Pipe with a classic bus and a rule (above). A bus that lists its senders and listeners, as then each new one changes the bus.
+- **A queue has a subscriber for each entry of its connection,** and one role for them all. The role trusts only subscribers with this queue's names, and may only send to
+  the queue and to its `-undelivered` queue. Cloud Control makes the subscribers, as the Terraform provider cannot.
+- **The queue gets the event itself as the message.** What is beside it (its name, the change, the ID and the time) comes as attributes of the message.
+- **Subscribers of one bus are a chain in the root module,** as AWS makes and deletes one at a time (measured). A chain cannot order what is deleted beside what is made or changed,
+  so then `apply.sh` has Terraform do one thing at a time. It does so too when several only go, which is safe and slow.
+- **A table's relay is made, and changed, after the subscribers of its buses,** so that a queue gets the first event. This makes no loop, as a subscriber needs neither a function nor a table.
+- **`rdk apply` holds a queue's filter against the `reshape` of each event that it names.** It refuses what can never pass, and an event in two entries of one queue.
+
+**Not chosen.** Trying again when AWS refuses a second subscriber: a saved plan can be applied only once, and the provider does not try again. A Pipe with a classic bus and a rule (above). A bus that lists its senders and listeners, as then each new one changes the bus.
 
 **Residual risk / still open.**
 
-- **A trial in AWS passed** (31 December 2026), for the bus, its subscribers and the permissions by tag. It used roles of its own, and not the ones that rdk makes. The
-  design has what it showed, and what the live test still has to.
+- **A trial and the live test in AWS passed** (31 December 2026). The live test had two environments and the roles that rdk makes, from the row to the function, with a bus and a queue that
+  refused events. An event took 0.5 to 1.6 seconds. Not tested: a row that really expires, all subscribers deleted without `-parallelism=1`, the alarms for a relay that is behind or crashes, events
+  over 1,000,000 bytes, and the pipeline on GitHub. The design has the rest.
+- **AWS's filter silently fails numbers with more than about 16 digits** (measured). A queue's `above` then never passes. The table's `refine` compares all digits.
 - **The apply role can take a bus or a subscriber that has no tags,** if its name begins with this environment's. AWS does not show a policy whether such a thing
   is new.
 - **A stream does not have its table's tags,** so only the name holds the reading of it. The stream of a project whose name begins with this
   environment's is open to a role whose own policy allows it.
 - **Merged code could read the events of a bus,** by a subscriber that puts them in a queue of the project, older ones too. Review guards that, as for all other data.
+- **A change that the relay has not read after 24 hours is lost.** AWS keeps it no longer. An alarm goes off after 15 minutes. If AWS cannot call the
+  relay at all, it may give no numbers, and then no alarm goes off.
+- **rdk does not compare the type in the function's code with the event.** If they do not agree, the message fails, and is set aside.
+- **Whoever runs Terraform by hand** has to add `-parallelism=1` for a change that takes subscribers away beside others, or run it again.
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
 - The rest is in the [backlog](backlog.md#events-what-is-left).
 

@@ -90,7 +90,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+eventsSection(defs)+gotEventsSection(defs)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -267,7 +267,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 func connectedTo(node connect.Node, byName map[string]parse.Definition) []emit.Connected {
 	var out []emit.Connected
 	for _, l := range node.Out {
-		out = append(out, emit.Connected{Target: l.Target, Kind: l.TargetKind, Attrs: byName[l.Target].Attrs, Settings: l.Settings})
+		out = append(out, emit.Connected{Target: l.Target, Kind: l.TargetKind, Entry: l.Entry, Attrs: byName[l.Target].Attrs, Settings: l.Settings})
 	}
 	return out
 }
@@ -445,7 +445,7 @@ func requiresGo(d parse.Definition) bool {
 	return ok || calls
 }
 
-// GeneratesCode reports whether rdk makes Go code for d.
+// GeneratesCode reports whether rdk makes Go code for d in the repository's own module.
 func GeneratesCode(d parse.Definition) bool {
 	k, _ := kind.Lookup(d.Kind)
 	_, ok := k.(kind.CodeGen)
@@ -453,6 +453,9 @@ func GeneratesCode(d parse.Definition) bool {
 		ok = false
 	}
 	if _, typescript := k.(kind.BrowserTester); typescript {
+		ok = false
+	}
+	if _, own := k.(kind.OwnGoModule); own {
 		ok = false
 	}
 	_, calls := calling(d)
