@@ -254,7 +254,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
-		if len(problems) == 0 {
+		if !slices.ContainsFunc(problems, func(d diag.Diagnostic) bool { return !diag.IsWarning(d.Code) }) {
 			ds = append(ds, checkLinks(c, links, byName, lookup)...)
 		}
 		limits, needed, problems := resolveLimits(c, links, byName, lookup, pn)

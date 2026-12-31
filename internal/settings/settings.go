@@ -243,7 +243,9 @@ func itemsOf(d parse.Definition) []item {
 		if _, has := d.Attrs[f.Needs]; f.Needs != "" && !has {
 			continue
 		}
-		if f.RdkDefault != nil || f.OwnDefault != nil {
+		// One that is by type is among the variables, if the definition gives it (readVariables).
+		_, given := d.Attrs[f.Name]
+		if f.RdkDefault != nil || f.OwnDefault != nil && !(f.ByType && given) {
 			out = append(out, item{path: []string{f.Name}, field: f})
 		}
 		for _, s := range f.Entry {

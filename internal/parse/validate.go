@@ -204,6 +204,14 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 			}
 			attrs[orig] = n
 		case schema.BoolType:
+			if byType, ok := v.(map[string]any); ok && f.ByType {
+				values, err := checkByType(file, f, byType)
+				if err != nil {
+					return nil, err
+				}
+				attrs[orig] = values
+				continue
+			}
 			if err := checkBool(file, f, orig, v); err != nil {
 				return nil, err
 			}
@@ -375,6 +383,13 @@ func checkList(file string, f schema.Field, v any) (any, error) {
 		}
 		return out, nil
 	case schema.IntType:
+		if len(f.Item.Words) > 0 {
+			out, err := checkItems(f, list, func(it schema.Field, v any) (any, error) { return parseIntOrWord(file, it, v) })
+			if err != nil {
+				return nil, err
+			}
+			return out, nil
+		}
 		out, err := checkItems(f, list, func(it schema.Field, v any) (int, error) { return parseInt(file, it, v) })
 		if err != nil {
 			return nil, err
@@ -598,9 +613,12 @@ func checkByType(file string, item schema.Field, byType map[string]any) (schema.
 		it.Name = item.Name + "." + typ
 		v := byType[typ]
 		var err error
-		if it.Type == schema.ScalarType {
+		switch it.Type {
+		case schema.ScalarType:
 			v, err = parseScalar(file, it, v)
-		} else {
+		case schema.BoolType:
+			err = checkBool(file, it, typ, v)
+		default:
 			err = checkString(file, it, v)
 		}
 		if err != nil {

@@ -493,6 +493,15 @@ type DefinitionOfferer interface {
 	DefinitionOffer(attrs map[string]any) (o offer.Offer, ok bool)
 }
 
+// ConsumerOfferer is an optional capability of an Offerer: what it offers is not the same for every consumer. A
+// queue asks what has no code of its own, such as a schedule, for the message to send (DD-70). It goes by what the
+// consumer can take and never by its kind, as Effects does, so that a target knows of no other kind.
+type ConsumerOfferer interface {
+	Offerer
+	// OfferFor is what it offers a consumer with these capabilities. Offer is what it offers to most.
+	OfferFor(consumer []offer.Capability) offer.Offer
+}
+
 // Target is what the two sorts of offerer share.
 type Target interface {
 	Kind
@@ -526,12 +535,18 @@ func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
 }
 
 // OfferTo is what a definition of the kind target, with these attributes, offers to one of the kind consumer. It
-// is OfferOf, but for a function and what calls it, where the caller's kind says what there is to set.
+// is OfferOf, but for a function and what calls it, where the caller's kind says what there is to set, and for a
+// ConsumerOfferer.
 func OfferTo(consumer, target Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
 	if c, calls := consumer.(FunctionConnector); calls {
 		if f, is := target.(lambda.Kind); is {
 			called := lambda.Called{Kind: f, By: c.Schema(), Means: c.CallEdge()}
 			return called, called.Offer(), true
+		}
+	}
+	if by, depends := target.(ConsumerOfferer); depends {
+		if c, ok := consumer.(Consumer); ok {
+			return by, by.OfferFor(c.Capabilities()), true
 		}
 	}
 	return OfferOf(target, attrs)

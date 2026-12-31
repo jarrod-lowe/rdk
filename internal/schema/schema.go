@@ -59,7 +59,8 @@ const (
 	// ListType is a sequence of values that all follow Field.Item's rules: strings
 	// (StringType, IdentifierType), whole numbers (IntType) or objects (ObjectType,
 	// described by Item.Fields). A list of lists has no use yet and so no validation to get
-	// wrong. The parsed value is a []string, an []int or a []map[string]any. Diagnostics
+	// wrong. The parsed value is a []string, an []int or a []map[string]any, or an []any of numbers
+	// and texts if a number can have Words. Diagnostics
 	// name an item as reviewers[1].
 	ListType FieldType = "list"
 
@@ -258,6 +259,9 @@ type Field struct {
 	// value is then one text, or a text for each type of environment. ModuleCall gets such a
 	// list as a map of the objects, by their place in the list ("0", "1"), so that each value has a
 	// path of its own among the settings.
+	//
+	// So it is for a kind's own BoolType field, such as whether a schedule runs (DD-70). It reaches ModuleCall as
+	// text, "true" or "false", which Terraform takes, or a reference.
 	//
 	// And it is for a kind's own StringType field that only rdk has a use for, such as where a
 	// document is (DD-48). ModuleCall gets that as the definition has it.
