@@ -98,6 +98,7 @@ var heardCases = []struct {
 	{"in one of two ranges", `{ price: [{ below: 5 }, { above: 10 }] }`, `{"price":[{"numeric":["<",5]},{"numeric":[">",10]}]}`, true},
 	{"above, for a text", `{ code: [{ above: 1 }] }`, `{"code":[{"numeric":[">",1]}]}`, false},
 	{"above, for more digits than AWS compares", `{ long: [{ above: 1 }] }`, `{"long":[{"numeric":[">",1]}]}`, false},
+	{"the lowest number that AWS compares", `{ total: [{ above: -9007199254740992 }] }`, `{"total":[{"numeric":[">",-9007199254740992]}]}`, true},
 	{"the largest number that AWS compares", `{ total: [{ below: 9007199254740992 }] }`, `{"total":[{"numeric":["<",9007199254740992]}]}`, true},
 
 	{"a field in another", `{ delivery: { country: [NZ] } }`, `{"delivery":{"country":["NZ"]}}`, true},
@@ -158,6 +159,7 @@ func TestWhatAQueuesFilterCannotSay(t *testing.T) {
 		{`{ total: [{ above: "1" }] }`, diag.CodeEventTestInvalid, "filter.total[0]", "without a number"},
 		{`{ total: [{ above: 9, below: 9 }] }`, diag.CodeEventTestInvalid, "filter.total[0]", "no number"},
 		{`{ a: { total: [1, { above: 9007199254740993 }] } }`, diag.CodeEventTestInvalid, "filter.a.total[1]", "9007199254740992"},
+		{`{ total: [{ above: -9007199254740993 }] }`, diag.CodeEventTestInvalid, "filter.total[0]", "9007199254740992"},
 		{`{ total: [{ not: -9007199254740994 }] }`, diag.CodeEventTestInvalid, "filter.total[0]", "9007199254740992"},
 		{`{ total: [90071992547409920] }`, diag.CodeEventTestInvalid, "filter.total[0]", "9007199254740992"},
 		{`{ total: 5 }`, diag.CodeEventTestInvalid, "filter.total", "list"},
