@@ -2,6 +2,7 @@ package lambda
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -65,10 +66,18 @@ func (Kind) Offer() offer.Offer {
 	}
 }
 
+// StatesOutput marks that a function can say which data its result is.
+func (Kind) StatesOutput() {}
+
+// dropsAnswer are the services that start a function and take no answer from it, by the first word of their
+// principal. Any other counts as one that gets it, as cognito-idp and apigateway do.
+var dropsAnswer = []string{"events", "logs", "s3", "scheduler", "sns"}
+
 // Edge says what a connection to the function means.
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	service, _ := settings["service"].(string)
-	return offer.Edge{Type: profileInvoke, Description: "calls, through " + service + ",", Data: offer.DataToTarget}
+	return offer.Edge{Type: profileInvoke, Description: "calls, through " + service + ",", Data: offer.DataToTarget, Carries: offer.CarriesData,
+		Returns: !slices.Contains(dropsAnswer, strings.Split(service, ".")[0])}
 }
 
 // Effects is the permission for the service, and the function's ARN and name.

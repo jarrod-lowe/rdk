@@ -122,7 +122,7 @@ func (Kind) Offer() offer.Offer {
 
 // Edge says what a connection means: the consumer sends a prompt and gets the answer.
 func (Kind) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "invoke", Description: "uses the model", Data: offer.DataBothWays}
+	return offer.Edge{Type: "invoke", Description: "uses the model", Data: offer.DataBothWays, Carries: offer.CarriesData}
 }
 
 // actions are what a consumer may do. The module's policy has the same, which a test checks.

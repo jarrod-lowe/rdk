@@ -480,3 +480,91 @@ func TestAKindThatDoesNotSayIsFound(t *testing.T) {
 		}
 	}
 }
+
+// Data that goes along a field or a document, and not a connection, has to be compared too (DD-78). So a field that
+// names something says whether that is another definition, and whether data goes there.
+func TestEveryFieldThatNamesSomethingSaysWhatItLinks(t *testing.T) {
+	for _, k := range All() {
+		for _, problem := range linkProblems(k) {
+			t.Error(problem)
+		}
+	}
+	for _, f := range schema.DataStatementFields() {
+		if f.Type == schema.IdentifierType && f.Link != schema.LinkNone {
+			t.Errorf("%s names a classification", f.Name)
+		}
+	}
+}
+
+func linkProblems(k Kind) []string {
+	var out []string
+	carries := false
+	var look func(path string, fields []schema.Field)
+	look = func(path string, fields []schema.Field) {
+		for _, f := range fields {
+			at := path + f.Name
+			ofPolicy := strings.HasSuffix(f.Name, "_policy") || f.Entry != nil || f.EntriesIn != ""
+			known := f.Name == "name" || f.Name == schema.DataClassification || ofPolicy
+			if f.Type == schema.IdentifierType && !known && f.Link == schema.LinkNotSaid {
+				out = append(out, k.Name()+": "+at+" does not say whether it links to another definition, and whether data goes there: set Link (DD-78)")
+			}
+			carries = carries || f.Link == schema.LinkData
+			look(at+".", f.Fields)
+			if f.Item != nil {
+				look(at+"[]", []schema.Field{*f.Item})
+			}
+		}
+	}
+	look("", k.Schema().Fields)
+	_, links := k.(DataLinker)
+	if carries && !links {
+		out = append(out, k.Name()+" has a field that carries data, and is no DataLinker")
+	}
+	_, calls := k.(FunctionCaller)
+	_, connects := k.(FunctionConnector)
+	if calls && !connects && !links {
+		out = append(out, k.Name()+" calls functions with no connection to them, and is no DataLinker")
+	}
+	return out
+}
+
+type fakeFields struct {
+	named
+	fields []schema.Field
+}
+
+func (f fakeFields) Schema() schema.Kind { return schema.Kind{Name: "fake", Fields: f.fields} }
+
+func TestAFieldThatDoesNotSayWhatItLinksIsFound(t *testing.T) {
+	other := schema.Field{Name: "other", Type: schema.IdentifierType}
+	for name, tc := range map[string]struct {
+		field schema.Field
+		want  int
+	}{
+		"not said":        {other, 1},
+		"in a list":       {schema.Field{Name: "others", Type: schema.ListType, Item: &schema.Field{Type: schema.IdentifierType}}, 1},
+		"in a map":        {schema.Field{Name: "m", Type: schema.MapType, Item: &schema.Field{Type: schema.ObjectType, Fields: []schema.Field{other}}}, 1},
+		"said":            {schema.Field{Name: "other", Type: schema.IdentifierType, Link: schema.LinkNoData}, 0},
+		"data, unhandled": {schema.Field{Name: "other", Type: schema.IdentifierType, Link: schema.LinkData}, 1},
+		"a policy's":      {schema.Field{Name: "size_policy", Type: schema.IdentifierType}, 0},
+	} {
+		if got := linkProblems(fakeFields{"fake", []schema.Field{tc.field}}); len(got) != tc.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestWhichKindsKeepDataAndServeEveryone(t *testing.T) {
+	var keep, serve []string
+	for _, k := range All() {
+		if k.Schema().KeepsData {
+			keep = append(keep, k.Name())
+		}
+		if k.Schema().ServesEveryone {
+			serve = append(serve, k.Name())
+		}
+	}
+	if !slices.Equal(keep, []string{"dynamodb-table", "s3-bucket", "vector-bucket"}) || !slices.Equal(serve, []string{"cdn"}) {
+		t.Errorf("%v keep data, and %v serve everyone", keep, serve)
+	}
+}

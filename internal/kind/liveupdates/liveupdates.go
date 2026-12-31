@@ -82,13 +82,13 @@ func (Kind) Schema() schema.Kind {
 				Description: "What these updates are for. It is also the Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Tells open pages which threads changed"},
 			schema.DataClassificationField(),
-			{Name: poolField, Type: schema.IdentifierType, Required: true,
+			{Name: poolField, Type: schema.IdentifierType, Link: schema.LinkNoData, Required: true,
 				Description: "The user pool of this project whose login tokens let people connect.",
 				Example:     "people"},
 			{Name: scopeField, Type: schema.StringType, Required: true,
 				Description: "The one scope that a login token needs, by its name in the user pool.",
 				Example:     "api"},
-			{Name: functionField, Type: schema.IdentifierType, Required: true,
+			{Name: functionField, Type: schema.IdentifierType, Link: schema.LinkData, Required: true,
 				Description: "The function that decides who may listen. Its own definition has no input or output, and nothing else calls it: no other live-updates, http-api, queue or schedule.",
 				Example:     "may-listen"},
 			{Name: channelsField, Type: schema.MapType, Required: true,
@@ -99,7 +99,7 @@ func (Kind) Schema() schema.Kind {
 					Fields: []schema.Field{
 						{Name: "description", Type: schema.StringType, Required: true, Description: "What a message says.", Example: "Threads that changed in one account"},
 						{Name: valuesField, Type: schema.ListType, Required: true, Unique: true, NotEmpty: true, MaxItems: maxValues,
-							Item:        &schema.Field{Type: schema.IdentifierType, Description: "The name of one value.", Example: "account"},
+							Item:        &schema.Field{Type: schema.IdentifierType, Link: schema.LinkNone, Description: "The name of one value.", Example: "account"},
 							Description: "One to three names. Together the values say whose updates these are, such as one account's. Each value is a part of the channel's name, of 1 to 50 letters, digits and dashes.",
 							Example:     "[account]"},
 						{Name: messageField, Type: schema.TypeRefType, Required: true,
@@ -294,9 +294,9 @@ func profileOf(settings map[string]any) string { return textOf(settings, "profil
 // Edge says what a connection means.
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	if profileOf(settings) == profileAddress {
-		return offer.Edge{Type: "address", Description: "gets the address of", Data: offer.DataToConsumer}
+		return offer.Edge{Type: "address", Description: "gets the address of", Data: offer.DataToConsumer, Carries: offer.CarriesNoData}
 	}
-	return offer.Edge{Type: profileSend, Description: "sends messages to", Data: offer.DataToTarget}
+	return offer.Edge{Type: profileSend, Description: "sends messages to", Data: offer.DataToTarget, Carries: offer.CarriesData}
 }
 
 // publishAction is what a sender may do.
@@ -363,6 +363,13 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 		LimitsFrom: []string{string(offer.FromToken)},
 		Tells:      outputForFunction, TellsBytes: len(`{"":{"namespace":"","issuer":"","scope":""}}`) + 2*len(name),
 	}}
+}
+
+// DataLinks is what the function gets to decide who may listen: the caller's login and the channel. Its answer is yes
+// or no, and no data (DD-78).
+func (Kind) DataLinks(attrs map[string]any) []offer.DataLink {
+	return []offer.DataLink{{Other: textOf(attrs, functionField), At: schema.Place{Field: functionField}, What: "each request to listen",
+		Edge: offer.Edge{Type: "ask", Description: "asks who may listen of", Data: offer.DataToTarget, Carries: offer.CarriesData}}}
 }
 
 // Catalogue is the README's list of live updates.

@@ -99,7 +99,7 @@ func TestInputsAreValuesAndReferences(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, map[string]any{"days": 14, "on": false}) {
 		t.Errorf("ModuleCall = %v, %v", got, err)
 	}
-	want := []offer.Reference{{Field: "inputs.bucket.ref", Input: "bucket", Resource: "photos", Output: "name"}}
+	want := []offer.Reference{{Field: "inputs.bucket.ref", Input: "bucket", Resource: "photos", Output: "name", Carries: offer.CarriesNoData}}
 	if got := New().References(a); !reflect.DeepEqual(got, want) {
 		t.Errorf("References = %+v", got)
 	}

@@ -333,6 +333,10 @@ func resolveReferences(d parse.Definition, byName map[string]parse.Definition, n
 		bad := func(code, summary, hint string) {
 			ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: ref.Field, Summary: summary, Hint: hint})
 		}
+		if err := ref.Valid(); err != nil {
+			bad(diag.CodeInternal, fmt.Sprintf("kind %q does not say what %q means: %v", d.Kind, ref.Field, err), "this is an rdk bug: report it")
+			continue
+		}
 		if ref.Resource == d.Name {
 			bad(diag.CodeReferenceSelf, fmt.Sprintf("%q refers to an output of %q itself", ref.Field, d.Name),
 				"use the value inside the module, or refer to another resource")

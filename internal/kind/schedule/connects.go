@@ -76,7 +76,7 @@ func (Kind) NeedsConnection() {}
 
 // CallEdge says what the connection to a function means.
 func (Kind) CallEdge() offer.Edge {
-	return offer.Edge{Type: "starts", Description: "starts", Data: offer.DataToTarget}
+	return offer.Edge{Type: "starts", Description: "starts", Data: offer.DataToTarget, Carries: offer.CarriesNoData}
 }
 
 // CheckReceived warns of each function that the schedule starts directly.

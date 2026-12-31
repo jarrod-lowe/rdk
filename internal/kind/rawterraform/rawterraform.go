@@ -290,7 +290,7 @@ func (Kind) References(attrs map[string]any) []offer.Reference {
 	for _, in := range entries(attrs, "inputs") {
 		if ref, ok := in.fields["ref"].(string); ok {
 			resource, output, _ := strings.Cut(ref, ".") // the schema's pattern has the dot
-			out = append(out, offer.Reference{Field: "inputs." + in.name + ".ref", Input: in.name, Resource: resource, Output: output})
+			out = append(out, offer.Reference{Field: "inputs." + in.name + ".ref", Input: in.name, Resource: resource, Output: output, Carries: offer.CarriesNoData})
 		}
 	}
 	return out
@@ -361,7 +361,7 @@ func (k Kind) profile(attrs, settings map[string]any) (perm.Profile, error) {
 // Edge is the profile, in the author's words. Nothing says which way data goes.
 func (k Kind) Edge(attrs, settings map[string]any) offer.Edge {
 	p, _ := k.profile(attrs, settings)
-	return offer.Edge{Type: p.Name, Description: p.Description, Data: offer.DataNotSaid}
+	return offer.Edge{Type: p.Name, Description: p.Description, Data: offer.DataNotSaid, Carries: offer.CarriesData}
 }
 
 // Effects is the profile's statements and values.

@@ -91,7 +91,7 @@ func ConnectionOffer(description string) offer.Offer {
 
 // ConnectionEdge says what a connection to any kind of API means.
 func ConnectionEdge() offer.Edge {
-	return offer.Edge{Type: "call", Description: "makes calls to", Data: offer.DataBothWays}
+	return offer.Edge{Type: "call", Description: "makes calls to", Data: offer.DataBothWays, Carries: offer.CarriesData}
 }
 
 func asked(settings map[string]any) []string {

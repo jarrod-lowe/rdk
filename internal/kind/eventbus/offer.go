@@ -124,10 +124,10 @@ func (Kind) CheckConnection(_ string, _, settings map[string]any, consumer []off
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	if names, ok := settings[events.EventsField].([]string); ok {
 		all := strings.Join(names, ", ")
-		return offer.Edge{Type: "gets " + all, Description: "gets the events " + all + " from", Data: offer.DataToConsumer}
+		return offer.Edge{Type: "gets " + all, Description: "gets the events " + all + " from", Data: offer.DataToConsumer, Carries: offer.CarriesData}
 	}
 	name, _ := settings["event"].(string)
-	return offer.Edge{Type: "event " + name, Description: "sends the event " + name + " to", Data: offer.DataToTarget}
+	return offer.Edge{Type: "event " + name, Description: "sends the event " + name + " to", Data: offer.DataToTarget, Carries: offer.CarriesData}
 }
 
 // Effects is leave to send to this bus only. A queue gets none: it is EventBridge that sends to it, with a role that the

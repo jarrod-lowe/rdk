@@ -13,6 +13,9 @@ const (
 	poolKey      = "x-rdk-user-pool"
 	requestsKey  = "x-rdk-requests-per-second"
 	burstKey     = "x-rdk-burst"
+	dataKey      = "x-rdk-data-classification"
+	reasonKey    = "x-rdk-classification-reason"
+	loweredKey   = "x-rdk-classification-lowered-from"
 	anyMethodKey = "x-amazon-apigateway-any-method"
 )
 
@@ -138,8 +141,12 @@ func (r *reader) checkExtension(owner, ext *node) {
 			if !r.isScheme(owner) || owner.textOf(authKey) != string(AuthOpen) {
 				r.report(ext, RuleExtension, ext.key+" does nothing here", "put it beside "+authKey+": open, in a security scheme in components.securitySchemes; every other call shares the API's own limit")
 			}
+		case dataKey, reasonKey, loweredKey:
+			if !r.isPathItem(owner.parent) || methods[owner.key] == "" {
+				r.report(ext, RuleExtension, ext.key+" does nothing here", "put it in an operation: each call says for itself which data it carries")
+			}
 		default:
-			near := slices.MinFunc([]string{functionKey, authKey, poolKey, requestsKey, burstKey}, func(a, b string) int { return distance(name, a) - distance(name, b) })
+			near := slices.MinFunc([]string{functionKey, authKey, poolKey, requestsKey, burstKey, dataKey, reasonKey, loweredKey}, func(a, b string) int { return distance(name, a) - distance(name, b) })
 			r.report(ext, RuleExtension, fmt.Sprintf("rdk has no field %q", ext.key), "did you mean "+near+"?")
 		}
 	case strings.HasPrefix(name, "x-go-"), strings.HasPrefix(name, "x-oapi-codegen-"):

@@ -542,6 +542,21 @@ type TokenChecker interface {
 	TokensOf(attrs map[string]any) []schema.TokenUse
 }
 
+// DataLinker is an optional capability of a kind: data goes between its definitions and others that they name in a
+// field or in a document of theirs, and not in a connection, such as an API's functions (DD-78).
+type DataLinker interface {
+	Kind
+	// DataLinks lists them, in the order of the document. attrs have been through WithDocument, if the kind has that.
+	DataLinks(attrs map[string]any) []offer.DataLink
+}
+
+// OutputStater is an optional capability of a kind: what its definitions answer can have a data classification of
+// its own, under $output in their connections (DD-78).
+type OutputStater interface {
+	Kind
+	StatesOutput()
+}
+
 // Offerer is an optional capability of a kind: other definitions may connect
 // to it (DD-6). The kind publishes an Offer (the settings a connection may
 // give) and computes the effects of one connection. It is the target that
