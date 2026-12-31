@@ -301,8 +301,8 @@ func TestADashboardThroughItsProjectsChanges(t *testing.T) {
 		}
 	}
 	const (
-		archive  = `"archive": {"source": "./queue", "name": "demo-dev-archive", "set_aside_name": "demo-dev-archive-set-aside", "set_aside_alarm_name": "a", "waiting_alarm_name": "b", "description": "d", "deletion_protection": false}`
-		jobs     = `, "jobs": {"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "set_aside_alarm_name": "demo-dev-jobs-set-aside", "waiting_alarm_name": "demo-dev-jobs-waiting", "description": "d", "deletion_protection": false, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60}`
+		archive  = `"archive": {"source": "./queue", "name": "demo-dev-archive", "set_aside_name": "demo-dev-archive-set-aside", "set_aside_alarm_name": "a", "waiting_alarm_name": "b", "stopped_alarm_name": "c", "description": "d", "deletion_protection": false}`
+		jobs     = `, "jobs": {"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "set_aside_alarm_name": "demo-dev-jobs-set-aside", "waiting_alarm_name": "demo-dev-jobs-waiting", "stopped_alarm_name": "demo-dev-jobs-stopped", "description": "d", "deletion_protection": false, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60}`
 		alone    = "[ApproximateNumberOfMessagesVisible demo-dev-archive archive]"
 		together = alone + " [ApproximateNumberOfMessagesVisible demo-dev-jobs jobs]"
 	)
@@ -324,8 +324,8 @@ func TestADashboardThroughItsProjectsChanges(t *testing.T) {
 		waiting                             string
 	}{
 		{"new", archive, `"archive": "${module.archive.dashboard}"`, "2 added, 0 changed, 0 destroyed", "CreateQueue", 0, alone},
-		{"a queue more", archive + jobs, `"archive": "${module.archive.dashboard}", "jobs": "${module.jobs.dashboard}"`, "8 added, 1 changed, 0 destroyed", "PutMetricAlarm", 2, together},
-		{"without it again", archive, `"archive": "${module.archive.dashboard}"`, "0 added, 1 changed, 8 destroyed", "", 0, alone},
+		{"a queue more", archive + jobs, `"archive": "${module.archive.dashboard}", "jobs": "${module.jobs.dashboard}"`, "9 added, 1 changed, 0 destroyed", "PutMetricAlarm", 3, together},
+		{"without it again", archive, `"archive": "${module.archive.dashboard}"`, "0 added, 1 changed, 9 destroyed", "", 0, alone},
 	} {
 		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},

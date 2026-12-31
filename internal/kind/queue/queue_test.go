@@ -173,6 +173,7 @@ func TestNameNeeds(t *testing.T) {
 			{Input: "set_aside_name", Label: "set-aside queue" + later, Namespace: queue, Shape: queues, Qualifier: "set-aside"},
 			{Input: "set_aside_alarm_name", Label: "alarm for set-aside messages" + later, Namespace: alarm, Shape: alarms, Qualifier: "set-aside"},
 			{Input: "waiting_alarm_name", Label: "alarm for messages that wait" + later, Namespace: alarm, Shape: alarms, Qualifier: "waiting"},
+			{Input: "stopped_alarm_name", Label: "alarm for a stopped queue" + later, Namespace: alarm, Shape: alarms, Qualifier: "stopped"},
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%+v", got)

@@ -109,6 +109,7 @@ resource "aws_lambda_event_source_mapping" "this" {
   event_source_arn = aws_sqs_queue.this.arn
   function_name    = var.function_arn
   batch_size       = var.messages_per_call
+  enabled          = true
 
   # The function says which messages failed, and SQS deletes the others.
   function_response_types = ["ReportBatchItemFailures"]
@@ -120,6 +121,12 @@ resource "aws_lambda_event_source_mapping" "this" {
   # AWS refuses the mapping if the role cannot read the queue. And without the redrive policy a
   # message would be tried for 14 days, and then deleted.
   depends_on = [aws_iam_role_policy.handle, aws_sqs_queue_redrive_policy.this]
+
+  # An administrator stops the queue with AWS's own switch on this trigger, and a deployment
+  # leaves that as it is (DD-73).
+  lifecycle {
+    ignore_changes = [enabled]
+  }
 }
 
 data "aws_iam_policy_document" "senders" {
@@ -168,6 +175,9 @@ locals {
   # five good ones: a look at the set-aside queue hides its messages for a moment, and would
   # else end the alarm and set it off again.
   alarm_minutes = 5
+
+  # While every copy of the function is busy, Lambda may not ask for messages until one is done.
+  stopped_minutes = local.has_function ? max(10, ceil(var.function_timeout_seconds / 60) + 5) : null
 }
 
 # The first alarm lasts until the queue is empty again, so a later message sends nothing new. SQS
@@ -208,6 +218,7 @@ resource "aws_cloudwatch_metric_alarm" "waiting" {
   alarm_description = join(" ", [
     "A message has waited ${var.alarm.oldest_minutes} ${var.alarm.oldest_minutes == 1 ? "minute" : "minutes"} or more in the queue ${var.name}, and is not handled.",
     "See whether the function that handles the queue runs, and whether it keeps up: its errors, its log, and max_concurrent, which is the most copies of it.",
+    "The queue may also be stopped, and then another alarm says so.",
   ])
 
   namespace   = "AWS/SQS"
@@ -221,6 +232,51 @@ resource "aws_cloudwatch_metric_alarm" "waiting" {
   evaluation_periods  = local.alarm_minutes
   datapoints_to_alarm = 1
   treat_missing_data  = "notBreaching"
+
+  actions_enabled = var.alarm.send
+  alarm_actions   = var.alarm_topic == "" ? [] : [var.alarm_topic]
+  ok_actions      = var.alarm_topic == "" ? [] : [var.alarm_topic]
+}
+
+# A trigger that works asks for messages in every minute, also when the queue is empty. SQS gives a 0
+# for a minute in which nothing asked. It has no numbers yet for a new queue, and may stop giving them
+# for one that has been quiet for long. The alarm then stays as it is.
+resource "aws_cloudwatch_metric_alarm" "stopped" {
+  count      = local.has_function ? 1 : 0
+  alarm_name = var.stopped_alarm_name
+  alarm_description = join(" ", [
+    "The queue ${var.name} is stopped: nothing has asked for its messages for ${local.stopped_minutes} minutes.",
+    "If nobody stopped it on purpose, look at the trigger of the function that handles the queue.",
+    "Messages wait, and SQS deletes each one 14 days after it was sent.",
+    "To start the queue, do as rdk-managed/README.md says.",
+  ])
+
+  metric_query {
+    id          = "asked"
+    label       = "Times that something asked for messages"
+    expression  = "empty + received"
+    return_data = true
+  }
+
+  dynamic "metric_query" {
+    for_each = { empty = "NumberOfEmptyReceives", received = "NumberOfMessagesReceived" }
+    content {
+      id = metric_query.key
+      metric {
+        namespace   = "AWS/SQS"
+        metric_name = metric_query.value
+        dimensions  = { QueueName = aws_sqs_queue.this.name }
+        stat        = "Sum"
+        period      = 60
+      }
+    }
+  }
+
+  comparison_operator = "LessThanOrEqualToThreshold"
+  threshold           = 0
+  evaluation_periods  = local.stopped_minutes
+  datapoints_to_alarm = local.stopped_minutes
+  treat_missing_data  = "ignore"
 
   actions_enabled = var.alarm.send
   alarm_actions   = var.alarm_topic == "" ? [] : [var.alarm_topic]

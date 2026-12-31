@@ -140,7 +140,7 @@ var slowTests = map[int][]string{
 	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson", "TestADashboardThroughItsProjectsChanges"},
 	2: {"TestAFunctionGetsItsVariablesInOneApply", "TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline", "TestOpenCallsComeAndGo"},
 	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestACDNThroughItsChanges", "TestWebPagesComeAndGo", "TestLiveUpdatesEndToEnd"},
-	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
+	4: {"TestAQueueThroughItsChanges", "TestAStoppedQueueStaysStopped", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
 }
 
 var otherTests = []int{1, 2, 3}

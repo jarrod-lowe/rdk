@@ -31,7 +31,7 @@ locals {
 # The graphs are in the module of the kind dashboard.
 output "dashboard" {
   value = {
-    alarms = concat(aws_cloudwatch_metric_alarm.set_aside[*].arn, aws_cloudwatch_metric_alarm.waiting[*].arn)
+    alarms = concat(aws_cloudwatch_metric_alarm.set_aside[*].arn, aws_cloudwatch_metric_alarm.waiting[*].arn, aws_cloudwatch_metric_alarm.stopped[*].arn)
     lines = {
       queue_waiting   = [merge(local.shown, { metric = "ApproximateNumberOfMessagesVisible" })]
       queue_oldest    = [merge(local.shown, { metric = "ApproximateAgeOfOldestMessage" })]

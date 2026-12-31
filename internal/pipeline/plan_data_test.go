@@ -674,3 +674,79 @@ func TestPlanSummaryHidesASensitiveRoute(t *testing.T) {
 		mustNotContain(t, "summary", out, "hunter2")
 	}
 }
+
+// An administrator stops a queue with AWS's switch, and no deployment touches that. So each plan says
+// so, also one with nothing to change, or it would be forgotten.
+func TestPlanSummarySaysWhichQueuesAreStopped(t *testing.T) {
+	t.Parallel()
+	const (
+		stopped = "he queue `summaries` is stopped: its trigger is switched off in AWS. "
+		leaves  = "The queue `summaries` is stopped: its trigger is switched off in AWS. This deployment leaves it so.\n"
+		again   = "**Warning:** the queue `summaries` is stopped: its trigger is switched off in AWS. This deployment makes a new trigger, which is switched on, so the queue starts again.\n"
+		deletes = "**Warning:** the queue `summaries` is stopped: its trigger is switched off in AWS. This deployment deletes that trigger."
+		trigger = "module.summaries.aws_lambda_event_source_mapping.this[0]"
+		off, on = `{"enabled": false, "uuid": "hunter2"}`, `{"enabled": true, "uuid": "hunter2"}`
+		rdks    = `"./modules/queue"`
+	)
+	aside := func(actions string) string {
+		return `, {"address": "module.summaries.aws_sqs_queue.set_aside[0]", "type": "aws_sqs_queue", "change": {"actions": [` + actions + `], "before": {"name": "hunter2"}}}`
+	}
+	for name, c := range map[string]struct {
+		source, address, change, more string // no source: the definition is gone
+		want                          []string
+	}{
+		"no change":               {rdks, trigger, `"actions": ["no-op"], "before": ` + off + `, "after": ` + off, "", []string{"No changes.\n\n" + leaves}},
+		"another change":          {rdks, trigger, `"actions": ["update"], "before": ` + off + `, "after": ` + off, "", []string{"1 to change", leaves}},
+		"replaced":                {rdks, trigger, `"actions": ["delete", "create"], "before": ` + off + `, "after": ` + on, "", []string{again}},
+		"replaced, new first":     {rdks, trigger, `"actions": ["create", "delete"], "before": ` + off + `, "after": ` + on, "", []string{again}},
+		"the connection is gone":  {rdks, trigger, `"actions": ["delete"], "before": ` + off + `, "after": null`, aside(`"delete"`), []string{deletes}},
+		"the definition is gone":  {"", trigger, `"actions": ["delete"], "before": ` + off + `, "after": null`, aside(`"delete"`), []string{deletes}},
+		"it runs":                 {rdks, trigger, `"actions": ["no-op"], "before": ` + on + `, "after": ` + on, "", nil},
+		"it runs, and is deleted": {rdks, trigger, `"actions": ["delete"], "before": ` + on + `, "after": null`, "", nil},
+		"new":                     {rdks, trigger, `"actions": ["create"], "before": null, "after": ` + on, "", nil},
+		"sensitive":               {rdks, trigger, `"actions": ["no-op"], "before": ` + off + `, "after": ` + off + `, "before_sensitive": {"enabled": true}`, "", nil},
+		"a custom module's":       {`"../../terraform/summaries"`, trigger, `"actions": ["no-op"], "before": ` + off + `, "after": ` + off, aside(`"no-op"`), nil},
+		"a custom one, gone":      {"", trigger, `"actions": ["delete"], "before": ` + off + `, "after": null`, "", nil},
+		"a custom one with a queue, gone": {"", trigger, `"actions": ["delete"], "before": ` + off + `, "after": null`,
+			aside(`"delete"`) + `, {"address": "module.summaries.aws_db_instance.this", "type": "aws_db_instance", "change": {"actions": ["delete"]}}`, nil},
+		"a table's relay":  {`"./modules/dynamodb-table"`, "module.summaries.aws_lambda_event_source_mapping.waiting[0]", `"actions": ["no-op"], "before": ` + off + `, "after": ` + off, "", nil},
+		"deeper in rdk's?": {rdks, "module.summaries.module.x.aws_lambda_event_source_mapping.this[0]", `"actions": ["no-op"], "before": ` + off + `, "after": ` + off, "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSandbox(t, sample())
+			modules := ""
+			if c.source != "" {
+				modules = `"summaries": {"source": ` + c.source + `}`
+			}
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {`+modules+`}}`)
+			address, _ := json.Marshal(c.address)
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": `+string(address)+`, "type": "aws_lambda_event_source_mapping", "change": {`+c.change+`}}`+c.more+`]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			mustContain(t, "summary", out, c.want...)
+			if n := strings.Count(out, stopped); n != min(len(c.want), 1) {
+				t.Errorf("it says %d times that the queue is stopped:\n%s", n, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2")
+		})
+	}
+}
+
+func TestPlanSummaryCutsAListOfStoppedQueues(t *testing.T) {
+	t.Parallel()
+	s := newSandbox(t, sample())
+	var modules, changes []string
+	for i := range 150 {
+		name := fmt.Sprintf("q%d-%s", i, strings.Repeat("x", 100))
+		modules = append(modules, fmt.Sprintf(`%q: {"source": "./modules/queue"}`, name))
+		changes = append(changes, fmt.Sprintf(`{"address": "module.%s.aws_lambda_event_source_mapping.this[0]", "type": "aws_lambda_event_source_mapping", "change": {"actions": ["no-op"], "before": {"enabled": false}, "after": {"enabled": false}}}`, name))
+	}
+	s.write("rdk-managed/terraform/main.tf.json", `{"module": {`+strings.Join(modules, ",")+`}}`)
+	code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", `{"resource_changes": [`+strings.Join(changes, ",")+`]}`))
+	if shown := strings.Count(out, "is stopped: "); code != 0 || shown == 0 || len(out) > 6000 || !strings.Contains(out, fmt.Sprintf("And %d more queues are stopped.", 150-shown)) {
+		t.Errorf("exit %d, %d bytes:\n%s", code, len(out), out)
+	}
+}

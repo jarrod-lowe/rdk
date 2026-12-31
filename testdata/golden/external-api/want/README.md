@@ -211,8 +211,10 @@ Another project makes these, under the names that this project's naming policy g
 
 rdk makes these by itself, in every environment:
 
-- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
-  for a message that waits too long (`alarm.oldest_minutes`).
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), one
+  for a message that waits too long (`alarm.oldest_minutes`), and one for a queue that is stopped, which has
+  no limit to set: it goes off when nothing has asked for messages for 10 minutes, or for 5 minutes more than the
+  function's timeout if that is longer.
 - A function has one for runs that crash, run out of time or return an error to AWS
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.

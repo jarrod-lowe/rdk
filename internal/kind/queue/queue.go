@@ -186,7 +186,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 
 // NameInputs lists the inputs NameNeeds fills.
 func (Kind) NameInputs() []string {
-	return []string{"name", "set_aside_alarm_name", "set_aside_name", "waiting_alarm_name"}
+	return []string{"name", "set_aside_alarm_name", "set_aside_name", "stopped_alarm_name", "waiting_alarm_name"}
 }
 
 // MakesAlarms reports whether there is a function: what a queue without one holds may wait.
@@ -220,10 +220,14 @@ func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Ne
 	if err != nil {
 		return nil, err
 	}
+	stoppedAlarm, err := alarm.Need(env, "stopped_alarm_name", "alarm for a stopped queue"+later, "stopped")
+	if err != nil {
+		return nil, err
+	}
 	return []naming.Need{
 		{Input: "name", Label: "queue", Namespace: ns, Shape: shape},
 		{Input: "set_aside_name", Label: "set-aside queue" + later, Namespace: ns, Shape: shape, Qualifier: "set-aside"},
-		asideAlarm, waitingAlarm,
+		asideAlarm, waitingAlarm, stoppedAlarm,
 	}, nil
 }
 

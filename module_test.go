@@ -1300,6 +1300,7 @@ variables {
 
   set_aside_alarm_name = "demo-dev-jobs-set-aside"
   waiting_alarm_name   = "demo-dev-jobs-waiting"
+  stopped_alarm_name   = "demo-dev-jobs-stopped"
   alarm_topic          = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
 }
 
@@ -1325,7 +1326,7 @@ var queueModuleTests = map[string]string{
     error_message = "the queue does not have its name, 14 days and encryption"
   }
   assert {
-    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) == 0
+    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) + length(aws_cloudwatch_metric_alarm.stopped) + length(output.dashboard.alarms) == 0
     error_message = "a queue without a function and senders has something of theirs"
   }
   assert {
@@ -1375,7 +1376,7 @@ var queueModuleTests = map[string]string{
     alarm_topic              = ""
     alarm                    = { send = false }`, `
   assert {
-    condition     = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0]] : length(coalesce(a.alarm_actions, [])) + length(coalesce(a.ok_actions, [])) == 0])
+    condition     = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0], aws_cloudwatch_metric_alarm.stopped[0]] : length(coalesce(a.alarm_actions, [])) + length(coalesce(a.ok_actions, [])) == 0])
     error_message = "an alarm without a topic sends somewhere"
   }
 `),
@@ -1398,13 +1399,56 @@ var queueModuleTests = map[string]string{
     error_message = "the alarm for set-aside messages is over when SQS gives no numbers, or the other one is not"
   }
   assert {
-    condition = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0]] :
-    a.actions_enabled && a.alarm_actions == toset([var.alarm_topic]) && a.ok_actions == toset([var.alarm_topic]) && a.insufficient_data_actions == null])
+    condition = alltrue([for a in [aws_cloudwatch_metric_alarm.set_aside[0], aws_cloudwatch_metric_alarm.waiting[0], aws_cloudwatch_metric_alarm.stopped[0]] :
+    length(a.alarm_description) < 1024 && a.actions_enabled && a.alarm_actions == toset([var.alarm_topic]) && a.ok_actions == toset([var.alarm_topic]) && a.insufficient_data_actions == null])
     error_message = "an alarm does not send when it goes off and when it is over"
   }
   assert {
-    condition     = strcontains(aws_cloudwatch_metric_alarm.set_aside[0].alarm_description, "demo-dev-jobs has set aside a message") && strcontains(aws_cloudwatch_metric_alarm.waiting[0].alarm_description, "has waited 15 minutes or more in the queue demo-dev-jobs")
+    condition     = strcontains(aws_cloudwatch_metric_alarm.set_aside[0].alarm_description, "demo-dev-jobs has set aside a message") && strcontains(aws_cloudwatch_metric_alarm.waiting[0].alarm_description, "has waited 15 minutes or more in the queue demo-dev-jobs") && strcontains(aws_cloudwatch_metric_alarm.waiting[0].alarm_description, "stopped") && strcontains(aws_cloudwatch_metric_alarm.stopped[0].alarm_description, "The queue demo-dev-jobs is stopped")
     error_message = "a description does not say what is wrong"
+  }
+  assert {
+    condition     = output.dashboard.alarms == [aws_cloudwatch_metric_alarm.set_aside[0].arn, aws_cloudwatch_metric_alarm.waiting[0].arn, aws_cloudwatch_metric_alarm.stopped[0].arn]
+    error_message = "the dashboard does not show every alarm"
+  }
+`),
+	// A queue is stopped when nothing asks for its messages, not even in vain, for as long as every
+	// copy of the function may be busy with one.
+	"stopped.tftest.hcl": queueTest(aFunction, `
+  assert {
+    condition     = aws_lambda_event_source_mapping.this[0].enabled
+    error_message = "a new trigger is not switched on"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.stopped[0].alarm_name == "demo-dev-jobs-stopped" && aws_cloudwatch_metric_alarm.stopped[0].comparison_operator == "LessThanOrEqualToThreshold" && aws_cloudwatch_metric_alarm.stopped[0].threshold == 0 && aws_cloudwatch_metric_alarm.stopped[0].treat_missing_data == "ignore"
+    error_message = "the alarm is not about nothing at all, or goes off without numbers"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.stopped[0].evaluation_periods == 10 && aws_cloudwatch_metric_alarm.stopped[0].datapoints_to_alarm == 10
+    error_message = "it does not take 10 minutes in a row"
+  }
+  assert {
+    condition     = [for q in aws_cloudwatch_metric_alarm.stopped[0].metric_query : q.expression if q.return_data == true] == ["empty + received"]
+    error_message = "the alarm is not on the sum"
+  }
+  assert {
+    condition = { for q in aws_cloudwatch_metric_alarm.stopped[0].metric_query : q.id => [for m in q.metric : "${m.namespace} ${m.metric_name} ${m.dimensions.QueueName} ${m.stat} ${m.period}"] if length(q.metric) > 0 } == {
+      empty    = ["AWS/SQS NumberOfEmptyReceives demo-dev-jobs Sum 60"]
+      received = ["AWS/SQS NumberOfMessagesReceived demo-dev-jobs Sum 60"]
+    }
+    error_message = "the numbers are not of the times that somebody asked, by the minute"
+  }
+`),
+	"stopped_long.tftest.hcl": queueTest(strings.Replace(aFunction, "= 60", "= 900", 1), `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.stopped[0].evaluation_periods == 20 && aws_cloudwatch_metric_alarm.stopped[0].datapoints_to_alarm == 20
+    error_message = "the alarm can go off while every copy of the function is busy"
+  }
+`),
+	"stopped_between.tftest.hcl": queueTest(strings.Replace(aFunction, "= 60", "= 301", 1), `
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.stopped[0].evaluation_periods == 11
+    error_message = "part of a minute is not a whole one"
   }
 `),
 	"alarm_settings.tftest.hcl": queueTest(aFunction+`
@@ -1418,7 +1462,7 @@ var queueModuleTests = map[string]string{
     error_message = "the description has another number"
   }
   assert {
-    condition     = !aws_cloudwatch_metric_alarm.set_aside[0].actions_enabled && !aws_cloudwatch_metric_alarm.waiting[0].actions_enabled
+    condition     = !aws_cloudwatch_metric_alarm.set_aside[0].actions_enabled && !aws_cloudwatch_metric_alarm.waiting[0].actions_enabled && !aws_cloudwatch_metric_alarm.stopped[0].actions_enabled
     error_message = "an alarm sends, and should not"
   }
 `),
