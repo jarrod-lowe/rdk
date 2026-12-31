@@ -1,4 +1,4 @@
-# W7 part 2: zones that rdk makes (DD-76)
+# W7 part 2: zones that rdk makes (DD-77)
 
 **Status:** approved on 31 December 2026 and built. Not tried in AWS yet: see [the live test](#the-live-test). **[M]** marks what was measured in earlier live tests, **[D]** what AWS documents, and **[G]** a guess.
 

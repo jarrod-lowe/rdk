@@ -13,7 +13,7 @@ import (
 const (
 	// ZoneRoute53 is a Route 53 zone in the environment's own account, which bootstrap.sh finds.
 	ZoneRoute53 = "route53"
-	// ZoneManaged is one that bootstrap.sh makes there (DD-76). To the roles and to Terraform it is
+	// ZoneManaged is one that bootstrap.sh makes there (DD-77). To the roles and to Terraform it is
 	// the same as ZoneRoute53.
 	ZoneManaged = "managed"
 	// ZoneByRole is one that is reached through two roles.

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// zoneTemplate is the stack of one zone that bootstrap.sh makes (DD-76). The script holds it, as
+// zoneTemplate is the stack of one zone that bootstrap.sh makes (DD-77). The script holds it, as
 // it is short, and is the only thing that deploys it.
 //
 //go:embed static/dns-zone.yaml

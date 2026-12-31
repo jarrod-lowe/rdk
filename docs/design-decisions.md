@@ -3959,7 +3959,7 @@ schedule, which cost more to look after and go back only to the moments when the
 
 ---
 
-## DD-76 — Zones that rdk makes
+## DD-77 — Zones that rdk makes
 
 **Decision (the user's, 2026-12-31).** A `dns-zone` can have the type `managed` in an environment. `bootstrap.sh` then makes the zone, in the environment's account. The design is
 `docs/superpowers/specs/2026-12-31-managed-zones-design.md`. It is part 2 of DD-55.

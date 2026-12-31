@@ -108,7 +108,7 @@ exit 0
 }
 
 // withoutTagsHome is a file without the Region where AWS keeps the tags of Route 53's zones, which nobody
-// chooses (DD-76).
+// chooses (DD-77).
 func withoutTagsHome(content string) string {
 	return strings.ReplaceAll(content, "local region=us-east-1 ", "")
 }
