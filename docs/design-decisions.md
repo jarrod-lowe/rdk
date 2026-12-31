@@ -4118,3 +4118,29 @@ project would carry it for something that few ever do.
 - **A person sets the NS record above.** rdk doing that, and DNSSEC, are in the [backlog](backlog.md#b27-domain-names-what-is-left).
 - **If the tags are gone and the stack's Region is no longer one of the project's,** the script can't find the stack, and stops. A person puts `rdk:zone-stack` back.
 - **An answer of some of the zone's servers is enough** to count as connected.
+
+---
+
+## DD-78 — Data classifications
+
+**Decision (the user's, 2027-01-01).** A project can name its data classifications in a `policy/data-classification`, and gives one to everything that
+handles data, with `data_classification`. `rdk apply` reports data that would go to a classification that it can't become, to everyone, or to a Region
+where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-classification-design.md`.
+
+- **The goal is to stop accidents** (the user's): it does not stop a determined bad actor, and the documentation says so. rdk believes what the definitions say.
+- **rdk compares the two ends of each connection** (the user's), and does not follow data through functions. So every kind that handles data has the
+  one field, and a message can name both files.
+- **A classification lists what it `can_become`.** A strict ladder can't say that health and payment data are both sensitive, and neither above the other.
+- **A classification changes only on a connection** (the user's), with a reason and what it is lowered from. What a function returns is a connection too, `$output`.
+- **A CDN's bucket becomes a connection** (the user's), as nothing would compare the two otherwise.
+- **Everything that rdk creates is tagged with its classification** (the user's), and with `none` if it handles no data.
+- **Projects without classifications see no difference,** apart from the CDN's bucket.
+
+**Not chosen.** A list of allowed Regions for the whole project: it can't tell a public page from private mail. Following data through functions: the
+messages would be about a chain, and not two files. OpenAPI's registered `x-data-classification`, which is about single fields and masking.
+
+**Residual risk / still open.**
+
+- **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
+- **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README.
+- **Not built or tried in AWS yet.**
