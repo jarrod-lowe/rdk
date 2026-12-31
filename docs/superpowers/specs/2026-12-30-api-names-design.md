@@ -38,7 +38,7 @@ The zone's module makes the proof and the alias, from the same two outputs that 
 | `published-addresses`, README | The name | It is the one to give to others |
 
 - **A function can't wait for the name.** If it also answers that API, Terraform would have a cycle. Without waiting, its calls would fail for minutes.
-- **Signed calls:** [IAM judges the API's id, not its host][arn]. The host is part of the signature, so a caller signs for the name. AWS's documents don't say outright that this works for HTTP APIs, and it does (measured). The tests' client takes the Region from the environment for such a host, and `external-api` already accepts one.
+- **Signed calls:** [IAM judges the API's id, not its host][arn]. The host is part of the signature, so a caller signs for the name. AWS's documents don't say outright that this works for HTTP APIs, and it does (measured). The tests' client takes the Region from `AWS_REGION` for such a host, which `deploy-tests.sh` sets to the environment's, also on a laptop, and `external-api` already accepts one.
 - **Login tokens:** issuer, client and scope have no host, so nothing changes (measured).
 - **CORS:** `cors_origins` lists pages, not APIs, so it stays. An app has to list the new address in `settings_allowed_addresses`.
 - **Live updates** have an address of their own.
