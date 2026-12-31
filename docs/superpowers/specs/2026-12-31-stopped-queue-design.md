@@ -1,6 +1,6 @@
 # Stopping a queue by hand
 
-**Status:** approved on 31 December 2026 (DD-73); not yet tested in AWS. It adds to the queue kind (`2026-12-29-queue-design.md`) and to the alarms that rdk makes
+**Status:** approved on 31 December 2026 (DD-73), built, and tested in AWS the same day. It adds to the queue kind (`2026-12-29-queue-design.md`) and to the alarms that rdk makes
 (`2026-12-29-alarm-design.md`).
 
 An administrator can stop a queue, so that its messages wait and its function gets none. It stays stopped until somebody starts it, and rdk shows that it is stopped.
@@ -66,14 +66,21 @@ From the metrics of earlier live tests:
 - **A queue with a working trigger was asked in every minute:** five queues, for 50 to 81 minutes each.
 - **With the trigger off, SQS reported the numbers as 0,** for 12 minutes and for 6.
 
-## What the live test has to show
+## The live test
 
-1. A queue that is stopped stays stopped through a deployment, and through one that changes another setting of its trigger.
-2. The alarm goes off for a stopped queue, and is over once the queue starts. It does not go off for a new queue, or an empty one that works.
-3. Whether the alarm goes off for a moment when a queue in use gets a function.
-4. The waiting messages are handled after the start, with all their tries.
-5. The comment on a pull request says that the queue is stopped.
-6. rdk's roles can make the alarm, with no new bootstrap.
+Two environments in one account on 31 December 2026, with made-up messages. Terraform ran as the real deploy roles, from a computer and not through GitHub Actions.
+
+1. **A stopped queue stayed stopped through two deployments.** The first changed the function's code and `max_concurrent`, and both changes arrived. The second changed nothing. Five
+   messages waited all the time, and the trigger never asked for one.
+2. **The alarm went on about 13 minutes after the switch,** and was over about 2 minutes after the queue was started. It went on once, and ended once.
+3. **The five messages were handled within 25 seconds of the start,** once each, at their first try.
+4. **A new and idle queue did not set it off** in the 16 minutes that were looked at, nor did any other queue in the whole test.
+5. **A busy queue shows why the timeout counts.** With two runs of 3 to 4 minutes at a time, the most that `max_concurrent` allowed, nothing asked for messages for up to 3 minutes in a
+   row. The alarm, at 11 minutes, stayed off.
+6. **The plan's comment had the line** while the queue was stopped, also beside "No changes.", and not after the start.
+7. **The dashboard listed the new alarms,** and the deploy roles could make and delete them, with no change to their permissions.
+
+Not tested: a queue in use that gets a function later, a trigger that a deployment replaces while it is switched off, and hours of quiet, after which SQS may stop reporting.
 
 ## Sources
 

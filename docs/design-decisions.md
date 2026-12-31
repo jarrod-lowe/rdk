@@ -3509,7 +3509,7 @@ switch is one step in AWS. A second alarm before SQS deletes the messages that w
 - **Someone else who reads the queue hides that it is stopped,** as the alarm counts whoever asks. To poll for messages in the SQS console is enough, while it lasts.
 - **A queue that gets a function later may set the alarm off once, for a few minutes.** If it was in use without one, SQS may have reported 0 for the minutes before.
 - **Only queues.** The next deployment switches on the triggers of a table's relay.
-- **Not tested in AWS yet.** The design lists what its live test has to show.
+- **Tested in AWS** on 31 December 2026; the design has the results. Not tested: a queue that gets a function later, and a queue so quiet for hours that SQS stops reporting.
 
 ---
 
