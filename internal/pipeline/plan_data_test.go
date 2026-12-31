@@ -119,6 +119,8 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	var want []string
 	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "secret", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
+		inside, _ := filepath.Glob("../kind/" + kind + "/module/*/*.tf")
+		files = append(files, inside...)
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
 			if err != nil {

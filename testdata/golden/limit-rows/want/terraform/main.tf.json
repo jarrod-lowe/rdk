@@ -25,6 +25,7 @@
   },
   "module": {
     "core-table": {
+      "buses": {},
       "description": "Logins, and the accounts that each may use",
       "expiry": "expires_at",
       "name": "${replace(replace(var.names[\"core-table\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

@@ -305,6 +305,20 @@ const (
 
 	CodeDashboardSecond = "dashboard-second"
 	CodeDashboardEmpty  = "dashboard-empty"
+
+	CodeEventTestInvalid    = "event-test-invalid"
+	CodeEventTestInRefine   = "event-test-in-refine"
+	CodeEventCopyMissing    = "event-copy-missing"
+	CodeEventReshapeInvalid = "event-reshape-invalid"
+	CodeEventNameTaken      = "event-name-taken"
+	CodeEventFilterTooLarge = "event-filter-too-large"
+	CodeEventPoliciesDiffer = "event-policies-differ"
+	CodeEventRelayTooLarge  = "event-relay-too-large"
+	CodeEventWithoutFilter  = "event-without-filter"
+	CodeEventUnknown        = "event-unknown"
+	CodeEventFieldUnknown   = "event-field-unknown"
+	CodeEventTwice          = "event-twice"
+	CodeEventEntriesTooMany = "event-entries-too-many"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -367,6 +381,7 @@ var all = []string{
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodeDashboardSecond, CodeDashboardEmpty,
+	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
 
@@ -384,6 +399,7 @@ var warnings = map[string]bool{
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
 	CodeGlacierRemovedEarly: true, CodeLockOutlastsRetention: true, CodeTableProvisioned: true,
 	CodeFetchedUnwanted: true, CodeFetchOutdated: true, CodeFetchUnchecked: true,
+	CodeEventWithoutFilter: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

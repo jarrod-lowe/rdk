@@ -65,7 +65,8 @@ func readFetched(store repofs.Store, defs []parse.Definition) ([]parse.Definitio
 }
 
 // withUses gives each definition whose addresses depend on what connects to it the settings of those
-// connections (kind.UsedReader), before the names are made. Whatever is wrong with them, the resolver
+// connections (kind.UsedReader), and each whose own connections matter what those say, before the names
+// are made. Whatever is wrong with them, the resolver
 // says. defs is not modified.
 func withUses(defs []parse.Definition) []parse.Definition {
 	out := slices.Clone(defs)
@@ -85,7 +86,7 @@ func withUses(defs []parse.Definition) []parse.Definition {
 		}
 		out[i].Attrs = r.WithUses(d.Attrs, uses)
 	}
-	return out
+	return connect.WithConnections(out, kind.Lookup)
 }
 
 // Unwanted lists the copies that no definition wants, sorted. Each copy is a file in a directory of

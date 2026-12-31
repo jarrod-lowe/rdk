@@ -642,7 +642,7 @@ description: Accounts, threads and messages
 - **Choose these names before the first deployment.** Another key needs a new table, and AWS refuses to delete the old
   one, so the deployment fails and the table stays. For another `expiry`, somebody first has to turn off Time to Live on the
   table by hand, and wait for up to an hour.
-- **It has no indexes, streams or backups yet.**
+- **It has no indexes or backups yet.** It has a stream only while it [sends events](#send-events-from-a-table).
 
 ### Who may use which rows
 
@@ -1462,7 +1462,7 @@ connection, a request to listen, a check, or a message in or out. A page that is
 
 ## Keep events on a bus
 
-An event bus takes events from whatever sends them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
+An event bus takes events from tables, gives them to the queues that ask for them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
 Bus of Amazon EventBridge:
 
 ```yaml
@@ -1471,8 +1471,7 @@ name: events
 description: What happens in the shop
 ```
 
-**This is only the first part.** The bus is made and protected, and nothing in rdk sends to it or listens to it yet. Tables that send events and queues that get
-them come in later versions. They need no other bootstrap, as the roles have the permissions already.
+Tables [send events to it](#send-events-from-a-table), and queues [get them](#get-events-in-a-queue). The bus does not list either.
 
 - **It keeps each event for 14 days,** if no policy says otherwise.
 - **The name in AWS** is `<project>-<environment>-<name>`. A new name makes a new bus, without the events of the old one.
@@ -1501,7 +1500,186 @@ defaults:
 ```
 
 - **`days`** is 1 to 365. A bus can ask for its own with `retention_policy: short`. With fewer days, AWS deletes the events that are older.
-- **`keep_trying_minutes`** is 1 to 1,440, which is a day. It is for the tables and queues that will connect to a bus, and does nothing yet.
+- **`keep_trying_minutes`** is 1 to 1,440, which is a day. It is for the way from a [table](#send-events-from-a-table) to the bus, and
+  for the way from the bus to a [queue](#get-events-in-a-queue).
+
+### Send events from a table
+
+A table that connects to a bus sends it an event when a row changes. This is `rdk/orders.yaml`:
+
+```yaml
+kind: dynamodb-table
+name: orders
+description: Orders and their items
+connections:
+  events:
+    - event: order-needs-review
+      on: [changed]
+      filter: # pick out the changes that could matter
+        new:
+          discountCode: [{ exists: true }]
+          delivery:
+            country: [NZ]
+          tags: [{ has_item: express }]
+      refine: # narrow them down with closer tests
+        changed: [orderTotal]
+        new:
+          orderTotal: [{ above: 100 }]
+          delivery:
+            notes: [{ contains_text: Fragile }]
+      reshape: # write the event
+        orderId: ${new.orderId}
+        country: ${new.delivery.country}
+        total:
+          now: ${new.orderTotal}
+          was: ${old.orderTotal}
+```
+
+When the total of such an order goes from 80 to 250, the bus gets this, and nothing else of the row:
+
+```json
+{ "country": "NZ", "orderId": "1001", "total": { "now": 250, "was": 80 } }
+```
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `event` | Required | The event's name. Only one entry on a bus can use it |
+| `on` | `[added]` | Any of `added`, `changed`, `removed` and `expired` |
+| `filter` | Every row | Simple tests. AWS does them, and what they drop costs nothing |
+| `refine` | No more tests | Closer tests, on the changes that `filter` lets through. A small function of rdk's, the relay, does them |
+| `reshape` | Required | What the event looks like |
+| `retry_policy` | The default policy's | How long to keep trying to reach the bus |
+| `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All the events of a table share one |
+
+There are two copies of a row. `new` is after the change, and `old` is before it. A row that is `added` has only `new`, and one that is `removed` or `expired`
+has only `old`. These are the tests, on any field, also one inside another:
+
+| Test | `filter` | `refine` |
+| --- | --- | --- |
+| A plain value, `starts_with`, `ends_with` or `not` | Yes | Yes |
+| `has_item`: a list or set has this item | Yes | Yes |
+| `exists` | For text, numbers and true or false | For anything |
+| `changed`: any one of these fields changed | No | Yes |
+| `above`, `at_least`, `below`, `at_most` | No | Yes |
+| `contains_text` | No | Yes |
+| `matches`, with a `*` anywhere, such as `A#*#LOG` | No | Yes |
+
+- **Every field must pass, and any one item in a field's list is enough.** So `country: [NZ, AU]` is for either. A range is one item: `{ above: 10, below: 20 }`.
+- **`not` is for a field that is there, with a value of the same type.** `status: [{ not: closed }]` leaves out a row without a `status`.
+- **Give each event a `filter` if you can.** Without one the relay runs for every change of that sort, and `rdk apply` warns of it.
+- **A reference is the whole value,** and keeps its type. Any other value is fixed, such as `source: shop`. There are no calculations.
+- **A field that the row doesn't have is left out.** The relay's log says which event and field, and never what is in a row.
+- **An event can arrive twice, and events can arrive in any order.** Each has the same ID each time.
+- **`expired` can come late,** as AWS can take days to delete a row whose time is over.
+- **An event is at most 1,000,000 bytes.** A larger one is not sent. A note of where it was goes to the queue of unsent events, with an alarm.
+- **Rows that are there already give no events** until something changes them. A changed filter takes a minute or so to hold.
+
+rdk makes the relay, its two queues and its alarms with the table, and turns on the table's stream. That does not replace the table. `go run rdk-managed/build/*.go`
+builds the relay, and the pipeline does so by itself. A project with no Go code of its own needs no `go.mod` for it.
+
+### When an event can't be sent
+
+If the bus does not take an event, it waits in the queue `<table>-waiting`. The relay tries again after 1, 5, 15 and 60 minutes, and then each hour. After
+`keep_trying_minutes` it goes to `<table>-unsent`, which keeps it for 14 days, and an alarm goes off. Once the cause is gone, `rdk-managed/README.md` has the
+command that sends them again.
+
+- **The relay must not stand still for a day.** AWS keeps a change in the table's stream for 24 hours, and one that the relay has not read by then gives no event.
+  The alarm goes off after 15 minutes.
+- **Before you take a table's last event away,** see that both queues are empty. They go with it, and so do the changes that the relay has not read yet.
+
+It costs about US$0.75 a month for each table that sends, mostly for the alarms. A million events of 1 KB cost about US$0.30 for the bus, and a few cents to US$0.20
+for the relay.
+
+### Get events in a queue
+
+A queue connects to the same bus, and names the events that it wants. This is `rdk/reviews.yaml`:
+
+```yaml
+kind: queue
+name: reviews
+description: Orders that a person should look at
+function: review
+message: { type: OrderToReview }
+connections:
+  events:
+    - events: [order-needs-review]
+      filter: # which events this queue gets
+        total:
+          now: [{ above: 200 }]
+```
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `events` | Required | The names of the events that it wants. A table has to send each of them to the bus |
+| `filter` | All of them | Tests on the fields of the event, as `reshape` wrote it, so without `new` or `old`. AWS does them |
+| `retry_policy` | The default policy's | How long AWS keeps trying to put an event in the queue |
+| `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All the entries of a queue share one |
+
+The tests are a plain value, `starts_with`, `ends_with`, `not`, `exists`, `has_item`, `above`, `at_least`, `below` and `at_most`. As for a table, every field must
+pass, and any one item in a field's list is enough. A field inside another is written the same way, as `total` is above.
+
+- **`rdk apply` refuses** an event that nothing sends, a field that the event does not have, a test that can never pass, such as `above` on a fixed text, and
+  a filter that is over 4,096 bytes for AWS.
+- **One filter is for all the events of its entry,** so each of them needs all its fields. Give an event with other fields an entry of its own. An event can be in only
+  one entry of a queue, and a queue can have 10 entries. Add a new entry at the end: AWS sees the others as changed when their places change.
+- **A list in the event passes if any item does,** also for a plain value. If two fields are tested inside the items of a list, one item has to pass both.
+- **`not` passes a value of any other type too,** and needs the field to be there. `exists` does not see an empty list, or a field that only has others in it.
+- **AWS compares numbers up to 9,007,199,254,740,992.** A larger number, or one with more than about 16 digits, passes no number test. Test it in the
+  table's `refine`, which compares all digits. Send an ID as a text.
+- **A queue gets events from the time that it connects,** and not older ones. With a new table, bus and queue, the table sends its first event only once the queue is ready.
+- **A filter can change 24 times in 24 hours,** which is AWS's limit.
+
+The function gets the message as from any queue, and `m.Body` is your type with the event's fields. In `handlers/review/`, this is `order_to_review_type.go`:
+
+```go
+package review
+
+type OrderToReview struct {
+	OrderID string `json:"orderId"`
+	Country string `json:"country"`
+	Total   struct {
+		Now float64 `json:"now"`
+		Was float64 `json:"was"`
+	} `json:"total"`
+}
+```
+
+Four more values say where the message came from, as here in `reviews_queue.go`:
+
+```go
+package review
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/acme/notes/rdk-managed/queue"
+)
+
+func (h *Handler) Reviews(ctx context.Context, m queue.Message[OrderToReview]) error {
+	slog.InfoContext(ctx, "to review", "event", m.Event, "change", m.Change, "id", m.EventID, "happened", m.HappenedAt)
+	return nil
+}
+```
+
+| Value | What it is |
+| --- | --- |
+| `m.Event` | The event's name, for a queue that takes several |
+| `m.Change` | `added`, `changed`, `removed` or `expired` |
+| `m.EventID` | The same each time that this event arrives, so that your code can spot a repeat. `m.ID` is not |
+| `m.HappenedAt` | When the row changed |
+
+All four are empty in a message that was sent to the queue in another way, such as by a function. rdk does not compare your type with the event's `reshape`, so
+change them together. A queue without a function can connect too, and then only holds the events.
+
+**If an event can't reach the queue,** AWS tries for `keep_trying_minutes`. Then a record of it goes to the queue `<queue>-undelivered`, for 14 days, and an alarm goes
+off. The record has the event's ID and not what is in it. The event itself is still on the bus, and `rdk-managed/README.md` has the commands that send it again. A
+second alarm goes off if AWS cannot write the record. If your function fails on a message, that is as for [any queue](#when-a-message-fails).
+
+It costs US$0.20 a month for the two alarms, and US$0.10 more for each entry after the first.
+
+**When you run Terraform yourself:** AWS makes and deletes one subscriber of a bus at a time. For a change that takes one away and makes or changes another, run
+`terraform apply -parallelism=1`. The pipeline does so by itself.
 
 ### Delete an event bus
 
@@ -2288,7 +2466,7 @@ Then run the deployment again.
 
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API, queue, CDN and `live-updates` by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue, CDN, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -2298,6 +2476,8 @@ of each has names and numbers only.
 | A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
 | A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
+| A table that sends events | An event was not sent, events have waited 15 minutes for the bus, the relay is 15 minutes behind, or it crashes |
+| A queue that gets events | An event did not reach the queue, or AWS could not even leave a record of one |
 
 - **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
   sends nothing new, until that queue is empty again. A new alarm also sends one that says OK, which can take longer for the one
@@ -2362,7 +2542,8 @@ alarms:
 ```
 
 A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
-minutes. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
+minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
+a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
 default waits, that is so for the default 15 minutes until a function's `timeout_seconds` is 180. From there, give the queue a higher
@@ -2438,7 +2619,7 @@ its definition:
 | APIs | Calls, answers in the 500s, the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
 | Queues | Messages that wait, the age of the oldest, messages that were set aside |
-| Tables | Reads and writes, and those refused for lack of capacity |
+| Tables | Reads and writes, and those refused for lack of capacity. For one that sends events, its relay is with the functions, and its unsent events with the queues |
 
 - **There is nothing to keep up to date.** What you add to the project is on the page after the same deployment.
 - **To open it,** see "Dashboard" in `rdk-managed/README.md`, which has its name in each environment.

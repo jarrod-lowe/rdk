@@ -1949,10 +1949,10 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "vector-bucket": vectorARN + "acme-dev-photos", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "secret": secretARN + "acme-dev-photos-AbCdEf", "user-pool": poolARN, "external-user-pool": poolARN}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "vector-bucket": vectorARN + "acme-dev-photos", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "secret": secretARN + "acme-dev-photos-AbCdEf", "user-pool": poolARN, "external-user-pool": poolARN, "event-bus": busARN + "acme-dev-photos"}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
-	tags := map[string]keys{"dynamodb-table": own, "queue": own, "secret": own, "user-pool": own,
+	tags := map[string]keys{"dynamodb-table": own, "queue": own, "secret": own, "user-pool": own, "event-bus": own,
 		"vector-bucket":      {"s3vectors:VectorBucketTag/rdk:project": {"acme"}, "s3vectors:VectorBucketTag/rdk:environment": {"dev"}}, // an index has none
 		"external-user-pool": {"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.

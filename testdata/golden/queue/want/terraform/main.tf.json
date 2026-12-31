@@ -33,6 +33,7 @@
       "waiting_alarm_name": "${replace(replace(var.names[\"archive\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
     },
     "core-table": {
+      "buses": {},
       "description": "Accounts and their mail",
       "expiry": "ttl",
       "name": "${replace(replace(var.names[\"core-table\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

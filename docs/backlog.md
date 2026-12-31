@@ -572,7 +572,7 @@ Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs and CDNs, and for w
 
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
-- **Default alarms for later kinds**: the delivery of events, which comes with parts 2 and 3 of DD-64, tests in production, and canary deployments.
+- **Default alarms for later kinds**: tests in production, and canary deployments.
 - **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
 
 ## The dashboard: what is left
@@ -580,7 +580,7 @@ Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs and CDNs, and for w
 `kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues and tables of one project. Not done:
 
 - **Graphs of `live-updates`** (DD-60), such as messages sent and pages that listen. Only their alarm is there.
-- **Event buses** (DD-64), with parts 2 and 3: what is sent, delivered and set aside.
+- **Event buses** (DD-64): how many events come in, and how many are delivered to each queue. What was not delivered is there already, and so are a table's relay and its unsent events.
 - **A link to the dashboard in the message of each alarm**, so that whoever gets one is a click from the graphs. The alarms' modules would need the dashboard's name, and
   not its output, as it refers to them.
 - **Graphs of the project's own**, such as what AI models cost. `kind: alarms` has such a number already, but for its limit only.
@@ -787,14 +787,33 @@ has no login to AWS today.
 
 ## Events: what is left
 
-**Why.** Events from a table (DD-64) are built in three parts, and only the first is there: the bus, its policy and the permissions. The design is
+**Why.** Events from a table (DD-64) were built in three parts: the bus with the permissions, the table's connection, and the queue's. The design is
 `docs/superpowers/specs/2026-12-31-events-design.md`.
 
-- **The live test**, with the roles that rdk makes. A trial with other roles passed. The design has the list of what is not shown yet. If a permission is wrong,
-  the roles change again, and everyone has to bootstrap again.
-- **Part 2: the table's connection** (R17, R19). A table says which rows give events, and a function of rdk's sends them.
-- **Part 3: the queue's connection** (R20). A queue says which events it wants. The Terraform provider cannot make the subscriber, so that goes through
-  Cloud Control, as user pools do in part.
+A trial and the live test in AWS passed on 31 December 2026. The live test did not show these:
+
+- **A row that really expires,** as AWS can take days to delete one.
+- **All subscribers deleted without `-parallelism=1`.** If that works, `apply.sh` need not be so slow when a whole project goes (9 minutes for 47 things).
+- **The alarms for a relay that is behind, and for one that crashes.**
+- **An event of over 1,000,000 bytes,** which leaves a note and an alarm.
+- **A table's `filter` for one exact number that is very large or very small.** AWS compares the text of the number there, and rdk writes all its digits. If DynamoDB
+  sends an exponent (`1E-100`), the filter never passes. `refine` compares the numbers themselves.
+- **The pipeline on GitHub.** The test applied the Terraform by hand.
+- **The boundary with `UseOwnTagged`,** which put five statements in one after the test. A test in the repository finds that it allows the same.
+
+Part 2 left these for later:
+
+- **A smaller alarm for the wait.** It needs two metrics of SQS, as the age of the oldest message leaves out one that was tried three times.
+- **The relay in the weekly look for vulnerabilities.** It is a Go module of its own in `rdk-managed/`, and only the project's own module is looked at.
+- **Traces of the relay** in X-Ray, as a project's functions have.
+- **More events than a function's 4,096 bytes of variables have room for.** `rdk apply` refuses them. The times to try could go in the zip, once for each environment.
+- **An alarm for a relay that AWS cannot call at all**, such as after someone took its role away. AWS then gives no numbers.
+
+Part 3 left these:
+
+- **The provider's own resource for a subscriber,** once there is one. It may wait its turn by itself, and then neither the chain nor `-parallelism=1` is needed.
+- **A look at the function's type.** `rdk apply` knows what an event has, and could say which field of the Go type it never fills. Or it could write the type, once.
+- **More than 10 entries for a queue.** They would need a second alarm.
 
 And these are left out of all three:
 
@@ -802,7 +821,7 @@ And these are left out of all three:
 - **Functions that send their own events.** The boundary allows it already.
 - **Other listeners,** such as a function without a queue.
 - **Events in strict order.**
-- **A command that sends undelivered events again.** Until then it takes a few commands by hand, which the README will have with part 3.
+- **A command that sends undelivered events again.** Until then it takes a few commands by hand, which `rdk-managed/README.md` has.
 
 ## TypeScript for AppSync
 

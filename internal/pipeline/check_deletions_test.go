@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -431,5 +432,51 @@ func TestPlanOfAProtectedPoolsDeletionFailsWithItsSummary(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.repo, "rdk-managed", "pipeline", "check-deletions.sh")); err != nil {
 		t.Error(err)
+	}
+}
+
+// AWS makes and deletes one subscriber of an event bus at a time. Where Terraform has no order of its own for that, it does one
+// thing at a time.
+func TestApplyDeletesSubscribersOneAtATime(t *testing.T) {
+	t.Parallel()
+	change := func(typ, cloudType string, actions ...string) string {
+		is := fmt.Sprintf(`{"type_name": %q}`, cloudType)
+		before, after := is, is
+		if actions[0] == "create" {
+			before = "null"
+		}
+		if actions[len(actions)-1] == "delete" {
+			after = "null"
+		}
+		b, _ := json.Marshal(actions)
+		return fmt.Sprintf(`{"address": "module.x.%s.%s", "type": %q, "change": {"actions": %s, "before": %s, "after": %s}}`, typ, strings.Join(actions, "_"), typ, b, before, after)
+	}
+	subscriber := func(actions ...string) string {
+		return change(cloudControlType, "AWS::EventsV2::Subscriber", actions...)
+	}
+	const bus = "aws_eventbridgev2_event_bus"
+	for name, c := range map[string]struct {
+		plan string
+		one  bool
+	}{
+		"nothing":                      {planOf(), false},
+		"some new":                     {planOf(subscriber("create"), subscriber("create"), change(bus, "", "update")), false},
+		"some changed":                 {planOf(subscriber("update"), subscriber("update")), false},
+		"one gone":                     {planOf(subscriber("delete"), subscriber("no-op"), change("aws_sqs_queue", "", "delete")), false},
+		"one replaced":                 {planOf(subscriber("delete", "create")), false},
+		"two gone":                     {planOf(subscriber("delete"), subscriber("delete")), true},
+		"one gone and one new":         {planOf(subscriber("create"), subscriber("delete")), true},
+		"one replaced and one changed": {planOf(subscriber("delete", "create"), subscriber("update")), true},
+		"one gone and a bus changed":   {planOf(change(bus, "", "update"), subscriber("delete")), true},
+		"another type of thing":        {planOf(change(cloudControlType, "AWS::S3::Bucket", "delete"), change(cloudControlType, "AWS::S3::Bucket", "delete")), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.set("FAKE_PLAN_JSON=" + s.write("p.json", c.plan))
+			code, out := s.run("apply.sh", "dev")
+			if code != 0 || strings.Contains(s.log(), " -lock-timeout=10m -parallelism=1 "+s.tmp) != c.one || strings.Contains(out, "one after another") != c.one {
+				t.Errorf("exit %d:\n%s\n%s", code, out, s.log())
+			}
+		})
 	}
 }

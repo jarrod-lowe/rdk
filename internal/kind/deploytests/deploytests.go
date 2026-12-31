@@ -134,6 +134,9 @@ const (
 // TargetKinds is those kinds.
 func (Kind) TargetKinds() []string { return []string{externalapi.Name, apiKind, poolKind} }
 
+// NeedsConnection marks a definition without one as a mistake.
+func (Kind) NeedsConnection() {}
+
 // Capabilities lists what tests can receive: policies on their role, values, and a login of
 // their own.
 func (Kind) Capabilities() []offer.Capability {

@@ -137,7 +137,7 @@ func (named) Schema() schema.Kind { return schema.Kind{} }
 func TestTheKindsThatGenerateCode(t *testing.T) {
 	for _, k := range All() {
 		_, isCodeGen := k.(CodeGen)
-		if want := k.Name() == "lambda" || k.Name() == "deploy-tests" || k.Name() == "browser-tests" || k.Name() == "typescript"; isCodeGen != want {
+		if want := k.Name() == "lambda" || k.Name() == "dynamodb-table" || k.Name() == "deploy-tests" || k.Name() == "browser-tests" || k.Name() == "typescript"; isCodeGen != want {
 			t.Errorf("%s implements CodeGen = %v, want %v", k.Name(), isCodeGen, want)
 		}
 		_, isCaller := k.(FunctionCaller)
@@ -268,7 +268,7 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 			found++
 			body := strings.Join(strings.Fields(m[2]), " ")
 			missing := "notBreaching"
-			if m[1] == "set_aside" {
+			if m[1] == "set_aside" || m[1] == "unsent" || m[1] == "undelivered" {
 				missing = "ignore"
 			}
 			// An environment has no topic if its alarms send nothing (DD-58).
