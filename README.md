@@ -776,6 +776,90 @@ rdk's roles go by a table's tags, and DynamoDB counts those only where access co
 accounts. Where it is not, the deployment gets `AccessDenied` for `dynamodb:CreateTable`. An administrator turns it on
 in the DynamoDB console, for each region: **Settings**, then **Attribute-based access control**, then **Enable**.
 
+## Search by meaning
+
+An S3 vector bucket keeps vectors: lists of numbers that an AI model makes from a text or a picture. Things that mean much the
+same have vectors that are close, so a search finds them without the same words. `rdk/search.yaml` is all that a bucket needs:
+
+```yaml
+kind: vector-bucket
+name: search
+description: Finds notes by their meaning
+```
+
+The vectors are in indexes, and your functions make those. This is `rdk/index-notes.yaml`:
+
+```yaml
+kind: lambda
+name: index-notes
+description: Makes the index of each person's notes, and fills it
+input: { type: NoteChanged }
+output: { type: NoteIndexed }
+connections:
+  search:
+    - { profile: make-indexes }
+    - { profile: fill }
+```
+
+There is no default, so each entry says its `profile`:
+
+| Profile | What the function may do |
+| --- | --- |
+| `search` | Search an index, and read and list its vectors |
+| `fill` | Add, replace and remove vectors, but not read them |
+| `make-indexes` | Make an index, and change which of its fields are for text search |
+| `delete-indexes` | Delete an index, with all its vectors |
+| `list-indexes` | See the names of all indexes in the bucket |
+
+- **`index` holds a profile to some indexes:** `index: notes` is that one, and `index: "notes-*"` is each whose name starts so. A `*`
+  can only be at the end. Without `index` the profile is for every index. `list-indexes` cannot have it, as AWS cannot limit that to some.
+- The function gets the bucket's name in `SEARCH_VECTOR_BUCKET_NAME`, and its ARN in `SEARCH_VECTOR_BUCKET_ARN`.
+- **Choose an index's settings with care.** Its name, the size of its vectors, the distance measure and which fields are not for filters cannot
+  be changed after it is made. For other settings, make a new index, fill it, and then search that one.
+- **A search with a filter also needs to read vectors**, and so does one that returns what is stored with them. `search` allows that, and `fill` does not.
+- **Keep what the vectors were made from**, such as the notes. AWS has no backups of vectors, so you can only make them again.
+- **Do not give an index tags.** AWS then asks for a permission that no function has, and refuses to make it.
+- **For some seconds after a deployment** AWS may refuse a function what is new. Try again, a few times. What you took away can work for some minutes more:
+  in a test, now and then for about seven.
+- **Terraform does not know the indexes**, so a deployment neither changes nor deletes one.
+- AWS charges for what is stored, written and searched.
+
+### Let each caller search only their own index
+
+`limits` work for `index` as they do for a bucket's `folder`. Here each person has an index, whose name is their ID. This is
+`rdk/search-notes.yaml`:
+
+```yaml
+kind: lambda
+name: search-notes
+description: Searches the caller's own notes
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  search: [{ profile: search }]
+limits:
+  own-index:
+    description: The caller's own index
+    values:
+      user: { from: token.sub }
+    allow:
+      search: [{ profile: search, index: "${user}" }]
+```
+
+- **An ID cannot contain a character that is right beside its `${…}`**, or the caller gets a 403. With `index: "notes-${user}"` that is a `-`, which the IDs of
+  Cognito have. With `"${user}"` alone they are fine.
+- **An index's name has 3 to 63 characters:** `a` to `z` in small letters, digits, `.` and `-`, with a letter or a digit at each end. For IDs with
+  others, such as capital letters, no index can have that name.
+- **A limit cannot have `list-indexes`**, which would show each caller the names of everyone's indexes.
+
+### Delete a vector bucket
+
+AWS refuses to delete a vector bucket that has an index. If you remove or rename a definition, the deployment fails, and the bucket
+stays with its vectors. The plan in the pull request warns of it. To delete one and all of its vectors:
+
+1. Delete its indexes, in the S3 console or by a function with `delete-indexes`. Make sure that no function makes them again.
+2. Remove the definition, and what connects to it, and deploy.
+
 ## Give functions an API
 
 An HTTP API of API Gateway's comes from an OpenAPI document, 3.0 or 3.1, in your repository. `rdk/core.yaml` points to it:
@@ -1842,7 +1926,7 @@ test("my threads are there", async ({ page, login }) => {
 - **The app has to log in with a code and PKCE** (S256), as Cognito asks of an app without a secret. rdk checks what Cognito would. If it refuses something, the log says what.
 - **The access token is that of the test login.** It has its scopes, whatever the app asks for, and belongs to an app and not to a person. The API gets the same `Login` as from
   [the other tests](#let-the-tests-log-in).
-- **The ID token has no signature,** and no name or email address. An app that checks the signature cannot be tested in this way.
+- **The ID token is made up by rdk.** It looks like Cognito's, so the usual login libraries take it, but its signature proves nothing. It has no name or email address. An app that checks the signature refuses it, and cannot be tested in this way.
 - **These are not tested:** Cognito's own pages, passkeys, and whether the app's `return_to` and `log_out_to` are right. Look at those yourself after a change.
 - **A test that asks for `login` is skipped where test logins are off,** as in production by default. The others run.
 - **The token is in the container for the tests, and good for 15 minutes.** The AWS login that gets it is not in there. rdk takes the token out of all that comes out of the container. Print it nowhere all the

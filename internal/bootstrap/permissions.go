@@ -25,9 +25,15 @@ const permissionsOutput = "Permissions"
 
 const maxOutput = 1024
 
-// MaxTemplate is the longest template that CloudFormation takes in the call itself.
-// A longer one would have to be put in a bucket first, which bootstrap.sh does not.
-const MaxTemplate = 51200
+// MaxTemplate is the longest template that CloudFormation takes from a bucket, which is how
+// bootstrap.sh and the README give it roles.yaml (DD-68). In the call itself it takes 51,200
+// bytes. AWS says "1 MB", so this is the smaller of the two things that can mean.
+const MaxTemplate = 1000000
+
+// templatePrefix is where in the state bucket the roles' templates go, each project's under its
+// own name. No project can be called _rdk, and the bucket's policy lets a project's roles write
+// only under the project's name, so none can change what an administrator deploys.
+const templatePrefix = "_rdk/templates/"
 
 // RolesTemplate is this repository's roles.yaml: the one every repository has and,
 // when definitions ask for permissions, a managed policy with them, and when they
@@ -43,9 +49,8 @@ func RolesTemplate(policy perm.Policy) ([]byte, error) {
 
 // RolesTemplateSHA256 identifies the roles template. The generated
 // roles.yaml carries it as the TemplateSha256 output, and the pipeline's
-// bootstrap check compares it with the deployed stack's, which survives
-// CloudFormation's re-serialisation of the template where a text comparison
-// would not.
+// bootstrap check compares it with the deployed stack's, which does not depend
+// on how CloudFormation returns a template's text.
 func RolesTemplateSHA256(policy perm.Policy) (string, error) {
 	source, err := rolesSource(policy)
 	return hashOf(source), err
@@ -79,7 +84,7 @@ const (
 
 // BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
 // environment with the longest names. A test counts them.
-const BoundaryOwn = 4451
+const BoundaryOwn = 5011
 
 // BoundarySize is the length of the boundary with the access, in that environment.
 func BoundarySize(access perm.Access) (int, error) {
@@ -118,7 +123,26 @@ const listHashComment = "The SHA-256 of ../permissions.json, which bootstrap.sh 
 // rolesSource is the roles template before its hash is in it.
 func rolesSource(policy perm.Policy) ([]byte, error) {
 	source, err := wideRoles(policy)
-	return indentLess(source), err
+	return asciiOnly(indentLess(source)), err
+}
+
+// asciiOnly writes every character outside ASCII as YAML's escape for it. CloudFormation gives such a
+// character back as "?", and bootstrap.sh compares what it gives back (DD-68). Only a definition's
+// texts have any, and those are in double quotes, where YAML reads the escape as the character, or in
+// comments. permissions.json, which people are shown, has them as they are.
+func asciiOnly(template []byte) []byte {
+	var out bytes.Buffer
+	for _, r := range string(template) {
+		switch {
+		case r < 0x7f:
+			out.WriteRune(r)
+		case r <= 0xffff:
+			out.WriteString(fmt.Sprintf(`\u%04x`, r))
+		default:
+			out.WriteString(fmt.Sprintf(`\U%08X`, r))
+		}
+	}
+	return out.Bytes()
 }
 
 // wideRoles is rolesSource, with the indentation of rdk's own copy.

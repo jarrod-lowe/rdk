@@ -409,8 +409,9 @@ then shows.
 - **Nobody sees Cognito's login pages.** The browser gets an answer of rdk's in their place, as if someone had
   logged in, and your app's own code goes on from there. The access token is a real one, and the API
   takes it. It has the scopes of the test login, whatever the app asks for.
-- **The ID token has no signature**, and no name or email address, as a test login is no person. An
-  app that checks the signature cannot be tested so.
+- **The ID token is made up by rdk.** It looks like Cognito's, so the usual login libraries take it, but its
+  signature proves nothing. It has no name or email address, as a test login is no person. An app that
+  checks the signature refuses it, and cannot be tested so.
 - **What this does not test** is all that Cognito does itself: its pages, passkeys, and whether the app's
   `return_to` and `log_out_to` are right. The log says what rdk refused in the place of the login pages.
 - **The token is taken out of the log**, and is good for 15 minutes. Print it nowhere all the same.
@@ -712,7 +713,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions

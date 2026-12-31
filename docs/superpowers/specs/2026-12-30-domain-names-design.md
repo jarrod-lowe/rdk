@@ -2,7 +2,7 @@
 
 **Status:** approved on 30 December 2026. Part 1 is built, and its [live test](#the-live-test) passed that day.
 
-**Superseded in part by [DD-66](2026-12-31-cdn-names-design.md):** one name may be inside another, and the permission for the records that prove a name is narrower. `RolesVersion` is 33. The sentences are marked below.
+**Superseded in part by [DD-66](2026-12-31-cdn-names-design.md):** one name may be inside another, and the permission for the records that prove a name is narrower. `RolesVersion` is 35. The sentences are marked below.
 
 `kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs come in part 3, and CDNs later.
 
@@ -103,7 +103,7 @@ These only warn:
 
 ## The roles
 
-`RolesVersion` 29 *(33 since DD-66)*. New permissions of the apply role go in `WebPolicy`, and those of the plan role in its inline policy.
+`RolesVersion` 29 *(35 since DD-66)*. New permissions of the apply role go in `WebPolicy`, and those of the plan role in its inline policy.
 
 | Who | May | On |
 | --- | --- | --- |

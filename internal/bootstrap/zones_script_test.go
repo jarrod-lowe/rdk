@@ -155,7 +155,7 @@ func TestScriptFindsTheZone(t *testing.T) {
 				t.Errorf("it changes a zone:\n%s", r.calls)
 			}
 			if tc.code != 0 {
-				if strings.Contains(r.calls, "cloudformation deploy") {
+				if somethingChanged(r.calls) {
 					t.Error("something was deployed")
 				}
 				return
@@ -273,7 +273,7 @@ func TestScriptAsksAboutNames(t *testing.T) {
 					t.Errorf("%q is in:\n%s", w, all)
 				}
 			}
-			if tc.code != 0 && strings.Contains(r.calls, "cloudformation deploy") {
+			if tc.code != 0 && somethingChanged(r.calls) {
 				t.Error("something was deployed")
 			}
 			for k, want := range tc.params {
