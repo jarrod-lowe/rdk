@@ -557,6 +557,8 @@ For a queue in custom Terraform, or a change to the kind:
 - **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#b16-in-prod-testing-tests-that-run-all-the-time).
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
+- **A `path` on a CDN's connection to a bucket** (the user's), such as `docs-files: [{ path: /docs }]`, which goes with more than one bucket. One that says
+  no path is at `/`, as today. To decide: whether `/docs/a.html` is the file `a.html` in the bucket, which is suggested, or `docs/a.html`.
 
 ## B27: Domain names: what is left
 
