@@ -185,8 +185,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   def cdns_unprotected: loses_protection([cdns]);
   # The queues of the module of rdk whose trigger somebody switched off in AWS (DD-73). A plan does not
   # change that switch, so this looks at what is there now, which the plan has also for a
-  # resource that does not change. A definition that is gone was a queue if it had a set-aside
-  # queue too, and nothing that the modules of rdk do not make.
+  # resource that does not change. A definition that is gone, or now of another kind of rdk, was a
+  # queue if it had a set-aside queue too, and nothing that the modules of rdk do not make.
   def stopped($own):
     [.resource_changes[]? | .address | strings | capture("^module\\.(?<m>[^.\\[]+)\\.aws_sqs_queue\\.set_aside\\[0\\]\\z") | .m] as $asides
     | [$own[].module] as $custom
@@ -194,7 +194,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
       | select(((.change.before_sensitive | objects | .enabled) // false) | not)
       | (.address | capture("^module\\.(?<m>[^.\\[]+)\\.aws_lambda_event_source_mapping\\.this\\[0\\]\\z") | .m) as $m
       | select($sources[$m] == "./modules/queue"
-          or (($sources | has($m) | not) and ($asides | index([$m])) != null and ($custom | index([$m])) == null))
+          or (($sources[$m] // "" | startswith("../../terraform/") | not) and ($asides | index([$m])) != null and ($custom | index([$m])) == null))
       | "he queue `\($m | shown_address)` is stopped: its trigger is switched off in AWS. This deployment " as $says
       | if (.change.actions | index("delete")) == null then "T" + $says + "leaves it so."
         elif .change.actions | index("create") then "**Warning:** t" + $says + "makes a new trigger, which is switched on, so the queue starts again."

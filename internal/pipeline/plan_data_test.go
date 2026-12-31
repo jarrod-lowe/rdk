@@ -701,6 +701,8 @@ func TestPlanSummarySaysWhichQueuesAreStopped(t *testing.T) {
 		"replaced, new first":     {rdks, trigger, `"actions": ["create", "delete"], "before": ` + off + `, "after": ` + on, "", []string{again}},
 		"the connection is gone":  {rdks, trigger, `"actions": ["delete"], "before": ` + off + `, "after": null`, aside(`"delete"`), []string{deletes}},
 		"the definition is gone":  {"", trigger, `"actions": ["delete"], "before": ` + off + `, "after": null`, aside(`"delete"`), []string{deletes}},
+		"another kind now":        {`"./modules/s3-bucket"`, trigger, `"actions": ["delete"], "before": ` + off + `, "after": null`, aside(`"delete"`), []string{deletes}},
+		"never a queue":           {`"./modules/s3-bucket"`, trigger, `"actions": ["delete"], "before": ` + off + `, "after": null`, "", nil},
 		"it runs":                 {rdks, trigger, `"actions": ["no-op"], "before": ` + on + `, "after": ` + on, "", nil},
 		"it runs, and is deleted": {rdks, trigger, `"actions": ["delete"], "before": ` + on + `, "after": null`, "", nil},
 		"new":                     {rdks, trigger, `"actions": ["create"], "before": null, "after": ` + on, "", nil},

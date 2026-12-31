@@ -49,7 +49,7 @@ The comment on a pull request names each stopped queue, also if nothing changes:
 > The queue `summaries` is stopped: its trigger is switched off in AWS. This deployment leaves it so.
 
 If the plan deletes or replaces that trigger, it is a warning instead, and says that a new trigger is switched on. This is for queues of rdk's own module only. When a
-definition is gone, the plan does not say what it was: the script takes it for a queue if it also had a set-aside queue, and nothing that rdk does not make.
+definition is gone, or now of another kind, the plan does not say what it was: the script takes it for a queue if it also had a set-aside queue, and nothing that rdk does not make.
 
 ## Permissions
 
