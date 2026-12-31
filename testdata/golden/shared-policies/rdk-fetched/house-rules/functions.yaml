@@ -1,0 +1,8 @@
+kind: policy/lambda
+name: functions
+description: What all our functions get
+sizes:
+  large: { memory_mb: { default: 384, prod: 512 } }
+defaults:
+  log_retention_days: { default: 30, prod: 365 }
+  timeout_seconds: { prod: 60 }
