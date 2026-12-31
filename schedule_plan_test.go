@@ -82,7 +82,7 @@ var scheduleModuleTests = map[string]string{
     error_message = "a schedule has another time"
   }
   assert {
-    condition     = tomap({ for k, s in aws_scheduler_schedule.this : k => one(s.target).arn }) == tomap(merge(var.function_arns, var.queue_arns)) && tomap({ for k, s in aws_scheduler_schedule.this : k => one(s.target).input }) == var.inputs
+    condition     = tomap({ for k, s in aws_scheduler_schedule.this : k => one(s.target).arn }) == tomap(merge(var.function_arns, var.queue_arns)) && tomap({ for k, s in aws_scheduler_schedule.this : k => one(s.target).input }) == tomap(var.inputs)
     error_message = "a schedule starts something else, or with something else"
   }
   assert {
