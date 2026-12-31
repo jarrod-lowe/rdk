@@ -304,6 +304,9 @@ moves the messages to the queue of waiting events. The relay takes them from the
 aws sqs start-message-move-task --source-arn <the unsent queue's ARN> --destination-arn <the waiting queue's ARN>
 ```
 
+If the cause was a permission, wait some minutes after the change before you do this: AWS can go on refusing for that
+long, and an event with a short `retry_policy` then goes straight back.
+
 What cannot be sent comes back. Read such a message only if you may see the table's data, and then delete it.
 
 A change stays in the table's stream for 24 hours. **If the relay has not read it by then, it gives no event.**
