@@ -2133,7 +2133,7 @@ or both. The design is `docs/superpowers/specs/2026-12-29-bucket-retention-desig
 - **The plan in a pull request warns** when files or old versions would be removed sooner, for any bucket, and when versions would
   be paused. It compares the shortest time of all the rules for each folder. `rdk apply` warns when files leave Glacier Instant
   Retrieval before the 90 days that AWS charges for.
-- **No profile can remove an old version for good.** That is a later step, as are locked files.
+- **No profile can remove an old version for good.** That is a later step, as were locked files (DD-74).
 
 ---
 
@@ -3570,6 +3570,38 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 
 ---
 
+## DD-74 — A bucket can lock its new files
+
+**Decision (the user's, 2026-12-31).** A policy can lock every new file of a bucket for a number of days, with S3 Object Lock. By default no bucket has a lock. The design is
+`docs/superpowers/specs/2026-12-31-locked-files-design.md`.
+
+**Why.** Versions bring back a file that was replaced or deleted, but whoever may delete a version can delete all of them. The deploy role could, and so could a script that was wrong.
+
+- **`lock` in a `policy/s3-bucket` has a `mode` and `days`**, by type of environment, and a bucket picks an entry with `lock_policy`, as for retention (DD-36).
+- **"Disabled" is a mode, and the default policy** (the user's). So `rdk explain` says it, a bucket can opt out of a project's default, and one type of environment can go without.
+- **`days` without a mode that locks is an error**, as is a mode that locks without `days`. Someone who forgot the mode would think that their files are locked. In the schema, `When` can now say `Not` as well as `Is`.
+- **The modes are S3's own, and nothing says who may bypass one.** Names for that were tried and dropped (the user's). S3 only sees a permission, and knows no administrators. The bucket's policy could refuse
+  the bypass to everyone, but whoever has every permission can change that policy.
+- **The deploy role never gets `s3:BypassGovernanceRetention`**, whatever a definition asks for. It had it, with the rest of `s3:*` on the project's buckets. So `RolesVersion` went up.
+- **A function cannot bypass a lock either.** The permissions boundary allows it neither that nor to delete a version.
+- **The lock is for the whole bucket**, as S3 has no default for a folder. Files that are there already get none.
+- **A bucket with a lock and no versions is refused.** S3 cannot do it.
+- **rdk warns, and does not refuse, where old versions should go before the lock ends.** S3 keeps them until then. Nothing is lost, but the retention does not say how long they really stay.
+- **The plan in a pull request warns** of a new lock, which is permanent, of compliance mode with its days, and of a lock that goes or gets weaker.
+- **A bucket in use gets the lock in place**, and what uses the bucket waits for it.
+
+**Not chosen.** A lock in the retention's entries: a folder has those too, and cannot have a lock. Event holds and legal holds, or a lock for one file: nobody has asked for one.
+
+**Residual risk / still open.**
+
+- **The S3 console asks for the bypass by itself.** So in governance mode, someone with every permission can delete locked files there as if there were no lock. Compliance mode stops that.
+- **A wrong number of days in compliance mode cannot be put right** for a file that has it.
+- **`versions: false` after a lock was removed** is not caught by `rdk apply`, which does not know what was deployed. S3 refuses it, and the deployment fails.
+- **Letting one function delete locked files** is a later step. It cannot work in compliance mode.
+- **Not tested in AWS yet:** any of this.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3602,7 +3634,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
-| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain`; DD-36: a kind of policy for each kind, and named retention and storage for buckets |
+| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain`; DD-36: a kind of policy for each kind, and named retention and storage for buckets; DD-74: and named locks |
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; DD-51: or of what its path names; residual: a role that names another account, code that means to get round it, and direct invocation |

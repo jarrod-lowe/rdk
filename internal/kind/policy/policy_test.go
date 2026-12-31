@@ -143,6 +143,12 @@ func TestASettingThatDoesNotAlwaysCount(t *testing.T) {
 	if want := "{ mode: { default: a }, top: { default: 9 } }"; block.Item.Example != want {
 		t.Errorf("the example is %s, want %s", block.Item.Example, want)
 	}
+	table.Fields[0].Entry[1].When = &schema.When{Setting: "mode", Not: "b"}
+	table.Fields[0].Entry[2].When = &schema.When{Setting: "mode", Not: "c"}
+	other, _ := New("policy/table", table).Schema().Field("capacity")
+	if want := "{ mode: { default: a }, top: { default: 9 }, level: { default: 7 } }"; other.Item.Example != want {
+		t.Errorf("the example is %s, want %s", other.Item.Example, want)
+	}
 	if len(block.Item.Fields) != 3 || block.Item.Fields[2].Required || block.Item.Fields[2].Item.When != nil {
 		t.Errorf("%+v", block.Item.Fields)
 	}

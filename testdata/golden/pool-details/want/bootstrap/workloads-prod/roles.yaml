@@ -972,6 +972,7 @@ Resources:
         Action:
         - iam:*OpenIDConnectProvider*
         - iam:*PermissionsBoundary
+        - s3:BypassGovernanceRetention
         - s3:PutBucketTagging
         Resource: "*"
       - Sid: OwnMappingsOnly
@@ -1212,7 +1213,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "32"
+  Value: "33"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1226,4 +1227,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "fcd7b653de4863e9727730b0155b7a67938669ef8c68690e1563a2486c026373"
+  Value: "6768875b98f8a2b62df46f3f15fc1533679aa602bf96f83e5bea76da552861a0"

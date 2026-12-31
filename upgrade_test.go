@@ -41,6 +41,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"domain-names":       "the kind `dns-zone` is new, and so is `dns_zones`",
 	"external-user-pool": "the kinds `cdn`, `browser-tests` and `external-user-pool` are new",
 	"live-updates":       "the kinds `live-updates` and `policy/live-updates` are new",
+	"locks":              "`lock` of a `policy/s3-bucket` is new, and so is a bucket's `lock_policy`",
 	"open-call":          "a call that is open to anyone is new",
 	"pool-details":       "a connection's `apps` is new",
 	"secret":             "the kind `secret` is new",

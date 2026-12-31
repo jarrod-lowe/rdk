@@ -105,6 +105,10 @@ run "defaults" {
     error_message = "the bucket has no versions"
   }
   assert {
+    condition     = length(aws_s3_bucket_object_lock_configuration.this) == 0
+    error_message = "files are locked"
+  }
+  assert {
     condition     = [for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id] == ["unfinished uploads", "storage", "markers of deleted files", "old versions"]
     error_message = "the rules are not those that the README promises"
   }
@@ -198,6 +202,48 @@ run "never" {
   assert {
     condition     = length(aws_s3_bucket_lifecycle_configuration.this.rule) == 3
     error_message = "something is removed that should be kept"
+  }
+}
+`,
+	"lock.tftest.hcl": `
+mock_provider "aws" {}
+
+variables {
+  name          = "demo-dev-mail-123456789012"
+  description   = "d"
+  account_local = false
+}
+
+run "governance" {
+  command = plan
+  variables {
+    lock = { mode = "governance", days = 30 }
+  }
+  assert {
+    condition     = [for r in one(aws_s3_bucket_object_lock_configuration.this).rule[0].default_retention : [r.mode, r.days]] == [["GOVERNANCE", 30]]
+    error_message = "new files are not locked for 30 days"
+  }
+}
+
+run "compliance" {
+  command = plan
+  variables {
+    lock = { mode = "compliance", days = 1 }
+  }
+  assert {
+    condition     = [for r in one(aws_s3_bucket_object_lock_configuration.this).rule[0].default_retention : [r.mode, r.days]] == [["COMPLIANCE", 1]]
+    error_message = "new files are not locked for a day"
+  }
+}
+
+run "disabled" {
+  command = plan
+  variables {
+    lock = { mode = "disabled", days = null }
+  }
+  assert {
+    condition     = length(aws_s3_bucket_object_lock_configuration.this) == 0
+    error_message = "files are locked"
   }
 }
 `,
