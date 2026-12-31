@@ -3483,7 +3483,8 @@ parts, names inside each other and the CDN's name. Both are built.
 - **It isn't a perfect wall.** A `?` of IAM matches a dot too, so a made-up `_<28 characters>.dev.example.com` still fits the pattern of `example.com`. A real proof has 32 characters before its first dot,
   and doesn't fit.
 - **AWS promises no length for these records.** Its example has 32 characters. With another length no new certificate could be proved until rdk has another pattern.
-- **Not tried in AWS yet.**
+- **A deployment that takes the name off a CDN that stays will probably fail at its end,** and has to be run again later. ACM held the certificate for 45 minutes in the live test, and Terraform's provider gives up after 20, a limit
+  that can't be set. The plan warns of it, and the error is explained.
 - **A changed name is a gap of some minutes.** The old records go first, so that no record leads to a CDN that has let go of the name. If the new certificate is not proved, the old name stays gone until the next deployment.
 - **A zone cannot become `none` while it has records,** whatever the protection says (`check-records.sh`, since DD-55). The connection goes first, and it goes in every environment.
 - **Less room.** About 8 names of 30 characters fit in one `by-role` zone, by rdk's count, where 12 did. About 9 fit in an environment's own zones, where 11 did.

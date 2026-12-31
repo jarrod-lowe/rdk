@@ -373,6 +373,39 @@ func TestAccessErrorsSayWhereToAsk(t *testing.T) {
 	}
 }
 
+// ACM goes on saying that a certificate is in use for up to an hour after a CDN let go of it, and the
+// provider gives up before that. Terraform gives no address, as the certificate is in no configuration now.
+func TestACertificateThatAWSStillHolds(t *testing.T) {
+	t.Parallel()
+	const arn, advice = "arn:aws:acm:us-east-1:123456789012:certificate/c1", " -- AWS says that this certificate is still in use."
+	inUse := func(doing, code string) string {
+		return "Error: " + doing + " (" + arn + "): operation error ACM: DeleteCertificate, https response error StatusCode: 400, RequestID: 1a-2b, " + code + ": Certificate " + arn + " in account 123456789012 is in use.\n"
+	}
+	const deleting, held = "deleting ACM Certificate", "ResourceInUseException"
+	for name, c := range map[string]struct {
+		text  string
+		times int
+	}{
+		"held":                 {inUse(deleting, held), 1},
+		"with an address":      {inUse(deleting, held) + "\n  with module.site.aws_acm_certificate.this[0],\n", 1},
+		"two of them":          {inUse(deleting, held) + "\n" + inUse(deleting, held), 2},
+		"another error":        {inUse(deleting, "ThrottlingException"), 0},
+		"another thing done":   {inUse("updating ACM Certificate", held), 0},
+		"another thing in use": {"Error: deleting WAFv2 WebACL (x): api error ResourceInUseException: in use\n", 0},
+		"both, in two errors":  {inUse(deleting, "ThrottlingException") + "\nError: deleting SQS Queue (x): ResourceInUseException: x\n", 0},
+	} {
+		s := newSandbox(t, sample())
+		s.set("FAKE_TF_FAIL=apply", "FAKE_TF_STDERR="+s.write("stderr", c.text), "FAKE_LIST=exact")
+		code, out := s.run("apply.sh", "dev")
+		if code == 0 || strings.Count(out, advice) != c.times {
+			t.Errorf("%s: exit %d, want the advice %d times:\n%s", name, code, c.times, out)
+		}
+		if c.times > 0 {
+			mustContain(t, name, out, "about an hour", "Nothing is wrong with the site", "run this job again later", "deletes the certificate", "If no CDN lost its name")
+		}
+	}
+}
+
 // The deployment destroys what a module made when its definition is gone. If the roles
 // were deployed too early, the definition that asked for the permission is no help.
 func TestAccessErrorsOfARemovedModule(t *testing.T) {

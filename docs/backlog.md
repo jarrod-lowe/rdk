@@ -513,6 +513,8 @@ For a queue in custom Terraform, or a change to the kind:
   `us-east-1` gets the project's tags, and how long Cognito holds an old certificate.
 - **`managed` zones (part 2)**, which `bootstrap.sh` makes.
 - **Names for HTTP APIs (part 3)**.
+- **Taking a name off a CDN without a failed deployment.** AWS holds the certificate for longer than the 20 minutes that Terraform's provider waits, so this waits for
+  [the provider](https://github.com/hashicorp/terraform-provider-aws/issues/5307).
 - **A name out of one environment only.** A zone with records can't become `none`, and to remove a connection removes the name everywhere.
 - **Post-quantum encryption for APIs and login pages.** A CDN has it by itself. An HTTP API takes only the policy `TLS_1_2`, as
   [AWS's post-quantum policies are for REST APIs only](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-custom-domain-tls-version.html). Terraform's provider

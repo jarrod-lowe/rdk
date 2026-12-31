@@ -1,6 +1,6 @@
 # W8: a CDN on its own domain name (DD-66)
 
-**Status:** approved on 31 December 2026. Both parts are built. The live test is still to come.
+**Status:** approved on 31 December 2026. Both parts are built. The live test passed, but for one thing: see [What the live test showed](#what-the-live-test-showed).
 
 A site that a `cdn` (DD-54) serves can answer on a name of its own, such as `app.example.com`. It asks a `dns-zone` (DD-55) for the name, as a user pool
 does for its login pages.
@@ -119,7 +119,7 @@ A certificate is replaced before the old one is deleted.
 | Change | What happens |
 | --- | --- |
 | A new site with a name | No gap |
-| Adding a name to a live site | Allowed. The old address redirects before the new name works, for about 5 minutes (an estimate), and longer for a visitor whose DNS remembers that the name didn't exist. The plan warns of it |
+| Adding a name to a live site | Allowed. The old address redirects before the new name works, for about 5 minutes (3 min 46 s in the live test), and longer for a visitor whose DNS remembers that the name didn't exist. The plan warns of it |
 | Changing or removing the name of a live site | Refused, before anything changes, until `deletion_protection: false` has been deployed. A zone with records can't become `none` at all: the connection goes first |
 
 - **Installed apps and their offline data belong to the address.** People who installed the app at the old one have to install it and log in again.
@@ -135,7 +135,7 @@ for each other, so there somebody adds that address first, as in W7, and the war
 
 ### Permissions
 
-From reading W7's roles, they allow all that a CDN's name needs. Nothing in `roles.yaml` or `dns-roles.yaml` changed. The live test has to show it.
+From reading W7's roles, they allow all that a CDN's name needs. Nothing in `roles.yaml` or `dns-roles.yaml` changed. The live test, with the real roles, showed that they do.
 
 ### What building it showed
 
@@ -151,7 +151,7 @@ From reading W7's roles, they allow all that a CDN's name needs. Nothing in `rol
 
 ## The live test
 
-Still to come. One project in an AWS account for tests, with two environments: one zone by role, and one in the environment's own account. Deployments use the real plan and apply roles.
+One project in an AWS account for tests, with two environments: one zone by role, and one in the environment's own account. Deployments use the real plan and apply roles.
 
 1. A site and a login page start together, with the login name inside the site's. Both answer, and the next plan shows no change.
 2. The name works with a good certificate, TLS 1.1 is refused, and both kinds of address record are there.
@@ -161,7 +161,14 @@ Still to come. One project in an AWS account for tests, with two environments: o
 6. The role for the outer name is refused a proof of the inner one, and the made-up kind is tried as well.
 7. The real apply roles delete everything.
 
-**If AWS doesn't treat the pattern this way,** names inside each other are refused again, and part 2 goes ahead without them.
+**If AWS hadn't treated the pattern this way,** names inside each other would have been refused again.
+
+### What the live test showed
+
+- **Adding a name to a live site** left a gap of 3 min 46 s, in which the old address redirected and the new one didn't work yet.
+- **Taking the name off a CDN that stays ends in an error.** ACM went on saying that the CDN used the certificate for 45 minutes after the change of the CDN (one case). Terraform's provider gives up after 20, and that can't be
+  set. The site is fine by then, and has no name. The certificate stays in Terraform's state, and the next deployment deletes it. The plan warns of this, and the pipeline explains the error.
+- **The two other ways are fine.** When a name changed, ACM let go of the old certificate within 22 seconds. When the whole CDN was deleted, the certificate went in 1 second.
 
 ## Left for later
 

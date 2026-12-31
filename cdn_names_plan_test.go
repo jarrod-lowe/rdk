@@ -379,6 +379,10 @@ func siteSteps(t *testing.T, steps []siteStep) {
 				t.Errorf("%s: the summary should say %q, and only that:\n%s", s.name, s.says, summary)
 			}
 		}
+		// Only a CDN that keeps no name has a certificate that AWS holds for longer than Terraform waits.
+		if got := strings.Contains(summary, "will probably fail at its end"); got != slices.Equal(s.says, []string{losesAName}) {
+			t.Errorf("%s: the summary says that the deployment will fail: %v\n%s", s.name, got, summary)
+		}
 		if s.refused {
 			continue
 		}

@@ -579,7 +579,8 @@ not work yet. It can take longer for somebody who tried the name before it was t
 1. Set `deletion_protection: false` in the CDN's definition, and deploy.
 2. Change the name, or remove the connection, and deploy again.
 
-The pipeline stops if you start with the second step. Nobody can use the site while a name changes, which takes some minutes. A zone can become `none` only after
+The pipeline stops if you start with the second step. If you remove the name, the deployment will probably fail at its end, after 20 minutes or more, as AWS
+holds on to the certificate for up to about an hour. The site is fine: run the job again later, and it deletes the certificate. Nobody can use the site while a name changes, which takes some minutes. A zone can become `none` only after
 the connection is gone and that is deployed.
 
 ### What a website costs

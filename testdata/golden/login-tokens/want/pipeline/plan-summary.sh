@@ -191,6 +191,12 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   def cdns_stay: cdns | select(.change.before != null and .change.after != null and (.change.actions | index("delete") | not));
   def cdns_renamed:
     [cdns_stay | select((.change.before | names) - (if names_unknown then [] else .change.after | names end) != []) | "`\(.address | shown_address)`"];
+  # Those that keep no name, and whose certificate goes. AWS holds it for longer than the provider waits.
+  def cdns_nameless:
+    def in_module: .address | capture("^module\\.(?<module>[^.\\[]+)\\.") | .module;
+    [.resource_changes[]? | select(.type == "aws_acm_certificate" and .change.actions == ["delete"]) | in_module] as $certificates
+    | [cdns_stay | select((.change.before | names) != [] and (.change.after | names) == [] and (names_unknown | not))
+        | select(in_module | IN($certificates[]))];
   def cdns_named:
     [cdns_stay | select($sources[.address | capture("^module\\.(?<module>[^.\\[]+)\\.") | .module] == "./modules/cdn")
       | select((.change.after | names) - (.change.before | names) != []) | "`\(.address | shown_address)`"];
@@ -241,6 +247,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   | cdns_deleted as $cdns
   | cdns_unprotected as $open_cdns
   | cdns_renamed as $renamed_cdns
+  | cdns_nameless as $nameless_cdns
   | cdns_named as $named_cdns
   | secrets_deleted as $secrets
   | secrets_unprotected as $open_secrets
@@ -275,7 +282,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
           (if ($open_queues | length) > 0 then "**Warning:** this turns off the deletion protection of a queue, or may do so. A later deployment can then delete it, with all its messages: \($open_queues | listed).\n" else empty end),
           (if ($cdns | length) > 0 then "**Warning:** this deletes or replaces a CDN, and its address is then gone for good: \($cdns | listed). While a CDN has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($open_cdns | length) > 0 then "**Warning:** this turns off the deletion protection of a CDN, or may do so. A later deployment can then delete it, and its address is gone for good: \($open_cdns | listed).\n" else empty end),
-          (if ($renamed_cdns | length) > 0 then "**Warning:** this changes or removes a domain name of a CDN: \($renamed_cdns | listed). The old name stops working, and what people installed or saved there belongs to it. While the CDN has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
+          (if ($renamed_cdns | length) > 0 then "**Warning:** this changes or removes a domain name of a CDN: \($renamed_cdns | listed). The old name stops working, and what people installed or saved there belongs to it. While the CDN has deletion protection, the pipeline stops that before it changes anything.\(if ($nameless_cdns | length) > 0 then " The deployment will probably fail at its end, after 20 minutes or more, where a CDN keeps no name: AWS holds on to its certificate for up to about an hour. The site is not harmed. Run the deployment again later, and it deletes the certificate." else "" end)\n" else empty end),
           (if ($named_cdns | length) > 0 then "**Warning:** this gives a CDN that exists a domain name that it did not have: \($named_cdns | listed). Its CloudFront address then sends visitors to the new name, and does so for about 5 minutes before the name works. For a visitor whose DNS remembers that the name was not there, it takes longer. An API, a bucket or a login client that allows the address of the site has to allow the new one first, in a deployment before this one.\n" else empty end),
           (if ($secrets | length) > 0 then "**Warning:** this deletes or replaces a secret, with its value: \($secrets | listed). AWS keeps it for 30 days, in which an administrator can have it back and nothing else can have its name. While a secret has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
           (if ($open_secrets | length) > 0 then "**Warning:** this turns off the deletion protection of a secret, or may do so. A later deployment can then delete it, with its value: \($open_secrets | listed).\n" else empty end),

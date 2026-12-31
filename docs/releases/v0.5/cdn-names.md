@@ -2,6 +2,6 @@
 
   A login page right inside the site's name, such as `login.example.com` for a site at `example.com`, now starts in the same deployment, if both use the same `dns-zone`. Before, somebody had to add an address for `example.com` first.
 
-  If you add a name to a site that people use, first allow the new address in the APIs, buckets and login clients that allow the old one. The plan warns of a gap of about 5 minutes. The pipeline stops a plan that changes or removes the name of a CDN that has deletion protection. That covers a CloudFront distribution in Terraform of your own too.
+  If you add a name to a site that people use, first allow the new address in the APIs, buckets and login clients that allow the old one. The plan warns of a gap of about 5 minutes. The pipeline stops a plan that changes or removes the name of a CDN that has deletion protection. That covers a CloudFront distribution in Terraform of your own too. A deployment that takes the name off a CDN which stays will probably fail at its end, as AWS holds on to the certificate for up to about an hour: the site is fine, and running the job again later deletes it.
 
   The next deployment changes the small function of every CDN once, in place. Nothing else that is deployed changes until you use a name.
