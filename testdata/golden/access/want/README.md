@@ -195,9 +195,16 @@ rdk makes these by itself, in every environment:
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
   function or a queue then does with the run has the alarm of that.
+- A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
+  of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
+  and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
+  function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
+  can reach sets nothing off, as it has no visits.
 - A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
   (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
   (`alarm.relay_errors`).
+- A queue that gets events from a bus has two: for records of events that did not reach it (`alarm.undelivered`), and for
+  events in 5 minutes that AWS could not leave a record of (`alarm.unrecorded`).
 
 An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
@@ -552,7 +559,8 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles, and
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles,
+make and delete its secrets, but not read or replace their values, and
 do what the `permissions` of your definitions allow. For anything else, a hook gets
 `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -640,12 +648,16 @@ project and environment, and tagged for them. Without `permissions` that is only
 - Lambda functions, with their permissions and URLs
 - CloudWatch log groups
 - S3 buckets, with their settings, such as notifications
+- S3 vector buckets, but not the indexes in them
 - DynamoDB tables, with their expiry, but not their backups
 - SQS queues, and the event source mappings that give their messages to this environment's
   functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`
 - CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin
   access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`
 - Bedrock application inference profiles, by their tags alone
+- secrets in Secrets Manager. Use `kind: secret`, and never let a module set a value: it would be in
+  Terraform's state. One can be deleted only while it has the tag `rdk:deletable`, with the value `true`,
+  and with AWS's 30 days to restore it
 - API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a
   `target`. Without a check of the caller, a call is open to everybody
 - AppSync Events APIs, by their tags alone, with their namespaces and data sources. A data source's
@@ -666,7 +678,7 @@ such a role to any service. A deployment that needs what was not asked for fails
 says what was refused; a plan does not.
 
 What a function, or a role that a module makes, may do when it runs has its own limit: logs,
-traces, the project's buckets, tables, queues, functions, live updates and event buses, HTTP APIs, and models through the project's own Bedrock application
+traces, the project's buckets, vector buckets, tables, queues, secrets, functions, live updates and event buses, HTTP APIs, and models through the project's own Bedrock application
 inference profiles. For more, a module's definition declares profiles in
 `access`, an administrator approves them in the same way, and a function connects to a
 profile to have it. A role that a module makes needs no connection, only the profile: the

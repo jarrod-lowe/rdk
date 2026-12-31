@@ -20,6 +20,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -380,7 +381,25 @@ func callersOf(attrs map[string]any) []schema.Caller {
 // Capabilities lists what a Lambda can receive from a connection: policies on
 // its role, and short key-value data (delivered as environment variables).
 func (Kind) Capabilities() []offer.Capability {
-	return []offer.Capability{offer.Principal, offer.KeyValue}
+	return []offer.Capability{offer.Principal, offer.KeyValue, offer.Secret}
+}
+
+// CheckLinks refuses two secrets whose functions in Go would have one name.
+func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
+	first := map[string]string{}
+	for _, l := range links {
+		if l.Kind != secretKind {
+			continue
+		}
+		name := schema.GoName(l.Target)
+		if other, clash := first[name]; clash {
+			return &schema.FieldError{Code: diag.CodeSecretNameClash, Field: "connections." + l.Target,
+				Summary: fmt.Sprintf("the secrets %q and %q would both be secrets.%s in Go", other, l.Target, name),
+				Hint:    "rename one of the two, so that they differ in more than dashes, before it has a value: a new name is a new secret"}
+		}
+		first[name] = l.Target
+	}
+	return nil
 }
 
 // maxEnvironmentBytes is Lambda's limit on all environment variables

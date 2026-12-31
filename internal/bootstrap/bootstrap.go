@@ -26,7 +26,7 @@ import (
 var commentedRoles []byte
 
 // rolesTemplate is what a repository's roles.yaml is made from: ours without its comments,
-// which are a third of it, as CloudFormation limits the size (MaxTemplate). The first line
+// which are a third of it. The first line
 // says where they are.
 var rolesTemplate = append([]byte("# Made by rdk. What each part is for is in the comments of rdk's own copy:\n"+
 	"# https://github.com/jarrod-lowe/rdk/blob/main/internal/bootstrap/static/roles.yaml\n"),
@@ -49,6 +49,46 @@ func withoutComments(source []byte) []byte {
 		}
 	}
 	return []byte(out.String())
+}
+
+// indentLess is the same YAML with the least indentation: a space for each level, and none for
+// a list below its key. That was needed while the limit was 51,200 bytes (DD-68), and undoing it would
+// only change every project's template. It takes what rdk writes, where a
+// text of several lines is not one whose own spaces matter, and tabs are nowhere.
+func indentLess(source []byte) []byte {
+	type level struct{ was, is int }
+	levels := []level{{}}
+	var out, comments []string
+	for _, line := range strings.SplitAfter(string(source), "\n") {
+		text := strings.TrimLeft(line, " ")
+		if strings.HasPrefix(text, "#") || strings.TrimSpace(text) == "" {
+			comments = append(comments, text)
+			continue
+		}
+		was, item := len(line)-len(text), strings.HasPrefix(text, "- ")
+		for levels[len(levels)-1].was > was {
+			levels = levels[:len(levels)-1]
+		}
+		if top := levels[len(levels)-1]; top.was < was {
+			if !item {
+				top.is++
+			}
+			levels = append(levels, level{was, top.is})
+		}
+		is := levels[len(levels)-1].is
+		if item {
+			levels = append(levels, level{was + len("- "), is + len("- ")})
+		}
+		// A comment is as far in as what it is about, which follows.
+		for _, l := range append(comments, text) {
+			if strings.TrimSpace(l) != "" {
+				l = strings.Repeat(" ", is) + l
+			}
+			out = append(out, l)
+		}
+		comments = nil
+	}
+	return []byte(strings.Join(append(out, comments...), ""))
 }
 
 //go:embed static/account.yaml.tmpl
@@ -91,12 +131,15 @@ func hashOf(b []byte) string {
 // topic, which only the pipeline's check of its subscribers does, and that then says so.
 // Version 17's can neither make live updates nor read them, and its boundary refuses a function
 // that sends one (DD-60). Version 23's can neither make a dashboard nor read one (DD-62). Those of
-// versions before 26 do not let the tests in a browser log in with another project's test login (DD-63).
-// Version 26's can neither make an event bus nor read one, and its boundary refuses a function that
-// sends events or reads a table's stream (DD-64). Version 33's can neither make a schedule nor read
-// one, nor give EventBridge Scheduler a role (DD-70). Nothing has the numbers from 18 to 22, nor 24, and
-// those from 27 to 32, and from 34 to 36, are for changes that were made at the same time.
-const RolesVersion = 37
+// versions before 26 do not let the tests in a browser log in with another project's test login (DD-63). Version
+// 26's know nothing of domain names: no certificate, no record and no role that reaches a zone
+// elsewhere (DD-55). Version 29's can neither make a secret nor let a function read one (DD-61).
+// Version 30's boundary refuses rdk's own function the numbers of CDNs (DD-65). Version 32's can
+// neither make a vector bucket nor let a function use one (DD-67). Version 33's can neither
+// make an event bus nor read one, and its boundary refuses a function that sends events or reads a
+// table's stream (DD-64). Version 34's can neither make a schedule nor read one, nor give EventBridge Scheduler
+// a role (DD-70). Nothing here has the numbers from 18 to 22, 24, 27, 28, 31, and from 35 to 37.
+const RolesVersion = 38
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
@@ -141,6 +184,9 @@ type Environment struct {
 	// which both roles may read, and ProjectPublishedPath this project's part, in which the
 	// apply role may write (DD-43).
 	PublishedPath, ProjectPublishedPath string
+	// Zones is what the dns-zone definitions are here (DD-55), in any order. It is the
+	// deployment's, as Account and Region are, so Add does not look at it.
+	Zones []Zone
 	// AlarmTopic is the ARN of the SNS topic that the environment's alarms go to, which both
 	// roles may read the settings of, or empty if there is none (DD-58). The deployment gives it.
 	AlarmTopic string
@@ -183,6 +229,9 @@ type Spec struct {
 	// Permissions is what the definitions ask the apply role to be allowed, and the
 	// boundary of the roles that it makes.
 	Permissions perm.Policy
+	// DNSZones is whether the project has a dns-zone. Then dns-roles.sh and its template are
+	// written, for a deployment file that reaches a zone by role.
+	DNSZones bool
 }
 
 // Add writes the bootstrap files for every account the environments name into
@@ -217,6 +266,14 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	}
 	if err := set.Executable(repofs.Managed(path.Join(Dir, "security.sh")), securityScript); err != nil {
 		return err
+	}
+	if spec.DNSZones {
+		if err := set.Bytes(repofs.Managed(path.Join(Dir, "dns-roles.yaml")), dnsRolesTemplate); err != nil {
+			return err
+		}
+		if err := set.Executable(repofs.Managed(path.Join(Dir, "dns-roles.sh")), []byte(dnsRolesScript())); err != nil {
+			return err
+		}
 	}
 	for _, acct := range byAccount(spec.Environments) {
 		file := func(name string) repofs.Path { return repofs.Managed(path.Join(Dir, acct.name, name)) }
@@ -336,7 +393,7 @@ func accountParameters(spec Spec, create bool) []parameter {
 func rolesParameters(spec Spec, e Environment) []parameter {
 	owner, name, _ := strings.Cut(spec.Repository, "/")
 	// Sorted by key, so the file does not depend on how it was assembled.
-	return []parameter{
+	params := []parameter{
 		{"AlarmTopic", e.AlarmTopic},
 		{"ApplyRoleName", e.ApplyRole},
 		{"BoundaryPolicyName", e.Boundary},
@@ -357,6 +414,9 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 		{"StateBucket", StateBucketName(spec.StatePrefix, e.Account, e.Region)},
 		{"WebPolicyName", e.WebPolicy},
 	}
+	params = append(params, zoneParameters(e)...)
+	slices.SortFunc(params, func(a, b parameter) int { return strings.Compare(a.ParameterKey, b.ParameterKey) })
+	return params
 }
 
 // AccountParametersMap is accountParameters as a map from parameter key to

@@ -240,15 +240,18 @@ func TestCallsFunctions(t *testing.T) {
 // sends has code of its own for it.
 func TestTheOfferToASchedule(t *testing.T) {
 	schedule := []offer.Capability{offer.CallsFunctions, offer.Principal, offer.SendsMessage}
-	o := New().OfferFor(schedule)
+	o := New().Offers()[0]
 	if err := o.Validate(); err != nil {
 		t.Error(err)
 	}
 	if len(o.Settings) != 1 || o.Settings[0].Name != "message" || !o.Settings[0].Required || o.Settings[0].Type != schema.FreeType {
 		t.Errorf("%+v", o.Settings)
 	}
-	if o := New().OfferFor([]offer.Capability{offer.Principal, offer.KeyValue}); !reflect.DeepEqual(o, New().Offer()) || o.Settings[0].Name != "profile" {
-		t.Errorf("%+v", o)
+	if !slices.Contains(o.Requires, offer.SendsMessage) {
+		t.Error("it is for others too")
+	}
+	if all := New().Offers(); len(all) != 2 || !reflect.DeepEqual(all[1], New().Offer()) || all[1].Settings[0].Name != "profile" {
+		t.Errorf("%+v", all)
 	}
 	settings := map[string]any{"message": map[string]any{"task": "sweep"}}
 	got, err := New().Effects("jobs", nil, settings, []string{"acme-dev-jobs"}, schedule)

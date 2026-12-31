@@ -17,11 +17,31 @@ func sortedKeys(m map[string]any) []string { return slices.Sorted(maps.Keys(m)) 
 
 const changedKey = "changed"
 
-// The tests by name, and those that only refine has.
+// The tests by name, those that only refine has, and those that a queue's filter has.
 var (
 	inFilter   = []string{"starts_with", "ends_with", "not", "has_item", "exists"}
 	onlyRefine = []string{"above", "at_least", "below", "at_most", "contains_text", "matches"}
 	bounds     = []string{"above", "at_least", "below", "at_most"}
+	inQueue    = append(slices.Clone(inFilter), bounds...)
+)
+
+// block is where tests are written. Each has other tests.
+type block struct {
+	tests []string // that it has, beside a plain value
+	of    string   // what is tested: a row, or an event
+	// elsewhere is the error for a test that only another block has.
+	elsewhere func(field, test string) *schema.FieldError
+	// simple says that exists sees only a text, a number, and true or false.
+	simple bool
+}
+
+var (
+	filterBlock = block{tests: inFilter, of: "row", elsewhere: wrongBlock, simple: true}
+	refineBlock = block{tests: append(slices.Clone(inFilter), onlyRefine...), of: "row"}
+	queueBlock  = block{tests: inQueue, of: "event", elsewhere: func(field, test string) *schema.FieldError {
+		return testWrong(field, fmt.Sprintf("has the test %s, which a queue's filter has not", test),
+			"AWS does the tests of a queue's filter, and it has none like this. Test it in the refine of the table's event, or put a field in the event that says it")
+	}}
 )
 
 func testWrong(field, summary, hint string) *schema.FieldError {
@@ -35,20 +55,23 @@ func wrongBlock(field, test string) *schema.FieldError {
 }
 
 // testsOf reads filter or refine.
-func testsOf(block string, raw map[string]any, on []string) (*rows.Tests, *schema.FieldError) {
-	filter := block == filterField
+func testsOf(name string, raw map[string]any, on []string) (*rows.Tests, *schema.FieldError) {
+	filter, in := name == filterField, refineBlock
+	if filter {
+		in = filterBlock
+	}
 	var t rows.Tests
 	if len(raw) == 0 {
-		return nil, testWrong(block, "is empty", "add a test such as new: { country: [NZ] }, or leave it out")
+		return nil, testWrong(name, "is empty", "add a test such as new: { country: [NZ] }, or leave it out")
 	}
 	for _, key := range sortedKeys(raw) {
-		at := block + "." + key
+		at := name + "." + key
 		switch key {
 		case rows.New, rows.Old:
 			if _, without := has(on, key); len(without) > 0 {
 				return nil, noCopy(at, key, on)
 			}
-			fields, err := fieldsOf(at, raw[key], filter)
+			fields, err := fieldsOf(at, raw[key], in)
 			if err != nil {
 				return nil, err
 			}
@@ -59,7 +82,7 @@ func testsOf(block string, raw map[string]any, on []string) (*rows.Tests, *schem
 			}
 		case changedKey:
 			if filter {
-				return nil, wrongBlock(block, changedKey)
+				return nil, wrongBlock(name, changedKey)
 			}
 			paths, err := changedOf(at, raw[key], on)
 			if err != nil {
@@ -71,7 +94,7 @@ func testsOf(block string, raw map[string]any, on []string) (*rows.Tests, *schem
 			if !filter {
 				valid = "new, old and changed"
 			}
-			return nil, testWrong(at, "is not something that "+block+" has", "it has "+valid+". A field of the row goes in one of those, such as new: { country: [NZ] }")
+			return nil, testWrong(at, "is not something that "+name+" has", "it has "+valid+". A field of the row goes in one of those, such as new: { country: [NZ] }")
 		}
 	}
 	return &t, nil
@@ -104,10 +127,10 @@ func changedOf(at string, v any, on []string) ([][]string, *schema.FieldError) {
 	return out, nil
 }
 
-func fieldsOf(at string, v any, filter bool) (map[string]rows.Field, *schema.FieldError) {
+func fieldsOf(at string, v any, in block) (map[string]rows.Field, *schema.FieldError) {
 	raw, ok := v.(map[string]any)
 	if !ok || len(raw) == 0 {
-		return nil, testWrong(at, "must be a mapping of the row's fields to their tests", "such as { country: [NZ] }")
+		return nil, testWrong(at, "must be a mapping of the "+in.of+"'s fields to their tests", "such as { country: [NZ] }")
 	}
 	out := map[string]rows.Field{}
 	for _, name := range sortedKeys(raw) {
@@ -117,7 +140,7 @@ func fieldsOf(at string, v any, filter bool) (map[string]rows.Field, *schema.Fie
 			return nil, testWrong(field, fmt.Sprintf("has a dot in the name %q", name), fmt.Sprintf("write a field that is in another one inside it: %s: { %s: [...] }. rdk can't test a field with a dot in its own name", outer, inner))
 		}
 		if name == "" || name == "$or" {
-			return nil, testWrong(field, fmt.Sprintf("has a field %q, which AWS can't test", name), "give the field another name in the table")
+			return nil, testWrong(field, fmt.Sprintf("has a field %q, which AWS can't test", name), "give the field another name in the "+map[string]string{"row": "table", "event": "event"}[in.of])
 		}
 		switch v := raw[name].(type) {
 		case map[string]any:
@@ -128,18 +151,18 @@ func fieldsOf(at string, v any, filter bool) (map[string]rows.Field, *schema.Fie
 					return nil, testWrong(field, fmt.Sprintf("has the test %s outside a list", test), fmt.Sprintf("a field has a list of tests: %s: [{ %s: ... }]", name, test))
 				}
 			}
-			inner, err := fieldsOf(field, v, filter)
+			inner, err := fieldsOf(field, v, in)
 			if err != nil {
 				return nil, err
 			}
 			out[name] = rows.Field{Fields: inner}
 		case []any:
 			if len(v) == 0 {
-				return nil, testWrong(field, "has an empty list, which no row passes", "add a value or a test, or leave the field out")
+				return nil, testWrong(field, "has an empty list, which no "+in.of+" passes", "add a value or a test, or leave the field out")
 			}
 			var f rows.Field
 			for i, item := range v {
-				t, err := testOf(fmt.Sprintf("%s[%d]", field, i), item, filter)
+				t, err := testOf(fmt.Sprintf("%s[%d]", field, i), item, in)
 				if err != nil {
 					return nil, err
 				}
@@ -154,7 +177,7 @@ func fieldsOf(at string, v any, filter bool) (map[string]rows.Field, *schema.Fie
 }
 
 // testOf reads one item of a field's list.
-func testOf(at string, v any, filter bool) (rows.Test, *schema.FieldError) {
+func testOf(at string, v any, in block) (rows.Test, *schema.FieldError) {
 	var t rows.Test
 	raw, ok := v.(map[string]any)
 	if !ok {
@@ -166,15 +189,12 @@ func testOf(at string, v any, filter bool) (rows.Test, *schema.FieldError) {
 		return t, nil
 	}
 	names := sortedKeys(raw)
-	known := slices.Clone(inFilter)
-	if !filter {
-		known = append(known, onlyRefine...)
-	}
+	known := in.tests
 	for _, name := range names {
-		if filter && slices.Contains(onlyRefine, name) {
-			return t, wrongBlock(at, name)
-		}
 		if !slices.Contains(known, name) {
+			if slices.Contains(onlyRefine, name) {
+				return t, in.elsewhere(at, name)
+			}
 			return t, testWrong(at, fmt.Sprintf("has %q, which is not a test", name), "the tests here are a plain value, "+strings.Join(known[:len(known)-1], ", ")+" and "+known[len(known)-1])
 		}
 	}
@@ -185,14 +205,14 @@ func testOf(at string, v any, filter bool) (rows.Test, *schema.FieldError) {
 		return t, testWrong(at, "is not a range", "a range has one of above and at_least, and one of below and at_most")
 	}
 	for _, name := range names {
-		if err := oneTest(&t, at, name, raw[name], filter); err != nil {
+		if err := oneTest(&t, at, name, raw[name], in); err != nil {
 			return t, err
 		}
 	}
 	return t, nil
 }
 
-func oneTest(t *rows.Test, at, name string, v any, filter bool) *schema.FieldError {
+func oneTest(t *rows.Test, at, name string, v any, in block) *schema.FieldError {
 	texts := map[string]**string{"starts_with": &t.StartsWith, "ends_with": &t.EndsWith, "contains_text": &t.ContainsText, "matches": &t.Matches}
 	numbers := map[string]**string{"above": &t.Above, "at_least": &t.AtLeast, "below": &t.Below, "at_most": &t.AtMost}
 	switch {
@@ -208,7 +228,7 @@ func oneTest(t *rows.Test, at, name string, v any, filter bool) *schema.FieldErr
 			problem = fmt.Sprintf("has %s without a number", name)
 		}
 		if problem != "" {
-			return testWrong(at, problem, fmt.Sprintf("such as { %s: 100 }, without quotes. A test of numbers passes only for a number in the row, and not for a text", name))
+			return testWrong(at, problem, fmt.Sprintf("such as { %s: 100 }, without quotes. A test of numbers passes only for a number in the %s, and not for a text", name, in.of))
 		}
 		*numbers[name] = &n.Text
 	case name == "exists":
@@ -216,7 +236,7 @@ func oneTest(t *rows.Test, at, name string, v any, filter bool) *schema.FieldErr
 		if !ok {
 			return testWrong(at, "has exists without true or false", "write { exists: true } or { exists: false }")
 		}
-		if filter {
+		if in.simple {
 			t.ExistsSimple = &b
 		} else {
 			t.Exists = &b

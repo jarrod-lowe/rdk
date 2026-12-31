@@ -248,9 +248,16 @@ rdk makes these by itself, in every environment:
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
   function or a queue then does with the run has the alarm of that.
+- A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
+  of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
+  and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
+  function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
+  can reach sets nothing off, as it has no visits.
 - A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
   (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
   (`alarm.relay_errors`).
+- A queue that gets events from a bus has two: for records of events that did not reach it (`alarm.undelivered`), and for
+  events in 5 minutes that AWS could not leave a record of (`alarm.unrecorded`).
 
 An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
@@ -300,6 +307,9 @@ moves the messages to the queue of waiting events. The relay takes them from the
 ```sh
 aws sqs start-message-move-task --source-arn <the unsent queue's ARN> --destination-arn <the waiting queue's ARN>
 ```
+
+If the cause was a permission, wait some minutes after the change before you do this: AWS can go on refusing for that
+long, and an event with a short `retry_policy` then goes straight back.
 
 What cannot be sent comes back. Read such a message only if you may see the table's data, and then delete it.
 
@@ -617,7 +627,8 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles, and
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles,
+make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
 boundary and tags.

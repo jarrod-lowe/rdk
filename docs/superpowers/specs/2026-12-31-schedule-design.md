@@ -86,7 +86,7 @@ A queue offers `profile: send` to a function, and a policy to a module. A schedu
 offer can now depend on who connects:
 
 - A consumer says what it can take (`Capabilities`). A schedule has `offer.SendsMessage`.
-- A target may have `kind.ConsumerOfferer`, whose `OfferFor` gets that list. A queue gives a consumer with `SendsMessage` one field, `message`, which is needed, and no profiles.
+- A target may have several offers (`kind.ManyOffers`, which event buses have too), and the consumer gets the first one that asks for nothing it lacks. A queue gives a consumer with `SendsMessage` one field, `message`, which is needed, and no profiles.
 - Everything else goes on as before: the parser checks the field, `rdk explain` and the README show the connection, and the queue's `Effects` say what the role may do, `sqs:SendMessage` alone.
 
 A function makes the offer that the caller chooses (`kind.FunctionConnector`), as for a queue (DD-71). A schedule has nothing to set there.
@@ -109,7 +109,7 @@ The [dashboard](2026-12-30-dashboard-design.md) shows the starts that AWS tried,
 
 ## Permissions
 
-Every environment needs a new bootstrap (`RolesVersion` 37).
+Every environment needs a new bootstrap (`RolesVersion` 38).
 
 | Role | Gets | Never |
 | --- | --- | --- |
@@ -124,11 +124,11 @@ AWS limits how long the policies may be. At the longest names that rdk allows:
 | Policy | Characters | Before | AWS's limit |
 | --- | --- | --- | --- |
 | Events | 2,924 | 1,938 | 6,144 |
-| The apply role's inline policies | 7,823 | 7,797 | 10,240 |
-| The plan role's inline policies | 3,923 | 3,648 | 10,240 |
+| The apply role's inline policies | 9,222 | 9,196 | 10,240 |
+| The plan role's inline policies | 4,612 | 4,337 | 10,240 |
 
-The other policies did not change. The test project that asks for the most permissions no longer fitted in the 51,200 bytes of `roles.yaml`. So every
-level of the file is now indented by one space, which changes nothing of what it says. It has 44,413 bytes without a repository's own statements, where it had 45,086.
+The other policies did not change. `roles.yaml` has 51,422 bytes without a repository's own statements, where it had 49,847. It goes through the state bucket, where
+CloudFormation takes 1 MB (DD-68).
 
 ## Cost
 

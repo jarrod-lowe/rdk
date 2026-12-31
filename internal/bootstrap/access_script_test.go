@@ -104,7 +104,7 @@ func TestApprovingAccess(t *testing.T) {
 			r := runWith(t, c.o, c.rules...)
 			out := r.stdout + r.stderr
 			flat := strings.ReplaceAll(out, "\n"+foldMark, " ")
-			if r.code != c.code || strings.Count(r.calls, "--template-file roles.yaml") != c.deployed {
+			if r.code != c.code || strings.Count(r.calls, rolesDeploy) != c.deployed {
 				t.Errorf("exit %d, want %d:\n%s", r.code, c.code, out)
 			}
 			for _, want := range c.says {
@@ -189,7 +189,7 @@ func TestAccessThatIsStillInUse(t *testing.T) {
 			if c.stops {
 				want = 0
 			}
-			if (r.code != 0) != c.stops || strings.Count(r.calls, "--template-file roles.yaml") != want || c.stops && strings.Contains(r.calls, "deploy --region") {
+			if (r.code != 0) != c.stops || strings.Count(r.calls, rolesDeploy) != want || c.stops && somethingChanged(r.calls) {
 				t.Errorf("exit %d:\n%s", r.code, out)
 			}
 			for _, s := range c.says {
@@ -235,7 +235,7 @@ func TestAccessThatIsUsedWhileTheQuestionIsOpen(t *testing.T) {
 		says string
 	}{"it only removes": {news, "merge this branch and see it deployed"}, "it adds too": {withAccess(t, perm.Policy{}, publish, model), "beside the new one"}} {
 		r := runWith(t, options{permissions: c.now, args: []string{"--allow-new", "--allow-removal"}}, later...)
-		if r.code == 0 || strings.Contains(r.calls, "deploy --region") || !strings.Contains(r.stdout, "fn-role has "+start) || !strings.Contains(r.stderr, c.says) {
+		if r.code == 0 || somethingChanged(r.calls) || !strings.Contains(r.stdout, "fn-role has "+start) || !strings.Contains(r.stderr, c.says) {
 			t.Errorf("%s: exit %d:\n%s%s", name, r.code, r.stdout, r.stderr)
 		}
 	}
@@ -342,7 +342,7 @@ func TestTheWayOutWhenAccessIsStillInUse(t *testing.T) {
 		"a permission":    {policyOf(t, queueGrant), back, wait},
 	} {
 		r := runWith(t, options{permissions: c.now, args: []string{"--allow-new", "--allow-removal"}}, deployedWith(t, old.Access, role)...)
-		if r.code == 0 || !strings.Contains(r.stderr, c.says) || strings.Contains(r.stderr, c.not) || !strings.Contains(r.stderr, orphan) || !strings.Contains(r.stderr, behind+" "+own) || strings.Contains(r.calls, "deploy --region") {
+		if r.code == 0 || !strings.Contains(r.stderr, c.says) || strings.Contains(r.stderr, c.not) || !strings.Contains(r.stderr, orphan) || !strings.Contains(r.stderr, behind+" "+own) || somethingChanged(r.calls) {
 			t.Errorf("%s: exit %d:\n%s", name, r.code, r.stderr)
 		}
 	}

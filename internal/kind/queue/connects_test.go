@@ -1,7 +1,9 @@
 package queue
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,15 +16,18 @@ func toFunction(name, message string) emit.Connected {
 	return emit.Connected{Target: name, Kind: "lambda", Settings: map[string]any{"message": schema.TypeRef{Type: message}, "retry_policy": "patient"}}
 }
 
-// A queue may come to connect to other things than a function. Its function, and all that follows from
-// having one, is of the connection to a function only, wherever that is among them.
+// Its function, and all that follows from having one, is of the connection to a function only, wherever that is
+// among the queue's connections.
 func TestOnlyAConnectionToAFunctionGivesAFunction(t *testing.T) {
-	bus := emit.Connected{Target: "events", Kind: "event-bus", Settings: map[string]any{"retry_policy": "quick", "events": []string{"placed"}}}
+	bus := from("events", 0, map[string]any{"retry_policy": "quick"}, "placed")
 	attrs := map[string]any{"name": "jobs", "description": "d"}
 
 	alone := New().WithConnections(attrs, []emit.Connected{bus})
-	if !reflect.DeepEqual(alone, attrs) || len(New().CallsFunctions(alone)) != 0 || New().MakesAlarms(alone) || New().EntryUses(alone) != nil {
+	if _, has := alone["retry_policy"]; has || len(New().CallsFunctions(alone)) != 0 || len(New().HeardEvents(alone)) != 1 {
 		t.Errorf("a connection to a bus alone gives %v", alone)
+	}
+	if inputs, err := New().ModuleCall(alone); err != nil || inputs["function_arn"] != nil || inputs["events"] == nil {
+		t.Errorf("%v, %v", inputs, err)
 	}
 	for _, to := range [][]emit.Connected{{bus, toFunction("worker", "Job")}, {toFunction("worker", "Job"), bus}} {
 		both := New().WithConnections(attrs, to)
@@ -35,6 +40,48 @@ func TestOnlyAConnectionToAFunctionGivesAFunction(t *testing.T) {
 	}
 	if len(attrs) != 2 {
 		t.Errorf("the definition's own attributes are changed: %v", attrs)
+	}
+}
+
+// A queue with a function and buses has all of both, and neither changes what the other gives. Both connections have a
+// retry_policy and an alarm_policy, which are of two policies.
+func TestAFunctionAndBusesOnOneQueue(t *testing.T) {
+	k := New()
+	attrs := map[string]any{"name": "jobs", "description": "d"}
+	buses := []emit.Connected{from("events", 0, map[string]any{"retry_policy": "brief", "alarm_policy": "calm"}, "placed"), from("other", 0, nil, "gone")}
+	only, heard := k.WithConnections(attrs, []emit.Connected{toFunction("worker", "Job")}), k.WithConnections(attrs, buses)
+	both := k.WithConnections(attrs, append(slices.Clone(buses), toFunction("worker", "Job")))
+
+	want := map[string]any{}
+	for _, in := range []map[string]any{only, heard} {
+		inputs, err := k.ModuleCall(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		maps.Copy(want, inputs)
+	}
+	if got, err := k.ModuleCall(both); err != nil || !reflect.DeepEqual(got, want) || len(got) != 5 {
+		t.Errorf("%v, %v", got, err)
+	}
+	if got, want := k.EntryUses(both), append(k.EntryUses(only), k.EntryUses(heard)...); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	about := map[string]string{}
+	for _, u := range k.EntryUses(both) {
+		about[u.At] = u.About + " " + u.Name
+	}
+	if want := map[string]string{
+		"connections.worker[0].retry_policy": "queue patient", "connections.worker[0].alarm_policy": "queue ",
+		"connections.events[0].retry_policy": "event-bus brief", "connections.events[0].alarm_policy": "event-bus calm",
+		"connections.other[0].retry_policy": "event-bus ",
+	}; !reflect.DeepEqual(about, want) {
+		t.Errorf("%v", about)
+	}
+	if facts := k.CatalogueItem(both); len(facts) != len(k.CatalogueItem(only))+1 || facts[len(facts)-1].Name != "Events" {
+		t.Errorf("%+v", facts)
+	}
+	if !k.MakesAlarms(both) || !k.MakesRole(both) || k.MakesRole(only) {
+		t.Error("it has no alarms or no role, or has a role without a bus")
 	}
 }
 

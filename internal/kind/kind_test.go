@@ -5,11 +5,14 @@ import (
 	"io/fs"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
+	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -163,7 +166,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "browser-tests" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "event-bus" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "schedule" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "browser-tests" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "event-bus" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "schedule" || k.Name() == "secret" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool" || k.Name() == "vector-bucket"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}
@@ -175,18 +178,29 @@ func TestOnlyModulesAreNamed(t *testing.T) {
 // by AWS, part of the way through a deploy.
 func TestEveryRoleInAModuleHasThePathAndTheBoundary(t *testing.T) {
 	role := regexp.MustCompile(`(?ms)^resource "aws_iam_role" "[^"]*" \{\n(.*?)^\}`)
-	found := 0
+	type module struct {
+		name    string
+		files   fs.FS
+		creates bool
+	}
+	var modules []module
 	for _, k := range All() {
-		r, ok := k.(Resource)
-		if !ok {
-			continue
+		if r, ok := k.(Resource); ok {
+			_, creates := k.(RoleCreator)
+			modules = append(modules, module{k.Name(), r.ModuleFS(), creates})
 		}
+	}
+	for _, h := range HelpersOf(All()) { // the spine gives each both
+		modules = append(modules, module{h.Name, h.Module, true})
+	}
+	found := 0
+	for _, k := range modules {
 		var text strings.Builder
-		if err := fs.WalkDir(r.ModuleFS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err := fs.WalkDir(k.files, ".", func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			b, err := fs.ReadFile(r.ModuleFS(), p)
+			b, err := fs.ReadFile(k.files, p)
 			text.Write(b)
 			text.WriteString("\n")
 			return err
@@ -195,22 +209,22 @@ func TestEveryRoleInAModuleHasThePathAndTheBoundary(t *testing.T) {
 		}
 		roles := role.FindAllStringSubmatch(text.String(), -1)
 		if n := strings.Count(text.String(), `"aws_iam_role"`); n != len(roles) {
-			t.Errorf("%s: %d mentions of aws_iam_role and %d resources this test can read", k.Name(), n, len(roles))
+			t.Errorf("%s: %d mentions of aws_iam_role and %d resources this test can read", k.name, n, len(roles))
 		}
-		if _, creates := k.(RoleCreator); creates != (len(roles) > 0) {
-			t.Errorf("%s: RoleCreator is %v, and its module has %d roles", k.Name(), creates, len(roles))
+		if k.creates != (len(roles) > 0) {
+			t.Errorf("%s: RoleCreator is %v, and its module has %d roles", k.name, k.creates, len(roles))
 		}
 		for _, m := range roles {
 			found++
 			if !regexp.MustCompile(`(?m)^  path +?= var\.role_path$`).MatchString(m[1]) || !regexp.MustCompile(`(?m)^  permissions_boundary += .*:policy/\$\{var\.role_boundary_name\}"$`).MatchString(m[1]) {
-				t.Errorf("%s has a role without the path or the boundary:\n%s", k.Name(), m[0])
+				t.Errorf("%s has a role without the path or the boundary:\n%s", k.name, m[0])
 			}
 		}
 		// Roles made some other way would escape the check above, and users,
 		// groups and policies are nothing the apply role may create.
 		for _, other := range []string{"aws_iam_user", "aws_iam_group", "aws_iam_policy\"", "aws_iam_instance_profile", "aws_iam_service_linked_role"} {
 			if strings.Contains(text.String(), `resource "`+other) {
-				t.Errorf("%s creates an %s, which the apply role may not", k.Name(), strings.Trim(other, `"`))
+				t.Errorf("%s creates an %s, which the apply role may not", k.name, strings.Trim(other, `"`))
 			}
 		}
 	}
@@ -254,7 +268,7 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 			found++
 			body := strings.Join(strings.Fields(m[2]), " ")
 			missing := "notBreaching"
-			if m[1] == "set_aside" || m[1] == "unsent" {
+			if m[1] == "set_aside" || m[1] == "unsent" || m[1] == "undelivered" {
 				missing = "ignore"
 			}
 			// An environment has no topic if its alarms send nothing (DD-58).
@@ -266,6 +280,10 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 				if !strings.Contains(body, want) {
 					t.Errorf("%s: want %s in\n%s", k.Name(), want, m[0])
 				}
+			}
+			// One that asks a function has no data when that does not answer, and would say nothing.
+			if asks := strings.Contains(body, "LAMBDA("); asks != strings.Contains(body, "insufficient_data_actions = "+topic) {
+				t.Errorf("%s: an alarm asks a function: %v, and it has to say when that does not answer, and no other alarm has to:\n%s", k.Name(), asks, m[0])
 			}
 		}
 	}
@@ -283,6 +301,7 @@ func TestTheDefaultPolicyForAlarmsIsTheModules(t *testing.T) {
 		"http-api":     {"errors": 1},
 		"live-updates": {"errors": 5},
 		"schedule":     {"errors": 1},
+		"cdn":          {"errors": 5},
 	}
 	for _, k := range All() {
 		f, has := k.Schema().Field("alarm_policy")
@@ -344,5 +363,59 @@ func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 	}
 	if _, ok := Lookup("policy"); ok {
 		t.Error("there is a plain policy")
+	}
+}
+
+// A helper is a module beside those of the kinds, so it can have no kind's name. Its module takes what the
+// spine gives it and no more, and says when it is ready.
+func TestTheHelpersThatKindsNeed(t *testing.T) {
+	helpers := HelpersOf(append(All(), All()...))
+	if len(helpers) != 1 || helpers[0].Name != "cdn-numbers" || helpers[0].Call() != "rdk_cdn_numbers" {
+		t.Fatalf("%+v", helpers)
+	}
+	for _, h := range helpers {
+		if _, ok := Lookup(h.Name); ok {
+			t.Errorf("%s is a kind too", h.Name)
+		}
+		if h.Does == "" {
+			t.Errorf("%s does not say what it is for", h.Name)
+		}
+		needs, err := h.NameNeeds(naming.Environment{Name: "dev", Account: "a", Region: "ap-southeast-2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var needed, given []string
+		for _, n := range needs {
+			needed = append(needed, n.Input)
+			if n.Qualifier != h.Name {
+				t.Errorf("%s: the %s has the qualifier %q", h.Name, n.Label, n.Qualifier)
+			}
+		}
+		slices.Sort(needed)
+		if !slices.Equal(needed, helper.NameInputs()) {
+			t.Errorf("%v and %v", needed, helper.NameInputs())
+		}
+		given = append(needed, InputRolePath, InputRoleBoundaryName)
+		slices.Sort(given)
+		var variables []string
+		ready := false
+		for _, b := range blocksOf(t, h.Module) {
+			switch {
+			case b.Type == "variable":
+				variables = append(variables, b.Labels[0])
+			case b.Type == "output" && b.Labels[0] == helper.Output:
+				ready = b.Body.Attributes["depends_on"] != nil
+			}
+		}
+		slices.Sort(variables)
+		if !slices.Equal(variables, given) {
+			t.Errorf("%s takes %v, and gets %v", h.Name, variables, given)
+		}
+		if !ready {
+			t.Errorf("%s has no output %s that waits for what the function needs", h.Name, helper.Output)
+		}
+		if _, err := h.NameNeeds(naming.Environment{Name: "x"}); err == nil {
+			t.Errorf("%s has names without an account", h.Name)
+		}
 	}
 }

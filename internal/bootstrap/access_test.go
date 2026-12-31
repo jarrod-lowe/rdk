@@ -226,7 +226,7 @@ func TestTheReadmeHasTheAccess(t *testing.T) {
 			t.Errorf("no %q", want)
 		}
 	}
-	for _, not := range []string{"RDK ADDS", "null", "are the policy `Permissions`"} {
+	for _, not := range []string{"RDK ADDS", ": null", "are the policy `Permissions`"} {
 		if strings.Contains(text, not) {
 			t.Errorf("%q, without permissions", not)
 		}

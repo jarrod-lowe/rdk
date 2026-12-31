@@ -8,6 +8,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/config"
 	"github.com/jarrod-lowe/rdk/internal/kind/dashboard"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
@@ -23,8 +24,10 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/kind/schedule"
+	"github.com/jarrod-lowe/rdk/internal/kind/secret"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
+	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
 )
 
 // registry holds every kind keyed by name; regErr captures a duplicate-name
@@ -41,11 +44,14 @@ var registry, regErr = buildRegistry(withPolicies(
 	lambda.New(),
 	s3bucket.New(),
 	dynamodbtable.New(),
+	vectorbucket.New(),
 	queue.New(),
 	eventbus.New(),
 	schedule.New(),
+	secret.New(),
 	liveupdates.New(),
 	cdn.New(),
+	dnszone.New(),
 	rawterraform.New(),
 	publishedaddresses.New(),
 	externaladdresses.New(),

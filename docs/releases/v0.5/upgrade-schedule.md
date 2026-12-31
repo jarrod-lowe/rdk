@@ -6,4 +6,4 @@
 
   There is one alarm for each definition, for starts that AWS could not make. Another new kind, `policy/schedule`, can change its limit by type of environment.
 
-  The roles now also let a module of your own make schedules with the project's names, without `permissions`. Every line of `roles.yaml` looks different, as it is indented less, which makes room for what your modules ask for.
+  The roles now also let a module of your own make schedules with the project's names, without `permissions`.

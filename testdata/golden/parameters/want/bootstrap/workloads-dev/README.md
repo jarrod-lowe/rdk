@@ -18,7 +18,8 @@ repository. When they are out of date it warns (an annotation on the run),
 since the pipeline does not upgrade them: review this directory and deploy it
 again. An apply job also fails, before Terraform runs, when the roles are
 older than this repository needs (the stack's `RolesVersion` output is lower,
-or missing), or were deployed for another `RolePath`, `BoundaryPolicyName`,
+or missing), lack a domain name that the deployment file has, or were deployed for
+another `RolePath`, `BoundaryPolicyName`,
 `ParameterPath`, `PublishedPath` or `ProjectPublishedPath`;
 a plan warns that it will. Both only warn if the topic that alarms go to is not there, or if
 nobody gets what is sent to it.
@@ -343,7 +344,7 @@ AWS_PROFILE=<an admin profile for the account> ./bootstrap.sh
 
 Run it from this directory's branch once you have reviewed it: before the first pull
 request, as its plan needs these stacks. It does not ask before it deploys, unless the
-definitions ask for permissions of their own. It needs the
+definitions ask for permissions of their own, or an environment has domain names. It needs the
 AWS CLI (version 2) and `jq`. It uses the one deployment in
 `rdk-managed/deployments/` whose `accounts` include `workloads-dev`. When several do (a
 copy of this repository sits beside it, say), it stops and lists them, and you
@@ -369,18 +370,30 @@ error. Then it checks every stack, in each region and for each environment:
   directory only you can read, and removes it when it ends; and
 - stops on a roles stack that is another repository's or cannot be updated,
   and asks about what the repository's own Terraform may do, if that is new or
-  no longer needed; and
+  no longer needed, and in the same way about domain names, their zones and
+  roles; and
 - looks for `rdk-alarms`, a topic that older versions of rdk made, and asks whether to delete it if
   nothing uses it any more: see [The topic that rdk made before](#the-topic-that-rdk-made-before).
 
-If it stops there, or an answer about permissions is no, nothing was changed. Only after the last
-answer it deploys, region by region: the account stack, with termination protection,
-then each roles stack, all with `aws cloudformation deploy`. It deploys copies that it
+If it stops there, or an answer about permissions or names is no, nothing was changed. Only after
+the last answer it deploys, region by region: the account stack, with termination protection,
+then each roles stack. It deploys copies that it
 made of the files when it started, so what it showed. It stops first if someone else
 changed one of the stacks meanwhile. If a deployment fails, it says which stacks are
 done and which are not: correct the reason, and run it again.
 
-It is safe to run again. It deletes nothing but `rdk-alarms`, and that only after a yes.
+The template of a roles stack goes through the state bucket, as `_rdk/templates/demo/<stack>.yaml`,
+because CloudFormation takes at most 51,200 bytes in the call itself. Others may be able to write to
+that bucket. So the script tells CloudFormation which version of the file to read, and a file that
+somebody puts in its place is not read. As a second check, it first makes a change set, which
+changes nothing, and reads back the template that CloudFormation has in it. If that is not the one
+that it sent, it executes nothing, deletes the change set and stops. If the stack was a new one, it stays, empty, in the state
+`REVIEW_IN_PROGRESS`, and the next run uses it.
+
+Your credentials need to write under `_rdk/templates/`, and to read versions of files there. The bucket refuses writes there to a
+role or session with the tag `rdk:project`.
+
+It is safe to run again. It deletes no stack and no topic but `rdk-alarms`, and that only after a yes.
 
 ## With the CloudFormation console
 
@@ -390,6 +403,10 @@ change the parameters). Upload the template file from this directory, give the
 stack the name shown, and enter every parameter exactly as the table says:
 a value that comes from the deployment is read from its JSON with the path
 shown. Tick the acknowledgement for the capability shown before you submit.
+
+The console puts the file in a bucket of its own, `cf-templates-` and more, so its size is no
+problem. Whoever can write to that bucket could change the file on the way, and the console
+does not compare. The script does, and so do the commands for the roles stacks below.
 
 ### Console: the account stack, in each region
 
@@ -421,7 +438,14 @@ Roles stack `demo-dev-rdk-bootstrap`
 | `AlarmTopic` | from `environments.dev.stack_parameters.AlarmTopic` in the deployment's JSON |
 | `ApplyRoleName` | `demo-dev-rdk-apply` |
 | `BoundaryPolicyName` | `demo-dev-rdk-boundary` |
+| `CertificateNames` | from `environments.dev.stack_parameters.CertificateNames` in the deployment's JSON |
 | `DeployPolicyName` | `demo-dev-rdk-deploy` |
+| `DnsNames` | from `environments.dev.stack_parameters.DnsNames` in the deployment's JSON |
+| `DnsProofNames` | from `environments.dev.stack_parameters.DnsProofNames` in the deployment's JSON |
+| `DnsReadRoles` | from `environments.dev.stack_parameters.DnsReadRoles` in the deployment's JSON |
+| `DnsWriteRoles` | from `environments.dev.stack_parameters.DnsWriteRoles` in the deployment's JSON |
+| `DnsZoneArns` | from `environments.dev.stack_parameters.DnsZoneArns` in the deployment's JSON |
+| `DnsZoneIds` | from `environments.dev.stack_parameters.DnsZoneIds` in the deployment's JSON |
 | `Environment` | `dev` |
 | `EventsPolicyName` | `demo-dev-rdk-events` |
 | `ParameterPath` | `/demo/dev/` |
@@ -482,23 +506,72 @@ aws cloudformation update-termination-protection \
   --enable-termination-protection
 ```
 
+### CLI: the roles stacks
+
+The template goes through the state bucket, as CloudFormation takes at most 51,200 bytes in the
+call itself, and this one can be longer. Others may be able to write to that bucket. So this names
+the version of the file that you sent. It then makes a change set, which changes nothing, and
+executes it only if the template that CloudFormation has in it is yours. Define it once. In China, the address ends in `amazonaws.com.cn`:
+
+```sh
+deploy_roles() {
+  bucket="$prefix-$account-$region-an"
+  key="_rdk/templates/demo/$1.yaml"
+  version=$(aws s3api put-object --region "$region" --bucket "$bucket" --key "$key" --body roles.yaml --output json |
+    jq -er '.VersionId | strings | select(. != "" and . != "null") | @uri') || { echo 'no version of the file'; return 1; }
+  change=$(aws cloudformation create-change-set --region "$region" --stack-name "$1" \
+    --change-set-name "by-hand-$(date +%s)" --change-set-type "$3" \
+    --template-url "https://s3.$region.amazonaws.com/$bucket/$key?versionId=$version" \
+    --parameters "file://$params/roles-$2.json" \
+    --capabilities CAPABILITY_NAMED_IAM --query Id --output text) || return 1
+  echo "$change"
+  aws cloudformation wait change-set-create-complete --region "$region" --change-set-name "$change" || return 1
+  aws cloudformation get-template --region "$region" --change-set-name "$change" \
+    --template-stage Original --output json |
+    jq -e --rawfile mine roles.yaml '(.TemplateBody | rtrimstr("\n")) == ($mine | rtrimstr("\n"))' || return 1
+  aws cloudformation execute-change-set --region "$region" --change-set-name "$change" || return 1
+  if [ "$3" = CREATE ]; then
+    aws cloudformation wait stack-create-complete --region "$region" --stack-name "$1"
+  else
+    aws cloudformation wait stack-update-complete --region "$region" --stack-name "$1"
+  fi
+}
+```
+
+It says `true` before it executes. If it says anything else, nothing was changed. After `no version of
+the file`, see what AWS says above that, or whether the bucket's versioning is on. After `false`,
+CloudFormation has another template than the one that you sent: find out why before you try again. If
+the first wait fails, this says why, and the reason can be that there is nothing to change:
+
+```sh
+aws cloudformation describe-change-set --region "$region" --change-set-name "$change" --query StatusReason
+```
+
+Then delete a change set that was not executed:
+
+```sh
+aws cloudformation delete-change-set --region "$region" --change-set-name "$change"
+```
+
+For a stack that is not there yet, or is in the state `REVIEW_IN_PROGRESS`, write `CREATE` in place of
+`UPDATE` below.
+
 ### CLI: environment `dev`
 
 ```sh
 region=$(jq -r '.environments["dev"].region' "${deployment:?}")
 jq --arg e dev ".environments[\$e].stack_parameters | $tofile" "$deployment" >"$params/roles-dev.json"
-aws cloudformation deploy \
-  --region "$region" --stack-name demo-dev-rdk-bootstrap \
-  --template-file roles.yaml \
-  --parameter-overrides file://"$params/roles-dev.json" \
-  --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset
+deploy_roles demo-dev-rdk-bootstrap dev UPDATE
 ```
 
 ## From your own stacks or pipelines
 
 Nested stacks, StackSets or a platform pipeline can deploy `account.yaml`
-and `roles.yaml` as they are, with the parameters above. What rdk relies on, and
-so what any other way of deploying must keep true:
+and `roles.yaml` as they are, with the parameters above. `roles.yaml` can be over the 51,200 bytes
+that CloudFormation takes in a call, and then has to be in a bucket. Whoever can write there can
+change what is deployed, so use one that only administrators can write to.
+
+What rdk relies on, and so what any other way of deploying must keep true:
 
 - **The account stack's name.** It is `StatePrefix` alone, shared by every rdk
   repository in the account and region. Choose a prefix no non-rdk stack uses:
@@ -545,7 +618,8 @@ In each region of the account's environments, the account stack named by
   state profile `standard@1` (recorded in the bucket's `rdk:state-profile` tag):
   versioned, encrypted with SSE-S3, public access blocked, TLS required, and old
   versions expire after 90 days. It also refuses writes to another project's or
-  another environment's state by any role tagged with a project.
+  another environment's state by any role tagged with a project. The roles stacks' templates are
+  there too, under `_rdk/templates/`, where no such role can write.
 - The GitHub OIDC provider, `https://token.actions.githubusercontent.com`,
   if the account has none. One exists per account and is shared by every
   repository.
@@ -644,12 +718,14 @@ A project with an older rdk makes it again when someone runs that project's `boo
 - The apply role is assumed by workflows running in the GitHub environment of
   the same name. It reads the same settings, reads and writes its environment's
   state, and can:
-  - create Lambda functions, log groups, S3 buckets, DynamoDB tables and SQS queues, only with the tags
+  - create Lambda functions, log groups, S3 buckets, S3 vector buckets, DynamoDB tables and SQS queues, only with the tags
     `rdk:project` = `demo` and `rdk:environment` = the environment's name, and
     only under this project's and environment's names (`demo-<environment>-*`,
     and `/demo/<environment>/*` for log groups);
   - give a queue to a function by an event source mapping, only with those tags, and only to a
     function of this environment;
+  - create empty secrets in AWS Secrets Manager, only with those tags and names, and change their
+    tags. It cannot read, set or replace a secret's value, bring an old one back, or say who may read it;
   - create Bedrock application inference profiles, each for one model, in any
     region, only with those tags. AWS gives them no name to hold them to;
   - create API Gateway HTTP APIs, only with those tags, and what is in them. AWS gives
@@ -679,6 +755,12 @@ A project with an older rdk makes it again when someone runs that project's `boo
     to, and their functions and firewalls (AWS WAF, always in N. Virginia), with those tags and this
     environment's names. It can also create and delete the origin access controls that let a
     distribution read a bucket, and subscribe a distribution to CloudFront's Free plan, or end that;
+  - for the domain names that the deployment file gives an environment, and no others: change their
+    address records (A and AAAA) and the records that prove them to AWS (CNAME, below the name), ask
+    for certificates for them, only with those tags, and take on the roles that write in zones
+    elsewhere. No role here can make, change or delete a zone, or change a record for email.
+    Cognito may change CloudFront distributions with its credentials, to serve such a name, but
+    none with another project's or environment's tags;
   - create the APIs of live updates (AppSync Events), only with those tags, as AWS gives them no name to
     hold them to, and their namespaces, with those tags and this environment's names. AWS has no
     tags for the data source through which such an API asks a function, so its name alone holds it.
@@ -696,8 +778,10 @@ A project with an older rdk makes it again when someone runs that project's `boo
     the environment's IAM path and with its permissions boundary:
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue, an event bus or a distribution can be deleted only if it also has the tag `rdk:deletable`, which rdk
-    gives it when its definition has `deletion_protection: false`;
+    boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag
+    `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
+    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
+    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one;
   - pass such roles to any AWS service.
 
   It can also do what the definitions ask for, listed under "What this repository's
@@ -706,7 +790,7 @@ A project with an older rdk makes it again when someone runs that project's `boo
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log
-  groups, buckets, tables, queues and roles, and the names of every log group in the account.
+  groups, buckets, vector buckets, tables, queues and roles, and the names of every log group in the account.
   What shows another project's or environment's tags is refused. They can read the
   settings of a Bedrock application inference profile, an HTTP API and an event source mapping by the tags
   alone, so also of one with neither tag. Neither role can call a model or an API.
@@ -714,10 +798,15 @@ A project with an older rdk makes it again when someone runs that project's `boo
   and login addresses of every pool in the account and region.
 - Both roles can read the settings of this environment's alarms, and those of the topic that they go to:
   how many get what is sent to it, but not who. They can read the dashboards with this environment's names too.
+- Both roles can read the settings of this environment's secrets: whether there is a value and since when,
+  but not the value.
 - Both roles can read the settings of this environment's CloudFront distributions, functions and
   firewalls. A distribution has no name, so they can read one with neither tag too, with any secret
   header that it sends to its origin. They can also read every origin access control and pricing
   plan of the account, as AWS has no tags for those.
+- Both roles can read every record of the Route 53 zones that the environment's names are in, as AWS
+  cannot limit that to some names, and the certificates of this environment. A certificate has no
+  name, so they can read one with neither tag too.
 - Both roles can read the settings of this environment's live updates. An API of AppSync has no name,
   so they can read one with neither tag too, but never the keys of one.
 - Both roles can read the settings of this environment's event buses, and of their subscribers. No
@@ -737,7 +826,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
   AWS keeps it, and every plan and deployment then stops as it reads it back, also when
   it is taken out of the module. Take it out, and then delete the parameter by hand.
   Nor can they decrypt anything themselves, call a function or an API's method, or
-  become another role. This environment's state is the only file they can read.
+  become another role, but for those with which the deployment file reaches a zone: the plan role
+  the one to read, and the apply role the one to write. This environment's state is the only file
+  they can read.
   (The apply role may also look for a state at the top of the state bucket, where
   Terraform asks first and rdk keeps nothing. Put nothing there.)
   This is a denial, so nothing else that allows it helps. The roles of Lambda
@@ -747,12 +838,14 @@ A project with an older rdk makes it again when someone runs that project's `boo
   send X-Ray traces, ask for credentials that can do less than the role itself
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
-  but never scan one, send, receive and delete messages in its queues, call HTTP APIs and this
-  environment's own functions, send its live updates, send events to its event buses, read the changes in the streams of its tables, list the
-  names of all tables with a stream, and add, list and delete the secrets of the apps in its user pools, for the tests of a deployment to log
+  but never scan one, make, fill, search and delete the indexes of its vector buckets, send, receive and delete messages in its queues, read the current and the previous
+  value of its secrets, call HTTP APIs and this environment's own functions, send its live updates, send events to its
+  event buses, read the changes in the streams of its tables, list the names of all tables with a stream, and add, list
+  and delete the secrets of the apps in its user pools, for the tests of a deployment to log
   in (a list never shows a secret). It can do the last in a user pool of another project too, if that
   has the same `rdk:environment` and names this project in its tag `rdk:test-logins-for`, which only
-  that project can set. It cannot use this environment's state bucket. The
+  that project can set. And it can read any number that CloudWatch has for the account, which
+  rdk's own function does for the alarms of CDNs. It cannot use this environment's state bucket. The
   apply role cannot remove the boundary from a role, replace it, or change what
   it allows.
 
@@ -806,12 +899,21 @@ apply job runs can use everything it may do, on purpose, and these remain:
   approve a paid plan, or change to one.
 - A CloudFront function can be created under any name that is free, as AWS's list of permissions has no
   resource for that. Changing one needs this environment's name.
+- An environment with a domain name can change the settings of a CloudFront distribution that has
+  neither tag. AWS's guide asks for that permission on all, as Cognito serves a login name from a
+  distribution of AWS's own. One with another project's or environment's tag is refused.
+- Where the deployment file has roles of your own for a zone, what those allow is yours to check.
 - If a definition is allowed `cloudfront:DeleteDistribution`, the apply role can delete a
   distribution with or without the tag `rdk:deletable`.
 - If a definition is allowed `events:DeleteEventBus` on this environment's names, the apply role can
   delete every event bus of it, with or without the tag `rdk:deletable`.
 - If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can
   delete every queue of it, with or without the tag `rdk:deletable`.
+- The apply role can make a new secret with a value in it, which AWS does not show to its permissions.
+  rdk's own Terraform never does, as the value would be in the state.
+- Merged code can add a function that reads a secret of this environment and sends it anywhere.
+- If a definition is allowed `secretsmanager:*` on this environment's names, the apply role can replace
+  or delete every secret of it. It still cannot read one.
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
@@ -836,7 +938,7 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - The boundary names only this environment's state bucket. If `state_prefix`
   begins with this project's and environment's names, the state buckets of other
   regions look like this environment's own.
-- Bucket, table and function names can overlap: the project `acme` with an environment
+- Bucket, vector bucket, table and function names can overlap: the project `acme` with an environment
   `dev`, and the project `acme-dev`, both have names that begin `acme-dev-`.
   Their roles' paths do not overlap.
 - rdk cannot see the other projects in a shared account. Their role paths are
@@ -940,6 +1042,19 @@ parameter is `not set` did nothing: run these lines first.
    in each `queue`. The apply role deletes no queue without the tag that this gives it. **Let the event
    buses go** too, with all their events: the same in each `event-bus`.
 
+   **Delete the indexes of the vector buckets**, with all their vectors, for each `vector-bucket`.
+   AWS has no backups of them, and deletes no vector bucket that has an index. This shows what there is:
+
+   ```sh
+   aws s3vectors list-indexes --region <region> --vector-bucket-name <bucket>
+   ```
+
+   And this deletes one of them:
+
+   ```sh
+   aws s3vectors delete-index --region <region> --vector-bucket-name <bucket> --index-name <index>
+   ```
+
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`
    options in place of `terraform apply`. It shows what it will delete, and asks for
@@ -967,12 +1082,13 @@ parameter is `not set` did nothing: run these lines first.
 
    Correct that, and delete the stack again. If roles still use the permissions boundary, see
    "If a roles stack was deleted too early" below.
-5. **Delete the state** of these environments. Delete nothing else under `demo/`: another
+5. **Delete the state** of these environments, and their roles' templates. Delete nothing else under `demo/`: another
    repository can have its state there. Old versions go after 90 days, and delete markers stay.
 
    ```sh
    region=$(jq -r '.environments["dev"].region' "${deployment:?}")
    aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/demo/dev/"
+   aws s3 rm --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/_rdk/templates/demo/demo-dev-rdk-bootstrap.yaml"
    ```
 
 The rest is shared. Do it only if **no other project uses this account**, in any
@@ -999,7 +1115,8 @@ for r in $(jq -r --arg a workloads-dev '[.environments[] | select(.account_name 
 done
 ```
 
-It has to show the regions and nothing else. A file is another project's state: stop here. Old
+It has to show the regions and nothing else. A file is another project's state, or under
+`_rdk/templates/` its roles' template: stop here. Old
 versions and delete markers, which this project leaves too, are not shown.
 
 Then look whether rdk made the account's GitHub OIDC provider. Only the account stacks can say
@@ -1035,10 +1152,11 @@ Then, in each of these regions:
    ```sh
    region=<the region>
    aws s3api list-object-versions --region "${region:?}" --bucket "${prefix:?}-${account:?}-${region:?}-an" --output json |
-     jq -r '(.Versions, .DeleteMarkers)[]?.Key' | cut -d/ -f1,2 | sort | uniq -c
+     jq -r '(.Versions, .DeleteMarkers)[]?.Key' | sed 's|/[^/]*$||' | sort | uniq -c
    ```
 
-   It shows a line such as `12 my-project/dev` for each. An error is not an answer; if it shows
+   It shows a line such as `12 my-project/dev` for each, and `3 _rdk/templates/my-project` for the
+   templates of a project's roles. An error is not an answer; if it shows
    nothing, and no error, the bucket is empty. If all of it is what you removed, choose **Empty** in
    the S3 console, which deletes old versions too, and then **Delete**. If not, ask whose it is first.
 3. **Delete the topic for alarms.** Other things than rdk can use a topic of your own: delete it only if you

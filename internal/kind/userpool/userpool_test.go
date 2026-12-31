@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -321,6 +322,13 @@ func TestAConnectionToApps(t *testing.T) {
 			t.Errorf("%s: %q has %d bytes, and its length is said to be %d to %d", key, value, len(value), least, most)
 		}
 	}
+	// The pool can have a domain name of its own, which is shorter or longer than Cognito's.
+	for _, own := range []string{"https://a.b.c", "https://" + strings.Repeat("a", 63)} {
+		least, _ := lengths["login_url"].Min()
+		if most, _ := lengths["login_url"].Max(); len(own) < least || len(own) > most {
+			t.Errorf("%s has %d bytes, and the length is said to be %d to %d", own, len(own), least, most)
+		}
+	}
 	// Without the pool's name in some environment, only what is there without it is known.
 	effects, _ = New().Effects("people", attrs, settings, []string{"demo-dev-people", ""}, aFunction)
 	for _, e := range effects {
@@ -459,5 +467,35 @@ func TestTheScopesOfATokenAreTheModules(t *testing.T) {
 	}
 	if got := New().TokenScopes(pool(scopes, map[string]any{"web": limited}), "demo"); got[0].Clients != nil || got[2].Clients != nil {
 		t.Errorf("a scope that no client may ask for has %+v", got)
+	}
+}
+
+func TestAPoolTakesOneDomainName(t *testing.T) {
+	render := func(target string) offer.Rendered {
+		r, err := offer.DomainEffect(offer.Domain{Name: offer.RefTo("names", ""), Proof: offer.RefTo("proved", "")}).Render(func(output, _ string) string { return target + "." + output })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	got, err := New().ConnectionInputs([]offer.Rendered{render("main")})
+	if err != nil || !reflect.DeepEqual(got, map[string]any{"domain_name": "main.names", "domain_proved": "main.proved"}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if got, err := New().ConnectionInputs(nil); err != nil || len(got) != 0 {
+		t.Errorf("without a name: %v, %v", got, err)
+	}
+	pair, _ := offer.Pair("K", offer.Literal("v"), offer.Exactly(1)).Render(nil)
+	for name, effects := range map[string][]offer.Rendered{"two names": {render("main"), render("other")}, "a pair": {pair}} {
+		if _, err := New().ConnectionInputs(effects); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	main, other := emit.Connected{Target: "main"}, emit.Connected{Target: "other"}
+	if fe := New().CheckLinks([]emit.Connected{main}); fe != nil {
+		t.Errorf("one name: %+v", fe)
+	}
+	if fe := New().CheckLinks([]emit.Connected{main, other}); fe == nil || fe.Code != diag.CodeConnectionMultiple || fe.Field != "connections.other" || !strings.Contains(fe.Summary, `in "main" and in "other"`) {
+		t.Errorf("two names: %+v", fe)
 	}
 }
