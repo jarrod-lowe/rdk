@@ -44,6 +44,9 @@ resource "aws_sqs_queue" "this" {
   message_retention_seconds = local.fourteen_days
   sqs_managed_sse_enabled   = true
 
+  # Only for new messages: a change of it does not count for those that are in the queue already.
+  delay_seconds = var.delay.delay_seconds
+
   # How long a message is hidden after the function got it, if the function does not say
   # otherwise. 6 times the function's timeout is what AWS recommends. The function sets the
   # wait after a failed try itself, so this counts only when it crashed or ran out of time.

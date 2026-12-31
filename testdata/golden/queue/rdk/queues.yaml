@@ -6,6 +6,9 @@ retries:
     waits_seconds: { default: [60, 300, 900, 3600] }
   quick:
     waits_seconds: { default: [10, 10], prod: [10, 60, 60, 60] }
+delays:
+  settle:
+    delay_seconds: { default: 5, prod: 120 }
 defaults:
   retry: { default: patient }
   max_concurrent: { default: 2, prod: 5 }

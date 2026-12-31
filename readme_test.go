@@ -51,6 +51,11 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["rdk/core.yaml"] += text
 			continue
 		}
+		if strings.HasPrefix(text, "delays:\n") { // and the line for the queue, which the README has in words
+			files["rdk/queues.yaml"] += text
+			files["rdk/index-mail.yaml"] += "delay_policy: settle\n"
+			continue
+		}
 		if text == "connections:\n  public: [{ name: app }]\n" { // the site's name
 			files["rdk/site.yaml"] += text
 			continue

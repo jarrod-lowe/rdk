@@ -28,6 +28,7 @@ const (
 	perCallField    = "messages_per_call"
 	sendersField    = "senders"
 	protectionField = "deletion_protection"
+	delayField      = "delay_policy"
 	waitsSetting    = "waits_seconds"
 
 	// The defaults are also in the module's variables.tf. A test compares the two.
@@ -36,6 +37,11 @@ const (
 	defaultProtection      = true
 	defaultSetAside        = 1
 	defaultOldestMinutes   = 15
+	defaultDelay           = 0
+
+	// maxDelaySeconds is SQS's limit:
+	// https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-delay-queues.html
+	maxDelaySeconds = 900
 
 	// maxWaitSeconds is 11 hours. SQS hides a message for 12 hours at most, counted from when
 	// the function got it, and the function may have run for a while by then.
@@ -112,6 +118,14 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this queue is for. It is also the queue's Purpose tag, where a character that SQS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Emails that wait to be indexed"},
+			{Name: delayField, Type: schema.IdentifierType, EntriesIn: "delays",
+				Description: "How long each new message waits before its first try, whoever sent it, by a name that a policy of yours defines. The default is a policy's. " +
+					"The default policy has no delay.",
+				Example: "settle",
+				Entry: []schema.Field{
+					{Name: "delay_seconds", Type: schema.IntType, Min: intp(0), Max: intp(maxDelaySeconds), RdkDefault: defaultDelay,
+						Description: "How long a new message waits, in seconds. At most 900, which is 15 minutes.", Example: "120"},
+				}},
 			{Name: sendersField, Type: schema.ListType, NotEmpty: true, MaxItems: 20,
 				Description: "What outside this project may send to the queue: rules of EventBridge, and IAM roles, in the same account and Region. A function of this project needs a connection instead.",
 				Example:     "[{ rule: mail-arrived }]",
