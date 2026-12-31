@@ -905,6 +905,10 @@ projects has to read each repository. The user asked for this entry (2027-01-01)
 - **The deployment:** the commit, the version of rdk, the environment, when it was, and who approved it.
 - **The infrastructure:** the definitions, the settings that hold in each environment, as `rdk explain` shows them, and the connections.
 
+**Maybe it can also refuse.** The report goes out at the start of the pipeline, to an endpoint and not only a store. If that answers "don't do that", the
+pipeline fails before it changes anything. The decision is then made outside the repository, where nobody who writes the definitions can override it. That could also
+be the answer to rules that no definition may break (DD-7's mandates), which [account-local buckets by policy](#b1-requiring-account-local-buckets-by-policy) waits for.
+
 **The bypasses that exist today:**
 
 - **Permissions:** a statement of raw Terraform that is not held to the project's tags (`without_tags`, which has a reason), and the `permissions` and `access` of its
@@ -926,8 +930,13 @@ Exceptions for where data may be (R32 of jmail-core's requirements), once rdk ha
 
 - Where it is made and sent: in the pipeline? `rdk apply` knows the definitions and policies, and stays offline. Only the pipeline knows what was deployed, and has a login to AWS.
 - When: after each deployment, or also on a schedule. A project that nobody deploys has accepted vulnerabilities whose day passes.
-- What the place is, such as a bucket, and what the format is. Something has to read reports from many projects and several versions of rdk.
-- Whether a deployment fails if its report cannot be sent, and what notices a project that sends none.
+- What the place is, such as a bucket, or an endpoint if it can refuse, and what the format is. Something has to read reports from many projects and several versions of rdk.
+- What happens when the place cannot be reached, or is slow: whether the deployment stops, or goes on with a warning. If it stops, a fault there holds up every project.
+- Whether a second report follows at the end. One at the start says what is about to be deployed, and not how it went.
+- Whether a pull request asks too, so that a refusal is seen before the merge. Its check job has no login to AWS and no secrets, on purpose. Its plan job has a login that
+  can only read.
+- What notices a report that is missing. Whoever can change the pipeline can take the step out, so the receiver has to know which projects to expect.
+- What a refusal says, and how someone gets an exception.
 - What must stay out: secrets, and the text of a finding that could hold one. The report has account numbers, and a list of weak points, so few should read it.
 - Whether a project can change or delete a report once it is sent. A compliance report should be safe from that.
 - Whether a pull request shows the bypasses that it adds or takes away.
