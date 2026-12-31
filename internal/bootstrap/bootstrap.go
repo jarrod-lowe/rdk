@@ -137,8 +137,8 @@ func hashOf(b []byte) string {
 // Version 30's boundary refuses rdk's own function the numbers of CDNs (DD-65). Version 32's can
 // neither make a vector bucket nor let a function use one (DD-67). Version 33's let the proof of one
 // name reach those of the names inside it, which can be another environment's now (DD-66). Nothing here
-// has the numbers from 18 to 22, 24, 27, 28, 31 and 34.
-const RolesVersion = 35
+// has the numbers from 18 to 22, 24, 27, 28, 31, 34 and 35.
+const RolesVersion = 36
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

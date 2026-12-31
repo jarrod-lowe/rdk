@@ -58,7 +58,7 @@ The pattern is 31 characters longer for each name.
 
 ### Upgrading
 
-- **`RolesVersion` is 35**, so every environment needs `bootstrap.sh` again. A deployment with the older rdk stops after that if the environment has names in a zone of its own account, as the
+- **`RolesVersion` is 36**, so every environment needs `bootstrap.sh` again. A deployment with the older rdk stops after that if the environment has names in a zone of its own account, as the
   older rdk looks for the older pattern.
 - **`DNSRolesVersion` is 2.** `dns-roles.sh` has to run again where a zone is `by-role`. Nothing in the pipeline checks this: with the older roles a deployment works, but their pattern still
   reaches inner names. The session's own policy has the new pattern all the same. A new name needs the script in any case.
