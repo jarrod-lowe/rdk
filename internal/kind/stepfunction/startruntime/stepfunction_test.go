@@ -128,5 +128,5 @@ type dropPrefix struct{}
 
 func (dropPrefix) Do(r *http.Request) (*http.Response, error) {
 	r.URL.Host = strings.TrimPrefix(r.URL.Host, "sync-")
-	return http.DefaultClient.Do(r) //nolint:gosec // the test's own server
+	return http.DefaultClient.Do(r)
 }

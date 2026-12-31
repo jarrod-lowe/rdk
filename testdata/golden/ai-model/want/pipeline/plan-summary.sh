@@ -45,7 +45,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     "aws_appsync_api.this", "aws_appsync_channel_namespace.this", "aws_appsync_datasource.this", "aws_cloudcontrolapi_resource.client_sessions",
     "aws_cloudcontrolapi_resource.pool", "aws_cloudcontrolapi_resource.sessions", "aws_cloudcontrolapi_resource.subscriber", "aws_cloudfront_distribution.this",
     "aws_cloudfront_function.this", "aws_cloudfront_origin_access_control.this", "aws_cloudwatch_dashboard.this", "aws_cloudwatch_log_group.relay",
-    "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this", "aws_cloudwatch_metric_alarm.behind", "aws_cloudwatch_metric_alarm.errors",
+    "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this", "aws_cloudwatch_metric_alarm.behind", "aws_cloudwatch_metric_alarm.errors", "aws_cloudwatch_metric_alarm.failed",
     "aws_cloudwatch_metric_alarm.relay_errors", "aws_cloudwatch_metric_alarm.set_aside", "aws_cloudwatch_metric_alarm.stopped", "aws_cloudwatch_metric_alarm.this",
     "aws_cloudwatch_metric_alarm.undelivered", "aws_cloudwatch_metric_alarm.unrecorded", "aws_cloudwatch_metric_alarm.unsent",
     "aws_cloudwatch_metric_alarm.waiting", "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",

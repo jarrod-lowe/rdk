@@ -191,12 +191,11 @@ func (f *fakeStepFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var in jsonMap
 	body, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(body, &in)
-	status, out := http.StatusBadRequest, any(jsonMap{"__type": "InvalidAction"})
+	answer := f.logGroups
 	if service == "AWSStepFunctions" {
-		status, out = f.states(action, in)
-	} else {
-		status, out = f.logGroups(action, in)
+		answer = f.states
 	}
+	status, out := answer(action, in)
 	w.Header().Set("Content-Type", "application/x-amz-json-1.0")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(out)
