@@ -1,0 +1,106 @@
+{
+  "locals": {
+    "dns_names": "${{ for name, zone in var.deployment.dns_zones : name =\u003e coalescelist(distinct(concat(values(zone.names), zone.leaving)), [\"none.invalid\"]) }}",
+    "dns_roles": "${{ for name, zone in var.deployment.dns_zones : name =\u003e zone.role if zone.role != \"\" }}",
+    "dns_session_name": "${substr(\"rdk-demo-${var.environment.name}\", 0, 64)}",
+    "dns_session_policies": {
+      "main": {
+        "Statement": [
+          {
+            "Action": [
+              "route53:GetHostedZone",
+              "route53:ListResourceRecordSets"
+            ],
+            "Effect": "Allow",
+            "Resource": "arn:${try(split(\":\", var.deployment.dns_zones[\"main\"].role)[1], \"aws\")}:route53:::hostedzone/${coalesce(var.deployment.dns_zones[\"main\"].zone_id, \"*\")}"
+          },
+          {
+            "Action": "route53:GetChange",
+            "Effect": "Allow",
+            "Resource": "arn:${try(split(\":\", var.deployment.dns_zones[\"main\"].role)[1], \"aws\")}:route53:::change/*"
+          },
+          {
+            "Action": "route53:ChangeResourceRecordSets",
+            "Condition": {
+              "ForAllValues:StringEquals": {
+                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${local.dns_names[\"main\"]}",
+                "route53:ChangeResourceRecordSetsRecordTypes": [
+                  "A",
+                  "AAAA"
+                ]
+              },
+              "Null": {
+                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false",
+                "route53:ChangeResourceRecordSetsRecordTypes": "false"
+              }
+            },
+            "Effect": "Allow",
+            "Resource": "arn:${try(split(\":\", var.deployment.dns_zones[\"main\"].role)[1], \"aws\")}:route53:::hostedzone/${coalesce(var.deployment.dns_zones[\"main\"].zone_id, \"*\")}"
+          },
+          {
+            "Action": "route53:ChangeResourceRecordSets",
+            "Condition": {
+              "ForAllValues:StringEquals": {
+                "route53:ChangeResourceRecordSetsRecordTypes": [
+                  "CNAME"
+                ]
+              },
+              "ForAllValues:StringLike": {
+                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${[for name in local.dns_names[\"main\"] : \"_*.${name}\"]}"
+              },
+              "Null": {
+                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false",
+                "route53:ChangeResourceRecordSetsRecordTypes": "false"
+              }
+            },
+            "Effect": "Allow",
+            "Resource": "arn:${try(split(\":\", var.deployment.dns_zones[\"main\"].role)[1], \"aws\")}:route53:::hostedzone/${coalesce(var.deployment.dns_zones[\"main\"].zone_id, \"*\")}"
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  },
+  "provider": {
+    "aws": [
+      {
+        "allowed_account_ids": [
+          "${var.deployment.account}"
+        ],
+        "default_tags": [
+          {
+            "tags": {
+              "rdk:environment": "${var.environment.name}",
+              "rdk:project": "demo"
+            }
+          }
+        ],
+        "region": "${var.deployment.region}"
+      },
+      {
+        "alias": "untagged",
+        "allowed_account_ids": [
+          "${var.deployment.account}"
+        ],
+        "region": "${var.deployment.region}"
+      },
+      {
+        "alias": "dns_main",
+        "allowed_account_ids": [
+          "${contains(keys(local.dns_roles), \"main\") ? split(\":\", local.dns_roles[\"main\"])[4] : var.deployment.account}"
+        ],
+        "dynamic": {
+          "assume_role": {
+            "content": {
+              "policy": "${jsonencode(local.dns_session_policies[\"main\"])}",
+              "role_arn": "${assume_role.value}",
+              "session_name": "${local.dns_session_name}"
+            },
+            "for_each": "${[for name, role in local.dns_roles : role if name == \"main\"]}"
+          }
+        },
+        "region": "${var.deployment.region}"
+      }
+    ]
+  }
+}

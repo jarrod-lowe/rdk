@@ -249,7 +249,7 @@ func TestDeployTestsOnALaptop(t *testing.T) {
 	laptop := func(t *testing.T) *sandbox {
 		s := testsRepo(t, "smoke")
 		state := s.write("state.json", `{"version": 4, "outputs": {"rdk_deploy_tests": {"value": `+addresses("smoke")+`, "type": "dynamic"}, "other": {"value": "hidden"}}}`)
-		s.set("FAKE_STATE="+state, "FAKE_LOGIN="+account, "GITHUB_SERVER_URL=", "GITHUB_REPOSITORY=", "GITHUB_REPOSITORY_ID=", "GITHUB_REPOSITORY_OWNER_ID=", "RUNNER_TEMP=", "TMPDIR="+s.tmp)
+		s.set("FAKE_STATE="+state, "FAKE_LOGIN="+account, "GITHUB_SERVER_URL=", "GITHUB_REPOSITORY=", "GITHUB_REPOSITORY_ID=", "GITHUB_REPOSITORY_OWNER_ID=", "RUNNER_TEMP=", "TMPDIR="+s.tmp, "AWS_REGION=us-east-1")
 		return s
 	}
 	t.Run("it passes", func(t *testing.T) {
@@ -263,6 +263,8 @@ func TestDeployTestsOnALaptop(t *testing.T) {
 		mustContain(t, "calls", s.log(), "aws s3 cp s3://"+sampleDeployment().Environments["dev"].StateBucket+"/acme/dev/terraform.tfstate - --region ap-southeast-2")
 		mustNotContain(t, "calls", s.log(), "assume-role", "curl", "terraform ")
 		mustNotContain(t, "the tests' environment", s.file(filepath.Join(s.repo, "fake", "smoke.env")), "ASIAFAKE", "fake-se")
+		// An API's own name does not say which Region to sign for, and the person's own can be another.
+		mustContain(t, "the tests' environment", s.file(filepath.Join(s.repo, "fake", "smoke.env")), "AWS_REGION=ap-southeast-2\n")
 	})
 	t.Run("with a file", func(t *testing.T) {
 		s := laptop(t)

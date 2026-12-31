@@ -2061,7 +2061,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, and 35 since DD-74). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, and 36 since DD-69). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3015,7 +3015,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 ## DD-55 — Domain names
 
 **Decision (the user's, 2026-12-30).** `kind: dns-zone` holds a domain for each environment, and what uses it asks it for a name. The design is
-`docs/superpowers/specs/2026-12-30-domain-names-design.md`. A user pool is the first that can ask.
+`docs/superpowers/specs/2026-12-30-domain-names-design.md`. A user pool is the first that can ask, and an API the second (DD-69).
 
 - **A name is a connection, and a domain is a value of the deployment.** The definition says `login`. The deployment file says what the zone is, in
   `dns_zones`, as a domain belongs to one copy of the project (DD-19).
@@ -3755,6 +3755,41 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
 | — A secret with copies in the repository and the state (new) | DD-61: rdk makes it empty, a person sets it, and only connected functions read it; residual: what the code does with it |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
+
+---
+
+## DD-69 — Names for APIs
+
+**Decision (the user's, 2026-12-30).** An `http-api` can ask a `dns-zone` (DD-55) for one name, such as `api.example.com`. The design is
+`docs/superpowers/specs/2026-12-30-api-names-design.md`.
+
+- **AWS's own address stays open** beside the name, and there is no setting for it. Both have the same checks, limits and log, so closing it would protect
+  little. It would break functions, other projects until they are deployed again, and pages that have the old address.
+- **A function gets AWS's address, and the tests and other projects get the name.** A function that answers an API and also calls it cannot wait for the
+  API's name, as Terraform would have a cycle. Tests use the name so that a deployment shows that it works.
+- **One name for each API, and the whole host.** With a path before the calls, the document would no longer say where they are.
+- **Changing or removing a name warns, and does not stop.** Nothing is lost for good, unlike a login name, which takes people's passkeys with it.
+- **`bootstrap.sh` makes the role that API Gateway needs in the account**, `AWSServiceRoleForAPIGateway`, if it is missing and an API has a name there. It shows the
+  role and asks. So the pipeline may not make service-linked roles. Nothing deletes it, as every project of the account shares it.
+- **The apply role is held to the tags of a name**, as for an API, and not to a list of names. AWS's request that makes one has no name in its ARN.
+  For that request AWS shows only the tags in it, and not as the new name's own (measured), so it has a statement of its own (`CreateApiNames`).
+- **Nothing needs an A record above the name.** Only Cognito asks for that.
+- **The tests after a deployment wait for a new name**, for up to two minutes: while DNS has none, or a server of API Gateway still shows its own certificate (measured). Only then was
+  nothing sent, so no other error is tried again.
+- **The log says which host was called** (`domainName`), to show who still uses the other address.
+
+**Not chosen.** An API mapping with a path. Routing rules, which send requests to REST APIs only. A TLS policy with post-quantum keys, which AWS has for REST
+APIs only. The name in functions' variables.
+
+**Residual risk / still open.**
+
+- **The live test in AWS passed** on 2026-12-31, in both types of zone, with the roles as they are here. It found three faults. Two are corrected: the leave to make a name, and the tests' client, whose
+  second try was tested here and not in AWS. The third is the next point. The design has the numbers.
+- **IPv4 only**, until the zone's module makes AAAA records.
+- **A deployment that is cancelled while AWS makes a mapping can leave one that Terraform does not know.** The next then fails with `ApiMapping key already exists for this domain name`
+  (measured). Taking the name out of the definition and deploying, and then putting it back, puts that right with the pipeline's own role (measured). `docs/errors.md` has it.
+- **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.
+- **AWS makes, changes or deletes one name every 30 seconds in an account.** Several in one deployment rely on the provider's retries.
 
 ---
 

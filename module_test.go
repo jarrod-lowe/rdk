@@ -1192,13 +1192,17 @@ var httpAPITests = map[string]string{
     condition = toset(values(jsondecode(aws_apigatewayv2_stage.this.access_log_settings[0].format))) == toset([
       "$context.requestTime", "$context.requestId", "$context.httpMethod", "$context.routeKey", "$context.status",
       "$context.responseLatency", "$context.identity.userArn", "$context.identity.sourceIp",
-      "$context.authorizer.claims.sub", "$context.authorizer.claims.client_id",
+      "$context.authorizer.claims.sub", "$context.authorizer.claims.client_id", "$context.domainName",
     ])
     error_message = "the log holds something else"
   }
   assert {
-    condition     = output.url == "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com" && output.execution_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij"
+    condition     = output.url == "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com" && output.aws_url == output.url && output.execution_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij"
     error_message = "the outputs are not the API's"
+  }
+  assert {
+    condition     = length(aws_acm_certificate.name) + length(aws_acm_certificate_validation.name) + length(aws_apigatewayv2_domain_name.this) + length(aws_apigatewayv2_api_mapping.this) == 0 && output.domain_proof == null && output.domain_address == null
+    error_message = "an API without a name has a part of one"
   }
   assert {
     condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-core-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/ApiGateway" && aws_cloudwatch_metric_alarm.errors.metric_name == "5xx" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ ApiId = "abcdefghij" })
@@ -1217,6 +1221,51 @@ var httpAPITests = map[string]string{
     error_message = "the description does not say what is wrong and where to look"
   }
 `),
+	// A name of its own, beside AWS's address, which stays as it was.
+	"name.tftest.hcl": strings.Replace(httpAPITest(`
+  variables {
+    description   = "Mail, for our apps!"
+    domain_name   = "api.example.com"
+    domain_proved = "_abc.api.example.com"
+  }`, `
+  # AWS takes a certificate of the API's own Region only, and any other here would be a mistake.
+  assert {
+    condition     = alltrue([for c in aws_acm_certificate.name : c.region != "us-east-1" && c.domain_name == "api.example.com" && c.validation_method == "DNS" && c.tags == tomap({ Purpose = "Mail for our apps" })]) && length(aws_acm_certificate.name) == 1
+    error_message = "there is not one certificate for the name, in the Region of the API"
+  }
+  assert {
+    condition     = aws_acm_certificate_validation.name[0].certificate_arn == aws_acm_certificate.name[0].arn && aws_acm_certificate_validation.name[0].validation_record_fqdns == toset(["_abc.api.example.com"])
+    error_message = "the certificate is not waited for once its record is there"
+  }
+  assert {
+    condition = (aws_apigatewayv2_domain_name.this[0].domain_name == "api.example.com" && aws_apigatewayv2_domain_name.this[0].tags == tomap({ Purpose = "Mail for our apps" }) &&
+      one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).endpoint_type == "REGIONAL" &&
+      one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).security_policy == "TLS_1_2" &&
+    one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).certificate_arn == aws_acm_certificate.name[0].arn)
+    error_message = "the name is not as it should be"
+  }
+  assert {
+    condition     = aws_apigatewayv2_api_mapping.this[0].api_id == "abcdefghij" && aws_apigatewayv2_api_mapping.this[0].stage == "$default" && aws_apigatewayv2_api_mapping.this[0].api_mapping_key == null
+    error_message = "the whole name does not lead to the one stage"
+  }
+  assert {
+    condition     = output.url == "https://api.example.com" && output.aws_url == "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com" && aws_apigatewayv2_api.this.disable_execute_api_endpoint != true
+    error_message = "the API does not have both addresses"
+  }
+  assert {
+    condition     = output.domain_proof == { name = "_abc.api.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } && output.domain_address == { target = "d-abc.execute-api.ap-southeast-2.amazonaws.com", zone_id = "Z2RPCDW04V8134" }
+    error_message = "the zone does not get the two records"
+  }
+`), `  mock_resource "aws_apigatewayv2_integration" {`, `  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn                       = "arn:aws:acm:ap-southeast-2:123456789012:certificate/1"
+      domain_validation_options = [{ domain_name = "api.example.com", resource_record_name = "_abc.api.example.com.", resource_record_type = "CNAME", resource_record_value = "_def.acm-validations.aws." }]
+    }
+  }
+  mock_resource "aws_apigatewayv2_domain_name" {
+    defaults = { domain_name_configuration = { target_domain_name = "d-abc.execute-api.ap-southeast-2.amazonaws.com", hosted_zone_id = "Z2RPCDW04V8134" } }
+  }
+  mock_resource "aws_apigatewayv2_integration" {`, 1),
 	"settings.tftest.hcl": httpAPITest(`
   variables {
     requests_per_second = 7
