@@ -289,7 +289,7 @@ func TestLoadZones(t *testing.T) {
 		return files, err
 	}
 	files, err := load("{ type: by-role, domain: test.example.com, zone_id: " + aZoneID + ", read_role: \"" + readRole + "\", write_role: \"" + writeRole + "\", names: { login: signin.example.com } }")
-	want := DNSZone{ZoneByRole, "test.example.com", aZoneID, readRole, writeRole, map[string]string{"login": "signin.example.com"}}
+	want := DNSZone{ZoneByRole, "test.example.com", aZoneID, readRole, writeRole, map[string]string{"login": "signin.example.com"}, nil}
 	if err != nil || !reflect.DeepEqual(files[0].Environments["dev"].DNSZones, map[string]DNSZone{"main": want}) {
 		t.Errorf("files = %+v, %v", files, err)
 	}

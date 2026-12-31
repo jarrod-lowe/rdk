@@ -5,8 +5,8 @@ scopes: { api: Read and change your own notes }
 clients:
   web:
     description: The web app
-    return_to: [https://notes.example.com/callback]
-    log_out_to: [https://notes.example.com/]
+    return_to: [https://example.com/callback]
+    log_out_to: [https://example.com/]
 connections:
   main:
     - name: login

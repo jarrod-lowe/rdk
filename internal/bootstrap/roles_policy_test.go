@@ -181,7 +181,7 @@ const (
 )
 
 func withNames() names {
-	return names{[]string{zoneID}, []string{ownName}, []string{"_*." + ownName}, []string{ownName, elsewhere}, []string{zoneReader}, []string{zoneWriter}}
+	return names{[]string{zoneID}, []string{ownName}, []string{anyProof + ownName}, []string{ownName, elsewhere}, []string{zoneReader}, []string{zoneWriter}}
 }
 
 // byDefault is them for a project and environment as the default policy has it.
@@ -489,7 +489,7 @@ const testSecrets = "cognito-idp:AddUserPoolClientSecret cognito-idp:DeleteUserP
 const addressChanges = "ssm:PutParameter ssm:DeleteParameter ssm:AddTagsToResource ssm:RemoveTagsFromResource"
 
 // tableChanges is what the apply role may do to a table that is there, but for its tags.
-const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
+const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateContinuousBackups dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
 
 // indexUses is every action on an index of a vector bucket or on what is in one, and vectorUses those
 // that connections grant.
@@ -577,7 +577,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	applyCases = []policyCase{
 		// Domain names (DD-55): records in a zone of this account, by their exact names.
 		{"point its name at something", true, changeRecords, zoneID, records([]string{ownName}, []string{"A", "AAAA"})},
-		{"prove its name", true, changeRecords, zoneID, record("_0f1e2d."+ownName, "CNAME")},
+		{"prove its name", true, changeRecords, zoneID, record(aProof+ownName, "CNAME")},
 		{"point another environment's name", false, changeRecords, zoneID, record("login.prod.example.com", "A")},
 		{"point its name and another's in one request", false, changeRecords, zoneID, records([]string{ownName, "example.com"}, []string{"A"})},
 		{"point the name above its own, or one below", false, changeRecords, zoneID, record("example.com", "A")},
@@ -588,18 +588,22 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"give its name to other name servers", false, changeRecords, zoneID, record(ownName, "NS")},
 		{"alias its name with a CNAME", false, changeRecords, zoneID, record(ownName, "CNAME")},
 		{"an address and a text in one request", false, changeRecords, zoneID, records([]string{ownName}, []string{"A", "TXT"})},
-		{"prove another name", false, changeRecords, zoneID, record("_0f1e2d.login.prod.example.com", "CNAME")},
-		{"prove the name above its own", false, changeRecords, zoneID, record("_0f1e2d.example.com", "CNAME")},
+		{"prove another name", false, changeRecords, zoneID, record(aProof+"login.prod.example.com", "CNAME")},
+		{"prove the name above its own", false, changeRecords, zoneID, record(aProof+"example.com", "CNAME")},
+		{"prove a name inside its own", false, changeRecords, zoneID, record(aProof+"dev."+ownName, "CNAME")},
+		{"a proof with fewer characters than AWS's", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "CNAME")},
+		// The limit of the pattern: ? matches a dot too. No proof of AWS's looks like this.
+		{"a made-up record, of just the right length, in a name inside its own", true, changeRecords, zoneID, record("_0123456789abcdef0123456789ab.dev."+ownName, "CNAME")},
 		{"a CNAME below its name that proves nothing", false, changeRecords, zoneID, record("www."+ownName, "CNAME")},
-		{"a text where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "TXT")},
-		{"an address where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "A")},
+		{"a text where the proof is", false, changeRecords, zoneID, record(aProof+ownName, "TXT")},
+		{"an address where the proof is", false, changeRecords, zoneID, record(aProof+ownName, "A")},
 		{"a request that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"A"}}},
 		{"a request that does not show its types", false, changeRecords, zoneID, keys{recordNames: {ownName}}},
 		{"one for a proof that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"CNAME"}}},
-		{"one for a proof that does not show its types", false, changeRecords, zoneID, keys{recordNames: {"_0f1e2d." + ownName}}},
+		{"one for a proof that does not show its types", false, changeRecords, zoneID, keys{recordNames: {aProof + ownName}}},
 		{"a request that shows neither", false, changeRecords, zoneID, none},
 		{"its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record(ownName, "A")},
-		{"the proof of its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record("_0f1e2d."+ownName, "CNAME")},
+		{"the proof of its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record(aProof+ownName, "CNAME")},
 		{"its name elsewhere, without the role for that", false, changeRecords, zoneID, record(elsewhere, "A")},
 		{"make, change or delete a zone", false, "route53:CreateHostedZone route53:DeleteHostedZone route53:UpdateHostedZoneComment route53:ChangeTagsForResource route53:AssociateVPCWithHostedZone route53:CreateKeySigningKey route53:EnableHostedZoneDNSSEC", zoneID, own},
 
@@ -654,7 +658,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"the same once they do", true, "s3:PutBucketAbac s3:PutBucketPublicAccessBlock s3:DeleteBucket s3:PutBucketVersioning", bucketARN + "acme-dev-photos", own},
 		{"say which web pages may use a bucket", true, "s3:PutBucketCORS s3:GetBucketCORS", bucketARN + "acme-dev-photos", own},
 		{"create a table", true, "dynamodb:CreateTable dynamodb:TagResource", tableARN + "acme-dev-main", made},
-		{"change a table", true, "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable", tableARN + "acme-dev-main", own},
+		{"change a table", true, tableChanges, tableARN + "acme-dev-main", own},
 		{"create a vector bucket", true, "s3vectors:CreateVectorBucket s3vectors:TagResource", vectorARN + "acme-dev-search", made},
 		{"delete a vector bucket, which AWS refuses while it has an index", true, "s3vectors:DeleteVectorBucket", vectorARN + "acme-dev-search", own},
 		{"change a vector bucket's description tag", true, "s3vectors:TagResource", vectorARN + "acme-dev-search", merge(own, purpose)},
@@ -1598,18 +1602,19 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// It began at 2,567. Domain names (DD-55) took it to 4,691, and reading the names of APIs (DD-69) to 4,762, without a name: records and
 	// certificates have no name in their ARN, so each needs its conditions. The rest is for the
-	// names themselves, about four times the length of each: CheckZones counts them.
+	// names themselves, about four times the length of each, and 40 characters more for its proof (DD-66): CheckZones counts them.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("web policy %d", web)
 	if web > 4800 {
 		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves too little for domain names", web)
 	}
 	// It began at 1,938 (DD-64), all that the three parts of events need. What is new is held by the tags in the
-	// request, which is a statement of its own.
+	// request, which is a statement of its own. The backups of tables (DD-75) took it to 2,252, with one action: the
+	// inline policies had too little room left for the kinds that were on their way.
 	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("events policy %d", events)
-	if events > 2100 {
-		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses should need", events)
+	if events > 2400 {
+		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses and the backups of tables should need", events)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
@@ -1632,7 +1637,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 36, "b15e056614c80c380934472a5ce600a0bb6a7a8e69c2f79774a8edbccd38b73f"
+	const version, hash = 38, "56c7e69aeef197816364f2fae9d42e7f839ec4e094ca82a9d5941219b2c69b87"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1749,7 +1754,7 @@ func boundaryCases() []policyCase {
 		{"send to the account's default bus", false, "events:PutEvents", "arn:aws:events:us-east-1:111111111111:event-bus/default", none},
 		{"send to its own bus by the call for buses of the older kind", false, "events:PutEvents", busARN + "acme-dev-events/a1", own},
 		{"change a bus, or listen to one", false, "events:CreateSubscriber events:UpdateSubscriber events:DeleteEventBus events:UpdateEventBus events:TagResource events:PutResourcePolicy", busARN + "acme-dev-events/a1", own},
-		{"change or copy a table", false, "dynamodb:UpdateTable dynamodb:DeleteTable dynamodb:UpdateTimeToLive dynamodb:TagResource dynamodb:ExportTableToPointInTime dynamodb:PutResourcePolicy dynamodb:CreateBackup", tableARN + "acme-dev-main", own},
+		{"change or copy a table", false, "dynamodb:UpdateTable dynamodb:DeleteTable dynamodb:UpdateTimeToLive dynamodb:UpdateContinuousBackups dynamodb:TagResource dynamodb:ExportTableToPointInTime dynamodb:PutResourcePolicy dynamodb:CreateBackup", tableARN + "acme-dev-main", own},
 		{"use a table with no tags", false, rows, tableARN + "acme-dev-main", none},
 		{"use a table with one of the tags", false, rows, tableARN + "acme-dev-main", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
 		{"use a table with the other tag", false, rows, tableARN + "acme-dev-main", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},

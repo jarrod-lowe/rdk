@@ -2062,7 +2062,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, and 36 since DD-69). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, and 38 since DD-75). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2342,7 +2342,7 @@ that no function can scan. The design is `docs/superpowers/specs/2026-12-29-dyna
   as well (`Null`). `rows` is a list, as each row of one batch must fit one statement.
 - **`dynamodbtable.Statements` turns a profile and rows into statements**, for connections and for `limits` (DD-37). In a limit,
   `rows` can hold a value of the caller, as in `A#${account}#*`. A limit that does not name the table lets nothing of it through.
-- **The apply role has six actions and not `dynamodb:*`:** those that create, change, tag and delete a table. A write can return the row
+- **The apply role has six actions and not `dynamodb:*`** (seven since DD-75, which turns backups on and off)**:** those that create, change, tag and delete a table. A write can return the row
   that it replaces, and an export, a restore or a table's own policy would open the rows to others. All of that would get round
   DD-34. The plan role reads settings and tags.
 - **The boundary allows a role the same eight actions on rows, in this environment's own tables.** It asks for the table's tags to
@@ -2361,7 +2361,7 @@ project's own for the encryption, which costs money and protects from nobody her
 - **Where access control by tag is off for DynamoDB, no table can be made.** It is a setting of each account and region.
 - **A live test passed on 29 December 2026**, in two environments, with the real deploy roles. It showed that AWS counts the tags of a
   new table in `CreateTable`, as the apply role needs. Not tested in AWS: that an expired row goes, and turning `expiry` off by hand.
-- Streams, backups, indexes and auto scaling are left for later.
+- Streams, indexes and auto scaling are left for later. Backups came with DD-75.
 
 ---
 
@@ -3030,7 +3030,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
   changes the pipeline's code on purpose. Only separate roles do.
 - **The two modules use each other's outputs without a cycle.** The proofs and the addresses are two inputs of the zone's module. The order is the certificate,
   its proof, the custom domain, and its address.
-- **No name twice, and none inside another.** The record that proves the outer one is `_x.<name>`, and the permission for it could reach the inner one's.
+- **No name twice, and none inside another** (superseded in part by DD-66: one may be inside another). The record that proves the outer one is `_x.<name>`, and the permission for it could reach the inner one's.
 - **A record that exists already is never taken over.** Terraform creates each record, and does not write over one. The pipeline looks before that, but for the
   record that proves a certificate: its name is not known in the first plan, so Terraform may refuse it only in the deployment.
 
@@ -3465,6 +3465,40 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 
 ---
 
+## DD-66 — One domain name inside another, and a CDN's own name
+
+**Decision (the user's, 2026-12-31).** A `cdn` can have a name of its own from a `dns-zone`, and one name may be inside another: a site at `example.com` with its logins at
+`login.example.com`, or production at `example.com` with development at `dev.example.com`. The design is `docs/superpowers/specs/2026-12-31-cdn-names-design.md`. It has two
+parts, names inside each other and the CDN's name. Both are built.
+
+- **The permission to prove a name is held to that name.** DD-55 allowed `_*.<name>`, which reaches the proofs of every name inside it, so it refused such names. The pattern is now an underscore, exactly 32 `?`, a dot
+  and the name, as in AWS's own records. The apply role has it, and so do the role that writes to a zone elsewhere and the session with that.
+- **A record proves the name that is left without its first label,** and no name above that. Every check that asks whose a record is goes by this.
+- **`rdk apply` refuses only the same full name twice,** in all environments together.
+- **`RolesVersion` is 37,** as the older roles could change the proofs of a name inside theirs. `DNSRolesVersion` is 2.
+- **For the CDN:** a temporary redirect from its old address, a fixed minimum of TLS 1.2, and no change of a live site's name while it has deletion protection.
+- **The redirect starts only once the certificate is proved.** A proof can take half an hour, or fail. The site stays as it was until then.
+- **The CDN's `url` is its own name, and `domain_name` stays CloudFront's.** People and tests use the first. The second is for a DNS record of the user's own, which has to lead to CloudFront.
+- **A login name waits for the A record of the sites in its zone, and for nothing else of them.** The records of sites are resources of their own. In one resource with those of the login pages Terraform would find a
+  cycle, as a login name's own record comes after it.
+- **The deployment's JSON says which names need an address above them** that this deployment does not make (`need_address_above`). The scripts warn of those alone.
+
+**Not chosen.** The exact name of each record in the role: AWS says it only once the certificate exists. A pair of roles for each name, which is a lot of work for whoever has the zone's account.
+
+**Residual risk / still open.**
+
+- **It isn't a perfect wall.** A `?` of IAM matches a dot too, so a made-up `_<28 characters>.dev.example.com` still fits the pattern of `example.com`. A real proof has 32 characters before its first dot,
+  and doesn't fit.
+- **AWS promises no length for these records.** Its example has 32 characters. With another length no new certificate could be proved until rdk has another pattern.
+- **A deployment that takes the name off a CDN that stays will probably fail at its end,** and has to be run again later. ACM held the certificate for 45 minutes, both times that it was measured, and Terraform's provider gives up after 20, a limit
+  that can't be set. The plan warns of it, and the error is explained.
+- **A changed name is a gap of some minutes.** The old records go first, so that no record leads to a CDN that has let go of the name. If the new certificate is not proved, the old name stays gone until the next deployment.
+- **A zone cannot become `none` while it has records,** whatever the protection says (`check-records.sh`, since DD-55). The connection goes first, and it goes in every environment.
+- **Less room.** About 8 names of 30 characters fit in one `by-role` zone, by rdk's count, where 12 did. About 8 fit in an environment's own zones, where 11 did.
+- **Nothing says that `dns-roles.sh` has yet to run again** after the upgrade. The older roles work, and the session's own policy is narrow already.
+
+---
+
 ## DD-63 — Tests of a site in a browser
 
 **Decision (the user's, 2026-12-30).** A new kind, `browser-tests`, connects to one `cdn`. After each deployment the pipeline opens that site in a real browser, and runs the project's own
@@ -3800,6 +3834,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: a change of a name needs two bootstraps |
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — One person's search that finds another's things (new) | DD-67: `limits` hold a caller to an index of their own, and none may list the indexes; residual: only where the definition has a limit |
+| — Rows that a fault deletes (new) | DD-75: every table can be restored to any second of its last 35 days, unless a policy says fewer; residual: an administrator copies rows back by hand |
 | — A page that hears what is not for it (new) | DD-60: a check in Go for each channel, which refuses until it is written and whenever it fails; residual: it runs once, so someone who loses access hears more until the connection ends |
 | — A page that breaks when a new version comes (new) | DD-59: `index.html` last, and old files stay for 30 days; residual: files that keep their names are replaced one after another |
 | — A page that is empty though its API works (new) | DD-63: the pipeline opens the site in a real browser after each deployment; residual: only in Chromium, and without Cognito's own login pages |
@@ -3839,7 +3874,7 @@ APIs only. The name in functions' variables.
 
 - **The live test in AWS passed** on 2026-12-31, in both types of zone, with the roles as they are here. It found three faults. Two are corrected: the leave to make a name, and the tests' client, whose
   second try was tested here and not in AWS. The third is the next point. The design has the numbers.
-- **IPv4 only**, until the zone's module makes AAAA records.
+- **IPv4 only**, until the zone's module makes AAAA records for APIs too. It does for CDNs (DD-66).
 - **A deployment that is cancelled while AWS makes a mapping can leave one that Terraform does not know.** The next then fails with `ApiMapping key already exists for this domain name`
   (measured). Taking the name out of the definition and deploying, and then putting it back, puts that right with the pipeline's own role (measured). `docs/errors.md` has it.
 - **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.
@@ -3894,3 +3929,29 @@ sandbox): neither is meant to hold code that wants out. A container for the pipe
 - **A fault in Docker or Linux** can let code out of a container.
 - **oxfmt is not at version 1**, so an upgrade of rdk may format files differently.
 - The rest is in the [backlog](backlog.md#web-apps-in-typescript-what-is-left).
+
+---
+
+## DD-75 — Backups of tables
+
+**Decision (the user's, 2026-12-31).** Every `dynamodb-table` has AWS's point-in-time recovery, for 35 days, unless a policy says another number of days or `none`. An administrator restores.
+The design is `docs/superpowers/specs/2026-12-31-table-backups-design.md`.
+
+**Why.** Deletion protection keeps a table, and not its rows: a fault in a function can still delete or overwrite those. AWS charges by the size of the table and the same for any number of days, so the default policy has the most.
+
+- **`backup_policy` names what a policy has under `backup`,** by DD-36's rule for names, with one setting, `days`: 1 to 35, or `none`. It can differ by type of environment. There are no words such as `week`.
+- **On by default in every environment, `dev` too.** It costs a little for each GB, and nothing for an empty table. This changes tables that are deployed already, which the release note says first.
+- **The plan in a pull request warns when backups are turned off or kept for fewer days** (the user's). AWS drops the older history at once. It names every such table, also in Terraform of the project's own, and nothing is refused.
+- **Restoring is a list of steps in the README, for an administrator** (the user's). The restored table is a second one, and rows are copied back from it.
+- **The apply role gets `dynamodb:UpdateContinuousBackups` and nothing else,** in `EventsPolicy`, as the inline policies are nearly full. It still cannot make, export or restore a copy, and no role reads or writes rows (DD-34). `RolesVersion` is 38.
+
+**Not chosen.** Refusing a change that loses history: the rows stay, and a project may have promised to keep less. A command that restores: rdk never touches the cloud, and the pipeline's roles would need the rows. Copies by a
+schedule, which cost more to look after and go back only to the moments when they were made.
+
+**Residual risk / still open.**
+
+- **IAM cannot tell turning backups on from turning them off.** So merged Terraform can turn them off, and only the warning and the review stand before that.
+- **AWS keeps the last state of a deleted table for 35 days, even if the policy says fewer.** Only a table whose backups are off when it is deleted leaves nothing. The README says so, for projects that promise to erase data sooner.
+- **A project cannot move to the restored table yet.** Terraform knows only the old one.
+- **The backups are in the same account and Region as the table,** and go with the account.
+- **A live test passed on 31 December 2026**, with the real deploy roles: the README's steps brought back rows, and a deleted table. Not tried: a provisioned table, a large one, and a deployment through GitHub.

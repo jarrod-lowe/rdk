@@ -36,6 +36,15 @@ variable "capacity" {
   description = "How the table is charged for. The ceilings are for the mode on-demand, and the other two for provisioned."
 }
 
+# The days are text, as they can be "none" too.
+variable "backup" {
+  type = object({
+    days = optional(string, "35")
+  })
+  default     = {}
+  description = "How many days back the table can be restored to, 1 to 35, or none for no backups."
+}
+
 variable "deletion_protection" {
   type        = bool
   default     = true

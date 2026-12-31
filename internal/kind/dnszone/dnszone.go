@@ -88,7 +88,7 @@ func (k Kind) Effects(_ string, _, settings map[string]any, _ []string, _ []offe
 	entry := func(output string) offer.Value {
 		return offer.RefTo(fmt.Sprintf("%s[%q]", output, k.AskedName(settings)), "")
 	}
-	return []offer.Effect{offer.DomainEffect(offer.Domain{Name: entry("names"), Proof: entry("proved")})}, nil
+	return []offer.Effect{offer.DomainEffect(offer.Domain{Name: entry("names"), Proof: entry("proved"), Sites: offer.RefTo("sites", "")})}, nil
 }
 
 // Catalogue is the README's list of zones.
@@ -97,7 +97,7 @@ func (Kind) Catalogue() (title, item, text string) { return "Domains", "domain",
 // CatalogueItem has nothing to add: the names are with the connections.
 func (Kind) CatalogueItem(map[string]any) []schema.Fact { return nil }
 
-const catalogueText = "Each gives names to what asks for one, with a certificate. The deployment file says what it is in each\n" +
+const catalogueText = "Each gives names to what asks for one, a user pool, a CDN or an API, with a certificate. The deployment file says what it is in each\n" +
 	"environment, under `dns_zones`: a zone in the environment's account, a zone reached by two roles, or no domain.\n" +
 	"rdk makes the records of its names, and never makes, changes or deletes a zone.\n\n" +
 	"A full name is the name asked for, a dot and the domain, or the one under `names`. The deployment's JSON has\n" +

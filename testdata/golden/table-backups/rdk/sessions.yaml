@@ -1,0 +1,5 @@
+# One day of backups, in every environment.
+kind: dynamodb-table
+name: sessions
+description: Who is logged in
+backup_policy: brief

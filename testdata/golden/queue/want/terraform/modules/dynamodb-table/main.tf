@@ -17,6 +17,7 @@ locals {
   )
 
   on_demand = var.capacity.mode == "on-demand"
+  backups   = var.backup.days != "none"
 }
 
 # With no server_side_encryption, the key is one that AWS owns, which is free.
@@ -58,6 +59,11 @@ resource "aws_dynamodb_table" "this" {
   ttl {
     attribute_name = var.expiry
     enabled        = true
+  }
+
+  point_in_time_recovery {
+    enabled                 = local.backups
+    recovery_period_in_days = local.backups ? tonumber(var.backup.days) : null
   }
 
   tags = {

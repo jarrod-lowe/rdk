@@ -51,7 +51,9 @@ func (f fakeAlarms) answer(w http.ResponseWriter, action string, body []byte) (o
 		}
 		out["MetricAlarms"] = found
 	case "ListTagsForResource":
-		out["Tags"] = []any{}
+		arn, _ := in["ResourceARN"].(string)
+		tags, _ := f[arn[strings.LastIndex(arn, ":")+1:]]["Tags"].([]any)
+		out["Tags"] = append([]any{}, tags...)
 	case "DeleteAlarms":
 		for _, name := range names("AlarmNames") {
 			delete(f, name)

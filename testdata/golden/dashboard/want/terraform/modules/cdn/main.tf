@@ -9,6 +9,10 @@ terraform {
 locals {
   free = var.plan == "free"
 
+  # The name of our own, if there is one, and none where the environment has no domain.
+  domain = var.domain_name == "" ? [] : [var.domain_name]
+  host   = var.domain_name == "" ? aws_cloudfront_distribution.this.domain_name : var.domain_name
+
   # AWS takes only letters, digits, spaces and + - = . _ : / @ in a tag's value, and up to 256
   # characters. A description that it takes is the tag as it is. In any other, what it does not
   # take is a space, and the end is cut. If that leaves nothing, the tag is the function's name.
@@ -47,10 +51,46 @@ resource "aws_cloudfront_function" "this" {
   name    = var.function_name
   runtime = "cloudfront-js-2.0"
   publish = true
-  code    = "const startPage = ${var.unknown_paths == "start-page"};\n${file("${path.module}/paths.js")}"
+  code    = "const startPage = ${var.unknown_paths == "start-page"};\nconst ownName = ${jsonencode(var.domain_name)};\n${file("${path.module}/paths.js")}"
 
   tags = {
     Purpose = local.purpose
+  }
+
+  # With a new name this redirects to it at once, and nobody can use the name before the CDN has it. So
+  # the slow part, the proof of the certificate, comes first. If that fails, the site is as it was.
+  depends_on = [aws_acm_certificate_validation.this]
+}
+
+# A name of our own (DD-66). The zone's module makes the records: domain_proof and domain_address say
+# which. CloudFront takes a certificate from us-east-1 only, whatever the project's Region. The new one
+# is there before the old one goes, as AWS deletes none in use.
+resource "aws_acm_certificate" "this" {
+  count = length(local.domain)
+
+  region            = "us-east-1"
+  domain_name       = var.domain_name
+  validation_method = "DNS"
+
+  tags = {
+    Purpose = local.purpose
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# This waits until AWS has seen the record, which takes some minutes.
+resource "aws_acm_certificate_validation" "this" {
+  count = length(local.domain)
+
+  region                  = "us-east-1"
+  certificate_arn         = aws_acm_certificate.this[0].arn
+  validation_record_fqdns = [var.domain_proved]
+
+  timeouts {
+    create = "30m"
   }
 }
 
@@ -109,10 +149,11 @@ resource "aws_wafv2_web_acl" "this" {
   }
 }
 
-# A change of anything here is in place. Only the end of the definition deletes this, and with it
-# the address, for good.
+# A change of anything here is in place, a name of our own too. Only the end of the definition deletes
+# this, and with it the address, for good.
 resource "aws_cloudfront_distribution" "this" {
   enabled             = true
+  aliases             = local.domain
   comment             = local.comment
   default_root_object = "index.html"
   http_version        = "http2and3"
@@ -150,8 +191,13 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  # Without a name the certificate is CloudFront's own, and so are the versions of TLS. With one it is
+  # TLS 1.2 or newer, and only for browsers that say which name they want (SNI), as all do.
   viewer_certificate {
-    cloudfront_default_certificate = true
+    cloudfront_default_certificate = length(local.domain) == 0 ? true : null
+    acm_certificate_arn            = one(aws_acm_certificate_validation.this[*].certificate_arn)
+    ssl_support_method             = length(local.domain) == 0 ? null : "sni-only"
+    minimum_protocol_version       = length(local.domain) == 0 ? null : "TLSv1.2_2025"
   }
 
   # CloudFront cannot protect a CDN from being deleted. The apply role does: it may delete only one
@@ -200,7 +246,7 @@ resource "aws_pricingplanmanager_subscription" "this" {
 resource "aws_cloudwatch_metric_alarm" "errors" {
   alarm_name = var.errors_alarm_name
   alarm_description = join(" ", [
-    "The CDN ${aws_cloudfront_distribution.this.id} (${aws_cloudfront_distribution.this.domain_name}) gave answers in the 500s${var.alarm.errors == 1 ? "" : ", ${var.alarm.errors} or more"} within 5 minutes.",
+    "The CDN ${aws_cloudfront_distribution.this.id} (${local.host}) gave answers in the 500s${var.alarm.errors == 1 ? "" : ", ${var.alarm.errors} or more"} within 5 minutes.",
     "See its monitoring in the CloudFront console.",
     "INSUFFICIENT_DATA means that nothing watches the CDN, as the function ${var.helper_function} does not answer: see the function's log.",
   ])

@@ -92,8 +92,8 @@ Parameters:
   AllowedPattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+$
  DnsProofNames:
   Type: CommaDelimitedList
-  Description: Where the records that prove those names to AWS are, as _*.<name> for each.
-  AllowedPattern: ^_(\*|none)(\.[a-z0-9-]+){2,}$
+  Description: Where the records that prove those names to AWS are, as _, 32 ? and .<name> for each.
+  AllowedPattern: ^_(\?{32}|none)(\.[a-z0-9-]+){2,}$
  CertificateNames:
   Type: CommaDelimitedList
   Description: This environment's full names in every zone, for certificates.
@@ -910,6 +910,14 @@ Resources:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
         aws:ResourceTag/rdk:deletable: "true"
+    - Sid: BackUpOwnTables
+      Effect: Allow
+      Action: dynamodb:UpdateContinuousBackups
+      Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
  ApplyRole:
   Type: AWS::IAM::Role
@@ -1439,7 +1447,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "36"
+  Value: "38"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1453,13 +1461,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "7faf9b61d89bb14f4e7d4f58645c764b94de4b67e45dea15ad69270295fdb30a"
+  Value: "e4d92f6e27affab05c176dcd92b17713fd43d758e7a338bd0db025d5222ec9c7"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "b15e056614c80c380934472a5ce600a0bb6a7a8e69c2f79774a8edbccd38b73f"
+  Value: "56c7e69aeef197816364f2fae9d42e7f839ec4e094ca82a9d5941219b2c69b87"
  Permissions1:
   Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

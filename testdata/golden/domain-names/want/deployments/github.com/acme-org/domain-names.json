@@ -33,12 +33,13 @@
     "dev": {
       "account": "123456789012",
       "account_name": "workloads-dev",
-      "alarm_topic": "",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
       "dns_zones": {
         "internal": {
           "domain": "",
           "names": {},
+          "need_address_above": [],
           "read_role": "",
           "type": "none",
           "write_role": "",
@@ -47,6 +48,7 @@
         "main": {
           "domain": "",
           "names": {},
+          "need_address_above": [],
           "read_role": "",
           "type": "none",
           "write_role": "",
@@ -55,6 +57,7 @@
         "spare": {
           "domain": "",
           "names": {},
+          "need_address_above": [],
           "read_role": "",
           "type": "none",
           "write_role": "",
@@ -65,7 +68,7 @@
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
-        "AlarmTopic": "",
+        "AlarmTopic": "arn:aws:sns:ap-southeast-2:123456789012:on-call",
         "ApplyRoleName": "demo-dev-rdk-apply",
         "BoundaryPolicyName": "demo-dev-rdk-boundary",
         "CertificateNames": "none.invalid",
@@ -97,7 +100,7 @@
     "prod": {
       "account": "210987654321",
       "account_name": "workloads-prod",
-      "alarm_topic": "",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:210987654321:on-call",
       "apply_role_arn": "arn:aws:iam::210987654321:role/demo-prod-rdk-apply",
       "dns_zones": {
         "internal": {
@@ -105,6 +108,9 @@
           "names": {
             "staff-login": "signin.example.net"
           },
+          "need_address_above": [
+            "signin.example.net"
+          ],
           "read_role": "arn:aws:iam::444455556666:role/dns-read",
           "type": "by-role",
           "write_role": "arn:aws:iam::444455556666:role/dns-write",
@@ -113,8 +119,10 @@
         "main": {
           "domain": "example.com",
           "names": {
-            "login": "login.example.com"
+            "login": "login.example.com",
+            "notes": "example.com"
           },
+          "need_address_above": [],
           "read_role": "arn:aws:iam::111122223333:role/dns-read",
           "type": "by-role",
           "write_role": "arn:aws:iam::111122223333:role/dns-write",
@@ -123,6 +131,7 @@
         "spare": {
           "domain": "example.org",
           "names": {},
+          "need_address_above": [],
           "read_role": "",
           "type": "route53",
           "write_role": "",
@@ -133,10 +142,10 @@
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
-        "AlarmTopic": "",
+        "AlarmTopic": "arn:aws:sns:ap-southeast-2:210987654321:on-call",
         "ApplyRoleName": "demo-prod-rdk-apply",
         "BoundaryPolicyName": "demo-prod-rdk-boundary",
-        "CertificateNames": "login.example.com,signin.example.net",
+        "CertificateNames": "example.com,login.example.com,signin.example.net",
         "DeployPolicyName": "demo-prod-rdk-deploy",
         "DnsNames": "none.invalid",
         "DnsProofNames": "_none.none.invalid",
@@ -165,7 +174,7 @@
     "test": {
       "account": "123456789012",
       "account_name": "workloads-dev",
-      "alarm_topic": "",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call",
       "apply_role_arn": "arn:aws:iam::123456789012:role/demo-test-rdk-apply",
       "dns_zones": {
         "internal": {
@@ -173,6 +182,9 @@
           "names": {
             "staff-login": "staff-login.test.example.net"
           },
+          "need_address_above": [
+            "staff-login.test.example.net"
+          ],
           "read_role": "",
           "type": "route53",
           "write_role": "",
@@ -181,8 +193,12 @@
         "main": {
           "domain": "test.example.com",
           "names": {
-            "login": "login.test.example.com"
+            "login": "login.test.example.com",
+            "notes": "notes.test.example.com"
           },
+          "need_address_above": [
+            "login.test.example.com"
+          ],
           "read_role": "",
           "type": "route53",
           "write_role": "",
@@ -191,6 +207,7 @@
         "spare": {
           "domain": "",
           "names": {},
+          "need_address_above": [],
           "read_role": "",
           "type": "none",
           "write_role": "",
@@ -201,13 +218,13 @@
       "region": "ap-southeast-2",
       "reviewers": [],
       "stack_parameters": {
-        "AlarmTopic": "",
+        "AlarmTopic": "arn:aws:sns:ap-southeast-2:123456789012:on-call",
         "ApplyRoleName": "demo-test-rdk-apply",
         "BoundaryPolicyName": "demo-test-rdk-boundary",
-        "CertificateNames": "login.test.example.com,staff-login.test.example.net",
+        "CertificateNames": "login.test.example.com,notes.test.example.com,staff-login.test.example.net",
         "DeployPolicyName": "demo-test-rdk-deploy",
-        "DnsNames": "login.test.example.com,staff-login.test.example.net",
-        "DnsProofNames": "_*.login.test.example.com,_*.staff-login.test.example.net",
+        "DnsNames": "login.test.example.com,notes.test.example.com,staff-login.test.example.net",
+        "DnsProofNames": "_????????????????????????????????.login.test.example.com,_????????????????????????????????.notes.test.example.com,_????????????????????????????????.staff-login.test.example.net",
         "DnsReadRoles": "arn:aws:iam::000000000000:role/none",
         "DnsWriteRoles": "arn:aws:iam::000000000000:role/none",
         "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ",
