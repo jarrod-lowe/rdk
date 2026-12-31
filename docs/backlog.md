@@ -509,7 +509,7 @@ what keeps failing. Not done:
 
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
-- **Pausing (R25).** A delay for each sender, or one of more than 15 minutes, for which AWS suggests EventBridge Scheduler, is not done either (DD-72). For events from a table (R20), see [Events](#events-what-is-left).
+- **A delay for each sender,** or one of more than 15 minutes, for which AWS suggests EventBridge Scheduler (DD-72). (Pausing, R25, came with DD-73: an administrator uses the switch of AWS.) For events from a table (R20), see [Events](#events-what-is-left).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
   `kms:Decrypt`. SQS's default encryption needs neither.

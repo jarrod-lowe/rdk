@@ -45,6 +45,7 @@
       "set_aside_alarm_name": "${replace(replace(var.names[\"archive\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "set_aside_name": "${replace(replace(var.names[\"archive\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"archive\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "waiting_alarm_name": "${replace(replace(var.names[\"archive\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
     },
     "core": {
@@ -101,6 +102,7 @@
       "set_aside_alarm_name": "${replace(replace(var.names[\"jobs\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "set_aside_name": "${replace(replace(var.names[\"jobs\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"jobs\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "waiting_alarm_name": "${replace(replace(var.names[\"jobs\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
     },
     "main": {

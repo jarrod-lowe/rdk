@@ -49,7 +49,7 @@ locals {
 # The graphs are in the module of the kind dashboard.
 output "dashboard" {
   value = {
-    alarms = concat(aws_cloudwatch_metric_alarm.set_aside[*].arn, aws_cloudwatch_metric_alarm.waiting[*].arn, aws_cloudwatch_metric_alarm.undelivered[*].arn, aws_cloudwatch_metric_alarm.unrecorded[*].arn)
+    alarms = concat(aws_cloudwatch_metric_alarm.set_aside[*].arn, aws_cloudwatch_metric_alarm.waiting[*].arn, aws_cloudwatch_metric_alarm.stopped[*].arn, aws_cloudwatch_metric_alarm.undelivered[*].arn, aws_cloudwatch_metric_alarm.unrecorded[*].arn)
     lines = {
       # SQS leaves the messages that are delayed out of the first number.
       queue_waiting = concat(

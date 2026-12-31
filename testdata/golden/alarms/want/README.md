@@ -143,11 +143,13 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - set-aside queue (only made once there is a function): `demo-dev-archive-set-aside`
   - alarm for set-aside messages (only made once there is a function): `demo-dev-archive-set-aside`
   - alarm for messages that wait (only made once there is a function): `demo-dev-archive-waiting`
+  - alarm for a stopped queue (only made once there is a function): `demo-dev-archive-stopped`
 - prod
   - queue: `demo-prod-archive`
   - set-aside queue (only made once there is a function): `demo-prod-archive-set-aside`
   - alarm for set-aside messages (only made once there is a function): `demo-prod-archive-set-aside`
   - alarm for messages that wait (only made once there is a function): `demo-prod-archive-waiting`
+  - alarm for a stopped queue (only made once there is a function): `demo-prod-archive-stopped`
 
 ### core
 
@@ -180,11 +182,13 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - set-aside queue: `demo-dev-import-set-aside`
   - alarm for set-aside messages: `demo-dev-import-set-aside`
   - alarm for messages that wait: `demo-dev-import-waiting`
+  - alarm for a stopped queue: `demo-dev-import-stopped`
 - prod
   - queue: `demo-prod-import`
   - set-aside queue: `demo-prod-import-set-aside`
   - alarm for set-aside messages: `demo-prod-import-set-aside`
   - alarm for messages that wait: `demo-prod-import-waiting`
+  - alarm for a stopped queue: `demo-prod-import-stopped`
 
 ### rdk
 
@@ -238,11 +242,13 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - set-aside queue: `demo-dev-summarise-set-aside`
   - alarm for set-aside messages: `demo-dev-summarise-set-aside`
   - alarm for messages that wait: `demo-dev-summarise-waiting`
+  - alarm for a stopped queue: `demo-dev-summarise-stopped`
 - prod
   - queue: `demo-prod-summarise`
   - set-aside queue: `demo-prod-summarise-set-aside`
   - alarm for set-aside messages: `demo-prod-summarise-set-aside`
   - alarm for messages that wait: `demo-prod-summarise-waiting`
+  - alarm for a stopped queue: `demo-prod-summarise-stopped`
 
 ## Variables that differ between environments
 
@@ -255,8 +261,10 @@ in a definition is the same everywhere.
 
 rdk makes these by itself, in every environment:
 
-- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), and one
-  for a message that waits too long (`alarm.oldest_minutes`).
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), one
+  for a message that waits too long (`alarm.oldest_minutes`), and one for a queue that is stopped, which has
+  no limit to set: it goes off when nothing has asked for messages for 10 minutes, or for 5 minutes more than the
+  function's timeout if that is longer.
 - A function has one for runs that crash, run out of time or return an error to AWS
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
@@ -765,6 +773,24 @@ aws sqs start-message-move-task --source-arn <the set-aside queue's ARN>
 ```
 
 Each message then gets all its tries again. rdk's own roles can do neither.
+
+An administrator can also stop a queue, so that its messages wait, with AWS's own switch on its trigger:
+
+1. In the Lambda console, open the function, then **Configuration** and **Triggers**.
+2. Choose the trigger with the queue's name, and **Edit**.
+3. Switch it off, and save. To start the queue, switch it on again there.
+
+Or with the AWS CLI. The first command shows the trigger's ID, and `--enabled` starts the queue again:
+
+```sh
+aws lambda list-event-source-mappings --function-name <the function's name> --event-source-arn <the queue's ARN>
+aws lambda update-event-source-mapping --uuid <the trigger's ID> --no-enabled
+```
+
+The function may get messages for about 2 minutes more. No tries are used up, but SQS still deletes each
+message 14 days after it was sent. The queue stays stopped through deployments. An alarm goes off, and
+each plan says that the queue is stopped. A new trigger is switched on, so the queue starts again if
+you rename it, if you take its function away and put it back, or if somebody deletes the trigger.
 
 A deployment cannot delete a queue while it has deletion protection. To delete one, set
 `deletion_protection: false` and deploy, and then remove the definition and deploy again. All its messages

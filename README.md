@@ -1592,6 +1592,32 @@ delays:
 - **`m.SentAt` is when the message was sent,** and so before the delay.
 - **The default policy has no delay.** `defaults: { delay: { default: settle } }` in the policy is for every queue that names none.
 
+### Stop and start a queue
+
+An administrator can stop a queue, so that its messages wait and the function gets none, such as while something that the function needs is
+down. No definition changes. The switch is AWS's own, on the trigger that gives the function its messages:
+
+1. Open the function in the Lambda console, and then **Configuration** and **Triggers**.
+2. Choose the trigger with the queue's name, and **Edit**.
+3. Switch the trigger off, and save. To start the queue, switch it on again there.
+
+Or with the AWS CLI. The first command shows the trigger's ID:
+
+```sh
+aws lambda list-event-source-mappings --function-name <the function's name> --event-source-arn <the queue's ARN> \
+  --query 'EventSourceMappings[].[UUID,State]' --output text
+aws lambda update-event-source-mapping --uuid <the trigger's ID> --no-enabled   # stops the queue
+aws lambda update-event-source-mapping --uuid <the trigger's ID> --enabled      # starts it again
+```
+
+- **The function may still get messages for about 2 minutes** after you stop the queue. A message that waits uses up none of its tries.
+- **SQS still deletes each message 14 days after it was sent.** So do not leave a queue stopped for long.
+- **It stays stopped through deployments,** until somebody starts it. Each plan in a pull request says that the queue is stopped, also if nothing
+  changes, and [an alarm](#know-when-something-goes-wrong) goes off after 10 minutes or more.
+- **A new trigger is switched on,** and starts the queue again. You get one if you rename the queue, if you take its connection to the function away and put
+  it back, or if somebody deletes the trigger. The plan warns if a deployment deletes or replaces the trigger of a stopped queue.
+- **This is for queues only.** The next deployment switches on any other trigger that rdk makes, such as those of a table that sends events.
+
 ### Delete a queue
 
 The deploy role can delete a queue only when its definition allows it:
@@ -2824,7 +2850,7 @@ of each has names and numbers only.
 | --- | --- |
 | A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
 | An API | It gives one answer in the 500s in 5 minutes |
-| A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
+| A queue with a function | A message is set aside, one has waited 15 minutes and is not handled, or the queue [is stopped](#stop-and-start-a-queue) |
 | A schedule | AWS cannot start something once in 5 minutes |
 | A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
@@ -2841,7 +2867,8 @@ of each has names and numbers only.
 - **The alarm of a CDN goes on for about 15 minutes after the last failure,** as CloudFront's numbers come late. They are only in `us-east-1`, so a function of
   rdk's own reads them. If you get a message that says `INSUFFICIENT_DATA`, that function does not answer, and nothing watches the CDN: look in the function's log.
 - **A website that nobody can reach sets nothing off,** as it has no visits. Nor do answers in the 400s, which the [dashboard](#see-how-it-is-doing) shows.
-- **An alarm cannot be left out,** but its limit can be raised.
+- **An alarm cannot be left out,** but its limit can be raised. Only the one for a stopped queue has no limit to set: it goes off when nothing has asked for messages for
+  10 minutes, or for longer if the function's `timeout_seconds` is over 300.
 
 ### Get the alarms
 
@@ -2952,6 +2979,7 @@ at all, AWS keeps to the last number that it has, so the alarm stays on for long
 for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
 
 In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number. That of a CDN is under US$1 with its function.
+The alarm for a stopped queue looks at two numbers, so it costs US$0.20 a month for each queue and environment.
 
 ## See how it is doing
 

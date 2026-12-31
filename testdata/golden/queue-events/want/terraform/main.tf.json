@@ -71,6 +71,7 @@
       "set_aside_alarm_name": "${replace(replace(var.names[\"history\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "set_aside_name": "${replace(replace(var.names[\"history\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"history\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "subscribers": {
         "events/0": "${module.rdk_subscribe_history_events_0.arn}",
         "events/1": "${module.rdk_subscribe_history_events_1.arn}"
@@ -212,6 +213,7 @@
       "set_aside_alarm_name": "${replace(replace(var.names[\"reviews\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "set_aside_name": "${replace(replace(var.names[\"reviews\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"reviews\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "subscribers": {
         "events/0": "${module.rdk_subscribe_reviews_events_0.arn}"
       },

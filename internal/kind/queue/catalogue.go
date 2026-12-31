@@ -16,6 +16,19 @@ const catalogueText = "A queue with a function gives it each message, and a meth
 	"aws sqs start-message-move-task --source-arn <the set-aside queue's ARN>\n" +
 	"```\n\n" +
 	"Each message then gets all its tries again. rdk's own roles can do neither.\n\n" +
+	"An administrator can also stop a queue, so that its messages wait, with AWS's own switch on its trigger:\n\n" +
+	"1. In the Lambda console, open the function, then **Configuration** and **Triggers**.\n" +
+	"2. Choose the trigger with the queue's name, and **Edit**.\n" +
+	"3. Switch it off, and save. To start the queue, switch it on again there.\n\n" +
+	"Or with the AWS CLI. The first command shows the trigger's ID, and `--enabled` starts the queue again:\n\n" +
+	"```sh\n" +
+	"aws lambda list-event-source-mappings --function-name <the function's name> --event-source-arn <the queue's ARN>\n" +
+	"aws lambda update-event-source-mapping --uuid <the trigger's ID> --no-enabled\n" +
+	"```\n\n" +
+	"The function may get messages for about 2 minutes more. No tries are used up, but SQS still deletes each\n" +
+	"message 14 days after it was sent. The queue stays stopped through deployments. An alarm goes off, and\n" +
+	"each plan says that the queue is stopped. A new trigger is switched on, so the queue starts again if\n" +
+	"you rename it, if you take its function away and put it back, or if somebody deletes the trigger.\n\n" +
 	"A deployment cannot delete a queue while it has deletion protection. To delete one, set\n" +
 	"`deletion_protection: false` and deploy, and then remove the definition and deploy again. All its messages\n" +
 	"go with it. To take the function away from a queue deletes its set-aside queue, so that needs the same first\n" +
