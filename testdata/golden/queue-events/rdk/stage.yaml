@@ -1,0 +1,5 @@
+kind: environment
+name: stage
+description: Staging
+type: stage
+account: workloads-dev

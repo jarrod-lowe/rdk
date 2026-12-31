@@ -201,6 +201,11 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 	var data map[string]any
 	outputs, tested, opened := map[string]any{}, map[string]string{}, map[string]string{}
 	inPolicies := outputsInPolicies(graph)
+	listening, err := listenersOf(defs)
+	if err != nil {
+		return tfRoot{}, err
+	}
+	maps.Copy(modules, listening.calls)
 	for _, d := range defs {
 		r, ok, err := module(d)
 		if err != nil {
@@ -275,6 +280,9 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			}
 		}
 		if inputs, err = mergeInputs(d.File, d.Name, inputs, readInputs(d)); err != nil {
+			return tfRoot{}, err
+		}
+		if inputs, err = mergeInputs(d.File, d.Name, inputs, listening.inputs[d.Name]); err != nil {
 			return tfRoot{}, err
 		}
 		if kind.MakesRole(r, d.Attrs) && !connect.WithoutRole(d, defs, kind.Lookup) {

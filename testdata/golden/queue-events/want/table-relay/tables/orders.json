@@ -1,0 +1,145 @@
+{
+  "partition_key": "PK",
+  "events": [
+    {
+      "event": "item-gone",
+      "bus": "events",
+      "on": [
+        "removed",
+        "expired"
+      ],
+      "filter": {
+        "old": {
+          "SK": {
+            "any": [
+              {
+                "starts_with": "ITEM#"
+              }
+            ]
+          }
+        }
+      },
+      "reshape": {
+        "fields": {
+          "item": {
+            "from": [
+              "old",
+              "SK"
+            ]
+          },
+          "order": {
+            "from": [
+              "old",
+              "PK"
+            ]
+          },
+          "source": {
+            "fixed": {
+              "S": "shop"
+            }
+          }
+        }
+      }
+    },
+    {
+      "event": "order-needs-review",
+      "bus": "events",
+      "on": [
+        "changed"
+      ],
+      "filter": {
+        "new": {
+          "delivery": {
+            "fields": {
+              "country": {
+                "any": [
+                  {
+                    "equals": {
+                      "S": "NZ"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "discountCode": {
+            "any": [
+              {
+                "exists_simple": true
+              }
+            ]
+          },
+          "tags": {
+            "any": [
+              {
+                "has_item": {
+                  "S": "express"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "refine": {
+        "new": {
+          "delivery": {
+            "fields": {
+              "notes": {
+                "any": [
+                  {
+                    "contains_text": "Fragile"
+                  }
+                ]
+              }
+            }
+          },
+          "orderTotal": {
+            "any": [
+              {
+                "above": "100"
+              }
+            ]
+          }
+        },
+        "changed": [
+          [
+            "orderTotal"
+          ]
+        ]
+      },
+      "reshape": {
+        "fields": {
+          "country": {
+            "from": [
+              "new",
+              "delivery",
+              "country"
+            ]
+          },
+          "orderId": {
+            "from": [
+              "new",
+              "orderId"
+            ]
+          },
+          "total": {
+            "fields": {
+              "now": {
+                "from": [
+                  "new",
+                  "orderTotal"
+                ]
+              },
+              "was": {
+                "from": [
+                  "old",
+                  "orderTotal"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

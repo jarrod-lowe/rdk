@@ -119,12 +119,14 @@ const (
 	// SendsEvents: the consumer has what sends events to a bus as a definition describes them
 	// (DD-64). A function has not, as its own code would send.
 	SendsEvents Capability = "sends-events"
+	// GetsEvents: the consumer can be what a bus puts events in, as a queue can (DD-64).
+	GetsEvents Capability = "gets-events"
 )
 
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents:
+	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents, GetsEvents:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

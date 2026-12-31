@@ -315,6 +315,10 @@ const (
 	CodeEventPoliciesDiffer = "event-policies-differ"
 	CodeEventRelayTooLarge  = "event-relay-too-large"
 	CodeEventWithoutFilter  = "event-without-filter"
+	CodeEventUnknown        = "event-unknown"
+	CodeEventFieldUnknown   = "event-field-unknown"
+	CodeEventTwice          = "event-twice"
+	CodeEventEntriesTooMany = "event-entries-too-many"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -377,7 +381,7 @@ var all = []string{
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodeDashboardSecond, CodeDashboardEmpty,
-	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter,
+	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
 

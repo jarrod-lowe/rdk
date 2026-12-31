@@ -559,6 +559,34 @@ type ConnectionChecker interface {
 	CheckConnection(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError
 }
 
+// ManyOffers is an Offerer that offers different things to different consumers, such as to those that
+// send events and to those that get them. A consumer takes the first one of which it has every
+// capability that is required.
+type ManyOffers interface {
+	Offerer
+	Offers() []offer.Offer // the first is Offer's
+}
+
+// OffersOf is all that a kind offers, to any consumer.
+func OffersOf(k Offerer) []offer.Offer {
+	if m, ok := k.(ManyOffers); ok {
+		return m.Offers()
+	}
+	return []offer.Offer{k.Offer()}
+}
+
+// OfferTo is OfferOf for one that has these capabilities. If none of several offers is for it, it is the first.
+func OfferTo(k Kind, attrs map[string]any, consumer []offer.Capability) (t Target, o offer.Offer, ok bool) {
+	if m, several := k.(ManyOffers); several {
+		for _, o := range m.Offers() {
+			if !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(consumer, need) }) {
+				return m, o, true
+			}
+		}
+	}
+	return OfferOf(k, attrs)
+}
+
 // LimitEntryChecker is an optional capability of a Target: it refuses settings that are right for a
 // connection, and wrong in a limit (DD-37), as no value of the caller could narrow them. The
 // resolver calls it before Effects. The error's Field is within the entry, and its Code must be
@@ -661,6 +689,35 @@ type EventSender interface {
 	// WithConnections.
 	SentEvents(attrs map[string]any) []events.Sent
 }
+
+// EventListener is an optional capability of a ConnectionReader that is a Resource: its definitions get
+// events from event buses. The root module calls SubscriberModule once for each entry, one after another for
+// one bus, as AWS makes and deletes one subscriber of a bus at a time.
+type EventListener interface {
+	ConnectionReader
+	Resource
+	// HeardEvents is each entry of the definition's connections to buses, sorted by the bus and then in the
+	// definition's own order. attrs have been through WithConnections.
+	HeardEvents(attrs map[string]any) []events.Heard
+}
+
+// The inputs and outputs with which the root module joins an EventListener, its subscribers and those
+// that send to its buses.
+const (
+	// SubscriberModule is a directory in the EventListener's module. It has the inputs InputSubscription, which is
+	// one entry of OutputSubscriptions, and InputAfter, the ARN of the bus's subscriber before it, or
+	// null. Its output OutputSubscriber is its own ARN.
+	SubscriberModule    = "subscriber"
+	OutputSubscriptions = "subscriptions"
+	InputSubscription   = "subscription"
+	InputAfter          = "after"
+	OutputSubscriber    = "arn"
+	// InputSubscribers is an EventListener's: the ARN of each of its subscribers, by events.Heard.Key.
+	InputSubscribers = "subscribers"
+	// InputListeners is an EventSender's: the ARN of the last subscriber of each bus that it sends to. It
+	// begins to send only once they are there.
+	InputListeners = "listeners"
+)
 
 // EntryUser is an optional capability of a Module: its definitions ask for entries of the policies about
 // what they connect to. attrs have been through WithConnections.

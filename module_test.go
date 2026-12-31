@@ -1504,7 +1504,76 @@ const aFunction = `
     function_role_name       = "demo-dev-worker"
     function_timeout_seconds = 60`
 
+const someEvents = `
+    events = {
+      "events/0" = { bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N0", data = "D0" }
+      "events/1" = { bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N1" }
+    }
+    event_names = {
+      role = "demo-dev-jobs-delivery", undelivered = "demo-dev-jobs-undelivered", undelivered_alarm = "demo-dev-jobs-undelivered", unrecorded_alarm = "demo-dev-jobs-unrecorded"
+      "events/0" = "demo-dev-jobs-events-0", "events/1" = "demo-dev-jobs-events-1"
+    }
+    subscribers = {
+      "events/0" = "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-events-0/s1"
+      "events/1" = "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-events-1/s2"
+    }
+    retries            = { "events/0" = { keep_trying_minutes = 60 } }
+    alarm              = { undelivered = 3 }
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"`
+
 var queueModuleTests = map[string]string{
+	"events.tftest.hcl": queueTest(someEvents, `
+  assert {
+    condition     = aws_iam_role.delivery[0].permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev" && aws_iam_role.delivery[0].path == "/teams/dev/" && aws_iam_role.delivery[0].name == "demo-dev-jobs-delivery"
+    error_message = "the role is not one that the apply role can make"
+  }
+  assert {
+    condition     = one(one(data.aws_iam_policy_document.delivery_trust[0].statement).principals).identifiers == toset(["events.amazonaws.com"])
+    error_message = "something else could use the role"
+  }
+  assert {
+    condition = jsonencode({ for c in one(data.aws_iam_policy_document.delivery_trust[0].statement).condition : "${c.test} ${c.variable}" => sort(c.values) }) == jsonencode({
+      "StringEquals aws:SourceAccount" = ["123456789012"]
+      "ArnLike aws:SourceArn"          = [for n in ["events-0", "events-1", "replay"] : "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-${n}/*"]
+    })
+    error_message = "the role is not only for this queue's subscribers"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.delivery[0].statement).actions == toset(["sqs:SendMessage"]) && one(data.aws_iam_policy_document.delivery[0].statement).resources == toset([aws_sqs_queue.this.arn, aws_sqs_queue.undelivered[0].arn])
+    error_message = "the role may do more than send to the two queues"
+  }
+  assert {
+    condition     = aws_sqs_queue.undelivered[0].name == "demo-dev-jobs-undelivered" && aws_sqs_queue.undelivered[0].message_retention_seconds == 1209600 && aws_sqs_queue.undelivered[0].sqs_managed_sse_enabled && aws_sqs_queue.undelivered[0].tags["rdk:deletable"] == "true"
+    error_message = "the queue of records does not have its name, 14 days, encryption and leave to be deleted"
+  }
+  assert {
+    condition = output.subscriptions["events/0"] == {
+      name  = "demo-dev-jobs-events-0", bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N0", data = "D0"
+      queue = aws_sqs_queue.this.arn, undelivered = aws_sqs_queue.undelivered[0].arn, role = aws_iam_role.delivery[0].arn, keep_trying_minutes = 60
+    } && output.subscriptions["events/1"].keep_trying_minutes == 1440 && output.subscriptions["events/1"].data == null
+    error_message = "a subscriber is not told what it needs: ${jsonencode(output.subscriptions)}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.undelivered[0].dimensions == tomap({ QueueName = "demo-dev-jobs-undelivered" }) && aws_cloudwatch_metric_alarm.undelivered[0].threshold == 3 && aws_cloudwatch_metric_alarm.undelivered[0].treat_missing_data == "ignore" && strcontains(aws_cloudwatch_metric_alarm.undelivered[0].alarm_description, "3 events or more did not reach")
+    error_message = "the alarm is not about three records"
+  }
+  assert {
+    condition = { for q in aws_cloudwatch_metric_alarm.unrecorded[0].metric_query : q.id => one(q.metric[*].dimensions) if length(q.metric) > 0 } == {
+      s0 = tomap({ EventBus = "demo-dev-events/b1", Subscriber = "demo-dev-jobs-events-0/s1" })
+      s1 = tomap({ EventBus = "demo-dev-events/b1", Subscriber = "demo-dev-jobs-events-1/s2" })
+    }
+    error_message = "the alarm does not look at both subscribers"
+  }
+  assert {
+    condition     = alltrue([for q in aws_cloudwatch_metric_alarm.unrecorded[0].metric_query : length(q.metric) == 0 ? q.return_data && q.expression == "SUM(METRICS())" : one(q.metric).namespace == "AWS/EventsV2" && one(q.metric).metric_name == "OnFailureDestinationFailed" && one(q.metric).stat == "Sum"]) && aws_cloudwatch_metric_alarm.unrecorded[0].threshold == 1
+    error_message = "the alarm is not about events without a record"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_sqs_queue.set_aside) == 0 && length(output.dashboard.alarms) == 2 && [for l in output.dashboard.lines.queue_set_aside : l.part] == ["undelivered"]
+    error_message = "a queue without a function has something of a function's, or the dashboard misses something"
+  }
+`),
 	// Without a function the queue only holds messages.
 	"alone.tftest.hcl": queueTest("", `
   assert {
@@ -1512,8 +1581,8 @@ var queueModuleTests = map[string]string{
     error_message = "the queue does not have its name, 14 days and encryption"
   }
   assert {
-    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) == 0
-    error_message = "a queue without a function and senders has something of theirs"
+    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) + length(aws_iam_role.delivery) + length(aws_sqs_queue.undelivered) + length(aws_cloudwatch_metric_alarm.undelivered) + length(aws_cloudwatch_metric_alarm.unrecorded) == 0
+    error_message = "a queue without a function, senders and events has something of theirs"
   }
   assert {
     condition     = aws_sqs_queue.this.tags == tomap({ Purpose = "Jobs that wait" })

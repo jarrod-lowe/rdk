@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/emit"
@@ -44,6 +45,20 @@ var (
 		"github.com/aws/aws-sdk-go-v2/internal/endpoints/v2",
 	}
 )
+
+// relayTestSums are the lines of its go.sum for what the tests of aws-lambda-go need. Nothing of rdk's
+// uses them at these versions, so rdk's own go.sum doesn't have them all. go mod tidy wants them, and the
+// pipeline of a project with Go code of its own asks go mod tidy about every module. If the test of the
+// relay's module fails after an upgrade, it shows the new lines.
+const relayTestSums = `github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
+github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
+github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
+github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
+github.com/stretchr/testify v1.7.2 h1:4jaiDzPyXQvSd7D0EjG45355tLlV3VOECpq10pLC+8s=
+github.com/stretchr/testify v1.7.2/go.mod h1:R6va5+xMeoiuVRoj+gSkQ7d3FALtqAAGI1FQKckRals=
+gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
+gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+`
 
 // OwnGoModule marks the code that the kind makes as a module of its own.
 func (Kind) OwnGoModule() {}
@@ -97,5 +112,6 @@ func shareRelay(out emit.Emitter) error {
 	if err := out.Shared(path.Join(RelayDir, "go.mod"), goMod); err != nil {
 		return err
 	}
-	return out.Shared(path.Join(RelayDir, "go.sum"), goSum)
+	sums := slices.Sorted(strings.Lines(string(goSum) + relayTestSums))
+	return out.Shared(path.Join(RelayDir, "go.sum"), []byte(strings.Join(sums, "")))
 }

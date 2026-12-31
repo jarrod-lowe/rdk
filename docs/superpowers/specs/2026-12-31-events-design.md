@@ -1,13 +1,13 @@
 # Events from a table: the event-bus kind, and what sends to it and listens to it
 
-**Status:** approved on 31 December 2026 (DD-64). Parts 1 and 2 are built: the bus, its policy and all the permissions, and the table's
-connection. Part 3 is not. A trial in AWS passed. The live test has not been run yet. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
+**Status:** approved on 31 December 2026 (DD-64). All three parts are built: the bus, its policy and all the permissions, the table's
+connection, and the queue's. A trial and the live test in AWS passed on 31 December 2026. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
 (`2026-12-29-queue-design.md`) and alarms (`2026-12-29-alarm-design.md`, with DD-58). It covers R17 to R20 of jmail-core's requirements. What
 building changed is at the end.
 
 A table says which of its rows give events, and a queue says which events it wants. An event bus sits between them. An event carries only what the table's definition puts in it, and one that can't be delivered is set aside with an alarm.
 
-The facts about AWS are from its documentation, read on 30 and 31 December 2026, and from a trial in AWS on 31 December 2026. What the trial showed is at the end.
+The facts about AWS are from its documentation, read on 30 and 31 December 2026, and from a trial and a live test in AWS on 31 December 2026. What those showed is at the end.
 
 ## The definitions
 
@@ -216,7 +216,7 @@ The relay should run only for rows that give events. A change that AWS's filter 
 - AWS takes 5 filters for a table, or 10 on request. A table with more events shares them, which lets more rows reach the relay but changes no result.
 - The relay takes many rows in one call, and sends up to 100 events at once. If it falls behind, its alarm goes off.
 
-A billion changes a month that all reach the relay cost roughly $3 when each call has 100 rows, and over $200 when each has one. These are estimates from list prices, and the live test will measure the real batches.
+A billion changes a month that all reach the relay cost roughly $3 when each call has 100 rows, and over $200 when each has one. These are estimates from list prices. In the live test 300 rows at once came in 4 calls, so 75 in each.
 
 ## When something fails
 
@@ -289,7 +289,7 @@ The Terraform AWS provider that rdk uses can make the bus, but not the subscribe
 
 ## The live test
 
-In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1.00 in all**, mostly AWS Config, and everything is deleted afterwards.
+In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1.00 in all**, mostly AWS Config, and everything is deleted afterwards. It is done, and [passed](#what-the-live-test-showed), for US$0.45.
 
 **First, a trial of about an hour.** It answers what the documentation leaves open. It is done, and the answers are at the end:
 
@@ -298,7 +298,7 @@ In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1
 - Do the permissions work by tag, and is a message in the queue exactly the event?
 - Does Lambda's filter on the stream behave as AWS's open-source matcher does? There, the filter for the example above passed 13 test cases.
 
-**Then the full test**, with two environments:
+**Then the full test**, with two environments. It is done too:
 
 - The right row gives one event in the shape defined and no more, for each of the four values of `on`. For `expired` the settings are checked, without waiting for AWS to expire a row.
 - Other rows give none, and a queue's filter keeps the others out.
@@ -349,7 +349,9 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 - **AWS refuses a wildcard in a filter,** and takes only exact values for what is beside the event.
 - **Lambda's filter on a table's stream does what the example needs,** for rows that are added, changed and removed.
 
-### What the live test still has to show
+### What the live test had to show of part 1
+
+It showed all of these, but for taking the tag `rdk:deletable` off a bus again.
 
 - That rdk's own roles, which ask for the name and the tags together, can make, change and delete a bus.
 - That the apply role can put the tag `rdk:deletable` on a bus and take it off, by the bus's own tags. It is refused when it deletes a bus without that tag, and not with it.
@@ -380,7 +382,7 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 - **After a redrive an event has all its time again,** as SQS gives it a new time of sending. The command names both queues, as the relay itself put the message in the second.
 - **A project with no Go code of its own needs no `go.mod`.** The pipeline runs the build program by its files, and gets Go by the relay's `go.mod`.
 
-### What part 3 can use
+### What part 3 was given
 
 - `connect.EventsOn` gives the events on each bus: the name, who sends it, and the shape, which has the fields that a queue's filter may test.
 - A name that two entries send to one bus is refused already.
@@ -395,7 +397,9 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 | The largest filter of the example | 300 characters | 4,096 |
 | `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 34 |
 
-### What the live test of part 2 has to show
+### What the live test had to show of part 2
+
+It showed all of these, with two of the four alarms: for events that wait, and for unsent ones.
 
 - That Lambda takes the filters that rdk writes, with `$or` inside one row and at the top, for more than 5 events too, and that the relay gets no more than it should.
 - That the trigger can read the stream with the relay's role and the boundary, which know the table by its name only.
@@ -405,8 +409,106 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 - That one apply makes everything and one destroy deletes it, with the real apply role, and that the next plan shows no change.
 - How long the relay takes to start, how many rows it gets in a call, and what it costs.
 
+## What building part 3 changed
+
+### Choices that the design left open
+
+- **One subscriber for each entry** of a queue's connection, as each has its own filter. In the usual case that is one for each queue. Its name is `<queue>-<bus>-<entry>`, counted from 0. So a new entry
+  goes at the end: if one before others is taken out, the others change in place, and the last subscriber goes.
+- **An event may be in only one entry of a queue for a bus.** Two that both let it through would put it in the queue twice.
+- **A queue has at most 10 entries,** as one alarm looks at all of its subscribers, and AWS lets an alarm take 10 metrics.
+- **One filter is held against every event that the entry names.** Each has to have all the fields, and each test has to be able to pass for each of them. What a reference to the row
+  gives has no known type, so only fixed values are held to it.
+- **The filter never needs `$or`.** AWS takes `exists: false` in one list with values, so the limit of 1,000 combinations cannot be reached. AWS counts the 4,096 bytes over both filters: of
+  the names and of the data.
+- **The subscriber picks events by name in the metadata,** and does the rest on the data.
+- **AWS's own meaning of a test holds.** `not` passes a value of another type, a plain value looks at each item of a list, and `exists` does not see an empty list or a field with others in it. rdk refuses numbers over 2 to the power of 53 in a filter, as AWS does.
+  An event can still have a larger one, or one with more than about 16 digits, and that passes no number test (measured). The table's `refine` compares all digits.
+- **`alarm_policy` is a setting of this connection too.** Its limits are `undelivered` and `unrecorded`, beside those for tables. All the entries of one queue have to name the same one.
+- **The alarm for events without a record** is on `OnFailureDestinationFailed` in the namespace `AWS/EventsV2`, which AWS documents. Its dimensions are `EventBus` and `Subscriber`,
+  each as a name and an id.
+- **A queue without a function can connect,** and holds the events.
+- **The four values are empty unless all four are there,** so that an attribute of another sender's is never taken for one.
+- **The role trusts one more name,** `<queue>-replay`, for the subscriber with which an administrator sends events again. rdk makes no such subscriber.
+- **The `-undelivered` queue always has the tag `rdk:deletable`,** as the two queues of a table have.
+
+### One at a time
+
+AWS makes and deletes one subscriber of a bus at a time, and refuses the others meanwhile. A test runs the real Terraform against a stand-in that does the same.
+
+| What changes | What keeps the order |
+| --- | --- |
+| Subscribers are made | Each depends on the one before it on its bus, by the queue's name and the entry |
+| One is deleted, and nothing else of the bus changes | None is needed |
+| Several are deleted, or all with their bus | The same chain, backwards, should do. But that was not tried in AWS without `-parallelism=1`, which `apply.sh` adds here too. That is safe, and slow: 537 seconds for 47 things |
+| Filters or retries change | None is needed: AWS has this limit for making and deleting only. This is from its documentation |
+| A bus changes, and subscribers are made or changed | Each depends on its bus |
+| Some are deleted, and others are made or changed, or a bus is | Terraform has no order for that. `apply.sh` reads it in the plan, and applies with `-parallelism=1` |
+
+What is left: somebody who runs Terraform by hand has to add that, or run it again. So does somebody whose own Terraform makes subscribers on the bus.
+
+### No loops
+
+A table's relay waits for the last subscriber on each bus that it sends to. A subscriber needs the bus, the two queues, and the role. None of those needs a function: the queue takes
+only the function's timeout, which is a fixed number. So a queue's function may use the table that sends the events. The golden project `queue-events` does.
+
+### A repair of part 2
+
+The pipeline of a project with Go code of its own asks `go mod tidy` about every module, and it refused the relay's `go.sum`: that lacked what the tests of `aws-lambda-go` need. rdk writes
+those lines now, and a test holds the whole file to `go mod tidy`.
+
+### Sizes, against the limits
+
+| What | Size | Limit |
+| --- | --- | --- |
+| The filters of the example, together | 73 bytes | 4,096 |
+| `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 34 |
+
+### What the live test had to show of part 3
+
+It showed all of these. Subscribers were deleted only with `-parallelism=1`, as `apply.sh` does.
+
+- That AWS takes the subscriber that rdk writes, made with the real apply role, and that the next plan shows no change.
+- That a subscriber can be made in the same apply as its role. If AWS looks at the role at once, it may not know it yet.
+- That EventBridge delivers with a role in the environment's path, with the boundary, and with a trust that has several subscribers' names.
+- That the worked example goes all the way: the order changes, the function gets it, and the four values are right. And that a message that a function sends to the same queue has none.
+- That the filter by name and by data lets through only what it should, and that a queue with two entries gets each event once.
+- With a new bus, table and queue in one deployment: that the first event arrives.
+- That several subscribers on one bus are made, changed and deleted at the first try: all at once, a changed set (which needs `-parallelism=1`), and with the bus changed in the same apply.
+- That a queue that refuses events gives a record without data and the alarm, that the commands in `rdk-managed/README.md` bring the event back, and that the role takes the name
+  `<queue>-replay`.
+- That with the `-undelivered` queue closed too, `OnFailureDestinationFailed` has a number with those dimensions, and the second alarm goes off.
+- That the plan role can read the subscribers, and that one that is gone gives "not found".
+
 **Known gaps.** A filter that is changed takes a minute or so to hold in AWS, and until then the old one can leave out a row that the new one wants. If AWS cannot call the relay at all, the alarm for
 one that is behind may have no numbers. The relay is not in the look for vulnerabilities, and has no traces.
+
+## What the live test showed
+
+It passed on 31 December 2026, in Sydney, with two environments of one project, the roles that rdk makes, and the generated Terraform applied by hand, by the rules of `apply.sh`. It found no fault in what rdk does. rdk did not have main's other changes of
+that day yet (secrets, domain names, vector buckets), and its `RolesVersion` was 33. The permissions for events allow the same since. But the boundary now has several of its
+statements in one (`UseOwnTagged`), and that form has not been in AWS.
+
+- **Everything was made in one deployment at the first try:** 53 things in 120 seconds, with four subscribers on one bus. The next plan was empty, also after each later change.
+- **A table that was there got its stream in place,** and from the first change that gave an event to the last, none was missing. Lambda took 5 filters for 7 events.
+- **The worked example went all the way,** with the four values beside it. A message that was sent to the queue directly had none of them.
+- **It is fast.** From the change of a row to the function took 0.5 to 1.6 seconds. The relay starts in 61 to 74 ms, and half of its calls took 14 ms or less. 300 rows at once came in 4 calls, and none came twice.
+- **With the bus refused,** events waited, went to `<table>-unsent` once their time was over, and set off two alarms. What had time left arrived by itself, and the rest after a redrive.
+- **AWS can go on refusing for some minutes after a permission is given back.** One event with a time of one minute went straight back to `<table>-unsent`. A redrive 25 minutes later worked.
+- **With the queue refused,** the record had nothing of the event in it, both alarms went off, and the README's commands brought the events back.
+- **AWS's filter silently fails numbers with too many digits.** `above: 200` let through 250.1234567890123 (16 digits), and not 250.12345678901234 (17), nor one of 38 digits.
+- **One environment's roles were refused the other's bus and subscribers.** Neither deploy role could send an event or read the rows in the stream. The apply role was refused a bus with deletion protection.
+- **One deployment that took a subscriber away, made one, changed one and changed the bus** worked at the first try, with `-parallelism=1`. What was gone gave "not found" to both roles.
+- **The real apply role deleted everything** at the first try: 47 things in 537 seconds, one at a time.
+
+**What it did not show:**
+
+- A row that really expires. Only the settings for that were checked.
+- That all subscribers can be deleted without `-parallelism=1`.
+- The alarms for a relay that is behind, and for one that crashes. It did neither.
+- An event of over 1,000,000 bytes.
+- The pipeline on GitHub.
+- The boundary as it is since, with `UseOwnTagged`. A test finds that it allows the same.
 
 ## Sources
 

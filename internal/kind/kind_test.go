@@ -268,7 +268,7 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 			found++
 			body := strings.Join(strings.Fields(m[2]), " ")
 			missing := "notBreaching"
-			if m[1] == "set_aside" || m[1] == "unsent" {
+			if m[1] == "set_aside" || m[1] == "unsent" || m[1] == "undelivered" {
 				missing = "ignore"
 			}
 			// An environment has no topic if its alarms send nothing (DD-58).
