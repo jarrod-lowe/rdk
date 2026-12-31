@@ -1558,8 +1558,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// others' CDNs, as Cognito needs a permission that has no resource to name. Secrets (DD-61) took it to
 	// 8,801: DeployPolicy had no room for DeleteOwnSecrets, so that is here.
 	// Vector buckets (DD-67) took it to 9,002: an ARN, and four actions written out, as a wildcard would reach indexes.
-	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 9,196.
-	// The backups of tables (DD-75) took it to 9,231, with one action.)
+	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 9,196.)
 	if total > 9300 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1585,11 +1584,12 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves too little for domain names", web)
 	}
 	// It began at 1,938 (DD-64), all that the three parts of events need. What is new is held by the tags in the
-	// request, which is a statement of its own.
+	// request, which is a statement of its own. The backups of tables (DD-75) took it to 2,252, with one action: the
+	// inline policies had too little room left for the kinds that were on their way.
 	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("events policy %d", events)
-	if events > 2100 {
-		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses should need", events)
+	if events > 2400 {
+		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses and the backups of tables should need", events)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
@@ -1611,7 +1611,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 39, "c4c203edfcae69eeb8510bceadded678ece0377ab75ff58166a5fc93a94daf4e"
+	const version, hash = 39, "8cdc667cef4cfe1eef1d624d05577bc9c402b2e366c466371884c535a69a8030"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

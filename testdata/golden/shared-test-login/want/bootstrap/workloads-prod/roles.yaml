@@ -872,6 +872,14 @@ Resources:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
         aws:ResourceTag/rdk:deletable: "true"
+    - Sid: BackUpOwnTables
+      Effect: Allow
+      Action: dynamodb:UpdateContinuousBackups
+      Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
  ApplyRole:
   Type: AWS::IAM::Role
@@ -914,7 +922,6 @@ Resources:
         - dynamodb:DeleteTable
         - dynamodb:TagResource
         - dynamodb:UntagResource
-        - dynamodb:UpdateContinuousBackups
         - dynamodb:UpdateTable
         - dynamodb:UpdateTimeToLive
         - lambda:*
@@ -1329,4 +1336,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "c4c203edfcae69eeb8510bceadded678ece0377ab75ff58166a5fc93a94daf4e"
+  Value: "8cdc667cef4cfe1eef1d624d05577bc9c402b2e366c466371884c535a69a8030"

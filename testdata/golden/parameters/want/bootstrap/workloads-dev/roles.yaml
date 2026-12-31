@@ -900,6 +900,14 @@ Resources:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
         aws:ResourceTag/rdk:deletable: "true"
+    - Sid: BackUpOwnTables
+      Effect: Allow
+      Action: dynamodb:UpdateContinuousBackups
+      Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
  ApplyRole:
   Type: AWS::IAM::Role
@@ -942,7 +950,6 @@ Resources:
         - dynamodb:DeleteTable
         - dynamodb:TagResource
         - dynamodb:UntagResource
-        - dynamodb:UpdateContinuousBackups
         - dynamodb:UpdateTable
         - dynamodb:UpdateTimeToLive
         - lambda:*
@@ -1388,13 +1395,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "286f606ac6d3355d01d56fcff86a324e52c4c37d491b8e131f530c5cb1a3457f"
+  Value: "454def2b0824fe70e0eebc73d9fd613021d2b7451fe46015fafc4af9cad5722a"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "c4c203edfcae69eeb8510bceadded678ece0377ab75ff58166a5fc93a94daf4e"
+  Value: "8cdc667cef4cfe1eef1d624d05577bc9c402b2e366c466371884c535a69a8030"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

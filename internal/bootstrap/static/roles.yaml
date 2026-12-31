@@ -1027,7 +1027,8 @@ Resources:
             Resource: !Ref DnsWriteRoles
 
   # What the apply role may do for events (DD-64): the buses, and the subscribers that take events
-  # from them to queues. It is a policy of its own as DeployPolicy has no room for it. All that is
+  # from them to queues. It also has what it may do for the backups of tables (DD-75).
+  # It is a policy of its own as DeployPolicy has no room for it. All that is
   # said of that one holds for this one: only Allows, and KeepRdk stops the role from changing or
   # detaching it.
   #
@@ -1105,6 +1106,17 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
                 aws:ResourceTag/rdk:deletable: "true"
+          # Not for events, but nowhere else is there room. It turns the backups of a table on and
+          # off, which IAM cannot tell apart, and reads none (DD-75). ChangeOwn has the rest of
+          # what the role may do with a table.
+          - Sid: BackUpOwnTables
+            Effect: Allow
+            Action: dynamodb:UpdateContinuousBackups
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
   # Assumed by workflows that run in this environment's GitHub environment, so
   # a production environment's reviewers gate its use. It can read what the plan
@@ -1157,8 +1169,7 @@ Resources:
               #
               # Of DynamoDB's actions, only what Terraform calls. A write of a row can
               # return the old one, and an export, a restore or a table's own policy are
-              # ways around ReadPolicy too (DD-40). UpdateContinuousBackups turns backups on and
-              # off, which IAM cannot tell apart, and reads none (DD-75).
+              # ways around ReadPolicy too (DD-40). EventsPolicy has the one for backups.
               #
               # Of parameters, only what the project publishes (DD-43), in its own path. AWS counts
               # the tags in the request for a new one (measured).
@@ -1200,7 +1211,6 @@ Resources:
                   - dynamodb:DeleteTable
                   - dynamodb:TagResource
                   - dynamodb:UntagResource
-                  - dynamodb:UpdateContinuousBackups
                   - dynamodb:UpdateTable
                   - dynamodb:UpdateTimeToLive
                   - lambda:*

@@ -906,6 +906,14 @@ Resources:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
         aws:ResourceTag/rdk:deletable: "true"
+    - Sid: BackUpOwnTables
+      Effect: Allow
+      Action: dynamodb:UpdateContinuousBackups
+      Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
  ApplyRole:
   Type: AWS::IAM::Role
@@ -948,7 +956,6 @@ Resources:
         - dynamodb:DeleteTable
         - dynamodb:TagResource
         - dynamodb:UntagResource
-        - dynamodb:UpdateContinuousBackups
         - dynamodb:UpdateTable
         - dynamodb:UpdateTimeToLive
         - lambda:*
@@ -1439,13 +1446,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "58a47dc9930ab7b1697092865a0fef1d652eaa34a2b32664a727b68207a30fdd"
+  Value: "dd1d1bf98856ed4e27cc55b3dc0641dd9b4b716287b6c37bc45b983d98852924"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "c4c203edfcae69eeb8510bceadded678ece0377ab75ff58166a5fc93a94daf4e"
+  Value: "8cdc667cef4cfe1eef1d624d05577bc9c402b2e366c466371884c535a69a8030"
  Permissions1:
   Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

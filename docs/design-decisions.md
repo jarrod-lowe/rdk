@@ -3774,7 +3774,7 @@ The design is `docs/superpowers/specs/2026-12-31-table-backups-design.md`.
 - **On by default in every environment, `dev` too.** It costs a little for each GB, and nothing for an empty table. This changes tables that are deployed already, which the release note says first.
 - **The plan in a pull request warns when backups are turned off or kept for fewer days** (the user's). AWS drops the older history at once. It names every such table, also in Terraform of the project's own, and nothing is refused.
 - **Restoring is a list of steps in the README, for an administrator** (the user's). The restored table is a second one, and rows are copied back from it.
-- **The apply role gets `dynamodb:UpdateContinuousBackups` and nothing else.** It still cannot make, export or restore a copy, and no role reads or writes rows (DD-34). `RolesVersion` is 39.
+- **The apply role gets `dynamodb:UpdateContinuousBackups` and nothing else,** in `EventsPolicy`, as the inline policies are nearly full. It still cannot make, export or restore a copy, and no role reads or writes rows (DD-34). `RolesVersion` is 39.
 
 **Not chosen.** Refusing a change that loses history: the rows stay, and a project may have promised to keep less. A command that restores: rdk never touches the cloud, and the pipeline's roles would need the rows. Copies by a
 schedule, which cost more to look after and go back only to the moments when they were made.

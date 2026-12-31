@@ -59,7 +59,10 @@ The summary of a plan warns when a change turns a table's backups off, or keeps 
 
 | Characters, at the longest names | Before | Now | Limit |
 | --- | --- | --- | --- |
-| Apply role, inline | 9,196 | 9,231 | 10,240, and a test stops at 9,300 |
+| `EventsPolicy`, of the apply role | 1,938 | 2,252 | 6,144, and a test stops at 2,400 |
+
+The action is a statement of its own in `EventsPolicy`, although it is not about events: the inline policies, where the rest for tables is, are
+nearly full.
 
 ## Restoring
 

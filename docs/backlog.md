@@ -62,7 +62,7 @@ change nothing outside rdk's kinds.
 
 The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
 names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,691,
-and `EventsPolicy` what event buses need (DD-64), with 1,938. The inline policies have 9,196 of 10,240. A test fails as any of them grows.
+and `EventsPolicy` what event buses (DD-64) and the backups of tables (DD-75) need, with 2,252. The inline policies have 9,196 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
