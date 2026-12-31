@@ -27,6 +27,9 @@ type ViewName struct {
 	// that it can be made in. 0 and "" are no limit.
 	MaxLength int
 	Partition string
+	// Site is so if the name is a site's: its records are there before any name that needs an
+	// address above it. AddressAbove is so if AWS refuses the name without one (DD-66).
+	Site, AddressAbove bool
 }
 
 // FullNames is the full name of each name that is asked for, by that name: the one that the
@@ -52,10 +55,32 @@ func (e Environment) Resolved(zones []ViewZone) map[string]DNSZone {
 	for _, v := range zones {
 		if z, ok := e.DNSZones[v.Name]; ok {
 			z.Names = z.FullNames(v.Uses)
+			z.NeedAddressAbove = needAddressAbove(z.Names, v.Uses)
 			out[v.Name] = z
 		}
 	}
 	return out
+}
+
+// needAddressAbove is the full names, of these uses of one zone, that AWS refuses until the name
+// above them has an A record, and where this zone does not make that record first. A site in
+// another zone does not count, as two zones cannot wait for each other.
+func needAddressAbove(full map[string]string, uses []ViewName) []string {
+	sites := map[string]bool{}
+	for _, u := range uses {
+		if u.Site {
+			sites[full[u.Name]] = true
+		}
+	}
+	var out []string
+	for _, u := range uses {
+		_, above, _ := strings.Cut(full[u.Name], ".")
+		if u.AddressAbove && above != "" && !sites[above] {
+			out = append(out, full[u.Name])
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // checkZones is Check for the zones: each environment describes every zone and no other, with the
@@ -210,30 +235,23 @@ func zoneSettings(z DNSZone) []wrongSetting {
 // madeName is a full name that this deployment makes.
 type madeName struct{ full, env, zone, asked, field string }
 
-// clashes reports each full name that is there twice, or inside another. The records that prove a
-// name are _x.<name>, so the one who may make those of the outer name could reach the inner one.
+// clashes reports each full name that is there twice. One name may be inside another: see
+// bootstrap.ProofPrefix.
 func clashes(file string, made []madeName) []diag.Diagnostic {
 	var out []diag.Diagnostic
 	says := func(m madeName) string {
 		return fmt.Sprintf("the name %q of the zone %q in %q", m.asked, m.zone, m.env)
 	}
-	for i, m := range made {
-		for _, first := range made[:i] {
-			summary := ""
-			switch {
-			case m.full == first.full:
-				summary = fmt.Sprintf("%s is %s, and so is %s", says(m), m.full, says(first))
-			case strings.HasSuffix(m.full, "."+first.full):
-				summary = fmt.Sprintf("%s is %s, which is inside %s, %s", says(m), m.full, first.full, says(first))
-			case strings.HasSuffix(first.full, "."+m.full):
-				summary = fmt.Sprintf("%s is %s, and %s, %s, is inside it", says(m), m.full, first.full, says(first))
-			default:
-				continue
-			}
-			out = append(out, diag.Diagnostic{Code: diag.CodeDomainNameTwice, File: file, Field: m.field, Summary: summary,
-				Hint: fmt.Sprintf("each name has to be its own, and not inside another: give one of them another domain, or names: { %s: <full name> }", m.asked)})
-			break
+	seen := map[string]madeName{}
+	for _, m := range made {
+		first, twice := seen[m.full]
+		if !twice {
+			seen[m.full] = m
+			continue
 		}
+		out = append(out, diag.Diagnostic{Code: diag.CodeDomainNameTwice, File: file, Field: m.field,
+			Summary: fmt.Sprintf("%s is %s, and so is %s", says(m), m.full, says(first)),
+			Hint:    fmt.Sprintf("each name has to be its own: give one of them another domain, or names: { %s: <full name> }", m.asked)})
 	}
 	return out
 }
@@ -248,7 +266,7 @@ const MaxSessionPolicy = 2048
 func SessionPolicySize(names []string) int {
 	size := 1210
 	for _, name := range names {
-		size += 2*len(name) + len(`"",`) + len(`"_*.",`)
+		size += 2*len(name) + len(`"",`) + len(bootstrap.ProofPrefix) + len(`"",`)
 	}
 	return size
 }
@@ -283,12 +301,14 @@ func (d Deployment) ZoneNotices(zones []ViewZone) []diag.Diagnostic {
 
 // OutputZone is one zone in the deployment's JSON. Every key is always there.
 type OutputZone struct {
-	Domain    string            `json:"domain"`
-	Names     map[string]string `json:"names"` // the full name of each name in use
-	ReadRole  string            `json:"read_role"`
-	Type      string            `json:"type"`
-	WriteRole string            `json:"write_role"`
-	ZoneID    string            `json:"zone_id"`
+	Domain string            `json:"domain"`
+	Names  map[string]string `json:"names"` // the full name of each name in use
+	// Which of the names AWS refuses until the name above has an address, which someone else has to make.
+	NeedAddressAbove []string `json:"need_address_above"`
+	ReadRole         string   `json:"read_role"`
+	Type             string   `json:"type"`
+	WriteRole        string   `json:"write_role"`
+	ZoneID           string   `json:"zone_id"`
 }
 
 func outputZones(e DeployedEnvironment) map[string]OutputZone {
@@ -298,7 +318,7 @@ func outputZones(e DeployedEnvironment) map[string]OutputZone {
 		if names == nil {
 			names = map[string]string{}
 		}
-		out[name] = OutputZone{Type: z.Type, Domain: z.Domain, ZoneID: z.ZoneID, ReadRole: z.ReadRole, WriteRole: z.WriteRole, Names: names}
+		out[name] = OutputZone{Type: z.Type, Domain: z.Domain, ZoneID: z.ZoneID, ReadRole: z.ReadRole, WriteRole: z.WriteRole, Names: names, NeedAddressAbove: append([]string{}, z.NeedAddressAbove...)}
 	}
 	return out
 }

@@ -266,6 +266,16 @@ func checkFields(file, prefix, subject string, fields []schema.Field, doc map[st
 				return nil, err
 			}
 			attrs[orig] = entries
+		case schema.FreeType:
+			if m, ok := v.(map[string]any); !ok || len(m) == 0 {
+				return nil, diag.New(diag.Diagnostic{
+					Code:    diag.CodeFieldNotObject,
+					File:    file,
+					Field:   f.Name,
+					Summary: fmt.Sprintf("field %q must be a mapping with something in it, got %s", f.Name, showValue(v)),
+					Hint:    "example: " + f.Example,
+				})
+			}
 		case schema.StatementsType, schema.AccessType:
 			// parseFile has replaced it: the text it needs is not in doc.
 			if _, ok := v.([]perm.Statement); !ok {

@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -313,6 +314,79 @@ func TestCheckDeletionsKeepsACDN(t *testing.T) {
 	mustNotContain(t, "messages", out, "module.old")
 }
 
+// cdnNamed is one change of a CDN from one name to another. "" is no name, and "-" is no CDN.
+func cdnNamed(address, tags, was, will string, actions ...string) string {
+	side := func(name string) map[string]any {
+		if name == "-" {
+			return nil
+		}
+		var t any
+		_ = json.Unmarshal([]byte(tags), &t)
+		aliases := []string{}
+		if name != "" {
+			aliases = strings.Split(name, " ")
+		}
+		return map[string]any{"id": "hunter2", "aliases": aliases, "tags_all": t}
+	}
+	return change(address, "aws_cloudfront_distribution", side(was), side(will), actions...)
+}
+
+const refusedSite = "changes or removes a domain name of a CDN"
+
+// What people installed from a site belongs to its address. So a protected CDN keeps its names.
+func TestCheckDeletionsKeepsTheNamesOfACDN(t *testing.T) {
+	t.Parallel()
+	const app, www = "app.example.com", "www.example.com"
+	unknown := func(plan string) string {
+		return strings.Replace(plan, `"after":`, `"after_unknown": {"aliases": true}, "after":`, 1)
+	}
+	for name, c := range map[string]struct {
+		change string
+		says   string // "" is allowed
+	}{
+		"added":                       {cdnNamed(cdnAddress, undeletableTags, "", app, "update"), ""},
+		"new, with a name":            {cdnNamed(cdnAddress, undeletableTags, "-", app, "create"), ""},
+		"the same":                    {cdnNamed(cdnAddress, undeletableTags, app, app, "update"), ""},
+		"in other letters":            {cdnNamed(cdnAddress, undeletableTags, app, "App.example.com", "update"), ""},
+		"one more":                    {cdnNamed(cdnAddress, undeletableTags, app, app+" "+www, "update"), ""},
+		"changed":                     {cdnNamed(cdnAddress, undeletableTags, app, www, "update"), app + ", of " + cdnAddress + ". Nothing"},
+		"removed":                     {cdnNamed(cdnAddress, undeletableTags, app, "", "update"), app + ", of " + cdnAddress + ". Nothing"},
+		"removed, no tags":            {cdnNamed(cdnAddress, "null", app, "", "update"), app + ", of " + cdnAddress},
+		"one of two":                  {cdnNamed(cdnAddress, undeletableTags, app+" "+www, www, "update"), app + ", of " + cdnAddress},
+		"both":                        {cdnNamed(cdnAddress, undeletableTags, app+" "+www, "", "update"), app + " and " + www + ", of"},
+		"not known":                   {unknown(cdnNamed(cdnAddress, undeletableTags, app, "", "update")), app + ", of " + cdnAddress + " (the plan does not say which it will have)"},
+		"not known, and had none":     {unknown(cdnNamed(cdnAddress, undeletableTags, "", "", "update")), ""},
+		"removed from the user's own": {cdnNamed("module.mine.aws_cloudfront_distribution.x", undeletableTags, app, "", "update"), app + ", of module.mine."},
+		"changed, without protection": {cdnNamed(cdnAddress, deletableTags, app, www, "update"), ""},
+		"removed, without protection": {cdnNamed(cdnAddress, deletableTags, app, "", "update"), ""},
+		"deleted, without protection": {cdnNamed(cdnAddress, deletableTags, app, "-", "delete"), ""},
+		"left to AWS":                 {cdnNamed(cdnAddress, undeletableTags, app, "-", "forget"), ""},
+		"removed in the plan that ends the protection": {strings.Replace(cdnNamed(cdnAddress, undeletableTags, app, "", "update"), `"after":{"aliases":[]`, `"after":{"tags":{"rdk:deletable":"true"},"aliases":[]`, 1), app + ", of"},
+	} {
+		s := newSandbox(t, sample())
+		code, out := s.run("check-deletions.sh", "dev", s.write("p.json", planOf(c.change)))
+		mustNotContain(t, name, out, "hunter2", "jq:", refusedCDN)
+		if c.says == "" {
+			if code != 0 || strings.Contains(out, "::") {
+				t.Errorf("%s: exit %d:\n%s", name, code, out)
+			}
+			continue
+		}
+		if code != 1 || strings.Count(out, "::error::") != 1 {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
+		mustContain(t, name, out, refusedSite, c.says, "The plan for dev", "installed", "two deployments", "deletion_protection: false", "Then make this change again")
+	}
+	// One that is deleted is said to be deleted, and hides nothing of another.
+	s := newSandbox(t, sample())
+	code, out := s.run("check-deletions.sh", "dev", s.write("p.json", planOf(cdnNamed(cdnAddress, undeletableTags, app, "-", "delete"), cdnNamed("module.docs.aws_cloudfront_distribution.this", undeletableTags, www, "", "update"))))
+	if code != 1 || strings.Count(out, "::error::") != 2 {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	mustContain(t, "messages", out, refusedCDN, refusedSite, "protection: "+www+", of module.docs.")
+	mustNotContain(t, "messages", out, app)
+}
+
 // A plan that can't be read says nothing about pools, so it does not pass.
 func TestCheckDeletionsRefusesWhatIsNoPlan(t *testing.T) {
 	t.Parallel()
@@ -431,5 +505,51 @@ func TestPlanOfAProtectedPoolsDeletionFailsWithItsSummary(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.repo, "rdk-managed", "pipeline", "check-deletions.sh")); err != nil {
 		t.Error(err)
+	}
+}
+
+// AWS makes and deletes one subscriber of an event bus at a time. Where Terraform has no order of its own for that, it does one
+// thing at a time.
+func TestApplyDeletesSubscribersOneAtATime(t *testing.T) {
+	t.Parallel()
+	change := func(typ, cloudType string, actions ...string) string {
+		is := fmt.Sprintf(`{"type_name": %q}`, cloudType)
+		before, after := is, is
+		if actions[0] == "create" {
+			before = "null"
+		}
+		if actions[len(actions)-1] == "delete" {
+			after = "null"
+		}
+		b, _ := json.Marshal(actions)
+		return fmt.Sprintf(`{"address": "module.x.%s.%s", "type": %q, "change": {"actions": %s, "before": %s, "after": %s}}`, typ, strings.Join(actions, "_"), typ, b, before, after)
+	}
+	subscriber := func(actions ...string) string {
+		return change(cloudControlType, "AWS::EventsV2::Subscriber", actions...)
+	}
+	const bus = "aws_eventbridgev2_event_bus"
+	for name, c := range map[string]struct {
+		plan string
+		one  bool
+	}{
+		"nothing":                      {planOf(), false},
+		"some new":                     {planOf(subscriber("create"), subscriber("create"), change(bus, "", "update")), false},
+		"some changed":                 {planOf(subscriber("update"), subscriber("update")), false},
+		"one gone":                     {planOf(subscriber("delete"), subscriber("no-op"), change("aws_sqs_queue", "", "delete")), false},
+		"one replaced":                 {planOf(subscriber("delete", "create")), false},
+		"two gone":                     {planOf(subscriber("delete"), subscriber("delete")), true},
+		"one gone and one new":         {planOf(subscriber("create"), subscriber("delete")), true},
+		"one replaced and one changed": {planOf(subscriber("delete", "create"), subscriber("update")), true},
+		"one gone and a bus changed":   {planOf(change(bus, "", "update"), subscriber("delete")), true},
+		"another type of thing":        {planOf(change(cloudControlType, "AWS::S3::Bucket", "delete"), change(cloudControlType, "AWS::S3::Bucket", "delete")), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.set("FAKE_PLAN_JSON=" + s.write("p.json", c.plan))
+			code, out := s.run("apply.sh", "dev")
+			if code != 0 || strings.Contains(s.log(), " -lock-timeout=10m -parallelism=1 "+s.tmp) != c.one || strings.Contains(out, "one after another") != c.one {
+				t.Errorf("exit %d:\n%s\n%s", code, out, s.log())
+			}
+		})
 	}
 }

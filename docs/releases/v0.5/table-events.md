@@ -1,0 +1,5 @@
+- **A table can send events to an event bus when its rows change.** Under `connections`, a `dynamodb-table` names an `event-bus` and lists its events: which changes give one (`on`, `filter` and `refine`), and what it looks like (`reshape`). Nothing else of a row leaves the table. What the bus does not take waits, is tried again for up to a day, and then goes to a queue of its own, with an alarm. Queues get the events that they ask for.
+
+  For each such table rdk makes a function, two queues and four alarms, and turns on the table's stream. **That changes the table in place, and does not replace it.** It costs about US$0.75 a month for each table, and the alarms go to your `alarm_topic`. A `policy/event-bus` can change how long to try and when the alarms go off.
+
+  A table without such a connection does not change, and there is no new bootstrap beside the one for event buses. The pipeline now runs the build program by its files, so that a project with no Go code of its own needs no `go.mod`. `rdk apply` has new errors and one new warning, for an event without a `filter`.

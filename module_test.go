@@ -106,6 +106,10 @@ run "defaults" {
     error_message = "the bucket has no versions"
   }
   assert {
+    condition     = length(aws_s3_bucket_object_lock_configuration.this) == 0
+    error_message = "files are locked"
+  }
+  assert {
     condition     = [for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id] == ["unfinished uploads", "storage", "markers of deleted files", "old versions"]
     error_message = "the rules are not those that the README promises"
   }
@@ -199,6 +203,48 @@ run "never" {
   assert {
     condition     = length(aws_s3_bucket_lifecycle_configuration.this.rule) == 3
     error_message = "something is removed that should be kept"
+  }
+}
+`,
+	"lock.tftest.hcl": `
+mock_provider "aws" {}
+
+variables {
+  name          = "demo-dev-mail-123456789012"
+  description   = "d"
+  account_local = false
+}
+
+run "governance" {
+  command = plan
+  variables {
+    lock = { mode = "governance", days = 30 }
+  }
+  assert {
+    condition     = [for r in one(aws_s3_bucket_object_lock_configuration.this).rule[0].default_retention : [r.mode, r.days]] == [["GOVERNANCE", 30]]
+    error_message = "new files are not locked for 30 days"
+  }
+}
+
+run "compliance" {
+  command = plan
+  variables {
+    lock = { mode = "compliance", days = 1 }
+  }
+  assert {
+    condition     = [for r in one(aws_s3_bucket_object_lock_configuration.this).rule[0].default_retention : [r.mode, r.days]] == [["COMPLIANCE", 1]]
+    error_message = "new files are not locked for a day"
+  }
+}
+
+run "disabled" {
+  command = plan
+  variables {
+    lock = { mode = "disabled", days = null }
+  }
+  assert {
+    condition     = length(aws_s3_bucket_object_lock_configuration.this) == 0
+    error_message = "files are locked"
   }
 }
 `,
@@ -421,6 +467,81 @@ var tableModuleTests = map[string]string{
     condition     = aws_dynamodb_table.this.tags.Purpose == var.description
     error_message = "a description that AWS takes was changed: ${aws_dynamodb_table.this.tags.Purpose}"
   }`),
+	"silent.tftest.hcl": tableTest(`description = "Rows"`, `
+  assert {
+    condition     = aws_dynamodb_table.this.stream_enabled == false && length(aws_lambda_function.relay) + length(aws_sqs_queue.waiting) + length(aws_iam_role.relay) + length(output.dashboard.alarms) == 0
+    error_message = "a table that sends nothing has a stream or a relay"
+  }`),
+	"relay.zip": "not really a zip",
+	"events.tftest.hcl": applied(relayTest("", `
+  assert {
+    condition     = aws_dynamodb_table.this.stream_enabled && aws_dynamodb_table.this.stream_view_type == "NEW_AND_OLD_IMAGES"
+    error_message = "the table has no stream with both copies"
+  }
+  assert {
+    condition     = aws_iam_role.relay[0].permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev" && aws_iam_role.relay[0].path == "/teams/dev/"
+    error_message = "the role is not one that the apply role can make: ${aws_iam_role.relay[0].permissions_boundary}"
+  }
+  assert {
+    condition     = toset(flatten([for s in data.aws_iam_policy_document.relay[0].statement : s.actions if contains(s.resources, "*")])) == toset(["dynamodb:ListStreams"])
+    error_message = "something other than ListStreams is allowed on everything"
+  }
+  assert {
+    condition     = one([for s in data.aws_iam_policy_document.relay[0].statement : s if contains(s.actions, "events:PutRawEvents")]).resources == toset(values(var.buses))
+    error_message = "the relay cannot send to its two buses, or to more"
+  }
+  assert {
+    condition     = !anytrue([for s in data.aws_iam_policy_document.relay[0].statement : anytrue([for a in s.actions : contains(["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan", "dynamodb:PutItem"], a)])])
+    error_message = "the relay can use the table"
+  }
+  assert {
+    condition     = aws_lambda_function.relay[0].environment[0].variables == tomap({ BUSES = jsonencode(var.buses), KEEP_TRYING = "{}", WAITING_QUEUE = aws_sqs_queue.waiting[0].url, UNSENT_QUEUE = aws_sqs_queue.unsent[0].url })
+    error_message = "the relay's variables are ${jsonencode(aws_lambda_function.relay[0].environment[0].variables)}"
+  }
+  assert {
+    condition     = toset([for f in one(aws_lambda_event_source_mapping.stream[0].filter_criteria).filter : f.pattern]) == toset(var.relay.filters)
+    error_message = "the filters are not there"
+  }
+  assert {
+    condition     = aws_lambda_event_source_mapping.stream[0].starting_position == "TRIM_HORIZON" && aws_lambda_event_source_mapping.stream[0].maximum_retry_attempts == -1 && aws_lambda_event_source_mapping.stream[0].maximum_record_age_in_seconds == -1 && aws_lambda_event_source_mapping.stream[0].bisect_batch_on_function_error && contains(aws_lambda_event_source_mapping.stream[0].function_response_types, "ReportBatchItemFailures") && contains(aws_lambda_event_source_mapping.waiting[0].function_response_types, "ReportBatchItemFailures")
+    error_message = "a change can be given up"
+  }
+  assert {
+    condition     = alltrue([for q in [aws_sqs_queue.waiting[0], aws_sqs_queue.unsent[0]] : q.message_retention_seconds == 1209600 && q.max_message_size == 1048576 && q.tags["rdk:deletable"] == "true"])
+    error_message = "a queue does not keep each event for 14 days, or cannot be deleted"
+  }
+  assert {
+    condition     = jsondecode(aws_sqs_queue_redrive_policy.waiting[0].redrive_policy).maxReceiveCount > 27
+    error_message = "SQS gives up before the relay does"
+  }
+  assert {
+    condition     = alltrue([for a in [aws_cloudwatch_metric_alarm.unsent[0], aws_cloudwatch_metric_alarm.waiting[0], aws_cloudwatch_metric_alarm.behind[0], aws_cloudwatch_metric_alarm.relay_errors[0]] : a.alarm_actions == toset([var.alarm_topic]) && a.ok_actions == toset([var.alarm_topic]) && a.actions_enabled && length(a.alarm_description) < 1024])
+    error_message = "an alarm tells nobody"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.behind[0].threshold == 900000 && aws_cloudwatch_metric_alarm.waiting[0].evaluation_periods == 15 && length(output.dashboard.alarms) == 4
+    error_message = "the limits are not the default ones, or the dashboard lacks an alarm"
+  }`)),
+	"events-policy.tftest.hcl": applied(relayTest(`
+    retries = { "events/a" = { keep_trying_minutes = 60 }, "other/b" = { keep_trying_minutes = 1440 } }
+    alarm   = { unsent = 3, waiting_minutes = 60, behind_minutes = 1, relay_errors = 5, send = false }`, `
+  assert {
+    condition     = aws_lambda_function.relay[0].environment[0].variables["KEEP_TRYING"] == jsonencode({ "events/a" = 60 })
+    error_message = "the relay does not try for as long as the policy says: ${aws_lambda_function.relay[0].environment[0].variables["KEEP_TRYING"]}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.unsent[0].threshold == 3 && aws_cloudwatch_metric_alarm.waiting[0].evaluation_periods == 60 && aws_cloudwatch_metric_alarm.behind[0].threshold == 60000 && aws_cloudwatch_metric_alarm.relay_errors[0].threshold == 5
+    error_message = "the limits are not the policy's"
+  }
+  assert {
+    condition     = !anytrue([for a in [aws_cloudwatch_metric_alarm.unsent[0], aws_cloudwatch_metric_alarm.waiting[0], aws_cloudwatch_metric_alarm.behind[0], aws_cloudwatch_metric_alarm.relay_errors[0]] : a.actions_enabled])
+    error_message = "an alarm sends messages that nobody wants"
+  }`)),
+	"every-change.tftest.hcl": applied(strings.Replace(relayTest("", `
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.stream[0].filter_criteria) == 0
+    error_message = "there is an empty filter"
+  }`), `filters = ["{\"a\":1}", "{\"b\":2}"]`, "filters = []", 1)),
 	"unlimited.tftest.hcl": tableTest(`
     description = "@,!"
     capacity    = { max_read_units = "unlimited", max_write_units = "500" }
@@ -442,6 +563,55 @@ var tableModuleTests = map[string]string{
     condition     = aws_dynamodb_table.this.tags.Purpose == join("", [for i in range(256) : "é"])
     error_message = "the tag is not cut at 256 characters"
   }`),
+}
+
+// tableRelay is a table that sends two events, to two buses.
+const tableRelay = `
+    description = "Orders"
+    relay_names = ` + relayNamesInput + `
+    relay       = { events = ["events/a", "other/b"], filters = ["{\"a\":1}", "{\"b\":2}"], zip_path = "relay.zip" }
+    buses       = { events = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/1", other = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-other/1" }
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"`
+
+// relayMocks is for command = apply, which also shows that Terraform can order it all, and then
+// delete it.
+const relayMocks = `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_dynamodb_table" {
+    defaults = { stream_arn = "arn:aws-cn:dynamodb:cn-north-1:123456789012:table/demo-dev-main/stream/x" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::123456789012:role/teams/dev/demo-dev-main-relay" }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-main-relay" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/main/relay" }
+  }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws-cn:sqs:cn-north-1:123456789012:queue", url = "https://sqs.example/queue" }
+  }
+}
+`
+
+func relayTest(variables, asserts string) string {
+	return relayMocks + strings.Replace(tableTest(tableRelay+variables, asserts), "mock_provider \"aws\" {}", "", 1)
+}
+
+func applied(test string) string {
+	return strings.Replace(test, "command = plan", "command = apply", 1)
 }
 
 func tableTest(variables, asserts string) string {
@@ -1036,13 +1206,17 @@ var httpAPITests = map[string]string{
     condition = toset(values(jsondecode(aws_apigatewayv2_stage.this.access_log_settings[0].format))) == toset([
       "$context.requestTime", "$context.requestId", "$context.httpMethod", "$context.routeKey", "$context.status",
       "$context.responseLatency", "$context.identity.userArn", "$context.identity.sourceIp",
-      "$context.authorizer.claims.sub", "$context.authorizer.claims.client_id",
+      "$context.authorizer.claims.sub", "$context.authorizer.claims.client_id", "$context.domainName",
     ])
     error_message = "the log holds something else"
   }
   assert {
-    condition     = output.url == "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com" && output.execution_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij"
+    condition     = output.url == "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com" && output.aws_url == output.url && output.execution_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij"
     error_message = "the outputs are not the API's"
+  }
+  assert {
+    condition     = length(aws_acm_certificate.name) + length(aws_acm_certificate_validation.name) + length(aws_apigatewayv2_domain_name.this) + length(aws_apigatewayv2_api_mapping.this) == 0 && output.domain_proof == null && output.domain_address == null
+    error_message = "an API without a name has a part of one"
   }
   assert {
     condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-core-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/ApiGateway" && aws_cloudwatch_metric_alarm.errors.metric_name == "5xx" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ ApiId = "abcdefghij" })
@@ -1061,6 +1235,51 @@ var httpAPITests = map[string]string{
     error_message = "the description does not say what is wrong and where to look"
   }
 `),
+	// A name of its own, beside AWS's address, which stays as it was.
+	"name.tftest.hcl": strings.Replace(httpAPITest(`
+  variables {
+    description   = "Mail, for our apps!"
+    domain_name   = "api.example.com"
+    domain_proved = "_abc.api.example.com"
+  }`, `
+  # AWS takes a certificate of the API's own Region only, and any other here would be a mistake.
+  assert {
+    condition     = alltrue([for c in aws_acm_certificate.name : c.region != "us-east-1" && c.domain_name == "api.example.com" && c.validation_method == "DNS" && c.tags == tomap({ Purpose = "Mail for our apps" })]) && length(aws_acm_certificate.name) == 1
+    error_message = "there is not one certificate for the name, in the Region of the API"
+  }
+  assert {
+    condition     = aws_acm_certificate_validation.name[0].certificate_arn == aws_acm_certificate.name[0].arn && aws_acm_certificate_validation.name[0].validation_record_fqdns == toset(["_abc.api.example.com"])
+    error_message = "the certificate is not waited for once its record is there"
+  }
+  assert {
+    condition = (aws_apigatewayv2_domain_name.this[0].domain_name == "api.example.com" && aws_apigatewayv2_domain_name.this[0].tags == tomap({ Purpose = "Mail for our apps" }) &&
+      one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).endpoint_type == "REGIONAL" &&
+      one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).security_policy == "TLS_1_2" &&
+    one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).certificate_arn == aws_acm_certificate.name[0].arn)
+    error_message = "the name is not as it should be"
+  }
+  assert {
+    condition     = aws_apigatewayv2_api_mapping.this[0].api_id == "abcdefghij" && aws_apigatewayv2_api_mapping.this[0].stage == "$default" && aws_apigatewayv2_api_mapping.this[0].api_mapping_key == null
+    error_message = "the whole name does not lead to the one stage"
+  }
+  assert {
+    condition     = output.url == "https://api.example.com" && output.aws_url == "https://abcdefghij.execute-api.ap-southeast-2.amazonaws.com" && aws_apigatewayv2_api.this.disable_execute_api_endpoint != true
+    error_message = "the API does not have both addresses"
+  }
+  assert {
+    condition     = output.domain_proof == { name = "_abc.api.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } && output.domain_address == { target = "d-abc.execute-api.ap-southeast-2.amazonaws.com", zone_id = "Z2RPCDW04V8134" }
+    error_message = "the zone does not get the two records"
+  }
+`), `  mock_resource "aws_apigatewayv2_integration" {`, `  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn                       = "arn:aws:acm:ap-southeast-2:123456789012:certificate/1"
+      domain_validation_options = [{ domain_name = "api.example.com", resource_record_name = "_abc.api.example.com.", resource_record_type = "CNAME", resource_record_value = "_def.acm-validations.aws." }]
+    }
+  }
+  mock_resource "aws_apigatewayv2_domain_name" {
+    defaults = { domain_name_configuration = { target_domain_name = "d-abc.execute-api.ap-southeast-2.amazonaws.com", hosted_zone_id = "Z2RPCDW04V8134" } }
+  }
+  mock_resource "aws_apigatewayv2_integration" {`, 1),
 	"settings.tftest.hcl": httpAPITest(`
   variables {
     requests_per_second = 7
@@ -1299,7 +1518,76 @@ const aFunction = `
     function_role_name       = "demo-dev-worker"
     function_timeout_seconds = 60`
 
+const someEvents = `
+    events = {
+      "events/0" = { bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N0", data = "D0" }
+      "events/1" = { bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N1" }
+    }
+    event_names = {
+      role = "demo-dev-jobs-delivery", undelivered = "demo-dev-jobs-undelivered", undelivered_alarm = "demo-dev-jobs-undelivered", unrecorded_alarm = "demo-dev-jobs-unrecorded"
+      "events/0" = "demo-dev-jobs-events-0", "events/1" = "demo-dev-jobs-events-1"
+    }
+    subscribers = {
+      "events/0" = "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-events-0/s1"
+      "events/1" = "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-events-1/s2"
+    }
+    retries            = { "events/0" = { keep_trying_minutes = 60 } }
+    alarm              = { undelivered = 3 }
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"`
+
 var queueModuleTests = map[string]string{
+	"events.tftest.hcl": queueTest(someEvents, `
+  assert {
+    condition     = aws_iam_role.delivery[0].permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev" && aws_iam_role.delivery[0].path == "/teams/dev/" && aws_iam_role.delivery[0].name == "demo-dev-jobs-delivery"
+    error_message = "the role is not one that the apply role can make"
+  }
+  assert {
+    condition     = one(one(data.aws_iam_policy_document.delivery_trust[0].statement).principals).identifiers == toset(["events.amazonaws.com"])
+    error_message = "something else could use the role"
+  }
+  assert {
+    condition = jsonencode({ for c in one(data.aws_iam_policy_document.delivery_trust[0].statement).condition : "${c.test} ${c.variable}" => sort(c.values) }) == jsonencode({
+      "StringEquals aws:SourceAccount" = ["123456789012"]
+      "ArnLike aws:SourceArn"          = [for n in ["events-0", "events-1", "replay"] : "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-jobs-${n}/*"]
+    })
+    error_message = "the role is not only for this queue's subscribers"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.delivery[0].statement).actions == toset(["sqs:SendMessage"]) && one(data.aws_iam_policy_document.delivery[0].statement).resources == toset([aws_sqs_queue.this.arn, aws_sqs_queue.undelivered[0].arn])
+    error_message = "the role may do more than send to the two queues"
+  }
+  assert {
+    condition     = aws_sqs_queue.undelivered[0].name == "demo-dev-jobs-undelivered" && aws_sqs_queue.undelivered[0].message_retention_seconds == 1209600 && aws_sqs_queue.undelivered[0].sqs_managed_sse_enabled && aws_sqs_queue.undelivered[0].tags["rdk:deletable"] == "true"
+    error_message = "the queue of records does not have its name, 14 days, encryption and leave to be deleted"
+  }
+  assert {
+    condition = output.subscriptions["events/0"] == {
+      name  = "demo-dev-jobs-events-0", bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N0", data = "D0"
+      queue = aws_sqs_queue.this.arn, undelivered = aws_sqs_queue.undelivered[0].arn, role = aws_iam_role.delivery[0].arn, keep_trying_minutes = 60
+    } && output.subscriptions["events/1"].keep_trying_minutes == 1440 && output.subscriptions["events/1"].data == null
+    error_message = "a subscriber is not told what it needs: ${jsonencode(output.subscriptions)}"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.undelivered[0].dimensions == tomap({ QueueName = "demo-dev-jobs-undelivered" }) && aws_cloudwatch_metric_alarm.undelivered[0].threshold == 3 && aws_cloudwatch_metric_alarm.undelivered[0].treat_missing_data == "ignore" && strcontains(aws_cloudwatch_metric_alarm.undelivered[0].alarm_description, "3 events or more did not reach")
+    error_message = "the alarm is not about three records"
+  }
+  assert {
+    condition = { for q in aws_cloudwatch_metric_alarm.unrecorded[0].metric_query : q.id => one(q.metric[*].dimensions) if length(q.metric) > 0 } == {
+      s0 = tomap({ EventBus = "demo-dev-events/b1", Subscriber = "demo-dev-jobs-events-0/s1" })
+      s1 = tomap({ EventBus = "demo-dev-events/b1", Subscriber = "demo-dev-jobs-events-1/s2" })
+    }
+    error_message = "the alarm does not look at both subscribers"
+  }
+  assert {
+    condition     = alltrue([for q in aws_cloudwatch_metric_alarm.unrecorded[0].metric_query : length(q.metric) == 0 ? q.return_data && q.expression == "SUM(METRICS())" : one(q.metric).namespace == "AWS/EventsV2" && one(q.metric).metric_name == "OnFailureDestinationFailed" && one(q.metric).stat == "Sum"]) && aws_cloudwatch_metric_alarm.unrecorded[0].threshold == 1
+    error_message = "the alarm is not about events without a record"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_sqs_queue.set_aside) == 0 && length(output.dashboard.alarms) == 2 && [for l in output.dashboard.lines.queue_set_aside : l.part] == ["undelivered"]
+    error_message = "a queue without a function has something of a function's, or the dashboard misses something"
+  }
+`),
 	// Without a function the queue only holds messages.
 	"alone.tftest.hcl": queueTest("", `
   assert {
@@ -1307,8 +1595,8 @@ var queueModuleTests = map[string]string{
     error_message = "the queue does not have its name, 14 days and encryption"
   }
   assert {
-    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) == 0
-    error_message = "a queue without a function and senders has something of theirs"
+    condition     = length(aws_sqs_queue.set_aside) + length(aws_sqs_queue_redrive_policy.this) + length(aws_sqs_queue_redrive_allow_policy.set_aside) + length(aws_lambda_event_source_mapping.this) + length(aws_iam_role_policy.handle) + length(aws_sqs_queue_policy.senders) + length(aws_cloudwatch_metric_alarm.set_aside) + length(aws_cloudwatch_metric_alarm.waiting) + length(aws_iam_role.delivery) + length(aws_sqs_queue.undelivered) + length(aws_cloudwatch_metric_alarm.undelivered) + length(aws_cloudwatch_metric_alarm.unrecorded) == 0
+    error_message = "a queue without a function, senders and events has something of theirs"
   }
   assert {
     condition     = aws_sqs_queue.this.tags == tomap({ Purpose = "Jobs that wait" })
@@ -1863,7 +2151,13 @@ func cdnTest(variables, asserts string) string {
 	return `
 mock_provider "aws" {
   mock_resource "aws_cloudfront_distribution" {
-    defaults = { arn = "arn:aws:cloudfront::123456789012:distribution/E1", id = "E1", domain_name = "d1.cloudfront.net" }
+    defaults = { arn = "arn:aws:cloudfront::123456789012:distribution/E1", id = "E1", domain_name = "d1.cloudfront.net", hosted_zone_id = "Z2" }
+  }
+  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn                       = "arn:aws:acm:us-east-1:123456789012:certificate/c1"
+      domain_validation_options = [{ domain_name = "app.example.com", resource_record_name = "_abc.app.example.com.", resource_record_type = "CNAME", resource_record_value = "_def.acm-validations.aws." }]
+    }
   }
   mock_resource "aws_cloudfront_function" {
     defaults = { arn = "arn:aws:cloudfront::123456789012:function/demo-dev-site" }
@@ -1928,7 +2222,7 @@ var cdnModuleTests = map[string]string{
     error_message = "what the CDN does with a request is not right"
   }
   assert {
-    condition     = aws_cloudfront_function.this.runtime == "cloudfront-js-2.0" && aws_cloudfront_function.this.publish && startswith(aws_cloudfront_function.this.code, "const startPage = false;\n//") && endswith(aws_cloudfront_function.this.code, "}\n")
+    condition     = aws_cloudfront_function.this.runtime == "cloudfront-js-2.0" && aws_cloudfront_function.this.publish && startswith(aws_cloudfront_function.this.code, "const startPage = false;\nconst ownName = \"\";\n//") && endswith(aws_cloudfront_function.this.code, "}\n")
     error_message = "the function for the paths is not right"
   }
   assert {
@@ -1957,6 +2251,46 @@ var cdnModuleTests = map[string]string{
   assert {
     condition     = [output.arn, output.id, output.domain_name, output.url] == ["arn:aws:cloudfront::123456789012:distribution/E1", "E1", "d1.cloudfront.net", "https://d1.cloudfront.net"]
     error_message = "the outputs are not right"
+  }
+`),
+	// Without a name nothing is made for one, and the certificate is CloudFront's own.
+	"no_name.tftest.hcl": cdnTest("", `
+  assert {
+    condition     = length(aws_acm_certificate.this) + length(aws_acm_certificate_validation.this) == 0 && length(coalesce(aws_cloudfront_distribution.this.aliases, [])) == 0 && one(aws_cloudfront_distribution.this.viewer_certificate).cloudfront_default_certificate
+    error_message = "a CDN without a name has a certificate or a name"
+  }
+  assert {
+    condition     = output.url == "https://d1.cloudfront.net" && output.domain_name == "d1.cloudfront.net" && output.domain_proof == null && output.domain_address == null
+    error_message = "the outputs are not those of a CDN without a name"
+  }
+`),
+	"name.tftest.hcl": cdnTest(`
+    domain_name   = "app.example.com"
+    domain_proved = "_abc.app.example.com"
+`, `
+  assert {
+    condition     = aws_acm_certificate.this[0].domain_name == "app.example.com" && aws_acm_certificate.this[0].validation_method == "DNS" && aws_acm_certificate.this[0].region == "us-east-1" && aws_acm_certificate.this[0].tags.Purpose == aws_cloudfront_distribution.this.tags.Purpose
+    error_message = "the certificate is not one that CloudFront takes, for the name"
+  }
+  assert {
+    condition     = aws_acm_certificate_validation.this[0].region == "us-east-1" && aws_acm_certificate_validation.this[0].validation_record_fqdns == toset(["_abc.app.example.com"])
+    error_message = "the CDN does not wait for the proof of its certificate"
+  }
+  assert {
+    condition     = aws_cloudfront_distribution.this.aliases == toset(["app.example.com"]) && one(aws_cloudfront_distribution.this.viewer_certificate).acm_certificate_arn == aws_acm_certificate.this[0].arn && one(aws_cloudfront_distribution.this.viewer_certificate).ssl_support_method == "sni-only" && one(aws_cloudfront_distribution.this.viewer_certificate).minimum_protocol_version == "TLSv1.2_2025"
+    error_message = "the CDN does not have the name, its certificate, or TLS 1.2 at least"
+  }
+  assert {
+    condition     = strcontains(aws_cloudfront_function.this.code, "\nconst ownName = \"app.example.com\";\n")
+    error_message = "the function does not know the name"
+  }
+  assert {
+    condition     = output.url == "https://app.example.com" && output.domain_name == "d1.cloudfront.net" && output.domain_address == { target = "d1.cloudfront.net", zone_id = "Z2" } && output.domain_proof == { name = "_abc.app.example.com.", type = "CNAME", value = "_def.acm-validations.aws." }
+    error_message = "the outputs are not those of a CDN with a name"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "app.example.com")
+    error_message = "the alarm does not say which site it is by the address that people know"
   }
 `),
 	"by_use.tftest.hcl": cdnTest(`
@@ -2217,6 +2551,24 @@ run "zone" {
     condition     = output.names == { login = "login.example.com" } && output.proved == { login = "_abc.login.example.com" }
     error_message = "what asked for the name does not get it"
   }`),
+		// A site has an address for IPv6 too. A login name has only the one that Cognito asks for.
+		"site.tftest.hcl": strings.Replace(zone(`zone      = { type = "route53", zone_id = "Z01", names = { app = "example.com", login = "login.example.com" } }
+    proofs    = { app = { name = "_abc.example.com.", type = "CNAME", value = "_def.acm-validations.aws." }, login = { name = "_abc.login.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } }
+    addresses = { login = { target = "d1.cloudfront.net", zone_id = "Z02" } }
+    site_addresses = { app = { target = "d2.cloudfront.net", zone_id = "Z03" } }`, `
+  assert {
+    condition = alltrue([for r in concat(values(aws_route53_record.site), values(aws_route53_record.site_ipv6)) : r.zone_id == "Z01" && r.name == "example.com" &&
+    one(r.alias).name == "d2.cloudfront.net" && one(r.alias).zone_id == "Z03" && !one(r.alias).evaluate_target_health && r.allow_overwrite == false]) && aws_route53_record.site["app"].type == "A" && aws_route53_record.site_ipv6["app"].type == "AAAA"
+    error_message = "the site's name leads nowhere"
+  }
+  assert {
+    condition     = keys(aws_route53_record.address) == ["login"] && keys(aws_route53_record.site) == ["app"] && keys(aws_route53_record.site_ipv6) == ["app"] && length(aws_route53_record.proof) == 2
+    error_message = "a name has the records of the other sort"
+  }
+  assert {
+    condition     = output.sites == ["example.com"]
+    error_message = "a login name does not know which sites to wait for"
+  }`), `asked = ["login"]`, `asked = ["app", "login"]`, 1),
 		"none.tftest.hcl": zone(`zone      = { type = "none", zone_id = "", names = {} }
     proofs    = { login = null }
     addresses = { login = null }`, `

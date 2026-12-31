@@ -1,6 +1,7 @@
 // Package queue is the queue resource kind: an SQS queue that gives its messages to a
 // function one at a time, tries again after waits that a policy chooses, and sets aside a
-// message that keeps failing (DD-44). Without a function it only holds messages.
+// message that keeps failing (DD-44). Without a function it only holds messages. It can get events from
+// event buses (DD-64).
 package queue
 
 import (
@@ -76,7 +77,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: "queue",
 		Description: "An SQS queue. It gives its messages to a function one at a time, tries a failed one again after longer and longer waits, " +
-			"and sets aside a message that keeps failing, alone. Without a function it only holds messages.",
+			"and sets aside a message that keeps failing, alone. Without a function it only holds messages. It can connect to an event-bus, to get events that tables send.",
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -179,7 +180,7 @@ func functionOf(attrs map[string]any) string {
 // internal/settings, and the module has rdk's own values for what nobody says. The function's
 // three values are inputs of their own, and not one object, as the queue itself needs only
 // the timeout, which does not depend on the function: a function can so send to its own queue.
-func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
+func (k Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := map[string]any{"description": attrs["description"]}
 	for _, name := range []string{concurrentField, perCallField, protectionField} {
 		if v, ok := attrs[name]; ok {
@@ -190,6 +191,9 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		inputs["function_arn"] = "${module." + f + ".function_arn}"
 		inputs["function_role_name"] = "${module." + f + ".role_name}"
 		inputs["function_timeout_seconds"] = "${module." + f + ".timeout_seconds}"
+	}
+	if heard := k.HeardEvents(attrs); len(heard) > 0 {
+		inputs["events"] = eventsInput(heard)
 	}
 	switch senders := attrs[sendersField].(type) {
 	case nil:
@@ -206,8 +210,11 @@ func (Kind) NameInputs() []string {
 	return []string{"name", "set_aside_alarm_name", "set_aside_name", "waiting_alarm_name"}
 }
 
-// MakesAlarms reports whether there is a function: what a queue without one holds may wait.
-func (Kind) MakesAlarms(attrs map[string]any) bool { return functionOf(attrs) != "" }
+// MakesAlarms reports whether there is a function, or there are events to get: what another queue holds may
+// wait.
+func (k Kind) MakesAlarms(attrs map[string]any) bool {
+	return functionOf(attrs) != "" || k.listens(attrs)
+}
 
 // ShownOnDashboard marks the module as one that says what the dashboard shows of a queue.
 func (Kind) ShownOnDashboard() {}
@@ -218,8 +225,8 @@ const maxQueueName = 80
 
 // NameNeeds is the queue's name, that of the queue for the messages that are set aside, and those
 // of the alarms. All but the first are asked for without a function too, so that one can be added
-// without a surprise.
-func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
+// without a surprise. A queue that gets events has more (eventNeeds).
+func (k Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
 	ns, err := naming.AWS("sqs-queue", env.Account, env.Region)
 	if err != nil {
 		return nil, err
@@ -237,11 +244,15 @@ func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Ne
 	if err != nil {
 		return nil, err
 	}
-	return []naming.Need{
+	forEvents, err := k.eventNeeds(attrs, env)
+	if err != nil {
+		return nil, err
+	}
+	return append([]naming.Need{
 		{Input: "name", Label: "queue", Namespace: ns, Shape: shape},
 		{Input: "set_aside_name", Label: "set-aside queue" + later, Namespace: ns, Shape: shape, Qualifier: "set-aside"},
 		asideAlarm, waitingAlarm,
-	}, nil
+	}, forEvents...), nil
 }
 
 const (
@@ -333,7 +344,15 @@ func (Kind) Catalogue() (title, item, text string) {
 }
 
 // CatalogueItem is what the README says of one queue.
-func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
+func (k Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
+	facts := functionFacts(attrs)
+	if heard := k.HeardEvents(attrs); len(heard) > 0 {
+		facts = append(facts, schema.Fact{Name: "Events", Value: eventsText(heard)})
+	}
+	return facts
+}
+
+func functionFacts(attrs map[string]any) []schema.Fact {
 	f := functionOf(attrs)
 	if f == "" {
 		return []schema.Fact{{Name: "Function", Value: "none, so it only holds messages"}}

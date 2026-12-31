@@ -21,8 +21,10 @@ func offerProblems(kinds []Kind) []string {
 		if !ok {
 			continue
 		}
-		if err := o.Offer().Validate(); err != nil {
-			out = append(out, k.Name()+": "+err.Error())
+		for _, offers := range OffersOf(o) {
+			if err := offers.Validate(); err != nil {
+				out = append(out, k.Name()+": "+err.Error())
+			}
 		}
 	}
 	return out
@@ -99,12 +101,12 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"ai-model":            {true, false},
 		"alarms":              {false, false},
 		"browser-tests":       {false, true},
-		"cdn":                 {true, false},
+		"cdn":                 {true, true},
 		"dashboard":           {false, false},
 		"deploy-tests":        {false, true},
-		"dynamodb-table":      {true, false},
+		"dynamodb-table":      {true, true},
 		"vector-bucket":       {true, false},
-		"http-api":            {true, false},
+		"http-api":            {true, true},
 		"s3-bucket":           {true, false},
 		"lambda":              {true, true},
 		"terraform":           {false, true},
@@ -114,8 +116,8 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-addresses":  {true, false},
 		"external-api":        {true, false},
 		"external-user-pool":  {true, false},
-		"queue":               {true, false},
-		"event-bus":           {false, false},
+		"queue":               {true, true},
+		"event-bus":           {true, false},
 		"secret":              {true, false},
 		"live-updates":        {true, false},
 	} {
@@ -243,7 +245,7 @@ func TestOfferedRefsExistInModuleOutputs(t *testing.T) {
 						vals = append(vals, offer.RefTo(p.Output, "")) // its Source is the consumer's
 					}
 					if d, ok := e.Domain(); ok {
-						vals = append(vals, d.Name, d.Proof)
+						vals = append(vals, d.Name, d.Proof, d.Sites)
 					}
 					for _, v := range vals {
 						out, _, ok := v.Ref()
@@ -294,7 +296,7 @@ func TestZonesAndWhatUsesTheirNamesFitTogether(t *testing.T) {
 		}
 		if z, ok := k.(ZoneKeeper); ok {
 			zones++
-			has(z, "variables.tf", "variable", InputZone, InputAsked, InputProofs, InputAddresses)
+			has(z, "variables.tf", "variable", InputZone, InputAsked, InputProofs, InputAddresses, InputSiteAddresses)
 			if got := z.AskedName(map[string]any{"name": "login"}); got != "login" {
 				t.Errorf("%s asks for %q", k.Name(), got)
 			}

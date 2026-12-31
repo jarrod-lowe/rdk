@@ -43,12 +43,14 @@ func TestOnlyTheLoggerWritesToTheStreams(t *testing.T) {
 		// And buildtool: a standalone program rdk ships into the user's repo,
 		// whose own stdout and stderr are its user interface.
 		// And the program that gets a login's token for browser tests, for the same reason.
+		// And the relay of a table's events, which is a function in Lambda too.
 		// And testkit, which only tests use.
 		if q := filepath.ToSlash(p); strings.HasPrefix(q, "internal/logger/") ||
 			strings.HasPrefix(q, "internal/kind/lambda/lambdaruntime/") ||
 			strings.HasPrefix(q, "internal/kind/lambda/lambdalimits/") ||
 			strings.HasPrefix(q, "internal/kind/lambda/buildtool/") ||
 			strings.HasPrefix(q, "internal/kind/browsertests/login/") ||
+			strings.HasPrefix(q, "internal/kind/dynamodbtable/relay/") ||
 			strings.HasPrefix(q, "internal/testkit/") {
 			return nil
 		}

@@ -175,6 +175,25 @@ type item struct {
 	// from is the kind of policy that gives the setting to the whole project (policy.Alarms). No
 	// definition has a say in it. It is empty for every other setting.
 	from string
+	// use is for a setting of an entry of the policy about another kind, which a connection to that kind
+	// asks for. It is nil for every other setting.
+	use *schema.EntryUse
+}
+
+// kind is the one that the policies with the entry are about, for a setting of the definition d.
+func (i item) kind(d parse.Definition) string {
+	if i.use != nil {
+		return i.use.About
+	}
+	return d.Kind
+}
+
+// named is the entry that d itself asks for, for the whole of it.
+func (i item) named(d parse.Definition) string {
+	if i.use != nil {
+		return i.use.Name
+	}
+	return namedIn(d, i.entry, "", i.entry)
 }
 
 func (i item) name() string { return schema.SettingName(i.path...) }
@@ -220,6 +239,13 @@ func itemsOf(d parse.Definition) []item {
 			}
 		}
 	}
+	if u, ok := k.(kind.EntryUser); ok {
+		for _, use := range u.EntryUses(d.Attrs) {
+			for _, s := range use.Field.Entry {
+				out = append(out, item{path: append(slices.Clone(use.To), s.Name), field: s, entry: use.Field.EntryBlock(), beside: use.Field.Entry, use: &use})
+			}
+		}
+	}
 	if kind.AlarmsOf(k, d.Attrs) {
 		out = append(out, item{path: []string{kind.InputAlarm, kind.AlarmSend}, field: policy.SendField(), from: policy.Alarms})
 	}
@@ -228,6 +254,7 @@ func itemsOf(d parse.Definition) []item {
 
 // asks is an entry that a definition asks for: the value of a field that names one.
 type asks struct {
+	kind  string   // that the policies are about
 	path  []string // of the field in the definition
 	entry string   // the block of the policy that has it
 	name  string
@@ -244,7 +271,10 @@ func asked(d parse.Definition) []asks {
 		if i.folder == "" {
 			path = []string{schema.PolicyField(i.entry)}
 		}
-		a := asks{path: path, entry: i.entry, name: namedIn(d, i.path[0], i.folder, i.entry)}
+		a := asks{kind: d.Kind, path: path, entry: i.entry, name: namedIn(d, i.path[0], i.folder, i.entry)}
+		if i.use != nil {
+			a = asks{kind: i.use.About, path: []string{i.use.At}, entry: i.entry, name: i.use.Name}
+		}
 		if a.name != "" && !slices.ContainsFunc(out, func(b asks) bool { return slices.Equal(a.path, b.path) }) {
 			out = append(out, a)
 		}
@@ -384,14 +414,14 @@ func (r rules) fromEntry(kindName, field, name string, f schema.Field, typ, chos
 func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 	if when := i.field.When; when != nil {
 		other := i.other(when.Setting)
-		if is := r.entrySays(d, other, typ)[0].Value; is != nil && is != when.Is {
+		if is := r.entrySays(d, other, typ)[0].Value; is != nil && !when.Counts(is) {
 			return []Value{{Source: Source{Unused: fmt.Sprintf("%s is %v", other.name(), is)}}}
 		}
 	}
 	var out []Value
 	ended := false // rdk's own value holds here, so nothing after it could
 	add := func(name, chosen string, whole bool) {
-		v, ok := r.fromEntry(d.Kind, i.entry, name, i.field, typ, chosen)
+		v, ok := r.fromEntry(i.kind(d), i.entry, name, i.field, typ, chosen)
 		if whole = whole && !ended; !ok && whole {
 			if i.field.RdkDefault != nil { // else the entry has to say it, and v names it
 				v = Value{Value: i.field.RdkDefault}
@@ -413,10 +443,10 @@ func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 			}
 		}
 	}
-	if name := namedIn(d, i.entry, "", i.entry); name != "" {
+	if name := i.named(d); name != "" {
 		add(name, "", true)
 	}
-	if v, ok := r.defaultOf(d.Kind, i.entry).in(typ); ok {
+	if v, ok := r.defaultOf(i.kind(d), i.entry).in(typ); ok {
 		name, _ := v.Value.(string)
 		add(name, v.Source.File, true)
 	}
@@ -496,7 +526,7 @@ func (r rules) checkAsked(d parse.Definition) []diag.Diagnostic {
 	var ds []diag.Diagnostic
 	if name, ok := d.Attrs[sizeField].(string); ok && len(sizedSettings(d.Kind)) > 0 {
 		if _, known := r.entry(d.Kind, size, name); !known {
-			ds = append(ds, r.unknown(d, asks{path: []string{sizeField}, entry: size, name: name}))
+			ds = append(ds, r.unknown(d, asks{kind: d.Kind, path: []string{sizeField}, entry: size, name: name}))
 		}
 		for _, setting := range sizedSettings(d.Kind) {
 			if _, own := d.Attrs[setting]; own {
@@ -509,7 +539,7 @@ func (r rules) checkAsked(d parse.Definition) []diag.Diagnostic {
 		}
 	}
 	for _, a := range asked(d) {
-		if _, known := r.entry(d.Kind, a.entry, a.name); !known {
+		if _, known := r.entry(a.kind, a.entry, a.name); !known {
 			ds = append(ds, r.unknown(d, a))
 		}
 	}
@@ -597,15 +627,15 @@ func sizedSettings(kindName string) []string {
 // unknown is the error for an entry that d asks for and no policy has.
 func (r rules) unknown(d parse.Definition, a asks) diag.Diagnostic {
 	field, what := schema.SettingName(a.path...), a.entry
-	known := r.names(d.Kind, a.entry)
+	known := r.names(a.kind, a.entry)
 	out := diag.Diagnostic{Code: codesOf(a.entry).unknown, File: d.File, Field: field}
 	if len(known) == 0 {
-		out.Summary = fmt.Sprintf("%q is %q, and no policy defines any %s for %s", field, a.name, what, d.Kind)
-		out.Hint = addPolicy(accepted(d.Kind)[0], a.entry, a.name)
+		out.Summary = fmt.Sprintf("%q is %q, and no policy defines any %s for %s", field, a.name, what, a.kind)
+		out.Hint = addPolicy(accepted(a.kind)[0], a.entry, a.name)
 		return out
 	}
-	out.Summary = fmt.Sprintf("%q is %q, which no policy defines for %s", field, a.name, d.Kind)
-	out.Hint = theKnown(d.Kind, a.entry, known)
+	out.Summary = fmt.Sprintf("%q is %q, which no policy defines for %s", field, a.name, a.kind)
+	out.Hint = theKnown(a.kind, a.entry, known)
 	return out
 }
 
@@ -794,7 +824,7 @@ func checkWhen(file, at string, fields []schema.Field, e entry, given map[string
 				is = v.Value
 			}
 			known = known && is != nil // else there is an error for the other one already
-			if is == f.When.Is {
+			if is != nil && f.When.Counts(is) {
 				counts = append(counts, env)
 			}
 		}
@@ -804,8 +834,8 @@ func checkWhen(file, at string, fields []schema.Field, e entry, given map[string
 			if set && known {
 				ds = append(ds, diag.Diagnostic{
 					Code: diag.CodePolicyEntryUnused, File: file, Field: field,
-					Summary: fmt.Sprintf("%q does nothing: it is only for where %s is %s, and that is in no environment", field, f.When.Setting, f.When.Is),
-					Hint:    fmt.Sprintf("remove it, or set %s to %s", f.When.Setting, f.When.Is),
+					Summary: fmt.Sprintf("%q does nothing: it is only for where %s, and that is in no environment", field, f.When),
+					Hint:    fmt.Sprintf("remove it, or set %s to %s", f.When.Setting, strings.Join(valuesOf(fields, *f.When), " or ")),
 				})
 			}
 			continue
@@ -817,11 +847,16 @@ func checkWhen(file, at string, fields []schema.Field, e entry, given map[string
 			counts = nil
 		}
 		for _, d := range checkComplete(diag.CodePolicyEntryIncomplete, file, field, values, counts) {
-			d.Summary += fmt.Sprintf(". It needs one where %s is %s", f.When.Setting, f.When.Is)
+			d.Summary += fmt.Sprintf(". It needs one where %s", f.When)
 			ds = append(ds, d)
 		}
 	}
 	return ds
+}
+
+// valuesOf is the values of the other setting with which one counts.
+func valuesOf(fields []schema.Field, w schema.When) []string {
+	return slices.DeleteFunc(slices.Clone(fieldIn(fields, w.Setting).Choices), func(c string) bool { return !w.Counts(c) })
 }
 
 // checkDefaults checks that a policy has each entry that a default names.

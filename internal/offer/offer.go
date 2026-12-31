@@ -116,12 +116,17 @@ const (
 	// a deployment never have it, as they run in the pipeline, and nor does a module of the user's,
 	// which could put the value in Terraform's state.
 	Secret Capability = "secret"
+	// SendsEvents: the consumer has what sends events to a bus as a definition describes them
+	// (DD-64). A function has not, as its own code would send.
+	SendsEvents Capability = "sends-events"
+	// GetsEvents: the consumer can be what a bus puts events in, as a queue can (DD-64).
+	GetsEvents Capability = "gets-events"
 )
 
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret:
+	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents, GetsEvents:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))
@@ -415,6 +420,9 @@ type Domain struct {
 	// Proof is the name of the record that proves a certificate for Name, once that record is
 	// there. A certificate can only be waited for after it.
 	Proof Value
+	// Sites is there once every site of the same zone has its address record. What AWS refuses until
+	// the name above it has an address waits for this (DomainUse.AddressAbove). Its value means nothing.
+	Sites Value
 }
 
 // DomainUse is what a full name has to be for a kind that can have one.
@@ -422,6 +430,11 @@ type DomainUse struct {
 	What      string // what the name is for, in words: a login name
 	MaxLength int    // the longest full name
 	Partition string // the only partition of AWS where it can be made, or empty for any
+	// Site is whether people open the name itself, as a site. It then has an address for IPv6 too,
+	// and a name inside it that needs an address above it waits for the record.
+	Site bool
+	// AddressAbove is whether AWS refuses the name until the name above it has an A record.
+	AddressAbove bool
 }
 
 // DomainEffect is a domain name for the consumer.
@@ -503,6 +516,9 @@ func (e Effect) Valid() error {
 	case e.domain != nil:
 		if err := e.domain.Name.Valid(); err != nil {
 			return fmt.Errorf("domain name: %w", err)
+		}
+		if err := e.domain.Sites.Valid(); err != nil {
+			return fmt.Errorf("domain name, what to wait for: %w", err)
 		}
 		if err := e.domain.Proof.Valid(); err != nil {
 			return fmt.Errorf("proof of a domain name: %w", err)
@@ -588,7 +604,7 @@ func (e Effect) RenderWith(refFn, consumer func(output, suffix string) string) (
 		return Rendered{access: slices.Clone(e.access)}, nil
 	}
 	if d, ok := e.Domain(); ok {
-		return Rendered{domain: &RenderedDomain{Name: d.Name.Render(refFn), Proof: d.Proof.Render(refFn)}}, nil
+		return Rendered{domain: &RenderedDomain{Name: d.Name.Render(refFn), Proof: d.Proof.Render(refFn), Sites: d.Sites.Render(refFn)}}, nil
 	}
 	if d, ok := e.Document(); ok {
 		return Rendered{document: &RenderedDocument{JSON: refFn(d.Output, ""), Actions: d.Actions, Size: d.Size}}, nil
@@ -624,7 +640,7 @@ type RenderedDocument struct {
 }
 
 // RenderedDomain is Domain with plain strings.
-type RenderedDomain struct{ Name, Proof string }
+type RenderedDomain struct{ Name, Proof, Sites string }
 
 // RenderedPair is KeyValuePair with a plain string value. ValueLength is kept:
 // the size check runs on the unrendered text's declared bounds, since a

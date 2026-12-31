@@ -74,6 +74,11 @@ const (
 	// (environments.dev.region). An absent map stays absent.
 	MapType FieldType = "map"
 
+	// FreeType is a mapping that the kind reads by itself, such as the tests of a row. Parse checks
+	// only that it is a mapping, and that it has something in it. Text in it can have ${, so what
+	// puts it in Terraform has to escape that. Only a setting of an offer may be one.
+	FreeType FieldType = "free"
+
 	// StatementsType is a list of IAM policy statements for the deploy role, which
 	// internal/perm reads from the author's text and checks. Only a kind's own field
 	// may be one, not a nested one. The parsed value is a []perm.Statement.
@@ -319,7 +324,27 @@ type FieldError struct {
 }
 
 // When is the setting, and the value of it, for which another setting counts.
-type When struct{ Setting, Is string }
+type When struct {
+	Setting, Is string
+	// Not is in place of Is, for a setting that counts wherever the other one has any value but this.
+	Not string
+}
+
+// Counts reports whether the setting counts beside this value of the other one.
+func (w When) Counts(v any) bool {
+	if w.Not != "" {
+		return v != w.Not
+	}
+	return v == w.Is
+}
+
+// String is when the setting counts, in words.
+func (w When) String() string {
+	if w.Not != "" {
+		return w.Setting + " is not " + w.Not
+	}
+	return w.Setting + " is " + w.Is
+}
 
 // Fact is one thing that the README says of a definition: see kind.Catalogued.
 type Fact struct {
@@ -358,6 +383,17 @@ const PolicySuffix = "_policy"
 
 // PolicyField is the field with which a definition asks for what a policy has under block.
 func PolicyField(block string) string { return block + PolicySuffix }
+
+// EntryUse is an entry of the policy about another kind that a definition can ask for, because it
+// connects to one: how long to try to reach a bus, for each event that a table sends there.
+type EntryUse struct {
+	About string // that kind
+	Field Field  // the field that names the entry, one of the kind's ConnectionFields
+	Name  string // the entry, or empty if the definition names none
+	At    string // where the definition names it, such as connections.events[0].retry_policy
+	// To is where the module's input has the settings of the entry.
+	To []string
+}
 
 // EntryBlock is what a policy calls one of what f asks for: retention for the field
 // retention_policy. A default for it, and the settings that it comes to, have that name.

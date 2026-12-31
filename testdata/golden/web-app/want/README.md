@@ -4,7 +4,9 @@ Everything in this directory is deleted and rewritten by `rdk apply`.
 Edit the definitions in `rdk/` instead.
 
 If you have Lambdas, build them before deploying: run
-`go run ./rdk-managed/build` from anywhere in the module. The `build/`
+`go run ./rdk-managed/build` from anywhere in the module. In a repository
+without a `go.mod`, whose tables send events, run
+`go run rdk-managed/build/*.go` in its root instead. The `build/`
 directory holds the program's source files, and is generated too.
 
 ## Environments
@@ -224,6 +226,11 @@ rdk makes these by itself, in every environment:
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
   function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
   can reach sets nothing off, as it has no visits.
+- A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
+  (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
+  (`alarm.relay_errors`).
+- A queue that gets events from a bus has two: for records of events that did not reach it (`alarm.undelivered`), and for
+  events in 5 minutes that AWS could not leave a record of (`alarm.unrecorded`).
 
 An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
@@ -815,6 +822,11 @@ failed, as a new version may need what is not there yet:
 
 Each CDN serves the files of one bucket to everyone, over HTTPS. Its address ends in `cloudfront.net`. To
 find it, open **Distributions** in the CloudFront console, and look for the description.
+
+A CDN with a connection to a domain has a name there, in each environment that has the domain. The
+`cloudfront.net` address then redirects to the name, with the same path and query. While the CDN has deletion
+protection, a deployment can add a name, and cannot change or remove one: installed apps, and what a browser
+keeps for a site, belong to the address.
 
 A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.
 The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give

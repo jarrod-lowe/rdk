@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/cors"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -743,5 +744,94 @@ func TestTheReadmesPart(t *testing.T) {
 		if !reflect.DeepEqual(facts, want) {
 			t.Errorf("%s: %+v", name, facts)
 		}
+	}
+}
+
+// Functions keep AWS's own address, as one that answers the API cannot wait for its name. Whatever
+// has a login for tests gets the name, so that a deployment shows that it works.
+func TestWhichAddressAConnectionGives(t *testing.T) {
+	attrs := read(t, documentText("list GET /a"))
+	settings := map[string]any{callsSetting: []string{"list"}}
+	for name, tt := range map[string]struct {
+		consumer []offer.Capability
+		want     string
+	}{
+		"a function":       {function, "aws_url"},
+		"tests":            {theTests, "url"},
+		"tests in browser": {[]offer.Capability{offer.KeyValue, offer.OpensSite, offer.Principal, offer.TestLogin}, "url"},
+		"a custom module":  {[]offer.Capability{offer.Principal, offer.KeyValue, offer.Service}, "aws_url"},
+	} {
+		effects, err := New().Effects("core", attrs, settings, nil, tt.consumer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range effects {
+			if p, ok := e.Pair(); ok {
+				output, _, _ := p.Value.Ref()
+				got = append(got, p.Key+"="+output)
+				if most, _ := p.ValueLength.Max(); most < len("https://")+maxName {
+					t.Errorf("%s: a name can be longer than the %d characters that count", name, most)
+				}
+			}
+		}
+		if !slices.Equal(got, []string{"url=" + tt.want}) {
+			t.Errorf("%s: gets %v, want %s", name, got, tt.want)
+		}
+	}
+	// Another project's API publishes one address, which is all that is known of it here.
+	api, _ := New().API(attrs)
+	api.Theirs = true
+	effects, err := api.Effects("core", settings, function)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := effects[len(effects)-1].Pair(); !ok {
+		t.Error("no address")
+	} else if output, _, _ := p.Value.Ref(); output != "url" {
+		t.Errorf("another project's API gives %s", output)
+	}
+	if got := New().Publishable(attrs).Values[1]; got != (offer.PublishableValue{Name: "url", Output: "url"}) {
+		t.Errorf("%+v is published", got)
+	}
+	if got := New().Outputs(attrs); !slices.Equal(got, []string{"aws_url", "execution_arn", "url"}) {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestAnAPITakesOneDomainName(t *testing.T) {
+	if got := New().Capabilities(); !slices.Equal(got, []offer.Capability{offer.DomainName}) {
+		t.Errorf("%v", got)
+	}
+	// Any partition has a certificate for it, as it is in the API's own Region.
+	if got := New().DomainUse(); got != (offer.DomainUse{What: "a name for an API", MaxLength: 64}) {
+		t.Errorf("%+v", got)
+	}
+	render := func(target string) offer.Rendered {
+		r, err := offer.DomainEffect(offer.Domain{Name: offer.RefTo("names", ""), Proof: offer.RefTo("proved", ""), Sites: offer.RefTo("sites", "")}).Render(func(output, _ string) string { return target + "." + output })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	got, err := New().ConnectionInputs([]offer.Rendered{render("main")})
+	if err != nil || !reflect.DeepEqual(got, map[string]any{"domain_name": "main.names", "domain_proved": "main.proved"}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if got, err := New().ConnectionInputs(nil); err != nil || len(got) != 0 {
+		t.Errorf("without a name: %v, %v", got, err)
+	}
+	pair, _ := offer.Pair("K", offer.Literal("v"), offer.Exactly(1)).Render(nil)
+	for name, effects := range map[string][]offer.Rendered{"two names": {render("main"), render("other")}, "a pair": {pair}} {
+		if _, err := New().ConnectionInputs(effects); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	main, other := emit.Connected{Target: "main"}, emit.Connected{Target: "other"}
+	if fe := New().CheckLinks([]emit.Connected{main}); fe != nil {
+		t.Errorf("one name: %+v", fe)
+	}
+	if fe := New().CheckLinks([]emit.Connected{main, other}); fe == nil || fe.Code != diag.CodeConnectionMultiple || fe.Field != "connections.other" || !strings.Contains(fe.Summary, `in "main" and in "other"`) {
+		t.Errorf("two names: %+v", fe)
 	}
 }

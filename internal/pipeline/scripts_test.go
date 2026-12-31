@@ -1203,7 +1203,7 @@ func TestBuildScript(t *testing.T) {
 	if code, out := s.run("build.sh"); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	mustContain(t, "calls", s.log(), "go run ./rdk-managed/build")
+	mustContain(t, "calls", s.log(), "go run rdk-managed/build/main.go")
 }
 
 // checkBootstrap sets up dev for check-bootstrap.sh: a good bootstrapped

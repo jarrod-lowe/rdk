@@ -340,6 +340,39 @@ environment, and which file says so.
 the definition of one, the deployment fails, and its versions are then paused. Put the definition
 back to turn them on again.
 
+### Lock new files for some days
+
+A lock stops everyone from deleting a file for good until its days are over: your functions, a deployment, and a script
+that is wrong. A policy says how long, by type of environment. Add this to `rdk/files.yaml`:
+
+```yaml
+lock:
+  keep-safe:
+    mode: { default: governance }
+    days: { default: 1, prod: 30 }
+```
+
+A bucket asks for it with `lock_policy: keep-safe`. With nothing said, the mode is `disabled`, and there is no lock.
+
+| `mode` | Who can delete a locked file for good |
+| --- | --- |
+| `disabled` | There is no lock |
+| `governance` | Only someone with the permission `s3:BypassGovernanceRetention`, who asks for the bypass. An administrator has it, and **the S3 console asks by itself** |
+| `compliance` | Nobody, not even the account's root user |
+
+- **S3 can never undo a lock for the bucket.** You can change the days, or go back to `disabled`, but only for files that are written
+  afterwards. The bucket can never have `versions: false` again.
+- **In `compliance` mode, check the days twice.** Nothing can shorten them for a file that is there, and the bucket cannot be deleted before
+  they are over.
+- **A plain delete still works.** It hides the file, and the locked version stays. In the S3 console, **Show versions** has it.
+- **Only new files are locked**, and the lock is for the whole bucket. Keep files that must go sooner in a bucket of their own.
+- **Old versions stay until their lock ends**, even if a retention has fewer days. `rdk apply` warns of that.
+- **Sign a checksum into upload links.** A bucket with a lock refuses every upload without a `Content-MD5` or an
+  `x-amz-checksum-` header, also of a part of a file. So links that work today can stop working when a bucket gets a lock.
+  The AWS SDKs send one with an ordinary upload.
+
+The plan in the pull request warns of a new lock, of `compliance` with its days, and of a lock that goes or gets weaker.
+
 ### Let a function only add files
 
 A connection can be for one folder, and a function can have several for one bucket, as in
@@ -521,7 +554,7 @@ link that still works.
 
 ## Show a bucket's files as a website
 
-A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`. `rdk/site.yaml` makes one:
+A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`, or from [a name of your own](#give-the-site-a-name-of-your-own). `rdk/site.yaml` makes one:
 
 ```yaml
 kind: cdn
@@ -550,6 +583,38 @@ served_by: site
 - **To put a web app in the bucket,** [name the bucket in the app](#publish-it). The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
   too, as `url`.
 - A bucket whose storage is `glacier-instant` cannot have a CDN, as each read costs much more there.
+
+### Give the site a name of your own
+
+A site can be at `app.example.com`, or at `example.com` itself. A `dns-zone` holds the domain, and the deployment file says what it is in each
+environment, both [as for a login page](#log-in-at-a-name-of-your-own). The CDN asks the zone for one name, in `rdk/site.yaml`:
+
+```yaml
+connections:
+  public: [{ name: app }]
+```
+
+- **The full name** is the name, a dot and the domain. For the domain itself, add `names: { app: example.com }` to the zone's entry in the deployment file.
+  It can have 64 characters at most.
+- **rdk makes the certificate, the record that proves it, and the address records,** for IPv4 and IPv6. Browsers need TLS 1.2 or newer.
+- **The `cloudfront.net` address stays, and redirects to the name,** with the same path and query. The CDN's `url`, which other projects and the
+  browser tests get, is the name.
+- **Logins can be right inside the site's name,** such as `login.example.com` for a site at `example.com`. If both ask the same `dns-zone`, one deployment makes
+  them in the right order.
+- **An administrator runs `bootstrap.sh` first,** and `dns-roles.sh` too for `by-role`, as for every new name.
+
+**To add a name to a site that people use,** first let the new address in wherever the old one is written down: the `cors_origins` of an API or a bucket, and
+the `return_to` and `log_out_to` of a login client. Deploy that, and then add the name. For about 5 minutes the old address already redirects, and the new one does
+not work yet. It can take longer for somebody who tried the name before it was there. The plan warns of this.
+
+**To change or remove a name takes two deployments,** as installed apps, and what they keep on a device, belong to the address:
+
+1. Set `deletion_protection: false` in the CDN's definition, and deploy.
+2. Change the name, or remove the connection, and deploy again.
+
+The pipeline stops if you start with the second step. If you remove the name, the deployment will probably fail at its end, after 20 minutes or more, as AWS
+holds on to the certificate for up to about an hour. The site is fine: run the job again later, and it deletes the certificate. Nobody can use the site while a name changes, which takes some minutes. A zone can become `none` only after
+the connection is gone and that is deployed.
 
 ### What a website costs
 
@@ -611,7 +676,7 @@ description: Accounts, threads and messages
   table by hand, and wait for up to an hour.
 - **An administrator can get rows back**, from any second of the [last 35 days](#what-a-tables-backups-keep), unless a policy says
   otherwise.
-- **It has no indexes or streams yet.**
+- **It has no indexes yet.** It has a stream only while it [sends events](#send-events-from-a-table).
 
 ### Who may use which rows
 
@@ -842,7 +907,8 @@ you need is copied back.
    aws dynamodb put-item --table-name "$table" --item file:///dev/stdin <<<"$row"
    ```
 
-   **The last command replaces the whole row in the table that is in use**, with whatever was changed in it since.
+   **The last command replaces the whole row in the table that is in use**, with whatever was changed in it since. If the table
+   [sends events](#send-events-from-a-table), this can send one, as for any other change.
 
 5. If you keep the restored table, turn on expiry. **DynamoDB then deletes the rows in it that have expired**, so copy those
    that you need first. `ttl` is the name in the table's `expiry`:
@@ -1288,11 +1354,38 @@ It is the same field as [for a bucket](#let-a-web-page-use-a-bucket), with the s
   make calls for that long.
 - **A call that a role signs needs more headers,** such as `x-amz-date`. A page can make such a call only if the document has them as parameters.
 
+### Give an API a name of its own
+
+An API can answer at `api.example.com` as well as at the address that AWS gives it. A zone holds the domain, and the deployment file says what
+that is in each environment: see [how a login gets its name](#log-in-at-a-name-of-your-own). The API asks the zone for a name:
+
+```yaml
+connections:
+  public: [{ name: api }]
+```
+
+- **AWS's own address stays open,** with the same checks, limits and log. So adding a name breaks nobody's calls.
+- **The project's functions go on calling AWS's address,** as it works also while the name is being made or changed. A module of yours that connects
+  to the API gets that address too. The tests after a deployment use the name, and so does the `url` that
+  [other projects find](#let-another-project-find-an-address).
+- **An API has one name, and a name is for one API.** It is the whole host, with no path before those of your calls. It can have 64 characters.
+- **The first name in an account needs a role of AWS's own,** `AWSServiceRoleForAPIGateway`. `bootstrap.sh` looks for it, and asks before it makes it.
+- **Changing or removing a name stops the old one at once,** and a new one takes some minutes to work. Pages and other projects that have the old
+  name fail until they get the new address. Other projects get it when they are deployed again. The plan warns, and nothing stops the change. AWS's address works throughout.
+- **Do not cancel a deployment that makes or changes a name.** The next one can fail, as AWS has something that Terraform does not know: see `ApiMapping key already exists` in
+  [the list of errors](docs/errors.md#messages-from-the-generated-scripts).
+- **A web page has to be told of the new address.** `cors_origins` lists pages and not APIs, so it stays as it is. For a site that rdk publishes, change
+  the address in `settings_allowed_addresses`.
+- **Whoever signs requests signs for the name,** as the host is part of a signature. The Region is not in the name, so a program has to know it.
+- **The log says which address was called,** as `domainName`. So you can see who still uses the other one.
+- **Make no other certificate for the same name in that Region,** and that includes one with a `*`. AWS advises against two.
+- **For now a name has only an IPv4 address.**
+
 ### Floods, and the log
 
 An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go
 somewhat over it. There is always a log, kept for 30 days. For each request it has the time, the method, the call as your document
-writes it, the status, how long it took, the role and its session, or the person's ID in the user pool and the app's (`sub` and `client`), and the address it came from.
+writes it, the status, how long it took, the role and its session, or the person's ID in the user pool and the app's (`sub` and `client`), the address it came from, and the host name that it was sent to.
 It never has a token, nor the path or the query as sent. A policy can change the numbers by type of environment, as in `rdk/apis.yaml`:
 
 ```yaml
@@ -1537,7 +1630,7 @@ connection, a request to listen, a check, or a message in or out. A page that is
 
 ## Keep events on a bus
 
-An event bus takes events from whatever sends them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
+An event bus takes events from tables, gives them to the queues that ask for them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
 Bus of Amazon EventBridge:
 
 ```yaml
@@ -1546,8 +1639,7 @@ name: events
 description: What happens in the shop
 ```
 
-**This is only the first part.** The bus is made and protected, and nothing in rdk sends to it or listens to it yet. Tables that send events and queues that get
-them come in later versions. They need no other bootstrap, as the roles have the permissions already.
+Tables [send events to it](#send-events-from-a-table), and queues [get them](#get-events-in-a-queue). The bus does not list either.
 
 - **It keeps each event for 14 days,** if no policy says otherwise.
 - **The name in AWS** is `<project>-<environment>-<name>`. A new name makes a new bus, without the events of the old one.
@@ -1576,7 +1668,186 @@ defaults:
 ```
 
 - **`days`** is 1 to 365. A bus can ask for its own with `retention_policy: short`. With fewer days, AWS deletes the events that are older.
-- **`keep_trying_minutes`** is 1 to 1,440, which is a day. It is for the tables and queues that will connect to a bus, and does nothing yet.
+- **`keep_trying_minutes`** is 1 to 1,440, which is a day. It is for the way from a [table](#send-events-from-a-table) to the bus, and
+  for the way from the bus to a [queue](#get-events-in-a-queue).
+
+### Send events from a table
+
+A table that connects to a bus sends it an event when a row changes. This is `rdk/orders.yaml`:
+
+```yaml
+kind: dynamodb-table
+name: orders
+description: Orders and their items
+connections:
+  events:
+    - event: order-needs-review
+      on: [changed]
+      filter: # pick out the changes that could matter
+        new:
+          discountCode: [{ exists: true }]
+          delivery:
+            country: [NZ]
+          tags: [{ has_item: express }]
+      refine: # narrow them down with closer tests
+        changed: [orderTotal]
+        new:
+          orderTotal: [{ above: 100 }]
+          delivery:
+            notes: [{ contains_text: Fragile }]
+      reshape: # write the event
+        orderId: ${new.orderId}
+        country: ${new.delivery.country}
+        total:
+          now: ${new.orderTotal}
+          was: ${old.orderTotal}
+```
+
+When the total of such an order goes from 80 to 250, the bus gets this, and nothing else of the row:
+
+```json
+{ "country": "NZ", "orderId": "1001", "total": { "now": 250, "was": 80 } }
+```
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `event` | Required | The event's name. Only one entry on a bus can use it |
+| `on` | `[added]` | Any of `added`, `changed`, `removed` and `expired` |
+| `filter` | Every row | Simple tests. AWS does them, and what they drop costs nothing |
+| `refine` | No more tests | Closer tests, on the changes that `filter` lets through. A small function of rdk's, the relay, does them |
+| `reshape` | Required | What the event looks like |
+| `retry_policy` | The default policy's | How long to keep trying to reach the bus |
+| `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All the events of a table share one |
+
+There are two copies of a row. `new` is after the change, and `old` is before it. A row that is `added` has only `new`, and one that is `removed` or `expired`
+has only `old`. These are the tests, on any field, also one inside another:
+
+| Test | `filter` | `refine` |
+| --- | --- | --- |
+| A plain value, `starts_with`, `ends_with` or `not` | Yes | Yes |
+| `has_item`: a list or set has this item | Yes | Yes |
+| `exists` | For text, numbers and true or false | For anything |
+| `changed`: any one of these fields changed | No | Yes |
+| `above`, `at_least`, `below`, `at_most` | No | Yes |
+| `contains_text` | No | Yes |
+| `matches`, with a `*` anywhere, such as `A#*#LOG` | No | Yes |
+
+- **Every field must pass, and any one item in a field's list is enough.** So `country: [NZ, AU]` is for either. A range is one item: `{ above: 10, below: 20 }`.
+- **`not` is for a field that is there, with a value of the same type.** `status: [{ not: closed }]` leaves out a row without a `status`.
+- **Give each event a `filter` if you can.** Without one the relay runs for every change of that sort, and `rdk apply` warns of it.
+- **A reference is the whole value,** and keeps its type. Any other value is fixed, such as `source: shop`. There are no calculations.
+- **A field that the row doesn't have is left out.** The relay's log says which event and field, and never what is in a row.
+- **An event can arrive twice, and events can arrive in any order.** Each has the same ID each time.
+- **`expired` can come late,** as AWS can take days to delete a row whose time is over.
+- **An event is at most 1,000,000 bytes.** A larger one is not sent. A note of where it was goes to the queue of unsent events, with an alarm.
+- **Rows that are there already give no events** until something changes them. A changed filter takes a minute or so to hold.
+
+rdk makes the relay, its two queues and its alarms with the table, and turns on the table's stream. That does not replace the table. `go run rdk-managed/build/*.go`
+builds the relay, and the pipeline does so by itself. A project with no Go code of its own needs no `go.mod` for it.
+
+### When an event can't be sent
+
+If the bus does not take an event, it waits in the queue `<table>-waiting`. The relay tries again after 1, 5, 15 and 60 minutes, and then each hour. After
+`keep_trying_minutes` it goes to `<table>-unsent`, which keeps it for 14 days, and an alarm goes off. Once the cause is gone, `rdk-managed/README.md` has the
+command that sends them again.
+
+- **The relay must not stand still for a day.** AWS keeps a change in the table's stream for 24 hours, and one that the relay has not read by then gives no event.
+  The alarm goes off after 15 minutes.
+- **Before you take a table's last event away,** see that both queues are empty. They go with it, and so do the changes that the relay has not read yet.
+
+It costs about US$0.75 a month for each table that sends, mostly for the alarms. A million events of 1 KB cost about US$0.30 for the bus, and a few cents to US$0.20
+for the relay.
+
+### Get events in a queue
+
+A queue connects to the same bus, and names the events that it wants. This is `rdk/reviews.yaml`:
+
+```yaml
+kind: queue
+name: reviews
+description: Orders that a person should look at
+function: review
+message: { type: OrderToReview }
+connections:
+  events:
+    - events: [order-needs-review]
+      filter: # which events this queue gets
+        total:
+          now: [{ above: 200 }]
+```
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `events` | Required | The names of the events that it wants. A table has to send each of them to the bus |
+| `filter` | All of them | Tests on the fields of the event, as `reshape` wrote it, so without `new` or `old`. AWS does them |
+| `retry_policy` | The default policy's | How long AWS keeps trying to put an event in the queue |
+| `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All the entries of a queue share one |
+
+The tests are a plain value, `starts_with`, `ends_with`, `not`, `exists`, `has_item`, `above`, `at_least`, `below` and `at_most`. As for a table, every field must
+pass, and any one item in a field's list is enough. A field inside another is written the same way, as `total` is above.
+
+- **`rdk apply` refuses** an event that nothing sends, a field that the event does not have, a test that can never pass, such as `above` on a fixed text, and
+  a filter that is over 4,096 bytes for AWS.
+- **One filter is for all the events of its entry,** so each of them needs all its fields. Give an event with other fields an entry of its own. An event can be in only
+  one entry of a queue, and a queue can have 10 entries. Add a new entry at the end: AWS sees the others as changed when their places change.
+- **A list in the event passes if any item does,** also for a plain value. If two fields are tested inside the items of a list, one item has to pass both.
+- **`not` passes a value of any other type too,** and needs the field to be there. `exists` does not see an empty list, or a field that only has others in it.
+- **AWS compares numbers up to 9,007,199,254,740,992.** A larger number, or one with more than about 16 digits, passes no number test. Test it in the
+  table's `refine`, which compares all digits. Send an ID as a text.
+- **A queue gets events from the time that it connects,** and not older ones. With a new table, bus and queue, the table sends its first event only once the queue is ready.
+- **A filter can change 24 times in 24 hours,** which is AWS's limit.
+
+The function gets the message as from any queue, and `m.Body` is your type with the event's fields. In `handlers/review/`, this is `order_to_review_type.go`:
+
+```go
+package review
+
+type OrderToReview struct {
+	OrderID string `json:"orderId"`
+	Country string `json:"country"`
+	Total   struct {
+		Now float64 `json:"now"`
+		Was float64 `json:"was"`
+	} `json:"total"`
+}
+```
+
+Four more values say where the message came from, as here in `reviews_queue.go`:
+
+```go
+package review
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/acme/notes/rdk-managed/queue"
+)
+
+func (h *Handler) Reviews(ctx context.Context, m queue.Message[OrderToReview]) error {
+	slog.InfoContext(ctx, "to review", "event", m.Event, "change", m.Change, "id", m.EventID, "happened", m.HappenedAt)
+	return nil
+}
+```
+
+| Value | What it is |
+| --- | --- |
+| `m.Event` | The event's name, for a queue that takes several |
+| `m.Change` | `added`, `changed`, `removed` or `expired` |
+| `m.EventID` | The same each time that this event arrives, so that your code can spot a repeat. `m.ID` is not |
+| `m.HappenedAt` | When the row changed |
+
+All four are empty in a message that was sent to the queue in another way, such as by a function. rdk does not compare your type with the event's `reshape`, so
+change them together. A queue without a function can connect too, and then only holds the events.
+
+**If an event can't reach the queue,** AWS tries for `keep_trying_minutes`. Then a record of it goes to the queue `<queue>-undelivered`, for 14 days, and an alarm goes
+off. The record has the event's ID and not what is in it. The event itself is still on the bus, and `rdk-managed/README.md` has the commands that send it again. A
+second alarm goes off if AWS cannot write the record. If your function fails on a message, that is as for [any queue](#when-a-message-fails).
+
+It costs US$0.20 a month for the two alarms, and US$0.10 more for each entry after the first.
+
+**When you run Terraform yourself:** AWS makes and deletes one subscriber of a bus at a time. For a change that takes one away and makes or changes another, run
+`terraform apply -parallelism=1`. The pipeline does so by itself.
 
 ### Delete an event bus
 
@@ -1677,25 +1948,26 @@ environments:
 | --- | --- | --- |
 | `route53` | A public zone of Route 53 in the environment's own account | `domain`. `zone_id` too, if the account has several zones of that name |
 | `by-role` | A zone of Route 53 that is reached through two roles, usually in another account | `domain`, `read_role` and `write_role`. `zone_id` too, if you made the roles yourself |
-| `none` | No domain. Cognito's address stays, and `rdk apply` says so each time | Nothing |
+| `none` | No domain. AWS's own address stays, and `rdk apply` says so each time | Nothing |
 
 - **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
   does not fit, add `names: { login: signin.example.com }` to the zone's entry.
 - **rdk makes the certificate, the record that proves it, and the address record.** It never makes, changes or deletes the zone.
-- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. Add
-  one yourself.
+- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. If
+  [a site of the project](#give-the-site-a-name-of-your-own) has that name, from the same `dns-zone`, the deployment makes its record first. Otherwise add one yourself.
 - **Choose the name before people have passkeys.** A passkey made at one address does not work at another. Cognito's address goes
   on working beside the new name, for passwords.
 - **A record that exists already is never taken over.** The deployment stops. Find out whose it is, as another project may use it, and
   choose another name if so.
 - **The plan uses the `read_role`, and a deployment the `write_role`,** so they cannot be the same role. Terraform asks for a session with
   the write role that can change only this environment's names.
-- **A name can be used once,** and none can be inside another, such as `a.login.example.com` beside `login.example.com`.
+- **A name can be used once,** in all environments together. One name can be inside another: production can have `example.com`, and development
+  `dev.example.com`, in one zone or in two.
 - **To change or remove a name,** change the files and run `rdk apply`. An administrator then runs `bootstrap.sh`, and `dns-roles.sh` too for
   `by-role`, which let the pipeline use the new name, and the old one while it has a record. Deploy, and run them
   again to drop the old name. While the pool has deletion protection the pipeline stops such a change, as people's passkeys go with the name.
 - **To remove a zone,** first remove the connections to it, and deploy. Then remove its definition, and its entries in the deployment
-  file. The other order fails, as Terraform needs the zone to delete the records in it.
+  file. The other order fails, as Terraform needs the zone to delete the records in it. The type can become `none` only after the connections are gone too.
 
 ### What each app has to do
 
@@ -1966,6 +2238,7 @@ func TestCoreGetThreadAnswers(t *testing.T) {
 
 - **The pipeline runs them after it has deployed each environment.** If they fail in `dev` or `stage`, production is not deployed. In
   production a failure undoes nothing, and marks the run as failed.
+- **They wait for up to two minutes** for new permissions, and for a new [name of an API](#give-an-api-a-name-of-its-own), which AWS's servers do not all know at once.
 - **The tests that rdk writes** check two things of each call: a signed request reaches the function and does not make it fail, and AWS refuses
   one that is not signed. A call that is not written yet, and answers 501, passes. For [an open call](#open-a-route-on-purpose) there is one
   test: a request that nobody signed gets an answer.
@@ -2361,7 +2634,7 @@ Then run the deployment again.
 
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API, queue, CDN and `live-updates` by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue, CDN, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -2371,6 +2644,8 @@ of each has names and numbers only.
 | A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
 | A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
+| A table that sends events | An event was not sent, events have waited 15 minutes for the bus, the relay is 15 minutes behind, or it crashes |
+| A queue that gets events | An event did not reach the queue, or AWS could not even leave a record of one |
 
 - **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
   sends nothing new, until that queue is empty again. A new alarm also sends one that says OK, which can take longer for the one
@@ -2435,7 +2710,8 @@ alarms:
 ```
 
 A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
-minutes. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
+minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
+a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
 default waits, that is so for the default 15 minutes until a function's `timeout_seconds` is 180. From there, give the queue a higher
@@ -2511,7 +2787,7 @@ its definition:
 | APIs | Calls, answers in the 500s, the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
 | Queues | Messages that wait, the age of the oldest, messages that were set aside |
-| Tables | Reads and writes, and those refused for lack of capacity |
+| Tables | Reads and writes, and those refused for lack of capacity. For one that sends events, its relay is with the functions, and its unsent events with the queues |
 
 - **There is nothing to keep up to date.** What you add to the project is on the page after the same deployment.
 - **To open it,** see "Dashboard" in `rdk-managed/README.md`, which has its name in each environment.
@@ -2581,7 +2857,7 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   you can check that it is an address.
 - **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn`, a `live-updates` or a module of your own. A bucket,
   a table, a function, a secret and an AI model belong to their own project.
-- **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` and
+- **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` (at its [own name](#give-an-api-a-name-of-its-own) if it has one) and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
   pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. For a test
   login with `used_by_projects` it also publishes `<login>-test-login`, which is all that [the other project's tests](#log-in-with-another-projects-user-pool) need, or `off`. A CDN publishes `url`, and a

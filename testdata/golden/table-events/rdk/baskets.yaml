@@ -1,0 +1,4 @@
+# It sends nothing, so it has no stream.
+kind: dynamodb-table
+name: baskets
+description: What people are about to buy

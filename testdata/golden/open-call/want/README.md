@@ -4,7 +4,9 @@ Everything in this directory is deleted and rewritten by `rdk apply`.
 Edit the definitions in `rdk/` instead.
 
 If you have Lambdas, build them before deploying: run
-`go run ./rdk-managed/build` from anywhere in the module. The `build/`
+`go run ./rdk-managed/build` from anywhere in the module. In a repository
+without a `go.mod`, whose tables send events, run
+`go run rdk-managed/build/*.go` in its root instead. The `build/`
 directory holds the program's source files, and is generated too.
 
 ## Environments
@@ -224,6 +226,11 @@ rdk makes these by itself, in every environment:
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
   function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
   can reach sets nothing off, as it has no visits.
+- A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
+  (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
+  (`alarm.relay_errors`).
+- A queue that gets events from a bus has two: for records of events that did not reach it (`alarm.undelivered`), and for
+  events in 5 minutes that AWS could not leave a record of (`alarm.unrecorded`).
 
 An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
@@ -698,8 +705,10 @@ instead, with an access token of the user pool that has the scope. **Anyone can 
 as open**, up to a limit of its own, and nobody is checked. `GET /openapi.json` is open too: it
 answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json` has too.
 The log says for each request when, which call, the answer's status, how long it took, the role
-and its session, or the ID of the person and of the app, and the address it came from. It has no path or
-query as sent, and no token.
+and its session, or the ID of the person and of the app, the address it came from and the host name
+that it was sent to. It has no path or query as sent, and no token.
+
+An API with a domain name answers at AWS's own address too, which its functions use.
 
 ### core API
 

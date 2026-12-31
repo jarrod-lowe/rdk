@@ -113,6 +113,17 @@ func (f *fakeTables) call(action string, in jsonMap) (jsonMap, string) {
 		if says {
 			table["DeletionProtectionEnabled"] = protect
 		}
+		if stream, ok := in["StreamSpecification"].(jsonMap); ok {
+			on := stream["StreamEnabled"] == true
+			if _, is := table["LatestStreamArn"]; is == on {
+				return refuse("the stream is so already")
+			}
+			delete(table, "StreamSpecification")
+			delete(table, "LatestStreamArn")
+			if on {
+				table["StreamSpecification"], table["LatestStreamArn"], table["LatestStreamLabel"] = stream, table["TableArn"].(string)+"/stream/2027-01-01T00:00:00.000", "2027-01-01T00:00:00.000"
+			}
+		}
 		if in["BillingMode"] != nil || in["ProvisionedThroughput"] != nil || in["OnDemandThroughput"] != nil {
 			if text := f.pay(table, in); text != "" {
 				return refuse(text)
@@ -224,6 +235,9 @@ func (f *fakeTables) pay(table, in jsonMap) string {
 	return ""
 }
 
+const relayNamesInput = `{"function": "demo-dev-main-relay", "role": "demo-dev-main-relay", "log_group": "/demo/dev/main/relay", "waiting": "demo-dev-main-waiting", "unsent": "demo-dev-main-unsent",
+"unsent_alarm": "demo-dev-main-unsent", "waiting_alarm": "demo-dev-main-waiting", "behind_alarm": "demo-dev-main-behind", "errors_alarm": "demo-dev-main-relay-errors"}`
+
 // The table that rdk's module makes, through all the changes that a definition or a policy
 // can bring: each is made in place, in one apply, with nothing left to change after it. So are
 // the backups, on, off and for another number of days. A key's name needs a new table, which deletion protection stops.
@@ -241,6 +255,7 @@ func TestATableThroughItsChanges(t *testing.T) {
 		want           string // the change that DynamoDB got, or part of it
 		refused        string // what it says, if it refuses
 		replaced       bool   // it is another table afterwards
+		only           bool   // the table alone, and not the relay, which nothing here answers for
 	}
 	steps := []step{
 		{name: "new", capacity: `{}`, want: `"BillingMode":"PAY_PER_REQUEST","DeletionProtectionEnabled":true,"OnDemandThroughput":{"MaxReadRequestUnits":12000,"MaxWriteRequestUnits":4000}`},
@@ -255,6 +270,9 @@ func TestATableThroughItsChanges(t *testing.T) {
 		{name: "another name for expiry", capacity: small, input: "expiry", value: `"expires_at"`, refused: "active on a different AttributeName"},
 		{name: "another name for expiry, once someone turned it off", capacity: small, input: "expiry", value: `"expires_at"`, want: `"AttributeName":"expires_at","Enabled":true`},
 		{name: "another partition key", capacity: small, input: "partition_key", value: `"ID"`, refused: "protected against deletion"},
+		{name: "events", capacity: small, input: "relay", only: true, value: `{"events": ["events/x"], "filters": [], "zip_path": "${path.module}/relay.zip"}`,
+			want: `{"StreamSpecification":{"StreamEnabled":true,"StreamViewType":"NEW_AND_OLD_IMAGES"}}`},
+		{name: "no events any more", capacity: small, input: "relay", only: true, value: `null`, want: `{"StreamSpecification":{"StreamEnabled":false}}`},
 		{name: "no protection, and another ceiling", capacity: oneLimit, input: "deletion_protection", value: `false`, refused: "must be the only operation"},
 		{name: "no protection", capacity: small, input: "deletion_protection", value: `false`, want: `{"DeletionProtectionEnabled":false}`},
 		{name: "no backups any more", capacity: small, input: "backup", value: `{"days": "none"}`, want: `"PointInTimeRecoveryEnabled":false`},
@@ -267,7 +285,8 @@ func TestATableThroughItsChanges(t *testing.T) {
 	if err := os.CopyFS(filepath.Join(dir, "table"), dynamodbtable.New().ModuleFS()); err != nil {
 		t.Fatal(err)
 	}
-	inputs := map[string]string{"source": `"./table"`, "name": `"demo-dev-main"`, "description": `"Rows"`, "partition_key": `"PK"`, "sort_key": `"SK"`, "expiry": `"ttl"`}
+	writeFiles(t, dir, map[string]string{"relay.zip": "not really a zip"})
+	inputs := map[string]string{"relay_names": relayNamesInput, "source": `"./table"`, "name": `"demo-dev-main"`, "description": `"Rows"`, "partition_key": `"PK"`, "sort_key": `"SK"`, "expiry": `"ttl"`}
 	write := func() {
 		b, err := json.Marshal(func() map[string]json.RawMessage {
 			out := map[string]json.RawMessage{}
@@ -297,7 +316,16 @@ func TestATableThroughItsChanges(t *testing.T) {
 		if i == 0 {
 			initTerraform(t, tf, dir)
 		}
-		out, err := terraformAt(server.URL, tf, dir, "apply", "-input=false", "-no-color", "-auto-approve")
+		var target []string
+		if s.only {
+			// The whole plan first: the table is not replaced, and a stream that is not there yet stops nothing.
+			out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color")
+			if err != nil || !strings.Contains(out, "1 to change, 0 to destroy") {
+				t.Errorf("%s: want the table changed in place: %v\n%s", s.name, err, out)
+			}
+			target = []string{"-target=module.main.aws_dynamodb_table.this"}
+		}
+		out, err := terraformAt(server.URL, tf, dir, append([]string{"apply", "-input=false", "-no-color", "-auto-approve"}, target...)...)
 		calls, other := fake.seen()
 		if len(other) > 0 {
 			t.Fatalf("%s: the provider asked for %v, which the deploy roles may lack too", s.name, other)
@@ -325,7 +353,7 @@ func TestATableThroughItsChanges(t *testing.T) {
 		if i > 0 && !strings.Contains(out, done) {
 			t.Errorf("%s: want %s:\n%s", s.name, done, out)
 		}
-		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
+		if out, err := terraformAt(server.URL, tf, dir, append([]string{"plan", "-input=false", "-no-color", "-detailed-exitcode"}, target...)...); err != nil {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
 	}

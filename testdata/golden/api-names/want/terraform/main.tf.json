@@ -1,0 +1,215 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "core": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "The notes, for people and for the nightly count",
+      "document_function": "notes",
+      "domain_name": "${module.main.names[\"api\"]}",
+      "domain_proved": "${module.main.proved[\"api\"]}",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "functions": {
+        "notes": "${module.notes.function_arn}",
+        "reports": "${module.reports.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"core\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"core\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "pools": {
+        "people": {
+          "client_ids": "${module.people.client_ids}",
+          "issuer": "${module.people.issuer}",
+          "test_client_ids": "${module.people.test_client_ids}"
+        }
+      },
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "routes": {
+        "GET /v1/notes": {
+          "authorization": "JWT",
+          "function": "notes",
+          "pool": "people",
+          "scope": "${module.people.scopes[\"api\"]}"
+        },
+        "GET /v1/notes/count": {
+          "authorization": "AWS_IAM",
+          "function": "reports"
+        }
+      },
+      "source": "./modules/http-api"
+    },
+    "main": {
+      "addresses": {
+        "api": "${module.core.domain_address}",
+        "login": "${module.people.domain_address}"
+      },
+      "asked": [
+        "api",
+        "login"
+      ],
+      "proofs": {
+        "api": "${module.core.domain_proof}",
+        "login": "${module.people.domain_proof}"
+      },
+      "providers": {
+        "aws": "aws.dns_main"
+      },
+      "site_addresses": {},
+      "source": "./modules/dns-zone",
+      "zone": "${var.deployment.dns_zones[\"main\"]}"
+    },
+    "notes": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Answers the calls of people who log in",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"notes\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"notes\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"notes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"notes\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/notes.zip"
+    },
+    "people": {
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://notes.example.com/"
+          ],
+          "return_to": [
+            "https://notes.example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Everyone who can use the notes",
+      "domain_after": "${module.main.sites}",
+      "domain_name": "${module.main.names[\"login\"]}",
+      "domain_proved": "${module.main.proved[\"login\"]}",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "api": "Read and change your own notes"
+      },
+      "source": "./modules/user-pool"
+    },
+    "rdk_published_addresses": {
+      "parameters": {
+        "api/arn": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"api/arn\"]}",
+          "value": "${module.core.execution_arn}"
+        },
+        "api/url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"api/url\"]}",
+          "value": "${module.core.url}"
+        },
+        "login/issuer": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/issuer\"]}",
+          "value": "${module.people.issuer}"
+        },
+        "login/login-url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/login-url\"]}",
+          "value": "${module.people.login_url}"
+        },
+        "login/web-client-id": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/web-client-id\"]}",
+          "value": "${module.people.client_ids[\"web\"]}"
+        }
+      },
+      "source": "./modules/published-addresses"
+    },
+    "reports": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "CORE_URL": "${module.core.aws_url}"
+      },
+      "description": "Counts the notes, in parts that it asks the same API for",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"reports\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"reports\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"reports\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/v1/notes/count"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"reports\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/reports.zip"
+    },
+    "smoke": {
+      "environment": "${var.environment.name}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/v1/notes/count"
+          ]
+        }
+      ],
+      "repository": "${var.deployment.repository}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"smoke\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/deploy-tests",
+      "values": {
+        "RDK_API_CORE_URL": "${module.core.url}"
+      }
+    }
+  },
+  "output": {
+    "rdk_deploy_tests": {
+      "description": "For rdk's pipeline, which runs these tests after the deployment: for each definition, the role to use and the environment variables.",
+      "value": {
+        "smoke": "${module.smoke.tests}"
+      }
+    }
+  }
+}

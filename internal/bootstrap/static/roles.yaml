@@ -108,8 +108,8 @@ Parameters:
     AllowedPattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+$
   DnsProofNames:
     Type: CommaDelimitedList
-    Description: Where the records that prove those names to AWS are, as _*.<name> for each.
-    AllowedPattern: ^_(\*|none)(\.[a-z0-9-]+){2,}$
+    Description: Where the records that prove those names to AWS are, as _, 32 ? and .<name> for each.
+    AllowedPattern: ^_(\?{32}|none)(\.[a-z0-9-]+){2,}$
   CertificateNames:
     Type: CommaDelimitedList
     Description: This environment's full names in every zone, for certificates.
@@ -456,11 +456,14 @@ Resources:
               # "If exists" as in ReadOwnSettings: Terraform asks for a CDN again until it is gone. A
               # CDN's ARN has only an id, so the settings of one with neither tag can be read. So it is
               # with a certificate, in any region, as this file names none.
+              # An API's own name (DD-69) is here and not in ReadOwnSettings, as what definitions add
+              # needs the room there.
               - Sid: ReadWebsites
                 Effect: Allow
                 Action:
                   - acm:DescribeCertificate
                   - acm:ListTagsForCertificate
+                  - apigateway:GET
                   - cloudfront:DescribeFunction
                   - cloudfront:GetDistribution
                   - cloudfront:GetFunction
@@ -469,6 +472,7 @@ Resources:
                   - wafv2:ListTagsForResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
+                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
                   - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
                   - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -855,6 +859,7 @@ Resources:
             Action:
               - acm:DescribeCertificate
               - acm:ListTagsForCertificate
+              - apigateway:GET
               - cloudfront:DescribeFunction
               - cloudfront:GetDistribution
               - cloudfront:GetFunction
@@ -863,6 +868,7 @@ Resources:
               - wafv2:ListTagsForResource
             Resource:
               - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
               - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
               - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -975,8 +981,11 @@ Resources:
               "Null":
                 route53:ChangeResourceRecordSetsNormalizedRecordNames: "false"
                 route53:ChangeResourceRecordSetsRecordTypes: "false"
-          # The records that prove the names to AWS. It chooses the first label. (* matches a dot
-          # too, so rdk apply refuses one name inside another.)
+          # The records that prove the names to AWS. It chooses the first label: _ and 32 characters.
+          # So this doesn't reach the proof of a name inside one of these, which can be another
+          # environment's (DD-66). It isn't a perfect wall. A ? matches a dot too, so a made-up
+          # _<28 characters>.dev.<name> fits. A real proof of dev.<name> has 32 characters before
+          # its first dot, and doesn't fit.
           - Sid: ProveOwnNames
             Effect: Allow
             Action: route53:ChangeResourceRecordSets
@@ -1252,6 +1261,16 @@ Resources:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # A name of an API's own (DD-69). For this one AWS does not count the tags in the
+              # request as the new name's (measured), so it asks for them in the request.
+              - Sid: CreateApiNames
+                Effect: Allow
+                Action: apigateway:POST
+                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
               # An HTTP API, and its calls and integrations, which AWS judges by the API's
               # tags (measured), and its stage too, as that has no tags (measured).
               # But AWS judges a stage that is made with tags by its own
@@ -1273,13 +1292,18 @@ Resources:
               # open route ("quick create", measured). A definition can ask for CUSTOM, so this
               # is no denial. AWS shows IAM nothing of a token's scope or issuer either, which
               # rdk's module checks for its own routes.
+              #
+              # An API's own name (DD-69) has tags too, and what it leads to is judged by those
+              # (measured).
               - Sid: ChangeOwnApis
                 Effect: Allow
                 Action:
                   - apigateway:DELETE
                   - apigateway:PATCH
                   - apigateway:POST
-                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+                Resource:
+                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
                 Condition:
                   ForAllValues:StringEquals:
                     apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
@@ -1425,12 +1449,14 @@ Resources:
               # boundary is set when it is created, and nothing needs to set it again,
               # even to the right one. And the provider falls back to PutBucketTagging,
               # an older call, when s3:TagResource is refused: IAM cannot see its tags.
-              # What neither role may read is in ReadPolicy.
+              # What neither role may read is in ReadPolicy. A deployment never deletes a
+              # locked file, though ChangeOwn has all of S3's actions for the project's buckets.
               - Sid: Never
                 Effect: Deny
                 Action:
                   - iam:*OpenIDConnectProvider*
                   - iam:*PermissionsBoundary
+                  - s3:BypassGovernanceRetention
                   - s3:PutBucketTagging
                 Resource: "*"
               # An event source mapping makes AWS call a function, and a mapping's own tags say
@@ -1764,7 +1790,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "39"
+    Value: "38"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

@@ -37,6 +37,12 @@ func script(spec Spec, acct account) string {
 	b.WriteString(")\n")
 	b.WriteString("# The names of their roles, the IAM path of the roles that Terraform creates, those\n# roles' permissions boundary, the policy of what the plan and apply roles may\n# read, and the managed policy of the apply role alone, as the naming policy chose them.\n")
 	b.WriteString(fmt.Sprintf("ROLE_NAMES=%s\n", shellQuote(roleNames(acct))))
+	kinds := spec.NameKinds
+	if kinds == nil {
+		kinds = map[string]map[string]string{}
+	}
+	names, _ := json.Marshal(kinds) // it cannot fail, since it holds only strings
+	b.WriteString(fmt.Sprintf("# The kind of what asks each dns-zone for each name.\nNAME_KINDS=%s\n", shellQuote(string(names))))
 	b.WriteString(scriptFunctions)
 	b.WriteString(scriptMain)
 	return b.String()
@@ -1431,10 +1437,12 @@ main() {
     check_old_topic "$region"
     steps+=("$region $params $OLD_STEP")
   done
+  check_api_role "${REGION_LIST[0]}"
   log ""
   log "Every stack is checked, and nothing was changed until now."
   check_unchanged
   check_access_again
+  [ "$API_ROLE_STEP" != create ] || make_api_role "${REGION_LIST[0]}"
   for step in "${steps[@]}"; do
     read -r region params old <<<"$step"
     log ""

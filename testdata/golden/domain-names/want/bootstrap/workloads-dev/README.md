@@ -95,9 +95,22 @@ roles stacks that use its bucket.
 The deployment file says, for each environment, in which zone its names are (`dns_zones`). Its JSON has
 the full names. No role of the pipeline makes, changes or deletes a zone, and neither does a script here.
 
-**Before a name can be deployed,** the name above it needs an A record: `example.com`, for
-`login.example.com`. Cognito refuses the name without one. Any address will do if nothing else uses it,
-such as `198.51.100.1`, which is nobody's. Its owner adds it. The scripts and the plan say if it is missing.
+**Before a name for login pages can be deployed,** the name above it needs an A record: `example.com`, for
+`login.example.com`. Cognito refuses the name without one. If a CDN of the same project has the name above, from the
+same `dns-zone`, there is nothing to do: the deployment makes that record first. Otherwise its owner adds one, and any
+address will do if nothing else uses it, such as `198.51.100.1`, which is nobody's. The scripts and the plan say if
+it is missing. A name for a CDN or an API needs nothing above it.
+
+**Before the first name of an API can be deployed,** the account needs a role of AWS's own,
+`AWSServiceRoleForAPIGateway`. The pipeline may not make it. `bootstrap.sh` looks for it if an API has a name in
+this account, and asks before it makes it. By hand, that is:
+
+```sh
+aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com
+```
+
+Only API Gateway can use it, for AWS's own part of a name. All projects of the account share it, so nothing here
+deletes it.
 
 ### A zone in the environment's own account (`route53`)
 
@@ -137,7 +150,7 @@ The template also works by hand, and says how in its comments.
 
 With roles of your own, put `zone_id` in the deployment file. The script then leaves them alone, and nothing
 checks what they allow. The one that writes has to change A and AAAA records for the names, and CNAME
-records for `_*.<name>`. Both have to read the zone (`route53:GetHostedZone`, `route53:ListResourceRecordSets`) and
+records for `_????????????????????????????????.<name>`, which has 32 `?`. Both have to read the zone (`route53:GetHostedZone`, `route53:ListResourceRecordSets`) and
 its changes (`route53:GetChange`). Any branch can use the one that reads, so it must not write.
 
 ### To remove a name
@@ -659,6 +672,7 @@ A project with an older rdk makes it again when someone runs that project's `boo
     route that a function checks (`CUSTOM`) is refused. AWS does not show what a token has to
     have: rdk's own always need a scope of the project's user pool, and other Terraform is
     yours to check;
+  - give an API a name, only with those tags, and say which API it leads to;
   - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
     login pages and the address. AWS gives them no name to hold them to either. It
     cannot add, change or log in a user. It can add, list and delete the secrets of those
@@ -809,6 +823,9 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - An environment with a domain name can change the settings of a CloudFront distribution that has
   neither tag. AWS's guide asks for that permission on all, as Cognito serves a login name from a
   distribution of AWS's own. One with another project's or environment's tag is refused.
+- An API's own name can be made under any name that is free in the account and region, as AWS's list of
+  permissions has no name for that. It is of no use without a certificate for it, which the apply role
+  can get for this environment's names alone.
 - Where the deployment file has roles of your own for a zone, what those allow is yours to check.
 - If a definition is allowed `cloudfront:DeleteDistribution`, the apply role can delete a
   distribution with or without the tag `rdk:deletable`.
