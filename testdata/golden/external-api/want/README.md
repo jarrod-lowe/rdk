@@ -178,6 +178,7 @@ Another project makes these, under the names that this project's naming policy g
   - read policy: `demo-dev-rdk-read`
   - deploy policy: `demo-dev-rdk-deploy`
   - web policy: `demo-dev-rdk-web`
+  - events policy: `demo-dev-rdk-events`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
@@ -190,6 +191,7 @@ Another project makes these, under the names that this project's naming policy g
   - read policy: `demo-prod-rdk-read`
   - deploy policy: `demo-prod-rdk-deploy`
   - web policy: `demo-prod-rdk-web`
+  - events policy: `demo-prod-rdk-events`
   - bootstrap stack: `demo-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod/`
   - path of its SSM parameters: `/demo/prod/`
@@ -610,7 +612,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -739,9 +741,11 @@ project and environment, and tagged for them. Without `permissions` that is only
   `target`. Without a check of the caller, a call is open to everybody
 - AppSync Events APIs, by their tags alone, with their namespaces and data sources. A data source's
   name has `_` where the others have `-`
-- IAM roles that Lambda or AppSync uses, with `rdk`'s path and permissions boundary
+- EventBridge's event buses (Custom Event Buses, and not the older kind), with their subscribers. A bus can
+  be deleted only while it has the tag `rdk:deletable`, with the value `true`
+- IAM roles that Lambda, AppSync or EventBridge uses, with `rdk`'s path and permissions boundary
 
-For another service, such as SNS or EventBridge, the module's definition asks, in
+For another service, such as SNS or Step Functions, the module's definition asks, in
 `permissions`, with statements as in an IAM policy. Merging that allows nothing: an
 administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until
 then the apply stops before it changes anything. Do not add and remove permissions in the
@@ -752,7 +756,7 @@ such a role to any service. A deployment that needs what was not asked for fails
 says what was refused; a plan does not.
 
 What a function, or a role that a module makes, may do when it runs has its own limit: logs,
-traces, the project's buckets, vector buckets, tables, queues, secrets, functions and live updates, HTTP APIs, and models through the project's own Bedrock application
+traces, the project's buckets, vector buckets, tables, queues, secrets, functions, live updates and event buses, HTTP APIs, and models through the project's own Bedrock application
 inference profiles. For more, a module's definition declares profiles in
 `access`, an administrator approves them in the same way, and a function connects to a
 profile to have it. A role that a module makes needs no connection, only the profile: the

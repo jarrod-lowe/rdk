@@ -40,6 +40,9 @@ func (n teamNamer) Name(req naming.NameRequest) (string, error) {
 	if req.Data.Resource == bootstrap.Resource && req.Data.Qualifier == "web" {
 		return "sites-of-" + req.Data.Environment.Name, nil
 	}
+	if req.Data.Resource == bootstrap.Resource && req.Data.Qualifier == "events" {
+		return "events-of-" + req.Data.Environment.Name, nil
+	}
 	return n.Namer.Name(req)
 }
 
@@ -58,10 +61,10 @@ func TestThePolicysRolePathReachesEverything(t *testing.T) {
 	for file, want := range map[string][]string{
 		"rdk-managed/terraform/environments/dev.tfvars.json":    {`"path": "` + dev + `"`, `"parameter_path": "/Teams/values/dev/demo/"`, `"boundary": "limits-of-dev"`},
 		"rdk-managed/terraform/environments/prod.tfvars.json":   {`"path": "` + prod + `"`, `"boundary": "limits-of-prod"`},
-		"rdk-managed/deployments/github.com/acme-org/demo.json": {`"RolePath": "` + dev + `"`, `"RolePath": "` + prod + `"`, `"BoundaryPolicyName": "limits-of-dev"`, `"ReadPolicyName": "reads-of-dev"`, `"DeployPolicyName": "deploys-of-dev"`, `"WebPolicyName": "sites-of-dev"`, `"ParameterPath": "/Teams/values/dev/demo/"`},
+		"rdk-managed/deployments/github.com/acme-org/demo.json": {`"RolePath": "` + dev + `"`, `"RolePath": "` + prod + `"`, `"BoundaryPolicyName": "limits-of-dev"`, `"ReadPolicyName": "reads-of-dev"`, `"DeployPolicyName": "deploys-of-dev"`, `"WebPolicyName": "sites-of-dev"`, `"EventsPolicyName": "events-of-dev"`, `"ParameterPath": "/Teams/values/dev/demo/"`},
 		"rdk-managed/pipeline/environments.json":                {`"role_path": "` + dev + `"`, `"role_path": "` + prod + `"`, `"role_boundary": "limits-of-prod"`, `"parameter_path": "/Teams/values/prod/demo/"`},
-		"rdk-managed/bootstrap/workloads-dev/bootstrap.sh":      {`"path":"` + dev + `"`, `"boundary":"limits-of-dev"`, `"read":"reads-of-dev"`, `"deploy":"deploys-of-dev"`, `"web":"sites-of-dev"`, `"parameters":"/Teams/values/dev/demo/"`},
-		"rdk-managed/bootstrap/workloads-dev/README.md":         {"`" + dev + "`", "`limits-of-dev`", "`reads-of-dev`", "`deploys-of-dev`", "`sites-of-dev`", "`/Teams/values/dev/demo/`"},
+		"rdk-managed/bootstrap/workloads-dev/bootstrap.sh":      {`"path":"` + dev + `"`, `"boundary":"limits-of-dev"`, `"read":"reads-of-dev"`, `"deploy":"deploys-of-dev"`, `"web":"sites-of-dev"`, `"events":"events-of-dev"`, `"parameters":"/Teams/values/dev/demo/"`},
+		"rdk-managed/bootstrap/workloads-dev/README.md":         {"`" + dev + "`", "`limits-of-dev`", "`reads-of-dev`", "`deploys-of-dev`", "`sites-of-dev`", "`events-of-dev`", "`/Teams/values/dev/demo/`"},
 		"rdk-managed/README.md":                                 {"`" + dev + "`", "`" + prod + "`", "`/Teams/values/dev/demo/`"},
 	} {
 		b, ok := m.Files()[file]
@@ -76,7 +79,7 @@ func TestThePolicysRolePathReachesEverything(t *testing.T) {
 		}
 	}
 	for file, b := range m.Files() {
-		for _, not := range []string{"/rdk/demo", "/rdk/${", "-rdk-boundary", "-rdk-read", "-rdk-deploy", "-rdk-web"} {
+		for _, not := range []string{"/rdk/demo", "/rdk/${", "-rdk-boundary", "-rdk-read", "-rdk-deploy", "-rdk-web", "-rdk-events"} {
 			if strings.HasPrefix(file, "rdk-managed/") && strings.Contains(string(b), not) {
 				t.Errorf("%s has %s, which the default policy would give", file, not)
 			}

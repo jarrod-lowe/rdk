@@ -77,6 +77,11 @@ Parameters:
   Description: The name of the policy of what the apply role may do for websites, which this stack creates.
   AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
   MaxLength: 128
+ EventsPolicyName:
+  Type: String
+  Description: The name of the policy of what the apply role may do for events, which this stack creates.
+  AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+  MaxLength: 128
  DnsZoneArns:
   Type: CommaDelimitedList
   Description: The Route 53 zones in this account that this environment's names are in.
@@ -426,6 +431,23 @@ Resources:
         - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
         - P: !Join [_, !Split ["-", !Ref Project]]
           E: !Join [_, !Split ["-", !Ref Environment]]
+   - PolicyName: events
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+      - Sid: ReadEvents
+        Effect: Allow
+        Action:
+        - events:DescribeEventBus
+        - events:DescribeSubscriber
+        - events:ListTagsForResource
+        Resource:
+        - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+        Condition:
+         StringEqualsIfExists:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
    - PolicyName: published-addresses
      PolicyDocument:
       Version: "2012-10-17"
@@ -792,6 +814,69 @@ Resources:
       Action: sts:AssumeRole
       Resource: !Ref DnsWriteRoles
 
+ EventsPolicy:
+  Type: AWS::IAM::ManagedPolicy
+  Properties:
+   ManagedPolicyName: !Ref EventsPolicyName
+   Description: What the apply role of this environment may do for events.
+   PolicyDocument:
+    Version: "2012-10-17"
+    Statement:
+    - Sid: ReadEvents
+      Effect: Allow
+      Action:
+      - events:DescribeEventBus
+      - events:DescribeSubscriber
+      - events:ListTagsForResource
+      Resource:
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+      Condition:
+       StringEqualsIfExists:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: CreateOwnEvents
+      Effect: Allow
+      Action:
+      - events:CreateEventBus
+      - events:CreateSubscriber
+      - events:TagResource
+      Resource:
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:RequestTag/rdk:project: !Sub ${Project}
+        aws:RequestTag/rdk:environment: !Sub ${Environment}
+       StringEqualsIfExists:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ChangeOwnEvents
+      Effect: Allow
+      Action:
+      - events:CreateSubscriber
+      - events:DeleteSubscriber
+      - events:TagResource
+      - events:UntagResource
+      - events:UpdateEventBus
+      - events:UpdateSubscriber
+      Resource:
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: DeleteOwnBuses
+      Effect: Allow
+      Action: events:DeleteEventBus
+      Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        aws:ResourceTag/rdk:deletable: "true"
+
  ApplyRole:
   Type: AWS::IAM::Role
   Properties:
@@ -812,6 +897,7 @@ Resources:
    - !Ref ReadPolicy
    - !Ref DeployPolicy
    - !Ref WebPolicy
+   - !Ref EventsPolicy
    Policies:
    - PolicyName: deploy-rdk
      PolicyDocument:
@@ -935,7 +1021,7 @@ Resources:
         Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
         Condition:
          StringEquals:
-          iam:PassedToService: [appsync.amazonaws.com, lambda.amazonaws.com]
+          iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com]
       - Sid: State
         Effect: Allow
         Action:
@@ -993,6 +1079,7 @@ Resources:
         - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ReadPolicyName}
         - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployPolicyName}
         - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${WebPolicyName}
+        - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${EventsPolicyName}
         - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
       - Sid: Never
         Effect: Deny
@@ -1111,6 +1198,7 @@ Resources:
       Effect: Allow
       Action:
       - cloudwatch:GetMetricStatistics
+      - dynamodb:ListStreams
       - sts:GetScopedCredentials
       - xray:GetSamplingRules
       - xray:GetSamplingStatisticSummaries
@@ -1133,9 +1221,14 @@ Resources:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
-    - Sid: UseOwnTables
+    - Sid: UseOwnTagged
       Effect: Allow
       Action:
+      - bedrock:InvokeModel
+      - bedrock:InvokeModelWithResponseStream
+      - cognito-idp:AddUserPoolClientSecret
+      - cognito-idp:DeleteUserPoolClientSecret
+      - cognito-idp:ListUserPoolClientSecrets
       - dynamodb:BatchGetItem
       - dynamodb:BatchWriteItem
       - dynamodb:ConditionCheckItem
@@ -1144,7 +1237,20 @@ Resources:
       - dynamodb:PutItem
       - dynamodb:Query
       - dynamodb:UpdateItem
-      Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+      - events:PutRawEvents
+      - lambda:InvokeFunction
+      - sqs:ChangeMessageVisibility
+      - sqs:DeleteMessage
+      - sqs:GetQueueAttributes
+      - sqs:ReceiveMessage
+      - sqs:SendMessage
+      Resource:
+      - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+      - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+      - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1167,19 +1273,6 @@ Resources:
        StringEquals:
         s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
         s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
-    - Sid: UseOwnQueues
-      Effect: Allow
-      Action:
-      - sqs:ChangeMessageVisibility
-      - sqs:DeleteMessage
-      - sqs:GetQueueAttributes
-      - sqs:ReceiveMessage
-      - sqs:SendMessage
-      Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: ReadOwnSecrets
       Effect: Allow
       Action: secretsmanager:GetSecretValue
@@ -1189,16 +1282,13 @@ Resources:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
         secretsmanager:VersionStage: [AWSCURRENT, AWSPREVIOUS]
-    - Sid: UseOwnModels
+    - Sid: ReadOwnStreams
       Effect: Allow
       Action:
-      - bedrock:InvokeModel
-      - bedrock:InvokeModelWithResponseStream
-      Resource: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - dynamodb:DescribeStream
+      - dynamodb:GetRecords
+      - dynamodb:GetShardIterator
+      Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*/stream/*
     - Sid: ModelsBehindProfiles
       Effect: Allow
       Action:
@@ -1216,25 +1306,6 @@ Resources:
       Effect: Allow
       Action: appsync:EventPublish
       Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
-    - Sid: AskOwnFunctions
-      Effect: Allow
-      Action: lambda:InvokeFunction
-      Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
-    - Sid: LogInTests
-      Effect: Allow
-      Action:
-      - cognito-idp:AddUserPoolClientSecret
-      - cognito-idp:DeleteUserPoolClientSecret
-      - cognito-idp:ListUserPoolClientSecrets
-      Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: LogInTestsElsewhere
       Effect: Allow
       Action:
@@ -1271,4 +1342,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "1b57c27108f034b187c46e3574fae83ee782ec5ad1a49dc7dd214ab699edd54e"
+  Value: "678df98d32818fbff8556dfad2fa897e55295c0e6bda0beefa8d0fde6f427d76"

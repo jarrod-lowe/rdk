@@ -40,7 +40,7 @@ ROLES=(
 # The names of their roles, the IAM path of the roles that Terraform creates, those
 # roles' permissions boundary, the policy of what the plan and apply roles may
 # read, and the managed policy of the apply role alone, as the naming policy chose them.
-ROLE_NAMES='{"dev":{"plan":"demo-dev-rdk-plan","apply":"demo-dev-rdk-apply","path":"/rdk/demo/dev/","boundary":"demo-dev-rdk-boundary","read":"demo-dev-rdk-read","deploy":"demo-dev-rdk-deploy","web":"demo-dev-rdk-web","parameters":"/demo/dev/","published":"/published/dev/","project_published":"/published/dev/demo/"},"test":{"plan":"demo-test-rdk-plan","apply":"demo-test-rdk-apply","path":"/rdk/demo/test/","boundary":"demo-test-rdk-boundary","read":"demo-test-rdk-read","deploy":"demo-test-rdk-deploy","web":"demo-test-rdk-web","parameters":"/demo/test/","published":"/published/test/","project_published":"/published/test/demo/"}}'
+ROLE_NAMES='{"dev":{"plan":"demo-dev-rdk-plan","apply":"demo-dev-rdk-apply","path":"/rdk/demo/dev/","boundary":"demo-dev-rdk-boundary","read":"demo-dev-rdk-read","deploy":"demo-dev-rdk-deploy","web":"demo-dev-rdk-web","events":"demo-dev-rdk-events","parameters":"/demo/dev/","published":"/published/dev/","project_published":"/published/dev/demo/"},"test":{"plan":"demo-test-rdk-plan","apply":"demo-test-rdk-apply","path":"/rdk/demo/test/","boundary":"demo-test-rdk-boundary","read":"demo-test-rdk-read","deploy":"demo-test-rdk-deploy","web":"demo-test-rdk-web","events":"demo-test-rdk-events","parameters":"/demo/test/","published":"/published/test/","project_published":"/published/test/demo/"}}'
 # The kind of what asks each dns-zone for each name.
 NAME_KINDS='{"internal":{"staff-login":"user-pool"},"main":{"login":"user-pool"},"spare":{}}'
 
@@ -190,7 +190,7 @@ def zone_parameters:
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
-| ["AlarmTopic", "ApplyRoleName", "BoundaryPolicyName", "CertificateNames", "DeployPolicyName", "DnsNames", "DnsProofNames", "DnsReadRoles", "DnsWriteRoles", "DnsZoneArns", "DnsZoneIds", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket", "WebPolicyName"] as $roles_keys
+| ["AlarmTopic", "ApplyRoleName", "BoundaryPolicyName", "CertificateNames", "DeployPolicyName", "DnsNames", "DnsProofNames", "DnsReadRoles", "DnsWriteRoles", "DnsZoneArns", "DnsZoneIds", "Environment", "EventsPolicyName", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket", "WebPolicyName"] as $roles_keys
 | ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
@@ -214,6 +214,7 @@ def strs: type == "object" and all(.[]; type == "string");
       | ($roles[$e].read) as $read
       | ($roles[$e].deploy) as $deploy
       | ($roles[$e].web) as $web
+      | ($roles[$e].events) as $events
       | ($roles[$e].parameters) as $parameters
       | ($roles[$e].published) as $published
       | ($roles[$e].project_published) as $project_published
@@ -239,6 +240,7 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.ReadPolicyName != $read) | "has ReadPolicyName for the environment " + $e + " that is not " + $read),
         (select($x.stack_parameters.DeployPolicyName != $deploy) | "has DeployPolicyName for the environment " + $e + " that is not " + $deploy),
         (select($x.stack_parameters.WebPolicyName != $web) | "has WebPolicyName for the environment " + $e + " that is not " + $web),
+        (select($x.stack_parameters.EventsPolicyName != $events) | "has EventsPolicyName for the environment " + $e + " that is not " + $events),
         (select($x.stack_parameters.ParameterPath != $parameters) | "has ParameterPath for the environment " + $e + " that is not " + $parameters),
         (select($x.stack_parameters.PublishedPath != $published) | "has PublishedPath for the environment " + $e + " that is not " + $published),
         (select($x.stack_parameters.ProjectPublishedPath != $project_published) | "has ProjectPublishedPath for the environment " + $e + " that is not " + $project_published),

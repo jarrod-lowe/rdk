@@ -121,8 +121,8 @@ func DNSRolesStack(readRole string) string {
 // inline ones together.
 const (
 	webOwn   = 4762
-	planOwn  = 3945
-	applyOwn = 9317
+	planOwn  = 4408
+	applyOwn = 9511
 
 	maxManaged = 6144
 	maxInline  = 10240

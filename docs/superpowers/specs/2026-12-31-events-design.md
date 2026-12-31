@@ -1,0 +1,367 @@
+# Events from a table: the event-bus kind, and what sends to it and listens to it
+
+**Status:** approved on 31 December 2026 (DD-64). Part 1 is built: the bus, its policy and all the permissions. Parts 2 and 3 are not. A trial
+in AWS passed. The live test has not been run yet. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
+(`2026-12-29-queue-design.md`) and alarms (`2026-12-29-alarm-design.md`, with DD-58). It covers R17 to R20 of jmail-core's requirements. What
+building changed is at the end.
+
+A table says which of its rows give events, and a queue says which events it wants. An event bus sits between them. An event carries only what the table's definition puts in it, and one that can't be delivered is set aside with an alarm.
+
+The facts about AWS are from its documentation, read on 30 and 31 December 2026, and from a trial in AWS on 31 December 2026. What the trial showed is at the end.
+
+## The definitions
+
+```yaml
+kind: event-bus
+name: events
+description: What happens in the shop
+---
+kind: dynamodb-table
+name: orders
+description: Orders and their items
+connections:
+  events:
+    - event: order-needs-review
+      on: [changed]
+      filter:                    # pick out the changes that could matter
+        new:
+          discountCode: [{ exists: true }]
+          delivery:
+            country: [NZ]
+          tags: [{ has_item: express }]
+      refine:                    # narrow them down with closer tests
+        changed: [orderTotal]
+        new:
+          orderTotal: [{ above: 100 }]
+          delivery:
+            notes: [{ contains_text: Fragile }]
+      reshape:                   # write the event
+        orderId: ${new.orderId}
+        country: ${new.delivery.country}
+        total:
+          now: ${new.orderTotal}
+          was: ${old.orderTotal}
+---
+kind: queue
+name: reviews
+description: Orders that a person should look at
+function: review
+message: { type: OrderToReview }
+connections:
+  events:
+    - events: [order-needs-review]
+      filter:                    # which events this queue gets
+        total:
+          now: [{ above: 200 }]
+```
+
+The table and the queue both connect to the bus. The bus doesn't list who sends or listens. A bus can have many of each, and one table or queue can have several entries for the same bus.
+
+### The bus
+
+| Field | Default | What it is |
+| --- | --- | --- |
+| `retention_policy` | The default policy's: 14 days | How long the bus keeps each event, so that it can be sent again |
+| `deletion_protection` | `true` | Whether the deploy is refused when it would delete the bus. It works as it does for a queue |
+
+### The table's connection
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `event` | Required | The event's name. Only one entry on a bus can use it |
+| `on` | `[added]` | Any of `added`, `changed`, `removed` and `expired` |
+| `filter` | Every row | Simple tests, on any fields of the row, keys or not. What they drop costs nothing |
+| `refine` | No more tests | Closer tests, on the changes that `filter` lets through |
+| `reshape` | Required | What the event looks like. Nothing else leaves the table |
+| `retry_policy` | The default policy's | How long to keep trying to reach the bus |
+
+**These settings are all you write.** rdk makes the function that carries them out, and you never edit its code. A row must pass both `filter` and `refine`.
+
+#### The tests
+
+DynamoDB sends two copies of a row: `new` is after the change, and `old` is before it. `added` has only `new`. `removed` and `expired` have only `old`.
+
+| Test | `filter` | `refine` |
+| --- | --- | --- |
+| A plain value, `starts_with`, `ends_with` or `not` | Yes | Yes |
+| `has_item`: a list or set has this item | Yes | Yes |
+| `exists` | For text, numbers and true or false | For anything |
+| `changed`: any one of these fields changed | No | Yes |
+| `above`, `at_least`, `below`, `at_most` | No | Yes |
+| `contains_text` | No | Yes |
+| `matches`, with a `*` anywhere, such as `A#*#LOG` | No | Yes |
+
+- Every field listed must pass. In a field's list, any one item is enough.
+- Fields inside other fields are written the same way, as `delivery` is above.
+- Without `changed` in `refine`, `on: [changed]` gives an event for any change to the row.
+- `rdk apply` refuses a test in `filter` that belongs in `refine`, and says so. It also refuses `new` or `old` where the event can't have that copy.
+
+#### The event's shape
+
+You write the event as it should look, with references where the values go:
+
+- `${new.field}` and `${old.field}` take a value from either copy, and can go inside a field, as `${new.delivery.country}` does.
+- A reference is the whole value and keeps its type. Anything else is a fixed value, such as `source: shop`.
+- There are no calculations or conditions. It can't trim the items inside a list, or take part of a key.
+
+- AWS can take a few days to delete an expired row, so `expired` can come late.
+- Rows that were there before the connection give no events until something happens to them.
+- A field that a row doesn't have is left out of the event. rdk's log says which event, and never what was in it.
+
+#### An example, worked through
+
+An order's total goes up. These are invented data in DynamoDB's format. The old copy is the same, but with `orderTotal` 80.
+
+```json
+"NewImage": {
+  "PK": { "S": "ORDER#1001" },  "SK": { "S": "SUMMARY" },
+  "orderId":      { "S": "1001" },
+  "orderTotal":   { "N": "250" },
+  "discountCode": { "S": "SUMMER" },
+  "delivery": { "M": { "country": { "S": "NZ" },
+                       "notes":   { "S": "Fragile: ring the bell" } } },
+  "tags": { "L": [ { "S": "gift" }, { "S": "express" } ] }
+}
+```
+
+With the definition above, the bus gets this:
+
+```json
+{ "orderId": "1001", "country": "NZ", "total": { "now": 250, "was": 80 } }
+```
+
+DynamoDB wraps each value in its type and sends numbers as text. The relay unwraps them, so a queue's filter can compare numbers.
+
+### The queue's connection
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| `events` | Required | The names of the events it wants |
+| `filter` | All of them | Tests on any fields that the event carries. All of them must be true |
+| `retry_policy` | The default policy's | How long AWS keeps trying to reach the queue |
+
+- It tests the event as `reshape` wrote it, so there is no `new` or `old`. The tests are a plain value, `starts_with`, `ends_with`, `not`, `exists`, `has_item`, `above`, `at_least`, `below` and `at_most`.
+- `filter: { events: { name: ["mail-arrived"] } }` looks inside a field. If the field is a list, any item in it can match.
+- AWS does these tests, so there is no `matches` or `contains_text`, and the whole filter can have 4,096 bytes.
+
+`rdk apply` refuses an event name that nothing sends, a queue's filter on a field that the event doesn't carry, and a filter that AWS wouldn't take.
+
+## The policy
+
+```yaml
+kind: policy/event-bus
+name: events
+description: How long events are kept, and how long rdk tries
+retention:
+  two-weeks:
+    days: { default: 14 }
+retries:
+  patient:
+    keep_trying_minutes: { default: 1440 }
+defaults:
+  retention: { default: two-weeks }
+  retry: { default: patient }
+```
+
+- This is also the default policy.
+- `days` is 1 to 365.
+- `keep_trying_minutes` is 1 to 1,440, because a day is the most that AWS allows between the bus and a queue. The same limit applies between the table and the bus, so that there is one number to learn.
+
+This is separate from the queue's own `retry_policy`, which is about your function failing on a message that did arrive.
+
+## Your code
+
+The queue's function works as it does now. `m.Body` is your type and has the event's fields. Four new values say where it came from:
+
+| Value | What it is |
+| --- | --- |
+| `m.Event` | The event's name, for a queue that takes several |
+| `m.Change` | `added`, `changed`, `removed` or `expired` |
+| `m.EventID` | The same each time that this event arrives, so that your code can spot a repeat |
+| `m.HappenedAt` | When the row changed |
+
+**An event can arrive twice, and events can arrive in any order.** That is already true of queues.
+
+## How an event travels
+
+1. The table's stream records the change. AWS keeps it there for 24 hours.
+2. A small function that rdk writes, the relay, reads the stream. It checks the change against your definition and writes the event that you described.
+3. The relay sends the event to the bus, which stores it.
+4. AWS checks each queue's filter, and puts a copy of the event in each queue that matches.
+5. Your function handles it.
+
+**The relay could be left out, at a price.** An EventBridge Pipe can filter and trim rows without code. It can't send to this type of bus, but it can send to a classic bus, and a rule there can pass events on to this one. From AWS's documentation, that way differs like this:
+
+|  | The relay | A pipe, a classic bus and a rule |
+| --- | --- | --- |
+| Events from one table | As many as you like, as the stream is read once | About two, as each event needs a pipe of its own, and AWS advises at most two readers on a stream |
+| `changed` | Can be only when a field you name changed | On any change to the row |
+| `above`, `below` and `matches` | Work | Don't work, as the values arrive as text. A queue's filter can't compare numbers either |
+| After a day of failures | The event itself is set aside | From the stream, only its position is, and the row's change is then gone |
+| A million events | About $0.20 or less for the relay | $1.00 for the classic bus, and up to $0.40 for the pipe |
+| Code to look after | A small function that rdk writes | None |
+
+The bus's own trimming doesn't help, because it happens after the bus has stored the whole event.
+
+There is one relay for each table that sends events. It is all rdk's: the same Go code in every project, in `rdk-managed`, with your settings beside it as data. `rdk apply` writes both again each time. Nothing but the relay can read the stream.
+
+## Tables with millions of changes
+
+The relay should run only for rows that give events. A change that AWS's filter on the stream drops costs nothing and never reaches the relay.
+
+- AWS does everything in `filter`, before the relay runs. The relay does it again with `refine`, so AWS's filter only saves calls and never decides alone.
+- AWS's filter also does `on`, by looking at which of the two copies the row's key is in. It can't tell `expired` from `removed`, so the relay does that.
+- `rdk apply` warns when an event has no `filter`, as the relay then runs for every change of that kind.
+- AWS takes 5 filters for a table, or 10 on request. A table with more events shares them, which lets more rows reach the relay but changes no result.
+- The relay takes many rows in one call, and sends up to 100 events at once. If it falls behind, its alarm goes off.
+
+A billion changes a month that all reach the relay cost roughly $3 when each call has 100 rows, and over $200 when each has one. These are estimates from list prices, and the live test will measure the real batches.
+
+## When something fails
+
+| What fails | What happens | Afterwards |
+| --- | --- | --- |
+| The bus refuses an event | The relay puts the trimmed event in a waiting queue. It tries again after 1, 5, 15 and 60 minutes, then each hour | After `keep_trying_minutes` it goes to `<table>-unsent` for up to 14 days. You send it again with SQS's own redrive |
+| The relay itself is broken, or SQS is down too | The events wait in the stream, and AWS keeps calling the relay | They go through once it is fixed. **Any older than 24 hours are lost** |
+| A queue can't be reached | AWS keeps trying for `keep_trying_minutes` | A record goes to `<queue>-undelivered`. The event itself is still on the bus, until its retention ends |
+| Your function fails on the message | The queue's own retries, as now | `<queue>-set-aside`, as now |
+
+The second row is the one way to lose an event. Its alarm goes off after 15 minutes, which leaves nearly a day to fix it.
+
+**Sending an undelivered event again takes a few commands.** AWS's record has only the event's ID. An administrator makes a temporary subscriber that replays those IDs from the bus, then deletes it. The README will have the steps.
+
+## Alarms
+
+All are automatic and go to `alarm_topic`. Their limits are in `policy/event-bus`.
+
+| For | Alarm |
+| --- | --- |
+| Each table that sends | An event is in `<table>-unsent` |
+| Each table that sends | An event has waited 15 minutes for the bus |
+| Each table that sends | The relay is 15 minutes behind the stream |
+| Each table that sends | The relay crashed |
+| Each queue that listens | A record is in `<queue>-undelivered` |
+| Each queue that listens | AWS couldn't write that record |
+
+## Permissions
+
+Every environment needs a new bootstrap (`RolesVersion` 34).
+
+| Role | Gets | Never |
+| --- | --- | --- |
+| Plan role | Reads the settings of the project's buses and subscribers | Reads events or the stream |
+| Apply role | Also makes, changes and deletes them. Deletes a bus only with the tag `rdk:deletable` | Sends or reads events |
+| The relay | Reads its own table's stream, sends to the buses that the table connects to, and uses its two queues | Reads the table |
+| AWS's delivery role, one for each queue that listens | Sends to that queue and to its `-undelivered` queue | Anything else |
+
+The apply role gets a policy of its own for this, as the shared one is full. The sizes are at the end.
+
+## Limits
+
+- **AWS allows 5 buses in an account and Region.** Each environment uses one for each `event-bus`. AWS raises the limit on request.
+- A queue's filter can change 24 times in 24 hours.
+- When a queue first connects, it gets events from then on, not older ones.
+- When a table's last event connection is removed, its stream goes. Changes that the relay hadn't read yet give no events.
+
+## What it costs
+
+Sydney prices, in US$. SQS's first million requests a month are free across the account, and these figures leave that out.
+
+| What | Cost |
+| --- | --- |
+| Each table that sends | About $0.66 a month: four alarms, and Lambda checking the waiting queue |
+| Each queue that listens | $0.20 a month: two alarms |
+| The bus | Nothing when idle |
+| A million events of 1 KB, to one queue | About $0.30 for the bus, and a few cents to $0.20 for the relay |
+
+## How it is built
+
+Three pull requests, each on top of the one before. Each stays a draft until the live test has passed and it points at main.
+
+| Pull request | Covers | What works after it |
+| --- | --- | --- |
+| 1. The bus | R18 | The bus, its policy, and all the permissions, so that you bootstrap once |
+| 2. The table's connection | R17, R19 | Rows give events, which the bus keeps |
+| 3. The queue's connection | R20 | Queues get the events they asked for |
+
+The Terraform AWS provider that rdk uses can make the bus, but not the subscriber that joins a queue to it. That part goes through AWS's Cloud Control, as user pools already do in part.
+
+## The live test
+
+In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1.00 in all**, mostly AWS Config, and everything is deleted afterwards.
+
+**First, a trial of about an hour.** It answers what the documentation leaves open. It is done, and the answers are at the end:
+
+- Can Cloud Control make, change and delete a subscriber?
+- What happens when a deploy makes several subscribers? AWS says it takes one at a time on each bus.
+- Do the permissions work by tag, and is a message in the queue exactly the event?
+- Does Lambda's filter on the stream behave as AWS's open-source matcher does? There, the filter for the example above passed 13 test cases.
+
+**Then the full test**, with two environments:
+
+- The right row gives one event in the shape defined and no more, for each of the four values of `on`. For `expired` the settings are checked, without waiting for AWS to expire a row.
+- Other rows give none, and a queue's filter keeps the others out.
+- With the bus refused, events wait, are set aside with an alarm, and arrive after a redrive.
+- With the queue refused, the record and alarm appear, and a replay delivers the event.
+- One environment can't reach the other's bus, stream or queues.
+- The next plan shows no change, and the real apply role can delete everything.
+
+## Left for later
+
+- Queues in other repositories, and in other accounts. The bus will publish its address for this.
+- Functions that send their own events.
+- Other listeners, such as a function without a queue.
+- Events in strict order.
+- A command that sends undelivered events again.
+
+## What building part 1 changed
+
+- **`retries` is in the policy already,** and nothing uses it until parts 2 and 3. So a policy that is written now stays right. It is a setting of the
+  connections to a bus, which a definition of the bus itself cannot have.
+- **The policy has no limits for alarms yet.** The alarms, and their limits, come with parts 2 and 3.
+- **The bus does not publish its address,** and no function can connect to it. Its ARN and name are outputs, which a module of the project's own can take.
+- **AWS checks a new subscriber on its bus too,** and a change of it. So both have to be the environment's own.
+- **What is new is held by its name and by the tags in the request.** What exists is held by its name and its own tags. A bus or a subscriber without tags, whose
+  name begins with the environment's, is open to the apply role, as AWS does not show a policy whether such a thing is new.
+- **Only `PutRawEvents` sends to such a bus,** so the boundary does not allow `PutEvents`.
+- **A stream does not have its table's tags** (AWS's documentation). So the boundary holds the reading of streams to the table's name alone.
+- **`dynamodb:ListStreams` cannot be held to a table.** Lambda needs it to read a stream. It shows the names of all streams in the account and Region.
+- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,938, `DeployPolicy` 5,975 as before, and the boundary 4,632, where it had 5,011. So a
+  project's own `access` has 1,512 left. The boundary has more in it, and is shorter, as what asks for the environment's own tags and nothing else is one statement now. The apply role's inline policies have 9,196 of 10,240, where they had 9,002. `roles.yaml` has 49,847 bytes without a
+  project's own permissions, where it had 46,709. It goes through the state bucket (DD-68), where CloudFormation takes 1 MB, so it has room.
+
+### What the trial showed
+
+It ran on 31 December 2026, in Sydney, with roles of its own that had one permission more at a time.
+
+- **Tags hold everything that can be held.** AWS has the tags in the request when a bus or a subscriber is made, and the thing's own tags when it is read, changed,
+  deleted or sent to. Without the tags, or with another environment's, each was refused. Only the calls that list them all need `*`, and rdk uses neither.
+- **To make a bus or a subscriber also needs `events:TagResource`.** To make or change a subscriber needs `iam:PassRole` for the delivery role.
+- **Cloud Control makes, reads, changes and deletes a subscriber** with only these permissions. It needs no list of all subscribers. A filter and the retries change
+  in place, and the next plan shows no change.
+- **Terraform made four subscribers on one bus** without a conflict, but the first `terraform destroy` of several failed, as AWS takes one change at a time. The
+  second worked. Part 3 has to deal with that.
+- **A bus takes about 4 seconds to be ready,** and refuses subscribers and events until then. Terraform waits for it.
+- **A message in the queue is exactly the event,** byte for byte. The record of an event that could not be delivered does not have the event's data.
+- **An event without a value that the message's attributes ask for is set aside.** Parts 2 and 3 have to give each event all of them.
+- **A subscriber can deliver only by a role that trusts its name:** the role's trust can ask for the account and for the ARN `subscriber/<name>/*`.
+- **AWS refuses a wildcard in a filter,** and takes only exact values for what is beside the event.
+- **Lambda's filter on a table's stream does what the example needs,** for rows that are added, changed and removed.
+
+### What the live test still has to show
+
+- That rdk's own roles, which ask for the name and the tags together, can make, change and delete a bus.
+- That the apply role can put the tag `rdk:deletable` on a bus and take it off, by the bus's own tags. It is refused when it deletes a bus without that tag, and not with it.
+- That a bus or a subscriber that is gone gives "not found" to the plan role, and not "access denied".
+- That a function with the boundary can send to its environment's bus and read the stream of its table, by the name alone, and that Lambda's trigger works with it.
+- That EventBridge takes a role in the environment's path, with the boundary, and can put events in the queue with it.
+
+## Sources
+
+- [Filtering events for a subscriber](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-filtering.html)
+- [Retry policies and dead-letter queues](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-retry.html)
+- [Publishing events to a Custom Event Bus](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-publish.html)
+- [Amazon SQS queue target](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-target-sqs.html)
+- [Amazon EventBridge quotas](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-quota.html)
+- [AWS::EventsV2::Subscriber](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-eventsv2-subscriber.html)
+- [Amazon EventBridge pricing](https://aws.amazon.com/eventbridge/pricing/)
