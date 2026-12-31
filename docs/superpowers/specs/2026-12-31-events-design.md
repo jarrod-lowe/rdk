@@ -327,8 +327,8 @@ In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1
 - **Only `PutRawEvents` sends to such a bus,** so the boundary does not allow `PutEvents`.
 - **A stream does not have its table's tags** (AWS's documentation). So the boundary holds the reading of streams to the table's name alone.
 - **`dynamodb:ListStreams` cannot be held to a table.** Lambda needs it to read a stream. It shows the names of all streams in the account and Region.
-- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,938, `DeployPolicy` 5,975 as before, and the boundary 5,395, where it had 5,011. So a
-  project's own `access` has 749 left. The apply role's inline policies have 9,196 of 10,240, where they had 9,002. `roles.yaml` has 50,712 bytes without a
+- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,938, `DeployPolicy` 5,975 as before, and the boundary 4,632, where it had 5,011. So a
+  project's own `access` has 1,512 left. The boundary has more in it, and is shorter, as what asks for the environment's own tags and nothing else is one statement now. The apply role's inline policies have 9,196 of 10,240, where they had 9,002. `roles.yaml` has 49,847 bytes without a
   project's own permissions, where it had 46,709. It goes through the state bucket (DD-68), where CloudFormation takes 1 MB, so it has room.
 
 ### What the trial showed

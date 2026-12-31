@@ -10,20 +10,14 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 )
 
-// manyActionsOn is a module whose profile has n actions on some outputs. Each output counts in a role
-// for every action, and hardly in the boundary, which does not know them.
-func manyActionsOn(name string, n, on int) string {
+// manyActions is a module whose profile has this many actions on one output.
+func manyActions(name string, n int) string {
 	var actions []string
 	for i := range n {
 		actions = append(actions, fmt.Sprintf("dynamodb:GetNumber%02d", i))
 	}
-	outputs, resources := "", []string{}
-	for i := range on {
-		outputs += fmt.Sprintf("  arn%d: { description: d }\n", i)
-		resources = append(resources, fmt.Sprintf(`"${outputs.arn%d}"`, i))
-	}
-	return "kind: terraform\nname: " + name + "\ndescription: d\noutputs:\n" + outputs + "access:\n  x:\n    description: d\n    statements:\n" +
-		"      - { Effect: Allow, Action: [\"" + strings.Join(actions, "\", \"") + "\"], Resource: [" + strings.Join(resources, ", ") + "] }\n"
+	return "kind: terraform\nname: " + name + "\ndescription: d\noutputs:\n  arn: { description: d }\naccess:\n  x:\n    description: d\n    statements:\n" +
+		"      - { Effect: Allow, Action: [\"" + strings.Join(actions, "\", \"") + "\"], Resource: \"${outputs.arn}\" }\n"
 }
 
 // IAM takes 10,240 characters for all of a role's inline policies together, and the
@@ -33,18 +27,17 @@ func TestTooMuchForOneRole(t *testing.T) {
 	for name, c := range map[string]struct {
 		fn, nightly string
 		one, two    int
-		on          int
 		file        string
 	}{
-		"few":                         {both, both, 15, 15, 1, ""},
-		"one policy":                  {"connections:\n  one: [{ profile: x }]\n", "", 60, 1, 1, "fn.yaml"},
-		"two policies of a function":  {both, "", 15, 15, 2, "fn.yaml"},
-		"one policy for a module":     {"", "connections:\n  one: [{ profile: x }]\n", 60, 1, 1, "nightly.yaml"},
-		"two for a module, two roles": {"", both, 15, 15, 2, ""},
-		"nobody connects":             {"", "", 23, 23, 1, ""}, // as many as the boundary has room for
+		"few":                         {both, both, 15, 15, ""},
+		"one policy":                  {"connections:\n  one: [{ profile: x }]\n", "", 60, 1, "fn.yaml"},
+		"two policies of a function":  {both, "", 30, 30, "fn.yaml"},
+		"one policy for a module":     {"", "connections:\n  one: [{ profile: x }]\n", 60, 1, "nightly.yaml"},
+		"two for a module, two roles": {"", both, 30, 30, ""},
+		"nobody connects":             {"", "", 40, 40, ""}, // as many as the boundary has room for
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActionsOn("one", c.one, c.on), "rdk/two.yaml": manyActionsOn("two", c.two, c.on),
+			_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", c.one), "rdk/two.yaml": manyActions("two", c.two),
 				"rdk/fn.yaml": lambdaYAMLNamed("fn") + c.fn, "rdk/nightly.yaml": rawText + c.nightly}), "v")
 			if c.file == "" {
 				if err != nil {
@@ -92,19 +85,19 @@ func TestAnOutputThatAPolicyNamesMayNotBeNull(t *testing.T) {
 	}
 }
 
-// rdk's own policy for a bucket is in the same role, so it counts too. The module's policy is on four
-// outputs, as the boundary would be full of its actions before the role is.
+// rdk's own policy for a bucket is in the same role, so it counts too.
+// (Three buckets are there from the start, as the boundary would be full before the role is.)
 func TestABucketCountsInTheRole(t *testing.T) {
 	apply := func(actions int, bucket string) error {
-		_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActionsOn("one", actions, 4), "rdk/photos.yaml": photosYAML,
-			"rdk/fn.yaml": lambdaYAMLNamed("fn") + "connections:\n  one: [{ profile: x }]\n" + bucket}), "v")
+		_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", actions), "rdk/photos.yaml": photosYAML, "rdk/films.yaml": strings.ReplaceAll(photosYAML, "photos", "films"), "rdk/books.yaml": strings.ReplaceAll(photosYAML, "photos", "books"), "rdk/songs.yaml": strings.ReplaceAll(photosYAML, "photos", "songs"),
+			"rdk/fn.yaml": lambdaYAMLNamed("fn") + "connections:\n  one: [{ profile: x }]\n  films: [{ profile: read-write }]\n  books: [{ profile: read-write }]\n  songs: [{ profile: read-write }]\n" + bucket}), "v")
 		return err
 	}
 	most := 0
-	for n := 1; n < 24 && apply(n, "") == nil; n++ {
+	for n := 30; n < 80 && apply(n, "") == nil; n++ {
 		most = n
 	}
-	if most == 0 || most == 23 {
+	if most == 0 || most == 79 {
 		t.Fatalf("the most actions that fit is %d", most)
 	}
 	var d *diag.Error
@@ -112,7 +105,7 @@ func TestABucketCountsInTheRole(t *testing.T) {
 	if !errors.As(err, &d) || d.Code != diag.CodePermissionsTooLarge || d.File != "fn.yaml" || !strings.Contains(d.Summary, "rdk's own for the other connections (") {
 		t.Errorf("%d actions and a bucket: %+v", most, err)
 	}
-	if err := apply(1, "  photos: [{ profile: read-write }]\n"); err != nil {
+	if err := apply(20, "  photos: [{ profile: read-write }]\n"); err != nil {
 		t.Error(err)
 	}
 }

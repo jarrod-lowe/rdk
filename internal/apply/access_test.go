@@ -216,7 +216,7 @@ func TestAccessIsCheckedAgainstTheEnvironments(t *testing.T) {
 	statement := func(resource string) string {
 		return "access: { x: { description: d, statements: [{ Effect: Allow, Action: \"sns:Publish\", Resource: \"" + resource + "\" }] } }\n"
 	}
-	res, err := Run(rawRepo(t, "", map[string]string{"rdk/nightly.yaml": rawText + statement("arn:aws:sns:*:*:demo-dev-x")}), "v")
+	res, err := Run(rawRepo(t, "", accessRepo("", statement("arn:aws:sns:*:*:demo-dev-x"))), "v")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,8 +249,8 @@ func TestTooMuchAccess(t *testing.T) {
 	if !errors.As(err, &d) || d.File != "big.yaml" || d.Field != "access" || !strings.Contains(d.Summary, "6144") || !strings.Contains(d.Summary, "big (") || !strings.Contains(d.Summary, "small (") || strings.Index(d.Summary, "big (") > strings.Index(d.Summary, "small (") {
 		t.Errorf("%+v", err)
 	}
-	// Two fit in what rdk leaves of the boundary, which is 749 characters. Four did until events (DD-64) took 384.
-	if _, err := Run(rawRepo(t, "", map[string]string{"rdk/big.yaml": module("big", 2, "")}), "v"); err != nil {
+	// Four fit in what rdk leaves of the boundary. Five did until vector buckets (DD-67) took 560 characters.
+	if _, err := Run(rawRepo(t, "", map[string]string{"rdk/big.yaml": module("big", 4, "")}), "v"); err != nil {
 		t.Error(err)
 	}
 }
