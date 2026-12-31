@@ -65,5 +65,19 @@
   "fetched": [
     "data-rules",
     "house-rules"
+  ],
+  "policy_sources": [
+    {
+      "name": "data-rules",
+      "file": "rdk/data-rules.yaml",
+      "repository": "acme-data/policies",
+      "version": "v3.0.1"
+    },
+    {
+      "name": "house-rules",
+      "file": "rdk/house-rules.yaml",
+      "repository": "acme/rdk-policies",
+      "version": "v1.2.0"
+    }
   ]
 }

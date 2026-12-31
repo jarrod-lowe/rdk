@@ -310,6 +310,9 @@ So `{ dev: 3 }` in `rdk/` and a shared `{ default: 30, prod: 365 }` make 3 for `
 - **Do not edit the copies.** `rdk apply` stops if one was changed, or if `version` was changed without `rdk fetch`.
 - **On a pull request, the pipeline compares the copies with the tag.** The check fails if they differ. It has no login of yours, so
   for a private repository it only warns that it did not look. `rdk fetch --check` does the same on your own computer, with your login of `gh`.
+- **The weekly run opens an issue when a source has a newer version,** with the steps to take it, and closes it when you have. There is one
+  issue for all sources. For a private repository it only warns, in the run, that it cannot look. If you remove your last
+  `external-policies`, close the issue yourself.
 - **A repository can always choose something else,** or remove its source. rdk does not hold it to the shared policies.
 
 To make such a source, run `rdk init` in a new repository, add policies to `rdk/`, and push a tag of the form `v1.2.0`. `rdk apply` checks

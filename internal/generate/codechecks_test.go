@@ -74,7 +74,7 @@ func TestCodeChecksAreInTheGeneratedListAndTheReadme(t *testing.T) {
 			t.Errorf("the README describes %s, which is not a check", n)
 		}
 	}
-	with := checksSection(environmentsOf(defs), []codecheck.Name{codecheck.GoTest})
+	with := checksSection(environmentsOf(defs), []codecheck.Name{codecheck.GoTest}, false)
 	if !strings.Contains(with, "- `go-test`: ") {
 		t.Errorf("the section does not name go-test:\n%s", with)
 	}

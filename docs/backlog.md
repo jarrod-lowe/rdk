@@ -278,9 +278,7 @@ project's module, so a library works today wherever it is. What is missing is th
 
 Policies that several repositories share are built (DD-79). What is left:
 
-- **The weekly run opens an issue when a source has a newer version,** with the steps to take it, and closes it afterwards. For a
-  private source it can only warn that it cannot look. This is agreed, and part of the design
-  (`docs/superpowers/specs/2027-01-01-external-policies-design.md`).
+- The weekly run cannot look for newer versions of a private source: it only warns.
 - Sources on other git hosts.
 
 ## B15: Where alarms go, as a matter of policy

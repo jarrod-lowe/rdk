@@ -1,7 +1,7 @@
 # External policies
 
-**Status:** approved on 1 January 2027 (DD-79). Part 1 is built, and has not been tried in AWS. The weekly issue (part 2) is not built. It supersedes
-parts of DD-16.
+**Status:** approved on 1 January 2027 (DD-79). Both parts are built. Part 1 has not been tried in AWS, and the weekly issue (part 2) has not been
+tried on GitHub. It supersedes parts of DD-16.
 
 Several repositories can take the same policies from one git repository, at a version that each chooses. `rdk fetch` copies them in,
 and `rdk apply` reads only the copies.
@@ -80,7 +80,7 @@ This order is for defaults. A kind of policy that is a rule has to say in its ow
 - **On a pull request, the pipeline compares the copies with the tag.** It fails if they differ, because the tag was moved or the copies were
   changed. If it can't read the source, it warns.
 - **The pipeline deploys from the committed copies,** so it needs no login for a private source.
-- **Part 2, not built: the weekly run opens an issue when a source has a newer version,** with the steps to take it. It closes the issue
+- **The weekly run opens an issue when a source has a newer version,** with the steps to take it. It closes the issue
   afterwards. For a private source it only warns that it can't look.
 
 rdk doesn't check what a version number promises. The README suggests a new major version when an existing value changes or goes.
@@ -123,9 +123,23 @@ repository. Those designs should let a policy name the place without the number.
 | A file that is not in the record | A warning, and it is not used. `rdk fetch` deletes it |
 | The check on a pull request | `check.sh` runs `rdk fetch --check` as it did. `environments.json` lists these definitions too |
 
+## How part 2 is built
+
+| What | How |
+| --- | --- |
+| The job | `policy-versions`, in `rdk-security.yml`. It can read the repository and write issues, and nothing else. A project without `external-policies` gets neither the job nor its script |
+| What it asks about | `policy_sources` in `environments.json`: the name, file, repository and version of each definition, which `rdk apply` writes |
+| What is newer | A tag that is exactly `v1.2.0` in form, with a higher number. It reads all pages of tags. Every other tag is passed over |
+| The issue | One for all sources, so that a definition that is removed or renamed leaves none behind |
+| A repository that GitHub doesn't show it | A warning, and the source is left out. It doesn't keep the issue open |
+| No answer from GitHub for another reason | A warning. The issue isn't closed, as it may be about that source |
+| The last definition is removed | The job goes too, so a person closes the issue. The issue says so |
+
 ## Testing
 
-The live test is still to do. It uses a private repository as the source, and a small project in an account for tests with a dev and a prod
+Part 2 still has to be tried on GitHub, with a public source, a private one, and an issue that opens and closes.
+
+The live test of part 1 is still to do. It uses a private repository as the source, and a small project in an account for tests with a dev and a prod
 environment. It checks that a shared size and a shared default arrive in AWS, that the repository's own default replaces one, and that a new version
 changes only what it should. No new permissions are expected, so the roles stay as they are.
 
