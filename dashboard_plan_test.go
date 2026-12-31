@@ -264,7 +264,7 @@ func TestADashboardOfAWholeProject(t *testing.T) {
 	t.Logf("%s", page)
 	want := []string{
 		"0,0 24x3 text",
-		"0,3 24x4 alarm of 6",
+		"0,3 24x4 alarm of 7",
 		"0,7 8x6 metric Sum [Count a1b2c3 core]",
 		"8,7 8x6 metric Sum [5xx a1b2c3 core]",
 		"16,7 8x6 metric p95 [Latency a1b2c3 core]",
