@@ -779,8 +779,13 @@ has no login to AWS today.
 **Why.** Events from a table (DD-64) were built in three parts: the bus with the permissions, the table's connection, and the queue's. The design is
 `docs/superpowers/specs/2026-12-31-events-design.md`.
 
-- **The live test**, with the roles that rdk makes. A trial with other roles passed. The design has the list of what is not shown yet. If a permission is wrong,
-  the roles change again, and everyone has to bootstrap again.
+A trial and the live test in AWS passed on 31 December 2026. The live test did not show these:
+
+- **A row that really expires,** as AWS can take days to delete one.
+- **All subscribers deleted without `-parallelism=1`.** If that works, `apply.sh` need not be so slow when a whole project goes (9 minutes for 47 things).
+- **The alarms for a relay that is behind, and for one that crashes.**
+- **An event of over 1,000,000 bytes,** which leaves a note and an alarm.
+- **The pipeline on GitHub.** The test applied the Terraform by hand.
 
 Part 2 left these for later:
 

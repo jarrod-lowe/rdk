@@ -1,13 +1,13 @@
 # Events from a table: the event-bus kind, and what sends to it and listens to it
 
 **Status:** approved on 31 December 2026 (DD-64). All three parts are built: the bus, its policy and all the permissions, the table's
-connection, and the queue's. A trial in AWS passed. The live test has not been run yet. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
+connection, and the queue's. A trial and the live test in AWS passed on 31 December 2026. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
 (`2026-12-29-queue-design.md`) and alarms (`2026-12-29-alarm-design.md`, with DD-58). It covers R17 to R20 of jmail-core's requirements. What
 building changed is at the end.
 
 A table says which of its rows give events, and a queue says which events it wants. An event bus sits between them. An event carries only what the table's definition puts in it, and one that can't be delivered is set aside with an alarm.
 
-The facts about AWS are from its documentation, read on 30 and 31 December 2026, and from a trial in AWS on 31 December 2026. What the trial showed is at the end.
+The facts about AWS are from its documentation, read on 30 and 31 December 2026, and from a trial and a live test in AWS on 31 December 2026. What those showed is at the end.
 
 ## The definitions
 
@@ -216,7 +216,7 @@ The relay should run only for rows that give events. A change that AWS's filter 
 - AWS takes 5 filters for a table, or 10 on request. A table with more events shares them, which lets more rows reach the relay but changes no result.
 - The relay takes many rows in one call, and sends up to 100 events at once. If it falls behind, its alarm goes off.
 
-A billion changes a month that all reach the relay cost roughly $3 when each call has 100 rows, and over $200 when each has one. These are estimates from list prices, and the live test will measure the real batches.
+A billion changes a month that all reach the relay cost roughly $3 when each call has 100 rows, and over $200 when each has one. These are estimates from list prices. In the live test 300 rows at once came in 4 calls, so 75 in each.
 
 ## When something fails
 
@@ -289,7 +289,7 @@ The Terraform AWS provider that rdk uses can make the bus, but not the subscribe
 
 ## The live test
 
-In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1.00 in all**, mostly AWS Config, and everything is deleted afterwards.
+In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1.00 in all**, mostly AWS Config, and everything is deleted afterwards. It is done, and [passed](#what-the-live-test-showed), for US$0.45.
 
 **First, a trial of about an hour.** It answers what the documentation leaves open. It is done, and the answers are at the end:
 
@@ -298,7 +298,7 @@ In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1
 - Do the permissions work by tag, and is a message in the queue exactly the event?
 - Does Lambda's filter on the stream behave as AWS's open-source matcher does? There, the filter for the example above passed 13 test cases.
 
-**Then the full test**, with two environments:
+**Then the full test**, with two environments. It is done too:
 
 - The right row gives one event in the shape defined and no more, for each of the four values of `on`. For `expired` the settings are checked, without waiting for AWS to expire a row.
 - Other rows give none, and a queue's filter keeps the others out.
@@ -349,7 +349,9 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 - **AWS refuses a wildcard in a filter,** and takes only exact values for what is beside the event.
 - **Lambda's filter on a table's stream does what the example needs,** for rows that are added, changed and removed.
 
-### What the live test still has to show
+### What the live test had to show of part 1
+
+It showed all of these, but for taking the tag `rdk:deletable` off a bus again.
 
 - That rdk's own roles, which ask for the name and the tags together, can make, change and delete a bus.
 - That the apply role can put the tag `rdk:deletable` on a bus and take it off, by the bus's own tags. It is refused when it deletes a bus without that tag, and not with it.
@@ -395,7 +397,9 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 | The largest filter of the example | 300 characters | 4,096 |
 | `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 34 |
 
-### What the live test of part 2 has to show
+### What the live test had to show of part 2
+
+It showed all of these.
 
 - That Lambda takes the filters that rdk writes, with `$or` inside one row and at the top, for more than 5 events too, and that the relay gets no more than it should.
 - That the trigger can read the stream with the relay's role and the boundary, which know the table by its name only.
@@ -460,7 +464,9 @@ those lines now, and a test holds the whole file to `go mod tidy`.
 | The filters of the example, together | 73 bytes | 4,096 |
 | `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 34 |
 
-### What the live test of part 3 has to show
+### What the live test had to show of part 3
+
+It showed all of these. Subscribers were deleted only with `-parallelism=1`, as `apply.sh` does.
 
 - That AWS takes the subscriber that rdk writes, made with the real apply role, and that the next plan shows no change.
 - That a subscriber can be made in the same apply as its role. If AWS looks at the role at once, it may not know it yet.
@@ -476,6 +482,31 @@ those lines now, and a test holds the whole file to `go mod tidy`.
 
 **Known gaps.** A filter that is changed takes a minute or so to hold in AWS, and until then the old one can leave out a row that the new one wants. If AWS cannot call the relay at all, the alarm for
 one that is behind may have no numbers. The relay is not in the look for vulnerabilities, and has no traces.
+
+## What the live test showed
+
+It passed on 31 December 2026, in Sydney, with two environments of one project, the roles that rdk makes, and the generated Terraform applied by hand, by the rules of `apply.sh`. It found no fault in what rdk does. rdk did not have main's other changes of
+that day yet (secrets, domain names, vector buckets), and its `RolesVersion` was 33. The permissions for events are the same since.
+
+- **Everything was made in one deployment at the first try:** 53 things in 120 seconds, with four subscribers on one bus. The next plan was empty, also after each later change.
+- **A table that was there got its stream in place,** and from the first change that gave an event to the last, none was missing. Lambda took 5 filters for 7 events.
+- **The worked example went all the way,** with the four values beside it. A message that was sent to the queue directly had none of them.
+- **It is fast.** From the change of a row to the function took 0.5 to 1.6 seconds. The relay starts in 61 to 74 ms, and half of its calls took 14 ms or less. 300 rows at once came in 4 calls, and none came twice.
+- **With the bus refused,** events waited, went to `<table>-unsent` once their time was over, and set off two alarms. What had time left arrived by itself, and the rest after a redrive.
+- **AWS can go on refusing for some minutes after a permission is given back.** One event with a time of one minute went straight back to `<table>-unsent`. A redrive 25 minutes later worked.
+- **With the queue refused,** the record had nothing of the event in it, both alarms went off, and the README's commands brought the events back.
+- **AWS's filter silently fails numbers with too many digits.** `above: 200` let through 250.1234567890123 (16 digits), and not 250.12345678901234 (17), nor one of 38 digits.
+- **One environment's roles were refused the other's bus and subscribers.** Neither deploy role could send an event or read the rows in the stream. The apply role was refused a bus with deletion protection.
+- **One deployment that took a subscriber away, made one, changed one and changed the bus** worked at the first try, with `-parallelism=1`. What was gone gave "not found" to both roles.
+- **The real apply role deleted everything** at the first try: 47 things in 537 seconds, one at a time.
+
+**What it did not show:**
+
+- A row that really expires. Only the settings for that were checked.
+- That all subscribers can be deleted without `-parallelism=1`.
+- The alarms for a relay that is behind, and for one that crashes. It did neither.
+- An event of over 1,000,000 bytes.
+- The pipeline on GitHub.
 
 ## Sources
 

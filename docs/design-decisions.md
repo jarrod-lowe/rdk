@@ -3573,8 +3573,10 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 
 **Residual risk / still open.**
 
-- **A trial in AWS passed** (31 December 2026), for the bus, its subscribers and the permissions by tag. It used roles of its own, and not the ones that rdk makes. The
-  design has what it showed, and what the live test still has to.
+- **A trial and the live test in AWS passed** (31 December 2026). The live test had two environments and the roles that rdk makes, from the row to the function, with a bus and a queue that
+  refused events. An event took 0.5 to 1.6 seconds. Not tested: a row that really expires, all subscribers deleted without `-parallelism=1`, the alarms for a relay that is behind or crashes, events
+  over 1,000,000 bytes, and the pipeline on GitHub. The design has the rest.
+- **AWS's filter silently fails numbers with more than about 16 digits** (measured). A queue's `above` then never passes. The table's `refine` compares all digits.
 - **The apply role can take a bus or a subscriber that has no tags,** if its name begins with this environment's. AWS does not show a policy whether such a thing
   is new.
 - **A stream does not have its table's tags,** so only the name holds the reading of it. The stream of a project whose name begins with this
@@ -3582,7 +3584,6 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **Merged code could read the events of a bus,** by a subscriber that puts them in a queue of the project, older ones too. Review guards that, as for all other data.
 - **A change that the relay has not read after 24 hours is lost.** AWS keeps it no longer. An alarm goes off after 15 minutes. If AWS cannot call the
   relay at all, it may give no numbers, and then no alarm goes off.
-- **Neither connection has been in AWS yet.** The design lists what the live test has to show.
 - **rdk does not compare the type in the function's code with the event.** If they do not agree, the message fails, and is set aside.
 - **Whoever runs Terraform by hand** has to add `-parallelism=1` for a change that takes subscribers away beside others, or run it again.
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
