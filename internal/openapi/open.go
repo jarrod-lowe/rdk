@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -76,7 +77,9 @@ func (r *reader) open(scheme *node) Auth {
 			continue
 		}
 		v, ok := integer(n)
-		if !ok || v < 1 || v > int64(limit.most) {
+		// Every limit is under MaxInt32. It is here for CodeQL, which only counts a comparison
+		// with a constant as a check that the number fits in an int.
+		if !ok || v < 1 || v > math.MaxInt32 || v > int64(limit.most) {
 			bad(n, RuleExtension, fmt.Sprintf("%s has to be a whole number from 1 to %d", limit.key, limit.most), "correct it, or leave it out to have the API's own setting; there is no value for no limit")
 			continue
 		}
