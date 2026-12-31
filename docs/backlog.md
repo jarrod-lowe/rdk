@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B48**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B49**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -892,3 +892,43 @@ no longer in AWS. Lambda can keep numbered versions, each with its code and sett
 - How long old versions are kept, and what deletes them. They count towards a limit on code for the whole account.
 - What does not go back with the code: a function's role, and the secrets, tables and buckets that it uses, are the same for all versions.
 - Who moves the alias. If something other than Terraform does, Terraform must not see that as a change to undo.
+
+## B48: Audit report
+
+**Why.** rdk refuses what is unsafe, and lets a project depart from that where it says so. These bypasses are spread over many files, and each is looked at once, in the
+review that lets it in. Nothing shows all of them together, or which are still there a year later. Someone who answers for several
+projects has to read each repository. The user asked for this entry (2027-01-01).
+
+**What it does.** Each project sends a report about itself to one place. It serves compliance, and also shows what is deployed and what infrastructure there is:
+
+- **Every bypass**, with its reason, where one is written. This matters most.
+- **The deployment:** the commit, the version of rdk, the environment, when it was, and who approved it.
+- **The infrastructure:** the definitions, the settings that hold in each environment, as `rdk explain` shows them, and the connections.
+
+**The bypasses that exist today:**
+
+- **Permissions:** a statement of raw Terraform that is not held to the project's tags (`without_tags`, which has a reason), and the `permissions` and `access` of its
+  modules as a whole. Raw Terraform is itself a way around the kinds.
+- **Open to anyone:** the calls of an API that need no login (`x-rdk-auth: open`).
+- **Protection turned off:** `deletion_protection: false`, in a definition or as a policy's default, and a bucket that is not `account_local`.
+- **Checks:** vulnerabilities that are accepted until a day, with a reason (`.govulncheck-accept`, `.osv-accept`), secrets that are accepted (`.betterleaksignore`,
+  `.betterleaks.toml`), packages that are used before they are 7 days old (`new_packages`, with a reason), rules that an OpenAPI document leaves out
+  (`x-lint-ignore`), and comments and settings files that switch off rules of the other checks.
+- **Policies that loosen a default,** such as test logins in production (`allow_test_logins`), or alarms that are not sent.
+- **Production without reviewers** in the deployment file.
+
+**What it touches.** Every kind and check, which would say what counts as a bypass, so that a new one cannot be forgotten. A policy that names the place, as in
+[where alarms go](#b15-where-alarms-go-as-a-matter-of-policy). For an organisation to set the place once, it needs the
+[external policies](#b14-external-policies-shared-by-several-repositories). The deploy roles, which have no permission for such a place today. It is probably in another account.
+Exceptions for where data may be (R32 of jmail-core's requirements), once rdk has them.
+
+**Open questions.**
+
+- Where it is made and sent: in the pipeline? `rdk apply` knows the definitions and policies, and stays offline. Only the pipeline knows what was deployed, and has a login to AWS.
+- When: after each deployment, or also on a schedule. A project that nobody deploys has accepted vulnerabilities whose day passes.
+- What the place is, such as a bucket, and what the format is. Something has to read reports from many projects and several versions of rdk.
+- Whether a deployment fails if its report cannot be sent, and what notices a project that sends none.
+- What must stay out: secrets, and the text of a finding that could hold one. The report has account numbers, and a list of weak points, so few should read it.
+- Whether a project can change or delete a report once it is sent. A compliance report should be safe from that.
+- Whether a pull request shows the bypasses that it adds or takes away.
+- What happens inside raw Terraform, which rdk cannot see. The report must say so, and not look complete.
