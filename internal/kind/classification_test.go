@@ -1,6 +1,8 @@
 package kind
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -18,75 +20,23 @@ import (
 const (
 	ownTag    = "classification_tag"
 	noDataTag = "no_data_tag"
-	untagged  = "" // AWS can tag it, and rdk does not
-	noTags    = "-"
+	untagged  = "left out" // AWS can tag it, and rdk does not
+	noTags    = "cannot have tags"
 )
 
-// tagOf is which tag each type of resource in rdk's modules gets. TestTheTableOfTagsIsTheProviders, in the root
-// package, checks with the provider which types can have one.
-var tagOf = map[string]string{
-	"aws_acm_certificate":             noDataTag,
-	"aws_cloudwatch_metric_alarm":     noDataTag,
-	"aws_apigatewayv2_api":            ownTag,
-	"aws_apigatewayv2_domain_name":    ownTag,
-	"aws_appsync_api":                 ownTag,
-	"aws_appsync_channel_namespace":   ownTag,
-	"aws_bedrock_inference_profile":   ownTag,
-	"aws_cloudfront_distribution":     ownTag,
-	"aws_cloudfront_function":         ownTag,
-	"aws_cloudwatch_log_group":        ownTag,
-	"aws_dynamodb_table":              ownTag,
-	"aws_eventbridgev2_event_bus":     ownTag,
-	"aws_iam_role":                    ownTag,
-	"aws_lambda_event_source_mapping": ownTag,
-	"aws_lambda_function":             ownTag,
-	"aws_s3_bucket":                   ownTag,
-	"aws_s3vectors_vector_bucket":     ownTag,
-	"aws_scheduler_schedule_group":    ownTag,
-	"aws_secretsmanager_secret":       ownTag,
-	"aws_sqs_queue":                   ownTag,
-	"aws_ssm_parameter":               ownTag,
-	"aws_wafv2_web_acl":               ownTag,
-	// AWS judges what may be done to a stage with tags by those alone (see the module of http-api).
-	"aws_apigatewayv2_stage": untagged,
+// tagOf is which tag each type of resource in rdk's modules gets. What the Cloud Control API makes is there by AWS's
+// name for it. TestTheProviderHasTheSameTypesWithTags, in the root package, checks which of the others can have one.
+//
+// The stage of an API is the one that is left out: AWS judges what may be done to a stage with tags by those alone.
+var tagOf = map[string]string{}
 
-	"aws_acm_certificate_validation":          noTags,
-	"aws_apigatewayv2_api_mapping":            noTags,
-	"aws_apigatewayv2_authorizer":             noTags,
-	"aws_apigatewayv2_integration":            noTags,
-	"aws_apigatewayv2_route":                  noTags,
-	"aws_appsync_datasource":                  noTags,
-	"aws_cloudfront_origin_access_control":    noTags,
-	"aws_cloudwatch_dashboard":                noTags,
-	"aws_cloudwatch_log_metric_filter":        noTags,
-	"aws_cloudwatch_log_resource_policy":      noTags,
-	"aws_cognito_managed_login_branding":      noTags,
-	"aws_cognito_resource_server":             noTags,
-	"aws_cognito_user_pool_client":            noTags,
-	"aws_cognito_user_pool_domain":            noTags,
-	"aws_iam_role_policy":                     noTags,
-	"aws_iam_role_policy_attachment":          noTags,
-	"aws_lambda_permission":                   noTags,
-	"aws_pricingplanmanager_subscription":     noTags,
-	"aws_route53_record":                      noTags,
-	"aws_s3_bucket_abac":                      noTags,
-	"aws_s3_bucket_cors_configuration":        noTags,
-	"aws_s3_bucket_lifecycle_configuration":   noTags,
-	"aws_s3_bucket_object_lock_configuration": noTags,
-	"aws_s3_bucket_policy":                    noTags,
-	"aws_s3_bucket_public_access_block":       noTags,
-	"aws_s3_bucket_versioning":                noTags,
-	"aws_scheduler_schedule":                  noTags,
-	"aws_sqs_queue_policy":                    noTags,
-	"aws_sqs_queue_redrive_allow_policy":      noTags,
-	"aws_sqs_queue_redrive_policy":            noTags,
-	"terraform_data":                          noTags,
+//go:embed testdata/tags.json
+var tagsFile []byte
 
-	// What the Cloud Control API makes, by AWS's name for it.
-	"AWS::Cognito::UserPool":                                     ownTag,
-	"AWS::EventsV2::Subscriber":                                  ownTag,
-	"AWS::Cognito::UserPoolSessionConfigurationAttachment":       noTags,
-	"AWS::Cognito::UserPoolClientSessionConfigurationAttachment": noTags,
+func init() {
+	if err := json.Unmarshal(tagsFile, &tagOf); err != nil {
+		panic(err)
+	}
 }
 
 const cloudControl = "aws_cloudcontrolapi_resource"

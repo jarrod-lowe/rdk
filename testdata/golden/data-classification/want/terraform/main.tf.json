@@ -1,0 +1,643 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "api": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "connection_values": {
+        "MAILER_URL": "${module.mailer.url}",
+        "WEB_KEY_SECRET_ARN": "${module.web-key.arn}"
+      },
+      "description": "Answers the app",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"api\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"api\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"api\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.mailer.execution_arn}/$default/POST/letters"
+          ]
+        },
+        {
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ],
+          "conditions": [
+            {
+              "test": "StringEquals",
+              "values": [
+                "AWSCURRENT",
+                "AWSPREVIOUS"
+              ],
+              "variable": "secretsmanager:VersionStage"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.web-key.arn}"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"api\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/api.zip"
+    },
+    "ask": {
+      "access_policies": {
+        "haiku": "${module.haiku.policy}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "connection_values": {
+        "FILES_BUCKET_ARN": "${module.files.arn}",
+        "FILES_BUCKET_NAME": "${module.files.name}",
+        "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
+        "HAIKU_REGION": "${module.haiku.region}",
+        "SEARCH_VECTOR_BUCKET_ARN": "${module.search.arn}",
+        "SEARCH_VECTOR_BUCKET_NAME": "${module.search.name}"
+      },
+      "description": "Answers a person's question from their own files",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"ask\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"ask\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"ask\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.files.arn}/people/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "conditions": [
+            {
+              "test": "StringLike",
+              "values": [
+                "people/*"
+              ],
+              "variable": "s3:prefix"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.files.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "s3vectors:GetIndex",
+            "s3vectors:GetVectors",
+            "s3vectors:ListVectors",
+            "s3vectors:QueryVectors"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.search.arn}/index/*"
+          ]
+        },
+        {
+          "actions": [
+            "sts:GetScopedCredentials"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"ask\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/ask.zip"
+    },
+    "core": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "What the app asks for",
+      "document_function": "api",
+      "domain_name": "${module.main.names[\"api\"]}",
+      "domain_proved": "${module.main.proved[\"api\"]}",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "functions": {
+        "api": "${module.api.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"core\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"core\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "routes": {
+        "GET /v1/threads": {
+          "authorization": "AWS_IAM",
+          "function": "api"
+        }
+      },
+      "source": "./modules/http-api"
+    },
+    "events": {
+      "classification": "internal",
+      "description": "Which threads changed",
+      "name": "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/event-bus"
+    },
+    "exporter": {
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"exporter\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"exporter\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "parameter_path": "${var.roles.parameter_path}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/exporter"
+    },
+    "files": {
+      "account_local": true,
+      "classification": "protected",
+      "description": "Attachments",
+      "name": "${replace(replace(var.names[\"files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "haiku": {
+      "classification": "none",
+      "cross_region": true,
+      "description": "Writes short summaries",
+      "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0",
+      "name": "${replace(replace(var.names[\"haiku\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/ai-model"
+    },
+    "health": {
+      "environment": "${var.environment.name}",
+      "name": "${replace(replace(var.names[\"health\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "shown": {
+        "api": "${module.api.dashboard}",
+        "ask": "${module.ask.dashboard}",
+        "core": "${module.core.dashboard}",
+        "jobs": "${module.jobs.dashboard}",
+        "live": "${module.live.dashboard}",
+        "may-listen": "${module.may-listen.dashboard}",
+        "nightly": "${module.nightly.dashboard}",
+        "resize": "${module.resize.dashboard}",
+        "sign-ins": "${module.sign-ins.dashboard}",
+        "site": "${module.site.dashboard}",
+        "threads": "${module.threads.dashboard}",
+        "tidy": "${module.tidy.dashboard}",
+        "worker": "${module.worker.dashboard}"
+      },
+      "source": "./modules/dashboard"
+    },
+    "jobs": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "internal",
+      "description": "Threads that wait for a summary",
+      "event_names": {
+        "events/0": "${replace(replace(var.names[\"jobs\"][\"event_names/events/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"jobs\"][\"event_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered": "${replace(replace(var.names[\"jobs\"][\"event_names/undelivered\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered_alarm": "${replace(replace(var.names[\"jobs\"][\"event_names/undelivered_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unrecorded_alarm": "${replace(replace(var.names[\"jobs\"][\"event_names/unrecorded_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "events": {
+        "events/0": {
+          "bus": "${module.events.arn}",
+          "names": "{\"event\":[\"thread-changed\"]}"
+        }
+      },
+      "function_arn": "${module.worker.function_arn}",
+      "function_role_name": "${module.worker.role_name}",
+      "function_timeout_seconds": "${module.worker.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"jobs\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"jobs\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"jobs\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"jobs\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "subscribers": {
+        "events/0": "${module.rdk_subscribe_jobs_events_0.arn}"
+      },
+      "waiting_alarm_name": "${replace(replace(var.names[\"jobs\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "live": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "internal",
+      "description": "Tells open pages which threads changed",
+      "errors_alarm_name": "${replace(replace(var.names[\"live\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arn": "${module.may-listen.function_arn}",
+      "issuer": "${module.people.issuer}",
+      "name": "${replace(replace(var.names[\"live\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "pool_id": "${module.people.pool_id}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"live\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "scope": "${module.people.scopes[\"api\"]}",
+      "source": "./modules/live-updates"
+    },
+    "logged-in": {
+      "classification": "internal",
+      "environment": "${var.environment.name}",
+      "policy_statements": [
+        {
+          "actions": [
+            "cognito-idp:AddUserPoolClientSecret",
+            "cognito-idp:DeleteUserPoolClientSecret",
+            "cognito-idp:ListUserPoolClientSecrets"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.people.test_logins_arn}"
+          ]
+        }
+      ],
+      "repository": "${var.deployment.repository}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"logged-in\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/browser-tests",
+      "values": {
+        "RDK_LOGIN": "${module.people.test_logins[\"browser\"]}",
+        "RDK_SITE_URL": "${module.site.url}"
+      }
+    },
+    "mailer": {
+      "address": "letters",
+      "names": {
+        "letters/arn": "${var.names[\"mailer\"][\"letters/arn\"]}",
+        "letters/url": "${var.names[\"mailer\"][\"letters/url\"]}"
+      },
+      "path": "${var.names[\"mailer\"][\"path\"]}",
+      "project": "acme-mailer",
+      "source": "./modules/external-api"
+    },
+    "main": {
+      "addresses": {
+        "api": "${module.core.domain_address}",
+        "login": "${module.people.domain_address}"
+      },
+      "asked": [
+        "api",
+        "login",
+        "mail"
+      ],
+      "ipv6_names": [
+        "api"
+      ],
+      "proofs": {
+        "api": "${module.core.domain_proof}",
+        "login": "${module.people.domain_proof}",
+        "mail": "${module.site.domain_proof}"
+      },
+      "providers": {
+        "aws": "aws.dns_main"
+      },
+      "site_addresses": {
+        "mail": "${module.site.domain_address}"
+      },
+      "source": "./modules/dns-zone",
+      "zone": "${var.deployment.dns_zones[\"main\"]}"
+    },
+    "may-listen": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "live": "${module.live.for_function}"
+      },
+      "classification": "protected",
+      "description": "Decides who may listen to the changes of an account",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"may-listen\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"may-listen\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"may-listen\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"may-listen\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/may-listen.zip"
+    },
+    "nightly": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "none",
+      "description": "Tidies up",
+      "errors_alarm_name": "${replace(replace(var.names[\"nightly\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "expression": "cron(30 3 * * ? *)",
+      "function_arns": {
+        "tidy": "${module.tidy.function_arn}"
+      },
+      "inputs": {
+        "tidy": "{\"due_at\":\"\u003caws.scheduler.scheduled-time\u003e\",\"schedule\":\"nightly\"}"
+      },
+      "name": "${replace(replace(var.names[\"nightly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "queue_arns": {},
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"nightly\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "schedule_names": {
+        "tidy": "${replace(replace(var.names[\"nightly\"][\"schedule_names/tidy\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "source": "./modules/schedule",
+      "time_zone": "Pacific/Auckland"
+    },
+    "people": {
+      "allow_test_logins": true,
+      "classification": "protected",
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://mail.example.com/"
+          ],
+          "return_to": [
+            "https://mail.example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Everyone who reads their mail here",
+      "domain_after": "${module.main.sites}",
+      "domain_name": "${module.main.names[\"login\"]}",
+      "domain_proved": "${module.main.proved[\"login\"]}",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "api": "Read your own mail"
+      },
+      "source": "./modules/user-pool",
+      "test_logins": {
+        "browser": {
+          "scopes": [
+            "api"
+          ]
+        }
+      }
+    },
+    "rdk_cdn_numbers": {
+      "classification": "none",
+      "log_group_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/cdn-numbers"
+    },
+    "rdk_published_addresses": {
+      "classification": "none",
+      "parameters": {
+        "api/arn": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"api/arn\"]}",
+          "value": "${module.core.execution_arn}"
+        },
+        "api/url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"api/url\"]}",
+          "value": "${module.core.url}"
+        }
+      },
+      "source": "./modules/published-addresses"
+    },
+    "rdk_subscribe_jobs_events_0": {
+      "classification": "internal",
+      "source": "./modules/queue/subscriber",
+      "subscription": "${module.jobs.subscriptions[\"events/0\"]}"
+    },
+    "resize": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "Makes small pictures",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"resize\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"resize\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"resize\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"resize\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/resize.zip"
+    },
+    "scratch": {
+      "account_local": true,
+      "classification": "none",
+      "description": "For trying things out",
+      "name": "${replace(replace(var.names[\"scratch\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "search": {
+      "classification": "protected",
+      "description": "Finds mail by its meaning",
+      "name": "${replace(replace(var.names[\"search\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/vector-bucket"
+    },
+    "sign-ins": {
+      "alarm_names": {
+        "refused": "${replace(replace(var.names[\"sign-ins\"][\"alarm_names/refused\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "none",
+      "environment": "${var.environment.name}",
+      "logs": {
+        "refused": {
+          "count_over": "50",
+          "description": "Many refused sign-ins",
+          "function": "api",
+          "log_group_name": "${module.api.log_group_name}",
+          "message": "sign-in refused",
+          "within": "hour"
+        }
+      },
+      "project": "demo",
+      "source": "./modules/alarms"
+    },
+    "site": {
+      "access_name": "${replace(replace(var.names[\"site\"][\"access_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "bucket_domain_name": "${module.site-files.regional_domain_name}",
+      "classification": "public",
+      "description": "The web app",
+      "domain_name": "${module.main.names[\"mail\"]}",
+      "domain_proved": "${module.main.proved[\"mail\"]}",
+      "errors_alarm_name": "${replace(replace(var.names[\"site\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "helper_function": "${module.rdk_cdn_numbers.function_name}",
+      "source": "./modules/cdn",
+      "unknown_paths": "not-found"
+    },
+    "site-files": {
+      "account_local": true,
+      "cdn_arn": "${module.site.arn}",
+      "classification": "public",
+      "description": "The files of the web app",
+      "name": "${replace(replace(var.names[\"site-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "smoke": {
+      "classification": "internal",
+      "environment": "${var.environment.name}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/v1/threads"
+          ]
+        }
+      ],
+      "repository": "${var.deployment.repository}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"smoke\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/deploy-tests",
+      "values": {
+        "RDK_API_CORE_URL": "${module.core.url}"
+      }
+    },
+    "threads": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "buses": {
+        "events": "${module.events.arn}"
+      },
+      "classification": "protected",
+      "description": "Threads and messages",
+      "expiry": "ttl",
+      "listeners": {
+        "events": "${module.rdk_subscribe_jobs_events_0.arn}"
+      },
+      "name": "${replace(replace(var.names[\"threads\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "relay": {
+        "events": [
+          "events/thread-changed"
+        ],
+        "filters": [
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":true}]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":true}]}}}}"
+        ],
+        "zip_path": "${path.module}/../../.rdk/build/threads.zip"
+      },
+      "relay_names": {
+        "behind_alarm": "${replace(replace(var.names[\"threads\"][\"relay_names/behind_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "errors_alarm": "${replace(replace(var.names[\"threads\"][\"relay_names/errors_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "function": "${replace(replace(var.names[\"threads\"][\"relay_names/function\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "log_group": "${replace(replace(var.names[\"threads\"][\"relay_names/log_group\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"threads\"][\"relay_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent": "${replace(replace(var.names[\"threads\"][\"relay_names/unsent\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent_alarm": "${replace(replace(var.names[\"threads\"][\"relay_names/unsent_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting": "${replace(replace(var.names[\"threads\"][\"relay_names/waiting\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting_alarm": "${replace(replace(var.names[\"threads\"][\"relay_names/waiting_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "tidy": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "internal",
+      "description": "Throws away what nobody needs",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"tidy\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"tidy\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"tidy\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"tidy\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/tidy.zip"
+    },
+    "web-key": {
+      "classification": "internal",
+      "description": "Calls the weather service",
+      "name": "${replace(replace(var.names[\"web-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/secret"
+    },
+    "worker": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "jobs": "${module.jobs.for_function}"
+      },
+      "classification": "protected",
+      "description": "Asks a model for a summary of each thread",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"worker\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"worker\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"worker\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"worker\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 60,
+      "zip_path": "${path.module}/../../.rdk/build/worker.zip"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  },
+  "output": {
+    "rdk_browser_tests": {
+      "description": "For rdk's pipeline, which runs these tests in a browser after the deployment: for each definition, the address of the site, and for those that log in, how to and with which role.",
+      "value": {
+        "logged-in": "${module.logged-in.tests}"
+      }
+    },
+    "rdk_deploy_tests": {
+      "description": "For rdk's pipeline, which runs these tests after the deployment: for each definition, the role to use and the environment variables.",
+      "value": {
+        "smoke": "${module.smoke.tests}"
+      }
+    }
+  }
+}

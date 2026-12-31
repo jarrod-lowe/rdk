@@ -217,7 +217,9 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 		if !ok {
 			continue // config and other kinds with no module produce no module block
 		}
-		inputs, err := r.ModuleCall(withVariables(d, given.Variables(d.Name)))
+		attrs := withVariables(d, given.Variables(d.Name))
+		delete(attrs, schema.DataClassification) // some kinds pass on what they do not know, and InputClassification has it
+		inputs, err := r.ModuleCall(attrs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
@@ -425,7 +427,7 @@ func withSettings(d parse.Definition, base map[string]any, given []settings.Sett
 
 // withVariables is d's attributes with the text of each item that may be given by type of
 // environment (schema.Field.ByType) in place of what the definition has, so that a kind
-// sees one value. As in withSettings, one that differs is a reference. d is not modified.
+// sees one value. As in withSettings, one that differs is a reference. d is not modified, and the map is a new one.
 func withVariables(d parse.Definition, variables []settings.Variable) map[string]any {
 	attrs := maps.Clone(d.Attrs)
 	variables = slices.DeleteFunc(slices.Clone(variables), settings.Variable.OnlyForRdk)

@@ -13,7 +13,8 @@ const classificationText = `
 ## Data classifications
 
 **The goal is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
-rdk believes what the definitions say. It does not look at the data, or at what code does with it.
+rdk believes what the definitions say. It does not look at the data, or at what code does with it. And so far it does
+not compare what a definition sends with who gets it.
 
 `
 
@@ -24,7 +25,7 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
 - What handles no data has ` + "`" + policy.Unclassified + "`" + `, such as an alarm or a certificate. So does what has no classification.
 - A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it.
 - A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
-  ` + "`annotation.rdk_classification = \"" + policy.Unclassified + "\"`" + `, or with another name.
+  ` + "`annotation.rdk_classification = \"%s\"`" + `, for example.
 `
 
 // classificationSection says what the project's data classifications are, what has which, and where the project
@@ -38,7 +39,7 @@ func classificationSection(classes classification.Table) string {
 	for _, c := range classes.Classes() {
 		fmt.Fprintf(&b, "- %s: %s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)))
 	}
-	b.WriteString(classificationTagText)
+	fmt.Fprintf(&b, classificationTagText, classes.Classes()[0].Name)
 	var has, none strings.Builder
 	for _, r := range classes.Resources() {
 		what := fmt.Sprintf("- %s (%s)", codeSpan(r.Name), r.Kind)

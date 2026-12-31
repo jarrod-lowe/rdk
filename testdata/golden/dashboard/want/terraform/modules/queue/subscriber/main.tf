@@ -41,7 +41,7 @@ resource "aws_cloudcontrolapi_resource" "subscriber" {
     RetryPolicy            = { MaxEventAgeInSeconds = 60 * var.subscription.keep_trying_minutes, MaxRetryAttempts = 185 }
     OnFailureConfiguration = { Arn = var.subscription.undelivered }
 
-    Tags = [for key, value in data.aws_default_tags.this.tags : { Key = key, Value = value }]
+    Tags = [for key, value in merge(data.aws_default_tags.this.tags, local.classification_tag) : { Key = key, Value = value }]
   })
 
   lifecycle {

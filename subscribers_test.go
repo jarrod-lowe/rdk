@@ -128,6 +128,10 @@ func (f *fakeSubscribers) call(action string, in jsonMap) (jsonMap, string) {
 		_ = json.Unmarshal([]byte(text(in["PatchDocument"])), &patches)
 		for _, p := range patches { // each replaces one of the first level, or something in it
 			path := strings.Split(strings.TrimPrefix(text(p["path"]), "/"), "/")
+			if list, ok := is[path[0]].([]any); ok && len(path) == 2 && p["op"] == "add" {
+				is[path[0]] = slices.Insert(list, int(path[1][0]-'0'), p["value"])
+				continue
+			}
 			var at any = is
 			for _, step := range path[:len(path)-1] {
 				if list, ok := at.([]any); ok {
@@ -151,17 +155,23 @@ func (f *fakeSubscribers) call(action string, in jsonMap) (jsonMap, string) {
 }
 
 // subscribersOf is a root module with only the subscribers that rdk makes for these queues, in rdk's own chain. Each queue has
-// one entry for each filter, all on one bus.
-func subscribersOf(t *testing.T, queues map[string][]string) string {
+// one entry for each filter, all on one bus. The classification is of the data of all, or empty.
+func subscribersOf(t *testing.T, queues map[string][]string, classification string) string {
 	t.Helper()
 	work := t.TempDir()
 	files := map[string]string{
 		"rdk/config.yaml": "kind: config\nname: demo\n",
 		"rdk/events.yaml": "kind: event-bus\nname: events\ndescription: d\n",
 	}
-	sends := "kind: dynamodb-table\nname: orders\ndescription: d\nconnections:\n  events:\n"
+	classified := ""
+	if classification != "" {
+		classified = "data_classification: " + classification + "\n"
+		files["rdk/data.yaml"] = "kind: policy/data-classification\nname: data\ndescription: d\nclassifications: { " + classification + ": { description: d } }\n"
+		files["rdk/events.yaml"] += classified
+	}
+	sends := "kind: dynamodb-table\nname: orders\ndescription: d\n" + classified + "connections:\n  events:\n"
 	for _, q := range slices.Sorted(maps.Keys(queues)) {
-		listens := "kind: queue\nname: " + q + "\ndescription: d\nconnections:\n  events:\n"
+		listens := "kind: queue\nname: " + q + "\ndescription: d\n" + classified + "connections:\n  events:\n"
 		for i, above := range queues[q] {
 			event := fmt.Sprintf("%s-%d", q, i)
 			listens += fmt.Sprintf("    - events: [%s]\n      filter: { total: [{ above: %s }] }\n", event, above)
@@ -196,8 +206,10 @@ func subscribersOf(t *testing.T, queues map[string][]string) string {
 		calls[name] = jsonMap{"source": "./subscriber", "subscription": jsonMap{
 			"name": "demo-dev-" + queue + "-" + strings.ReplaceAll(key, "/", "-"), "bus": "arn:aws:events:ap-southeast-2:123456789012:event-busv2/demo-dev-events/1",
 			"names": entry["names"], "data": entry["data"], "queue": "arn:q", "undelivered": "arn:u", "role": "arn:r", "keep_trying_minutes": 1440}}
-		if after, ok := call["after"]; ok {
-			calls[name]["after"] = after
+		for _, in := range []string{"after", "classification"} {
+			if v, ok := call[in]; ok {
+				calls[name][in] = v
+			}
 		}
 	}
 	doc := jsonMap{"terraform": jsonMap{"required_providers": jsonMap{"aws": jsonMap{"source": "hashicorp/aws", "version": "6.75.0"}}},
@@ -227,19 +239,22 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 	}
 	const a, b0, b1, c, d = "demo-dev-a-events-0", "demo-dev-b-events-0", "demo-dev-b-events-1", "demo-dev-c-events-0", "demo-dev-d-events-0"
 	for i, s := range []struct {
-		name    string
-		queues  map[string][]string
-		args    []string
-		calls   []string
-		inOrder bool
+		name           string
+		queues         map[string][]string
+		args           []string
+		calls          []string
+		inOrder        bool
+		classification string
 	}{
-		{"new", map[string][]string{"a": {"1"}, "b": {"1", "2"}, "c": {"3"}}, nil, []string{"made " + a, "made " + b0, "made " + b1, "made " + c}, true},
-		{"several filters", map[string][]string{"a": {"10"}, "b": {"1", "20"}, "c": {"30"}}, nil, []string{"changed " + a, "changed " + b1, "changed " + c}, false},
-		{"one more, in the middle", map[string][]string{"a": {"10"}, "b": {"1", "20"}, "bb": {"1"}, "c": {"30"}}, nil, []string{"made demo-dev-bb-events-0"}, true},
-		{"some gone", map[string][]string{"b": {"1"}, "bb": {"1"}, "c": {"30"}}, nil, []string{"deleted " + b1, "deleted " + a}, true},
-		{"another set", map[string][]string{"a": {"1"}, "bb": {"1"}, "d": {"1"}}, []string{"-parallelism=1"}, []string{"deleted " + c, "deleted " + b0, "made " + a, "made " + d}, false},
+		{"new", map[string][]string{"a": {"1"}, "b": {"1", "2"}, "c": {"3"}}, nil, []string{"made " + a, "made " + b0, "made " + b1, "made " + c}, true, ""},
+		{"several filters", map[string][]string{"a": {"10"}, "b": {"1", "20"}, "c": {"30"}}, nil, []string{"changed " + a, "changed " + b1, "changed " + c}, false, ""},
+		{"one more, in the middle", map[string][]string{"a": {"10"}, "b": {"1", "20"}, "bb": {"1"}, "c": {"30"}}, nil, []string{"made demo-dev-bb-events-0"}, true, ""},
+		{"some gone", map[string][]string{"b": {"1"}, "bb": {"1"}, "c": {"30"}}, nil, []string{"deleted " + b1, "deleted " + a}, true, ""},
+		{"another set", map[string][]string{"a": {"1"}, "bb": {"1"}, "d": {"1"}}, []string{"-parallelism=1"}, []string{"deleted " + c, "deleted " + b0, "made " + a, "made " + d}, false, ""},
+		{"classifications", map[string][]string{"a": {"1"}, "bb": {"1"}, "d": {"1"}}, nil, []string{"changed " + a, "changed demo-dev-bb-events-0", "changed " + d}, false, "internal"},
+		{"another classification", map[string][]string{"a": {"1"}, "bb": {"1"}, "d": {"1"}}, nil, []string{"changed " + a, "changed demo-dev-bb-events-0", "changed " + d}, false, "protected"},
 	} {
-		writeFiles(t, dir, map[string]string{"main.tf.json": subscribersOf(t, s.queues)})
+		writeFiles(t, dir, map[string]string{"main.tf.json": subscribersOf(t, s.queues, s.classification)})
 		if i == 0 {
 			initTerraform(t, tf, dir)
 		} else {
@@ -266,7 +281,7 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 	for _, is := range fake.subscribers {
 		attributes, _ := json.Marshal(is["InvokeConfiguration"])
 		tags, _ := json.Marshal(is["Tags"])
-		if !strings.Contains(string(attributes), `"change":{"DataType":"String","StringValue":"{% $events.Metadata.change %}"}`) || !strings.Contains(string(tags), `{"Key":"rdk:project","Value":"demo"}`) || is["Transformer"] != nil {
+		if !strings.Contains(string(attributes), `"change":{"DataType":"String","StringValue":"{% $events.Metadata.change %}"}`) || string(tags) != `[{"Key":"rdk:classification","Value":"protected"},{"Key":"rdk:environment","Value":"dev"},{"Key":"rdk:project","Value":"demo"}]` || is["Transformer"] != nil {
 			t.Errorf("%v", is)
 		}
 	}

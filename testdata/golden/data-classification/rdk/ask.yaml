@@ -1,0 +1,19 @@
+# Its limits make another entry point.
+kind: lambda
+name: ask
+description: Answers a person's question from their own files
+data_classification: protected
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  files: [{ profile: read-only, folder: people }]
+  haiku: [{}]
+  search: [{ profile: search }]
+limits:
+  own-files:
+    description: The caller's own folder
+    values:
+      user: { from: token.sub }
+    allow:
+      files: [{ profile: read-only, folder: "people/${user}" }]
+      search: [{ profile: search, index: "${user}" }]

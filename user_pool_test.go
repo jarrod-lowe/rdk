@@ -571,6 +571,7 @@ func TestAUserPoolThroughItsChanges(t *testing.T) {
 		{"a test login", func() {
 			module["allow_test_logins"], module["test_logins"] = true, jsonMap{"web": jsonMap{"scopes": []string{"api"}}}
 		}, `CreateUserPoolClient`, "1 added, 0 changed, 0 destroyed"},
+		{"a classification", func() { module["classification"] = "protected" }, `{\"op\":\"add\",\"path\":\"/UserPoolTags/rdk:classification\",\"value\":\"protected\"}`, "0 added, 1 changed, 0 destroyed"},
 		{"for another project too", func() { module["test_logins"].(jsonMap)["web"].(jsonMap)["used_by_projects"] = []string{"site"} }, `{\"op\":\"add\",\"path\":\"/UserPoolTags/rdk:test-logins-for\",\"value\":\"/site/\"}`, "0 added, 1 changed, 0 destroyed"},
 		{"for one more", func() {
 			module["test_logins"].(jsonMap)["web"].(jsonMap)["used_by_projects"] = []string{"site", "admin"}

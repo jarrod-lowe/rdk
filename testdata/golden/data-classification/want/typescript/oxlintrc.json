@@ -1,0 +1,34 @@
+{
+  "plugins": ["typescript", "react", "jsx-a11y", "unicorn", "oxc", "import", "promise", "vitest"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "options": { "typeAware": true, "reportUnusedDisableDirectives": "error" },
+  "rules": {
+    "no-eval": "error",
+    "no-new-func": "error",
+    "import/no-unassigned-import": "off",
+    "react/exhaustive-deps": "error",
+    "react/no-danger": "error",
+    "react/react-in-jsx-scope": "off",
+    "react/rule-suppression": "error",
+    "react/rules-of-hooks": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": "allow-with-description",
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "minimumDescriptionLength": 10
+      }
+    ],
+    "typescript/no-explicit-any": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "unicorn/no-abusive-eslint-disable": "error"
+  }
+}

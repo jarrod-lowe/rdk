@@ -1,0 +1,5 @@
+# It has no classification, which is only a warning for this kind.
+kind: ai-model
+name: haiku
+description: Writes short summaries
+model: au.anthropic.claude-haiku-4-5-20251001-v1:0
