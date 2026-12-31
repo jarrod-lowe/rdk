@@ -20,6 +20,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
+	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
 )
 
 // Explanation is the answer in its two forms: a table for a person, and a record for each
@@ -44,6 +45,10 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	}
 	t := table{dir: dir, def: d, one: env != ""}
 	if t.columns, t.byType, err = columns(defs, dir, env); err != nil {
+		return Explanation{}, warnings, err
+	}
+	defs, unread := sharedpolicies.Read(store, defs)
+	if err := connect.Error(unread); err != nil {
 		return Explanation{}, warnings, err
 	}
 	// With anything in a policy that rdk apply refuses, no value is certain.
@@ -226,6 +231,7 @@ func (t table) text() string {
 		if len(missing) > 0 {
 			notes = append(notes, fmt.Sprintf("%s has no value for %s: rdk apply will refuse such an environment", r.setting, settings.And(missing)))
 		}
+		notes = append(notes, t.replaced(r)...)
 	}
 	if t.byType {
 		notes = append(notes, "there are no environments yet, so the columns are the types of environment")
@@ -237,6 +243,30 @@ func (t table) text() string {
 		lines[i] = strings.TrimRight(lines[i], " ")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// replaced is a line for each shared policy whose value something here is in place of, as the table has only
+// the values that hold.
+func (t table) replaced(r row) []string {
+	var sources []string
+	values := map[string][]string{} // source -> its values, and where
+	for i, c := range r.cells {
+		for _, v := range c[1:] {
+			if v.Source.Shared == (settings.Shared{}) && v.Source.ChosenShared == (settings.Shared{}) {
+				continue
+			}
+			source := t.source(v.Source, false)
+			if values[source] == nil {
+				sources = append(sources, source)
+			}
+			values[source] = append(values[source], cell(v)+" in "+t.columns[i].Name)
+		}
+	}
+	var out []string
+	for _, source := range sources {
+		out = append(out, fmt.Sprintf("%s is in place of %s: %s", r.setting, settings.And(values[source]), source))
+	}
+	return out
 }
 
 // plain is a value as text. A list of texts has only addresses, which have no spaces in them.
@@ -324,7 +354,10 @@ func (t table) attrs(v settings.Value) []diag.Attr {
 		out = append(out, diag.Str("value", plain(value)))
 	}
 	if v.Source.File != "" {
-		out = append(out, diag.Str("source", t.dir+"/"+v.Source.File))
+		out = append(out, diag.Str("source", v.Source.Path(t.dir)))
+	}
+	if v.Source.Shared != (settings.Shared{}) {
+		out = append(out, diag.Str("policy", v.Source.Shared.Policy), diag.Str("version", v.Source.Shared.Version))
 	}
 	if v.Source.Key != "" {
 		out = append(out, diag.Str("key", v.Source.Key))
@@ -333,7 +366,10 @@ func (t table) attrs(v settings.Value) []diag.Attr {
 		out = append(out, diag.Str(v.Source.Field, v.Source.Entry))
 	}
 	if v.Source.Chosen != "" {
-		out = append(out, diag.Str("default_in", t.dir+"/"+v.Source.Chosen))
+		out = append(out, diag.Str("default_in", v.Source.ChosenPath(t.dir)))
+	}
+	if v.Source.ChosenShared != (settings.Shared{}) {
+		out = append(out, diag.Str("default_policy", v.Source.ChosenShared.Policy), diag.Str("default_version", v.Source.ChosenShared.Version))
 	}
 	return out
 }

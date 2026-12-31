@@ -54,7 +54,20 @@ type Definition struct {
 
 	// Warnings are about this definition alone. Dir returns them with its own.
 	Warnings []diag.Diagnostic
+
+	// Shared are the policies that this definition brings from another repository, if its kind is
+	// external-policies (DD-79). Parse leaves them out: they are read from the copies
+	// (internal/sharedpolicies). They are among no list of definitions, so their names clash with none.
+	Shared []Definition
+	// From is where a shared policy is from. It is empty for a definition of this repository's own.
+	From Source
 }
+
+// Source is a definition of external-policies, by its name, and the version that it takes.
+type Source struct{ Name, Version string }
+
+// String is the source for a message.
+func (s Source) String() string { return s.Name + " " + s.Version }
 
 // Connection is one `connections:` entry: a target name and the raw settings
 // the author wrote for it. Settings are not yet validated or defaulted.
@@ -226,6 +239,13 @@ func parseFile(store repofs.Store, dir, name string, lookup func(string) (kind.K
 			Summary: "cannot read this definition file",
 		})
 	}
+	return parseText(name, raw, lookup)
+}
+
+// Text reads one definition that is not in the definitions directory. file is what to call it.
+func Text(file string, raw []byte) (Definition, error) { return parseText(file, raw, kind.Lookup) }
+
+func parseText(name string, raw []byte, lookup func(string) (kind.Kind, bool)) (Definition, error) {
 	// Decode document-by-document rather than with yaml.Unmarshal, which reads
 	// only the first document and drops the rest without complaint. A file that
 	// bundles definitions the Kubernetes way would otherwise apply partially and
