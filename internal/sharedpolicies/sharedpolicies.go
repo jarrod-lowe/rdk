@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
@@ -194,7 +195,7 @@ func Parse(from parse.Source, dir string, files map[string][]byte) ([]parse.Defi
 	if len(ds) > 0 {
 		return nil, ds
 	}
-	ds = settings.CheckShared(out)
+	ds = append(settings.CheckShared(out), classification.CheckShared(out)...)
 	for i := range ds {
 		ds[i].Summary, ds[i].Hint = quoted(ds[i].Summary), quoted(ds[i].Hint)
 	}

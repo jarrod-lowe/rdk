@@ -64,6 +64,32 @@ func TestReadmeSaysTheClassifications(t *testing.T) {
 	}
 }
 
+// What is from another repository says so, and which of its levels the project's own replace.
+func TestReadmeSaysWhichClassificationsAreShared(t *testing.T) {
+	shared := func(name string, attrs map[string]any) parse.Definition {
+		d := policyDef(name, attrs)
+		d.File, d.From = "rdk-fetched/house/"+d.File, parse.Source{Name: "house", Version: "v1.2.0"}
+		return d
+	}
+	house := parse.Definition{Kind: "external-policies", Name: "house", File: "house.yaml", Attrs: map[string]any{"name": "house"}, Shared: []parse.Definition{
+		shared("data", map[string]any{"classifications": map[string]any{"protected": map[string]any{"description": "Mail"}}}),
+		shared("levels", map[string]any{"findings": map[string]any{"not_classified": "warning"},
+			"findings_by_kind": map[string]any{"cdn": map[string]any{"not_classified": "ignore"}, "secret": map[string]any{"not_classified": "warning"}, "queue": map[string]any{"not_classified": "error"}}}),
+	}}
+	ours := policyDef("ours", map[string]any{"classifications": map[string]any{"internal": map[string]any{"description": "Counts"}},
+		"findings_by_kind": map[string]any{"secret": map[string]any{"not_classified": "error"}}})
+	got := classificationSection(classesFor(t, house, ours, classified(bucketDef("files"), "protected")))
+	for _, want := range []string{
+		"- `internal`: Counts\n- `protected`: Mail (shared, from `rdk-fetched/house/data.yaml`)\n",
+		"than rdk is by itself:\n\n- In the whole project, `not_classified` is only a warning (shared, from `rdk-fetched/house/levels.yaml`)\n- For cdn, `not_classified` is ignored (shared, from `rdk-fetched/house/levels.yaml`)\n\n",
+		"sets another:\n\n- `not_classified` for secret: `error` from `rdk/ours.yaml`, in place of `warning` from `rdk-fetched/house/levels.yaml`\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the README has no %q:\n%s", want, got)
+		}
+	}
+}
+
 // A module gets the input only if it has it, and only in a project with classifications.
 func TestTheClassificationGoesToTheModules(t *testing.T) {
 	defs := []parse.Definition{

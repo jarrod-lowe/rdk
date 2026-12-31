@@ -121,3 +121,83 @@ func TestApplyRefusesCopiesThatAreNotAsRecorded(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// classifiedFiles is a bucket in a project that takes this data-classification from house-rules.
+func classifiedFiles(shared, bucket string, more map[string]string) map[string]string {
+	const at = "rdk-fetched/house-rules/classes.yaml"
+	files := map[string]string{
+		"go.mod": "module example.com/client\n\ngo 1.26\n", "rdk/config.yaml": "kind: config\nname: client\n",
+		"rdk/dev.yaml": envYAML("dev", "dev", "workloads-dev"), "rdk/house-rules.yaml": rulesYAML,
+		"rdk/photos.yaml": "kind: s3-bucket\nname: photos\ndescription: d\n" + bucket, at: classesYAML + shared,
+	}
+	files[rulesRecord] = recordOf(files, "house-rules", "https://github.com/acme/rdk-policies", "v1.2.0")
+	maps.Copy(files, more)
+	return files
+}
+
+const (
+	classesYAML = "kind: policy/data-classification\nname: classes\ndescription: d\n"
+	mail        = "classifications: { protected: { description: Mail } }\n"
+)
+
+func TestApplyWithSharedClassifications(t *testing.T) {
+	m := repoOf(t, classifiedFiles(mail+"findings_by_kind: { cdn: { not_classified: warning } }\n", "data_classification: protected\n", nil))
+	if _, err := Run(m, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(m.Files()["rdk-managed/terraform/main.tf.json"]); !strings.Contains(got, `"classification": "protected"`) {
+		t.Errorf("the bucket has no tag: %s", got)
+	}
+	readme := string(m.Files()["rdk-managed/README.md"])
+	for _, want := range []string{
+		"- `protected`: Mail (shared, from `rdk-fetched/house-rules/classes.yaml`)\n",
+		"- For cdn, `not_classified` is only a warning (shared, from `rdk-fetched/house-rules/classes.yaml`)\n",
+		"  - Policy `house-rules/classes` (`rdk-fetched/house-rules/classes.yaml`)\n",
+	} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("the README has no %q", want)
+		}
+	}
+
+	exception := "exceptions: [{ resource: photos, finding: not_classified, level: ignore, reason: Only made-up data }]\n"
+	for name, c := range map[string]struct {
+		shared, bucket string
+		more           map[string]string
+		code, says     string
+	}{
+		"nothing classified":  {mail, "", nil, diag.CodeNotClassified, "protected"},
+		"a shared exception":  {mail + exception, "", nil, diag.CodeFetchedUnusable, "a shared policy cannot have exceptions"},
+		"its own exception":   {mail, "", map[string]string{"rdk/mine.yaml": strings.Replace(classesYAML, "classes", "mine", 1) + exception}, "", ""},
+		"the same name":       {mail, "", map[string]string{"rdk/mine.yaml": strings.Replace(classesYAML, "classes", "mine", 1) + mail + exception}, diag.CodePolicyEntryDuplicate, "house-rules/classes v1.2.0 at rdk-fetched/house-rules/classes.yaml"},
+		"only levels":         {"findings: { not_classified: error }\n", "", nil, "", ""},
+		"ignored by a source": {mail + "findings: { not_classified: ignore }\n", "", nil, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := repoOf(t, classifiedFiles(c.shared, c.bucket, c.more))
+			_, err := Run(m, "test")
+			if c.code == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				tagged := strings.Contains(string(m.Files()["rdk-managed/terraform/main.tf.json"]), `"classification"`)
+				if tagged != (name != "only levels") {
+					t.Errorf("tagged is %v", tagged)
+				}
+				return
+			}
+			wantCodes(t, err, c.code)
+			if d := diagOf(t, err); !strings.Contains(d.Summary+d.Hint, c.says) {
+				t.Errorf("%+v does not say %q", d, c.says)
+			}
+		})
+	}
+}
+
+// The owner of a source can check it with rdk apply, also one that has only levels.
+func TestApplyInTheRepositoryOfASource(t *testing.T) {
+	for _, text := range []string{mail, "findings: { not_classified: warning }\nfindings_by_kind: { cdn: { not_classified: ignore } }\n"} {
+		if _, err := Run(repoOf(t, map[string]string{"rdk/classes.yaml": classesYAML + text}), "test"); err != nil {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}

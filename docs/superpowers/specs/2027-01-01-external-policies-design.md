@@ -58,7 +58,8 @@ For each setting and each type of environment, the first of these that says some
 `rdk explain` names the source, its version and the file for each value. The generated README lists the sources, and every shared default that the
 repository replaced.
 
-This order is for defaults. A kind of policy that is a rule has to say in its own design what two files mean.
+This order is for defaults. A kind of policy that is a rule has to say in its own design what two files mean. The
+[data classifications](2027-01-01-data-classification-design.md#shared-between-repositories) (DD-78) do.
 
 ## What a source can hold
 

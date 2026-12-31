@@ -60,6 +60,14 @@ classifications:
 This is a policy, so an external policy source (B14) can carry it with no extension. In a shared file, `can_become` may name only classifications of
 the same source. A project's own file may name shared ones.
 
+| Case | What happens |
+| --- | --- |
+| The same classification in the project and a source, or in two sources | An error that names both files, as for a size |
+| A project whose classifications are all shared | It has some, so `not_classified` applies |
+| A source with levels, and a project with no classifications at all | Nothing. The project didn't write them, so it is no error |
+| A source with only levels, checked by itself with `rdk fetch` or `rdk apply` | Accepted |
+| `exceptions` in a source | An error, in `rdk fetch` and in `rdk apply` |
+
 ## Giving things a classification
 
 Every kind that handles data has the field `data_classification`. It says what the resource is prepared to handle.
@@ -198,8 +206,13 @@ exceptions:
   `not_allowed`, `upgraded` or `open_to_everyone`, as it would cover later connections too: a statement on the connection or call is the way. One that
   matches nothing is an error.
 - **Lowering `not_classified` hides only that message.** The README lists what has no classification.
-- **The project's own level wins over a shared one.** The generated README lists each level that was loosened, and the audit report (B48) can use the
-  same list.
+- **The project's own level wins over a shared one for the same scope:** the project, or the same kind. The narrowest scope is looked at first, and
+  only then who set it. So a shared level for `cdn` holds against the project's own for everything, until the project sets its own for `cdn`. A source
+  can then be strict about one kind, and nobody undoes that without naming it. This differs from defaults (DD-79), where `{ default: 7 }` in the project replaces a shared
+  `{ prod: 365 }`.
+- **Two sources that set a level for the same scope are an error,** unless the project's own policy sets it.
+- **The generated README lists each level that was loosened,** also by a source, and each shared one that the project replaced. The audit report (B48) can
+  use the same lists.
 - **Mistakes in the classifications themselves are always errors,** such as an unknown name, a circle or a missing reason.
 
 ## Regions, TLS and logs

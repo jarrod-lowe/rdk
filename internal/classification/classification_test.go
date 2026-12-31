@@ -66,7 +66,7 @@ func TestSeveralFilesAddUp(t *testing.T) {
 	if len(ds) > 0 {
 		t.Fatal(said(ds))
 	}
-	if got := table.Classes(); !reflect.DeepEqual(got, []Class{{"internal", "What internal is", "one.yaml"}, {"protected", "What protected is", "two.yaml"}}) {
+	if got := table.Classes(); !reflect.DeepEqual(got, []Class{{Name: "internal", Description: "What internal is", File: "one.yaml"}, {Name: "protected", Description: "What protected is", File: "two.yaml"}}) {
 		t.Errorf("%v", got)
 	}
 	for name, want := range map[string]string{"files": "protected", "api": "internal", "nightly": "none", "what": "none"} {
@@ -176,7 +176,7 @@ func TestTheLevelOfAFinding(t *testing.T) {
 				t.Error("it is taken for a mistake")
 			}
 			// Whatever the level, the table still has it as one with none.
-			if r := table.Resources()[0]; r.Class != "" || r.Level != tc.want || table.Of("files") != "none" {
+			if r := table.Resources()[0]; r.Class != "" || r.Level.Level != tc.want || table.Of("files") != "none" {
 				t.Errorf("%+v", r)
 			}
 		})

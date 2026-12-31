@@ -131,7 +131,7 @@ func (ClassificationKind) Schema() schema.Kind {
 				Item: &schema.Field{Type: schema.ObjectType, Fields: levelFields(),
 					Description: "The levels for one kind.", Example: "{ not_classified: warning }"}},
 			{Name: ExceptionsField, Type: schema.ListType,
-				Description: "The same for one resource, with a reason. It comes before both of the others. One that is not needed is an error, so that none is left behind.",
+				Description: "The same for one resource, with a reason. It comes before both of the others. One that is not needed is an error, so that none is left behind. A policy that several repositories share cannot have any.",
 				Example:     "[" + exception + "]",
 				Item: &schema.Field{Type: schema.ObjectType, Description: "One exception.", Example: exception,
 					Fields: []schema.Field{

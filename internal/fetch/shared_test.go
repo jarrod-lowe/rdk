@@ -151,6 +151,22 @@ func TestFetchSharedPolicies(t *testing.T) {
 	}
 }
 
+const classes = "kind: policy/data-classification\nname: classes\ndescription: d\n"
+
+// A source can have only levels, whose classifications each project has of its own.
+func TestFetchClassifications(t *testing.T) {
+	for name, text := range map[string]string{
+		"classifications": classes + "classifications: { protected: { description: Mail } }\n",
+		"only levels":     classes + "findings: { not_classified: warning }\n",
+	} {
+		m := repo(t, map[string]string{"rdk/config.yaml": configYAML, "rdk/house-rules.yaml": rulesYAML})
+		report, err := Run(t.Context(), m, serving(map[string]string{rulesAt: policies(t, oneCommit, map[string]string{"classes.yaml": text})}), nil)
+		if err != nil || !strings.Contains(summaries(report.Files), "policy/data-classification: ") || !strings.Contains(summaries(report.Files), " is new: ") {
+			t.Errorf("%s: %v, %s", name, err, summaries(report.Files))
+		}
+	}
+}
+
 // A stranger's archive writes nothing if anything is wrong with it, and none of its text reaches a terminal.
 func TestASourceThatCannotBeUsed(t *testing.T) {
 	good := entry{"rdk/functions.yaml", functions, 0}
@@ -163,34 +179,36 @@ func TestASourceThatCannotBeUsed(t *testing.T) {
 	for name, c := range map[string]struct {
 		archive, code, says string
 	}{
-		"no such tag":              {"", diag.CodeFetchFailed, "could not get https://github.com/acme/rdk-policies at v1.2.0: the status is 404"},
-		"a page":                   {"<html>\x1b[31m", diag.CodeFetchedUnusable, "not a whole archive"},
-		"a part of it":             {whole[:len(whole)-20], diag.CodeFetchedUnusable, "not a whole archive"},
-		"no commit":                {packed(t, "", good), diag.CodeFetchedUnusable, "which commit"},
-		"another comment":          {packed(t, "\x1b[31m", good), diag.CodeFetchedUnusable, "which commit"},
-		"no policies":              {policies(t, oneCommit, nil), diag.CodeFetchedUnusable, "there is no policy in rdk/"},
-		"a link":                   {packed(t, oneCommit, good, entry{"rdk/more.yaml", "", tar.TypeSymlink}), diag.CodeFetchedUnusable, "rdk/more.yaml is a link"},
-		"a hard link":              {packed(t, oneCommit, good, entry{"rdk/config.yaml", "", tar.TypeLink}), diag.CodeFetchedUnusable, "rdk/config.yaml is a link"},
-		"a link in place of rdk/":  {packed(t, oneCommit, entry{"rdk", "", tar.TypeSymlink}), diag.CodeFetchedUnusable, "rdk is not a directory"},
-		"a way out":                {file("rdk/../../x.yaml", functions), diag.CodeFetchedUnusable, "unsafe name"},
-		"a way out, of Windows":    {file(`rdk/..\x.yaml`, functions), diag.CodeFetchedUnusable, "unsafe name"},
-		"a directory":              {file("rdk/more/a.yaml", functions), diag.CodeFetchedUnusable, "rdk/more is a directory"},
-		"another sort of file":     {file("rdk/README.md", "x"), diag.CodeFetchedUnusable, "rdk/README.md is not a policy"},
-		"a hidden file":            {file("rdk/.x.yaml", "x"), diag.CodeFetchedUnusable, "rdk/.x.yaml is not a policy"},
-		"a name with other things": {file("rdk/\x1b[31m.yaml", "x"), diag.CodeFetchedUnusable, "is not a policy"},
-		"the same name":            {file("rdk/functions.yaml", functions), diag.CodeFetchedUnusable, "is there twice"},
-		"almost the same name":     {file("rdk/Functions.yaml", functions), diag.CodeFetchedUnusable, "is there twice"},
-		"a large policy":           {file("rdk/more.yaml", strings.Repeat("#", maxPolicy+1)), diag.CodeFetchedUnusable, "rdk/more.yaml is larger than 256 KiB"},
-		"too many":                 {packed(t, oneCommit, many...), diag.CodeFetchedUnusable, "more than 100 policies"},
-		"a resource":               {file("rdk/photos.yaml", "kind: s3-bucket\nname: photos\ndescription: d\n"), diag.CodeFetchedUnusable, "rdk/photos.yaml: its kind is s3-bucket, and only a policy can be shared"},
-		"a source of its own":      {file("rdk/other.yaml", rulesYAML), diag.CodeFetchedUnusable, "its kind is external-policies"},
-		"the same policy's name":   {file("rdk/more.yaml", functions), diag.CodeFetchedUnusable, `the name "functions" is also that of rdk/functions.yaml`},
-		"a kind of a newer rdk":    {file("rdk/more.yaml", "kind: policy/\"\x1b[31m\"\nname: x\ndescription: d\n"), diag.CodeFetchedUnusable, "upgrade rdk"},
-		"a setting of a newer rdk": {file("rdk/more.yaml", "kind: policy/lambda\nname: x\ndescription: d\ndefaults: { colour: { default: red } }\n"), diag.CodeFetchedUnusable, "upgrade rdk"},
-		"not YAML":                 {file("rdk/more.yaml", "kind: [\x1b[31m"), diag.CodeFetchedUnusable, "rdk/more.yaml: "},
-		"a size without prod":      {file("rdk/more.yaml", "kind: policy/lambda\nname: x\ndescription: d\nsizes: { small: { memory_mb: { dev: 128, stage: 128 } } }\n"), diag.CodeFetchedUnusable, "no value for the type prod"},
-		"a default of another's":   {file("rdk/more.yaml", "kind: policy/s3-bucket\nname: x\ndescription: d\ndefaults: { retention: { default: keep } }\n"), diag.CodeFetchedUnusable, `is "keep", which no policy defines`},
-		"the same size, twice":     {file("rdk/more.yaml", strings.Replace(functions, "name: functions", "name: more", 1)), diag.CodeFetchedUnusable, `the size "large" is also defined in rdk/functions.yaml`},
+		"no such tag":                 {"", diag.CodeFetchFailed, "could not get https://github.com/acme/rdk-policies at v1.2.0: the status is 404"},
+		"a page":                      {"<html>\x1b[31m", diag.CodeFetchedUnusable, "not a whole archive"},
+		"a part of it":                {whole[:len(whole)-20], diag.CodeFetchedUnusable, "not a whole archive"},
+		"no commit":                   {packed(t, "", good), diag.CodeFetchedUnusable, "which commit"},
+		"another comment":             {packed(t, "\x1b[31m", good), diag.CodeFetchedUnusable, "which commit"},
+		"no policies":                 {policies(t, oneCommit, nil), diag.CodeFetchedUnusable, "there is no policy in rdk/"},
+		"a link":                      {packed(t, oneCommit, good, entry{"rdk/more.yaml", "", tar.TypeSymlink}), diag.CodeFetchedUnusable, "rdk/more.yaml is a link"},
+		"a hard link":                 {packed(t, oneCommit, good, entry{"rdk/config.yaml", "", tar.TypeLink}), diag.CodeFetchedUnusable, "rdk/config.yaml is a link"},
+		"a link in place of rdk/":     {packed(t, oneCommit, entry{"rdk", "", tar.TypeSymlink}), diag.CodeFetchedUnusable, "rdk is not a directory"},
+		"a way out":                   {file("rdk/../../x.yaml", functions), diag.CodeFetchedUnusable, "unsafe name"},
+		"a way out, of Windows":       {file(`rdk/..\x.yaml`, functions), diag.CodeFetchedUnusable, "unsafe name"},
+		"a directory":                 {file("rdk/more/a.yaml", functions), diag.CodeFetchedUnusable, "rdk/more is a directory"},
+		"another sort of file":        {file("rdk/README.md", "x"), diag.CodeFetchedUnusable, "rdk/README.md is not a policy"},
+		"a hidden file":               {file("rdk/.x.yaml", "x"), diag.CodeFetchedUnusable, "rdk/.x.yaml is not a policy"},
+		"a name with other things":    {file("rdk/\x1b[31m.yaml", "x"), diag.CodeFetchedUnusable, "is not a policy"},
+		"the same name":               {file("rdk/functions.yaml", functions), diag.CodeFetchedUnusable, "is there twice"},
+		"almost the same name":        {file("rdk/Functions.yaml", functions), diag.CodeFetchedUnusable, "is there twice"},
+		"a large policy":              {file("rdk/more.yaml", strings.Repeat("#", maxPolicy+1)), diag.CodeFetchedUnusable, "rdk/more.yaml is larger than 256 KiB"},
+		"too many":                    {packed(t, oneCommit, many...), diag.CodeFetchedUnusable, "more than 100 policies"},
+		"a resource":                  {file("rdk/photos.yaml", "kind: s3-bucket\nname: photos\ndescription: d\n"), diag.CodeFetchedUnusable, "rdk/photos.yaml: its kind is s3-bucket, and only a policy can be shared"},
+		"a source of its own":         {file("rdk/other.yaml", rulesYAML), diag.CodeFetchedUnusable, "its kind is external-policies"},
+		"the same policy's name":      {file("rdk/more.yaml", functions), diag.CodeFetchedUnusable, `the name "functions" is also that of rdk/functions.yaml`},
+		"a kind of a newer rdk":       {file("rdk/more.yaml", "kind: policy/\"\x1b[31m\"\nname: x\ndescription: d\n"), diag.CodeFetchedUnusable, "upgrade rdk"},
+		"a setting of a newer rdk":    {file("rdk/more.yaml", "kind: policy/lambda\nname: x\ndescription: d\ndefaults: { colour: { default: red } }\n"), diag.CodeFetchedUnusable, "upgrade rdk"},
+		"not YAML":                    {file("rdk/more.yaml", "kind: [\x1b[31m"), diag.CodeFetchedUnusable, "rdk/more.yaml: "},
+		"a size without prod":         {file("rdk/more.yaml", "kind: policy/lambda\nname: x\ndescription: d\nsizes: { small: { memory_mb: { dev: 128, stage: 128 } } }\n"), diag.CodeFetchedUnusable, "no value for the type prod"},
+		"a default of another's":      {file("rdk/more.yaml", "kind: policy/s3-bucket\nname: x\ndescription: d\ndefaults: { retention: { default: keep } }\n"), diag.CodeFetchedUnusable, `is "keep", which no policy defines`},
+		"the same size, twice":        {file("rdk/more.yaml", strings.Replace(functions, "name: functions", "name: more", 1)), diag.CodeFetchedUnusable, `the size "large" is also defined in rdk/functions.yaml`},
+		"an exception for a resource": {file("rdk/more.yaml", classes+"exceptions: [{ resource: photos, finding: not_classified, level: ignore, reason: Only made-up data }]\n"), diag.CodeFetchedUnusable, "a shared policy cannot have exceptions"},
+		"a level for no kind":         {file("rdk/more.yaml", classes+"findings_by_kind: { lamda: { not_classified: ignore } }\n"), diag.CodeFetchedUnusable, `there is no kind "lamda"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := repo(t, map[string]string{"rdk/config.yaml": configYAML, "rdk/house-rules.yaml": rulesYAML, "rdk/mailer.yaml": mailerYAML})

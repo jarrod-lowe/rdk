@@ -2984,6 +2984,25 @@ An exception that is no longer needed is an error, so none is left behind. The g
 the exceptions with their reasons, each level that is less strict than rdk's own, and what still has no
 classification.
 
+### Share them between repositories
+
+[Shared policies](#share-policies-between-repositories) can have classifications and levels too. Your definitions name a shared
+classification like one of your own.
+
+- **A name can be defined only once,** in your policies and all the sources. A second one is an error that names both files.
+- **The narrowest level counts, whoever set it.** For the same scope, which is the whole project or the same kind, your
+  own comes before a shared one. So a shared level for `cdn` holds even if yours for the whole project says something
+  else. To replace it, set yours for `cdn`.
+- **Two sources that set the same level are an error,** unless your own policy sets it.
+- **A source cannot have `exceptions`,** as each names one resource. Keep them in a policy of your own.
+- **A source with classifications makes everything that handles data need one.** So the first version that has any is
+  a big change for each project that takes it. Levels alone do nothing in a project that has no classifications.
+
+The generated README and `rdk explain` say which are shared, and which shared levels yours are in place of.
+`rdk explain house-rules` lists all from that source.
+
+### What changes in AWS
+
 The first deployment after you add classifications changes the tags of everything, once, and the code
 of every function. Nothing is made again.
 

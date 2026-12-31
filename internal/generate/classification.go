@@ -7,6 +7,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 const classificationText = `
@@ -37,7 +38,7 @@ func classificationSection(classes classification.Table) string {
 	var b strings.Builder
 	b.WriteString(classificationText)
 	for _, c := range classes.Classes() {
-		b.WriteString(fmt.Sprintf("- %s: %s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description))))
+		b.WriteString(fmt.Sprintf("- %s: %s%s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)), sharedFrom(c.Shared, c.File)))
 	}
 	b.WriteString(fmt.Sprintf(classificationTagText, classes.Classes()[0].Name))
 	var has, none strings.Builder
@@ -52,7 +53,7 @@ func classificationSection(classes classification.Table) string {
 	list(&b, "What each definition says that it is prepared to handle:", has.String())
 	list(&b, "These handle data too, and have no classification:", none.String())
 
-	var levels, exceptions strings.Builder
+	var levels, exceptions, replaced strings.Builder
 	for _, l := range classes.Levels() {
 		what := codeSpan(l.Finding.Name) + " " + levelText(l.Level)
 		switch {
@@ -60,14 +61,31 @@ func classificationSection(classes classification.Table) string {
 			exceptions.WriteString(fmt.Sprintf("- %s, %s. Reason: %s\n", codeSpan(l.Resource), what, escapeNewlines(escapeMarkdown(l.Reason))))
 		case !l.Loosened():
 		case l.Kind != "":
-			levels.WriteString(fmt.Sprintf("- For %s, %s\n", l.Kind, what))
+			levels.WriteString(fmt.Sprintf("- For %s, %s%s\n", l.Kind, what, sharedFrom(l.Shared, l.File)))
 		default:
-			levels.WriteString(fmt.Sprintf("- In the whole project, %s\n", what))
+			levels.WriteString(fmt.Sprintf("- In the whole project, %s%s\n", what, sharedFrom(l.Shared, l.File)))
 		}
 	}
 	list(&b, "This project is less strict here than rdk is by itself:", levels.String())
+	for _, r := range classes.Replaced() {
+		about := "in the whole project"
+		if r.Own.Kind != "" {
+			about = "for " + r.Own.Kind
+		}
+		replaced.WriteString(fmt.Sprintf("- %s %s: %s from %s, in place of %s from %s\n", codeSpan(r.Own.Finding.Name), about,
+			codeSpan(r.Own.Level), codeSpan(r.Own.Shared.Path("rdk", r.Own.File)), codeSpan(r.Shared.Level), codeSpan(r.Shared.Shared.Path("rdk", r.Shared.File))))
+	}
+	list(&b, "These shared levels do not hold here, as a policy in `rdk/` sets another:", replaced.String())
 	list(&b, "Exceptions, each for one definition:", exceptions.String())
 	return b.String()
+}
+
+// sharedFrom is where something is from, if that is a shared policy (DD-79).
+func sharedFrom(from settings.Shared, file string) string {
+	if from == (settings.Shared{}) {
+		return ""
+	}
+	return " (shared, from " + codeSpan(from.Path("rdk", file)) + ")"
 }
 
 func levelText(level string) string {

@@ -4,4 +4,6 @@
 
   What rdk makes in AWS gets the tag `rdk:classification`, which is `none` for what handles no data. The traces of a function get the annotation `rdk_classification`, which X-Ray can search. rdk does not compare the two ends of a connection yet.
 
+  Shared policies (`external-policies`) can have classifications and levels too, but no exceptions. For the same scope, your own level comes before a shared one.
+
   Nothing that is deployed changes until you add such a policy, and no bootstrap is needed. The deployment after that changes the tags of everything once, in place, and the code of every function.

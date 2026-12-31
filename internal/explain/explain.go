@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -41,19 +42,26 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		return Explanation{}, warnings, err
 	}
 	defs = connect.WithConnections(defs, kind.Lookup)
+	defs, unread := sharedpolicies.Read(store, defs)
 	classes, found := classification.Resolve(defs)
 	found = classification.Mistakes(found) // rdk apply says what has no classification, and so does the table
 	for _, d := range defs {
-		if d.Kind != policy.DataClassification || d.Name != name {
+		if err := connect.Error(unread); err != nil && d.Name == name && d.Kind == externalpolicies.Name {
+			return Explanation{}, warnings, err
+		}
+		if d.Name != name || !classifies(d) && !slices.ContainsFunc(d.Shared, classifies) {
 			continue
 		}
 		if _, _, err := columns(defs, dir, env); err != nil {
 			return Explanation{}, warnings, err
 		}
+		if err := connect.Error(unread); err != nil {
+			return Explanation{}, warnings, err
+		}
 		if err := connect.Error(found); err != nil {
 			return Explanation{}, warnings, err
 		}
-		return classifications(d, classes), warnings, nil
+		return classifications(dir, d, classes), warnings, nil
 	}
 	d, err := find(defs, dir, name)
 	if err != nil {
@@ -63,7 +71,6 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	if t.columns, t.byType, err = columns(defs, dir, env); err != nil {
 		return Explanation{}, warnings, err
 	}
-	defs, unread := sharedpolicies.Read(store, defs)
 	if err := connect.Error(unread); err != nil {
 		return Explanation{}, warnings, err
 	}
@@ -86,13 +93,16 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		}
 		t.rows = append(t.rows, r)
 	}
-	unclassified := ""
+	unclassified, class := "", ""
 	for _, r := range classes.Resources() {
 		if !classes.Any() || r.Name != d.Name {
 			continue
 		}
 		if r.Class == "" {
-			unclassified = notClassified[r.Level]
+			unclassified = notClassified[r.Level.Level]
+			if r.Level.Shared != (settings.Shared{}) {
+				unclassified += ": " + r.Level.Finding.Name + " is " + r.Level.Level + " in " + r.Level.Shared.Says(dir, r.Level.File)
+			}
 			continue
 		}
 		row := row{setting: schema.DataClassification}
@@ -100,6 +110,11 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 			row.cells = append(row.cells, []settings.Value{{Value: r.Class, Source: settings.Source{File: d.File}}})
 		}
 		t.rows = append(t.rows, row)
+		for _, c := range classes.Classes() {
+			if c.Name == r.Class && c.Shared != (settings.Shared{}) {
+				class = "the classification " + c.Name + " is from " + c.Shared.Says(dir, c.File)
+			}
+		}
 	}
 	if len(t.rows) == 0 {
 		says := diag.Diagnostic{Code: diag.CodeExplained,
@@ -116,8 +131,10 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		records = append(records, diag.Diagnostic{Code: diag.CodeExplained, Summary: says,
 			Attrs: []diag.Attr{diag.Str("resource", d.Name), diag.Str("kind", d.Kind)}})
 	}
-	if unclassified != "" {
-		note(unclassified)
+	for _, says := range []string{class, unclassified} {
+		if says != "" {
+			note(says)
+		}
 	}
 	k, _ := kind.Lookup(d.Kind)
 	if n, ok := k.(kind.Noter); ok {
@@ -134,17 +151,29 @@ var notClassified = map[string]string{
 	policy.LevelIgnore:  "it handles data and has no " + schema.DataClassification + ", which a policy accepts",
 }
 
-// classifications is what a policy/data-classification says: each of its classifications, with the
-// resources that have it, and each level that it sets.
-func classifications(d parse.Definition, classes classification.Table) Explanation {
+func classifies(d parse.Definition) bool { return d.Kind == policy.DataClassification }
+
+// classifications is what a policy/data-classification says, or the shared ones that an external-policies
+// brings: each classification, with the resources that have it, and each level.
+func classifications(dir string, d parse.Definition, classes classification.Table) Explanation {
+	files := map[string]bool{d.File: true}
+	for _, p := range d.Shared {
+		files[p.File] = true
+	}
 	var lines []string
 	var records []diag.Diagnostic
-	say := func(line string, attrs ...diag.Attr) {
+	say := func(line, end string, from settings.Shared, file string, attrs ...diag.Attr) {
+		about := []diag.Attr{diag.Str("policy", d.Name)}
+		if from != (settings.Shared{}) {
+			line += " (" + from.Says(dir, file) + ")"
+			about = []diag.Attr{diag.Str("source", file), diag.Str("policy", from.Policy), diag.Str("version", from.Version)}
+		}
+		line += end
 		lines = append(lines, line)
-		records = append(records, diag.Diagnostic{Code: diag.CodeExplained, Summary: line, Attrs: append([]diag.Attr{diag.Str("policy", d.Name)}, attrs...)})
+		records = append(records, diag.Diagnostic{Code: diag.CodeExplained, Summary: line, Attrs: append(about, attrs...)})
 	}
 	for _, c := range classes.Classes() {
-		if c.File != d.File {
+		if !files[c.File] {
 			continue
 		}
 		var users []string
@@ -157,13 +186,10 @@ func classifications(d parse.Definition, classes classification.Table) Explanati
 		if len(users) > 0 {
 			by = settings.And(users)
 		}
-		say(fmt.Sprintf("%s: %s. Used by %s", c.Name, strings.TrimSuffix(cell(settings.Value{Value: c.Description}), "."), by),
+		say(fmt.Sprintf("%s: %s. Used by %s", c.Name, strings.TrimSuffix(cell(settings.Value{Value: c.Description}), "."), by), "", c.Shared, c.File,
 			diag.Str("classification", c.Name), diag.Str("description", c.Description), diag.Str("resources", strings.Join(users, " ")))
 	}
-	for _, l := range classes.Levels() {
-		if l.File != d.File {
-			continue
-		}
+	level := func(l classification.Level, end string, more ...diag.Attr) {
 		about, attrs := "the whole project", []diag.Attr{diag.Str("finding", l.Finding.Name), diag.Str("level", l.Level)}
 		switch {
 		case l.Resource != "":
@@ -171,11 +197,38 @@ func classifications(d parse.Definition, classes classification.Table) Explanati
 		case l.Kind != "":
 			about, attrs = "the kind "+l.Kind, append(attrs, diag.Str("kind", l.Kind))
 		}
-		line := fmt.Sprintf("%s is %s for %s", l.Finding.Name, l.Level, about)
-		if l.Reason != "" {
-			line += ": " + l.Reason
+		say(fmt.Sprintf("%s is %s for %s", l.Finding.Name, l.Level, about), end, l.Shared, l.File, append(attrs, more...)...)
+	}
+	for _, l := range classes.Levels() {
+		if !files[l.File] {
+			continue
 		}
-		say(line, attrs...)
+		end := ""
+		if l.Reason != "" {
+			end = ": " + l.Reason
+		}
+		var replaced [][]diag.Attr
+		for _, r := range classes.Replaced() {
+			if r.Own == l {
+				end += fmt.Sprintf(", in place of %s in %s", r.Shared.Level, r.Shared.Shared.Says(dir, r.Shared.File))
+				replaced = append(replaced, []diag.Attr{diag.Str("level", r.Shared.Level), diag.Str("source", r.Shared.File),
+					diag.Str("policy", r.Shared.Shared.Policy), diag.Str("version", r.Shared.Shared.Version)})
+			}
+		}
+		if len(replaced) > 0 {
+			level(l, end, diag.List("in_place_of", replaced))
+			continue
+		}
+		level(l, end)
+	}
+	for _, r := range classes.Replaced() {
+		if files[r.Shared.File] {
+			own := r.Own.Shared.Path(dir, r.Own.File)
+			level(r.Shared, fmt.Sprintf(", but %s has %s, which holds", own, r.Own.Level), diag.Str("replaced_by", own))
+		}
+	}
+	if len(lines) == 0 {
+		say("nothing here uses it, as the project has no data classifications", "", settings.Shared{}, "")
 	}
 	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: strings.Join(lines, "\n")}, records}
 }

@@ -4139,6 +4139,8 @@ where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-class
 - **A CDN's bucket becomes a connection** (the user's), as nothing would compare the two otherwise.
 - **Everything that rdk creates is tagged with its classification** (the user's), and with `none` if it handles no data.
 - **Projects without classifications see no difference,** apart from the CDN's bucket.
+- **Shared policies (DD-79) can carry classifications and levels, but no exceptions.** The narrowest level holds, and for the same scope the project's own
+  comes before a shared one. So nobody undoes a source's rule for one kind by a level for the whole project.
 
 **Not chosen.** A list of allowed Regions for the whole project: it can't tell a public page from private mail. Following data through functions: the
 messages would be about a chain, and not two files. OpenAPI's registered `x-data-classification`, which is about single fields and masking.

@@ -15,6 +15,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 // Class is one of the project's classifications.
@@ -22,6 +23,8 @@ type Class struct {
 	Name        string
 	Description string
 	File        string // the policy that has it
+	// Shared says which shared policy that is (DD-79). It is empty for the project's own.
+	Shared settings.Shared
 }
 
 // Resource is a definition whose kind handles data.
@@ -29,8 +32,8 @@ type Resource struct {
 	Name, Kind, File string
 	// Class is the name of its classification, or empty.
 	Class string
-	// Level is what a policy says of it, if it has no classification.
-	Level string
+	// Level is the one that holds for it, if it has no classification. Without a file it is rdk's own.
+	Level Level
 }
 
 // Level is one level that a policy sets.
@@ -39,6 +42,7 @@ type Level struct {
 	Level   string
 	File    string
 	Field   string
+	Shared  settings.Shared // as in a Class
 	// Kind or Resource is what it is for. With neither it is for the whole project.
 	Kind, Resource string
 	Reason         string // only of one for a resource
@@ -46,6 +50,10 @@ type Level struct {
 
 // Loosened reports whether it makes less of the finding than rdk does by itself.
 func (l Level) Loosened() bool { return severity(l.Level) < severity(l.Finding.Default) }
+
+// Replaced is a level of a shared policy that does not hold, as the project's own sets another one for the
+// same finding and the same scope: the project, or a kind.
+type Replaced struct{ Shared, Own Level }
 
 func severity(level string) int {
 	return slices.Index([]string{policy.LevelIgnore, policy.LevelWarning, policy.LevelError}, level)
@@ -55,7 +63,8 @@ func severity(level string) int {
 type Table struct {
 	classes   map[string]Class
 	resources []Resource // sorted by name
-	levels    []Level    // for the project, then for kinds, then for resources, each sorted
+	levels    []Level    // those that hold: for the project, then for kinds, then for resources, each sorted
+	replaced  []Replaced
 }
 
 // Any reports whether the project has classifications. If not, rdk does nothing about them.
@@ -73,8 +82,13 @@ func (t Table) Classes() []Class {
 // Resources is every definition whose kind handles data, sorted by name.
 func (t Table) Resources() []Resource { return t.resources }
 
-// Levels is every level that a policy sets: for the project, for kinds, and then for resources.
+// Levels is every level that holds, the project's own and shared ones: for the project, for kinds, and
+// then for resources.
 func (t Table) Levels() []Level { return t.levels }
+
+// Replaced is every shared level that the project's own policies replace, in the same order. One that
+// says the same counts as followed, and is not here.
+func (t Table) Replaced() []Replaced { return t.replaced }
 
 // Of is the classification of a definition, or policy.Unclassified for one that has none or handles no
 // data. It is what its tag says.
@@ -87,27 +101,36 @@ func (t Table) Of(name string) string {
 	return policy.Unclassified
 }
 
-// levelOf is the level of a finding for one definition: the narrowest that a policy sets, or rdk's own.
-func (t Table) levelOf(finding, name, kindName string) string {
-	level := ""
+// levelOf is the level of a finding for one definition: the one with the narrowest scope, whoever set it,
+// or rdk's own.
+func (t Table) levelOf(finding, name, kindName string) Level {
+	var level Level
 	for _, f := range policy.Findings {
 		if f.Name == finding {
-			level = f.Default
+			level = Level{Finding: f, Level: f.Default}
 		}
 	}
 	for _, l := range t.levels { // from the widest to the narrowest
 		if l.Finding.Name == finding && (l.Kind == "" || l.Kind == kindName) && (l.Resource == "" || l.Resource == name) {
-			level = l.Level
+			level = l
 		}
 	}
 	return level
 }
 
 // Resolve decides it for the definitions, and returns all that is wrong: mistakes in the classifications
-// themselves, which are always errors, and findings, at the level that the project gives them.
+// themselves, which are always errors, and findings, at the level that the project gives them. The shared
+// policies that a definition brings (parse.Definition.Shared) count too.
 func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 	t := Table{classes: map[string]Class{}}
-	ds := t.readClasses(defs)
+	sources := slices.Clone(defs)
+	slices.SortStableFunc(sources, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
+	sources = slices.DeleteFunc(sources, func(d parse.Definition) bool { return len(d.Shared) == 0 })
+	var policies []parse.Definition // the shared ones first, so that a name of the project's own is the one to change
+	for _, d := range sources {
+		policies = append(policies, d.Shared...)
+	}
+	ds := t.readClasses(append(policies, defs...))
 	for _, d := range defs {
 		k, ok := kind.Lookup(d.Kind)
 		if !ok || k.Schema().Data != schema.HandlesData {
@@ -120,7 +143,7 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 		t.resources = append(t.resources, Resource{Name: d.Name, Kind: d.Kind, File: d.File, Class: class})
 	}
 	slices.SortFunc(t.resources, func(a, b Resource) int { return strings.Compare(a.Name, b.Name) })
-	ds = append(ds, t.readLevels(defs)...)
+	ds = append(ds, t.readLevels(defs, sources)...)
 	if !t.Any() {
 		return t, ds
 	}
@@ -130,7 +153,7 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 		}
 		level := t.levelOf(policy.NotClassified, r.Name, r.Kind)
 		t.resources[i].Level = level
-		ds = append(ds, finding(level, diag.Diagnostic{
+		ds = append(ds, finding(level.Level, diag.Diagnostic{
 			Code: diag.CodeNotClassified, File: r.File, Field: schema.DataClassification,
 			Summary: fmt.Sprintf("%q (kind %q) handles data, and has no %s", r.Name, r.Kind, schema.DataClassification),
 			Hint: fmt.Sprintf("add one: %s. If it is right without, add an exception with a reason to a %s, under %s",
@@ -184,36 +207,112 @@ func (t Table) unknown(d parse.Definition, class string) diag.Diagnostic {
 // readClasses collects the classifications of every policy.
 func (t Table) readClasses(defs []parse.Definition) []diag.Diagnostic {
 	var ds []diag.Diagnostic
+	first := map[string]parse.Definition{}
 	for _, d := range defs {
 		if d.Kind != policy.DataClassification {
 			continue
 		}
 		classes, _ := d.Attrs[policy.ClassificationsField].(map[string]any)
 		for _, name := range slices.Sorted(maps.Keys(classes)) {
-			if first, twice := t.classes[name]; twice {
-				ds = append(ds, diag.Diagnostic{
-					Code: diag.CodePolicyEntryDuplicate, File: d.File, Field: policy.ClassificationsField + "." + name,
-					Summary: fmt.Sprintf("the classification %q is also defined in %s", name, first.File),
-					Hint:    "keep one of the two",
-				})
+			if other, twice := first[name]; twice {
+				ds = append(ds, settings.Twice(diag.CodePolicyEntryDuplicate, fmt.Sprintf("the classification %q", name), policy.ClassificationsField+"."+name, d, other))
 				continue
 			}
+			first[name] = d
 			class, _ := classes[name].(map[string]any)
 			description, _ := class["description"].(string)
-			t.classes[name] = Class{Name: name, Description: description, File: d.File}
+			t.classes[name] = Class{Name: name, Description: description, File: d.File, Shared: settings.SharedOf(d)}
 		}
 	}
 	return ds
 }
 
-// readLevels collects the levels of every policy, and refuses one that is set twice or does nothing.
-func (t *Table) readLevels(defs []parse.Definition) []diag.Diagnostic {
+// CheckShared checks the classifications and levels of one source by themselves, as nobody knows what a
+// project that takes it has.
+func CheckShared(policies []parse.Definition) []diag.Diagnostic {
+	_, ds := levelsIn(policies)
+	return append(Table{classes: map[string]Class{}}.readClasses(policies), ds...)
+}
+
+// scope is what a level is for.
+type scope struct{ kind, resource, finding string }
+
+func (l Level) scope() scope { return scope{l.Kind, l.Resource, l.Finding.Name} }
+
+// readLevels decides which levels hold: the project's own, and those of each source for what the project's
+// own say nothing of. defs is what the project has, and sources those of them that bring shared policies.
+func (t *Table) readLevels(defs, sources []parse.Definition) []diag.Diagnostic {
+	levels, ds := levelsIn(defs)
+	own := map[scope]Level{}
+	for _, l := range levels {
+		own[l.scope()] = l
+		if problem, hint := t.unused(l, defs); problem != "" {
+			ds = append(ds, unusedLevel(l, problem, hint))
+			continue
+		}
+		t.levels = append(t.levels, l)
+	}
+	var asked []scope // in the order of the sources, so that the messages are too
+	shared := map[scope][]Level{}
+	for _, d := range sources {
+		levels, more := levelsIn(d.Shared)
+		ds = append(ds, more...)
+		if !t.Any() {
+			continue // they do nothing, but the project did not write them
+		}
+		for _, l := range levels {
+			at := l.scope()
+			if mine, has := own[at]; !has {
+				if shared[at] == nil {
+					asked = append(asked, at)
+				}
+				shared[at] = append(shared[at], l)
+			} else if mine.Level != l.Level {
+				t.replaced = append(t.replaced, Replaced{Shared: l, Own: mine})
+			}
+		}
+	}
+	for _, at := range asked {
+		each := shared[at]
+		if len(each) > 1 { // there is no saying which of them should hold
+			var said []string
+			for _, l := range each {
+				said = append(said, l.Shared.Says("", l.File))
+			}
+			ds = append(ds, diag.Diagnostic{Code: diag.CodeFindingLevelDuplicate, File: each[1].File, Field: each[1].Field,
+				Summary: fmt.Sprintf("%q is set by more than one source: %s", each[1].Field, settings.And(said)),
+				Hint:    "set it in a policy of this repository's own, or take only one of the sources"})
+			continue
+		}
+		t.levels = append(t.levels, each...)
+	}
+	slices.SortFunc(t.levels, byWidth)
+	slices.SortStableFunc(t.replaced, func(a, b Replaced) int { return byWidth(a.Shared, b.Shared) })
+	return ds
+}
+
+// byWidth sorts from the widest to the narrowest. No two levels that hold have the same scope.
+func byWidth(a, b Level) int {
+	width := func(l Level) int {
+		switch {
+		case l.Resource != "":
+			return 2
+		case l.Kind != "":
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(cmp.Compare(width(a), width(b)), strings.Compare(a.Kind+a.Resource, b.Kind+b.Resource), strings.Compare(a.Finding.Name, b.Finding.Name))
+}
+
+// levelsIn collects the levels of the project's own policies, or of those of one source. It refuses one that
+// is set twice, one for a kind that has nothing to find, and an exception in a source.
+func levelsIn(policies []parse.Definition) ([]Level, []diag.Diagnostic) {
+	var out []Level
 	var ds []diag.Diagnostic
-	type scope struct{ kind, resource, finding string }
 	first := map[scope]Level{}
 	add := func(l Level) {
-		at := scope{l.Kind, l.Resource, l.Finding.Name}
-		if prev, twice := first[at]; twice {
+		if prev, twice := first[l.scope()]; twice {
 			summary := fmt.Sprintf("%q is also set in %s", l.Field, prev.File)
 			if l.Resource != "" {
 				summary = fmt.Sprintf("%q is a second exception for %q and %s: the first is %q in %s", l.Field, l.Resource, l.Finding.Name, prev.Field, prev.File)
@@ -221,15 +320,14 @@ func (t *Table) readLevels(defs []parse.Definition) []diag.Diagnostic {
 			ds = append(ds, diag.Diagnostic{Code: diag.CodeFindingLevelDuplicate, File: l.File, Field: l.Field, Summary: summary, Hint: "keep one of the two"})
 			return
 		}
-		first[at] = l
-		if problem, hint := t.unused(l, defs); problem != "" {
-			ds = append(ds, diag.Diagnostic{Code: diag.CodeFindingLevelUnused, File: l.File, Field: l.Field,
-				Summary: fmt.Sprintf("%q does nothing: %s", l.Field, problem), Hint: hint})
+		first[l.scope()] = l
+		if problem, hint := noData(l.Kind); l.Kind != "" && problem != "" {
+			ds = append(ds, unusedLevel(l, problem, hint))
 			return
 		}
-		t.levels = append(t.levels, l)
+		out = append(out, l)
 	}
-	for _, d := range defs {
+	for _, d := range policies {
 		if d.Kind != policy.DataClassification {
 			continue
 		}
@@ -237,7 +335,7 @@ func (t *Table) readLevels(defs []parse.Definition) []diag.Diagnostic {
 			set, _ := levels.(map[string]any)
 			for _, f := range policy.Findings {
 				if level, ok := set[f.Name].(string); ok {
-					add(Level{Finding: f, Level: level, File: d.File, Field: field + "." + f.Name, Kind: about})
+					add(Level{Finding: f, Level: level, File: d.File, Shared: settings.SharedOf(d), Field: field + "." + f.Name, Kind: about})
 				}
 			}
 		}
@@ -247,6 +345,12 @@ func (t *Table) readLevels(defs []parse.Definition) []diag.Diagnostic {
 			each(policy.FindingsByKindField+"."+name, byKind[name], name)
 		}
 		exceptions, _ := d.Attrs[policy.ExceptionsField].([]map[string]any)
+		if len(exceptions) > 0 && d.From != (parse.Source{}) {
+			ds = append(ds, diag.Diagnostic{Code: diag.CodeFetchedUnusable, File: d.File, Field: policy.ExceptionsField,
+				Summary: "a shared policy cannot have " + policy.ExceptionsField + ", as each names a resource of one project",
+				Hint:    "the project with the resource can have it, in a " + policy.DataClassification + " of its own. For every project, use " + policy.FindingsField + " or " + policy.FindingsByKindField})
+			continue
+		}
 		for i, e := range exceptions {
 			text := func(field string) string { s, _ := e[field].(string); return s }
 			for _, f := range policy.Findings {
@@ -257,69 +361,65 @@ func (t *Table) readLevels(defs []parse.Definition) []diag.Diagnostic {
 			}
 		}
 	}
-	width := func(l Level) int {
-		switch {
-		case l.Resource != "":
-			return 2
-		case l.Kind != "":
-			return 1
-		}
-		return 0
-	}
-	slices.SortStableFunc(t.levels, func(a, b Level) int {
-		return cmp.Or(cmp.Compare(width(a), width(b)), strings.Compare(a.Kind+a.Resource, b.Kind+b.Resource))
-	})
-	return ds
+	return out, ds
 }
 
-// unused is why a level does nothing, and what to do. It is empty for one that does something.
+func unusedLevel(l Level, problem, hint string) diag.Diagnostic {
+	return diag.Diagnostic{Code: diag.CodeFindingLevelUnused, File: l.File, Field: l.Field,
+		Summary: fmt.Sprintf("%q does nothing: %s", l.Field, problem), Hint: hint}
+}
+
+// noData is why there is nothing to find for a kind, and what to do. It is empty for one that handles data.
+func noData(name string) (problem, hint string) {
+	var handle []string
+	for _, k := range kind.All() {
+		if k.Schema().Data == schema.HandlesData {
+			handle = append(handle, k.Name())
+		}
+	}
+	if slices.Contains(handle, name) {
+		return "", ""
+	}
+	hint = "the kinds that handle data are " + strings.Join(handle, ", ")
+	if _, known := kind.Lookup(name); known {
+		return fmt.Sprintf("the kind %q handles no data", name), hint
+	}
+	problem = fmt.Sprintf("there is no kind %q", name)
+	if near, ok := parse.Nearest(name, handle); ok {
+		problem += fmt.Sprintf("; did you mean %q?", near)
+	}
+	return problem, hint
+}
+
+// unused is why a level of the project's own does nothing, and what to do. It is empty for one that does
+// something. Without anything that handles data there is nothing to say: the repository of a source can have only levels.
 func (t Table) unused(l Level, defs []parse.Definition) (problem, hint string) {
 	const remove = "remove it, or correct the name"
-	if !t.Any() {
+	if !t.Any() && len(t.resources) > 0 {
 		return "the project has no data classifications", "add " + policy.ClassificationsField + " to a " + policy.DataClassification + ", or remove this"
 	}
-	switch {
-	case l.Kind != "":
-		var handle []string
-		for _, k := range kind.All() {
-			if k.Schema().Data == schema.HandlesData {
-				handle = append(handle, k.Name())
-			}
-		}
-		if slices.Contains(handle, l.Kind) {
-			return "", ""
-		}
-		hint = "the kinds that handle data are " + strings.Join(handle, ", ")
-		if _, known := kind.Lookup(l.Kind); known {
-			return fmt.Sprintf("the kind %q handles no data", l.Kind), hint
-		}
-		problem = fmt.Sprintf("there is no kind %q", l.Kind)
-		if near, ok := parse.Nearest(l.Kind, handle); ok {
-			problem += fmt.Sprintf("; did you mean %q?", near)
-		}
-		return problem, hint
-	case l.Resource != "":
-		var names []string
-		for _, r := range t.resources {
-			names = append(names, r.Name)
-			if r.Name != l.Resource {
-				continue
-			}
-			if r.Class != "" { // not_classified is the only finding so far
-				return fmt.Sprintf("%q has the classification %s", r.Name, r.Class), "remove the exception"
-			}
-			return "", ""
-		}
-		for _, d := range defs {
-			if d.Kind != "config" && d.Name == l.Resource { // the name of the config is the project's
-				return fmt.Sprintf("%q is of the kind %q, which handles no data", d.Name, d.Kind), remove
-			}
-		}
-		problem = fmt.Sprintf("there is no resource %q", l.Resource)
-		if near, ok := parse.Nearest(l.Resource, names); ok {
-			problem += fmt.Sprintf("; did you mean %q?", near)
-		}
-		return problem, remove
+	if l.Resource == "" {
+		return "", ""
 	}
-	return "", ""
+	var names []string
+	for _, r := range t.resources {
+		names = append(names, r.Name)
+		if r.Name != l.Resource {
+			continue
+		}
+		if r.Class != "" { // not_classified is the only finding so far
+			return fmt.Sprintf("%q has the classification %s", r.Name, r.Class), "remove the exception"
+		}
+		return "", ""
+	}
+	for _, d := range defs {
+		if d.Kind != "config" && d.Name == l.Resource { // the name of the config is the project's
+			return fmt.Sprintf("%q is of the kind %q, which handles no data", d.Name, d.Kind), remove
+		}
+	}
+	problem = fmt.Sprintf("there is no resource %q", l.Resource)
+	if near, ok := parse.Nearest(l.Resource, names); ok {
+		problem += fmt.Sprintf("; did you mean %q?", near)
+	}
+	return problem, remove
 }
