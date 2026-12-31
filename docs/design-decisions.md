@@ -3651,10 +3651,11 @@ APIs only. The name in functions' variables.
 
 **Residual risk / still open.**
 
-- **The live test in AWS is not finished.** The first name works: the roles can make it and lead it to its API, and nobody's calls failed meanwhile. The design marks what is still to be shown.
+- **The live test in AWS passed** on 2026-12-31, in both types of zone, with the roles as they are here. It found three faults. Two are corrected: the leave to make a name, and the tests' client, whose
+  second try was tested here and not in AWS. The third is the next point. The design has the numbers.
 - **IPv4 only**, until the zone's module makes AAAA records.
 - **A deployment that is cancelled while AWS makes a mapping can leave one that Terraform does not know.** The next then fails with `ApiMapping key already exists for this domain name`
-  (measured). `docs/errors.md` has it.
+  (measured). Taking the name out of the definition and deploying, and then putting it back, puts that right with the pipeline's own role (measured). `docs/errors.md` has it.
 - **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.
 - **AWS makes, changes or deletes one name every 30 seconds in an account.** Several in one deployment rely on the provider's retries.
 

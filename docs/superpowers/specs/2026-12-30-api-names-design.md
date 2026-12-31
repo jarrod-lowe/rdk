@@ -1,7 +1,7 @@
 # W10: names for HTTP APIs (DD-69)
 
 **Status:** approved on 30 December 2026, with all six recommendations, and built that day. It is part 3 of [W7](2026-12-30-domain-names-design.md) (DD-55).
-The live test began on 2026-12-31, and what it showed so far says "measured". **[M]** marks what the [live test](#live-test-about-us035) has yet to show. [What the build showed](#what-the-build-showed) is at the end.
+The [live test](#live-test-about-us035) passed on 2026-12-31, and what it showed says "measured". **[M]** marks what it did not show. [What the build showed](#what-the-build-showed) is at the end.
 
 ## What you write
 
@@ -27,7 +27,7 @@ The zone's module makes the proof and the alias, from the same two outputs that 
 
 - **TLS limit:** [AWS's newer policies, with post-quantum TLS, are for REST APIs only][tls]. An HTTP API can't be mapped to a name that uses one.
 - **Routing rules** [send requests only to REST APIs][rules], so we use a mapping.
-- **Quotas:** [120 names per Region][quota]. AWS takes [one creation, change or deletion of a name every 30 seconds per account][limits]. Two in one deployment rely on Terraform's retries **[M]**.
+- **Quotas:** [120 names per Region][quota]. AWS takes [one creation, change or deletion of a name every 30 seconds per account][limits]. Two in one deployment worked: 73 resources in 108 seconds, and the names answered 7 and 11 seconds after that (measured).
 
 ## What `url` means
 
@@ -38,8 +38,8 @@ The zone's module makes the proof and the alias, from the same two outputs that 
 | `published-addresses`, README | The name | It is the one to give to others |
 
 - **A function can't wait for the name.** If it also answers that API, Terraform would have a cycle. Without waiting, its calls would fail for minutes.
-- **Signed calls:** [IAM judges the API's id, not its host][arn]. The host is part of the signature, so a caller signs for the name. AWS's documents don't say outright that this works for HTTP APIs **[M]**. The tests' client takes the Region from the environment for such a host, and `external-api` already accepts one.
-- **Login tokens:** issuer, client and scope have no host, so nothing changes **[M]**.
+- **Signed calls:** [IAM judges the API's id, not its host][arn]. The host is part of the signature, so a caller signs for the name. AWS's documents don't say outright that this works for HTTP APIs, and it does (measured). The tests' client takes the Region from the environment for such a host, and `external-api` already accepts one.
+- **Login tokens:** issuer, client and scope have no host, so nothing changes (measured).
 - **CORS:** `cors_origins` lists pages, not APIs, so it stays. An app has to list the new address in `settings_allowed_addresses`.
 - **Live updates** have an address of their own.
 - **Other projects** read the published address when they deploy, so they use the old one until then.
@@ -82,20 +82,21 @@ AWS warns against [two certificates for one name in a Region][regional], such as
 - **Reading a name is not in `ReadPolicy`**, as this design first had it. The definitions' own permissions need the room there. With secrets (DD-61) and 59
   characters more, the golden project `parameters` no longer fitted, and nor would a user's project like it.
 - The reference also lists `AddCertificateToDomain` for creation, though it describes it as for mutual TLS. It is not needed (measured).
-- **AWS judges a mapping by the tags of its name** (measured, with a name of the project's own), as it does the parts of an API. So `ChangeOwnApis` is enough for both. That it refuses
-  a mapping for another project's name is still to be shown **[M]**.
+- **AWS judges a mapping by the tags of its name** (measured, with a name of the project's own), as it does the parts of an API. So `ChangeOwnApis` is enough for both. It refuses
+  a mapping for a name of another project, of another environment or without tags (measured).
 - **The tags in the request that makes a name** do not count as the name's own (measured 2026-12-31), as they do for an API. With them in `ChangeOwn`, AWS refused `apigateway:POST` on `/domainnames`. So
   `CreateApiNames` asks for them in the request (`aws:RequestTag`), as `CreateLiveUpdates` does.
-- **AWS checks a change of an API's tags as a change of the API too** (measured), which is why `ApiTags` can be for all of them. For a name that is taken to be so **[M]**. If not,
-  `ApiTags` would let the apply role take another project's name, and has to be held to `/tags/` of APIs.
+- **AWS checks a change of an API's tags as a change of the API too** (measured), which is why `ApiTags` can be for all of them. It does the same
+  for a name: the apply role can change the tags of its own, and cannot claim another's (measured).
 - **A role of AWS's own:** the first name in an account needs [`AWSServiceRoleForAPIGateway`][slr]. The pipeline may not make it. `bootstrap.sh` makes it if it is missing.
 
 ## Failures
 
 - **Halfway:** AWS's address still works. The next deployment goes on from there, with one exception. If Terraform is stopped while AWS makes something, AWS can finish that, and
   Terraform does not know of it. In the live test that was the mapping. The next deployment then failed: `409 ConflictException: ApiMapping key already exists for this domain
-  name` (measured). It is Terraform's usual weakness, and a name that was cut off is the same (not measured). **[M]** What puts it right is still being tried. The module cannot
-  take over a mapping that is there, and should not: something else may have made it.
+  name` (measured). It is Terraform's usual weakness, and a name that was cut off is the same (not measured). Taking the name out of
+  the definition and deploying (107 seconds), and then putting it back (129 seconds), puts it right with the pipeline's own role, and AWS's address works throughout (measured). The module
+  cannot take over a mapping that is there, and should not: something else may have made it.
 - **An unproved certificate:** Terraform stops after 30 minutes.
 - **An existing record:** `check-records.sh` stops it, as now. The check for an A record above the name stays for pools only.
 - **A name that exists in API Gateway** already: AWS refuses it.
@@ -129,7 +130,7 @@ API's module, `ip_address_type`, and a word to the zone that the user wants an A
 - **The tests of a deployment** start as soon as Terraform ends. In the live test the first 200 came 17 to 30
   seconds after that, and a later connection could still get API Gateway's own certificate, as its servers learn a name at different times (measured). So the tests' client sends a
   request again if DNS has no such name or the certificate is for another, within the two minutes that all tests share. Then nothing was sent, so nothing is done twice. It never
-  takes a wrong certificate, and any other error is final.
+  takes a wrong certificate, and any other error is final. This was built after the test, and was not tried in AWS.
 - **A server that knows a name and not its mapping** may answer 403 with AWS's `{"message":"Forbidden"}` **[M]**. A test that wants a refusal would then pass without reaching the API.
 - **The log shows which host was called** (measured).
 
