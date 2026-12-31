@@ -1,5 +1,6 @@
 // Package cdn is the cdn resource kind: a CloudFront distribution that serves the files of one
-// bucket over HTTPS, on CloudFront's Free plan unless a policy says otherwise (DD-54).
+// bucket over HTTPS, on CloudFront's Free plan unless a policy says otherwise (DD-54), at a name of
+// its own if a dns-zone gives it one (DD-66).
 package cdn
 
 import (
@@ -7,6 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/cdnnumbers"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
@@ -66,7 +69,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: "cdn",
 		Description: "A CDN: it serves the files of one bucket to everyone, over HTTPS, from an address of its own (a CloudFront distribution). " +
-			"The bucket has to name the CDN too, with served_by.",
+			"A connection to a dns-zone gives it a domain name. The bucket has to name the CDN too, with served_by.",
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name. AWS gives a CDN no name: the naming policy builds those of its parts from this.",
@@ -87,8 +90,9 @@ func (Kind) Schema() schema.Kind {
 				Description: fmt.Sprintf("The most requests that one address may make in 5 minutes. After that it is refused for a while. It works on the Free plan only, which has a firewall. The default is a policy's, or %d.", defaultRequests),
 				Example:     "2000"},
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
-				Description: "Whether a deployment that would delete the CDN is stopped. Default true. To delete a CDN, set this to false and deploy, and then remove the definition and deploy again. Its address is then gone for good.",
-				Example:     "false"},
+				Description: "Whether a deployment that would delete the CDN is stopped. Default true. To delete a CDN, set this to false and deploy, and then remove the definition and deploy again. Its address is then gone for good. " +
+					"A deployment that would change or remove the domain name of the CDN is stopped too, until this is false.",
+				Example: "false"},
 			alarm.PolicyField("the CDN", fmt.Sprintf("%d answers in the 500s within 5 minutes", defaultErrors),
 				alarm.Count("errors", defaultErrors, "answers in the 500s within 5 minutes")),
 		},
@@ -131,6 +135,54 @@ func (Kind) References(attrs map[string]any) []offer.Reference {
 	return []offer.Reference{{Field: BucketField, Resource: bucket, Output: "name", Kind: "s3-bucket", Purpose: "to serve its files"}}
 }
 
+// Capabilities lists what a CDN can receive: a domain name (DD-66).
+func (Kind) Capabilities() []offer.Capability { return []offer.Capability{offer.DomainName} }
+
+// maxName is the longest name that a certificate takes as its main one:
+// https://docs.aws.amazon.com/cli/v1/reference/acm/request-certificate.html
+const maxName = 64
+
+// DomainUse is what the name has to be. CloudFront wants its certificate in us-east-1, which only one
+// partition has.
+func (Kind) DomainUse() offer.DomainUse {
+	return offer.DomainUse{What: "a site's name", MaxLength: maxName, Partition: "aws", Site: true}
+}
+
+// CheckLinks refuses a second name: a CDN has one of its own, and its other address redirects to it.
+func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
+	if len(links) < 2 {
+		return nil
+	}
+	return &schema.FieldError{Code: diag.CodeConnectionMultiple, Field: "connections." + links[1].Target,
+		Summary: fmt.Sprintf("the CDN asks for names in %q and in %q, and a site has one name", links[0].Target, links[1].Target),
+		Hint:    "keep one. rdk cannot make a second name that redirects to it yet"}
+}
+
+// CheckReceived finds nothing wrong: the deployment file has the names, and is checked by itself.
+func (Kind) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment) []schema.FieldError {
+	return nil
+}
+
+// DeliveredKey changes nothing: a CDN gets no key-value data.
+func (Kind) DeliveredKey(_, key string) string { return key }
+
+// CheckKey takes every key: see DeliveredKey.
+func (Kind) CheckKey(string) error { return nil }
+
+// ConnectionInputs is the site's name. It has no use for what a login name waits for (Domain.Sites),
+// which would be itself.
+func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
+	inputs := map[string]any{}
+	for _, r := range effects {
+		d, ok := r.Domain()
+		if !ok || len(inputs) > 0 {
+			return nil, fmt.Errorf("cdn: %q gives something other than one domain name", r.Source())
+		}
+		inputs["domain_name"], inputs["domain_proved"] = d.Name, d.Proof
+	}
+	return inputs, nil
+}
+
 // NameInputs lists the inputs NameNeeds fills.
 func (Kind) NameInputs() []string {
 	return []string{"access_name", "errors_alarm_name", "firewall_name", "function_name"}
@@ -169,7 +221,9 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 
 const outputURL = "url"
 
-// Outputs lists what other definitions may refer to. The bucket's policy names the arn.
+// Outputs lists what other definitions may refer to. The bucket's policy names the arn. The
+// domain_name is always CloudFront's own, as a DNS record leads to that one, and the url has the CDN's
+// name if it has one.
 func (Kind) Outputs(map[string]any) []string {
 	return []string{"arn", "domain_name", "id", outputURL}
 }
@@ -182,8 +236,8 @@ func (Kind) Publishable(map[string]any) offer.Publishable {
 // SiteURL is the name of the value that a connection gives: the CDN's address.
 const SiteURL = "site_url"
 
-// maxURL is well over the length of an address that CloudFront gives: https:// and the domain name
-// of a distribution, such as d111111abcdef8.cloudfront.net.
+// maxURL is well over the longest address: https:// and a name of the CDN's own (maxName), or that of a
+// distribution, such as d111111abcdef8.cloudfront.net.
 const maxURL = 100
 
 // Offer describes what a connection to a CDN gives: its address, to the tests that open it.
@@ -209,6 +263,10 @@ func (Kind) Catalogue() (title, item, text string) { return "CDNs", "CDN", catal
 
 const catalogueText = "Each CDN serves the files of one bucket to everyone, over HTTPS. Its address ends in `cloudfront.net`. To\n" +
 	"find it, open **Distributions** in the CloudFront console, and look for the description.\n\n" +
+	"A CDN with a connection to a domain has a name there, in each environment that has the domain. The\n" +
+	"`cloudfront.net` address then redirects to the name, with the same path and query. While the CDN has deletion\n" +
+	"protection, a deployment can add a name, and cannot change or remove one: installed apps, and what a browser\n" +
+	"keeps for a site, belong to the address.\n\n" +
 	"A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.\n" +
 	"The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give\n" +
 	"`index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.\n\n" +

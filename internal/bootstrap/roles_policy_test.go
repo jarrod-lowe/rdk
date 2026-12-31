@@ -181,7 +181,7 @@ const (
 )
 
 func withNames() names {
-	return names{[]string{zoneID}, []string{ownName}, []string{"_*." + ownName}, []string{ownName, elsewhere}, []string{zoneReader}, []string{zoneWriter}}
+	return names{[]string{zoneID}, []string{ownName}, []string{anyProof + ownName}, []string{ownName, elsewhere}, []string{zoneReader}, []string{zoneWriter}}
 }
 
 // byDefault is them for a project and environment as the default policy has it.
@@ -373,6 +373,9 @@ const (
 	// The ARN of an event bus and of a subscriber has the name, and then an id.
 	busARN        = "arn:aws:events:us-east-1:111111111111:event-busv2/"
 	subscriberARN = "arn:aws:events:us-east-1:111111111111:subscriber/"
+	// The ARN of a schedule has its group's name before its own. Only a group has tags.
+	scheduleGroupARN = "arn:aws:scheduler:us-east-1:111111111111:schedule-group/"
+	scheduleARN      = "arn:aws:scheduler:us-east-1:111111111111:schedule/"
 	// onCallARN is the topic for alarms that the deployment names, here in another account.
 	onCallARN = "arn:aws:sns:us-east-1:222222222222:on-call"
 	// feedARN is an event source mapping, whose ARN has only an id.
@@ -489,7 +492,7 @@ const testSecrets = "cognito-idp:AddUserPoolClientSecret cognito-idp:DeleteUserP
 const addressChanges = "ssm:PutParameter ssm:DeleteParameter ssm:AddTagsToResource ssm:RemoveTagsFromResource"
 
 // tableChanges is what the apply role may do to a table that is there, but for its tags.
-const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
+const tableChanges = "dynamodb:UpdateTable dynamodb:UpdateContinuousBackups dynamodb:UpdateTimeToLive dynamodb:DeleteTable"
 
 // indexUses is every action on an index of a vector bucket or on what is in one, and vectorUses those
 // that connections grant.
@@ -514,6 +517,9 @@ const (
 	busChanges        = "events:UpdateEventBus events:UntagResource"
 	subscriberChanges = "events:UpdateSubscriber events:DeleteSubscriber events:UntagResource"
 )
+
+// scheduleChanges is what the apply role may do to a schedule, which has no tags.
+const scheduleChanges = "scheduler:CreateSchedule scheduler:UpdateSchedule scheduler:DeleteSchedule"
 
 // secretValues is every action that reads, sets or brings back a secret's value, or says who may.
 const secretValues = "secretsmanager:GetSecretValue secretsmanager:BatchGetSecretValue secretsmanager:PutSecretValue secretsmanager:UpdateSecret " +
@@ -577,7 +583,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	applyCases = []policyCase{
 		// Domain names (DD-55): records in a zone of this account, by their exact names.
 		{"point its name at something", true, changeRecords, zoneID, records([]string{ownName}, []string{"A", "AAAA"})},
-		{"prove its name", true, changeRecords, zoneID, record("_0f1e2d."+ownName, "CNAME")},
+		{"prove its name", true, changeRecords, zoneID, record(aProof+ownName, "CNAME")},
 		{"point another environment's name", false, changeRecords, zoneID, record("login.prod.example.com", "A")},
 		{"point its name and another's in one request", false, changeRecords, zoneID, records([]string{ownName, "example.com"}, []string{"A"})},
 		{"point the name above its own, or one below", false, changeRecords, zoneID, record("example.com", "A")},
@@ -588,18 +594,22 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"give its name to other name servers", false, changeRecords, zoneID, record(ownName, "NS")},
 		{"alias its name with a CNAME", false, changeRecords, zoneID, record(ownName, "CNAME")},
 		{"an address and a text in one request", false, changeRecords, zoneID, records([]string{ownName}, []string{"A", "TXT"})},
-		{"prove another name", false, changeRecords, zoneID, record("_0f1e2d.login.prod.example.com", "CNAME")},
-		{"prove the name above its own", false, changeRecords, zoneID, record("_0f1e2d.example.com", "CNAME")},
+		{"prove another name", false, changeRecords, zoneID, record(aProof+"login.prod.example.com", "CNAME")},
+		{"prove the name above its own", false, changeRecords, zoneID, record(aProof+"example.com", "CNAME")},
+		{"prove a name inside its own", false, changeRecords, zoneID, record(aProof+"dev."+ownName, "CNAME")},
+		{"a proof with fewer characters than AWS's", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "CNAME")},
+		// The limit of the pattern: ? matches a dot too. No proof of AWS's looks like this.
+		{"a made-up record, of just the right length, in a name inside its own", true, changeRecords, zoneID, record("_0123456789abcdef0123456789ab.dev."+ownName, "CNAME")},
 		{"a CNAME below its name that proves nothing", false, changeRecords, zoneID, record("www."+ownName, "CNAME")},
-		{"a text where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "TXT")},
-		{"an address where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "A")},
+		{"a text where the proof is", false, changeRecords, zoneID, record(aProof+ownName, "TXT")},
+		{"an address where the proof is", false, changeRecords, zoneID, record(aProof+ownName, "A")},
 		{"a request that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"A"}}},
 		{"a request that does not show its types", false, changeRecords, zoneID, keys{recordNames: {ownName}}},
 		{"one for a proof that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"CNAME"}}},
-		{"one for a proof that does not show its types", false, changeRecords, zoneID, keys{recordNames: {"_0f1e2d." + ownName}}},
+		{"one for a proof that does not show its types", false, changeRecords, zoneID, keys{recordNames: {aProof + ownName}}},
 		{"a request that shows neither", false, changeRecords, zoneID, none},
 		{"its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record(ownName, "A")},
-		{"the proof of its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record("_0f1e2d."+ownName, "CNAME")},
+		{"the proof of its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record(aProof+ownName, "CNAME")},
 		{"its name elsewhere, without the role for that", false, changeRecords, zoneID, record(elsewhere, "A")},
 		{"make, change or delete a zone", false, "route53:CreateHostedZone route53:DeleteHostedZone route53:UpdateHostedZoneComment route53:ChangeTagsForResource route53:AssociateVPCWithHostedZone route53:CreateKeySigningKey route53:EnableHostedZoneDNSSEC", zoneID, own},
 
@@ -654,7 +664,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"the same once they do", true, "s3:PutBucketAbac s3:PutBucketPublicAccessBlock s3:DeleteBucket s3:PutBucketVersioning", bucketARN + "acme-dev-photos", own},
 		{"say which web pages may use a bucket", true, "s3:PutBucketCORS s3:GetBucketCORS", bucketARN + "acme-dev-photos", own},
 		{"create a table", true, "dynamodb:CreateTable dynamodb:TagResource", tableARN + "acme-dev-main", made},
-		{"change a table", true, "dynamodb:UpdateTable dynamodb:UpdateTimeToLive dynamodb:DeleteTable", tableARN + "acme-dev-main", own},
+		{"change a table", true, tableChanges, tableARN + "acme-dev-main", own},
 		{"create a vector bucket", true, "s3vectors:CreateVectorBucket s3vectors:TagResource", vectorARN + "acme-dev-search", made},
 		{"delete a vector bucket, which AWS refuses while it has an index", true, "s3vectors:DeleteVectorBucket", vectorARN + "acme-dev-search", own},
 		{"change a vector bucket's description tag", true, "s3vectors:TagResource", vectorARN + "acme-dev-search", merge(own, purpose)},
@@ -687,6 +697,15 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"listen to an untagged event bus with its names", true, "events:CreateSubscriber", busARN + "acme-dev-events/a1", send},
 		{"change which events a queue gets, or end it", true, subscriberChanges, subscriberARN + "acme-dev-reviews-events/b2", own},
 		{"let EventBridge use its role", true, "iam:PassRole", ownRole + "acme-dev-reviews-delivery", keys{"iam:PassedToService": {"events.amazonaws.com"}}},
+		// What AWS shows a policy of a schedule is not measured yet: its reference has the tags for the actions,
+		// and none for the thing itself.
+		{"create a group of schedules", true, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", send},
+		{"create a group of schedules, if its tags count already", true, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", made},
+		{"change a group's tags, or delete it", true, "scheduler:TagResource scheduler:UntagResource scheduler:DeleteScheduleGroup", scheduleGroupARN + "acme-dev-sweep", own},
+		{"change what is in its groups", true, scheduleChanges, scheduleARN + "acme-dev-sweep/acme-dev-sweep-jobs", none},
+		{"do so, if AWS counts the group's tags", true, scheduleChanges, scheduleARN + "acme-dev-sweep/acme-dev-sweep-jobs", own},
+		{"delete what is in a group with the group", true, "scheduler:DeleteSchedule", scheduleARN + "acme-dev-sweep/*", none},
+		{"let EventBridge Scheduler use its role", true, "iam:PassRole", ownRole + "acme-dev-sweep", keys{"iam:PassedToService": {"scheduler.amazonaws.com"}}},
 		{"have a table's changes in a stream", true, "dynamodb:UpdateTable", tableARN + "acme-dev-main", own},
 		{"read the settings of a secret", true, "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", own},
 		{"create a secret", true, "secretsmanager:CreateSecret secretsmanager:TagResource", secretARN + "acme-dev-push-key", made},
@@ -1055,6 +1074,17 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change another project's subscriber whose name overlaps", false, "events:TagResource " + subscriberChanges, subscriberARN + "acme-dev-x-reviews/b2", other},
 		{"change another environment's subscriber", false, subscriberChanges, subscriberARN + "acme-prod-reviews/b2", sibling},
 		{"change a subscriber by its tags alone", false, "events:CreateSubscriber " + subscriberChanges, subscriberARN + "payroll/b2", own},
+		{"create a group of schedules untagged", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", none},
+		{"create a group of schedules with another name", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-prod-sweep", made},
+		{"create a group of schedules for another environment", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", tags("RequestTag", "acme", "prod")},
+		{"delete an untagged group of schedules", false, "scheduler:DeleteScheduleGroup scheduler:UntagResource", scheduleGroupARN + "acme-dev-sweep", none},
+		{"delete a group of schedules with only one of the tags", false, "scheduler:DeleteScheduleGroup", scheduleGroupARN + "acme-dev-sweep", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"take or delete another project's group whose name overlaps", false, "scheduler:DeleteScheduleGroup scheduler:TagResource scheduler:UntagResource", scheduleGroupARN + "acme-dev-x-sweep", merge(other, send)},
+		{"delete another environment's group", false, "scheduler:DeleteScheduleGroup scheduler:TagResource scheduler:UntagResource", scheduleGroupARN + "acme-prod-sweep", sibling},
+		{"change a group of schedules by its tags alone", false, "scheduler:DeleteScheduleGroup scheduler:TagResource", scheduleGroupARN + "payroll", own},
+		{"change another environment's schedules", false, scheduleChanges, scheduleARN + "acme-prod-sweep/acme-prod-sweep-jobs", none},
+		{"change schedules in the account's own group, whatever their name", false, scheduleChanges, scheduleARN + "default/acme-dev-sweep-jobs", none},
+		{"change another project's schedules, if AWS counts the group's tags", false, scheduleChanges, scheduleARN + "acme-dev-x-sweep/acme-dev-x-sweep-jobs", other},
 		{"let someone into a queue, by a call that rdk does not use", false, "sqs:AddPermission sqs:RemovePermission", queueARN + "acme-dev-jobs", own},
 		{"create a queue untagged", false, "sqs:CreateQueue", queueARN + "acme-dev-jobs", none},
 		{"create a queue with another name", false, "sqs:CreateQueue sqs:TagQueue", queueARN + "acme-prod-jobs", made},
@@ -1579,7 +1609,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Vector buckets (DD-67) took it to 9,002: an ARN, and four actions written out, as a wildcard would reach indexes.
 	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 9,196,
 	// and that no locked file is deleted (DD-74) to 9,227.
-	// Names for APIs (DD-69) took it to 9,542: an ARN, and a statement to make one, as AWS shows only the request's tags for that.)
+	// Names for APIs (DD-69) took it to 9,542: an ARN, and a statement to make one, as AWS shows only the request's tags for that.
+	// That EventBridge Scheduler gets a role (DD-70) took it to 9,568.)
 	if total > 9600 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1598,18 +1629,21 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// It began at 2,567. Domain names (DD-55) took it to 4,691, and reading the names of APIs (DD-69) to 4,762, without a name: records and
 	// certificates have no name in their ARN, so each needs its conditions. The rest is for the
-	// names themselves, about four times the length of each: CheckZones counts them.
+	// names themselves, about four times the length of each, and 40 characters more for its proof (DD-66): CheckZones counts them.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("web policy %d", web)
 	if web > 4800 {
 		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves too little for domain names", web)
 	}
 	// It began at 1,938 (DD-64), all that the three parts of events need. What is new is held by the tags in the
-	// request, which is a statement of its own.
+	// request, which is a statement of its own. The backups of tables (DD-75) took it to 2,252, with one action: the
+	// inline policies had too little room left for the kinds that were on their way.
+	// Schedules (DD-70) took it to 3,238: their groups are in the same statements, and the schedules themselves,
+	// which have no tags, in one more.
 	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("events policy %d", events)
-	if events > 2100 {
-		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses should need", events)
+	if events > 3400 {
+		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses, the backups of tables and schedules should need", events)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
@@ -1618,6 +1652,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three. Vector
 	// buckets (DD-67) took it to 46,709, and events (DD-64) to 49,847.
 	// Locked files (DD-74) took it to 49,886, and names for APIs (DD-69) to 50,504.
+	// The CDN's names (DD-66) and the backups of tables (DD-75) took it to 50,883, and schedules (DD-70) to 52,458.
 	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
 		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 50,000: is that meant?", n)
@@ -1632,7 +1667,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 36, "b15e056614c80c380934472a5ce600a0bb6a7a8e69c2f79774a8edbccd38b73f"
+	const version, hash = 39, "f6077dcaec01307fc32113ecb62440d02a895e633db2f1e56620b8a58cf58553"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1749,7 +1784,7 @@ func boundaryCases() []policyCase {
 		{"send to the account's default bus", false, "events:PutEvents", "arn:aws:events:us-east-1:111111111111:event-bus/default", none},
 		{"send to its own bus by the call for buses of the older kind", false, "events:PutEvents", busARN + "acme-dev-events/a1", own},
 		{"change a bus, or listen to one", false, "events:CreateSubscriber events:UpdateSubscriber events:DeleteEventBus events:UpdateEventBus events:TagResource events:PutResourcePolicy", busARN + "acme-dev-events/a1", own},
-		{"change or copy a table", false, "dynamodb:UpdateTable dynamodb:DeleteTable dynamodb:UpdateTimeToLive dynamodb:TagResource dynamodb:ExportTableToPointInTime dynamodb:PutResourcePolicy dynamodb:CreateBackup", tableARN + "acme-dev-main", own},
+		{"change or copy a table", false, "dynamodb:UpdateTable dynamodb:DeleteTable dynamodb:UpdateTimeToLive dynamodb:UpdateContinuousBackups dynamodb:TagResource dynamodb:ExportTableToPointInTime dynamodb:PutResourcePolicy dynamodb:CreateBackup", tableARN + "acme-dev-main", own},
 		{"use a table with no tags", false, rows, tableARN + "acme-dev-main", none},
 		{"use a table with one of the tags", false, rows, tableARN + "acme-dev-main", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
 		{"use a table with the other tag", false, rows, tableARN + "acme-dev-main", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},

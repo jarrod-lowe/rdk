@@ -9,7 +9,7 @@ output "arn" {
 
 output "domain_name" {
   value       = aws_cloudfront_distribution.this.domain_name
-  description = "The CDN's own domain name, which ends in cloudfront.net."
+  description = "The domain name that CloudFront gave the CDN, which ends in cloudfront.net, also if the CDN has a name of its own. A DNS record leads to this one."
 }
 
 output "id" {
@@ -18,8 +18,24 @@ output "id" {
 }
 
 output "url" {
-  value       = "https://${aws_cloudfront_distribution.this.domain_name}"
-  description = "Where the CDN is, with no slash at the end."
+  value       = "https://${local.host}"
+  description = "Where the CDN is, with no slash at the end: at its own name if it has one."
+  depends_on  = [aws_cloudfront_distribution.this]
+}
+
+# The zone's module makes these records. The first must not wait for the CDN, which waits for it.
+output "domain_proof" {
+  value = one([for c in aws_acm_certificate.this : {
+    name  = one(c.domain_validation_options).resource_record_name
+    type  = one(c.domain_validation_options).resource_record_type
+    value = one(c.domain_validation_options).resource_record_value
+  }])
+  description = "The record that proves the certificate for the CDN's own name, or null without one."
+}
+
+output "domain_address" {
+  value       = length(local.domain) == 0 ? null : { target = aws_cloudfront_distribution.this.domain_name, zone_id = aws_cloudfront_distribution.this.hosted_zone_id }
+  description = "What the CDN's own name leads to, the host name that CloudFront gave it and that host's own zone, or null without one."
 }
 
 locals {

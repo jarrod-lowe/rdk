@@ -352,8 +352,11 @@ const (
 	// InputAsked is the names that are asked for, as a list. It is the same in every environment.
 	InputAsked = "asked"
 	// InputProofs and InputAddresses are, by the name asked for, the DomainUser's two outputs.
-	InputProofs    = "proofs"
-	InputAddresses = "addresses"
+	// InputSiteAddresses has the addresses of sites (offer.DomainUse.Site) in place of the second. It is
+	// apart because a login name waits for the records of the sites, and its own comes after that.
+	InputProofs        = "proofs"
+	InputAddresses     = "addresses"
+	InputSiteAddresses = "site_addresses"
 	// OutputDomainProof is the record that proves the certificate, as an object with a name, a
 	// type and a value, and OutputDomainAddress what the name leads to, with a target and its
 	// zone_id. Both are null without a domain.
@@ -576,11 +579,13 @@ type ConnectionChecker interface {
 }
 
 // ManyOffers is an Offerer that offers different things to different consumers, such as to those that
-// send events and to those that get them. A consumer takes the first one of which it has every
-// capability that is required.
+// send events and to those that get them, or to a function that sends messages and to a schedule, which
+// has no code of its own (DD-70). It goes by what the consumer can take and never by its kind, as Effects
+// does, so that a target knows of no other kind. A consumer takes the first one of which it has every
+// capability that is required, and Offer's if there is none.
 type ManyOffers interface {
 	Offerer
-	Offers() []offer.Offer // the first is Offer's
+	Offers() []offer.Offer // Offer's is among them. One that requires more than another is before it.
 }
 
 // OffersOf is all that a kind offers, to any consumer.
@@ -628,7 +633,7 @@ func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
 // OfferTo is what a definition of the kind target, with these attributes, offers to one of the kind consumer. It
 // is OfferOf, with two exceptions. For a function and what calls it, the caller's kind says what there is to set
 // (DD-71). Of a target with several offers it is the first one for which the consumer has all that is required, or
-// the first of all if none is for it.
+// Offer's if none is for it.
 func OfferTo(consumer, target Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
 	if c, calls := consumer.(FunctionConnector); calls {
 		if f, is := target.(lambda.Kind); is {

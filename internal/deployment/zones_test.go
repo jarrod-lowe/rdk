@@ -14,14 +14,17 @@ import (
 const (
 	readRole  = "arn:aws:iam::111122223333:role/dns-read"
 	writeRole = "arn:aws:iam::111122223333:role/dns-write"
+	anyProof  = "_????????????????????????????????."
 	aZoneID   = "Z0123456789ABCDEFGHIJ"
 )
 
-func ours() DNSZone   { return DNSZone{Type: ZoneRoute53, Domain: "example.com"} }
-func byRole() DNSZone { return DNSZone{ZoneByRole, "example.com", aZoneID, readRole, writeRole, nil} }
+func ours() DNSZone { return DNSZone{Type: ZoneRoute53, Domain: "example.com"} }
+func byRole() DNSZone {
+	return DNSZone{ZoneByRole, "example.com", aZoneID, readRole, writeRole, nil, nil}
+}
 
 func loginOf(user, name string) ViewName {
-	return ViewName{Name: name, User: user, What: "a login name", MaxLength: 63, Partition: "aws"}
+	return ViewName{Name: name, User: user, What: "a login name", MaxLength: 63, Partition: "aws", AddressAbove: true}
 }
 
 // zoneFile is checkFile with what the zones are in dev and in prod.
@@ -45,6 +48,10 @@ func TestCheckZones(t *testing.T) {
 		return map[string]DNSZone{"main": z}
 	}
 	const dev = " environments.dev.dns_zones.main"
+	bare := func(z *DNSZone) { z.Names = map[string]string{"site": "example.com"} }
+	twoNames := func(first, second string) []ViewName {
+		return []ViewName{loginOf("people", first), loginOf("others", second)}
+	}
 	many := func(n int) (out []ViewName) {
 		for i := range n {
 			out = append(out, loginOf(fmt.Sprintf("p%d", i), fmt.Sprintf("a-name-of-thirty-letters-or-so%d", i)))
@@ -76,11 +83,14 @@ func TestCheckZones(t *testing.T) {
 		"a role of another partition": {dev: role(func(z *DNSZone) { z.ReadRole = strings.Replace(readRole, "aws", "aws-cn", 1) }), prod: none, want: []string{diag.CodeDeploymentZoneRole + dev + ".read_role"}, says: "aws-cn"},
 		"a full name that nothing asks for": {dev: one(func(z *DNSZone) { z.Names = map[string]string{"signin": "signin.example.net"} }), prod: none,
 			want: []string{diag.CodeDomainNameUnknown + dev + ".names.signin"}, says: "it is asked for login"},
-		"one name in two environments": {dev: one(func(*DNSZone) {}), prod: one(func(*DNSZone) {}), want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: `and so is the name "login" of the zone "main" in "dev"`},
-		"inside another": {dev: one(func(*DNSZone) {}), prod: one(func(z *DNSZone) { z.Domain = "login.example.com" }),
-			want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: "is login.login.example.com, which is inside login.example.com"},
-		"around another": {dev: one(func(z *DNSZone) { z.Domain = "login.example.com" }), prod: one(func(*DNSZone) {}),
-			want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: "is inside it"},
+		"one name in two environments":              {dev: one(func(*DNSZone) {}), prod: one(func(*DNSZone) {}), want: []string{diag.CodeDomainNameTwice + " environments.prod.dns_zones.main"}, says: `and so is the name "login" of the zone "main" in "dev"`},
+		"inside another's, in the next environment": {dev: one(func(*DNSZone) {}), prod: one(func(z *DNSZone) { z.Domain = "login.example.com" })},
+		"around another's, in the next environment": {dev: one(func(z *DNSZone) { z.Domain = "login.example.com" }), prod: one(func(*DNSZone) {})},
+		"one inside the other, in one environment":  {uses: twoNames("site", "login"), dev: one(bare), prod: none},
+		"the other way round":                       {uses: twoNames("login", "site"), dev: one(bare), prod: none},
+		"one inside the other, by role":             {uses: twoNames("site", "login"), dev: role(bare), prod: none},
+		"twice, with one inside it": {uses: append(twoNames("site", "login"), loginOf("staff", "staff")), dev: one(func(z *DNSZone) { z.Names = map[string]string{"site": "example.com", "staff": "example.com"} }), prod: none,
+			want: []string{diag.CodeDomainNameTwice + dev}, says: `the name "staff" of the zone "main" in "dev" is example.com, and so is the name "site"`},
 		"the same end, and not inside": {dev: one(func(*DNSZone) {}), prod: one(func(z *DNSZone) { z.Names = map[string]string{"login": "prod-login.example.com"} })},
 		"63 characters":                {dev: one(func(z *DNSZone) { z.Domain = strings.Repeat("a", 53) + ".com"; z.Names = nil }), prod: none},
 		"64 characters": {dev: one(func(z *DNSZone) { z.Domain = strings.Repeat("a", 54) + ".com" }), prod: none,
@@ -90,9 +100,9 @@ func TestCheckZones(t *testing.T) {
 		"China":                            {dev: one(func(*DNSZone) {}), prod: none, region: "cn-north-1", want: []string{diag.CodeDeploymentZonePartition + dev + ".type"}, says: "us-east-1"},
 		"China without a domain":           {dev: none, prod: none, region: "cn-north-1"},
 		"nothing asks for a name":          {uses: []ViewName{}, dev: one(func(z *DNSZone) { z.Names = map[string]string{"login": "a.example.com"} }), prod: none, region: "cn-north-1", want: []string{diag.CodeDomainNameUnknown + dev + ".names.login"}, says: "nothing asks it for a name"},
-		"as many names as a session takes": {uses: many(8), dev: role(func(*DNSZone) {}), prod: none},
-		"too many names":                   {uses: many(9), dev: role(func(*DNSZone) {}), prod: none, want: []string{diag.CodeDomainNamesTooMany + dev}, says: "two zones"},
-		"as many in our own zone":          {uses: many(9), dev: one(func(*DNSZone) {}), prod: none},
+		"as many names as a session takes": {uses: many(6), dev: role(func(*DNSZone) {}), prod: none},
+		"too many names":                   {uses: many(7), dev: role(func(*DNSZone) {}), prod: none, want: []string{diag.CodeDomainNamesTooMany + dev}, says: "two zones"},
+		"as many in our own zone":          {uses: many(7), dev: one(func(*DNSZone) {}), prod: none},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := zoneFile(tt.dev, tt.prod)
@@ -119,6 +129,30 @@ func TestCheckZones(t *testing.T) {
 	}
 }
 
+// Two zones can have names inside each other, in whichever order, and still no name twice.
+func TestCheckTwoZonesWithOneInsideTheOther(t *testing.T) {
+	uses := []ViewZone{{Name: "main", Uses: []ViewName{loginOf("people", "login")}}, {Name: "other", Uses: []ViewName{loginOf("staff", "login")}}}
+	zone := func(full string) DNSZone {
+		z := ours()
+		z.Names = map[string]string{"login": full}
+		return z
+	}
+	for _, c := range []struct {
+		main, other string
+		want        []string
+	}{
+		{"example.com", "login.example.com", nil},
+		{"login.example.com", "example.com", nil},
+		{"example.com", "example.com", []string{diag.CodeDomainNameTwice + " environments.dev.dns_zones.other"}},
+	} {
+		none := DNSZone{Type: ZoneNone}
+		f := zoneFile(map[string]DNSZone{"main": zone(c.main), "other": zone(c.other)}, map[string]DNSZone{"main": none, "other": none})
+		if got := Check(f, View{Environments: checkView.Environments, Zones: uses}); !reflect.DeepEqual(codes(got), c.want) {
+			t.Errorf("%s and %s: %+v, want %q", c.main, c.other, got, c.want)
+		}
+	}
+}
+
 func TestResolvedGivesTheFullNamesInUse(t *testing.T) {
 	zones := []ViewZone{{Name: "main", Uses: []ViewName{loginOf("people", "login"), loginOf("staff", "staff")}}, {Name: "spare"}, {Name: "gone", Uses: []ViewName{loginOf("x", "x")}}}
 	main := byRole()
@@ -134,6 +168,34 @@ func TestResolvedGivesTheFullNamesInUse(t *testing.T) {
 	}
 }
 
+// A login name needs an address above it, and gets it from a site of the same zone.
+func TestResolvedSaysWhichNamesNeedAnAddressAbove(t *testing.T) {
+	login, site := loginOf("people", "login"), ViewName{Name: "app", User: "site", What: "a site's name", MaxLength: 64, Partition: "aws", Site: true}
+	full := func(app, login string) DNSZone {
+		z := ours()
+		z.Names = map[string]string{"app": app, "login": login}
+		return z
+	}
+	for name, c := range map[string]struct {
+		main, other []ViewName
+		zone        DNSZone
+		want        []string
+	}{
+		"no site":                       {main: []ViewName{login}, zone: ours(), want: []string{"login.example.com"}},
+		"only a site":                   {main: []ViewName{site}, zone: ours()},
+		"a site beside it":              {main: []ViewName{login, site}, zone: ours(), want: []string{"login.example.com"}},
+		"a site above it":               {main: []ViewName{login, site}, zone: full("example.com", "login.example.com")},
+		"a site above that":             {main: []ViewName{login, site}, zone: full("example.com", "login.app.example.com"), want: []string{"login.app.example.com"}},
+		"a login above it":              {main: []ViewName{login, loginOf("staff", "app")}, zone: full("example.com", "login.example.com"), want: []string{"example.com", "login.example.com"}},
+		"a site above it, another zone": {main: []ViewName{login}, other: []ViewName{site}, zone: full("example.com", "login.example.com"), want: []string{"login.example.com"}},
+	} {
+		got := Environment{DNSZones: map[string]DNSZone{"main": c.zone, "other": c.zone}}.Resolved([]ViewZone{{Name: "main", Uses: c.main}, {Name: "other", Uses: c.other}})
+		if !reflect.DeepEqual(got["main"].NeedAddressAbove, c.want) || got["other"].NeedAddressAbove != nil {
+			t.Errorf("%s: %+v, want %q", name, got, c.want)
+		}
+	}
+}
+
 // The JSON has the stack's parameters for the names. internal/bootstrap tests each of them.
 func TestOutputHasTheStacksParametersForNames(t *testing.T) {
 	d := twoAccounts()
@@ -144,7 +206,7 @@ func TestOutputHasTheStacksParametersForNames(t *testing.T) {
 	d.Environments["dev"] = dev
 	got := mustOutput(t, d).Environments["dev"].StackParameters
 	for k, want := range map[string]string{
-		"DnsZoneArns": "arn:aws:route53:::hostedzone/" + aZoneID, "DnsNames": "a.example.com,b.example.com", "DnsProofNames": "_*.a.example.com,_*.b.example.com",
+		"DnsZoneArns": "arn:aws:route53:::hostedzone/" + aZoneID, "DnsNames": "a.example.com,b.example.com", "DnsProofNames": anyProof + "a.example.com," + anyProof + "b.example.com",
 		"CertificateNames": "a.example.com,b.example.com", "DnsReadRoles": readRole, "DnsWriteRoles": writeRole, "DnsZoneIds": "here=" + aZoneID,
 	} {
 		if got[k] != want {
@@ -178,12 +240,12 @@ func TestOutputHasEveryKeyOfAZone(t *testing.T) {
 	dev := d.Environments["dev"]
 	dev.DNSZones = map[string]DNSZone{"main": byRole(), "other": {Type: ZoneNone}}
 	main := dev.DNSZones["main"]
-	main.Names = map[string]string{"login": "login.example.com"}
+	main.Names, main.NeedAddressAbove = map[string]string{"login": "login.example.com"}, []string{"login.example.com"}
 	dev.DNSZones["main"] = main
 	d.Environments["dev"] = dev
 	want := map[string]OutputZone{
-		"main":  {Type: "by-role", Domain: "example.com", ZoneID: aZoneID, ReadRole: readRole, WriteRole: writeRole, Names: map[string]string{"login": "login.example.com"}},
-		"other": {Type: "none", Names: map[string]string{}},
+		"main":  {Type: "by-role", Domain: "example.com", ZoneID: aZoneID, ReadRole: readRole, WriteRole: writeRole, Names: map[string]string{"login": "login.example.com"}, NeedAddressAbove: []string{"login.example.com"}},
+		"other": {Type: "none", Names: map[string]string{}, NeedAddressAbove: []string{}},
 	}
 	out := mustOutput(t, d)
 	if diff := cmp.Diff(want, out.Environments["dev"].DNSZones); diff != "" {

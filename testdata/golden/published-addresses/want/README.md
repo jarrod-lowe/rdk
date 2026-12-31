@@ -453,7 +453,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -553,7 +553,7 @@ project and environment, and tagged for them. Without `permissions` that is only
 - CloudWatch log groups
 - S3 buckets, with their settings, such as notifications
 - S3 vector buckets, but not the indexes in them
-- DynamoDB tables, with their expiry, but not their backups
+- DynamoDB tables, with their expiry and point-in-time backups, but no way to copy or restore one
 - SQS queues, and the event source mappings that give their messages to this environment's
   functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`
 - CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin
@@ -568,7 +568,8 @@ project and environment, and tagged for them. Without `permissions` that is only
   name has `_` where the others have `-`
 - EventBridge's event buses (Custom Event Buses, and not the older kind), with their subscribers. A bus can
   be deleted only while it has the tag `rdk:deletable`, with the value `true`
-- IAM roles that Lambda, AppSync or EventBridge uses, with `rdk`'s path and permissions boundary
+- EventBridge Scheduler's groups of schedules, with the schedules in them
+- IAM roles that Lambda, AppSync, EventBridge or its Scheduler uses, with `rdk`'s path and permissions boundary
 
 For another service, such as SNS or Step Functions, the module's definition asks, in
 `permissions`, with statements as in an IAM policy. Merging that allows nothing: an

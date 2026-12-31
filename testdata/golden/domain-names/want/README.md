@@ -125,6 +125,10 @@ policy.
 
 ## Physical names
 
+`{account}` stands for the deployment's account number, and `{region}` for its region. Terraform fills them in when it runs, so these names hold neither.
+
+A bucket name ending `-{account}-{region}-an` is reserved by S3 for that account and region: no other account can ever take it. It is the default; `account_local: false` in the bucket's definition gives a name in S3's global namespace instead, and changing that on a deployed bucket replaces the bucket.
+
 The project's name is in all of them, and AWS cannot rename anything. So `rdk apply` refuses
 to change it, or an environment's account, region or state prefix, after the first apply. If
 nothing is deployed yet, run `rdk apply --allow-renames`.
@@ -135,14 +139,17 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - login/issuer: `/published/dev/demo/login/issuer`
   - login/login-url: `/published/dev/demo/login/login-url`
   - login/web-client-id: `/published/dev/demo/login/web-client-id`
+  - site/url: `/published/dev/demo/site/url`
 - prod
   - login/issuer: `/published/prod/demo/login/issuer`
   - login/login-url: `/published/prod/demo/login/login-url`
   - login/web-client-id: `/published/prod/demo/login/web-client-id`
+  - site/url: `/published/prod/demo/site/url`
 - test
   - login/issuer: `/published/test/demo/login/issuer`
   - login/login-url: `/published/test/demo/login/login-url`
   - login/web-client-id: `/published/test/demo/login/web-client-id`
+  - site/url: `/published/test/demo/site/url`
 
 ### people
 
@@ -195,6 +202,50 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - path of the addresses that projects publish for each other: `/published/test/`
   - path of the addresses that it publishes: `/published/test/demo/`
 
+### rdk_cdn_numbers
+
+rdk adds this function by itself. It reads the numbers of the project's CDNs for their alarms, as CloudFront has them in us-east-1 only.
+
+- dev
+  - helper function: `demo-dev-rdk-cdn-numbers`
+  - helper function's role: `demo-dev-rdk-cdn-numbers`
+  - helper function's log group: `/demo/dev/rdk/cdn-numbers`
+- prod
+  - helper function: `demo-prod-rdk-cdn-numbers`
+  - helper function's role: `demo-prod-rdk-cdn-numbers`
+  - helper function's log group: `/demo/prod/rdk/cdn-numbers`
+- test
+  - helper function: `demo-test-rdk-cdn-numbers`
+  - helper function's role: `demo-test-rdk-cdn-numbers`
+  - helper function's log group: `/demo/test/rdk/cdn-numbers`
+
+### site
+
+- dev
+  - CloudFront function: `demo-dev-site`
+  - origin access control: `demo-dev-site`
+  - firewall: `demo-dev-site`
+  - alarm for errors: `demo-dev-site-errors`
+- prod
+  - CloudFront function: `demo-prod-site`
+  - origin access control: `demo-prod-site`
+  - firewall: `demo-prod-site`
+  - alarm for errors: `demo-prod-site-errors`
+- test
+  - CloudFront function: `demo-test-site`
+  - origin access control: `demo-test-site`
+  - firewall: `demo-test-site`
+  - alarm for errors: `demo-test-site-errors`
+
+### site-files
+
+- dev
+  - bucket: `demo-dev-site-files-{account}-{region}-an`
+- prod
+  - bucket: `demo-prod-site-files-{account}-{region}-an`
+- test
+  - bucket: `demo-test-site-files-{account}-{region}-an`
+
 ### staff
 
 - dev
@@ -203,6 +254,56 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - user pool and login address: `demo-prod-staff`
 - test
   - user pool and login address: `demo-test-staff`
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), one
+  for a message that waits too long (`alarm.oldest_minutes`), and one for a queue that is stopped, which has
+  no limit to set: it goes off when nothing has asked for messages for 10 minutes, or for 5 minutes more than the
+  function's timeout if that is longer.
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
+  function or a queue then does with the run has the alarm of that.
+- A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
+  of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
+  and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
+  function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
+  can reach sets nothing off, as it has no visits.
+- A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
+  (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
+  (`alarm.relay_errors`).
+- A queue that gets events from a bus has two: for records of events that did not reach it (`alarm.undelivered`), and for
+  events in 5 minutes that AWS could not leave a record of (`alarm.unrecorded`).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic of your own: the `alarm_topic` of the environment in the deployment file. rdk makes
+none, and "Who gets the alarms" in the `README.md` of each account, in `bootstrap/`, has the commands to make
+one. To get the messages by email, with the ARN of the topic:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `site`: `alarm.errors` is 5 in every environment (rdk's default)
 
 ## Bootstrap
 
@@ -512,7 +613,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -597,9 +698,44 @@ When it is done, go back to where you were:
 cd -
 ```
 
+## CDNs
+
+Each CDN serves the files of one bucket to everyone, over HTTPS. Its address ends in `cloudfront.net`. To
+find it, open **Distributions** in the CloudFront console, and look for the description.
+
+A CDN with a connection to a domain has a name there, in each environment that has the domain. The
+`cloudfront.net` address then redirects to the name, with the same path and query. While the CDN has deletion
+protection, a deployment can add a name, and cannot change or remove one: installed apps, and what a browser
+keeps for a site, belong to the address.
+
+A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.
+The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give
+`index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.
+
+Each has an alarm for its answers in the 500s: see "Alarms" above. A site that nobody can reach has no visits,
+and so sets nothing off.
+
+AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the
+AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its
+firewall are then there, and are charged by use, about US$6 a month or more. So choose `plan: pay-as-you-go`
+for that environment, in a `policy/cdn`, or delete the CDN. That plan is charged by use, with no hard limit. A
+change of plan keeps the address. If AWS refuses the Free plan to a CDN that was on `pay-as-you-go`, its files
+stay open to everyone.
+
+A deployment cannot delete a CDN while it has deletion protection. To delete one, set
+`deletion_protection: false` and deploy, and then remove the definition, and the bucket's `served_by`, and
+deploy again. Its address is then gone for good.
+
+### site CDN
+
+- Description: The web app for the notes
+- Bucket: `site-files`
+- A path that is not a file: a 404
+- Connected from: nothing
+
 ## Domains
 
-Each gives names to what asks for one, with a certificate. The deployment file says what it is in each
+Each gives names to what asks for one, a user pool, a CDN or an API, with a certificate. The deployment file says what it is in each
 environment, under `dns_zones`: a zone in the environment's account, a zone reached by two roles, or no domain.
 rdk makes the records of its names, and never makes, changes or deletes a zone.
 
@@ -620,7 +756,7 @@ records are gone, Terraform needs the definition to delete them, and refuses a p
 ### main domain
 
 - Description: Where our names live
-- Connected from: `people`
+- Connected from: `people`, `site`
 
 ### spare domain
 
@@ -635,8 +771,9 @@ it find them, and not call them.
 
 ### entry-points addresses
 
-- Description: Where other projects log people in
+- Description: Where the web app is, and where other projects log people in
 - Address login: of people
+- Address site: of site
 
 ## User pools
 
@@ -653,8 +790,8 @@ own, and get in later from anywhere.
 - Description: Everyone who can use the notes
 - Scope `api`: Read and change your own notes
 - Client `web`: The web app
-- Client `web` goes back to: `https://notes.example.com/callback`
-- Client `web` after logging out, goes to: `https://notes.example.com/`
+- Client `web` goes back to: `https://example.com/callback`
+- Client `web` after logging out, goes to: `https://example.com/`
 - Connected from: nothing
 
 ### staff user pool
@@ -675,6 +812,7 @@ Publishes for other projects:
 - `login/issuer`, from people (user-pool)
 - `login/login-url`, from people (user-pool)
 - `login/web-client-id`, from people (user-pool)
+- `site/url`, from site (cdn)
 
 ### internal (dns-zone)
 
@@ -689,6 +827,8 @@ Connected from:
 
 - people (user-pool)
   - Settings: `name: login`
+- site (cdn)
+  - Settings: `name: notes`
 
 ### people (user-pool)
 
@@ -702,6 +842,35 @@ Published for other projects:
 - `login/issuer`, by entry-points
 - `login/login-url`, by entry-points
 - `login/web-client-id`, by entry-points
+
+### site (cdn)
+
+Connects to:
+
+- main (dns-zone)
+  - Settings: `name: notes`
+
+Uses values of:
+
+- site-files (s3-bucket): `name`, to serve its files
+
+Values used by:
+
+- site-files (s3-bucket): `arn`, to let that CDN, and no other, read the files
+
+Published for other projects:
+
+- `site/url`, by entry-points
+
+### site-files (s3-bucket)
+
+Uses values of:
+
+- site (cdn): `arn`, to let that CDN, and no other, read the files
+
+Values used by:
+
+- site (cdn): `name`, to serve its files
 
 ### staff (user-pool)
 

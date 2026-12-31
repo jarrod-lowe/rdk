@@ -95,9 +95,11 @@ roles stacks that use its bucket.
 The deployment file says, for each environment, in which zone its names are (`dns_zones`). Its JSON has
 the full names. No role of the pipeline makes, changes or deletes a zone, and neither does a script here.
 
-**Before a user pool's name can be deployed,** the name above it needs an A record: `example.com`, for
-`login.example.com`. Cognito refuses the name without one. Any address will do if nothing else uses it,
-such as `198.51.100.1`, which is nobody's. Its owner adds it. The scripts and the plan say if it is missing.
+**Before a name for login pages can be deployed,** the name above it needs an A record: `example.com`, for
+`login.example.com`. Cognito refuses the name without one. If a CDN of the same project has the name above, from the
+same `dns-zone`, there is nothing to do: the deployment makes that record first. Otherwise its owner adds one, and any
+address will do if nothing else uses it, such as `198.51.100.1`, which is nobody's. The scripts and the plan say if
+it is missing. A name for a CDN or an API needs nothing above it.
 
 **Before the first name of an API can be deployed,** the account needs a role of AWS's own,
 `AWSServiceRoleForAPIGateway`. The pipeline may not make it. `bootstrap.sh` looks for it if an API has a name in
@@ -148,7 +150,7 @@ The template also works by hand, and says how in its comments.
 
 With roles of your own, put `zone_id` in the deployment file. The script then leaves them alone, and nothing
 checks what they allow. The one that writes has to change A and AAAA records for the names, and CNAME
-records for `_*.<name>`. Both have to read the zone (`route53:GetHostedZone`, `route53:ListResourceRecordSets`) and
+records for `_????????????????????????????????.<name>`, which has 32 `?`. Both have to read the zone (`route53:GetHostedZone`, `route53:ListResourceRecordSets`) and
 its changes (`route53:GetChange`). Any branch can use the one that reads, so it must not write.
 
 ### To remove a name
@@ -637,6 +639,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
     It can neither make nor see an API's key, and neither listen nor send;
   - create the event buses of EventBridge, and the subscribers that take events from a bus to a queue,
     only with those tags and this environment's names. It can neither send an event nor read one;
+  - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
+    names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
   - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
@@ -649,8 +653,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag
     `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
     can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
-    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one;
-  - pass such roles to Lambda, AppSync and EventBridge, and to nothing else.
+    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.
+    It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;
+  - pass such roles to Lambda, AppSync, EventBridge and its Scheduler, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
   its own two roles, their policies, the boundary, any CloudFormation stack, the GitHub OIDC
@@ -741,6 +746,9 @@ apply job runs can use everything it may do, on purpose, and these remain:
   Another project's whose name begins with this environment's is open to a role whose own policy allows it.
 - The apply role can take over an event bus or a subscriber that has no tags, if its name begins with this
   environment's. AWS does not show a policy whether such a thing is new.
+- AWS gives a schedule no tags, only its group. So the apply role can change or delete the schedules in
+  another project's group whose name begins with this environment's. It cannot change or delete that group, and a
+  schedule that it changes can use only a role of this environment.
 - The apply role can make a subscriber that puts the events of a bus in a queue of this environment, older
   ones too. Merged code could so read events, as it can read any data of this environment.
 - An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged
@@ -776,7 +784,7 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
-  and without the boundary, can be passed to a Lambda function, to AppSync or to EventBridge. Put nothing else there.
+  and without the boundary, can be passed to a Lambda function, to AppSync, to EventBridge or to its Scheduler. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a
   session of a role.
 - S3 ignores a bucket's tags while access control by tag is off, so names decide.

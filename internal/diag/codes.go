@@ -315,10 +315,18 @@ const (
 	CodeEventPoliciesDiffer = "event-policies-differ"
 	CodeEventRelayTooLarge  = "event-relay-too-large"
 	CodeEventWithoutFilter  = "event-without-filter"
-	CodeEventUnknown        = "event-unknown"
-	CodeEventFieldUnknown   = "event-field-unknown"
-	CodeEventTwice          = "event-twice"
-	CodeEventEntriesTooMany = "event-entries-too-many"
+
+	CodeScheduleWhen           = "schedule-when"
+	CodeScheduleEvery          = "schedule-every"
+	CodeScheduleTimeZone       = "schedule-time-zone"
+	CodeScheduleTimeSkipped    = "schedule-time-skipped"
+	CodeScheduleMessage        = "schedule-message"
+	CodeScheduleFunctionTypes  = "schedule-function-types"
+	CodeScheduleStartsFunction = "schedule-starts-function"
+	CodeEventUnknown           = "event-unknown"
+	CodeEventFieldUnknown      = "event-field-unknown"
+	CodeEventTwice             = "event-twice"
+	CodeEventEntriesTooMany    = "event-entries-too-many"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -381,6 +389,7 @@ var all = []string{
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodeDashboardSecond, CodeDashboardEmpty,
+	CodeScheduleWhen, CodeScheduleEvery, CodeScheduleTimeZone, CodeScheduleTimeSkipped, CodeScheduleMessage, CodeScheduleFunctionTypes, CodeScheduleStartsFunction,
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
@@ -399,7 +408,7 @@ var warnings = map[string]bool{
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
 	CodeGlacierRemovedEarly: true, CodeLockOutlastsRetention: true, CodeTableProvisioned: true,
 	CodeFetchedUnwanted: true, CodeFetchOutdated: true, CodeFetchUnchecked: true,
-	CodeEventWithoutFilter: true,
+	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

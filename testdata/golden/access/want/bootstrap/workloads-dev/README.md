@@ -890,6 +890,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
     It can neither make nor see an API's key, and neither listen nor send;
   - create the event buses of EventBridge, and the subscribers that take events from a bus to a queue,
     only with those tags and this environment's names. It can neither send an event nor read one;
+  - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
+    names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
   - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
@@ -903,7 +905,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
     boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag
     `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
     can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
-    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one;
+    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.
+    It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;
   - pass such roles to any AWS service.
 
   It can also do what the definitions ask for, listed under "What this repository's
@@ -1000,6 +1003,9 @@ apply job runs can use everything it may do, on purpose, and these remain:
   Another project's whose name begins with this environment's is open to a role whose own policy allows it.
 - The apply role can take over an event bus or a subscriber that has no tags, if its name begins with this
   environment's. AWS does not show a policy whether such a thing is new.
+- AWS gives a schedule no tags, only its group. So the apply role can change or delete the schedules in
+  another project's group whose name begins with this environment's. It cannot change or delete that group, and a
+  schedule that it changes can use only a role of this environment.
 - The apply role can make a subscriber that puts the events of a bus in a queue of this environment, older
   ones too. Merged code could so read events, as it can read any data of this environment.
 - An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged

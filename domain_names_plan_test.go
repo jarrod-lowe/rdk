@@ -28,6 +28,8 @@ const (
 	domainEnvAccount  = "123456789012"
 	domainZoneAccount = "111122223333"
 	domainZoneID      = "Z0123456789ABCDEFGHIJ"
+	// aProof is how the name of the record begins that proves a name: _, and 32 characters.
+	aProof = "_0123456789abcdef0123456789abcdef."
 )
 
 // fakeDomains keeps certificates, and the records of one zone, in memory, beside the pools. It
@@ -41,6 +43,7 @@ type fakeDomains struct {
 	region       string                // the one Region where a certificate is of use
 	usedBy       func(arn string) bool // whether something beside the pools has a certificate
 	certificates map[string]string     // by ARN: the name
+	certTags     map[string]any        // by ARN
 	records      map[string]fakeEntry  // by name and type
 	sessions     []url.Values          // each AssumeRole
 	made         int
@@ -62,7 +65,7 @@ type fakeEntry struct {
 }
 
 func newFakeDomains(zoneAccount string) *fakeDomains {
-	return &fakeDomains{pools: newFakePools(), envAccount: domainEnvAccount, zoneAccount: zoneAccount, region: "us-east-1", certificates: map[string]string{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
+	return &fakeDomains{pools: newFakePools(), envAccount: domainEnvAccount, zoneAccount: zoneAccount, region: "us-east-1", certificates: map[string]string{}, certTags: map[string]any{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
 }
 
 // signedFor is the access key, Region and service in a request's signature.
@@ -123,7 +126,7 @@ func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeDomains) proof(name string) string { return "_abc123." + name }
+func (f *fakeDomains) proof(name string) string { return aProof + name }
 
 func (f *fakeDomains) proved(arn string) bool {
 	name, there := f.certificates[arn]
@@ -146,7 +149,7 @@ func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []by
 	case "RequestCertificate":
 		f.made++
 		arn = fmt.Sprintf("arn:aws:acm:%s:%s:certificate/%d", f.region, f.envAccount, f.made)
-		f.certificates[arn] = text(in["DomainName"])
+		f.certificates[arn], f.certTags[arn] = text(in["DomainName"]), in["Tags"]
 		tags, _ := json.Marshal(in["Tags"])
 		f.calls = append(f.calls, fmt.Sprintf("RequestCertificate %s by %s %s", in["DomainName"], in["ValidationMethod"], tags))
 		out["CertificateArn"] = arn
@@ -165,7 +168,7 @@ func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []by
 			"DomainValidationOptions": []any{jsonMap{"DomainName": name, "ValidationDomain": name, "ValidationMethod": "DNS", "ValidationStatus": "PENDING_VALIDATION",
 				"ResourceRecord": jsonMap{"Name": f.proof(name) + ".", "Type": "CNAME", "Value": "_def456.acm-validations.aws."}}}}
 	case "ListTagsForCertificate":
-		out["Tags"] = []any{jsonMap{"Key": "rdk:project", "Value": "demo"}, jsonMap{"Key": "rdk:environment", "Value": "dev"}, jsonMap{"Key": "Purpose", "Value": "Everyone"}}
+		out["Tags"] = f.certTags[arn]
 	case "DeleteCertificate":
 		f.calls = append(f.calls, "DeleteCertificate "+f.certificates[arn])
 		f.pools.mu.Lock()
@@ -281,8 +284,8 @@ func (f *fakeDomains) allowed(session, name, recordType string) bool {
 		exact, like := s.Condition["ForAllValues:StringEquals"], s.Condition["ForAllValues:StringLike"]
 		if strings.HasSuffix(s.Resource, "/"+domainZoneID) && has(exact[types], func(v string) bool { return v == recordType }) &&
 			(has(exact[names], func(v string) bool { return v == name }) || has(like[names], func(v string) bool {
-				start, end, _ := strings.Cut(v, "*")
-				return strings.HasPrefix(name, start) && strings.HasSuffix(name, end)
+				pattern := strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(regexp.QuoteMeta(v))
+				return regexp.MustCompile("^" + pattern + "$").MatchString(name)
 			})) {
 			return true
 		}
@@ -399,7 +402,7 @@ func TestALoginNameInAnotherAccountsZone(t *testing.T) {
 	}
 	want := []string{
 		`RequestCertificate login.example.com by DNS [{"Key":"Purpose","Value":"Everyone"},{"Key":"rdk:environment","Value":"dev"},{"Key":"rdk:project","Value":"demo"}]`,
-		"CREATE _abc123.login.example.com CNAME",
+		"CREATE " + aProof + "login.example.com CNAME",
 		"CreateUserPoolDomain login.example.com",
 		"CREATE login.example.com A",
 	}
@@ -411,7 +414,7 @@ func TestALoginNameInAnotherAccountsZone(t *testing.T) {
 	if a := records["login.example.com A"].AliasTarget; a == nil || strings.TrimSuffix(a.DNSName, ".") != "d111111abcdef8.cloudfront.net" || a.HostedZoneID != "Z2FDTNDATAQYW2" || a.Evaluate {
 		t.Errorf("the name leads to %+v", a)
 	}
-	if p := records["_abc123.login.example.com CNAME"]; !slices.Equal(p.Values, []string{"_def456.acm-validations.aws."}) {
+	if p := records[aProof+"login.example.com CNAME"]; !slices.Equal(p.Values, []string{"_def456.acm-validations.aws."}) {
 		t.Errorf("the proof is %+v", p)
 	}
 	if got := fake.relyingParty(); got != "login.example.com" {
@@ -428,12 +431,20 @@ func TestALoginNameInAnotherAccountsZone(t *testing.T) {
 	policy := `{"Statement":[{"Action":["route53:GetHostedZone","route53:ListResourceRecordSets"],"Effect":"Allow","Resource":"` + resource + `"},` +
 		`{"Action":"route53:GetChange","Effect":"Allow","Resource":"arn:aws:route53:::change/*"},` +
 		`{"Action":"route53:ChangeResourceRecordSets","Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["login.example.com"],"route53:ChangeResourceRecordSetsRecordTypes":["A","AAAA"]},` + present + `},"Effect":"Allow","Resource":"` + resource + `"},` +
-		`{"Action":"route53:ChangeResourceRecordSets","Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsRecordTypes":["CNAME"]},"ForAllValues:StringLike":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["_*.login.example.com"]},` + present + `},"Effect":"Allow","Resource":"` + resource + `"}],"Version":"2012-10-17"}`
+		`{"Action":"route53:ChangeResourceRecordSets","Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsRecordTypes":["CNAME"]},"ForAllValues:StringLike":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["_????????????????????????????????.login.example.com"]},` + present + `},"Effect":"Allow","Resource":"` + resource + `"}],"Version":"2012-10-17"}`
 	for _, s := range fake.sessions {
 		if s.Get("RoleArn") != "arn:aws:iam::"+domainZoneAccount+":role/dns-write" || s.Get("RoleSessionName") != "rdk-demo-dev" || s.Get("Policy") != policy {
 			t.Fatalf("a session is %v\nwant the policy\n%s", s, policy)
 		}
 	}
+	// Nor may it prove a name inside this one, which can be another environment's (DD-66).
+	fake.mu.Lock()
+	for name, want := range map[string]bool{aProof + "login.example.com": true, aProof + "dev.login.example.com": false, aProof + "example.com": false} {
+		if got := fake.allowed("0", name, "CNAME"); got != want {
+			t.Errorf("the session may make %s: %v, want %v", name, got, want)
+		}
+	}
+	fake.mu.Unlock()
 	// What rdk apply counts with has to cover the longest ID that a zone can have.
 	longest := len(policy) + 3*(32-len(domainZoneID))
 	if got := deployment.SessionPolicySize([]string{"login.example.com"}); got < longest || got > longest+100 {
@@ -469,12 +480,18 @@ func TestALoginNameLeavesAnotherAccountsZone(t *testing.T) {
 	}
 	generate(zone+", names: { login: signin.example.com } }", vars(domainZoneID, `"login": "signin.example.com"`, `"login.example.com"`))
 	must("another name", "apply", "-auto-approve")
-	if got := slices.Sorted(maps.Keys(fake.entries())); !slices.Equal(got, []string{"_abc123.signin.example.com CNAME", "signin.example.com A"}) {
+	if got := slices.Sorted(maps.Keys(fake.entries())); !slices.Equal(got, []string{aProof + "signin.example.com CNAME", "signin.example.com A"}) {
+		t.Fatalf("the records are %q", got)
+	}
+	// From a name to the one around it, which has the old one inside it.
+	generate(zone+", names: { login: example.com } }", vars(domainZoneID, `"login": "example.com"`, `"signin.example.com"`))
+	must("the name around it", "apply", "-auto-approve")
+	if got := slices.Sorted(maps.Keys(fake.entries())); !slices.Equal(got, []string{aProof + "example.com CNAME", "example.com A"}) {
 		t.Fatalf("the records are %q", got)
 	}
 	generate(zone+" }", vars("", "", ""), "unused")
 	must("a plan without names or an ID", "plan")
-	generate(zone+" }", vars(domainZoneID, "", `"signin.example.com"`), "unused")
+	generate(zone+" }", vars(domainZoneID, "", `"example.com"`), "unused")
 	must("no name", "apply", "-auto-approve")
 	if got := fake.entries(); len(got) != 0 {
 		t.Errorf("left: %v", got)
@@ -540,13 +557,13 @@ func TestALoginNameComesAndGoes(t *testing.T) {
 	}
 	step("no domain", noZone, noZoneVars, "0 changed, 0 destroyed", "<nil>")
 	step("a domain", ownZone, ownVars, "5 added, 1 changed, 0 destroyed", "login.example.com",
-		"RequestCertificate login.example.com", "CREATE _abc123.login.example.com CNAME", "CreateUserPoolDomain login.example.com", "CREATE login.example.com A")
+		"RequestCertificate login.example.com", "CREATE "+aProof+"login.example.com CNAME", "CreateUserPoolDomain login.example.com", "CREATE login.example.com A")
 	step("another name", `{ type: route53, domain: example.com, names: { login: signin.example.com } }`, strings.ReplaceAll(ownVars, "login.example.com", "signin.example.com"),
 		"5 added, 1 changed, 5 destroyed", "signin.example.com",
-		"DELETE login.example.com A", "DeleteUserPoolDomain login.example.com", "DELETE _abc123.login.example.com CNAME", "RequestCertificate signin.example.com",
-		"CREATE _abc123.signin.example.com CNAME", "CreateUserPoolDomain signin.example.com", "CREATE signin.example.com A", "DeleteCertificate login.example.com")
+		"DELETE login.example.com A", "DeleteUserPoolDomain login.example.com", "DELETE "+aProof+"login.example.com CNAME", "RequestCertificate signin.example.com",
+		"CREATE "+aProof+"signin.example.com CNAME", "CreateUserPoolDomain signin.example.com", "CREATE signin.example.com A", "DeleteCertificate login.example.com")
 	step("no domain again", noZone, noZoneVars, "0 added, 1 changed, 5 destroyed", "<nil>",
-		"DELETE signin.example.com A", "DeleteUserPoolDomain signin.example.com", "DELETE _abc123.signin.example.com CNAME", "DeleteCertificate signin.example.com")
+		"DELETE signin.example.com A", "DeleteUserPoolDomain signin.example.com", "DELETE "+aProof+"signin.example.com CNAME", "DeleteCertificate signin.example.com")
 	if len(fake.records)+len(fake.certificates) != 0 {
 		t.Errorf("left: %v, %v", fake.records, fake.certificates)
 	}
@@ -603,6 +620,7 @@ func TestThePipelinePlansTheGoldenDomainNames(t *testing.T) {
 		z.Names[asked] = name
 		return z
 	}
+	and := func(z zone, asked, name string) zone { z.Names[asked] = name; return z }
 	for env, c := range map[string]struct {
 		account string
 		ids     string // what bootstrap.sh found
@@ -611,11 +629,11 @@ func TestThePipelinePlansTheGoldenDomainNames(t *testing.T) {
 		roles   []string // the roles of the sessions, in order
 	}{
 		"dev": {"123456789012", "none", map[string]zone{"main": no, "internal": no, "spare": no}, nil, nil},
-		"test": {"123456789012", "internal=" + here + ",main=" + found, map[string]zone{"main": login(zone{Type: "route53", ZoneID: found}, "login", "login.test.example.com"),
-			"internal": login(zone{Type: "route53", ZoneID: here}, "staff-login", "staff-login.test.example.net"), "spare": no}, []string{"login.test.example.com", "staff-login.test.example.net"}, nil},
-		"prod": {"210987654321", "none", map[string]zone{"main": login(zone{Type: "by-role", ZoneID: "Z0FAR", Role: far + "read"}, "login", "login.example.com"),
+		"test": {"123456789012", "internal=" + here + ",main=" + found, map[string]zone{"main": and(login(zone{Type: "route53", ZoneID: found}, "login", "login.test.example.com"), "notes", "notes.test.example.com"),
+			"internal": login(zone{Type: "route53", ZoneID: here}, "staff-login", "staff-login.test.example.net"), "spare": no}, []string{"login.test.example.com", "notes.test.example.com", "staff-login.test.example.net"}, nil},
+		"prod": {"210987654321", "none", map[string]zone{"main": and(login(zone{Type: "by-role", ZoneID: "Z0FAR", Role: far + "read"}, "login", "login.example.com"), "notes", "example.com"),
 			"internal": login(zone{Type: "by-role", ZoneID: "Z9876543210ZYXWVUTSRQ", Role: farther + "read"}, "staff-login", "signin.example.net"), "spare": none(zone{Type: "route53"})},
-			[]string{"login.example.com", "signin.example.net"}, []string{far + "read", farther + "read"}},
+			[]string{"example.com", "login.example.com", "signin.example.net"}, []string{far + "read", farther + "read"}},
 	} {
 		t.Run(env, func(t *testing.T) {
 			t.Parallel()
@@ -722,10 +740,19 @@ esac
 			if !slices.Equal(addresses, c.records) {
 				t.Errorf("the plan makes the addresses %q, want %q:\n%s", addresses, c.records, out)
 			}
-			for _, made := range []string{"aws_acm_certificate.login[0]", "aws_acm_certificate_validation.login[0]", "aws_cognito_user_pool_domain.own[0]"} {
-				if got := strings.Count(out, made+" will be created"); got != len(c.records) {
-					t.Errorf("%s is made %d times, want %d", made, got, len(c.records))
+			// Two pools and a CDN each have one of the names, and only the CDN's leads there over IPv6 too.
+			for made, share := range map[string]int{"aws_acm_certificate.login[0]": 2, "aws_acm_certificate_validation.login[0]": 2, "aws_cognito_user_pool_domain.own[0]": 2,
+				"aws_acm_certificate.this[0]": 1, "aws_acm_certificate_validation.this[0]": 1, `aws_route53_record.site_ipv6["notes"]`: 1} {
+				if got := strings.Count(out, made+" will be created"); got != len(c.records)*share/3 {
+					t.Errorf("%s is made %d times, want %d", made, got, len(c.records)*share/3)
 				}
+			}
+			// The site has the name right above the login name in prod, so nobody has to make an address there.
+			if warns := strings.Contains(out, "whether example.com has an A record"); warns {
+				t.Errorf("it warns of an address that the plan makes:\n%s", out)
+			}
+			if env == "test" && !strings.Contains(out, "whether test.example.com has an A record") {
+				t.Errorf("it does not say that nobody makes an address for test.example.com:\n%s", out)
 			}
 			calls, problems := fake.seen()
 			if len(calls)+len(problems) != 0 {

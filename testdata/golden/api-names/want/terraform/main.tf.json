@@ -78,6 +78,7 @@
       "providers": {
         "aws": "aws.dns_main"
       },
+      "site_addresses": {},
       "source": "./modules/dns-zone",
       "zone": "${var.deployment.dns_zones[\"main\"]}"
     },
@@ -111,6 +112,7 @@
         }
       },
       "description": "Everyone who can use the notes",
+      "domain_after": "${module.main.sites}",
       "domain_name": "${module.main.names[\"login\"]}",
       "domain_proved": "${module.main.proved[\"login\"]}",
       "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

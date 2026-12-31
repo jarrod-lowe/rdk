@@ -2,6 +2,7 @@ package connect
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
+	"github.com/jarrod-lowe/rdk/internal/kind/schedule"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -50,6 +52,7 @@ var _ kind.FunctionConnector = fakeTimer{}
 func callingKinds() kinds {
 	ks := stdKinds()
 	ks["timer"], ks["lambda"], ks["queue"], ks["event-bus"], ks["terraform"] = newTimer(), lambda.New(), queue.New(), eventbus.New(), rawterraform.New()
+	ks["schedule"] = schedule.New()
 	return ks
 }
 
@@ -99,6 +102,50 @@ func TestTheSettingsOfAConnectionToAFunctionAreTheCallers(t *testing.T) {
 		if len(ds) != 1 || ds[0].Code != tt.code || ds[0].Field != tt.field {
 			t.Errorf("%s: %+v", name, ds)
 		}
+	}
+}
+
+// Only a schedule says what the message is, and it can say nothing else. A function and a queue can be the
+// targets of one schedule.
+func TestTheSettingsOfAConnectionToAQueueDependOnWhoSends(t *testing.T) {
+	ks := callingKinds()
+	message := map[string]any{"message": map[string]any{"task": "sweep"}}
+	for name, tt := range map[string]struct {
+		from  parse.Definition
+		code  string
+		field string
+	}{
+		"a schedule":                      {def("schedule", "from", "from.yaml", conn("jobs", message), conn("nightly", nil)), diag.CodeScheduleStartsFunction, "connections.nightly"},
+		"a schedule with no message":      {def("schedule", "from", "from.yaml", conn("jobs", nil)), diag.CodeMissingField, "connections.jobs[0].message"},
+		"a schedule with a profile":       {def("schedule", "from", "from.yaml", conn("jobs", map[string]any{"profile": "send"})), diag.CodeUnknownField, "connections.jobs[0].profile"},
+		"a schedule with an empty one":    {def("schedule", "from", "from.yaml", conn("jobs", map[string]any{"message": map[string]any{}})), diag.CodeFieldNotObject, "connections.jobs[0].message"},
+		"a function with a message":       {def("lambda", "from", "from.yaml", conn("jobs", message)), diag.CodeUnknownField, "connections.jobs[0].message"},
+		"a schedule that asks a function": {def("schedule", "from", "from.yaml", conn("nightly", message)), diag.CodeUnknownField, "connections.nightly[0].message"},
+		"a schedule to an event bus":      {def("schedule", "from", "from.yaml", conn("events", message)), diag.CodeConnectionTargetRefused, "connections.events"},
+		"a schedule with no connection":   {def("schedule", "from", "from.yaml"), diag.CodeConnectionMissing, "connections"},
+	} {
+		defs := WithConnections([]parse.Definition{tt.from, def("lambda", "nightly", "nightly.yaml"), def("queue", "jobs", "jobs.yaml"), def("event-bus", "events", "events.yaml")}, ks.lookup)
+		_, ds := ResolveWith(defs, ks.lookup, Names{})
+		if len(ds) != 1 || ds[0].Code != tt.code || ds[0].Field != tt.field {
+			t.Errorf("%s: %+v", name, ds)
+		}
+	}
+}
+
+// A warning about one connection does not hide a mistake in what they come to together.
+func TestAWarningDoesNotHideAMistake(t *testing.T) {
+	ks := callingKinds()
+	defs := WithConnections([]parse.Definition{
+		def("schedule", "from", "from.yaml", conn("jobs", map[string]any{"message": map[string]any{"a": "${now}"}}), conn("nightly", nil)),
+		def("lambda", "nightly", "nightly.yaml"), def("queue", "jobs", "jobs.yaml"),
+	}, ks.lookup)
+	_, ds := ResolveWith(defs, ks.lookup, Names{})
+	var codes []string
+	for _, d := range ds {
+		codes = append(codes, d.Code)
+	}
+	if !slices.Contains(codes, diag.CodeScheduleMessage) || !slices.Contains(codes, diag.CodeScheduleStartsFunction) || len(codes) != 2 {
+		t.Errorf("%+v", ds)
 	}
 }
 

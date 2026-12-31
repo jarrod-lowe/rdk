@@ -587,9 +587,10 @@ func (Kind) Capabilities() []offer.Capability { return []offer.Capability{offer.
 const maxLoginName = 63
 
 // DomainUse is what the name has to be. Cognito wants its certificate in us-east-1, which only one
-// partition has.
+// partition has. It also wants an A record for the name above:
+// https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-add-custom-domain.html
 func (Kind) DomainUse() offer.DomainUse {
-	return offer.DomainUse{What: "a login name", MaxLength: maxLoginName, Partition: "aws"}
+	return offer.DomainUse{What: "a login name", MaxLength: maxLoginName, Partition: "aws", AddressAbove: true}
 }
 
 // CheckLinks refuses a second name: a pool has one of its own.
@@ -621,7 +622,7 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 		if !ok || len(inputs) > 0 {
 			return nil, fmt.Errorf("user-pool: %q gives something other than one domain name", r.Source())
 		}
-		inputs["domain_name"], inputs["domain_proved"] = d.Name, d.Proof
+		inputs["domain_name"], inputs["domain_proved"], inputs["domain_after"] = d.Name, d.Proof, d.Sites
 	}
 	return inputs, nil
 }

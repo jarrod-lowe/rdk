@@ -70,3 +70,15 @@ variable "helper_function" {
   type        = string
   description = "Name of rdk's function that reads the numbers of CDNs, which the project has once."
 }
+
+variable "domain_name" {
+  type        = string
+  default     = ""
+  description = "The full domain name of the site, or empty to use only CloudFront's own address. With one, CloudFront's address redirects to it."
+}
+
+variable "domain_proved" {
+  type        = string
+  default     = ""
+  description = "The name of the record that proves the certificate for domain_name, from the module that makes it, so that the certificate is only waited for once the record is there."
+}

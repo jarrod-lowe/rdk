@@ -1,0 +1,6 @@
+kind: policy/schedule
+name: schedules
+description: When the alarms of the schedules go off
+alarms:
+  relaxed:
+    errors: { default: 5, prod: 3 }
