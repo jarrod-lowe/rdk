@@ -3718,6 +3718,8 @@ belongs to its source (DD-6). `kind: queue` with both forms, as then there are t
 - **A definition with a queue is no longer tested in the upgrade from the last release,** as that one cannot read it. The golden projects show that the Terraform is the same.
 - **`rdk explain` leaves out a connection with a mistake,** as it does for a table's. `rdk apply` reports it.
 
+---
+
 ## DD-72 — A queue can delay its messages
 
 **Decision (the user's, 2026-12-31).** A queue can make each new message wait before its function gets it, for up to 15 minutes. The queue names the delay, and a
