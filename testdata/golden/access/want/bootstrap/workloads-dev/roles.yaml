@@ -422,7 +422,11 @@ Resources:
         - appsync:GetApi
         - appsync:GetChannelNamespace
         - appsync:ListTagsForResource
-        Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+        - s3vectors:GetVectorBucket
+        - s3vectors:ListTagsForResource
+        Resource:
+        - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+        - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
         Condition:
          StringEqualsIfExists:
           aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -518,7 +522,11 @@ Resources:
       - appsync:GetApi
       - appsync:GetChannelNamespace
       - appsync:ListTagsForResource
-      Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+      - s3vectors:GetVectorBucket
+      - s3vectors:ListTagsForResource
+      Resource:
+      - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+      - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
       Condition:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -839,6 +847,10 @@ Resources:
         - lambda:*
         - logs:*
         - s3:*
+        - s3vectors:CreateVectorBucket
+        - s3vectors:DeleteVectorBucket
+        - s3vectors:TagResource
+        - s3vectors:UntagResource
         - iam:TagRole
         - iam:UntagRole
         - secretsmanager:CreateSecret
@@ -861,6 +873,7 @@ Resources:
         - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
         - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
@@ -1164,6 +1177,24 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: UseOwnVectors
+      Effect: Allow
+      Action:
+      - s3vectors:CreateIndex
+      - s3vectors:DeleteIndex
+      - s3vectors:DeleteVectors
+      - s3vectors:GetIndex
+      - s3vectors:GetVectors
+      - s3vectors:ListIndexes
+      - s3vectors:ListVectors
+      - s3vectors:PutVectors
+      - s3vectors:QueryVectors
+      - s3vectors:UpdateMetadataConfiguration
+      Resource: !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
+        s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
     - Sid: UseOwnQueues
       Effect: Allow
       Action:
@@ -1275,7 +1306,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "33"
+  Value: "38"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1289,7 +1320,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "65cd22c4824e3b6bfd4104b38b68b82020edde82b21c35b87b4d5b52544c1383"
+  Value: "7ebce4f5f870bea6cc3739bc29389293d6a9bf9695f1b4c8554466efa564cb0e"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1297,6 +1328,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "6768875b98f8a2b62df46f3f15fc1533679aa602bf96f83e5bea76da552861a0"
+  Value: "1896d1eae11ad9affd543b6b9040ecd71ed868ea4c439f6509b11e29bd077b23"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

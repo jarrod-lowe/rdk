@@ -22,6 +22,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/kind/secret"
+	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
 )
 
 // s3ModuleTests are run by `terraform test` against the s3-bucket module, with a
@@ -496,6 +497,54 @@ run "table" {
 func TestTableModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, dynamodbtable.New().ModuleFS(), tableModuleTests)
+}
+
+// vectorModuleTests, likewise. TestAVectorBucketWithIndexes has the rest, with the real provider.
+var vectorModuleTests = map[string]string{
+	"plain.tftest.hcl": vectorTest(`"Finds notes, by meaning"`, `
+  assert {
+    condition     = aws_s3vectors_vector_bucket.this.vector_bucket_name == "demo-dev-search"
+    error_message = "the name is not what was asked for"
+  }
+  assert {
+    condition     = aws_s3vectors_vector_bucket.this.tags.Purpose == "Finds notes by meaning"
+    error_message = "the tag is ${aws_s3vectors_vector_bucket.this.tags.Purpose}"
+  }`),
+	"kept.tftest.hcl": vectorTest(`"Notes: a/b +1=2 é_.-@"`, `
+  assert {
+    condition     = aws_s3vectors_vector_bucket.this.tags.Purpose == var.description
+    error_message = "a description that AWS takes was changed: ${aws_s3vectors_vector_bucket.this.tags.Purpose}"
+  }`),
+	"nothing.tftest.hcl": vectorTest(`",!"`, `
+  assert {
+    condition     = aws_s3vectors_vector_bucket.this.tags.Purpose == "demo-dev-search"
+    error_message = "with nothing left of a description, the tag is not the bucket's name: ${aws_s3vectors_vector_bucket.this.tags.Purpose}"
+  }`),
+	"long.tftest.hcl": vectorTest(`join("", [for i in range(300) : "é"])`, `
+  assert {
+    condition     = aws_s3vectors_vector_bucket.this.tags.Purpose == join("", [for i in range(256) : "é"])
+    error_message = "the tag is not cut at 256 characters"
+  }`),
+}
+
+func vectorTest(description, asserts string) string {
+	return `
+mock_provider "aws" {}
+
+run "bucket" {
+  command = plan
+  variables {
+    name        = "demo-dev-search"
+    description = ` + description + `
+  }
+` + asserts + `
+}
+`
+}
+
+func TestVectorBucketModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, vectorbucket.New().ModuleFS(), vectorModuleTests)
 }
 
 // lambdaModuleTests, likewise. The mocked data sources give text that is no
