@@ -34,7 +34,8 @@ func zonesIn(defs []parse.Definition, graph connect.Graph) []deployment.ViewZone
 				continue // a test over the registry shows that every kind that can connect is one
 			}
 			use := user.DomainUse()
-			v.Uses = append(v.Uses, deployment.ViewName{Name: zone.AskedName(in.Settings), User: in.Consumer, What: use.What, MaxLength: use.MaxLength, Partition: use.Partition})
+			v.Uses = append(v.Uses, deployment.ViewName{Name: zone.AskedName(in.Settings), User: in.Consumer, What: use.What, MaxLength: use.MaxLength, Partition: use.Partition,
+				Site: use.Site, AddressAbove: use.AddressAbove})
 		}
 		out = append(out, v)
 	}

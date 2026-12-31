@@ -108,8 +108,8 @@ Parameters:
     AllowedPattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+$
   DnsProofNames:
     Type: CommaDelimitedList
-    Description: Where the records that prove those names to AWS are, as _*.<name> for each.
-    AllowedPattern: ^_(\*|none)(\.[a-z0-9-]+){2,}$
+    Description: Where the records that prove those names to AWS are, as _, 32 ? and .<name> for each.
+    AllowedPattern: ^_(\?{32}|none)(\.[a-z0-9-]+){2,}$
   CertificateNames:
     Type: CommaDelimitedList
     Description: This environment's full names in every zone, for certificates.
@@ -549,7 +549,7 @@ Resources:
                   - P: !Join [_, !Split ["-", !Ref Project]]
                     E: !Join [_, !Split ["-", !Ref Environment]]
         # The environment's event buses, and the subscribers that take events from them to queues
-        # (DD-64). The apply role has the same, in EventsPolicy.
+        # (DD-64). And its schedules, with their groups (DD-70). The apply role has the same, in EventsPolicy.
         - PolicyName: events
           PolicyDocument:
             Version: "2012-10-17"
@@ -562,9 +562,14 @@ Resources:
                   - events:DescribeEventBus
                   - events:DescribeSubscriber
                   - events:ListTagsForResource
+                  - scheduler:GetSchedule
+                  - scheduler:GetScheduleGroup
+                  - scheduler:ListTagsForResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
                 Condition:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -981,8 +986,11 @@ Resources:
               "Null":
                 route53:ChangeResourceRecordSetsNormalizedRecordNames: "false"
                 route53:ChangeResourceRecordSetsRecordTypes: "false"
-          # The records that prove the names to AWS. It chooses the first label. (* matches a dot
-          # too, so rdk apply refuses one name inside another.)
+          # The records that prove the names to AWS. It chooses the first label: _ and 32 characters.
+          # So this doesn't reach the proof of a name inside one of these, which can be another
+          # environment's (DD-66). It isn't a perfect wall. A ? matches a dot too, so a made-up
+          # _<28 characters>.dev.<name> fits. A real proof of dev.<name> has 32 characters before
+          # its first dot, and doesn't fit.
           - Sid: ProveOwnNames
             Effect: Allow
             Action: route53:ChangeResourceRecordSets
@@ -1033,7 +1041,9 @@ Resources:
             Resource: !Ref DnsWriteRoles
 
   # What the apply role may do for events (DD-64): the buses, and the subscribers that take events
-  # from them to queues. It is a policy of its own as DeployPolicy has no room for it. All that is
+  # from them to queues. It also has what it may do for the backups of tables (DD-75), and for schedules
+  # (DD-70), whose service is EventBridge's too.
+  # It is a policy of its own as DeployPolicy has no room for it. All that is
   # said of that one holds for this one: only Allows, and KeepRdk stops the role from changing or
   # detaching it.
   #
@@ -1055,9 +1065,14 @@ Resources:
               - events:DescribeEventBus
               - events:DescribeSubscriber
               - events:ListTagsForResource
+              - scheduler:GetSchedule
+              - scheduler:GetScheduleGroup
+              - scheduler:ListTagsForResource
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1071,9 +1086,12 @@ Resources:
               - events:CreateEventBus
               - events:CreateSubscriber
               - events:TagResource
+              - scheduler:CreateScheduleGroup
+              - scheduler:TagResource
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:RequestTag/rdk:project: !Sub ${Project}
@@ -1093,11 +1111,29 @@ Resources:
               - events:UntagResource
               - events:UpdateEventBus
               - events:UpdateSubscriber
+              - scheduler:DeleteScheduleGroup
+              - scheduler:TagResource
+              - scheduler:UntagResource
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
             Condition:
               StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # A schedule (DD-70) has no tags of its own: only its group has. So the group's name, which is in the
+          # schedule's ARN, holds these. So do the group's tags, which AWS shows for all three (measured).
+          # "If exists" as those of a new group can take some seconds to count. To delete a group needs DeleteSchedule too.
+          - Sid: ChangeOwnSchedules
+            Effect: Allow
+            Action:
+              - scheduler:CreateSchedule
+              - scheduler:DeleteSchedule
+              - scheduler:UpdateSchedule
+            Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+            Condition:
+              StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # EventBridge has no protection from deletion, so this is it, as for a queue: a bus goes
@@ -1111,6 +1147,17 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
                 aws:ResourceTag/rdk:deletable: "true"
+          # Not for events, but nowhere else is there room. It turns the backups of a table on and
+          # off, which IAM cannot tell apart, and reads none (DD-75). ChangeOwn has the rest of
+          # what the role may do with a table.
+          - Sid: BackUpOwnTables
+            Effect: Allow
+            Action: dynamodb:UpdateContinuousBackups
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
   # Assumed by workflows that run in this environment's GitHub environment, so
   # a production environment's reviewers gate its use. It can read what the plan
@@ -1163,7 +1210,7 @@ Resources:
               #
               # Of DynamoDB's actions, only what Terraform calls. A write of a row can
               # return the old one, and an export, a restore or a table's own policy are
-              # ways around ReadPolicy too (DD-40).
+              # ways around ReadPolicy too (DD-40). EventsPolicy has the one for backups.
               #
               # Of parameters, only what the project publishes (DD-43), in its own path. AWS counts
               # the tags in the request for a new one (measured).
@@ -1351,7 +1398,7 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
-                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com]
+                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com]
               # Terraform's state and its lock. Terraform lists the project's prefix to find
               # its workspaces, and before the first apply asks for a state that is not there,
               # which S3 answers with "access denied" without s3:ListBucket. That question has
@@ -1651,8 +1698,9 @@ Resources:
               # To send an event to a bus (DD-64). PutEvents is for buses of the older kind (measured).
               # What delivers an event to a queue has a role of its own.
               - events:PutRawEvents
-              # AppSync asks a function if someone may listen, with a role that rdk's module makes. That
-              # role has this boundary, and a policy that names the one function.
+              # AppSync asks a function if someone may listen, and EventBridge Scheduler starts one (DD-70),
+              # each with a role that rdk's module makes. That role has this boundary, and a policy that
+              # names the functions.
               - lambda:InvokeFunction
               # What a function that handles a queue needs, and what connections to queues grant
               # (DD-44). Lambda receives and deletes messages with the function's own role.
@@ -1775,7 +1823,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "36"
+    Value: "39"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

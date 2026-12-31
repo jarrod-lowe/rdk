@@ -117,7 +117,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true, "aws_apigatewayv2_domain_name": true, "aws_apigatewayv2_api_mapping": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "secret", "userpool", "vectorbucket"} {
+	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "schedule", "secret", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		inside, _ := filepath.Glob("../kind/" + kind + "/module/*/*.tf")
 		files = append(files, inside...)
@@ -549,6 +549,48 @@ func TestPlanSummaryWarnsAboutCDNs(t *testing.T) {
 			}
 			mustNotContain(t, "summary", out, "hunter2", dataWarning)
 		})
+	}
+}
+
+// A new name for a CDN that is there takes over its old address at once, and works a little later.
+func TestPlanSummaryWarnsAboutTheNameOfACDN(t *testing.T) {
+	const (
+		gets, loses = "**Warning:** this gives a CDN that exists a domain name that it did not have: `", "**Warning:** this changes or removes a domain name of a CDN: `"
+		app, www    = "app.example.com", "www.example.com"
+		custom      = "module.news.aws_cloudfront_distribution.x"
+		slow        = "The deployment will probably fail at its end"
+	)
+	certificate := func(address string, actions ...string) string {
+		return ", " + change(address, "aws_acm_certificate", map[string]any{"domain_name": app}, nil, actions...)
+	}
+	const its = "module.site.aws_acm_certificate.this[0]"
+	for name, c := range map[string]struct {
+		change, address string
+		gets, loses     bool
+		slow            bool // AWS will hold the certificate for longer than the deployment waits
+	}{
+		"removed, and its certificate":       {cdnNamed(cdnAddress, undeletableTags, app, "", "update") + certificate(its, "delete"), cdnAddress, false, true, true},
+		"changed, and its certificate":       {cdnNamed(cdnAddress, undeletableTags, app, www, "update") + certificate(its, "create", "delete"), cdnAddress, true, true, false},
+		"removed, and another's certificate": {cdnNamed(cdnAddress, undeletableTags, app, "", "update") + certificate("module.people.aws_acm_certificate.login[0]", "delete"), cdnAddress, false, true, false},
+		"deleted, and its certificate":       {cdnNamed(cdnAddress, undeletableTags, app, "-", "delete") + certificate(its, "delete"), cdnAddress, false, false, false},
+		"a custom one, and its certificate":  {cdnNamed(custom, undeletableTags, app, "", "update") + certificate("module.news.aws_acm_certificate.x", "delete"), custom, false, true, true},
+		"added":                              {cdnNamed(cdnAddress, undeletableTags, "", app, "update"), cdnAddress, true, false, false},
+		"changed":                            {cdnNamed(cdnAddress, undeletableTags, app, www, "update"), cdnAddress, true, true, false},
+		"removed":                            {cdnNamed(cdnAddress, undeletableTags, app, "", "update"), cdnAddress, false, true, false},
+		"new":                                {cdnNamed(cdnAddress, undeletableTags, "-", app, "create"), cdnAddress, false, false, false},
+		"deleted":                            {cdnNamed(cdnAddress, undeletableTags, app, "-", "delete"), cdnAddress, false, false, false},
+		"another change":                     {cdnNamed(cdnAddress, undeletableTags, app, "App.example.com", "update"), cdnAddress, false, false, false},
+		"added to a custom one":              {cdnNamed(custom, undeletableTags, "", app, "update"), custom, false, false, false},
+		"a custom one loses it":              {cdnNamed(custom, undeletableTags, app, "", "update"), custom, false, true, false},
+	} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", `{"module": {"site": {"source": "./modules/cdn"}, "news": {"source": "../../terraform/news"}}}`)
+		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", planOf(c.change)))
+		if code != 0 || strings.Contains(out, gets+c.address+"`.") != c.gets || strings.Contains(out, loses+c.address+"`.") != c.loses ||
+			strings.Contains(out, gets) != c.gets || strings.Contains(out, loses) != c.loses || strings.Contains(out, slow) != c.slow {
+			t.Errorf("%s: exit %d, gets one: %v, loses one: %v, fails at its end: %v\n%s", name, code, c.gets, c.loses, c.slow, out)
+		}
+		mustNotContain(t, name, out, "hunter2", app, www, dataWarning)
 	}
 }
 

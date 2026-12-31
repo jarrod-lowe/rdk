@@ -39,6 +39,7 @@
         "main": {
           "domain": "",
           "names": {},
+          "need_address_above": [],
           "read_role": "",
           "type": "none",
           "write_role": "",
@@ -90,6 +91,9 @@
             "api": "api.example.com",
             "login": "login.example.com"
           },
+          "need_address_above": [
+            "login.example.com"
+          ],
           "read_role": "arn:aws:iam::111122223333:role/dns-read",
           "type": "by-role",
           "write_role": "arn:aws:iam::111122223333:role/dns-write",

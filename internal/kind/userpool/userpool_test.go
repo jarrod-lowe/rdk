@@ -472,14 +472,14 @@ func TestTheScopesOfATokenAreTheModules(t *testing.T) {
 
 func TestAPoolTakesOneDomainName(t *testing.T) {
 	render := func(target string) offer.Rendered {
-		r, err := offer.DomainEffect(offer.Domain{Name: offer.RefTo("names", ""), Proof: offer.RefTo("proved", "")}).Render(func(output, _ string) string { return target + "." + output })
+		r, err := offer.DomainEffect(offer.Domain{Name: offer.RefTo("names", ""), Proof: offer.RefTo("proved", ""), Sites: offer.RefTo("sites", "")}).Render(func(output, _ string) string { return target + "." + output })
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r
 	}
 	got, err := New().ConnectionInputs([]offer.Rendered{render("main")})
-	if err != nil || !reflect.DeepEqual(got, map[string]any{"domain_name": "main.names", "domain_proved": "main.proved"}) {
+	if err != nil || !reflect.DeepEqual(got, map[string]any{"domain_name": "main.names", "domain_proved": "main.proved", "domain_after": "main.sites"}) {
 		t.Errorf("%v, %v", got, err)
 	}
 	if got, err := New().ConnectionInputs(nil); err != nil || len(got) != 0 {

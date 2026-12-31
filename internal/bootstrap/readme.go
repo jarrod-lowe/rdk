@@ -483,6 +483,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("    It can neither make nor see an API's key, and neither listen nor send;\n")
 	w("  - create the event buses of EventBridge, and the subscribers that take events from a bus to a queue,\n")
 	w("    only with those tags and this environment's names. It can neither send an event nor read one;\n")
+	w("  - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's\n")
+	w("    names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;\n")
 	w("  - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges\n")
 	w("    each change by what this role may do itself, so this adds nothing to this list;\n")
 	w("  - make, change, delete and read the account's settings for where AWS sends logs, only\n")
@@ -497,9 +499,10 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("    boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag\n")
 	w("    `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret\n")
 	w("    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a\n")
-	w("    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one;\n")
+	w("    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.\n")
+	w("    It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;\n")
 	if len(spec.Permissions.Grants) == 0 {
-		w("  - pass such roles to Lambda, AppSync and EventBridge, and to nothing else.\n\n")
+		w("  - pass such roles to Lambda, AppSync, EventBridge and its Scheduler, and to nothing else.\n\n")
 		w("  Every other service is refused. Whatever else it is given, it cannot change\n")
 	} else {
 		w("  - pass such roles to any AWS service.\n\n")
@@ -607,6 +610,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  Another project's whose name begins with this environment's is open to a role whose own policy allows it.\n")
 	w("- The apply role can take over an event bus or a subscriber that has no tags, if its name begins with this\n")
 	w("  environment's. AWS does not show a policy whether such a thing is new.\n")
+	w("- AWS gives a schedule no tags, only its group. So the apply role can change or delete the schedules in\n")
+	w("  another project's group whose name begins with this environment's. It cannot change or delete that group, and a\n")
+	w("  schedule that it changes can use only a role of this environment.\n")
 	w("- The apply role can make a subscriber that puts the events of a bus in a queue of this environment, older\n")
 	w("  ones too. Merged code could so read events, as it can read any data of this environment.\n")
 	w("- An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged\n")
@@ -642,7 +648,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  old ones returned by the change.\n")
 	w("- A role that someone else puts in the environment's path, with a name that fits\n")
 	if len(spec.Permissions.Grants) == 0 {
-		w("  and without the boundary, can be passed to a Lambda function, to AppSync or to EventBridge. Put nothing else there.\n")
+		w("  and without the boundary, can be passed to a Lambda function, to AppSync, to EventBridge or to its Scheduler. Put nothing else there.\n")
 	} else {
 		w("  and without the boundary, can be passed to any AWS service. Put nothing else there.\n")
 	}

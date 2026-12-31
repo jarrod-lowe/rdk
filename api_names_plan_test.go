@@ -206,14 +206,14 @@ func TestANameForAnAPIComesAndGoes(t *testing.T) {
 	}{
 		{"no domain", "", "0 changed, 0 destroyed", nil},
 		{"a name", "api.example.com", "6 added, 0 changed, 0 destroyed", []string{
-			"RequestCertificate api.example.com", "CREATE _abc123.api.example.com CNAME", "name api.example.com REGIONAL TLS_1_2",
+			"RequestCertificate api.example.com", "CREATE _0123456789abcdef0123456789abcdef.api.example.com CNAME", "name api.example.com REGIONAL TLS_1_2",
 			"CREATE api.example.com A", "api.example.com leads to the stage $default"}},
 		{"another name", "notes.example.com", "6 added, 0 changed, 6 destroyed", []string{
-			"DELETE api.example.com A", "DELETE _abc123.api.example.com CNAME", "RequestCertificate notes.example.com", "CREATE _abc123.notes.example.com CNAME",
+			"DELETE api.example.com A", "DELETE _0123456789abcdef0123456789abcdef.api.example.com CNAME", "RequestCertificate notes.example.com", "CREATE _0123456789abcdef0123456789abcdef.notes.example.com CNAME",
 			"name notes.example.com REGIONAL TLS_1_2", "CREATE notes.example.com A", "api.example.com leads nowhere", "notes.example.com leads to the stage $default",
 			"no name api.example.com", "DeleteCertificate api.example.com"}},
 		{"no name any more", "", "0 added, 0 changed, 6 destroyed", []string{
-			"DELETE notes.example.com A", "notes.example.com leads nowhere", "no name notes.example.com", "DELETE _abc123.notes.example.com CNAME", "DeleteCertificate notes.example.com"}},
+			"DELETE notes.example.com A", "notes.example.com leads nowhere", "no name notes.example.com", "DELETE _0123456789abcdef0123456789abcdef.notes.example.com CNAME", "DeleteCertificate notes.example.com"}},
 	} {
 		writeFiles(t, dir, map[string]string{"main.tf.json": root(s.domain)})
 		if i == 0 {

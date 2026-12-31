@@ -35,7 +35,7 @@ func (Kind) Name() string { return "dashboard" }
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: "dashboard",
-		Description: "One page in the CloudWatch console with the project's alarms, and graphs of its CDNs, APIs, functions, queues and tables. " +
+		Description: "One page in the CloudWatch console with the project's alarms, and graphs of its CDNs, APIs, functions, queues, schedules and tables. " +
 			"rdk decides what is on it. A project can have one.",
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,

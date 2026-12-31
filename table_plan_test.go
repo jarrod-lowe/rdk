@@ -26,8 +26,10 @@ type fakeTables struct {
 	tables map[string]jsonMap
 	ttl    map[string]string
 	tags   map[string]jsonMap
-	calls  []string // each change
-	other  []string // requests it does not know
+	// days are those of the backups. A table without backups is not here.
+	days  map[string]float64
+	calls []string // each change
+	other []string // requests it does not know
 }
 
 func (f *fakeTables) seen() (calls, other []string) {
@@ -147,6 +149,19 @@ func (f *fakeTables) call(action string, in jsonMap) (jsonMap, string) {
 			f.ttl[name] = ""
 		}
 		return jsonMap{"TimeToLiveSpecification": spec}, ""
+	case "UpdateContinuousBackups":
+		spec := in["PointInTimeRecoverySpecification"].(jsonMap)
+		days, says := spec["RecoveryPeriodInDays"].(float64)
+		if says && (days < 1 || days > 35) {
+			return refuse("RecoveryPeriodInDays must be between 1 and 35")
+		}
+		if !says {
+			days = 35
+		}
+		if f.days[name] = days; spec["PointInTimeRecoveryEnabled"] != true {
+			delete(f.days, name)
+		}
+		return f.backups(name), ""
 	case "TagResource":
 		for _, t := range in["Tags"].([]any) {
 			f.tags[name][t.(jsonMap)["Key"].(string)] = t.(jsonMap)["Value"]
@@ -160,7 +175,7 @@ func (f *fakeTables) call(action string, in jsonMap) (jsonMap, string) {
 		}
 		return jsonMap{"TimeToLiveDescription": jsonMap{"TimeToLiveStatus": "ENABLED", "AttributeName": f.ttl[name]}}, ""
 	case "DescribeContinuousBackups":
-		return jsonMap{"ContinuousBackupsDescription": jsonMap{"ContinuousBackupsStatus": "ENABLED", "PointInTimeRecoveryDescription": jsonMap{"PointInTimeRecoveryStatus": "DISABLED"}}}, ""
+		return f.backups(name), ""
 	case "ListTagsOfResource":
 		var tags []any
 		for _, k := range slices.Sorted(maps.Keys(f.tags[name])) {
@@ -170,6 +185,14 @@ func (f *fakeTables) call(action string, in jsonMap) (jsonMap, string) {
 	}
 	f.other = append(f.other, action)
 	return refuse("not known here")
+}
+
+func (f *fakeTables) backups(name string) jsonMap {
+	recovery := jsonMap{"PointInTimeRecoveryStatus": "DISABLED"}
+	if days, on := f.days[name]; on {
+		recovery = jsonMap{"PointInTimeRecoveryStatus": "ENABLED", "RecoveryPeriodInDays": days}
+	}
+	return jsonMap{"ContinuousBackupsDescription": jsonMap{"ContinuousBackupsStatus": "ENABLED", "PointInTimeRecoveryDescription": recovery}}
 }
 
 // pay sets how a table is paid for, or says why not.
@@ -216,8 +239,8 @@ const relayNamesInput = `{"function": "demo-dev-main-relay", "role": "demo-dev-m
 "unsent_alarm": "demo-dev-main-unsent", "waiting_alarm": "demo-dev-main-waiting", "behind_alarm": "demo-dev-main-behind", "errors_alarm": "demo-dev-main-relay-errors"}`
 
 // The table that rdk's module makes, through all the changes that a definition or a policy
-// can bring: each is made in place, in one apply, with nothing left to change after it. A
-// key's name needs a new table, which deletion protection stops.
+// can bring: each is made in place, in one apply, with nothing left to change after it. So are
+// the backups, on, off and for another number of days. A key's name needs a new table, which deletion protection stops.
 func TestATableThroughItsChanges(t *testing.T) {
 	t.Parallel()
 	tf := terraformBinary(t)
@@ -231,10 +254,15 @@ func TestATableThroughItsChanges(t *testing.T) {
 		input, value   string // of the module, beside the capacity
 		want           string // the change that DynamoDB got, or part of it
 		refused        string // what it says, if it refuses
+		replaced       bool   // it is another table afterwards
 		only           bool   // the table alone, and not the relay, which nothing here answers for
 	}
 	steps := []step{
 		{name: "new", capacity: `{}`, want: `"BillingMode":"PAY_PER_REQUEST","DeletionProtectionEnabled":true,"OnDemandThroughput":{"MaxReadRequestUnits":12000,"MaxWriteRequestUnits":4000}`},
+		{name: "fewer days of backups", capacity: `{}`, input: "backup", value: `{"days": 7}`, want: `"PointInTimeRecoveryEnabled":true,"RecoveryPeriodInDays":7`},
+		{name: "no backups", capacity: `{}`, input: "backup", value: `{"days": "none"}`, want: `"PointInTimeRecoveryEnabled":false`},
+		{name: "backups again", capacity: `{}`, input: "backup", value: `{"days": 7}`, want: `"PointInTimeRecoveryEnabled":true,"RecoveryPeriodInDays":7`},
+		{name: "more days of backups", capacity: `{}`, input: "backup", value: `{"days": 35}`, want: `"PointInTimeRecoveryEnabled":true,"RecoveryPeriodInDays":35`},
 		{name: "none for reads", capacity: oneLimit, want: `"MaxReadRequestUnits":-1`},
 		{name: "a ceiling again", capacity: small, want: `"MaxReadRequestUnits":1000`},
 		{name: "provisioned", capacity: steady, want: `{"BillingMode":"PROVISIONED","ProvisionedThroughput":{"ReadCapacityUnits":20,"WriteCapacityUnits":10}}`},
@@ -247,8 +275,10 @@ func TestATableThroughItsChanges(t *testing.T) {
 		{name: "no events any more", capacity: small, input: "relay", only: true, value: `null`, want: `{"StreamSpecification":{"StreamEnabled":false}}`},
 		{name: "no protection, and another ceiling", capacity: oneLimit, input: "deletion_protection", value: `false`, refused: "must be the only operation"},
 		{name: "no protection", capacity: small, input: "deletion_protection", value: `false`, want: `{"DeletionProtectionEnabled":false}`},
+		{name: "no backups any more", capacity: small, input: "backup", value: `{"days": "none"}`, want: `"PointInTimeRecoveryEnabled":false`},
+		{name: "a new table without backups", capacity: small, input: "name", value: `"demo-dev-other"`, want: "CreateTable", replaced: true},
 	}
-	fake := &fakeTables{tables: map[string]jsonMap{}, ttl: map[string]string{}, tags: map[string]jsonMap{}}
+	fake := &fakeTables{tables: map[string]jsonMap{}, ttl: map[string]string{}, tags: map[string]jsonMap{}, days: map[string]float64{}}
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	dir := t.TempDir()
@@ -316,8 +346,12 @@ func TestATableThroughItsChanges(t *testing.T) {
 		if !strings.Contains(strings.Join(calls, "\n"), s.want) {
 			t.Errorf("%s: want %s in %v", s.name, s.want, calls)
 		}
-		if i > 0 && !strings.Contains(out, "0 added, 1 changed, 0 destroyed") {
-			t.Errorf("%s: want one change in place:\n%s", s.name, out)
+		done := "0 added, 1 changed, 0 destroyed"
+		if s.replaced {
+			done = "1 added, 0 changed, 1 destroyed"
+		}
+		if i > 0 && !strings.Contains(out, done) {
+			t.Errorf("%s: want %s:\n%s", s.name, done, out)
 		}
 		if out, err := terraformAt(server.URL, tf, dir, append([]string{"plan", "-input=false", "-no-color", "-detailed-exitcode"}, target...)...); err != nil {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)

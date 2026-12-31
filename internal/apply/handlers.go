@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -278,6 +279,8 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 	const yours = " rdk does not change or delete it, as it is yours."
 	const noQueue = "no queue names this function now, so its Handler needs the method Handle, with the input and output of the definition: move the code there, and delete this file." +
 		yours + " The function does not compile until then"
+	const noSchedule = "no schedule starts this function now, so its Handler needs the method Handle, with the input and output of the definition: move the code there, and delete this file." +
+		yours + " The function does not compile until then"
 	gone, missing := unfit(f, generated, module)
 	if gone != "" {
 		hint := "remove what uses it." + yours + " The function does not compile until then"
@@ -287,6 +290,9 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 		}
 		if caller == nil && gone == "queue" {
 			hint = noQueue
+		}
+		if caller == nil && gone == "schedule" {
+			hint = noSchedule
 		}
 		if caller == nil && strings.HasPrefix(gone, "channels/") {
 			hint = "no live-updates names this function now, so its Handler needs the method Handle, with the input and output of the definition: move what you need there, and delete this file." +
@@ -303,21 +309,31 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 			"if a call has a new operationId, move the code to the call's new file here, and delete this one; if a call is gone, delete its method; if a schema changed, use the new type."+yours+" The function does not compile until then")
 	}
 	if caller == nil {
-		// Another function's queue still has rdk generate what this file imports.
+		// Another function's queue or schedule still has rdk generate what this file imports.
 		for _, d := range f.Decls {
-			if m, ok := d.(*ast.FuncDecl); ok && receiver(m) == "Handler" && takesMessage(m) {
+			m, ok := d.(*ast.FuncDecl)
+			if !ok || receiver(m) != "Handler" {
+				continue
+			}
+			if takesMessage(m) {
 				return warn("rdk never calls the method "+m.Name.Name+": it takes a queue's message", noQueue)
+			}
+			if takesRun(m) {
+				return warn("rdk never calls the method "+m.Name.Name+": it takes a schedule's run", noSchedule)
 			}
 		}
 		return nil
 	}
 	calls := generated[caller.Package].calls
-	if caller.Message != "" {
+	if caller.Shared { // by definitions of the same kind, each with a method
+		failing := " Until a method is written, each message for it fails, and is set aside after its last try"
+		if caller.Input == lambda.ScheduleStart {
+			failing = " Until a method is written, each run of its schedule fails, and is lost after its third try"
+		}
 		for _, d := range f.Decls {
-			if m, ok := d.(*ast.FuncDecl); ok && receiver(m) == "Handler" && !calls[m.Name.Name] && m.Name.IsExported() && (m.Name.Name == "Handle" || takes(m, caller.Input) || takesMessage(m)) {
+			if m, ok := d.(*ast.FuncDecl); ok && receiver(m) == "Handler" && !calls[m.Name.Name] && m.Name.IsExported() && (m.Name.Name == "Handle" || takes(m, caller.Input) || takesMessage(m) || takesRun(m)) {
 				return warn(fmt.Sprintf("rdk never calls the method %s: this function has a method for each %s that names it, and none is called that", m.Name.Name, caller.Kind),
-					"if a "+caller.Kind+" has a new name, move the code to the method in its new file here, *_"+caller.Kind+".go, and delete this one; if it is gone, delete the method."+yours+
-						" Until a method is written, each message for it fails, and is set aside after its last try")
+					"if a "+caller.Kind+" has a new name, move the code to the method in its new file here, *_"+caller.Kind+".go, and delete this one; if it is gone, delete the method."+yours+failing)
 			}
 		}
 		return nil
@@ -346,6 +362,18 @@ func takesMessage(m *ast.FuncDecl) bool {
 		}
 		s, ok := i.X.(*ast.SelectorExpr)
 		return ok && s.Sel.Name == "Message"
+	})
+}
+
+// takesRun reports whether a method has a parameter of the type schedule.Run.
+func takesRun(m *ast.FuncDecl) bool {
+	return slices.ContainsFunc(m.Type.Params.List, func(p *ast.Field) bool {
+		s, ok := p.Type.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		pkg, ok := s.X.(*ast.Ident)
+		return ok && pkg.Name == "schedule" && s.Sel.Name == "Run"
 	})
 }
 

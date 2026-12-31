@@ -38,7 +38,8 @@ description: Accounts, threads and messages
   tag](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Tagging.html) than S3, so others become spaces.
 - A name in AWS [has 3 to 255 of `a-z A-Z 0-9 _ . -`](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.NamingRulesDataTypes.html),
   and is unique in the account and region.
-- There are no indexes, streams or backups. All can be added later.
+- There are no indexes or streams. Both can be added later. **Superseded for backups by DD-75** (`2026-12-31-table-backups-design.md`):
+  every table has them, unless a policy says otherwise.
 
 ## What a table costs
 
@@ -136,7 +137,7 @@ the caller, as in `A#${account}#*`. The caller's own rows can also say which acc
 | A function, at most | Use rows in the project's own tables of this environment | Scan |
 
 - **The apply role has six actions, and not `dynamodb:*`:** `CreateTable`, `DeleteTable`, `UpdateTable`, `UpdateTimeToLive`,
-  `TagResource` and `UntagResource`. A write can return the old row, which would get round DD-34. The conditions are from AWS's
+  `TagResource` and `UntagResource`. (DD-75 adds `UpdateContinuousBackups`.) A write can return the old row, which would get round DD-34. The conditions are from AWS's
   [list of DynamoDB's actions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_dynamodb.html).
 - **Every environment needs a new bootstrap.** `RolesVersion` is 7. `docs/releases/SERIES` was 0.5 already, for changes that are not
   released yet and need a bootstrap too, so it stays.
@@ -171,4 +172,4 @@ deletes an expired row, which takes days.
 
 ## Left for later
 
-- Streams, backups and restores, moving to a restored table, auto scaling, indexes, and the cheaper class of storage.
+- Streams, backups and restores (**since built, DD-75**), moving to a restored table, auto scaling, indexes, and the cheaper class of storage.

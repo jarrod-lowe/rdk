@@ -385,6 +385,7 @@ capacity.read_units       -            20           dev: not used while capacity
                                                     prod-eu: capacity "steady" in rdk/tables.yaml
 capacity.write_units      -            10           dev: not used while capacity.mode is on-demand
                                                     prod-eu: capacity "steady" in rdk/tables.yaml
+backup.days               35           35           rdk's own default
 deletion_protection       false        true         dev: a default in rdk/tables.yaml
                                                     prod-eu: rdk's own default`
 	if diff := cmp.Diff(want, got.Text.Summary); diff != "" {

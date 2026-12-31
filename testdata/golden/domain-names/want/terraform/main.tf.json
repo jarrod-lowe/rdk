@@ -37,6 +37,7 @@
       "providers": {
         "aws": "aws.dns_internal"
       },
+      "site_addresses": {},
       "source": "./modules/dns-zone",
       "zone": "${var.deployment.dns_zones[\"internal\"]}"
     },
@@ -45,13 +46,18 @@
         "login": "${module.people.domain_address}"
       },
       "asked": [
-        "login"
+        "login",
+        "notes"
       ],
       "proofs": {
-        "login": "${module.people.domain_proof}"
+        "login": "${module.people.domain_proof}",
+        "notes": "${module.site.domain_proof}"
       },
       "providers": {
         "aws": "aws.dns_main"
+      },
+      "site_addresses": {
+        "notes": "${module.site.domain_address}"
       },
       "source": "./modules/dns-zone",
       "zone": "${var.deployment.dns_zones[\"main\"]}"
@@ -60,10 +66,10 @@
       "clients": {
         "web": {
           "log_out_to": [
-            "https://notes.example.com/"
+            "https://example.com/"
           ],
           "return_to": [
-            "https://notes.example.com/callback"
+            "https://example.com/callback"
           ],
           "scopes": [
             "api"
@@ -71,6 +77,7 @@
         }
       },
       "description": "Everyone who can use the notes",
+      "domain_after": "${module.main.sites}",
       "domain_name": "${module.main.names[\"login\"]}",
       "domain_proved": "${module.main.proved[\"login\"]}",
       "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -79,6 +86,14 @@
         "api": "Read and change your own notes"
       },
       "source": "./modules/user-pool"
+    },
+    "rdk_cdn_numbers": {
+      "log_group_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/cdn-numbers"
     },
     "rdk_published_addresses": {
       "parameters": {
@@ -96,9 +111,35 @@
           "definition": "entry-points",
           "name": "${var.names[\"entry-points\"][\"login/web-client-id\"]}",
           "value": "${module.people.client_ids[\"web\"]}"
+        },
+        "site/url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"site/url\"]}",
+          "value": "${module.site.url}"
         }
       },
       "source": "./modules/published-addresses"
+    },
+    "site": {
+      "access_name": "${replace(replace(var.names[\"site\"][\"access_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "bucket_domain_name": "${module.site-files.regional_domain_name}",
+      "description": "The web app for the notes",
+      "domain_name": "${module.main.names[\"notes\"]}",
+      "domain_proved": "${module.main.proved[\"notes\"]}",
+      "errors_alarm_name": "${replace(replace(var.names[\"site\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "helper_function": "${module.rdk_cdn_numbers.function_name}",
+      "source": "./modules/cdn",
+      "unknown_paths": "not-found"
+    },
+    "site-files": {
+      "account_local": true,
+      "cdn_arn": "${module.site.arn}",
+      "description": "The pages of the web app",
+      "name": "${replace(replace(var.names[\"site-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
     },
     "spare": {
       "addresses": {},
@@ -107,6 +148,7 @@
       "providers": {
         "aws": "aws.dns_spare"
       },
+      "site_addresses": {},
       "source": "./modules/dns-zone",
       "zone": "${var.deployment.dns_zones[\"spare\"]}"
     },
@@ -125,6 +167,7 @@
         }
       },
       "description": "The people who work here",
+      "domain_after": "${module.internal.sites}",
       "domain_name": "${module.internal.names[\"staff-login\"]}",
       "domain_proved": "${module.internal.proved[\"staff-login\"]}",
       "name": "${replace(replace(var.names[\"staff\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

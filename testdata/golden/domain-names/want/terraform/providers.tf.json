@@ -46,7 +46,7 @@
                 ]
               },
               "ForAllValues:StringLike": {
-                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${[for name in local.dns_names[\"internal\"] : \"_*.${name}\"]}"
+                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${[for name in local.dns_names[\"internal\"] : \"_????????????????????????????????.${name}\"]}"
               },
               "Null": {
                 "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false",
@@ -101,7 +101,7 @@
                 ]
               },
               "ForAllValues:StringLike": {
-                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${[for name in local.dns_names[\"main\"] : \"_*.${name}\"]}"
+                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${[for name in local.dns_names[\"main\"] : \"_????????????????????????????????.${name}\"]}"
               },
               "Null": {
                 "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false",
@@ -156,7 +156,7 @@
                 ]
               },
               "ForAllValues:StringLike": {
-                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${[for name in local.dns_names[\"spare\"] : \"_*.${name}\"]}"
+                "route53:ChangeResourceRecordSetsNormalizedRecordNames": "${[for name in local.dns_names[\"spare\"] : \"_????????????????????????????????.${name}\"]}"
               },
               "Null": {
                 "route53:ChangeResourceRecordSetsNormalizedRecordNames": "false",

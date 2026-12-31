@@ -283,6 +283,21 @@ func (Kind) Offer() offer.Offer {
 	}
 }
 
+// Offers is that, but for a consumer that sends one message which its definition says, such as a schedule: that
+// message is then all there is to say (DD-70).
+func (k Kind) Offers() []offer.Offer {
+	return []offer.Offer{{
+		Description: "Being sent one message.",
+		Requires:    []offer.Capability{offer.Principal, offer.SendsMessage},
+		Settings: []schema.Field{
+			{Name: offer.MessageSetting, Type: schema.FreeType, Required: true,
+				Description: "The message, which is sent as JSON, in the form that the queue's Go type expects. rdk cannot check that it fits the type: one that does not is set aside, with an alarm. " +
+					"In a text, ${due_at} becomes the time that the run was due, in UTC.",
+				Example: `{ task: daily-sweep, due: "${due_at}" }`},
+		},
+	}, k.Offer()}
+}
+
 // Edge says what a connection means.
 func (Kind) Edge(_, _ map[string]any) offer.Edge {
 	return offer.Edge{Type: profileSend, Description: "sends messages to", Data: offer.DataToTarget}
@@ -290,7 +305,7 @@ func (Kind) Edge(_, _ map[string]any) offer.Edge {
 
 // Effects is what a connection gives: sending, to this queue only, and the queue's address.
 func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
-	if profile, _ := settings["profile"].(string); profile != profileSend {
+	if profile, _ := settings["profile"].(string); profile != profileSend && !offer.Has(consumer, offer.SendsMessage) {
 		return nil, fmt.Errorf("queue: unknown profile %q (parse should have rejected it)", profile)
 	}
 	effects := []offer.Effect{offer.Policy("Allow", []string{"sqs:SendMessage"}, []offer.Value{offer.RefTo(outputARN, "")})}
