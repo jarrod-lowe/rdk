@@ -115,6 +115,12 @@ func TestTheRuntimeForLimitsIsRdksOwnByteForByte(t *testing.T) {
 				}
 				continue
 			}
+			if f == "lambdalimits/secrets.go" { // only for one that connects to a secret
+				if _, there := r.shared[f]; there {
+					t.Error("a function without secrets gets the client of Secrets Manager")
+				}
+				continue
+			}
 			want[f] = true
 			if b, _ := os.ReadFile(f); r.shared[f] != string(b) {
 				t.Errorf("%s differs from rdk's own", f)

@@ -1,6 +1,6 @@
 // Package eventbus is the event-bus resource kind: a Custom Event Bus of Amazon EventBridge,
 // which keeps each event for as long as a policy says (DD-64). Tables connect to it, and send it
-// events. What listens to it comes later.
+// events. Queues connect to it, and get them.
 package eventbus
 
 import (
@@ -62,7 +62,7 @@ func intp(n int) *int { return &n }
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        Name,
-		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. A dynamodb-table connects to it to send events about its rows. In this version of rdk nothing can listen to it yet.",
+		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. A dynamodb-table connects to it to send events about its rows, and a queue to get them.",
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the name of the bus in AWS from it.",

@@ -29,7 +29,7 @@ func siteFiles(more map[string]string) map[string]string {
 		"rdk/config.yaml": "kind: config\nname: acme\n",
 		"rdk/dev.yaml":    "kind: environment\nname: dev\ndescription: d\ntype: dev\naccount: workloads\n",
 		"rdk/deployments/github.com/acme/web.yaml": "github: { repository_id: \"1\", owner_id: \"2\" }\naws: { accounts: { workloads: \"111111111111\" } }\n" +
-			"environments: { dev: { region: ap-southeast-2 } }\n",
+			"environments: { dev: { region: ap-southeast-2, alarm_topic: \"arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms\" } }\n",
 		"rdk/files.yaml": "kind: s3-bucket\nname: files\ndescription: d\nserved_by: site\n",
 		"rdk/site.yaml":  "kind: cdn\nname: site\ndescription: d\nbucket: files\n",
 		"rdk/pages.yaml": pagesYAML,

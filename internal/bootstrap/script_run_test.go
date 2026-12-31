@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -137,8 +139,10 @@ type options struct {
 	noDeploys   bool
 	caller      string // what sts returns, default the account's number
 	permissions perm.Policy
-	answers     string                 // typed at a terminal; "" is no terminal
-	spoil       func(dir string) error // changes the files before the run
+	kinds       map[string]map[string]string // what has each name; nil is a pool for all
+	answers     string                       // typed at a terminal; "" is no terminal
+	spoil       func(dir string) error       // changes the files before the run
+	dns         map[string]string            // what dig answers, by "<name> <type>"; nil is no dig
 }
 
 // runScript runs account workloads-dev's bootstrap.sh with a fake aws first on
@@ -163,7 +167,11 @@ func runWith(t *testing.T, o options, rules ...rule) result {
 		o.deployments = []fakeDeployment{theDeployment(t, nil)}
 	}
 	spec := sample()
-	spec.Permissions = o.permissions
+	spec.Permissions, spec.NameKinds = o.permissions, o.kinds
+	if o.kinds == nil {
+		pools := map[string]string{"n": "user-pool", "nn": "user-pool"} // as putZones has them
+		spec.NameKinds = map[string]map[string]string{"main": pools, "far": pools}
+	}
 	dir := writeAccountOf(t, spec, o.account, o.deployments...)
 	if o.spoil != nil {
 		if err := o.spoil(dir); err != nil {
@@ -184,6 +192,14 @@ func runWith(t *testing.T, o options, rules ...rule) result {
 	// fake keeps a copy, and its mode and its directory's, for the test.
 	fake.WriteString(`#!/bin/sh
 echo "$*" >> "$AWS_CALLS"
+# option NAME ARGUMENTS: what follows the name.
+option() {
+  name=$1
+  while [ $# -gt 1 ]; do
+    shift
+    [ "$1" != "$name" ] || { printf '%s' "$2"; return; }
+  done
+}
 for a in "$@"; do
   case $a in
     roles.yaml | account.yaml | */roles.yaml | */account.yaml) cat "$a" >> "$AWS_KEPT/$(basename "$a")" ;;
@@ -201,28 +217,26 @@ case "$*" in
 	rules = append(rules, rule{match: "accessanalyzer validate-policy", out: `{"findings":[]}`},
 		rule{match: "sts get-caller-identity", out: o.caller},
 		rule{match: "Stacks[0].Parameters[?ParameterKey=='RepositoryId']", out: "1508062318"},
+		rule{match: "--query Stacks[0].Parameters --output json", out: "[]"},
+		// The bucket keeps the last template that it got, whose version is v and a number and a "+", and CloudFormation holds that in every change
+		// set, each of which is ready at once and has the stack's name in its ARN.
+		rule{match: "s3api put-object", do: `cat "$(option --body "$@")" > "$AWS_SENT"
+printf '{"ETag": "x", "VersionId": "v%s+"}\n' "$(grep -c put-object "$AWS_CALLS")"`},
+		rule{match: "cloudformation create-change-set", do: `at=arn:aws:cloudformation:$(option --region "$@"):111111111111 stack=$(option --stack-name "$@")
+printf '{"Id": "%s:changeSet/%s/1", "StackId": "%s:stack/%s/1"}\n' "$at" "$stack" "$at" "$stack"`},
+		rule{match: "cloudformation describe-change-set", out: `["CREATE_COMPLETE", null]`},
+		rule{match: "cloudformation get-template", do: `jq -Rs '{TemplateBody: .}' "$AWS_SENT"`},
 		// Unless a test says otherwise, no stack exists yet. Nor does the topic for alarms that
 		// older versions of rdk made.
 		rule{match: oldStack, err: missing, rc: 254},
 		rule{match: "sns get-topic-attributes", err: noTopic, rc: 255},
 		rule{match: "Stacks[0].StackStatus", err: missing, rc: 254})
-	for _, r := range rules {
-		fmt.Fprintf(&fake, "*%s*) ", shq(r.match))
-		if r.do != "" {
-			fake.WriteString(r.do + "; ")
-		}
-		if r.out != "" {
-			fmt.Fprintf(&fake, "printf '%%s\\n' %s; ", shq(r.out))
-		}
-		if r.err != "" {
-			fmt.Fprintf(&fake, "printf '%%s\\n' %s >&2; ", shq(r.err))
-		}
-		fmt.Fprintf(&fake, "exit %d ;;\n", r.rc)
-	}
+	fake.WriteString(arms(rules))
 	fake.WriteString("esac\nexit 0\n")
 	if err := testfile.Write(filepath.Join(bin, "aws"), []byte(fake.String()), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeDig(t, bin, o.dns)
 	cmd := exec.Command("bash", append([]string{filepath.Join(dir, "bootstrap.sh")}, o.args...)...)
 	if o.answers != "" {
 		script, err := exec.LookPath("script")
@@ -233,7 +247,7 @@ case "$*" in
 		cmd.Stdin = strings.NewReader(o.answers)
 	}
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"AWS_CALLS="+log, "AWS_MODES="+modes, "AWS_DIRS="+dirs, "AWS_KEPT="+kept, "DIR="+dir)
+		"AWS_CALLS="+log, "AWS_MODES="+modes, "AWS_DIRS="+dirs, "AWS_KEPT="+kept, "AWS_SENT="+filepath.Join(work, "sent"), "DIR="+dir)
 	var stderrBuf, stdoutBuf bytes.Buffer
 	cmd.Stderr, cmd.Stdout = &stderrBuf, &stdoutBuf
 	res := result{params: map[string]string{}}
@@ -257,6 +271,69 @@ case "$*" in
 		res.params[e.Name()] = string(b)
 	}
 	return res
+}
+
+// arms is the rules as the arms of a shell's case.
+func arms(rules []rule) string {
+	var fake strings.Builder
+	for _, r := range rules {
+		fmt.Fprintf(&fake, "*%s*) ", shq(r.match))
+		if r.do != "" {
+			fake.WriteString(r.do + "; ")
+		}
+		if r.out != "" {
+			fmt.Fprintf(&fake, "printf '%%s\\n' %s; ", shq(r.out))
+		}
+		if r.err != "" {
+			fmt.Fprintf(&fake, "printf '%%s\\n' %s >&2; ", shq(r.err))
+		}
+		fmt.Fprintf(&fake, "exit %d ;;\n", r.rc)
+	}
+	return fake.String()
+}
+
+// writeDig writes a fake dig into bin that knows these answers, one value a line, and says
+// NXDOMAIN to the rest. An answer that is a status, such as SERVFAIL, is given as that. With
+// none, there is one that fails, so that a test never asks the internet.
+func writeDig(t *testing.T, bin string, dns map[string]string) {
+	t.Helper()
+	fake := "#!/bin/sh\n# dig +noall +comments +answer +time=3 +tries=2 NAME. TYPE\nname=$6 type=$7\ncase \"$name $type\" in\n"
+	for _, q := range slices.Sorted(maps.Keys(dns)) {
+		name, kind, _ := strings.Cut(q, " ")
+		status, lines := "NOERROR", ""
+		if regexp.MustCompile("^[A-Z]+$").MatchString(dns[q]) {
+			status = dns[q]
+		} else {
+			for _, v := range strings.Fields(dns[q]) {
+				lines += name + ".\t300\tIN\t" + kind + "\t" + v + "\n"
+			}
+		}
+		fake += shq(name+". "+kind) + ") printf '%s\\n' " + shq(";; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: "+status+", id: 1\n"+lines) + " ;;\n"
+	}
+	fake += "*) echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 1' ;;\nesac\n"
+	if dns == nil {
+		fake = "#!/bin/sh\necho ';; connection timed out; no servers could be reached'\nexit 9\n"
+	}
+	if err := testfile.Write(filepath.Join(bin, "dig"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// How the calls begin that change a stack: the account's with one call, and a roles stack by a
+// change set.
+const (
+	accountDeploy = "cloudformation deploy"
+	rolesDeploy   = "cloudformation execute-change-set"
+)
+
+// deployed is how many stacks were deployed.
+func deployed(calls string) int {
+	return strings.Count(calls, accountDeploy) + strings.Count(calls, rolesDeploy)
+}
+
+// somethingChanged says whether a call changes anything in the account.
+func somethingChanged(calls string) bool {
+	return deployed(calls) > 0 || strings.Contains(calls, "s3api put-object") || strings.Contains(calls, "create-change-set") || strings.Contains(calls, "termination-protection")
 }
 
 const (
@@ -288,7 +365,7 @@ func TestScriptFailsLoudly(t *testing.T) {
 		}, "Throttling", "", false},
 		{"stack failed to create", []rule{
 			{match: statusCall, out: "ROLLBACK_COMPLETE"},
-		}, "failed to create; delete it (aws cloudformation delete-stack --region ap-southeast-2 --stack-name rdk-terraform-state) and run again", "", false},
+		}, "failed to create. Its events say why (aws cloudformation describe-stack-events --region ap-southeast-2 --stack-name rdk-terraform-state)", "", false},
 		{"stack update rollback failed", []rule{
 			{match: statusCall, out: "UPDATE_ROLLBACK_FAILED"},
 		}, "UPDATE_ROLLBACK_FAILED", "", false},
@@ -331,7 +408,7 @@ func TestScriptFailsLoudly(t *testing.T) {
 			if tc.notErr != "" && strings.Contains(stderr, tc.notErr) {
 				t.Errorf("stderr has %q:\n%s", tc.notErr, stderr)
 			}
-			if !tc.deployed && strings.Contains(calls, "cloudformation deploy") {
+			if !tc.deployed && somethingChanged(calls) {
 				t.Errorf("deployed after a failure:\n%s", calls)
 			}
 		})
@@ -369,14 +446,14 @@ func TestScriptCarriesOn(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit %d:\n%s", code, stderr)
 			}
-			deployed := strings.Contains(calls, "--template-file account.yaml")
-			if deployed != (tc.wantParams != "") || (deployed && !strings.Contains(calls, "/"+tc.wantParams+".json")) {
+			made := strings.Contains(calls, "--template-file account.yaml")
+			if made != (tc.wantParams != "") || (made && !strings.Contains(calls, "/"+tc.wantParams+".json")) {
 				t.Errorf("want account parameters %q; calls:\n%s", tc.wantParams, calls)
 			}
-			if _, ok := r.params[tc.wantParams+".json"]; deployed && !ok {
+			if _, ok := r.params[tc.wantParams+".json"]; made && !ok {
 				t.Errorf("the parameters file %s.json was not there when aws read it: %v", tc.wantParams, r.params)
 			}
-			if !strings.Contains(calls, "--template-file roles.yaml") {
+			if !strings.Contains(calls, rolesDeploy) {
 				t.Errorf("roles stacks not deployed:\n%s", calls)
 			}
 		})
@@ -403,7 +480,7 @@ func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, stderr)
 		}
-		if !strings.Contains(calls, "--template-file roles.yaml") {
+		if !strings.Contains(calls, rolesDeploy) {
 			t.Errorf("roles stack not deployed:\n%s", calls)
 		}
 	})
@@ -411,31 +488,31 @@ func TestScriptChecksTheRepositoryOfAnExistingRolesStack(t *testing.T) {
 		code, stderr, calls := runScript(t,
 			rule{match: rolesStatus, err: "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id acme-dev-rdk-bootstrap does not exist", rc: 254},
 			rule{match: statusCall, out: "CREATE_COMPLETE"}, rule{match: tagCall, out: "standard@1"}, rule{match: outputCall, out: "None"})
-		if code != 0 || !strings.Contains(calls, "--template-file roles.yaml") || strings.Contains(calls, "acme-dev-rdk-bootstrap --query Stacks[0].Parameters") {
+		if code != 0 || !strings.Contains(calls, rolesDeploy) || strings.Contains(calls, "acme-dev-rdk-bootstrap --query Stacks[0].Parameters") {
 			t.Errorf("exit %d:\n%s\n%s", code, stderr, calls)
 		}
 	})
-	for name, deployed := range map[string]string{"different repository": "999", "no parameter": "None"} {
+	for name, id := range map[string]string{"different repository": "999", "no parameter": "None"} {
 		t.Run(name+" refuses", func(t *testing.T) {
-			code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, out: deployed}}, ok...)...)
+			code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, out: id}}, ok...)...)
 			if code == 0 {
 				t.Fatalf("the script succeeded:\n%s", calls)
 			}
-			want := "acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for the repository with id " + deployed + ", not Acme-Org/acme (id 1508062318): another repository with project acme may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for Acme-Org/acme, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
-			if deployed == "None" {
+			want := "acme-dev-rdk-bootstrap in ap-southeast-2 is deployed for the repository with id " + id + ", not Acme-Org/acme (id 1508062318): another repository with project acme may use this account (project names must be unique within an account; they share state paths) - if you are sure this stack is for Acme-Org/acme, update it deliberately (see README: With the CloudFormation console / With the AWS CLI)"
+			if id == "None" {
 				want = "acme-dev-rdk-bootstrap in ap-southeast-2 has no RepositoryId parameter, so it is not known to be for Acme-Org/acme (id 1508062318)"
 			}
 			if !strings.Contains(stderr, want) {
 				t.Errorf("stderr lacks %q:\n%s", want, stderr)
 			}
-			if strings.Contains(calls, "--template-file roles.yaml") {
+			if strings.Contains(calls, rolesDeploy) {
 				t.Errorf("deployed the roles stack:\n%s", calls)
 			}
 		})
 	}
 	t.Run("lookup failure dies", func(t *testing.T) {
 		code, stderr, calls := runScript(t, append([]rule{{match: rolesRepo, err: "Throttling: rate exceeded", rc: 254}}, ok...)...)
-		if code == 0 || !strings.Contains(stderr, "cannot read the RepositoryId parameter of stack acme-dev-rdk-bootstrap in ap-southeast-2") || strings.Contains(calls, "--template-file roles.yaml") {
+		if code == 0 || !strings.Contains(stderr, "cannot read the RepositoryId parameter of stack acme-dev-rdk-bootstrap in ap-southeast-2") || strings.Contains(calls, rolesDeploy) {
 			t.Errorf("exit %d:\n%s\n%s", code, stderr, calls)
 		}
 	})

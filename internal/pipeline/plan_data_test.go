@@ -115,15 +115,21 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true, "aws_apigatewayv2_domain_name": true, "aws_apigatewayv2_api_mapping": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "dashboard", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "userpool"} {
+	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "secret", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
+		inside, _ := filepath.Glob("../kind/" + kind + "/module/*/*.tf")
+		files = append(files, inside...)
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, m := range regexp.MustCompile(`(?m)^resource "([a-z0-9_]+)" "([a-z0-9_]+)"`).FindAllStringSubmatch(string(tf), -1) {
+				if ofNames[m[1]] {
+					continue // the script knows these by their type (of_names)
+				}
 				want = append(want, m[1]+"."+m[2])
 			}
 		}
@@ -466,6 +472,40 @@ func TestPlanSummaryWarnsAboutTables(t *testing.T) {
 	}
 }
 
+// AWS keeps no copy of vectors, and refuses to delete a vector bucket that has an index.
+func TestPlanSummaryWarnsAboutVectorBuckets(t *testing.T) {
+	const (
+		deleted = "**Warning:** this deletes or replaces a vector bucket: "
+		bucket  = "`module.search.aws_s3vectors_vector_bucket.this`"
+		custom  = "`module.news.aws_s3vectors_vector_bucket.x`"
+	)
+	for name, c := range map[string]struct {
+		address, actions string
+		want             bool
+	}{
+		"deleted":               {bucket, `"delete"`, true},
+		"replaced":              {bucket, `"delete", "create"`, true},
+		"deleted, a custom one": {custom, `"delete"`, true},
+		"another change":        {bucket, `"update"`, false},
+		"new":                   {bucket, `"create"`, false},
+		"forgotten":             {bucket, `"forget"`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {"news": {"source": "../../terraform/news"}}}`)
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+strings.Trim(c.address, "`")+`", "type": "aws_s3vectors_vector_bucket", "change": {"actions": [`+c.actions+`], "before": {"vector_bucket_name": "hunter2"}}}]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if strings.Contains(out, deleted+c.address+". While it has an index, AWS refuses that") != c.want || strings.Contains(out, deleted) != c.want {
+				t.Errorf("want a warning: %v\n%s", c.want, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one bucket
+		})
+	}
+}
+
 // The address of a CDN goes with it. The pipeline goes by the same tag as for a queue.
 func TestPlanSummaryWarnsAboutCDNs(t *testing.T) {
 	const (
@@ -509,6 +549,36 @@ func TestPlanSummaryWarnsAboutCDNs(t *testing.T) {
 			}
 			mustNotContain(t, "summary", out, "hunter2", dataWarning)
 		})
+	}
+}
+
+// A secret goes with its value. The pipeline goes by the same tag as for a queue, and the rest of
+// what counts as losing protection is tested there.
+func TestPlanSummaryWarnsAboutSecrets(t *testing.T) {
+	const (
+		address = "`module.push-key.aws_secretsmanager_secret.this`"
+		deleted = "**Warning:** this deletes or replaces a secret, with its value: " + address + "."
+		loses   = "**Warning:** this turns off the deletion protection of a secret, or may do so."
+		on, off = `{"name": "hunter2", "tags_all": {"Purpose": "hunter2"}}`, `{"name": "hunter2", "tags_all": {"rdk:deletable": "true"}}`
+	)
+	for name, c := range map[string]struct {
+		change                string
+		wantDeleted, wantLoss bool
+	}{
+		"deleted":        {`"actions": ["delete"], "before": ` + off + `, "after": null`, true, false},
+		"replaced":       {`"actions": ["delete", "create"], "before": ` + on + `, "after": ` + on, true, false},
+		"protection off": {`"actions": ["update"], "before": ` + on + `, "after": ` + off, false, true},
+		"another change": {`"actions": ["update"], "before": ` + on + `, "after": ` + on, false, false},
+		"new":            {`"actions": ["create"], "before": null, "after": ` + on, false, false},
+	} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", `{"module": {"push-key": {"source": "../../terraform/push-key"}}}`)
+		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+			`{"resource_changes": [{"address": "`+strings.Trim(address, "`")+`", "type": "aws_secretsmanager_secret", "change": {`+c.change+`}}]}`))
+		if code != 0 || strings.Contains(out, deleted) != c.wantDeleted || strings.Contains(out, loses) != c.wantLoss {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
+		mustNotContain(t, name, out, "hunter2", dataWarning)
 	}
 }
 
@@ -672,5 +742,71 @@ func TestPlanSummaryHidesASensitiveRoute(t *testing.T) {
 		}
 		mustContain(t, "summary", out, "made again: `module.news.aws_apigatewayv2_route.old`.")
 		mustNotContain(t, "summary", out, "hunter2")
+	}
+}
+
+// A lock cannot be undone, and with one in compliance mode a wrong number of days cannot be put
+// right. A lock that goes, or gets weaker, leaves new files with less than there was.
+func TestPlanSummaryWarnsOfLocks(t *testing.T) {
+	const (
+		resource  = "module.photos.aws_s3_bucket_object_lock_configuration.this[0]"
+		permanent = "**Warning:** this locks the new files of a bucket, and that is permanent"
+		strict    = "**Warning:** nobody can delete a new file of this bucket for good before its days are over"
+		weaker    = "**Warning:** this locks the new files of a bucket for a shorter time than now, or less strictly, or no longer, or may do so."
+		deleted   = `, {"address": "module.photos.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["delete", "create"], "before": {"bucket": "b"}, "after": {"bucket": "b2"}}}`
+	)
+	lock := func(mode string, days int) string {
+		return fmt.Sprintf(`{"bucket": "b", "rule": [{"default_retention": [{"mode": %q, "days": %d, "years": null, "default_event_hold": []}]}]}`, mode, days)
+	}
+	change := func(action, before, after string) string {
+		return `"actions": ` + action + `, "before": ` + before + `, "after": ` + after
+	}
+	const create, update, gone = `["create"]`, `["update"]`, `["delete"]`
+	for name, c := range map[string]struct {
+		change, more string
+		want         map[string]string // the warnings, with what each ends in
+	}{
+		"new":             {change(create, "null", lock("GOVERNANCE", 1)), "", map[string]string{permanent: " (1 day, governance)."}},
+		"new, and strict": {change(create, "null", lock("COMPLIANCE", 3650)), "", map[string]string{permanent: " (3650 days, compliance).", strict: " (3650 days)."}},
+		"in years":        {change(create, "null", `{"rule": [{"default_retention": [{"mode": "GOVERNANCE", "days": null, "years": 2}]}]}`), "", map[string]string{permanent: " (730 days, governance)."}},
+		// The provider's state has zero days for a lock in years, and not null.
+		"in years, gone":  {change(gone, `{"rule": [{"default_retention": [{"mode": "GOVERNANCE", "days": 0, "years": 2}]}]}`, "null"), "", map[string]string{weaker: " (no lock)."}},
+		"longer":          {change(update, lock("GOVERNANCE", 1), lock("GOVERNANCE", 30)), "", nil},
+		"shorter":         {change(update, lock("GOVERNANCE", 30), lock("GOVERNANCE", 1)), "", map[string]string{weaker: " (from 30 days to 1 day)."}},
+		"now strict":      {change(update, lock("GOVERNANCE", 30), lock("COMPLIANCE", 30)), "", map[string]string{strict: " (30 days)."}},
+		"longer, strict":  {change(update, lock("COMPLIANCE", 30), lock("COMPLIANCE", 300)), "", map[string]string{strict: " (300 days)."}},
+		"shorter, strict": {change(update, lock("COMPLIANCE", 30), lock("COMPLIANCE", 3)), "", map[string]string{weaker: " (from 30 days to 3 days)."}},
+		"less strict": {change(update, lock("COMPLIANCE", 30), lock("GOVERNANCE", 60)), "",
+			map[string]string{weaker: " (from 30 days to 60 days, and from compliance to governance)."}},
+		"removed":         {change(gone, lock("GOVERNANCE", 30), "null"), "", map[string]string{weaker: " (no lock)."}},
+		"rule removed":    {change(update, lock("GOVERNANCE", 30), `{"bucket": "b", "rule": []}`), "", map[string]string{weaker: " (no lock)."}},
+		"with its bucket": {change(gone, lock("GOVERNANCE", 30), "null"), deleted, nil},
+		"on a new bucket": {change(`["delete", "create"]`, lock("GOVERNANCE", 30), lock("GOVERNANCE", 30)), deleted, nil},
+		"forgotten":       {change(`["forget"]`, lock("GOVERNANCE", 30), "null"), "", nil},
+		"not known, new":  {change(create, "null", `{"rule": [{"default_retention": [{"mode": "GOVERNANCE"}]}]}`) + `, "after_unknown": {"rule": [{"default_retention": [{"days": true}]}]}`, "", map[string]string{permanent: " (the plan does not know for how long)."}},
+		"not known":       {change(update, lock("GOVERNANCE", 30), `{"rule": [{"default_retention": [{"mode": "GOVERNANCE"}]}]}`) + `, "after_unknown": {"rule": [{"default_retention": [{"days": true}]}]}`, "", map[string]string{weaker: " (from 30 days, and the plan does not know the new lock)."}},
+		"sensitive":       {change(update, lock("GOVERNANCE", 30), lock("GOVERNANCE", 1)) + `, "before_sensitive": {"rule": true}`, "", map[string]string{weaker: "`" + resource + "`."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+resource+`", "type": "aws_s3_bucket_object_lock_configuration", "change": {`+c.change+`}}`+c.more+`]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			for _, w := range []string{permanent, strict, weaker} {
+				var line string
+				for _, l := range strings.Split(out, "\n") {
+					if strings.HasPrefix(l, w) {
+						line = l
+					}
+				}
+				ends, want := c.want[w]
+				if (line != "") != want || !strings.HasSuffix(line, ends) || want && !strings.Contains(line, "`"+resource+"`") {
+					t.Errorf("%q\nwant it: %v, with %q", line, want, ends)
+				}
+			}
+			mustNotContain(t, "summary", out, dataWarning)
+		})
 	}
 }

@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -57,6 +58,7 @@ var cases = []struct {
 	{"ends_with", `PK: [{ ends_with: "001" }]`, true, false},
 	{"ends_with another", `PK: [{ ends_with: "002" }]`, false, false},
 	{"starts_with or a value", `status: [{ starts_with: x }, sent]`, true, false},
+	{"starts_with, and a text that looks like the test when it is printed", `status: ["map[prefix:se]", { starts_with: se }]`, true, false},
 
 	{"not", `status: [{ not: draft }]`, true, false},
 	{"not, and it is", `status: [{ not: sent }]`, false, false},
@@ -219,7 +221,12 @@ func matchObject(t *testing.T, p map[string]any, at []any) bool {
 			}
 		}
 		if inner, ok := want.(map[string]any); ok {
-			if !matchObject(t, inner, next) {
+			// Of a list, one item has to pass all of it.
+			one := len(next) == 0 && matchObject(t, inner, nil)
+			for _, item := range next {
+				one = one || matchObject(t, inner, []any{item})
+			}
+			if !one {
 				return false
 			}
 			continue
@@ -275,6 +282,15 @@ func matchLeaf(t *testing.T, rule any, at []any) bool {
 				}
 			case "suffix":
 				if strings.HasSuffix(s, arg.(string)) {
+					return true
+				}
+			case "numeric":
+				n, is := v.(float64)
+				for i := 0; is && i < len(arg.([]any)); i += 2 {
+					limit := arg.([]any)[i+1].(float64)
+					is = map[any]bool{">": n > limit, ">=": n >= limit, "<": n < limit, "<=": n <= limit}[arg.([]any)[i]]
+				}
+				if is && math.Abs(n) <= 1<<53 { // as AWS compares no others
 					return true
 				}
 			case "anything-but":

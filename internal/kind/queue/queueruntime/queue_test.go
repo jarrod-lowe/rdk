@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -96,14 +97,59 @@ func TestAMethodGetsEachMessage(t *testing.T) {
 		return nil
 	}), nil, realEvent(t))
 	want := []Message[job]{
-		{job{Account: "one", Lines: map[string]int{"a": 1}}, "059f36b4-87a3-44ab-83d2-661975830a7d", time.UnixMilli(1545082649183).UTC(), 1},
-		{job{Account: "two"}, "2e1424d4-f796-459a-8184-9c92662be6da", time.UnixMilli(1545082650636).UTC(), 3},
+		{Body: job{Account: "one", Lines: map[string]int{"a": 1}}, ID: "059f36b4-87a3-44ab-83d2-661975830a7d", SentAt: time.UnixMilli(1545082649183).UTC(), Try: 1},
+		{Body: job{Account: "two"}, ID: "2e1424d4-f796-459a-8184-9c92662be6da", SentAt: time.UnixMilli(1545082650636).UTC(), Try: 3},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the method got\n%+v, want\n%+v", got, want)
 	}
 	if len(failed)+len(waits) != 0 || logged != "" {
 		t.Errorf("messages that are done give failures %v, waits %v and the log %s", failed, waits, logged)
+	}
+}
+
+// An event from a bus has four attributes beside it. Without all of them the message is of another sender, whose body
+// is as good.
+func TestAnEventSaysWhereItCameFrom(t *testing.T) {
+	const at = "2026-12-31T01:02:03.5Z"
+	event := map[string]string{"event": "placed", "change": "added", "id": "e1-placed", "time": at}
+	when := time.Date(2026, 12, 31, 1, 2, 3, 5e8, time.UTC)
+	without := func(name, value string) map[string]string {
+		out := maps.Clone(event)
+		if out[name] = value; value == "" {
+			delete(out, name)
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		attributes map[string]string
+		is         bool
+	}{
+		"an event": {event, true}, "nothing": {nil, false}, "an attribute of another sender": {map[string]string{"event": "x"}, false},
+		"no id": {without("id", ""), false}, "a time that is none": {without("time", "today"), false}, "and one more": {without("trace", "x"), true},
+	} {
+		e := messages(`{"account": "a"}`)
+		e.Records[0].MessageAttributes = map[string]events.SQSMessageAttribute{}
+		for k, v := range c.attributes {
+			e.Records[0].MessageAttributes[k] = events.SQSMessageAttribute{DataType: "String", StringValue: &v}
+		}
+		want := Message[job]{Body: job{Account: "a"}, ID: "m0", SentAt: time.UnixMilli(1).UTC(), Try: 1}
+		if c.is {
+			want.Event, want.Change, want.EventID, want.HappenedAt = "placed", "added", "e1-placed", when
+		}
+		for how, route := range map[string]func(func(Message[job])) Route{
+			"To": func(got func(Message[job])) Route {
+				return To(func(_ context.Context, m Message[job]) error { got(m); return nil })
+			},
+			"Limited": func(got func(Message[job])) Route {
+				return Limited(func(context.Context, job) (int, error) { return 0, nil }, func(_ context.Context, m Message[job], _ int) error { got(m); return nil })
+			},
+		} {
+			var got Message[job]
+			if failed, logged, _ := dispatch(t, told, route(func(m Message[job]) { got = m }), nil, e); len(failed) > 0 || logged != "" || !reflect.DeepEqual(got, want) {
+				t.Errorf("%s, %s: %+v, %v, %s", name, how, got, failed, logged)
+			}
+		}
 	}
 }
 

@@ -1,0 +1,6 @@
+kind: lambda
+name: reports
+description: Counts the notes, in parts that it asks the same API for
+connections:
+  core:
+    - calls: [countNotes]

@@ -35,15 +35,17 @@ type AccountStack struct {
 
 // OutputEnvironment is one environment's resolved data.
 type OutputEnvironment struct {
-	Account         string            `json:"account"`
-	AccountName     string            `json:"account_name"`
-	AlarmTopic      string            `json:"alarm_topic"` // a full ARN, or empty if there is none (DD-58)
-	ApplyRoleARN    string            `json:"apply_role_arn"`
-	PlanRoleARN     string            `json:"plan_role_arn"`
-	Region          string            `json:"region"`
-	Reviewers       []string          `json:"reviewers"`
-	StackParameters map[string]string `json:"stack_parameters"` // the roles stack's
-	StateBucket     string            `json:"state_bucket"`
+	Account      string `json:"account"`
+	AccountName  string `json:"account_name"`
+	AlarmTopic   string `json:"alarm_topic"` // a full ARN, or empty if there is none (DD-58)
+	ApplyRoleARN string `json:"apply_role_arn"`
+	// DNSZones is each zone by the name of its definition, with the full names in use.
+	DNSZones        map[string]OutputZone `json:"dns_zones"`
+	PlanRoleARN     string                `json:"plan_role_arn"`
+	Region          string                `json:"region"`
+	Reviewers       []string              `json:"reviewers"`
+	StackParameters map[string]string     `json:"stack_parameters"` // the roles stack's
+	StateBucket     string                `json:"state_bucket"`
 }
 
 // ManagedPath is the output's path under the managed directory:
@@ -84,7 +86,7 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		}
 	}
 	for envName, e := range d.Environments {
-		env := bootstrap.Environment{Environment: naming.Environment{Name: envName, Account: e.Account, Region: e.Region}, AlarmTopic: e.AlarmTopic}
+		env := bootstrap.Environment{Environment: naming.Environment{Name: envName, Account: e.Account, Region: e.Region}, AlarmTopic: e.AlarmTopic, Zones: bootstrapZones(e)}
 		if err := env.FillNames(names); err != nil {
 			return Output{}, fmt.Errorf("deployment %s: %w", d.Path, err)
 		}
@@ -96,6 +98,7 @@ func (d Deployment) Output(project string, names naming.Table) (Output, error) {
 		out.Environments[envName] = OutputEnvironment{
 			Account: e.Account, AccountName: e.AccountName,
 			AlarmTopic:      e.AlarmTopic,
+			DNSZones:        outputZones(e),
 			ApplyRoleARN:    pipeline.RoleARN(e.Region, e.Account, env.ApplyRole),
 			PlanRoleARN:     pipeline.RoleARN(e.Region, e.Account, env.PlanRole),
 			Region:          e.Region,

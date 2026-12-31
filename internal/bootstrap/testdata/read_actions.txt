@@ -349,8 +349,10 @@ sqs:ListQueues settings
 sqs:ReceiveMessage refused
 
 # Actions of any service that return what is stored, or a way in, or that a plan may need.
+acm:DescribeCertificate settings
 acm:ExportCertificate refused
 acm:GetAcmeExternalAccountBindingCredentials refused
+acm:ListTagsForCertificate settings
 acm:SearchCertificates named
 amplify:GetArtifactUrl refused
 apigateway:GET open the provider manages the resource with it, and it returns a secret
@@ -636,6 +638,9 @@ redshift:GetClusterCredentials refused
 redshift:GetClusterCredentialsWithIAM refused
 redshift:GetIdentityCenterAuthToken refused
 resource-groups:SearchResources named
+route53:GetChange settings
+route53:GetHostedZone settings
+route53:ListResourceRecordSets open Terraform reads its records with it, and AWS cannot limit it to some names, so it shows the whole zone
 route53domains:CheckDomainAvailability named
 route53domains:CheckDomainTransferability named
 rum:GetAppMonitorData refused
@@ -663,6 +668,8 @@ sagemaker:GetRecord refused
 schemas:SearchSchemas named
 sdb:DomainMetadata named
 secretsmanager:BatchGetSecretValue refused
+secretsmanager:DescribeSecret settings
+secretsmanager:GetResourcePolicy settings
 secretsmanager:GetSecretValue refused
 securityhub:GetFindings open what a scan found
 servicecatalog:SearchProducts named

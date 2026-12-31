@@ -94,15 +94,60 @@ variable "alarm" {
   type = object({
     set_aside      = optional(number, 1)
     oldest_minutes = optional(number, 15)
+    undelivered    = optional(number, 1)
+    unrecorded     = optional(number, 1)
     send           = optional(bool, true)
   })
   default     = {}
   nullable    = false
-  description = "From how many set-aside messages, and from how many minutes that the oldest message has waited, there is an alarm; and whether the alarms send messages."
+  description = "From how many set-aside messages, and from how many minutes that the oldest message has waited, there is an alarm; from how many records of events that were not delivered, and from how many events in 5 minutes without a record; and whether the alarms send messages."
 }
 
 variable "alarm_topic" {
   type        = string
   default     = ""
-  description = "ARN of the SNS topic that gets a message when an alarm goes off, and when it is over. Empty if there is none, and then an alarm tells nobody. A queue without a function has no alarms, and no use for it."
+  description = "ARN of the SNS topic that gets a message when an alarm goes off, and when it is over. Empty if there is none, and then an alarm tells nobody. A queue without a function and without events has no alarms, and no use for it."
+}
+
+variable "events" {
+  type = map(object({
+    bus   = string
+    names = string
+    data  = optional(string)
+  }))
+  default     = {}
+  description = "The events that the queue gets, by <bus>/<which entry>: the ARN of the bus, and AWS's filters of the names and of what is in the events."
+}
+
+variable "event_names" {
+  type        = map(string)
+  default     = {}
+  description = "Names of what a queue that gets events has besides: the role, the queue undelivered, two alarms, and a subscriber for each key of events."
+}
+
+variable "subscribers" {
+  type        = map(string)
+  default     = {}
+  description = "ARN of the subscriber for each key of events, which the root module makes with subscriber/. Only the alarm may depend on it."
+}
+
+variable "retries" {
+  type = map(object({
+    keep_trying_minutes = optional(number, 1440)
+  }))
+  default     = {}
+  nullable    = false
+  description = "How long AWS keeps trying to deliver an event, for each key of events."
+}
+
+variable "role_path" {
+  type        = string
+  default     = ""
+  description = "Path of the role that EventBridge delivers events with. The apply role can create no other."
+}
+
+variable "role_boundary_name" {
+  type        = string
+  default     = ""
+  description = "Name of the permissions boundary that this role must have."
 }

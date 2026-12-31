@@ -70,6 +70,8 @@ func readRefused() []policyCase {
 		{"an API's answer", false, "execute-api:Invoke", "arn:aws:execute-api" + acct + "abc/live/GET/x", nil},
 		{"another role, though it trusts this one", false, "sts:AssumeRole", ownRole + "acme-dev-api", ownTags},
 		{"another account's role", false, "sts:AssumeRole", "arn:aws:iam::222222222222:role/x", nil},
+		{"a role with nearly the name of one that reaches a zone", false, "sts:AssumeRole", zoneReader + "s", nil},
+		{"the same role of another account", false, "sts:AssumeRole", "arn:aws:iam::333333333333:role/dns-write", nil},
 		{"what it decrypts itself", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", nil},
 		{"an encrypted parameter", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"ssm.us-east-1.amazonaws.com"}}},
 		{"one elsewhere", false, "kms:Decrypt", "arn:aws:kms" + acct + "key/k", keys{"kms:ViaService": {"ssm.eu-west-1.amazonaws.com"}}},
@@ -100,9 +102,11 @@ func readCalls() []policyCase {
 		{"table", table, tableARN + "acme-dev-main", tableARN + "payroll"},
 		{"alarm", "cloudwatch:DescribeAlarms cloudwatch:ListTagsForResource", alarmARN + "acme-dev-api-errors", alarmARN + "payroll"},
 		{"dashboard", "cloudwatch:GetDashboard", dashboardARN + "acme-dev-health", dashboardARN + "payroll"},
+		{"vector bucket", "s3vectors:GetVectorBucket s3vectors:ListTagsForResource", vectorARN + "acme-dev-search", vectorARN + "payroll"},
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
 		{"event bus", "events:DescribeEventBus events:ListTagsForResource", busARN + "acme-dev-events/a1", busARN + "payroll/a1"},
 		{"subscriber of a bus", "events:DescribeSubscriber events:ListTagsForResource", subscriberARN + "acme-dev-reviews-events/b2", subscriberARN + "payroll/b2"},
+		{"secret", "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", secretARN + "payroll-AbCdEf"},
 		{"function of a CDN", "cloudfront:DescribeFunction cloudfront:GetFunction cloudfront:ListTagsForResource", edgeARN + "acme-dev-site", edgeARN + "payroll"},
 		{"firewall", "wafv2:GetWebACL wafv2:ListTagsForResource", wallARN + "acme-dev-site/0f", wallARN + "payroll/0f"},
 	} {
@@ -156,6 +160,16 @@ func readCalls() []policyCase {
 		policyCase{"how a CDN is paid for", true, "pricingplanmanager:GetSubscription", noARN, nil},
 		policyCase{"what else CloudFront and its firewalls have", false, "cloudfront:ListDistributions cloudfront:GetPublicKey cloudfront:GetRealtimeLogConfig wafv2:ListWebACLs wafv2:GetIPSet wafv2:GetSampledRequests pricingplanmanager:ListSubscriptions", "*", nil},
 		policyCase{"what else EventBridge has", false, "events:ListEventBuses events:ListSubscribers events:ListEventSources events:GetResourcePolicy events:DescribeEventSource events:ListRules events:DescribeReplay", busARN + "acme-dev-events/a1", ownTags},
+		// A zone (DD-55). AWS cannot limit reading one to some of its names.
+		policyCase{"its zone", true, "route53:GetHostedZone route53:ListResourceRecordSets", zoneID, nil},
+		policyCase{"another zone", false, "route53:GetHostedZone route53:ListResourceRecordSets", "arn:aws:route53:::hostedzone/ZOTHER", nil},
+		policyCase{"whether a change is done", true, "route53:GetChange", changeID, nil},
+		policyCase{"what else Route 53 has", false, "route53:ListHostedZones route53:ListHostedZonesByName route53:ListTagsForResource route53:GetHealthCheck route53:GetDNSSEC route53:ListQueryLoggingConfigs", zoneID, nil},
+		policyCase{"its certificate", true, "acm:DescribeCertificate acm:ListTagsForCertificate", certARN, ownTags},
+		policyCase{"a certificate whose tags do not count yet, or that is gone", true, "acm:DescribeCertificate acm:ListTagsForCertificate", certARN, nil},
+		policyCase{"another project's certificate", false, "acm:DescribeCertificate acm:ListTagsForCertificate", certARN, otherTags},
+		policyCase{"another environment's certificate", false, "acm:DescribeCertificate acm:ListTagsForCertificate", certARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"what else there is of certificates", false, "acm:GetCertificate acm:ListCertificates acm:ExportCertificate acm:SearchCertificates", certARN, ownTags},
 		policyCase{"its live updates", true, live, liveARN, ownTags},
 		policyCase{"those with no tags, or that are gone", true, live, liveARN, nil},
 		policyCase{"another project's live updates", false, live, liveARN, otherTags},
@@ -172,6 +186,10 @@ func readCalls() []policyCase {
 		policyCase{"another project's API", false, "apigateway:GET", apiARN + "/routes", otherTags},
 		policyCase{"another environment's API", false, "apigateway:GET", apiARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
 		policyCase{"the list of APIs", false, "apigateway:GET", apisARN, nil},
+		policyCase{"its API's name, and what that leads to", true, "apigateway:GET", apiNamesARN + "/api.example.com/apimappings/abc", ownTags},
+		policyCase{"a name that is gone", true, "apigateway:GET", apiNamesARN + "/api.example.com", nil},
+		policyCase{"another project's name", false, "apigateway:GET", apiNamesARN + "/api.example.com", otherTags},
+		policyCase{"the list of names", false, "apigateway:GET", apiNamesARN, nil},
 		policyCase{"the keys of APIs", false, "apigateway:GET", "arn:aws:apigateway:us-east-1::/apikeys/abc", nil},
 		policyCase{"other things in Bedrock", false, "bedrock:GetModelInvocationLoggingConfiguration bedrock:ListInferenceProfiles bedrock:GetGuardrail", "*", ownTags},
 		policyCase{"a role in another path", false, role, roleARN + "teams/acme-dev-api", nil},
@@ -248,6 +266,9 @@ func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 			// init asks for it, and it is nobody's. A plan starts another way (plan.sh).
 			policyCase{"the state outside every project", role == "ApplyRole", "s3:GetObject", stateARN + "/terraform.tfstate", nil},
 			policyCase{"writing it", false, "s3:PutObject", stateARN + "/terraform.tfstate", nil},
+			// Each role has its own way to a zone elsewhere, and not the other's.
+			policyCase{"the role that reads a zone elsewhere", role == "PlanRole", "sts:AssumeRole", zoneReader, nil},
+			policyCase{"the role that writes there", role == "ApplyRole", "sts:AssumeRole", zoneWriter, nil},
 			policyCase{"its workspaces", true, "s3:ListBucket", stateARN, prefix("acme/")},
 			policyCase{"whether its state is there", true, "s3:ListBucket", stateARN, prefix("acme/dev/terraform.tfstate")},
 			// Only what is merged can list the others' names (see State in roles.yaml).
@@ -303,14 +324,85 @@ func TestBothRolesReadTheSameOfAlarms(t *testing.T) {
 	}
 }
 
-// And so is this, in the plan role and in WebPolicy.
+// And so is this, in the plan role and in WebPolicy, for CDNs and for domain names.
 func TestBothRolesReadTheSameOfWebsites(t *testing.T) {
 	t.Parallel()
 	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
-	plan := inlinePolicy(t, doc, "PlanRole", "websites", f)
-	apply := slices.DeleteFunc(webStatements(t, doc, f), func(s map[string]any) bool { return !strings.HasPrefix(s["Sid"].(string), "Read") })
-	if len(plan) != 2 || !reflect.DeepEqual(plan, apply) {
+	reads := func(statements []map[string]any) []map[string]any {
+		return slices.DeleteFunc(statements, func(s map[string]any) bool { return !strings.HasPrefix(s["Sid"].(string), "Read") })
+	}
+	plan := reads(append(inlinePolicy(t, doc, "PlanRole", "websites", f), inlinePolicy(t, doc, "PlanRole", "domain-names", f)...))
+	apply := reads(webStatements(t, doc, f))
+	if len(plan) != 3 || !reflect.DeepEqual(plan, apply) {
 		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+	}
+}
+
+// A plan runs any branch's code, so nothing of a domain name is its to change, and the role
+// that writes in a zone elsewhere is denied to it by name, whatever else allows that.
+func TestThePlanRoleChangesNoName(t *testing.T) {
+	t.Parallel()
+	statements := roleStatements(t, rolesDoc(t), "PlanRole", byDefault(t, "acme", "dev"))
+	made := merge(tags("RequestTag", "acme", "dev"), ownTags, keys{"acm:DomainNames": {ownName}, "acm:ValidationMethod": {"DNS"}, firstNameTag: {ownName}, "aws:CalledVia": {"cognito-idp.amazonaws.com"},
+		recordNames: {ownName}, recordTypes: {"A"}})
+	for _, c := range []policyCase{
+		{actions: "route53:ChangeResourceRecordSets", on: zoneID, keys: made},
+		{actions: "acm:RequestCertificate cloudfront:UpdateDistribution", on: noARN, keys: made},
+		{actions: "acm:AddTagsToCertificate acm:RemoveTagsFromCertificate acm:DeleteCertificate", on: certARN, keys: made},
+		{actions: "cloudfront:UpdateDistribution", on: cdnARN, keys: made},
+	} {
+		for _, r := range c.requests() {
+			if allow, _ := verdict(t, statements, r); allow {
+				t.Errorf("the plan role may %s", r.action)
+			}
+		}
+	}
+	for _, role := range []string{zoneWriter, ownRole + "acme-dev-api", "arn:aws:iam::222222222222:role/x"} {
+		if _, deny := verdict(t, statements, request{action: "sts:AssumeRole", resource: role}); !deny {
+			t.Errorf("the plan role is not denied the role %s", role)
+		}
+	}
+	if _, deny := verdict(t, applyStatements(t, byDefault(t, "acme", "dev")), request{action: "sts:AssumeRole", resource: zoneReader}); !deny {
+		t.Error("the apply role is not denied the role that only reads")
+	}
+}
+
+// Without a name, the parameters hold what matches nothing, so the statements are there and
+// allow nothing.
+func TestWithoutNamesNothingIsAllowed(t *testing.T) {
+	t.Parallel()
+	f := byDefault(t, "acme", "dev")
+	f.dns = names{}
+	for _, role := range []string{"PlanRole", "ApplyRole"} {
+		statements := roleStatements(t, rolesDoc(t), role, f)
+		for _, c := range []policyCase{
+			{actions: "route53:GetHostedZone route53:ListResourceRecordSets", on: zoneID},
+			{actions: "route53:ChangeResourceRecordSets", on: zoneID, keys: keys{recordNames: {ownName}, recordTypes: {"A"}}},
+			{actions: "route53:ChangeResourceRecordSets", on: zoneID, keys: keys{recordNames: {"_0f." + ownName}, recordTypes: {"CNAME"}}},
+			{actions: "acm:RequestCertificate", on: noARN, keys: merge(tags("RequestTag", "acme", "dev"), keys{"acm:DomainNames": {ownName}, "acm:ValidationMethod": {"DNS"}})},
+			{actions: "cloudfront:UpdateDistribution", on: cdnARN, keys: keys{firstNameTag: {noName}, "aws:CalledVia": {"cognito-idp.amazonaws.com"}}},
+			{actions: "sts:AssumeRole", on: zoneReader}, {actions: "sts:AssumeRole", on: zoneWriter},
+		} {
+			for _, r := range c.requests() {
+				if allow, deny := verdict(t, statements, r); allow && !deny {
+					t.Errorf("%s may %s on %s", role, r.action, r.resource)
+				}
+			}
+		}
+		for _, arn := range []string{zoneReader, zoneWriter, ownRole + "acme-dev-api"} {
+			if _, deny := verdict(t, statements, request{action: "sts:AssumeRole", resource: arn}); !deny {
+				t.Errorf("%s is not denied the role %s", role, arn)
+			}
+		}
+	}
+	// The tag of the apply role is what turns off the part that has no ARN of its own.
+	if got := at(t, rolesDoc(t), "Resources.ApplyRole.Properties.Tags.2"); !reflect.DeepEqual(got, map[string]any{"Key": "rdk:domain-name", "Value": []any{uint64(0), "CertificateNames"}}) {
+		t.Errorf("the apply role's tag is %v", got)
+	}
+	for _, s := range webStatements(t, rolesDoc(t), f) {
+		if s["Sid"] == "LetCognitoServeNames" && !reflect.DeepEqual(at(t, s, "Condition.StringNotEquals"), map[string]any{firstNameTag: noName}) {
+			t.Errorf("it is on for %v", s["Condition"])
+		}
 	}
 }
 
@@ -355,9 +447,11 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	f := byDefault(t, "acme", "dev")
 	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "alarms", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "websites", f)...)
+	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "domain-names", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "live-updates", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "events", f)...)
-	refused, calls := readRefused(), readCalls()
+	refused := readRefused()
+	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil})
 	everyActionMatters(t, statements, func() bool {
 		return slices.ContainsFunc(refused, func(c policyCase) bool {
 			return slices.ContainsFunc(c.requests(), func(r request) bool { _, deny := verdict(t, statements, r); return !deny })

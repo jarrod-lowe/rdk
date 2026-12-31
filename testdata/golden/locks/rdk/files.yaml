@@ -1,0 +1,14 @@
+kind: policy/s3-bucket
+name: files
+description: For how long files are locked
+lock:
+  keep-safe:
+    mode: { default: governance }
+    days: { default: 1, prod: 30 }
+  # No days for dev, which has no lock.
+  strict:
+    mode: { default: compliance, dev: disabled }
+    days: { stage: 1, prod: 30 }
+  none: { mode: { default: disabled } }
+defaults:
+  lock: { default: keep-safe }

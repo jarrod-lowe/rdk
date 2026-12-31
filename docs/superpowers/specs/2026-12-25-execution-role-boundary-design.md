@@ -142,8 +142,7 @@ attached to it:
 | Statement | Allows |
 | --- | --- |
 | `WriteOwnLogs` | `CreateLogStream` and `PutLogEvents`, in this environment's log groups |
-| `SendTraces` | the five actions of `AWSXRayDaemonWriteAccess` |
-| `LimitCallers` | `sts:GetScopedCredentials`, which can only narrow, for functions with `limits` (DD-37) |
+| `NoResourceToName` | what AWS has no resource for: the five actions of `AWSXRayDaemonWriteAccess`; `sts:GetScopedCredentials`, which can only narrow, for functions with `limits` (DD-37); and `cloudwatch:GetMetricStatistics`, for the alarms of CDNs (DD-65) |
 | `UseOwnBuckets` | the five object actions that bucket connections grant, on buckets with this environment's names, and not one with another project's or environment's tags, **if access control by tag is on** for that bucket (rdk turns it on for its own; S3 ignores the tags otherwise) |
 | `NeverTheState` | (a denial) nothing on this environment's state bucket, whose name is the deployment's choice and could fit the pattern above. It does not name the state buckets of other regions: with a state prefix that begins `<project>-<env>-`, those would fit too |
 

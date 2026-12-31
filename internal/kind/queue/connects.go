@@ -10,24 +10,28 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// What a queue does as a consumer: it connects to the function that handles its messages (DD-71). It
-// implements kind.FunctionConnector.
+// What a queue does as a consumer. It connects to the function that handles its messages (DD-71), and to the event
+// buses that it gets events from (DD-64): to either, or to both. It implements kind.FunctionConnector and
+// kind.EventListener. listening.go has what is about the buses.
 
 // Capabilities lists what a queue can take from a connection.
-func (Kind) Capabilities() []offer.Capability { return []offer.Capability{offer.CallsFunctions} }
+func (Kind) Capabilities() []offer.Capability {
+	return []offer.Capability{offer.CallsFunctions, offer.GetsEvents}
+}
 
 // TargetKinds is what a queue can connect to.
-func (Kind) TargetKinds() []string { return []string{lambda.Name} }
+func (Kind) TargetKinds() []string { return []string{eventbus.Name, lambda.Name} }
 
-// WithConnections adds the function, and what the connection to it says.
+// WithConnections adds the function with what the connection to it says, and the events that the buses give.
 func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[string]any {
-	return lambda.WithFunction(attrs, to)
+	return withHeard(lambda.WithFunction(attrs, to), to)
 }
 
 // CallEdge says what the connection to the function means.
@@ -51,12 +55,12 @@ func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 	return nil
 }
 
-// CheckReceived has nothing to check, as the function gives the queue nothing.
-func (Kind) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment) []schema.FieldError {
-	return nil
+// CheckReceived checks the entries for buses together. The function gives the queue nothing.
+func (k Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming.Environment) []schema.FieldError {
+	return checkHeard(k.HeardEvents(attrs))
 }
 
-// DeliveredKey is never asked for: a function gives no values.
+// DeliveredKey is never asked for: a function and a bus give no values.
 func (Kind) DeliveredKey(_, key string) string { return key }
 
 // CheckKey refuses every value, as a queue has no place for one.
@@ -64,7 +68,7 @@ func (Kind) CheckKey(key string) error {
 	return fmt.Errorf("a queue takes no values, and got %q", key)
 }
 
-// ConnectionInputs is nothing: ModuleCall has what the queue needs of the function.
+// ConnectionInputs is nothing: ModuleCall has what the queue needs of the function and of the buses.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 	if len(effects) > 0 {
 		return nil, fmt.Errorf("queue: internal error: %q gives something that a queue has no use for", effects[0].Source())
@@ -72,9 +76,13 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 	return nil, nil
 }
 
-// EntryUses says which entries of the queue's policy the connection to the function asks for. It
-// implements kind.EntryUser.
+// EntryUses says which entries the connections ask for: that to the function, of the queue's own policy, and those to
+// buses, of the policy about buses. It implements kind.EntryUser.
 func (k Kind) EntryUses(attrs map[string]any) []schema.EntryUse {
+	return append(k.functionUses(attrs), heardUses(k.HeardEvents(attrs))...)
+}
+
+func (k Kind) functionUses(attrs map[string]any) []schema.EntryUse {
 	f := lambda.FunctionOf(attrs)
 	if f == "" {
 		return nil
@@ -127,7 +135,7 @@ func moved(doc map[string]any) []schema.FieldError {
 	}
 	return []schema.FieldError{{Code: diag.CodeFieldMoved, Field: had[0],
 		Summary: fmt.Sprintf("%s %s of the queue's connection to its function, and no longer of the queue itself", names, are),
-		Hint:    "write them in the connection to the function:\n  connections:\n    " + function + ":\n      - " + strings.Join(settings, "\n        ")}}
+		Hint:    "write them in the connection to the function, beside those to event buses if there are any:\n  connections:\n    " + function + ":\n      - " + strings.Join(settings, "\n        ")}}
 }
 
 // flow is a value as an author writes it on one line.

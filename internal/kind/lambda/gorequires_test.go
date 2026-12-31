@@ -80,10 +80,11 @@ func TestEveryGeneratedImportIsPinned(t *testing.T) {
 	usual := Kind{}.GoRequires()
 	checkPinned(t, usual, eventsImport, "lambdaruntime/*.go")
 	// queues.go is only for a function that a queue calls, and that kind asks for the client of SQS.
+	// secrets.go is the same for one that connects to a secret.
 	limits := append(Kind{}.LimitGoRequires(true), usual...)
-	checkPinned(t, limits, "github.com/aws/aws-sdk-go-v2/aws", "lambdalimits/[^q]*.go", "lambdalimits/launch/*.go")
+	checkPinned(t, limits, "github.com/aws/aws-sdk-go-v2/aws", "lambdalimits/[^qs]*.go", "lambdalimits/launch/*.go")
 	// Without rows.go, the rest needs no client of DynamoDB.
-	checkPinned(t, append(Kind{}.LimitGoRequires(false), usual...), "github.com/aws/aws-sdk-go-v2/aws", "lambdalimits/[^qr]*.go", "lambdalimits/launch/*.go")
+	checkPinned(t, append(Kind{}.LimitGoRequires(false), usual...), "github.com/aws/aws-sdk-go-v2/aws", "lambdalimits/[^qrs]*.go", "lambdalimits/launch/*.go")
 }
 
 func checkPinned(t *testing.T, requires []emit.GoRequire, inTemplates string, patterns ...string) {

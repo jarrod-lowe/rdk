@@ -1,0 +1,5 @@
+kind: published-addresses
+name: entry-points
+description: Where other projects log people in
+addresses:
+  login: { target: people }

@@ -42,6 +42,8 @@ policy, flags, selectors, and a function's own variables (DD-38). Idle-but-unifo
 *Therefore:* no per-environment resources, no presence conditions, no
 "just this env" exceptions — a flag turning behavior off is the mechanism, even
 when that leaves infrastructure unused. (DD-9)
+One exception: how a zone of domain names is reached may decide which DNS parts
+are made, and nothing else may. (DD-55)
 
 ## 5. Every value answers "why?"
 

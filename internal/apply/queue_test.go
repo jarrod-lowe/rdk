@@ -204,7 +204,7 @@ func TestTheOldFormOfAQueue(t *testing.T) {
 	if len(ds) != 2 || ds[0].File != "jobs.yaml" || ds[1].File != "more.yaml" {
 		t.Fatalf("%+v", err)
 	}
-	want := "write them in the connection to the function:\n  connections:\n    mail:\n      - message: { type: Job }\n        retry_policy: patient\n        max_concurrent: 7"
+	want := "write them in the connection to the function, beside those to event buses if there are any:\n  connections:\n    mail:\n      - message: { type: Job }\n        retry_policy: patient\n        max_concurrent: 7"
 	if d := ds[0]; d.Code != diag.CodeFieldMoved || d.Field != "function" || !strings.Contains(d.Summary, "function, message, retry_policy and max_concurrent") || d.Hint != want {
 		t.Errorf("%+v", d)
 	}

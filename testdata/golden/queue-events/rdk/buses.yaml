@@ -1,0 +1,18 @@
+kind: policy/event-bus
+name: buses
+description: How long events are kept, how long rdk tries, and when it raises an alarm
+retention:
+  two-weeks:
+    days: { default: 14 }
+retries:
+  patient:
+    keep_trying_minutes: { default: 1440 }
+  brief:
+    keep_trying_minutes: { default: 120, prod: 360 }
+alarms:
+  calm:
+    undelivered: { default: 10, prod: 1 }
+defaults:
+  retention: { default: two-weeks }
+  retry: { default: patient }
+  alarm: { default: calm }
