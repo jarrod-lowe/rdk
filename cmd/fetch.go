@@ -12,9 +12,9 @@ func (a *app) fetchCmd() *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "fetch [name...]",
-		Short: "Get the files that definitions need from somewhere else, such as another project's OpenAPI document, into rdk-fetched/",
-		Long: "Get the files that definitions need from somewhere else, such as another project's OpenAPI document, into rdk-fetched/.\n" +
-			"With names, only those of these definitions. A file on github.com is got with gh, if it is there and has a login.\n" +
+		Short: "Get the files that definitions need from somewhere else, such as another project's OpenAPI document or shared policies, into rdk-fetched/",
+		Long: "Get the files that definitions need from somewhere else, such as another project's OpenAPI document or shared policies, into rdk-fetched/.\n" +
+			"With names, only those of these definitions. What is on github.com is got with gh, if it is there and has a login.\n" +
 			"rdk apply never gets anything: it reads the copies, which belong in git.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			wd, err := os.Getwd()
@@ -52,6 +52,6 @@ func (a *app) fetchCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "write nothing, and fail if what this project's connections name has changed or gone")
+	cmd.Flags().BoolVar(&check, "check", false, "write nothing, and fail if what this project's connections name has changed or gone, or if shared policies are not as the source has them")
 	return cmd
 }

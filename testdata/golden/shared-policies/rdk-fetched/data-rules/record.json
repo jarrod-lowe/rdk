@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/acme-data/policies",
+  "version": "v3.0.1",
+  "commit": "89abcdef0123456789abcdef0123456789abcdef",
+  "files": {
+    "buckets.yaml": "5fb3fdd087dbadaf41a683658238fdf07ec6ed8dc9d86c2f96c2061768dabf69"
+  }
+}

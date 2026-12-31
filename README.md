@@ -9,7 +9,7 @@ plans every pull request and deploys when it is merged.
 rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS itself:
 it writes files, you review and commit them, and the pipeline deploys them. The
 directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
-rdk's too: `rdk fetch` keeps copies of other projects' documents there. The code in
+rdk's too: `rdk fetch` keeps copies of other projects' documents and policies there. The code in
 `handlers/`, `typescript/`, `deploy-tests/`, `browser-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
@@ -273,6 +273,54 @@ definitions. `rdk explain save-note prod` is for one environment. For a script, 
 ```sh
 rdk explain save-note prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
 ```
+
+### Share policies between repositories
+
+Several repositories can take the same policies from one git repository on github.com, each at a version that it
+chooses. That repository has ordinary policy files in its own `rdk/`. One that wants them has a definition,
+`rdk/house-rules.yaml`:
+
+```yaml
+kind: external-policies
+name: house-rules
+description: What all our repositories share
+repository: https://github.com/acme/rdk-policies
+version: v1.2.0
+```
+
+1. **Run `rdk fetch`.** It writes copies of the policies to `rdk-fetched/house-rules/`, with a record of what they are copies of.
+2. **Run `rdk apply`,** which uses the copies beside the policies in `rdk/`, and never the network.
+3. Commit both. A function can now ask for a size that is in a shared policy.
+
+To take a new version, change `version` and do the same again. `rdk fetch` lists each value that was added, changed or removed.
+
+For each setting and each type of environment, the first of these that says something holds:
+
+1. the definition, by a value of its own or the name of an entry in a policy
+2. a default in the repository's own policies
+3. a default in a shared policy
+4. rdk's own default
+
+So `{ dev: 3 }` in `rdk/` and a shared `{ default: 30, prod: 365 }` make 3 for `dev`, 30 for `stage` and 365 for `prod`. But
+`{ default: 7 }` in `rdk/` makes 7 for every type, `prod` too. `rdk explain` shows what a value is in place of, and
+`rdk-managed/README.md` lists the sources, and the shared defaults that a policy in `rdk/` replaces.
+
+- **A named entry cannot be replaced.** If `rdk/` and a source both define a size called `large`, `rdk apply` stops, and names both files.
+  So it does if two sources do, or if two sources give a default for the same setting and type, unless a policy in `rdk/` gives it too.
+- **Do not edit the copies.** `rdk apply` stops if one was changed, or if `version` was changed without `rdk fetch`.
+- **On a pull request, the pipeline compares the copies with the tag.** The check fails if they differ. It has no login of yours, so
+  for a private repository it only warns that it did not look. `rdk fetch --check` does the same on your own computer, with your login of `gh`.
+- **A repository can always choose something else,** or remove its source. rdk does not hold it to the shared policies.
+
+To make such a source, run `rdk init` in a new repository, add policies to `rdk/`, and push a tag of the form `v1.2.0`. `rdk apply` checks
+them there. In addition, `rdk fetch` refuses a source where:
+
+- anything in `rdk/` is not a policy, but for `config.yaml` and `deployments/`;
+- an entry has no value for a type of environment: it needs `default`, or all of `dev`, `stage` and `prod`;
+- a default names an entry that the same source does not have.
+
+A tag should never move. Give the source a new major version when an existing value changes or goes, as its users can then see it
+coming. rdk does not check that. The copies are committed, so in a public repository everyone can read them.
 
 ## What a bucket keeps
 

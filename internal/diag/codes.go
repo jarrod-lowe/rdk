@@ -229,17 +229,20 @@ const (
 	CodeExternalProjectDuplicate = "external-project-duplicate"
 	CodeExternalAPIDuplicate     = "external-api-duplicate"
 
-	CodeFetchedMissing   = "fetched-missing"
-	CodeFetchedUnusable  = "fetched-unusable"
-	CodeFetchedUnwanted  = "fetched-unwanted"
-	CodeFetchFailed      = "fetch-failed"
-	CodeFetchNameUnknown = "fetch-name-unknown"
-	CodeFetchWrite       = "fetch-write"
-	CodeFetchChanged     = "fetch-changed"
-	CodeFetchOutdated    = "fetch-outdated"
-	CodeFetchUnchecked   = "fetch-unchecked"
-	CodeFetchedFile      = "fetched-file"
-	CodeFetchComplete    = "fetch-complete"
+	CodeFetchedMissing      = "fetched-missing"
+	CodeFetchedUnusable     = "fetched-unusable"
+	CodeFetchedOtherVersion = "fetched-other-version"
+	CodeFetchedEdited       = "fetched-edited"
+	CodeFetchedUnwanted     = "fetched-unwanted"
+	CodeFetchFailed         = "fetch-failed"
+	CodeFetchNameUnknown    = "fetch-name-unknown"
+	CodeFetchWrite          = "fetch-write"
+	CodeFetchChanged        = "fetch-changed"
+	CodeFetchOutdated       = "fetch-outdated"
+	CodeFetchUnchecked      = "fetch-unchecked"
+	CodeFetchedFile         = "fetched-file"
+	CodeFetchedValue        = "fetched-value"
+	CodeFetchComplete       = "fetch-complete"
 
 	CodeAccessEmpty               = "access-empty"
 	CodePermissionBadStatement    = "permission-bad-statement"
@@ -387,7 +390,7 @@ var all = []string{
 	CodeReferenceSelf, CodeReferenceResourceUnknown, CodeReferenceOutputUnknown, CodeReferenceKind,
 	CodeModuleDirUnusable, CodeModuleDirMissing, CodeModuleOutputMissing, CodeModuleOutputsUnchecked, CodeModuleCreated, CodeOrphanedModule, CodeModulesUnreadable,
 	CodeAddressTargetUnsupported, CodeAddressValues, CodeAddressValueName, CodeAddressDuplicate, CodeAddressVariableClash, CodeExternalOwnProject, CodeExternalProjectDuplicate, CodeExternalAPIDuplicate,
-	CodeFetchedMissing, CodeFetchedUnusable, CodeFetchedUnwanted, CodeFetchFailed, CodeFetchNameUnknown, CodeFetchWrite, CodeFetchChanged, CodeFetchOutdated, CodeFetchUnchecked, CodeFetchedFile, CodeFetchComplete,
+	CodeFetchedMissing, CodeFetchedUnusable, CodeFetchedOtherVersion, CodeFetchedEdited, CodeFetchedUnwanted, CodeFetchFailed, CodeFetchNameUnknown, CodeFetchWrite, CodeFetchChanged, CodeFetchOutdated, CodeFetchUnchecked, CodeFetchedFile, CodeFetchedValue, CodeFetchComplete,
 	CodeAccessEmpty,
 	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionWhereVariable, CodeConnectionCallOpen, CodeConnectionCallSecurity, CodeConnectionCallDiffers, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls, CodeConnectionAppUnknown, CodeConnectionAppsRefused, CodeConnectionIndexRefused,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,

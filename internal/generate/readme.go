@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -606,6 +607,40 @@ func namesSection(envs []naming.Environment, names naming.Table, helpers []helpe
 	return b.String()
 }
 
+// sharedPoliciesSection lists the repositories that this one takes policies from, and each of their
+// defaults that a policy of this one's own replaces (DD-79). Without any there is no section.
+func sharedPoliciesSection(defs []parse.Definition, given settings.Table) string {
+	defs = slices.DeleteFunc(slices.Clone(defs), func(d parse.Definition) bool { return d.Kind != externalpolicies.Name })
+	if len(defs) == 0 {
+		return ""
+	}
+	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
+	var b strings.Builder
+	b.WriteString("\n## Shared policies\n\n")
+	b.WriteString("These policies are from other repositories. `rdk fetch` copies the version that a definition\n")
+	b.WriteString("names to `" + schema.FetchedDir + "/`, and `rdk apply` works with the copies. Do not edit them: what a policy in\n")
+	b.WriteString("`rdk/` gives as a default comes before a shared default.\n\n")
+	for _, d := range defs {
+		source := externalpolicies.FromAttrs(d.Attrs)
+		description, _ := d.Attrs["description"].(string)
+		b.WriteString(fmt.Sprintf("- %s: %s\n  - Version %s of %s\n", codeSpan(d.Name), escapeNewlines(escapeMarkdown(description)), codeSpan(source.Version), codeSpan(source.URL)))
+		for _, p := range d.Shared {
+			b.WriteString(fmt.Sprintf("  - Policy %s (%s)\n", codeSpan(d.Name+"/"+p.Name), codeSpan(p.File)))
+		}
+	}
+	replaced := given.Replaced()
+	if len(replaced) == 0 {
+		b.WriteString("\nNo policy in `rdk/` gives another value for a default of theirs.\n")
+		return b.String()
+	}
+	b.WriteString("\nThese shared defaults do not hold here, as a policy in `rdk/` gives another value:\n\n")
+	for _, r := range replaced {
+		b.WriteString(fmt.Sprintf("- %s of %s, where the type is %s: %s from %s, in place of %s from %s\n", codeSpan(r.Setting), codeSpan(r.Policy), codeSpan(r.Type),
+			codeSpan(schema.ValueText(r.Own.Value)), codeSpan(r.Own.Source.Path("rdk")), codeSpan(schema.ValueText(r.Shared.Value)), codeSpan(r.Shared.Source.Path("rdk"))))
+	}
+	return b.String()
+}
+
 // settingsSection says what each setting that a policy gives comes to in each
 // environment, and who says so. It lists every definition that has such a setting, so
 // that a value from elsewhere is seen too. It is empty for a project whose policies give
@@ -694,7 +729,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 			continue
 		}
 		values = append(values, fmt.Sprintf("%s in %s", schema.ValueText(v.Value), codeSpan(e.Name)))
-		file := codeSpan("rdk/" + v.Source.File)
+		file := codeSpan(v.Source.Path("rdk"))
 		source := "rdk's default"
 		switch {
 		case v.Source.Entry != "":
@@ -703,7 +738,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 				source += ", by a default"
 			}
 			if v.Source.Chosen != "" && v.Source.Chosen != v.Source.File {
-				source += " in " + codeSpan("rdk/"+v.Source.Chosen)
+				source += " in " + codeSpan(v.Source.ChosenPath("rdk"))
 			}
 		case v.Source.Key != "":
 			source = "a default, from " + file

@@ -1180,8 +1180,12 @@ buckets unnecessary.
 
 ## DD-16 — External policy sets: vendored, semver-tagged, never fetched at apply
 
-**Status: deferred past v1 (DD-11 discipline), shaped now so v1 doesn't
-foreclose it.**
+**Status: built by DD-79, which supersedes parts of this** (2027-01-01). What was deferred past v1, and only
+shaped here, is now `kind: external-policies` and `rdk fetch`. What stays: copies in the repository, versions that are
+tags, no fetch by `rdk apply`, a check of the copies, and local defaults before shared ones. **Superseded:**
+`rdk policy update` (now `rdk fetch`), `rdk/vendor/<set>/` and `rdk/policy.lock` (now `rdk-fetched/<name>/`, with a record in
+it), the check of what a version number promises (now a list of what changed), and shared rules that beat the
+repository's own (left to an audit report).
 
 **Decision — the model is "policy dependencies," Go-modules style.**
 Corporate/shared policy sets live in external git repos and are consumed by
@@ -3919,7 +3923,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — Authoring assistance (new requirement) | Added as DD-13 (schema/starter/skill/readme all projected from one rich kind schema) — clarifies philosophy rule 3 |
 | — Outside-files manifest (DD-4 residual) | Resolved by DD-14 (three-way hash comparison; hard errors; clean stale files deleted) — adds philosophy rule 13 |
 | — Bootstrap chicken-and-egg (DD-8 residual) | Resolved by DD-15 (generated CloudFormation stacks + script; plan/apply role split; shared state bucket) |
-| — External policy sets (new, deferred) | Shaped as DD-16 (vendored, semver-tagged, hash-locked; never fetched at apply); v1 hooks only |
+| — External policy sets (new, deferred) | Shaped as DD-16 (vendored, semver-tagged, hash-locked; never fetched at apply); built by DD-79 |
 | — Module distribution (DD-2 residual) | Ratified in PR-1: vendored via `go:embed`; module version ≡ rdk version |
 | — Recent-Go policy (new) | DD-17: rdk targets recent Go for itself and managed projects; no old-toolchain support |
 | — Deployment data (new) | DD-19: per-repository committed files; one JSON per deployment; everything else data-free; copies add a file and conflict on nothing |
@@ -4118,6 +4122,38 @@ project would carry it for something that few ever do.
 - **A person sets the NS record above.** rdk doing that, and DNSSEC, are in the [backlog](backlog.md#b27-domain-names-what-is-left).
 - **If the tags are gone and the stack's Region is no longer one of the project's,** the script can't find the stack, and stops. A person puts `rdk:zone-stack` back.
 - **An answer of some of the zone's servers is enough** to count as connected.
+
+---
+
+## DD-79 — Policies that several repositories share
+
+**Decision (the user's, 2027-01-01).** A definition of `kind: external-policies` takes the policies of one git repository on github.com, at a tag. `rdk fetch` copies them to `rdk-fetched/<name>/`, and `rdk apply` reads only the copies.
+The design is `docs/superpowers/specs/2027-01-01-external-policies-design.md`. It supersedes parts of DD-16.
+
+**Why.** Someone with several repositories had to copy the same sizes, defaults and retention into each, and the copies drifted apart. The parts were there already: `rdk fetch` keeps copies of other projects' files (DD-48), and every value of a
+policy knows where it is from (DD-31).
+
+- **A shared default comes after the repository's own, for each type of environment by itself.** So `{ default: 7 }` in the repository also takes the place of a shared `{ prod: 365 }`. `rdk explain` and the generated README show that.
+- **An entry with a name, such as a size, cannot be replaced.** The same name in two places is an error that names both files, as for two policies of one repository. If a repository could change what `large` means, the shared name would mean nothing.
+- **Two sources that give a default for the same setting and type are an error,** unless the repository's own policy gives it. There is no order between sources that anyone could guess.
+- **A source has only policies in its `rdk/`,** and `config.yaml` and `deployments/`, which are passed over, so `rdk init` and `rdk apply` work in it. It is checked by itself: each entry has a value for every type, and a default names only entries of
+  the same source. So it works in every repository or in none.
+- **Policies are found by their kind's prefix,** so a later kind of policy can be shared at once.
+- **The archive of the tag is a stranger's.** rdk reads it in memory, and takes only the files directly in `rdk/`. It refuses links there, unsafe paths and names, and more than it expects: 32 MiB, 256 MiB unpacked, 100 policies, 256 KiB for each. It runs
+  nothing, writes all or nothing, and quotes the archive's text in messages.
+- **The record beside the copies** has the repository, the version, the commit and a hash of each file. `rdk apply` stops if the definition names something else, or if a copy was edited.
+- **The check of a pull request compares the copies with the tag.** Only it can see that a tag was moved. A source that it cannot read is a warning, as the pipeline has no login of anybody's.
+- **What a repository replaced is one function's answer** (`settings.Table.Replaced`), so that the README and a later audit report say the same.
+- **No role changes,** and `RolesVersion` stays.
+
+**Not chosen.** Branches, whose content changes. Rules that a repository cannot override: it can always remove its source, so rdk cannot hold it to them. An order between sources. A lock file for all sources, which would conflict in git.
+
+**Residual risk / still open.**
+
+- **A repository takes a new version only when somebody changes the number.** Nothing says yet that there is one.
+- **The record can be forged with the copy.** For a private source, the pipeline cannot see that, and only the review of the pull request stands before it.
+- **The copies are public in a public repository,** also those of a private source.
+- Other git hosts, and sharing anything but policies.
 
 ---
 
