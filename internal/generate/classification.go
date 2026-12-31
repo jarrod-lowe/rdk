@@ -37,16 +37,16 @@ func classificationSection(classes classification.Table) string {
 	var b strings.Builder
 	b.WriteString(classificationText)
 	for _, c := range classes.Classes() {
-		fmt.Fprintf(&b, "- %s: %s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)))
+		b.WriteString(fmt.Sprintf("- %s: %s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description))))
 	}
-	fmt.Fprintf(&b, classificationTagText, classes.Classes()[0].Name)
+	b.WriteString(fmt.Sprintf(classificationTagText, classes.Classes()[0].Name))
 	var has, none strings.Builder
 	for _, r := range classes.Resources() {
 		what := fmt.Sprintf("- %s (%s)", codeSpan(r.Name), r.Kind)
 		if r.Class != "" {
-			fmt.Fprintf(&has, "%s: %s\n", what, codeSpan(r.Class))
+			has.WriteString(fmt.Sprintf("%s: %s\n", what, codeSpan(r.Class)))
 		} else {
-			fmt.Fprintln(&none, what)
+			none.WriteString(what + "\n")
 		}
 	}
 	list(&b, "What each definition says that it is prepared to handle:", has.String())
@@ -57,12 +57,12 @@ func classificationSection(classes classification.Table) string {
 		what := codeSpan(l.Finding.Name) + " " + levelText(l.Level)
 		switch {
 		case l.Resource != "":
-			fmt.Fprintf(&exceptions, "- %s, %s. Reason: %s\n", codeSpan(l.Resource), what, escapeNewlines(escapeMarkdown(l.Reason)))
+			exceptions.WriteString(fmt.Sprintf("- %s, %s. Reason: %s\n", codeSpan(l.Resource), what, escapeNewlines(escapeMarkdown(l.Reason))))
 		case !l.Loosened():
 		case l.Kind != "":
-			fmt.Fprintf(&levels, "- For %s, %s\n", l.Kind, what)
+			levels.WriteString(fmt.Sprintf("- For %s, %s\n", l.Kind, what))
 		default:
-			fmt.Fprintf(&levels, "- In the whole project, %s\n", what)
+			levels.WriteString(fmt.Sprintf("- In the whole project, %s\n", what))
 		}
 	}
 	list(&b, "This project is less strict here than rdk is by itself:", levels.String())
