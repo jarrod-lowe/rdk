@@ -486,7 +486,8 @@ one that is behind may have no numbers. The relay is not in the look for vulnera
 ## What the live test showed
 
 It passed on 31 December 2026, in Sydney, with two environments of one project, the roles that rdk makes, and the generated Terraform applied by hand, by the rules of `apply.sh`. It found no fault in what rdk does. rdk did not have main's other changes of
-that day yet (secrets, domain names, vector buckets), and its `RolesVersion` was 33. The permissions for events are the same since.
+that day yet (secrets, domain names, vector buckets), and its `RolesVersion` was 33. The permissions for events allow the same since. But the boundary now has several of its
+statements in one (`UseOwnTagged`), and that form has not been in AWS.
 
 - **Everything was made in one deployment at the first try:** 53 things in 120 seconds, with four subscribers on one bus. The next plan was empty, also after each later change.
 - **A table that was there got its stream in place,** and from the first change that gave an event to the last, none was missing. Lambda took 5 filters for 7 events.
@@ -507,6 +508,7 @@ that day yet (secrets, domain names, vector buckets), and its `RolesVersion` was
 - The alarms for a relay that is behind, and for one that crashes. It did neither.
 - An event of over 1,000,000 bytes.
 - The pipeline on GitHub.
+- The boundary as it is since, with `UseOwnTagged`. A test finds that it allows the same.
 
 ## Sources
 
