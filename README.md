@@ -856,8 +856,8 @@ With `defaults`, every table gets `personal-data`. A table asks for another one 
 ### Get rows back from a backup
 
 An administrator does this with the AWS CLI. rdk's own roles cannot, as they may not read or write rows. AWS restores to a new
-table beside the old one, which stays as it is and in use. **To move the project to the restored table is not supported yet**, so what
-you need is copied back.
+table beside the old one, which stays as it is and in use. These steps copy back the rows that you need. If most rows are damaged,
+[put the whole table back](#put-a-whole-table-back) instead.
 
 1. Say which table, and see how far back it goes. The table's name is in the DynamoDB console:
 
@@ -925,6 +925,76 @@ you need is copied back.
    aws dynamodb delete-table --table-name "$restored"
    ```
 
+#### Put a whole table back
+
+If most rows are damaged, an administrator can replace the table with a good copy that has the same name. Your definitions stay as
+they are. Nothing is lost, as both tables are backed up first, but **the table is gone for some minutes, or for hours if it is
+large**, and what was written after the moment that you choose is then only in a backup.
+
+1. Do steps 1 and 2 above, and leave out the others. Look at the restored table, and be sure that it is the one you want: this
+   section replaces `$table` with `$restored`.
+
+2. Stop what writes to the table, and see that nobody merges a pull request until you have finished. **A deployment halfway would make an empty table.** This
+   stops a function, until the next deployment starts it again:
+
+   ```sh
+   aws lambda put-function-concurrency --function-name notes-prod-api --reserved-concurrent-executions 0
+   ```
+
+   For a function that a queue runs, turn off its trigger in the Lambda console instead, or its messages use up their tries.
+   If the table [sends events](#send-events-from-a-table), wait some minutes, until its queue `<table>-waiting` is empty. What the relay has not
+   read when the table goes gives no event.
+
+3. Back up both tables, and wait until each backup is `AVAILABLE`:
+
+   ```sh
+   damaged=$(aws dynamodb create-backup --table-name "$table" --backup-name "$table-damaged" \
+     --query BackupDetails.BackupArn --output text)
+   good=$(aws dynamodb create-backup --table-name "$restored" --backup-name "$table-good" \
+     --query BackupDetails.BackupArn --output text)
+   for backup in "$damaged" "$good"; do
+     aws dynamodb describe-backup --backup-arn "$backup" --query BackupDescription.BackupDetails.BackupStatus
+   done
+   ```
+
+4. Keep the tags, and delete the damaged table. **Its history of the last days goes with it**, so go on only when both backups are `AVAILABLE`:
+
+   ```sh
+   arn=$(aws dynamodb describe-table --table-name "$table" --query Table.TableArn --output text)
+   tags=$(aws dynamodb list-tags-of-resource --resource-arn "$arn" --query Tags --output json)
+   aws dynamodb update-table --table-name "$table" --no-deletion-protection-enabled
+   aws dynamodb wait table-exists --table-name "$table"
+   aws dynamodb delete-table --table-name "$table"
+   aws dynamodb wait table-not-exists --table-name "$table"
+   ```
+
+5. Restore the good copy under the old name, and give it the tags, without which rdk's roles may not change it:
+
+   ```sh
+   aws dynamodb restore-table-from-backup --target-table-name "$table" --backup-arn "$good"
+   aws dynamodb wait table-exists --table-name "$table"
+   aws dynamodb tag-resource --resource-arn "$arn" --tags "$tags"
+   ```
+
+   As before, run the `wait` again if it gives up.
+
+6. Deploy. In the repository's **Actions** tab, open the last run on `main` and choose **Re-run all jobs**. If that run is more than 30
+   days old, merge any pull request. The deployment finds the table by its name, puts its settings back, connects its events again,
+   and starts the functions that you stopped. It also turns on expiry, and **DynamoDB then deletes the rows that have expired.**
+
+7. See that the project works, and turn on the triggers that you turned off. Copy newer rows from the damaged table's backup if you need
+   them: restore it to another name, and go on as in step 4 of [the section above](#get-rows-back-from-a-backup). Then delete `$restored`, as in its step 5.
+
+8. When you are sure, delete the two backups. **They stay, and AWS charges for them, until you do**, also if your project promised to
+   erase what is in them:
+
+   ```sh
+   aws dynamodb delete-backup --backup-arn "$damaged"
+   aws dynamodb delete-backup --backup-arn "$good"
+   ```
+
+Until then you can go back: do steps 2 to 6 again, and restore from `$damaged` in step 5. The table's history of the last days starts from nothing
+at the deployment. What AWS keeps of a deleted table is [below](#a-table-that-was-deleted).
 #### A table that was deleted
 
 If a table has backups when it is deleted, AWS keeps one more, of its last moment, for 35 days, **even if the policy says

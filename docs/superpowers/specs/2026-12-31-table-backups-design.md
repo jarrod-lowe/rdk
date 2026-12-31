@@ -89,5 +89,4 @@ as soon as the new table is `ACTIVE`. Not tried: a provisioned table, a large on
 
 ## Left for later
 
-- Moving a project to a restored table.
 - Backups in another account or Region, which would also survive the loss of the account.
