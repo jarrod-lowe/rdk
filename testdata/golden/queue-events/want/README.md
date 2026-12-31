@@ -413,6 +413,9 @@ sent to the queue in any other way. An event can come twice, with the same `m.Ev
 
 A new subscriber gets the events from then on. AWS takes 24 changes of a filter in 24 hours.
 
+AWS compares numbers up to 9,007,199,254,740,992. A larger number, or one with more than about 16 digits, passes no
+number test, and nothing says so. Test it in the `refine` of the table's event, which compares all digits.
+
 AWS makes and deletes one subscriber of a bus at a time. The pipeline sees to that. If you run Terraform yourself for a
 change that takes a subscriber away and makes or changes another, add `-parallelism=1`. If AWS still says that the bus is being
 modified, run it again.

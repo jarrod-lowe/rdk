@@ -418,7 +418,8 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 - **The filter never needs `$or`.** AWS takes `exists: false` in one list with values, so the limit of 1,000 combinations cannot be reached. AWS counts the 4,096 bytes over both filters: of
   the names and of the data.
 - **The subscriber picks events by name in the metadata,** and does the rest on the data.
-- **AWS's own meaning of a test holds.** `not` passes a value of another type, a plain value looks at each item of a list, and `exists` does not see an empty list or a field with others in it. rdk refuses numbers over 2 to the power of 53, as AWS does.
+- **AWS's own meaning of a test holds.** `not` passes a value of another type, a plain value looks at each item of a list, and `exists` does not see an empty list or a field with others in it. rdk refuses numbers over 2 to the power of 53 in a filter, as AWS does.
+  An event can still have a larger one, or one with more than about 16 digits, and that passes no number test (measured). The table's `refine` compares all digits.
 - **`alarm_policy` is a setting of this connection too.** Its limits are `undelivered` and `unrecorded`, beside those for tables. All the entries of one queue have to name the same one.
 - **The alarm for events without a record** is on `OnFailureDestinationFailed` in the namespace `AWS/EventsV2`, which AWS documents. Its dimensions are `EventBus` and `Subscriber`,
   each as a name and an id.

@@ -1564,7 +1564,8 @@ pass, and any one item in a field's list is enough. A field inside another is wr
   one entry of a queue, and a queue can have 10 entries. Add a new entry at the end: AWS sees the others as changed when their places change.
 - **A list in the event passes if any item does,** also for a plain value. If two fields are tested inside the items of a list, one item has to pass both.
 - **`not` passes a value of any other type too,** and needs the field to be there. `exists` does not see an empty list, or a field that only has others in it.
-- **AWS compares numbers up to 9,007,199,254,740,992.** Send a longer one, such as an ID, as a text.
+- **AWS compares numbers up to 9,007,199,254,740,992.** A larger number, or one with more than about 16 digits, passes no number test. Test it in the
+  table's `refine`, which compares all digits. Send an ID as a text.
 - **A queue gets events from the time that it connects,** and not older ones. With a new table, bus and queue, the table sends its first event only once the queue is ready.
 - **A filter can change 24 times in 24 hours,** which is AWS's limit.
 
