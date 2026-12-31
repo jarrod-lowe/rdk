@@ -1123,8 +1123,8 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # A schedule (DD-70) has no tags of its own: only its group has. So the group's name, which is in the
-          # schedule's ARN, holds these. "If exists" as AWS lists the tags for these actions, and not whose
-          # they are. To delete a group needs DeleteSchedule too.
+          # schedule's ARN, holds these. So do the group's tags, which AWS shows for all three (measured).
+          # "If exists" as those of a new group can take some seconds to count. To delete a group needs DeleteSchedule too.
           - Sid: ChangeOwnSchedules
             Effect: Allow
             Action:

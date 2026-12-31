@@ -3671,8 +3671,7 @@ it, as each consumer could then set half of what is there.
 **Residual risk / still open.**
 
 - **It has not been in AWS yet.** The design lists what its live test has to show.
-- **A schedule has no tags,** only its group. So the group's name alone holds the apply role: it can change the schedules in another project's group whose name begins with this environment's.
-  It cannot change or delete that group, nor give a schedule a role that is not this environment's.
+- **A schedule has no tags,** only its group. AWS shows the group's tags to the policy (measured), so its name and those tags hold the apply role. New tags take some seconds to count, and until then the name alone does.
 - **AWS's copy of the time zones may be another than rdk's,** for some weeks after a country changes its rules. An rdk release brings the newer one.
 - **Nothing tells of a schedule that AWS never tried to run.**
 - The rest is in the [backlog](backlog.md#schedules-what-is-left).
