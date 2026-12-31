@@ -74,10 +74,10 @@ def role_path: "/" + (split("/")[1:-1] | map(. + "/") | add // "");
 # Every zone of every environment that the template can make the roles for.
 def uses: [.environments | to_entries[] | .key as $e | .value as $x | $x | zones[]
   | select(.value.type == "by-role" and .value.zone_id == "")
-  | .value + {environment: $e, account: $x.account, plan: $x.plan_role_arn, apply: $x.apply_role_arn, names: [.value.names[]]}];
+  | .value + {environment: $e, account: $x.account, plan: $x.plan_role_arn, apply: $x.apply_role_arn, names: [.value.names[]], needy: .value.need_address_above}];
 def pairs: uses | group_by([.read_role, .write_role]) | map({
   read: .[0].read_role, write: .[0].write_role,
-  environments: (map(.environment) | unique), domains: (map(.domain) | unique), names: (map(.names[]) | unique),
+  environments: (map(.environment) | unique), domains: (map(.domain) | unique), names: (map(.names[]) | unique), needy: (map(.needy[]) | unique),
   parameters: {
     ReadRoleName: (.[0].read_role | role_name), ReadRolePath: (.[0].read_role | role_path),
     WriteRoleName: (.[0].write_role | role_name), WriteRolePath: (.[0].write_role | role_path),
@@ -130,7 +130,7 @@ def minus($a; $b):
 
 main() {
   local argument arguments=() allow_new=no allow_removal=no problem caller partition region count i pair stack file
-  local read_role write_role environments domains names domain name kept have state version new gone zone role out
+  local read_role write_role environments domains names needy domain name kept have state version new gone zone role out
   for argument in "$@"; do
     case $argument in
       --allow-new) allow_new=yes ;;
@@ -184,6 +184,7 @@ main() {
     environments=$(printf '%s' "$pair" | jq -r '.environments | join(", ")')
     domains=$(printf '%s' "$pair" | jq -r '.domains[]')
     names=$(printf '%s' "$pair" | jq -r '.names[]')
+    needy=$(printf '%s' "$pair" | jq -r '.needy | join(" ")')
     log ""
     log "== $stack in $region: checking =="
     zone=
@@ -241,7 +242,7 @@ main() {
     fi
     for name in $names; do
       log "  name:     $name"
-      check_parent "$name"
+      check_parent "$name" "$needy"
       printf '%s' "$have" | jq -e --arg n "$name" 'any(.[]; .ParameterKey == "Names" and (.ParameterValue | split(",") | index([$n])))' >/dev/null ||
         warn_of_record "$region" "$name"
     done

@@ -49,7 +49,7 @@ func zoneProvider(zone string) string { return "dns_" + zone }
 // zoneInputs are the inputs of a zone's module: what the zone is, from the deployment, and the
 // records of each definition that asks it for a name.
 func zoneInputs(d parse.Definition, zone kind.ZoneKeeper, node connect.Node) (map[string]any, error) {
-	asked, proofs, addresses := []string{}, map[string]string{}, map[string]string{}
+	asked, proofs, addresses, sites := []string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for _, in := range node.In {
 		name := zone.AskedName(in.Settings)
 		if name == "" || proofs[name] != "" { // rdk apply has refused two of the same
@@ -57,14 +57,25 @@ func zoneInputs(d parse.Definition, zone kind.ZoneKeeper, node connect.Node) (ma
 		}
 		asked = append(asked, name)
 		proofs[name] = "${module." + in.Consumer + "." + kind.OutputDomainProof + "}"
-		addresses[name] = "${module." + in.Consumer + "." + kind.OutputDomainAddress + "}"
+		by, _ := kind.Lookup(in.ConsumerKind)
+		user, ok := by.(kind.DomainUser)
+		if !ok {
+			return nil, fmt.Errorf("%s: internal error: %q asks %q for a name, and the kind %q cannot have one", d.File, in.Consumer, d.Name, in.ConsumerKind)
+		}
+		address := "${module." + in.Consumer + "." + kind.OutputDomainAddress + "}"
+		if user.DomainUse().Site {
+			sites[name] = address
+		} else {
+			addresses[name] = address
+		}
 	}
 	slices.Sort(asked)
 	return map[string]any{
-		kind.InputZone:      fmt.Sprintf("${var.deployment.dns_zones[%q]}", d.Name),
-		kind.InputAsked:     asked,
-		kind.InputProofs:    proofs,
-		kind.InputAddresses: addresses,
+		kind.InputZone:          fmt.Sprintf("${var.deployment.dns_zones[%q]}", d.Name),
+		kind.InputAsked:         asked,
+		kind.InputProofs:        proofs,
+		kind.InputAddresses:     addresses,
+		kind.InputSiteAddresses: sites,
 	}, nil
 }
 

@@ -554,7 +554,7 @@ link that still works.
 
 ## Show a bucket's files as a website
 
-A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`. `rdk/site.yaml` makes one:
+A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`, or from [a name of your own](#give-the-site-a-name-of-your-own). `rdk/site.yaml` makes one:
 
 ```yaml
 kind: cdn
@@ -583,6 +583,38 @@ served_by: site
 - **To put a web app in the bucket,** [name the bucket in the app](#publish-it). The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
   too, as `url`.
 - A bucket whose storage is `glacier-instant` cannot have a CDN, as each read costs much more there.
+
+### Give the site a name of your own
+
+A site can be at `app.example.com`, or at `example.com` itself. A `dns-zone` holds the domain, and the deployment file says what it is in each
+environment, both [as for a login page](#log-in-at-a-name-of-your-own). The CDN asks the zone for one name, in `rdk/site.yaml`:
+
+```yaml
+connections:
+  public: [{ name: app }]
+```
+
+- **The full name** is the name, a dot and the domain. For the domain itself, add `names: { app: example.com }` to the zone's entry in the deployment file.
+  It can have 64 characters at most.
+- **rdk makes the certificate, the record that proves it, and the address records,** for IPv4 and IPv6. Browsers need TLS 1.2 or newer.
+- **The `cloudfront.net` address stays, and redirects to the name,** with the same path and query. The CDN's `url`, which other projects and the
+  browser tests get, is the name.
+- **Logins can be right inside the site's name,** such as `login.example.com` for a site at `example.com`. If both ask the same `dns-zone`, one deployment makes
+  them in the right order.
+- **An administrator runs `bootstrap.sh` first,** and `dns-roles.sh` too for `by-role`, as for every new name.
+
+**To add a name to a site that people use,** first let the new address in wherever the old one is written down: the `cors_origins` of an API or a bucket, and
+the `return_to` and `log_out_to` of a login client. Deploy that, and then add the name. For about 5 minutes the old address already redirects, and the new one does
+not work yet. It can take longer for somebody who tried the name before it was there. The plan warns of this.
+
+**To change or remove a name takes two deployments,** as installed apps, and what they keep on a device, belong to the address:
+
+1. Set `deletion_protection: false` in the CDN's definition, and deploy.
+2. Change the name, or remove the connection, and deploy again.
+
+The pipeline stops if you start with the second step. If you remove the name, the deployment will probably fail at its end, after 20 minutes or more, as AWS
+holds on to the certificate for up to about an hour. The site is fine: run the job again later, and it deletes the certificate. Nobody can use the site while a name changes, which takes some minutes. A zone can become `none` only after
+the connection is gone and that is deployed.
 
 ### What a website costs
 
@@ -1785,8 +1817,8 @@ environments:
 - **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
   does not fit, add `names: { login: signin.example.com }` to the zone's entry.
 - **rdk makes the certificate, the record that proves it, and the address record.** It never makes, changes or deletes the zone.
-- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. Add
-  one yourself.
+- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. If
+  [a site of the project](#give-the-site-a-name-of-your-own) has that name, from the same `dns-zone`, the deployment makes its record first. Otherwise add one yourself.
 - **Choose the name before people have passkeys.** A passkey made at one address does not work at another. Cognito's address goes
   on working beside the new name, for passwords.
 - **A record that exists already is never taken over.** The deployment stops. Find out whose it is, as another project may use it, and
@@ -1799,7 +1831,7 @@ environments:
   `by-role`, which let the pipeline use the new name, and the old one while it has a record. Deploy, and run them
   again to drop the old name. While the pool has deletion protection the pipeline stops such a change, as people's passkeys go with the name.
 - **To remove a zone,** first remove the connections to it, and deploy. Then remove its definition, and its entries in the deployment
-  file. The other order fails, as Terraform needs the zone to delete the records in it.
+  file. The other order fails, as Terraform needs the zone to delete the records in it. The type can become `none` only after the connections are gone too.
 
 ### What each app has to do
 

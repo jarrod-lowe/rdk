@@ -18,11 +18,13 @@ const (
 	aZoneID   = "Z0123456789ABCDEFGHIJ"
 )
 
-func ours() DNSZone   { return DNSZone{Type: ZoneRoute53, Domain: "example.com"} }
-func byRole() DNSZone { return DNSZone{ZoneByRole, "example.com", aZoneID, readRole, writeRole, nil} }
+func ours() DNSZone { return DNSZone{Type: ZoneRoute53, Domain: "example.com"} }
+func byRole() DNSZone {
+	return DNSZone{ZoneByRole, "example.com", aZoneID, readRole, writeRole, nil, nil}
+}
 
 func loginOf(user, name string) ViewName {
-	return ViewName{Name: name, User: user, What: "a login name", MaxLength: 63, Partition: "aws"}
+	return ViewName{Name: name, User: user, What: "a login name", MaxLength: 63, Partition: "aws", AddressAbove: true}
 }
 
 // zoneFile is checkFile with what the zones are in dev and in prod.
@@ -166,6 +168,34 @@ func TestResolvedGivesTheFullNamesInUse(t *testing.T) {
 	}
 }
 
+// A login name needs an address above it, and gets it from a site of the same zone.
+func TestResolvedSaysWhichNamesNeedAnAddressAbove(t *testing.T) {
+	login, site := loginOf("people", "login"), ViewName{Name: "app", User: "site", What: "a site's name", MaxLength: 64, Partition: "aws", Site: true}
+	full := func(app, login string) DNSZone {
+		z := ours()
+		z.Names = map[string]string{"app": app, "login": login}
+		return z
+	}
+	for name, c := range map[string]struct {
+		main, other []ViewName
+		zone        DNSZone
+		want        []string
+	}{
+		"no site":                       {main: []ViewName{login}, zone: ours(), want: []string{"login.example.com"}},
+		"only a site":                   {main: []ViewName{site}, zone: ours()},
+		"a site beside it":              {main: []ViewName{login, site}, zone: ours(), want: []string{"login.example.com"}},
+		"a site above it":               {main: []ViewName{login, site}, zone: full("example.com", "login.example.com")},
+		"a site above that":             {main: []ViewName{login, site}, zone: full("example.com", "login.app.example.com"), want: []string{"login.app.example.com"}},
+		"a login above it":              {main: []ViewName{login, loginOf("staff", "app")}, zone: full("example.com", "login.example.com"), want: []string{"example.com", "login.example.com"}},
+		"a site above it, another zone": {main: []ViewName{login}, other: []ViewName{site}, zone: full("example.com", "login.example.com"), want: []string{"login.example.com"}},
+	} {
+		got := Environment{DNSZones: map[string]DNSZone{"main": c.zone, "other": c.zone}}.Resolved([]ViewZone{{Name: "main", Uses: c.main}, {Name: "other", Uses: c.other}})
+		if !reflect.DeepEqual(got["main"].NeedAddressAbove, c.want) || got["other"].NeedAddressAbove != nil {
+			t.Errorf("%s: %+v, want %q", name, got, c.want)
+		}
+	}
+}
+
 // The JSON has the stack's parameters for the names. internal/bootstrap tests each of them.
 func TestOutputHasTheStacksParametersForNames(t *testing.T) {
 	d := twoAccounts()
@@ -210,12 +240,12 @@ func TestOutputHasEveryKeyOfAZone(t *testing.T) {
 	dev := d.Environments["dev"]
 	dev.DNSZones = map[string]DNSZone{"main": byRole(), "other": {Type: ZoneNone}}
 	main := dev.DNSZones["main"]
-	main.Names = map[string]string{"login": "login.example.com"}
+	main.Names, main.NeedAddressAbove = map[string]string{"login": "login.example.com"}, []string{"login.example.com"}
 	dev.DNSZones["main"] = main
 	d.Environments["dev"] = dev
 	want := map[string]OutputZone{
-		"main":  {Type: "by-role", Domain: "example.com", ZoneID: aZoneID, ReadRole: readRole, WriteRole: writeRole, Names: map[string]string{"login": "login.example.com"}},
-		"other": {Type: "none", Names: map[string]string{}},
+		"main":  {Type: "by-role", Domain: "example.com", ZoneID: aZoneID, ReadRole: readRole, WriteRole: writeRole, Names: map[string]string{"login": "login.example.com"}, NeedAddressAbove: []string{"login.example.com"}},
+		"other": {Type: "none", Names: map[string]string{}, NeedAddressAbove: []string{}},
 	}
 	out := mustOutput(t, d)
 	if diff := cmp.Diff(want, out.Environments["dev"].DNSZones); diff != "" {

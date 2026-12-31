@@ -3468,7 +3468,7 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 
 **Decision (the user's, 2026-12-31).** A `cdn` can have a name of its own from a `dns-zone`, and one name may be inside another: a site at `example.com` with its logins at
 `login.example.com`, or production at `example.com` with development at `dev.example.com`. The design is `docs/superpowers/specs/2026-12-31-cdn-names-design.md`. It has two
-parts. The first, names inside each other, is built. The CDN's name is still to come.
+parts, names inside each other and the CDN's name. Both are built.
 
 - **The permission to prove a name is held to that name.** DD-55 allowed `_*.<name>`, which reaches the proofs of every name inside it, so it refused such names. The pattern is now an underscore, exactly 32 `?`, a dot
   and the name, as in AWS's own records. The apply role has it, and so do the role that writes to a zone elsewhere and the session with that.
@@ -3476,6 +3476,11 @@ parts. The first, names inside each other, is built. The CDN's name is still to 
 - **`rdk apply` refuses only the same full name twice,** in all environments together.
 - **`RolesVersion` is 37,** as the older roles could change the proofs of a name inside theirs. `DNSRolesVersion` is 2.
 - **For the CDN:** a temporary redirect from its old address, a fixed minimum of TLS 1.2, and no change of a live site's name while it has deletion protection.
+- **The redirect starts only once the certificate is proved.** A proof can take half an hour, or fail. The site stays as it was until then.
+- **The CDN's `url` is its own name, and `domain_name` stays CloudFront's.** People and tests use the first. The second is for a DNS record of the user's own, which has to lead to CloudFront.
+- **A login name waits for the A record of the sites in its zone, and for nothing else of them.** The records of sites are resources of their own. In one resource with those of the login pages Terraform would find a
+  cycle, as a login name's own record comes after it.
+- **The deployment's JSON says which names need an address above them** that this deployment does not make (`need_address_above`). The scripts warn of those alone.
 
 **Not chosen.** The exact name of each record in the role: AWS says it only once the certificate exists. A pair of roles for each name, which is a lot of work for whoever has the zone's account.
 
@@ -3484,7 +3489,10 @@ parts. The first, names inside each other, is built. The CDN's name is still to 
 - **It isn't a perfect wall.** A `?` of IAM matches a dot too, so a made-up `_<28 characters>.dev.example.com` still fits the pattern of `example.com`. A real proof has 32 characters before its first dot,
   and doesn't fit.
 - **AWS promises no length for these records.** Its example has 32 characters. With another length no new certificate could be proved until rdk has another pattern.
-- **Not tried in AWS yet.**
+- **A deployment that takes the name off a CDN that stays will probably fail at its end,** and has to be run again later. ACM held the certificate for 45 minutes, both times that it was measured, and Terraform's provider gives up after 20, a limit
+  that can't be set. The plan warns of it, and the error is explained.
+- **A changed name is a gap of some minutes.** The old records go first, so that no record leads to a CDN that has let go of the name. If the new certificate is not proved, the old name stays gone until the next deployment.
+- **A zone cannot become `none` while it has records,** whatever the protection says (`check-records.sh`, since DD-55). The connection goes first, and it goes in every environment.
 - **Less room.** About 8 names of 30 characters fit in one `by-role` zone, by rdk's count, where 12 did. About 8 fit in an environment's own zones, where 11 did.
 - **Nothing says that `dns-roles.sh` has yet to run again** after the upgrade. The older roles work, and the session's own policy is narrow already.
 
@@ -3822,7 +3830,7 @@ APIs only. The name in functions' variables.
 
 - **The live test in AWS passed** on 2026-12-31, in both types of zone, with the roles as they are here. It found three faults. Two are corrected: the leave to make a name, and the tests' client, whose
   second try was tested here and not in AWS. The third is the next point. The design has the numbers.
-- **IPv4 only**, until the zone's module makes AAAA records.
+- **IPv4 only**, until the zone's module makes AAAA records for APIs too. It does for CDNs (DD-66).
 - **A deployment that is cancelled while AWS makes a mapping can leave one that Terraform does not know.** The next then fails with `ApiMapping key already exists for this domain name`
   (measured). Taking the name out of the definition and deploying, and then putting it back, puts that right with the pipeline's own role (measured). `docs/errors.md` has it.
 - **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.

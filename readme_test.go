@@ -51,6 +51,10 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["rdk/core.yaml"] += text
 			continue
 		}
+		if text == "connections:\n  public: [{ name: app }]\n" { // the site's name
+			files["rdk/site.yaml"] += text
+			continue
+		}
 		if strings.HasPrefix(text, "lock:\n") {
 			files["rdk/files.yaml"] += text
 			continue

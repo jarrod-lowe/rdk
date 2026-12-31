@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 )
@@ -113,5 +115,39 @@ func TestTheTextNeverSaysPublic(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(text), "public") {
 		t.Error("the text says public")
+	}
+}
+
+func TestACDNTakesOneDomainName(t *testing.T) {
+	render := func(target string) offer.Rendered {
+		r, err := offer.DomainEffect(offer.Domain{Name: offer.RefTo("names", ""), Proof: offer.RefTo("proved", ""), Sites: offer.RefTo("sites", "")}).Render(func(output, _ string) string { return target + "." + output })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	got, err := New().ConnectionInputs([]offer.Rendered{render("main")})
+	// Not the sites, which would be itself: a cycle.
+	if err != nil || !reflect.DeepEqual(got, map[string]any{"domain_name": "main.names", "domain_proved": "main.proved"}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if got, err := New().ConnectionInputs(nil); err != nil || len(got) != 0 {
+		t.Errorf("without a name: %v, %v", got, err)
+	}
+	pair, _ := offer.Pair("K", offer.Literal("v"), offer.Exactly(1)).Render(nil)
+	for name, effects := range map[string][]offer.Rendered{"two names": {render("main"), render("other")}, "a pair": {pair}} {
+		if _, err := New().ConnectionInputs(effects); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	main, other := emit.Connected{Target: "main"}, emit.Connected{Target: "other"}
+	if fe := New().CheckLinks([]emit.Connected{main}); fe != nil {
+		t.Errorf("one name: %+v", fe)
+	}
+	if fe := New().CheckLinks([]emit.Connected{main, other}); fe == nil || fe.Code != diag.CodeConnectionMultiple || fe.Field != "connections.other" || !strings.Contains(fe.Summary, `in "main" and in "other"`) {
+		t.Errorf("two names: %+v", fe)
+	}
+	if use := New().DomainUse(); use != (offer.DomainUse{What: "a site's name", MaxLength: 64, Partition: "aws", Site: true}) {
+		t.Errorf("%+v", use)
 	}
 }

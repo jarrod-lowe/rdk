@@ -246,7 +246,7 @@ terraform_error() {
   if [ "${#text}" -gt 1000 ]; then
     text="${text:0:1000}..."
   fi
-  annotations="$annotations::error::$(annotation_escape "$text$(refusal_advice "$said" "$address")")"$'\n'
+  annotations="$annotations::error::$(annotation_escape "$text$(refusal_advice "$said" "$address")$(certificate_advice "$said")")"$'\n'
   # What a definition allowed is not the reason if another sort of policy refuses, nor,
   # nearly always, for S3: rdk's own roles may delete a bucket, and not its objects.
   [ "$terraform_command" = apply ] && [[ $said =~ $refusal ]] || return 0
@@ -438,6 +438,14 @@ refusal_advice() {
   else
     printf ' -- The deploy role may not do %s here. If the module needs it, add it to permissions in the definition %s, for example %s, with what it needs to read, tag, change and delete the same thing. Then have the roles deployed again with bootstrap.sh. If it is there already, the resource may not have this project'"'"'s tags or names, or AWS may not count the tags of a new one: then it needs without_tags and a reason.' "$action" "$definition" "$(example_statement "$action" "$1")"
   fi
+}
+
+# certificate_advice <error> says what to do when AWS does not delete a certificate yet, and
+# nothing for any other error. ACM was seen to say for 45 minutes that a certificate was in use by a
+# CDN that had let go of it, and the provider tries for 20. Terraform gives no address then.
+certificate_advice() {
+  [[ $1 =~ ^deleting\ ACM\ Certificate\ .*ResourceInUseException ]] || return 0
+  printf ' -- AWS says that this certificate is still in use. If this deployment, or one shortly before it, took the name off a CDN, that is to be expected: AWS can go on saying so for about an hour. Nothing is wrong with the site. Wait, and run this job again later: it deletes the certificate. If no CDN lost its name, or it still fails after some hours, look in the ACM console, in the Region that the certificate is in, for what uses it.'
 }
 
 # require_repository checks that GITHUB_REPOSITORY is an owner/name that can

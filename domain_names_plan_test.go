@@ -43,6 +43,7 @@ type fakeDomains struct {
 	region       string                // the one Region where a certificate is of use
 	usedBy       func(arn string) bool // whether something beside the pools has a certificate
 	certificates map[string]string     // by ARN: the name
+	certTags     map[string]any        // by ARN
 	records      map[string]fakeEntry  // by name and type
 	sessions     []url.Values          // each AssumeRole
 	made         int
@@ -64,7 +65,7 @@ type fakeEntry struct {
 }
 
 func newFakeDomains(zoneAccount string) *fakeDomains {
-	return &fakeDomains{pools: newFakePools(), envAccount: domainEnvAccount, zoneAccount: zoneAccount, region: "us-east-1", certificates: map[string]string{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
+	return &fakeDomains{pools: newFakePools(), envAccount: domainEnvAccount, zoneAccount: zoneAccount, region: "us-east-1", certificates: map[string]string{}, certTags: map[string]any{}, records: map[string]fakeEntry{}, asked: map[string]bool{}}
 }
 
 // signedFor is the access key, Region and service in a request's signature.
@@ -148,7 +149,7 @@ func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []by
 	case "RequestCertificate":
 		f.made++
 		arn = fmt.Sprintf("arn:aws:acm:%s:%s:certificate/%d", f.region, f.envAccount, f.made)
-		f.certificates[arn] = text(in["DomainName"])
+		f.certificates[arn], f.certTags[arn] = text(in["DomainName"]), in["Tags"]
 		tags, _ := json.Marshal(in["Tags"])
 		f.calls = append(f.calls, fmt.Sprintf("RequestCertificate %s by %s %s", in["DomainName"], in["ValidationMethod"], tags))
 		out["CertificateArn"] = arn
@@ -167,7 +168,7 @@ func (f *fakeDomains) certificate(w http.ResponseWriter, action string, raw []by
 			"DomainValidationOptions": []any{jsonMap{"DomainName": name, "ValidationDomain": name, "ValidationMethod": "DNS", "ValidationStatus": "PENDING_VALIDATION",
 				"ResourceRecord": jsonMap{"Name": f.proof(name) + ".", "Type": "CNAME", "Value": "_def456.acm-validations.aws."}}}}
 	case "ListTagsForCertificate":
-		out["Tags"] = []any{jsonMap{"Key": "rdk:project", "Value": "demo"}, jsonMap{"Key": "rdk:environment", "Value": "dev"}, jsonMap{"Key": "Purpose", "Value": "Everyone"}}
+		out["Tags"] = f.certTags[arn]
 	case "DeleteCertificate":
 		f.calls = append(f.calls, "DeleteCertificate "+f.certificates[arn])
 		f.pools.mu.Lock()
@@ -619,6 +620,7 @@ func TestThePipelinePlansTheGoldenDomainNames(t *testing.T) {
 		z.Names[asked] = name
 		return z
 	}
+	and := func(z zone, asked, name string) zone { z.Names[asked] = name; return z }
 	for env, c := range map[string]struct {
 		account string
 		ids     string // what bootstrap.sh found
@@ -627,11 +629,11 @@ func TestThePipelinePlansTheGoldenDomainNames(t *testing.T) {
 		roles   []string // the roles of the sessions, in order
 	}{
 		"dev": {"123456789012", "none", map[string]zone{"main": no, "internal": no, "spare": no}, nil, nil},
-		"test": {"123456789012", "internal=" + here + ",main=" + found, map[string]zone{"main": login(zone{Type: "route53", ZoneID: found}, "login", "login.test.example.com"),
-			"internal": login(zone{Type: "route53", ZoneID: here}, "staff-login", "staff-login.test.example.net"), "spare": no}, []string{"login.test.example.com", "staff-login.test.example.net"}, nil},
-		"prod": {"210987654321", "none", map[string]zone{"main": login(zone{Type: "by-role", ZoneID: "Z0FAR", Role: far + "read"}, "login", "login.example.com"),
+		"test": {"123456789012", "internal=" + here + ",main=" + found, map[string]zone{"main": and(login(zone{Type: "route53", ZoneID: found}, "login", "login.test.example.com"), "notes", "notes.test.example.com"),
+			"internal": login(zone{Type: "route53", ZoneID: here}, "staff-login", "staff-login.test.example.net"), "spare": no}, []string{"login.test.example.com", "notes.test.example.com", "staff-login.test.example.net"}, nil},
+		"prod": {"210987654321", "none", map[string]zone{"main": and(login(zone{Type: "by-role", ZoneID: "Z0FAR", Role: far + "read"}, "login", "login.example.com"), "notes", "example.com"),
 			"internal": login(zone{Type: "by-role", ZoneID: "Z9876543210ZYXWVUTSRQ", Role: farther + "read"}, "staff-login", "signin.example.net"), "spare": none(zone{Type: "route53"})},
-			[]string{"login.example.com", "signin.example.net"}, []string{far + "read", farther + "read"}},
+			[]string{"example.com", "login.example.com", "signin.example.net"}, []string{far + "read", farther + "read"}},
 	} {
 		t.Run(env, func(t *testing.T) {
 			t.Parallel()
@@ -738,10 +740,19 @@ esac
 			if !slices.Equal(addresses, c.records) {
 				t.Errorf("the plan makes the addresses %q, want %q:\n%s", addresses, c.records, out)
 			}
-			for _, made := range []string{"aws_acm_certificate.login[0]", "aws_acm_certificate_validation.login[0]", "aws_cognito_user_pool_domain.own[0]"} {
-				if got := strings.Count(out, made+" will be created"); got != len(c.records) {
-					t.Errorf("%s is made %d times, want %d", made, got, len(c.records))
+			// Two pools and a CDN each have one of the names, and only the CDN's leads there over IPv6 too.
+			for made, share := range map[string]int{"aws_acm_certificate.login[0]": 2, "aws_acm_certificate_validation.login[0]": 2, "aws_cognito_user_pool_domain.own[0]": 2,
+				"aws_acm_certificate.this[0]": 1, "aws_acm_certificate_validation.this[0]": 1, `aws_route53_record.site_ipv6["notes"]`: 1} {
+				if got := strings.Count(out, made+" will be created"); got != len(c.records)*share/3 {
+					t.Errorf("%s is made %d times, want %d", made, got, len(c.records)*share/3)
 				}
+			}
+			// The site has the name right above the login name in prod, so nobody has to make an address there.
+			if warns := strings.Contains(out, "whether example.com has an A record"); warns {
+				t.Errorf("it warns of an address that the plan makes:\n%s", out)
+			}
+			if env == "test" && !strings.Contains(out, "whether test.example.com has an A record") {
+				t.Errorf("it does not say that nobody makes an address for test.example.com:\n%s", out)
 			}
 			calls, problems := fake.seen()
 			if len(calls)+len(problems) != 0 {

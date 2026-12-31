@@ -95,9 +95,11 @@ roles stacks that use its bucket.
 The deployment file says, for each environment, in which zone its names are (`dns_zones`). Its JSON has
 the full names. No role of the pipeline makes, changes or deletes a zone, and neither does a script here.
 
-**Before a user pool's name can be deployed,** the name above it needs an A record: `example.com`, for
-`login.example.com`. Cognito refuses the name without one. Any address will do if nothing else uses it,
-such as `198.51.100.1`, which is nobody's. Its owner adds it. The scripts and the plan say if it is missing.
+**Before a name for login pages can be deployed,** the name above it needs an A record: `example.com`, for
+`login.example.com`. Cognito refuses the name without one. If a CDN of the same project has the name above, from the
+same `dns-zone`, there is nothing to do: the deployment makes that record first. Otherwise its owner adds one, and any
+address will do if nothing else uses it, such as `198.51.100.1`, which is nobody's. The scripts and the plan say if
+it is missing. A name for a CDN or an API needs nothing above it.
 
 **Before the first name of an API can be deployed,** the account needs a role of AWS's own,
 `AWSServiceRoleForAPIGateway`. The pipeline may not make it. `bootstrap.sh` looks for it if an API has a name in

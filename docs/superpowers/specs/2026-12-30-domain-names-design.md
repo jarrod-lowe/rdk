@@ -4,7 +4,7 @@
 
 **Superseded in part by [DD-66](2026-12-31-cdn-names-design.md):** one name may be inside another, and the permission for the records that prove a name is narrower. `RolesVersion` is 37. The sentences are marked below.
 
-`kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs have [part 3](2026-12-30-api-names-design.md), and CDNs come later.
+`kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs have [part 3](2026-12-30-api-names-design.md), and CDNs have [DD-66](2026-12-31-cdn-names-design.md).
 
 | Part | What |
 | --- | --- |

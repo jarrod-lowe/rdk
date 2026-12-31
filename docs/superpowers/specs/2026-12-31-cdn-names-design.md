@@ -1,6 +1,6 @@
 # W8: a CDN on its own domain name (DD-66)
 
-**Status:** approved on 31 December 2026. Part 1 is built. Part 2 and the live test are still to come.
+**Status:** approved on 31 December 2026. Both parts are built. The live test passed, but for one thing: see [What the live test showed](#what-the-live-test-showed).
 
 A site that a `cdn` (DD-54) serves can answer on a name of its own, such as `app.example.com`. It asks a `dns-zone` (DD-55) for the name, as a user pool
 does for its login pages.
@@ -8,7 +8,7 @@ does for its login pages.
 | Part | What | Built |
 | --- | --- | --- |
 | 1 | One name may be inside another: the pattern in the roles, the scripts and the session's policy | Yes |
-| 2 | The CDN's name: the certificate, the records, the redirect, the protection and the warning. A login name waits for the site | No |
+| 2 | The CDN's name: the certificate, the records, the redirect, the protection and the warning. A login name waits for the site | Yes |
 
 ## Part 1: one name inside another
 
@@ -65,7 +65,7 @@ The pattern is 31 characters longer for each name.
 
 ## Part 2: the CDN's name
 
-Not built yet. This is the approved design.
+This is built as approved. What turned out otherwise is under [What building it showed](#what-building-it-showed).
 
 ### What you write
 
@@ -102,7 +102,7 @@ A site has one name at most. `rdk apply` refuses a second one, and a full name o
 
 - **The redirect is temporary (302),** so browsers don't remember it if the name changes later. The small function that each CDN already runs makes it.
 - **The minimum TLS version is fixed,** with no setting: AWS's `TLSv1.2_2025`.
-- **The site's published address and its `url` output** become the new name.
+- **The site's published address and its `url` output** become the new name. The output `domain_name` stays CloudFront's own, as a DNS record has to lead there.
 - **Post-quantum encryption is on by itself.** CloudFront offers a quantum-safe key exchange with every security policy, and a browser that supports it uses it over TLS 1.3. The
   certificate's signature isn't quantum-safe.
 
@@ -119,8 +119,8 @@ A certificate is replaced before the old one is deleted.
 | Change | What happens |
 | --- | --- |
 | A new site with a name | No gap |
-| Adding a name to a live site | Allowed. The old address redirects before the new name works, for about 5 minutes (an estimate), and longer for a visitor whose DNS remembers that the name didn't exist. The plan warns of it |
-| Changing or removing the name of a live site | Refused, before anything changes, until `deletion_protection: false` has been deployed. That includes a zone that becomes `none` |
+| Adding a name to a live site | Allowed. The old address redirects before the new name works, for about 5 minutes (3 min 46 s in the live test), and longer for a visitor whose DNS remembers that the name didn't exist. The plan warns of it |
+| Changing or removing the name of a live site | Refused, before anything changes, until `deletion_protection: false` has been deployed. A zone with records can't become `none` at all: the connection goes first |
 
 - **Installed apps and their offline data belong to the address.** People who installed the app at the old one have to install it and log in again.
 - **If another CDN has the name already,** in any AWS account, AWS refuses it part of the way through the deployment. rdk can't see that beforehand. A DNS record that exists already is found in the
@@ -129,17 +129,29 @@ A certificate is replaced before the old one is deleted.
 
 ### Logins wait for the site
 
-Cognito refuses `login.example.com` until `example.com` has an address. If the site and the pool ask the same `dns-zone`, the login name will wait until the site's record is there, so
-that the first deployment works in one go. The warnings about a missing address will leave out a name that the deployment makes itself. Until part 2,
-somebody adds that address first, as in W7.
+Cognito refuses `login.example.com` until `example.com` has an address. If the site and the pool ask the same `dns-zone`, the login name waits until the site's record is there, so
+that the first deployment works in one go. The warnings about a missing address leave out a name that the deployment makes itself, in the same zone. Two zones can't wait
+for each other, so there somebody adds that address first, as in W7, and the warnings stay.
 
 ### Permissions
 
-From reading W7's roles, they allow all that a CDN's name needs. The live test has to show it.
+From reading W7's roles, they allow all that a CDN's name needs. Nothing in `roles.yaml` or `dns-roles.yaml` changed. The live test, with the real roles, showed that they do.
+
+### What building it showed
+
+- **The redirect waits for the certificate.** Terraform would otherwise have changed the function at once, and the proof of a certificate can take half an hour or fail. The old address would have redirected to a
+  name that didn't work for all that time. Now the gap is only the change of the CDN and its records.
+- **The function takes the query as it came,** from `rawQueryString()`. The parsed one loses the order of repeated keys, and whether a key without a value had an `=`.
+- **The records of sites are Terraform resources of their own,** `site` and `site_ipv6`. A login name waits for the first of them. Its own record stays in `address`, where W7 put it, so no login record is made
+  again.
+- **Every name was taken for a login name.** `bootstrap.sh` and `dns-roles.sh` would have asked for an address above a site too. The deployment's JSON has `need_address_above` now, the names for which that is so.
+- **A zone with records can't become `none`,** also without protection. W7's `check-records.sh` refuses it. The connection has to go first, and that removes the name in every environment.
+- **A name can't go from a login page to a site in one deployment,** or back. The two have different records, and `check-records.sh` refuses it with the same message as a name that changes its zone.
+- **While a name changes, the site can't be used** for some minutes. The old records go first, so that none leads to a CDN that has let go of its name, and the new ones come last.
 
 ## The live test
 
-Still to come. One project in an AWS account for tests, with two environments: one zone by role, and one in the environment's own account. Deployments use the real plan and apply roles.
+One project in an AWS account for tests, with two environments: one zone by role, and one in the environment's own account. Deployments use the real plan and apply roles.
 
 1. A site and a login page start together, with the login name inside the site's. Both answer, and the next plan shows no change.
 2. The name works with a good certificate, TLS 1.1 is refused, and both kinds of address record are there.
@@ -149,7 +161,23 @@ Still to come. One project in an AWS account for tests, with two environments: o
 6. The role for the outer name is refused a proof of the inner one, and the made-up kind is tried as well.
 7. The real apply roles delete everything.
 
-**If AWS doesn't treat the pattern this way,** names inside each other are refused again, and part 2 goes ahead without them.
+**If AWS hadn't treated the pattern this way,** names inside each other would have been refused again.
+
+### What the live test showed
+
+Steps 1 to 7 passed on 31 December 2026, as the real plan and apply roles.
+
+- **The pattern does what the design says.** The role for the outer name was refused a real-looking proof of the inner one, the inner one's own proof and its address. It could make the made-up kind.
+- **A first deployment** of a site with a login page inside its name took 9 min 22 s, with nothing added by hand. Both answered within seconds of its end.
+- **Adding a name to a live site** left a gap of 3 min 46 s, in which the old address redirected and the new one didn't work yet. The CDN and its Free plan stayed the same.
+- **The redirect** kept each of 27 paths and queries letter for letter, with repeated keys, keys without a value and paths made to lead to another site. CloudFront itself refuses a path that begins with `/%2e%2e/` (400).
+- **Taking the name off a CDN that stays ends in an error.** ACM went on saying that the CDN used the certificate for 45 minutes after the change of the CDN, both times that it was measured. Terraform's provider gives up after 20, and
+  that can't be set. The site is fine by then, and has no name. The certificate stays in Terraform's state, and the next deployment after that time deleted it. The plan warns of this, and the pipeline explains the error.
+- **The two other ways are fine.** When one certificate was swapped for another, as for a changed name, ACM let go of the old one within 22 seconds. That was a trial with a CDN made by hand. When the whole CDN was deleted, the
+  certificate went in 1 second.
+- **TLS 1.0 and 1.1 are refused, and the quantum-safe key exchange is offered** (`X25519MLKEM768`).
+
+Not tested: a visit over IPv6 (its records are there), a changed name through rdk itself, and the pipeline on GitHub.
 
 ## Left for later
 
