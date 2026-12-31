@@ -494,7 +494,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("    boundary. A queue, a secret or a distribution can be deleted only if it also has the tag\n")
 	w("    `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret\n")
 	w("    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a\n")
-	w("    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one;\n")
+	w("    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.\n")
+	w("    It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;\n")
 	if len(spec.Permissions.Grants) == 0 {
 		w("  - pass such roles to Lambda and AppSync, and to nothing else.\n\n")
 		w("  Every other service is refused. Whatever else it is given, it cannot change\n")
