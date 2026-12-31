@@ -60,7 +60,7 @@ The template also works by hand, and says how in its comments.
 
 With roles of your own, put ` + "`zone_id`" + ` in the deployment file. The script then leaves them alone, and nothing
 checks what they allow. The one that writes has to change A and AAAA records for the names, and CNAME
-records for ` + "`_*.<name>`" + `. Both have to read the zone (` + "`route53:GetHostedZone`" + `, ` + "`route53:ListResourceRecordSets`" + `) and
+records for ` + "`" + ProofPrefix + "<name>`" + `, which has 32 ` + "`?`" + `. Both have to read the zone (` + "`route53:GetHostedZone`" + `, ` + "`route53:ListResourceRecordSets`" + `) and
 its changes (` + "`route53:GetChange`" + `). Any branch can use the one that reads, so it must not write.
 
 ### To remove a name

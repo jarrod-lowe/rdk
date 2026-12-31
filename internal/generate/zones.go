@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -133,7 +134,7 @@ func zoneLocals(project string, zones []string) map[string]any {
 			map[string]any{"Effect": "Allow", "Action": []string{"route53:GetHostedZone", "route53:ListResourceRecordSets"}, "Resource": arn + "hostedzone/${coalesce(" + zone + ".zone_id, \"*\")}"},
 			map[string]any{"Effect": "Allow", "Action": "route53:GetChange", "Resource": arn + "change/*"},
 			change(map[string]any{"ForAllValues:StringEquals": map[string]any{names: "${" + allowed + "}", types: []string{"A", "AAAA"}}}),
-			change(map[string]any{"ForAllValues:StringLike": map[string]any{names: "${[for name in " + allowed + " : \"_*.${name}\"]}"},
+			change(map[string]any{"ForAllValues:StringLike": map[string]any{names: "${[for name in " + allowed + " : \"" + bootstrap.ProofPrefix + "${name}\"]}"},
 				"ForAllValues:StringEquals": map[string]any{types: []string{"CNAME"}}}),
 		}}
 	}

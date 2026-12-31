@@ -207,7 +207,7 @@
         "CertificateNames": "login.test.example.com,staff-login.test.example.net",
         "DeployPolicyName": "demo-test-rdk-deploy",
         "DnsNames": "login.test.example.com,staff-login.test.example.net",
-        "DnsProofNames": "_*.login.test.example.com,_*.staff-login.test.example.net",
+        "DnsProofNames": "_????????????????????????????????.login.test.example.com,_????????????????????????????????.staff-login.test.example.net",
         "DnsReadRoles": "arn:aws:iam::000000000000:role/none",
         "DnsWriteRoles": "arn:aws:iam::000000000000:role/none",
         "DnsZoneArns": "arn:aws:route53:::hostedzone/Z0123456789ABCDEFGHIJ",

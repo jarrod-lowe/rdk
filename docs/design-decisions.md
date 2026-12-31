@@ -2061,7 +2061,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, and 36 since DD-69). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, and 37 since DD-66). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3029,7 +3029,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
   changes the pipeline's code on purpose. Only separate roles do.
 - **The two modules use each other's outputs without a cycle.** The proofs and the addresses are two inputs of the zone's module. The order is the certificate,
   its proof, the custom domain, and its address.
-- **No name twice, and none inside another.** The record that proves the outer one is `_x.<name>`, and the permission for it could reach the inner one's.
+- **No name twice, and none inside another** (superseded in part by DD-66: one may be inside another). The record that proves the outer one is `_x.<name>`, and the permission for it could reach the inner one's.
 - **A record that exists already is never taken over.** Terraform creates each record, and does not write over one. The pipeline looks before that, but for the
   record that proves a certificate: its name is not known in the first plan, so Terraform may refuse it only in the deployment.
 
@@ -3461,6 +3461,32 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 - **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
 - **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
 - **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
+
+---
+
+## DD-66 — One domain name inside another, and a CDN's own name
+
+**Decision (the user's, 2026-12-31).** A `cdn` can have a name of its own from a `dns-zone`, and one name may be inside another: a site at `example.com` with its logins at
+`login.example.com`, or production at `example.com` with development at `dev.example.com`. The design is `docs/superpowers/specs/2026-12-31-cdn-names-design.md`. It has two
+parts. The first, names inside each other, is built. The CDN's name is still to come.
+
+- **The permission to prove a name is held to that name.** DD-55 allowed `_*.<name>`, which reaches the proofs of every name inside it, so it refused such names. The pattern is now an underscore, exactly 32 `?`, a dot
+  and the name, as in AWS's own records. The apply role has it, and so do the role that writes to a zone elsewhere and the session with that.
+- **A record proves the name that is left without its first label,** and no name above that. Every check that asks whose a record is goes by this.
+- **`rdk apply` refuses only the same full name twice,** in all environments together.
+- **`RolesVersion` is 37,** as the older roles could change the proofs of a name inside theirs. `DNSRolesVersion` is 2.
+- **For the CDN:** a temporary redirect from its old address, a fixed minimum of TLS 1.2, and no change of a live site's name while it has deletion protection.
+
+**Not chosen.** The exact name of each record in the role: AWS says it only once the certificate exists. A pair of roles for each name, which is a lot of work for whoever has the zone's account.
+
+**Residual risk / still open.**
+
+- **It isn't a perfect wall.** A `?` of IAM matches a dot too, so a made-up `_<28 characters>.dev.example.com` still fits the pattern of `example.com`. A real proof has 32 characters before its first dot,
+  and doesn't fit.
+- **AWS promises no length for these records.** Its example has 32 characters. With another length no new certificate could be proved until rdk has another pattern.
+- **Not tried in AWS yet.**
+- **Less room.** About 8 names of 30 characters fit in one `by-role` zone, by rdk's count, where 12 did. About 8 fit in an environment's own zones, where 11 did.
+- **Nothing says that `dns-roles.sh` has yet to run again** after the upgrade. The older roles work, and the session's own policy is narrow already.
 
 ---
 

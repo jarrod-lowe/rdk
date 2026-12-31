@@ -28,6 +28,8 @@ const (
 	domainEnvAccount  = "123456789012"
 	domainZoneAccount = "111122223333"
 	domainZoneID      = "Z0123456789ABCDEFGHIJ"
+	// aProof is how the name of the record begins that proves a name: _, and 32 characters.
+	aProof = "_0123456789abcdef0123456789abcdef."
 )
 
 // fakeDomains keeps certificates, and the records of one zone, in memory, beside the pools. It
@@ -123,7 +125,7 @@ func (f *fakeDomains) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeDomains) proof(name string) string { return "_abc123." + name }
+func (f *fakeDomains) proof(name string) string { return aProof + name }
 
 func (f *fakeDomains) proved(arn string) bool {
 	name, there := f.certificates[arn]
@@ -281,8 +283,8 @@ func (f *fakeDomains) allowed(session, name, recordType string) bool {
 		exact, like := s.Condition["ForAllValues:StringEquals"], s.Condition["ForAllValues:StringLike"]
 		if strings.HasSuffix(s.Resource, "/"+domainZoneID) && has(exact[types], func(v string) bool { return v == recordType }) &&
 			(has(exact[names], func(v string) bool { return v == name }) || has(like[names], func(v string) bool {
-				start, end, _ := strings.Cut(v, "*")
-				return strings.HasPrefix(name, start) && strings.HasSuffix(name, end)
+				pattern := strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(regexp.QuoteMeta(v))
+				return regexp.MustCompile("^" + pattern + "$").MatchString(name)
 			})) {
 			return true
 		}
@@ -399,7 +401,7 @@ func TestALoginNameInAnotherAccountsZone(t *testing.T) {
 	}
 	want := []string{
 		`RequestCertificate login.example.com by DNS [{"Key":"Purpose","Value":"Everyone"},{"Key":"rdk:environment","Value":"dev"},{"Key":"rdk:project","Value":"demo"}]`,
-		"CREATE _abc123.login.example.com CNAME",
+		"CREATE " + aProof + "login.example.com CNAME",
 		"CreateUserPoolDomain login.example.com",
 		"CREATE login.example.com A",
 	}
@@ -411,7 +413,7 @@ func TestALoginNameInAnotherAccountsZone(t *testing.T) {
 	if a := records["login.example.com A"].AliasTarget; a == nil || strings.TrimSuffix(a.DNSName, ".") != "d111111abcdef8.cloudfront.net" || a.HostedZoneID != "Z2FDTNDATAQYW2" || a.Evaluate {
 		t.Errorf("the name leads to %+v", a)
 	}
-	if p := records["_abc123.login.example.com CNAME"]; !slices.Equal(p.Values, []string{"_def456.acm-validations.aws."}) {
+	if p := records[aProof+"login.example.com CNAME"]; !slices.Equal(p.Values, []string{"_def456.acm-validations.aws."}) {
 		t.Errorf("the proof is %+v", p)
 	}
 	if got := fake.relyingParty(); got != "login.example.com" {
@@ -428,12 +430,20 @@ func TestALoginNameInAnotherAccountsZone(t *testing.T) {
 	policy := `{"Statement":[{"Action":["route53:GetHostedZone","route53:ListResourceRecordSets"],"Effect":"Allow","Resource":"` + resource + `"},` +
 		`{"Action":"route53:GetChange","Effect":"Allow","Resource":"arn:aws:route53:::change/*"},` +
 		`{"Action":"route53:ChangeResourceRecordSets","Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["login.example.com"],"route53:ChangeResourceRecordSetsRecordTypes":["A","AAAA"]},` + present + `},"Effect":"Allow","Resource":"` + resource + `"},` +
-		`{"Action":"route53:ChangeResourceRecordSets","Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsRecordTypes":["CNAME"]},"ForAllValues:StringLike":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["_*.login.example.com"]},` + present + `},"Effect":"Allow","Resource":"` + resource + `"}],"Version":"2012-10-17"}`
+		`{"Action":"route53:ChangeResourceRecordSets","Condition":{"ForAllValues:StringEquals":{"route53:ChangeResourceRecordSetsRecordTypes":["CNAME"]},"ForAllValues:StringLike":{"route53:ChangeResourceRecordSetsNormalizedRecordNames":["_????????????????????????????????.login.example.com"]},` + present + `},"Effect":"Allow","Resource":"` + resource + `"}],"Version":"2012-10-17"}`
 	for _, s := range fake.sessions {
 		if s.Get("RoleArn") != "arn:aws:iam::"+domainZoneAccount+":role/dns-write" || s.Get("RoleSessionName") != "rdk-demo-dev" || s.Get("Policy") != policy {
 			t.Fatalf("a session is %v\nwant the policy\n%s", s, policy)
 		}
 	}
+	// Nor may it prove a name inside this one, which can be another environment's (DD-66).
+	fake.mu.Lock()
+	for name, want := range map[string]bool{aProof + "login.example.com": true, aProof + "dev.login.example.com": false, aProof + "example.com": false} {
+		if got := fake.allowed("0", name, "CNAME"); got != want {
+			t.Errorf("the session may make %s: %v, want %v", name, got, want)
+		}
+	}
+	fake.mu.Unlock()
 	// What rdk apply counts with has to cover the longest ID that a zone can have.
 	longest := len(policy) + 3*(32-len(domainZoneID))
 	if got := deployment.SessionPolicySize([]string{"login.example.com"}); got < longest || got > longest+100 {
@@ -469,12 +479,18 @@ func TestALoginNameLeavesAnotherAccountsZone(t *testing.T) {
 	}
 	generate(zone+", names: { login: signin.example.com } }", vars(domainZoneID, `"login": "signin.example.com"`, `"login.example.com"`))
 	must("another name", "apply", "-auto-approve")
-	if got := slices.Sorted(maps.Keys(fake.entries())); !slices.Equal(got, []string{"_abc123.signin.example.com CNAME", "signin.example.com A"}) {
+	if got := slices.Sorted(maps.Keys(fake.entries())); !slices.Equal(got, []string{aProof + "signin.example.com CNAME", "signin.example.com A"}) {
+		t.Fatalf("the records are %q", got)
+	}
+	// From a name to the one around it, which has the old one inside it.
+	generate(zone+", names: { login: example.com } }", vars(domainZoneID, `"login": "example.com"`, `"signin.example.com"`))
+	must("the name around it", "apply", "-auto-approve")
+	if got := slices.Sorted(maps.Keys(fake.entries())); !slices.Equal(got, []string{aProof + "example.com CNAME", "example.com A"}) {
 		t.Fatalf("the records are %q", got)
 	}
 	generate(zone+" }", vars("", "", ""), "unused")
 	must("a plan without names or an ID", "plan")
-	generate(zone+" }", vars(domainZoneID, "", `"signin.example.com"`), "unused")
+	generate(zone+" }", vars(domainZoneID, "", `"example.com"`), "unused")
 	must("no name", "apply", "-auto-approve")
 	if got := fake.entries(); len(got) != 0 {
 		t.Errorf("left: %v", got)
@@ -540,13 +556,13 @@ func TestALoginNameComesAndGoes(t *testing.T) {
 	}
 	step("no domain", noZone, noZoneVars, "0 changed, 0 destroyed", "<nil>")
 	step("a domain", ownZone, ownVars, "5 added, 1 changed, 0 destroyed", "login.example.com",
-		"RequestCertificate login.example.com", "CREATE _abc123.login.example.com CNAME", "CreateUserPoolDomain login.example.com", "CREATE login.example.com A")
+		"RequestCertificate login.example.com", "CREATE "+aProof+"login.example.com CNAME", "CreateUserPoolDomain login.example.com", "CREATE login.example.com A")
 	step("another name", `{ type: route53, domain: example.com, names: { login: signin.example.com } }`, strings.ReplaceAll(ownVars, "login.example.com", "signin.example.com"),
 		"5 added, 1 changed, 5 destroyed", "signin.example.com",
-		"DELETE login.example.com A", "DeleteUserPoolDomain login.example.com", "DELETE _abc123.login.example.com CNAME", "RequestCertificate signin.example.com",
-		"CREATE _abc123.signin.example.com CNAME", "CreateUserPoolDomain signin.example.com", "CREATE signin.example.com A", "DeleteCertificate login.example.com")
+		"DELETE login.example.com A", "DeleteUserPoolDomain login.example.com", "DELETE "+aProof+"login.example.com CNAME", "RequestCertificate signin.example.com",
+		"CREATE "+aProof+"signin.example.com CNAME", "CreateUserPoolDomain signin.example.com", "CREATE signin.example.com A", "DeleteCertificate login.example.com")
 	step("no domain again", noZone, noZoneVars, "0 added, 1 changed, 5 destroyed", "<nil>",
-		"DELETE signin.example.com A", "DeleteUserPoolDomain signin.example.com", "DELETE _abc123.signin.example.com CNAME", "DeleteCertificate signin.example.com")
+		"DELETE signin.example.com A", "DeleteUserPoolDomain signin.example.com", "DELETE "+aProof+"signin.example.com CNAME", "DeleteCertificate signin.example.com")
 	if len(fake.records)+len(fake.certificates) != 0 {
 		t.Errorf("left: %v, %v", fake.records, fake.certificates)
 	}

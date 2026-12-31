@@ -539,7 +539,7 @@ For a queue in custom Terraform, or a change to the kind:
 
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
-- **A domain name (W8).** It is to come from a [`dns-zone`](#domain-names-what-is-left). The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
+- **A domain name (W8, part 2 of DD-66).** It is to come from a [`dns-zone`](#domain-names-what-is-left). The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
 - **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#in-prod-testing-tests-that-run-all-the-time).
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.

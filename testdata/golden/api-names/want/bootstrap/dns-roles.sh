@@ -24,7 +24,7 @@ umask 077
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 DEPLOYMENTS=$PWD/../deployments
-VERSION=1
+VERSION=2
 
 log() { printf '%s\n' "$*"; }
 die() {
@@ -196,6 +196,8 @@ def zone_problem:
   elif .type == "by-role" and .read_role == .write_role then "has the same role for reading and writing"
   elif ([.names[]] | all(dns_name) | not) then "has a malformed name"
   else empty end;
+# Where the record is that proves a name to AWS: 32 characters of its choice, and the name.
+def proof_name: "_????????????????????????????????." + .;
 def zones: (.dns_zones // {}) | to_entries;
 def listed($none): unique | if . == [] then $none else join(",") end;
 def zone_parameters:
@@ -206,7 +208,7 @@ def zone_parameters:
   | {
       CertificateNames: ([$zones[] | .names[]] | listed("none.invalid")),
       DnsNames: ($own | listed("none.invalid")),
-      DnsProofNames: ([$own[] | "_*." + .] | listed("_none.none.invalid")),
+      DnsProofNames: ([$own[] | proof_name] | listed("_none.none.invalid")),
       DnsReadRoles: ([$zones[] | select(.type == "by-role") | .read_role] | listed($nobody)),
       DnsWriteRoles: ([$zones[] | select(.type == "by-role") | .write_role] | listed($nobody))
     };
@@ -237,7 +239,7 @@ def pairs: uses | group_by([.read_role, .write_role]) | map({
     ReadRoleName: (.[0].read_role | role_name), ReadRolePath: (.[0].read_role | role_path),
     WriteRoleName: (.[0].write_role | role_name), WriteRolePath: (.[0].write_role | role_path),
     Names: (map(.names[]) | listed("none.invalid")),
-    ProofNames: (map(.names[] | "_*." + .) | listed("_none.none.invalid")),
+    ProofNames: (map(.names[] | proof_name) | listed("_none.none.invalid")),
     Accounts: (map(.account) | unique | join(",")),
     PlanRoles: (map(.plan) | unique | join(",")), ApplyRoles: (map(.apply) | unique | join(","))
   }});
@@ -412,8 +414,8 @@ main() {
       kept="${kept:+$kept,}$name"
     done
     if [ -n "$kept" ]; then
-      jq --arg kept "$kept" '($kept | split(",")) as $kept
-        | {Names: $kept, ProofNames: ($kept | map("_*." + .))} as $more
+      jq --arg kept "$kept" "$ZONES"' ($kept | split(",")) as $kept
+        | {Names: $kept, ProofNames: ($kept | map(proof_name))} as $more
         | map(.ParameterKey as $k | if $more[$k] then
             .ParameterValue |= (split(",") | map(select(IN("none.invalid", "_none.none.invalid") | not)) + $more[$k] | unique | join(",")) else . end)' "$stack.json" >"$stack.new" ||
         die "cannot write the parameters of the stack $stack"

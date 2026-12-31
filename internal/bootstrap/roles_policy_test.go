@@ -181,7 +181,7 @@ const (
 )
 
 func withNames() names {
-	return names{[]string{zoneID}, []string{ownName}, []string{"_*." + ownName}, []string{ownName, elsewhere}, []string{zoneReader}, []string{zoneWriter}}
+	return names{[]string{zoneID}, []string{ownName}, []string{anyProof + ownName}, []string{ownName, elsewhere}, []string{zoneReader}, []string{zoneWriter}}
 }
 
 // byDefault is them for a project and environment as the default policy has it.
@@ -577,7 +577,7 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	applyCases = []policyCase{
 		// Domain names (DD-55): records in a zone of this account, by their exact names.
 		{"point its name at something", true, changeRecords, zoneID, records([]string{ownName}, []string{"A", "AAAA"})},
-		{"prove its name", true, changeRecords, zoneID, record("_0f1e2d."+ownName, "CNAME")},
+		{"prove its name", true, changeRecords, zoneID, record(aProof+ownName, "CNAME")},
 		{"point another environment's name", false, changeRecords, zoneID, record("login.prod.example.com", "A")},
 		{"point its name and another's in one request", false, changeRecords, zoneID, records([]string{ownName, "example.com"}, []string{"A"})},
 		{"point the name above its own, or one below", false, changeRecords, zoneID, record("example.com", "A")},
@@ -588,18 +588,22 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"give its name to other name servers", false, changeRecords, zoneID, record(ownName, "NS")},
 		{"alias its name with a CNAME", false, changeRecords, zoneID, record(ownName, "CNAME")},
 		{"an address and a text in one request", false, changeRecords, zoneID, records([]string{ownName}, []string{"A", "TXT"})},
-		{"prove another name", false, changeRecords, zoneID, record("_0f1e2d.login.prod.example.com", "CNAME")},
-		{"prove the name above its own", false, changeRecords, zoneID, record("_0f1e2d.example.com", "CNAME")},
+		{"prove another name", false, changeRecords, zoneID, record(aProof+"login.prod.example.com", "CNAME")},
+		{"prove the name above its own", false, changeRecords, zoneID, record(aProof+"example.com", "CNAME")},
+		{"prove a name inside its own", false, changeRecords, zoneID, record(aProof+"dev."+ownName, "CNAME")},
+		{"a proof with fewer characters than AWS's", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "CNAME")},
+		// The limit of the pattern: ? matches a dot too. No proof of AWS's looks like this.
+		{"a made-up record, of just the right length, in a name inside its own", true, changeRecords, zoneID, record("_0123456789abcdef0123456789ab.dev."+ownName, "CNAME")},
 		{"a CNAME below its name that proves nothing", false, changeRecords, zoneID, record("www."+ownName, "CNAME")},
-		{"a text where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "TXT")},
-		{"an address where the proof is", false, changeRecords, zoneID, record("_0f1e2d."+ownName, "A")},
+		{"a text where the proof is", false, changeRecords, zoneID, record(aProof+ownName, "TXT")},
+		{"an address where the proof is", false, changeRecords, zoneID, record(aProof+ownName, "A")},
 		{"a request that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"A"}}},
 		{"a request that does not show its types", false, changeRecords, zoneID, keys{recordNames: {ownName}}},
 		{"one for a proof that does not show its names", false, changeRecords, zoneID, keys{recordTypes: {"CNAME"}}},
-		{"one for a proof that does not show its types", false, changeRecords, zoneID, keys{recordNames: {"_0f1e2d." + ownName}}},
+		{"one for a proof that does not show its types", false, changeRecords, zoneID, keys{recordNames: {aProof + ownName}}},
 		{"a request that shows neither", false, changeRecords, zoneID, none},
 		{"its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record(ownName, "A")},
-		{"the proof of its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record("_0f1e2d."+ownName, "CNAME")},
+		{"the proof of its name in another zone", false, changeRecords, "arn:aws:route53:::hostedzone/ZOTHER", record(aProof+ownName, "CNAME")},
 		{"its name elsewhere, without the role for that", false, changeRecords, zoneID, record(elsewhere, "A")},
 		{"make, change or delete a zone", false, "route53:CreateHostedZone route53:DeleteHostedZone route53:UpdateHostedZoneComment route53:ChangeTagsForResource route53:AssociateVPCWithHostedZone route53:CreateKeySigningKey route53:EnableHostedZoneDNSSEC", zoneID, own},
 
@@ -1598,7 +1602,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// It began at 2,567. Domain names (DD-55) took it to 4,691, and reading the names of APIs (DD-69) to 4,762, without a name: records and
 	// certificates have no name in their ARN, so each needs its conditions. The rest is for the
-	// names themselves, about four times the length of each: CheckZones counts them.
+	// names themselves, about four times the length of each, and 40 characters more for its proof (DD-66): CheckZones counts them.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("web policy %d", web)
 	if web > 4800 {
@@ -1632,7 +1636,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 36, "b15e056614c80c380934472a5ce600a0bb6a7a8e69c2f79774a8edbccd38b73f"
+	const version, hash = 37, "1fa7d7d3a6d2c3f15187388e235aafc296d3ff43c343463f3b4a97e5f0717fa8"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

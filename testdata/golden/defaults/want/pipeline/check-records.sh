@@ -30,6 +30,9 @@ zones=$(jq -ec '.deployment.dns_zones // {}' "$vars") || die "cannot read the do
 rows=$(jq -nr --argjson zones "$zones" '
   def clean: gsub("[[:cntrl:]]"; "") | .[:300];
   def fqdn: ascii_downcase | rtrimstr(".");
+  # Whether a name is that of the record which proves $n to AWS: one label more, that begins with _.
+  # The proof of a name inside $n has more labels.
+  def proves($n): startswith("_") and endswith("." + $n) and (rtrimstr("." + $n) | contains(".") | not);
   def key: "\(.zone_id) \(.name | fqdn) \(.type)";
   def module_of: (capture("^module\\.(?<m>[a-z][a-z0-9-]*)\\.") | .m) // "";
   def does($a): .change.actions | index($a) != null;
@@ -46,7 +49,7 @@ rows=$(jq -nr --argjson zones "$zones" '
       | row("record"; .zone_id; $roles[.zone_id]; (.name | fqdn); .type; $address)),
     ($all[] | select(.type == "aws_acm_certificate" and does("create")) | .address as $address | .change.after.domain_name | strings | fqdn as $n
       | first($zones[] | select(.zone_id != "" and any(.names[]; . == $n))) as $zone
-      | select(any($ours[]; startswith($zone.zone_id + " _") and endswith("." + $n + " CNAME")) | not)
+      | select(any($records[] | .change.before | objects | select(.name != null and .zone_id == $zone.zone_id and .type == "CNAME"); .name | fqdn | proves($n)) | not)
       | row("proof"; $zone.zone_id; $zone.role; $n; "CNAME"; $address)),
     ($records[] | select(does("delete") or does("update")) | .address as $address | .change.before | objects | select(.name != null) | . as $was
       | ($zones[$address | module_of]) as $zone | select($zone != null)
@@ -67,7 +70,7 @@ records_at() {
   if ! records=$(as_role "$2" aws route53 list-resource-record-sets --region "$(deploy_get "$name" region)" --hosted-zone-id "$1" \
     --start-record-name "$3" --no-paginate --output json 2>"$errors") ||
     ! printf '%s' "$records" | jq -e '.ResourceRecordSets | type == "array"' >/dev/null 2>&1; then
-    die "cannot read the records of the zone $1${2:+ through the role $2}, so nothing says whether $3 is free. Nothing has been changed. AWS said: $(<"$errors")"
+    die "cannot read the records of the zone $1${2:+ through the role $2}, so nothing says whether ${3#_.} is free. Nothing has been changed. AWS said: $(<"$errors")"
   fi
 }
 
@@ -77,6 +80,7 @@ show_records() {
   shift
   printf '%s' "$records" | jq -r "$@" '
     def fqdn: ascii_downcase | rtrimstr(".");
+    def proves($n): startswith("_") and endswith("." + $n) and (rtrimstr("." + $n) | contains(".") | not);
     [.ResourceRecordSets[] | select('"$condition"')
       | (.Name | fqdn) + " " + .Type + " " + (if .AliasTarget then "an alias for " + (.AliasTarget.DNSName | fqdn) else [.ResourceRecords[]?.Value] | join(" ") end)
       | gsub("[[:cntrl:]]"; "") | .[:300]] | join("; ")'
@@ -119,9 +123,11 @@ while IFS=$'\t' read -r what id role record type address <&3; do
       esac
       ;;
     proof)
-      records_at "$id" "$role" "$record"
+      # AWS gives a page of records from a name on, and other names below this one can fill it. So
+      # it is asked from "_" on, as every proof begins with that.
+      records_at "$id" "$role" "_.$record"
       # shellcheck disable=SC2016 # the $ are the variables of jq
-      found=$(show_records '.Type == "CNAME" and (.Name | startswith("_")) and (.Name | fqdn | endswith("." + $n))' --arg n "$record") || die "$unreadable"
+      found=$(show_records '.Type == "CNAME" and (.Name | fqdn | proves($n))' --arg n "$record") || die "$unreadable"
       [ -z "$found" ] || proofs="$proofs${proofs:+; }$found"
       ;;
     moved) moved="$moved${moved:+, }$record $type, which is $address" ;;

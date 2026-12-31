@@ -2,6 +2,8 @@
 
 **Status:** approved on 30 December 2026. Part 1 is built, and its [live test](#the-live-test) passed that day.
 
+**Superseded in part by [DD-66](2026-12-31-cdn-names-design.md):** one name may be inside another, and the permission for the records that prove a name is narrower. `RolesVersion` is 37. The sentences are marked below.
+
 `kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs have [part 3](2026-12-30-api-names-design.md), and CDNs come later.
 
 | Part | What |
@@ -58,7 +60,7 @@ environments:
 `rdk apply` refuses:
 
 - a zone that an environment doesn't describe, or an entry for a zone that no definition has
-- a full name used twice in one deployment, or one name inside another. Proving the outer one needs records like `_x.<name>`, which could reach those of the inner one
+- a full name used twice in one deployment. *(Superseded by DD-66, which allows it:)* or one name inside another. Proving the outer one needs records like `_x.<name>`, which could reach those of the inner one
 - more names than fit in a session of a `by-role` zone, which is about 8 of 30 characters. AWS takes 2,048 characters for its policy. A second `dns-zone` can have the same domain and roles
 - more names or roles than fit in the policies of the environment's own roles
 - a login name of more than 63 characters, which is Cognito's limit
@@ -101,11 +103,11 @@ These only warn:
 
 ## The roles
 
-`RolesVersion` 29. New permissions of the apply role go in `WebPolicy`, and those of the plan role in its inline policy.
+`RolesVersion` 29 *(37 since DD-66)*. New permissions of the apply role go in `WebPolicy`, and those of the plan role in its inline policy.
 
 | Who | May | On |
 | --- | --- | --- |
-| Apply | `route53:ChangeResourceRecordSets` | The zone's ID. A and AAAA for the exact names, and CNAME for `_*.<name>`, each with a `Null` check, as `ForAllValues` passes when a key is missing |
+| Apply | `route53:ChangeResourceRecordSets` | The zone's ID. A and AAAA for the exact names, and CNAME for `_*.<name>` *(superseded by DD-66: `_`, 32 `?`, a dot and the name)*, each with a `Null` check, as `ForAllValues` passes when a key is missing |
 | Both | `route53:GetHostedZone`, `ListResourceRecordSets` | The zone's ID. AWS can't limit reading by name |
 | Both | `route53:GetChange` | Any change |
 | Apply | `acm:RequestCertificate` | `acm:DomainNames` exactly the names, `acm:ValidationMethod` DNS, and both tags |
@@ -159,7 +161,7 @@ The roles stack has these parameters. Each is a list, except the last:
 | --- | --- |
 | `DnsZoneArns` | The zones of type `route53` |
 | `DnsNames` | Their full names |
-| `DnsProofNames` | `_*.<name>` for each |
+| `DnsProofNames` | `_*.<name>` for each *(superseded by DD-66: `_`, 32 `?`, a dot and the name)* |
 | `CertificateNames` | The full names of every zone, however it is reached |
 | `DnsReadRoles`, `DnsWriteRoles` | The roles of `by-role` zones |
 | `DnsZoneIds` | `main=Z0123,other=Z0456`, for the pipeline to read |
