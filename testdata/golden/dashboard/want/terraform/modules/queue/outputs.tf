@@ -51,7 +51,11 @@ output "dashboard" {
   value = {
     alarms = concat(aws_cloudwatch_metric_alarm.set_aside[*].arn, aws_cloudwatch_metric_alarm.waiting[*].arn, aws_cloudwatch_metric_alarm.stopped[*].arn, aws_cloudwatch_metric_alarm.undelivered[*].arn, aws_cloudwatch_metric_alarm.unrecorded[*].arn)
     lines = {
-      queue_waiting   = [merge(local.shown, { metric = "ApproximateNumberOfMessagesVisible" })]
+      # SQS leaves the messages that are delayed out of the first number.
+      queue_waiting = concat(
+        [merge(local.shown, { metric = "ApproximateNumberOfMessagesVisible" })],
+        var.delay.delay_seconds > 0 ? [merge(local.shown, { metric = "ApproximateNumberOfMessagesDelayed", part = "delayed" })] : [],
+      )
       queue_oldest    = [merge(local.shown, { metric = "ApproximateAgeOfOldestMessage" })]
       queue_set_aside = concat(
         [for q in aws_sqs_queue.set_aside : merge(local.shown, { metric = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = q.name } })],

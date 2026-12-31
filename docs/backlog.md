@@ -509,7 +509,7 @@ what keeps failing. Not done:
 
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
-- **Delay (R24).** (Pausing, R25, came with DD-73: an administrator uses the switch of AWS.) For events from a table (R20), see [Events](#events-what-is-left).
+- **A delay for each sender,** or one of more than 15 minutes, for which AWS suggests EventBridge Scheduler (DD-72). (Pausing, R25, came with DD-73: an administrator uses the switch of AWS.) For events from a table (R20), see [Events](#events-what-is-left).
 - **A schedule that calls a function** (R23). It would connect to the function as a queue does (DD-71), as `nightly: [{}]`, with nothing that has to be set
   (`kind.FunctionConnector`).
 - **A function that serves a queue and something else**, such as a schedule.

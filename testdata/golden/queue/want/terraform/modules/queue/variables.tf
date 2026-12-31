@@ -41,6 +41,14 @@ variable "retry" {
   description = "How long to wait after each failed try, in seconds. There is one more try than there are waits."
 }
 
+variable "delay" {
+  type = object({
+    delay_seconds = optional(number, 0)
+  })
+  default     = {}
+  description = "How long each new message waits before the function can get it, in seconds."
+}
+
 variable "max_concurrent" {
   type        = number
   default     = 5

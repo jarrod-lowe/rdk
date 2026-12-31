@@ -6,6 +6,8 @@ const catalogueText = "A queue with a function gives it each message, and a meth
 	"the policy's (`retry.waits_seconds`). After the last try the message goes to a second queue, whose name\n" +
 	"ends in `-set-aside`. The function's log says why, and never what is in the message. SQS deletes a\n" +
 	"message 14 days after it was sent, from either queue.\n\n" +
+	"A queue can have a delay (`delay.delay_seconds`), which each new message waits before its first try. A\n" +
+	"changed delay is only for messages that are sent after the change.\n\n" +
 	"To send set-aside messages back, once their cause is fixed, an administrator can:\n\n" +
 	"1. In the SQS console, choose the set-aside queue, and then **Start DLQ redrive**.\n" +
 	"2. Choose **Redrive to source queue(s)**, and then **Redrive messages**.\n\n" +

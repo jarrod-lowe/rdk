@@ -143,6 +143,9 @@
     },
     "summarise": {
       "alarm_topic": "${var.deployment.alarm_topic}",
+      "delay": {
+        "delay_seconds": "${var.settings[\"summarise\"][\"delay.delay_seconds\"]}"
+      },
       "description": "Emails that wait for a summary",
       "function_arn": "${module.worker.function_arn}",
       "function_role_name": "${module.worker.role_name}",

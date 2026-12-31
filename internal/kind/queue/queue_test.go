@@ -131,6 +131,10 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 	if want := "optional(list(number), " + schema.ValueText(f.Entry[0].RdkDefault) + ")"; len(f.Entry) != 1 || !strings.Contains(block("retry"), want) {
 		t.Errorf("the module does not have %s", want)
 	}
+	delay, _ := New().Schema().Field(delayField)
+	if want := "optional(number, " + schema.ValueText(delay.Entry[0].RdkDefault) + ")"; len(delay.Entry) != 1 || !strings.Contains(block("delay"), want) {
+		t.Errorf("the module does not have %s", want)
+	}
 	for _, name := range []string{concurrentField, perCallField, protectionField} {
 		f, own := New().Schema().Field(name)
 		if !own {

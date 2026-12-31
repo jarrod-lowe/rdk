@@ -3635,6 +3635,37 @@ belongs to its source (DD-6). `kind: queue` with both forms, as then there are t
 - **A definition with a queue is no longer tested in the upgrade from the last release,** as that one cannot read it. The golden projects show that the Terraform is the same.
 - **`rdk explain` leaves out a connection with a mistake,** as it does for a table's. `rdk apply` reports it.
 
+## DD-72 — A queue can delay its messages
+
+**Decision (the user's, 2026-12-31).** A queue can make each new message wait before its function gets it, for up to 15 minutes. The queue names the delay, and a
+policy says how long it is in each type of environment. The design is `docs/superpowers/specs/2026-12-31-queue-delay-design.md`.
+
+```yaml
+kind: queue
+name: summarise
+description: Threads that need a new summary
+delay_policy: settle
+connections:
+  enrich:
+    - message: { type: SummaryJob }
+```
+
+- **The delay is the queue's, and not a connection's** (the user's). SQS has one for all of a queue's messages, whoever sends them. On a connection it would look as if two
+  of them could have two. For two delays, make two queues, which can connect to the same function.
+- **It can differ by type of environment** (the user's), so it is in a policy (DD-29): `delays` in `policy/queue`, with `delay_seconds` from 0 to 900.
+- **The default policy's delay is 0,** so nothing that is deployed changes.
+- **The check of `oldest_minutes` leaves the delay out** (DD-47). The first design counted it. The live test showed that SQS begins with a message's age when its delay is over:
+  it said 18 seconds for a message that was sent more than two minutes before. AWS's documentation does not say this.
+- **The dashboard has a line for delayed messages** (DD-62), only for a queue with a delay. SQS leaves them out of the number of those that wait.
+- **It needs no bootstrap.** The apply role may change a queue's settings already. The change is made in place, and the messages stay.
+
+**Not chosen.** A plain number in the definition, the same in every environment. A delay for each sender, which only a sender's own code can ask SQS for.
+
+**Residual risk / still open.** A changed delay does not count for messages that are in the queue already. A sender's code can give one message a delay of its own, which
+SQS then uses in place of the queue's.
+
+---
+
 ## DD-73 — A queue that is stopped by hand
 
 **Decision (the user's, 2026-12-31).** An administrator stops a queue with AWS's own switch on the function's trigger, and starts it again in the same way. A

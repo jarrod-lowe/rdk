@@ -832,6 +832,9 @@ the policy's (`retry.waits_seconds`). After the last try the message goes to a s
 ends in `-set-aside`. The function's log says why, and never what is in the message. SQS deletes a
 message 14 days after it was sent, from either queue.
 
+A queue can have a delay (`delay.delay_seconds`), which each new message waits before its first try. A
+changed delay is only for messages that are sent after the change.
+
 To send set-aside messages back, once their cause is fixed, an administrator can:
 
 1. In the SQS console, choose the set-aside queue, and then **Start DLQ redrive**.
