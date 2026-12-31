@@ -15,6 +15,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/cors"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -88,7 +89,8 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: "http-api",
 		Description: "An HTTP API, from an OpenAPI document in this repository that says which function answers each call. " +
-			"AWS lets in only requests that are signed by a role which may make that call, or that have a login token with the call's scope, as the document says. Only a call that the document opens by name is for anyone. There is always a limit on requests, and a log.",
+			"AWS lets in only requests that are signed by a role which may make that call, or that have a login token with the call's scope, as the document says. Only a call that the document opens by name is for anyone. There is always a limit on requests, and a log. " +
+			"A connection to a dns-zone gives it a domain name of its own, beside AWS's address.",
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -416,8 +418,55 @@ const (
 	outputURL = OutputURL
 )
 
-// Outputs lists what other definitions may refer to. Neither gives any access.
-func (Kind) Outputs(map[string]any) []string { return []string{outputARN, outputURL} }
+// Outputs lists what other definitions may refer to. None gives any access.
+func (Kind) Outputs(map[string]any) []string { return []string{outputAWSURL, outputARN, outputURL} }
+
+// Capabilities lists what an API can receive: a domain name (DD-69).
+func (Kind) Capabilities() []offer.Capability { return []offer.Capability{offer.DomainName} }
+
+// maxName is the longest name that a certificate can have as its first:
+// https://docs.aws.amazon.com/acm/latest/APIReference/API_RequestCertificate.html
+const maxName = 64
+
+// DomainUse is what the name has to be. Its certificate is in the API's own Region, so it can be in
+// any partition.
+func (Kind) DomainUse() offer.DomainUse {
+	return offer.DomainUse{What: "a name for an API", MaxLength: maxName}
+}
+
+// CheckLinks refuses a second name: an API has one of its own.
+func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
+	if len(links) < 2 {
+		return nil
+	}
+	return &schema.FieldError{Code: diag.CodeConnectionMultiple, Field: "connections." + links[1].Target,
+		Summary: fmt.Sprintf("the API asks for names in %q and in %q, and it can have one name beside AWS's own address", links[0].Target, links[1].Target),
+		Hint:    "keep one; AWS's own address always works too"}
+}
+
+// CheckReceived finds nothing wrong: the deployment file has the names, and is checked by itself.
+func (Kind) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment) []schema.FieldError {
+	return nil
+}
+
+// DeliveredKey changes nothing: an API gets no key-value data.
+func (Kind) DeliveredKey(_, key string) string { return key }
+
+// CheckKey takes every key: see DeliveredKey.
+func (Kind) CheckKey(string) error { return nil }
+
+// ConnectionInputs is the API's own name.
+func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
+	inputs := map[string]any{}
+	for _, r := range effects {
+		d, ok := r.Domain()
+		if !ok || len(inputs) > 0 {
+			return nil, fmt.Errorf("http-api: %q gives something other than one domain name", r.Source())
+		}
+		inputs["domain_name"], inputs["domain_proved"] = d.Name, d.Proof
+	}
+	return inputs, nil
+}
 
 // Publishable is where the API is, and what the ARN of each call starts with, for a policy. Another
 // project still needs leave to make a call (DD-43).
@@ -463,7 +512,8 @@ func (k Kind) Effects(target string, attrs, settings map[string]any, _ []string,
 	return api.Effects(target, settings, consumer)
 }
 
-// maxURL is well over https://<10 characters>.execute-api.<region>.amazonaws.com.
+// maxURL is well over https://<10 characters>.execute-api.<region>.amazonaws.com, and over https://
+// with the longest name of an API's own.
 const maxURL = 100
 
 // Catalogue is the README's list of APIs.
@@ -475,8 +525,9 @@ func (Kind) Catalogue() (title, item, text string) {
 		"as open**, up to a limit of its own, and nobody is checked. `GET /openapi.json` is open too: it\n" +
 		"answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json` has too.\n" +
 		"The log says for each request when, which call, the answer's status, how long it took, the role\n" +
-		"and its session, or the ID of the person and of the app, and the address it came from. It has no path or\n" +
-		"query as sent, and no token."
+		"and its session, or the ID of the person and of the app, the address it came from and the host name\n" +
+		"that it was sent to. It has no path or query as sent, and no token.\n\n" +
+		"An API with a domain name answers at AWS's own address too, which its functions use."
 }
 
 // CatalogueItem is what the README says of one API.

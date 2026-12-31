@@ -1,0 +1,6 @@
+kind: published-addresses
+name: entry-points
+description: Where other projects find the API and log people in
+addresses:
+  api: { target: core }
+  login: { target: people }

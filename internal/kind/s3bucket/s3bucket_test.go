@@ -59,7 +59,7 @@ func TestModuleCallIsIdentityAndCopies(t *testing.T) {
 // What a policy's entries say comes from internal/settings, and not from their names. The
 // module has what nobody says, so a project that says nothing new has nothing new.
 func TestModuleCallLeavesOutTheNamesOfEntries(t *testing.T) {
-	inputs, err := New().ModuleCall(map[string]any{"name": "a", "versions": false, "retention_policy": "keep", "storage_policy": "archive",
+	inputs, err := New().ModuleCall(map[string]any{"name": "a", "versions": false, "retention_policy": "keep", "storage_policy": "archive", "lock_policy": "safe",
 		"folders": map[string]any{"a": map[string]any{"retention_policy": "week"}}})
 	if want := map[string]any{"account_local": true, "versions": false}; err != nil || !reflect.DeepEqual(inputs, want) {
 		t.Errorf("%v, %v", inputs, err)
@@ -74,7 +74,7 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(b)
-	for _, name := range []string{"retention", "storage"} {
+	for _, name := range []string{"retention", "storage", "lock"} {
 		f, _ := New().Schema().Field(schema.PolicyField(name))
 		_, block, _ := strings.Cut(text, `variable "`+name+`" {`)
 		block, _, _ = strings.Cut(block, "\n}")
@@ -82,7 +82,11 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 			t.Errorf("%s: the module takes %d settings, and an entry has %d", name, n, len(f.Entry))
 		}
 		for _, e := range f.Entry {
-			if !regexp.MustCompile(e.Name + ` *= optional\(string, "` + fmt.Sprint(e.RdkDefault) + `"\)`).MatchString(block) {
+			want := `string, "` + fmt.Sprint(e.RdkDefault) + `"`
+			if e.RdkDefault == nil {
+				want = "number"
+			}
+			if !regexp.MustCompile(e.Name + ` *= optional\(` + want + `\)`).MatchString(block) {
 				t.Errorf("%s: %s is not %v in the module", name, e.Name, e.RdkDefault)
 			}
 		}

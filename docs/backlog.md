@@ -61,8 +61,8 @@ change nothing outside rdk's kinds.
 ## Managed policies for the apply role: what is left
 
 The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
-names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,691,
-and `EventsPolicy` what event buses need (DD-64), with 1,938. The inline policies have 9,196 of 10,240. A test fails as any of them grows.
+names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,762,
+and `EventsPolicy` what event buses need (DD-64), with 1,938. The inline policies have 9,542 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -548,14 +548,25 @@ For a queue in custom Terraform, or a change to the kind:
 
 ## Domain names: what is left
 
-`kind: dns-zone` (DD-55) gives a user pool a login address of its own. Not done:
+`kind: dns-zone` (DD-55) gives a user pool a login address of its own, and an API a name. Not done:
 
 - **A live test in AWS.** It has to show whether a pool takes the name for its passkeys before the custom domain exists, whether the certificate in
   `us-east-1` gets the project's tags, and how long Cognito holds an old certificate.
 - **`managed` zones (part 2)**, which `bootstrap.sh` makes.
-- **Names for HTTP APIs (part 3)**, and for CDNs after that.
+- **Names for CDNs.** HTTP APIs have them (part 3, DD-69), and [what is left of those](#names-for-apis-what-is-left) is below.
 - **`by-hand`**, where rdk lists the records and waits; a script of the project's; NS and DNSSEC records in a parent zone; and moving a name to another zone.
 - **Names in `rdk explain`**, with where each full name came from.
+
+## Names for APIs: what is left
+
+An `http-api` can have a name (DD-69). Not done:
+
+- **A live test in AWS.** The design lists what it has to show. The first is whether AWS judges a mapping by its name's tags.
+- **IPv6.** The name can be `dualstack` once the zone's module makes an AAAA record too.
+- **Tests that wait for a new name.** The tests of a deployment start as soon as Terraform ends. If the live test shows that the name does not answer everywhere by
+  then, their client has to wait for it, as it does for new permissions.
+- **A setting that closes AWS's own address**, if somebody needs it. Functions would need the name then.
+- **Several APIs behind one name, by path.**
 
 ## Alarms: what is left
 
@@ -787,6 +798,8 @@ A trial and the live test in AWS passed on 31 December 2026. The live test did n
 - **All subscribers deleted without `-parallelism=1`.** If that works, `apply.sh` need not be so slow when a whole project goes (9 minutes for 47 things).
 - **The alarms for a relay that is behind, and for one that crashes.**
 - **An event of over 1,000,000 bytes,** which leaves a note and an alarm.
+- **A table's `filter` for one exact number that is very large or very small.** AWS compares the text of the number there, and rdk writes all its digits. If DynamoDB
+  sends an exponent (`1E-100`), the filter never passes. `refine` compares the numbers themselves.
 - **The pipeline on GitHub.** The test applied the Terraform by hand.
 - **The boundary with `UseOwnTagged`,** which put five statements in one after the test. A test in the repository finds that it allows the same.
 

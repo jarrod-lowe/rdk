@@ -262,6 +262,7 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 		}
 		fake.seen()
 	}
+	fake.mu.Lock()
 	for _, is := range fake.subscribers {
 		attributes, _ := json.Marshal(is["InvokeConfiguration"])
 		tags, _ := json.Marshal(is["Tags"])
@@ -269,6 +270,7 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 			t.Errorf("%v", is)
 		}
 	}
+	fake.mu.Unlock()
 	out, err := terraformAt(server.URL, tf, dir, "destroy", "-input=false", "-no-color", "-auto-approve")
 	if calls, refused := fake.seen(); err != nil || refused > 0 || !slices.Equal(calls, []string{"deleted " + d, "deleted demo-dev-bb-events-0", "deleted " + a}) {
 		t.Errorf("destroy: %v, %d refused, %v\n%s", err, refused, calls, out)
