@@ -2055,7 +2055,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, and 35 since DD-66). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, and 36 since DD-66). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3468,7 +3468,7 @@ parts, names inside each other and the CDN's name. Both are built.
   and the name, as in AWS's own records. The apply role has it, and so do the role that writes to a zone elsewhere and the session with that.
 - **A record proves the name that is left without its first label,** and no name above that. Every check that asks whose a record is goes by this.
 - **`rdk apply` refuses only the same full name twice,** in all environments together.
-- **`RolesVersion` is 35,** as the older roles could change the proofs of a name inside theirs. `DNSRolesVersion` is 2.
+- **`RolesVersion` is 36,** as the older roles could change the proofs of a name inside theirs. `DNSRolesVersion` is 2.
 - **For the CDN:** a temporary redirect from its old address, a fixed minimum of TLS 1.2, and no change of a live site's name while it has deletion protection.
 - **The redirect starts only once the certificate is proved.** A proof can take half an hour, or fail. The site stays as it was until then.
 - **The CDN's `url` is its own name, and `domain_name` stays CloudFront's.** People and tests use the first. The second is for a DNS record of the user's own, which has to lead to CloudFront.

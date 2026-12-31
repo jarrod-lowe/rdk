@@ -1243,7 +1243,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "35"
+  Value: "36"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1257,4 +1257,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "4196e352a9097275324b94c952f1bef305a0729244246968032ef50006c6eb16"
+  Value: "d2cf6a1db8dba99b6c59bfb5840a40395d3f3581bee27a72786bc1245463e305"

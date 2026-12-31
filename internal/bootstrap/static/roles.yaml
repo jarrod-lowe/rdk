@@ -1653,7 +1653,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "35"
+    Value: "36"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:
