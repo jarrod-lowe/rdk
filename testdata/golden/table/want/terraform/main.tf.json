@@ -42,9 +42,6 @@
       "source": "../../terraform/counter"
     },
     "main": {
-      "backup": {
-        "days": "${var.settings[\"main\"][\"backup.days\"]}"
-      },
       "capacity": {
         "max_read_units": 1000,
         "max_write_units": "${var.settings[\"main\"][\"capacity.max_write_units\"]}"
@@ -154,9 +151,6 @@
       "zip_path": "${path.module}/../../.rdk/build/reader.zip"
     },
     "sessions": {
-      "backup": {
-        "days": 1
-      },
       "capacity": {
         "mode": "${var.settings[\"sessions\"][\"capacity.mode\"]}",
         "read_units": "${var.settings[\"sessions\"][\"capacity.read_units\"]}",
