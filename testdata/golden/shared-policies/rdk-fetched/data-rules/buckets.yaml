@@ -1,0 +1,7 @@
+kind: policy/s3-bucket
+name: buckets
+description: How long files are kept
+retention:
+  personal: { remove_after_days: { default: 90, prod: 400 } }
+defaults:
+  retention: { default: personal }

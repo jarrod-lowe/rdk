@@ -22,6 +22,8 @@ import (
 const (
 	// maxSize is the largest file. rdk reads no larger document.
 	maxSize = 2 << 20
+	// maxArchive is the largest archive of a repository, which has every file of it, compressed.
+	maxArchive = 32 << 20
 	// maxTime is how long one file can take, with every redirect.
 	maxTime = 30 * time.Second
 	// maxGHTime leaves some of that for asking without gh.
@@ -41,7 +43,7 @@ func Download(ctx context.Context, address string) ([]byte, error) {
 
 type downloader struct {
 	transport http.RoundTripper
-	gh        func(ctx context.Context, args ...string) ([]byte, error)
+	gh        func(ctx context.Context, most int, args ...string) ([]byte, error)
 }
 
 func (d downloader) get(ctx context.Context, address string) ([]byte, error) {
@@ -51,23 +53,28 @@ func (d downloader) get(ctx context.Context, address string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("it is not an address")
 	}
-	file, onGitHub := gitHubFile(u)
-	if !onGitHub {
-		return d.https(ctx, u)
+	var arguments []string // for gh
+	everybody, most := u, maxSize
+	if file, ok := gitHubFile(u); ok {
+		arguments, everybody = file.arguments(), file.raw()
+	} else if repository, tag, ok := gitHubArchive(u); ok {
+		arguments, most = archiveArguments(repository, tag), maxArchive
+	} else {
+		return d.https(ctx, u, maxSize)
 	}
 	// gh fails if it is not there or has no login, and also if the login may not read the file:
 	// then the file can still be one for everybody.
-	if raw, err := d.gh(ctx, file.arguments()...); err == nil {
+	if raw, err := d.gh(ctx, most, arguments...); err == nil {
 		return raw, nil
 	}
-	raw, err := d.https(ctx, file.raw())
+	raw, err := d.https(ctx, everybody, most)
 	if err != nil {
 		return nil, fmt.Errorf("%w. If the repository is private, run gh auth login, and check that gh can read it", err)
 	}
 	return raw, nil
 }
 
-func (d downloader) https(ctx context.Context, u *url.URL) ([]byte, error) {
+func (d downloader) https(ctx context.Context, u *url.URL, most int) ([]byte, error) {
 	if err := safe(u); err != nil {
 		return nil, err
 	}
@@ -92,17 +99,20 @@ func (d downloader) https(ctx context.Context, u *url.URL) ([]byte, error) {
 	if answer.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s answered with the status %d", u.Host, answer.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(answer.Body, maxSize+1))
+	raw, err := io.ReadAll(io.LimitReader(answer.Body, int64(most)+1))
 	if err != nil {
 		return nil, plain(ctx, u, err)
 	}
-	if len(raw) > maxSize {
-		return nil, errTooLarge
+	if len(raw) > most {
+		return nil, tooLarge(most)
 	}
 	return raw, nil
 }
 
-var errTooLarge = fmt.Errorf("it is larger than %d MiB", maxSize>>20)
+// tooLarge is the error for a file with more than so many bytes.
+type tooLarge int
+
+func (most tooLarge) Error() string { return fmt.Sprintf("it is larger than %d MiB", int(most)>>20) }
 
 // safe refuses an address that is not https, or that has a login in it. A server can send rdk to one.
 func safe(u *url.URL) error {
@@ -225,19 +235,35 @@ func (f repositoryFile) raw() *url.URL {
 	return &url.URL{Scheme: "https", Host: "raw.githubusercontent.com", Path: "/" + f.repository + "/" + f.ref + "/" + strings.Join(f.path, "/"), RawPath: escaped}
 }
 
-// runGH runs the gh CLI, if it is there. The error never carries what it said, which could name an
+var archiveRE = regexp.MustCompile(`^/([^/]+/[^/]+)/tar\.gz/refs/tags/([^/]+)$`)
+
+// gitHubArchive reads the address of everything in a repository at a tag (externalpolicies.Source).
+func gitHubArchive(u *url.URL) (repository, tag string, ok bool) {
+	m := archiveRE.FindStringSubmatch(u.Path)
+	if u.Host != "codeload.github.com" || m == nil || !ghrepo.ValidRepository(m[1]) || !refRE.MatchString(m[2]) {
+		return "", "", false
+	}
+	return m[1], m[2], true
+}
+
+// archiveArguments are for gh. The whole name of the tag is there, as a branch can have the same short one.
+func archiveArguments(repository, tag string) []string {
+	return []string{"api", "--hostname", "github.com", "--method", "GET", "repos/" + repository + "/tarball/refs/tags/" + url.PathEscape(tag)}
+}
+
+// runGH runs the gh CLI, if it is there, and takes at most so many bytes from it. The error never carries what it said, which could name an
 // account or hold a key.
-func runGH(ctx context.Context, args ...string) ([]byte, error) {
+func runGH(ctx context.Context, most int, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, maxGHTime)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1")
 	cmd.WaitDelay = time.Second
-	out := &limited{most: maxSize}
+	out := &limited{most: most}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil {
 		if out.over {
-			return nil, errTooLarge
+			return nil, tooLarge(most)
 		}
 		return nil, errors.New("gh could not get the file")
 	}
@@ -254,7 +280,7 @@ type limited struct {
 func (l *limited) Write(p []byte) (int, error) {
 	if l.got.Len()+len(p) > l.most {
 		l.over = true
-		return 0, errTooLarge
+		return 0, tooLarge(l.most)
 	}
 	return l.got.Write(p)
 }

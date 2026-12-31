@@ -1,0 +1,9 @@
+kind: policy/lambda
+# The same name as a shared policy, which is no clash.
+name: functions
+description: What is different in this repository
+defaults:
+  # In place of the shared 30 for dev only. The rest is as shared.
+  log_retention_days: { dev: 3 }
+  # In place of the shared value for every type, prod too.
+  timeout_seconds: { default: 20 }

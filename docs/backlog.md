@@ -273,25 +273,14 @@ project's module, so a library works today wherever it is. What is missing is th
 - Whether `rdk apply` or a check warns of code elsewhere. Some has a good reason to be, such as a command in `cmd/`, and
   projects that exist already have their own layout.
 
-## B14: External policies, shared by several repositories
+## B14: External policies: what is left
 
-**Why.** Policies are files in the repository that uses them. Someone with several repositories that rdk manages has to copy
-the same sizes, defaults and retention into each, and the copies drift apart.
+Policies that several repositories share are built (DD-79). What is left:
 
-**What it does.** A repository takes policies from a source that others use too. DD-16 has the shape that was decided when
-this was put off until after v1: the source is a git repository with version tags, `rdk policy update` copies a version into
-the project and locks its hash, and `rdk apply` reads only that copy, so it stays offline.
-
-**What it touches.** A new command, a lock file and a directory for the copies. The reading of policies (DD-29, DD-30,
-DD-36), where a local default would win over a shared one, and `rdk explain`, which would name the source and its version.
-DD-16 was written before those were built, so it has to be checked against them first.
-
-**Open questions.** DD-16 lists its own: what each part of a version number promises, and what happens when two sources set
-the same thing. Also:
-
-- Two policies that define the same size are an error today. Whether a local one may replace a shared one.
-- Whether a shared source can hold more than policies, such as the schema for traces above.
-- How a pipeline gets to read a source that is private.
+- **The weekly run opens an issue when a source has a newer version,** with the steps to take it, and closes it afterwards. For a
+  private source it can only warn that it cannot look. This is agreed, and part of the design
+  (`docs/superpowers/specs/2027-01-01-external-policies-design.md`).
+- Sources on other git hosts.
 
 ## B15: Where alarms go, as a matter of policy
 
@@ -301,8 +290,7 @@ get it wrong or leave it out, and a change of place means a change in all of the
 **What it does.** A policy says where alarms go. An organisation sets it once, and every repository that takes its policies follows.
 
 **What it touches.** `alarm_topic` in the deployment file (DD-58), which each repository has to set for itself: rdk makes no topic to fall back on, and `rdk apply` stops
-without one if something has alarms that send. A place from a policy would do instead. It waits for the external policies above, as a
-policy that each repository has to copy would not solve this.
+without one if something has alarms that send. A place from a policy would do instead. Several repositories can share such a policy now (DD-79).
 
 **Open questions.**
 
@@ -922,8 +910,8 @@ be the answer to rules that no definition may break (DD-7's mandates), which [ac
 - **Production without reviewers** in the deployment file.
 
 **What it touches.** Every kind and check, which would say what counts as a bypass, so that a new one cannot be forgotten. A policy that names the place, as in
-[where alarms go](#b15-where-alarms-go-as-a-matter-of-policy). For an organisation to set the place once, it needs the
-[external policies](#b14-external-policies-shared-by-several-repositories). The deploy roles, which have no permission for such a place today. It is probably in another account.
+[where alarms go](#b15-where-alarms-go-as-a-matter-of-policy). An organisation can set the place once and share that
+policy with its repositories (DD-79). The deploy roles, which have no permission for such a place today. It is probably in another account.
 Exceptions for where data may be (R32 of jmail-core's requirements), once rdk has them.
 
 **Open questions.**
@@ -988,7 +976,7 @@ The making of Go types and the library that checks requests, which exist for Ope
 - Whether an OpenAPI document can refer to a shared schema, so that an API and a queue have the same thing described once.
 - Whether naming a schema is optional. The Go types that projects have today must keep working.
 - Which changes to a schema are safe while old messages wait in a queue, or while the two sides are deployed at different times, and whether `rdk apply` refuses the others.
-- Whether another repository can use a project's schemas, through `rdk fetch` or as [external policies](#b14-external-policies-shared-by-several-repositories) are shared.
+- Whether another repository can use a project's schemas, through `rdk fetch` or as [external policies](#b14-external-policies-what-is-left) are shared.
 - Whether a field can have a class for data classification, and other marks such as "never in a log". rdk could then work out what a connection carries, and people
   would have less to write.
 - Whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these, or something of its own.
