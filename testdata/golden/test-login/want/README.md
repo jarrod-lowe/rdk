@@ -221,6 +221,11 @@ rdk makes these by itself, in every environment:
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
+  of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
+  and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
+  function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
+  can reach sets nothing off, as it has no visits.
 - A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
   (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
   (`alarm.relay_errors`).
@@ -625,7 +630,8 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates, event buses and roles, and
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,
+make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
 boundary and tags.

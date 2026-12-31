@@ -554,6 +554,10 @@ func TestParametersAreWhatTheTemplatesTake(t *testing.T) {
 		"PlanRoleName": "acme-prod-rdk-plan", "ApplyRoleName": "acme-prod-rdk-apply",
 		"RolePath": "/rdk/acme/prod/", "BoundaryPolicyName": "acme-prod-rdk-boundary", "ReadPolicyName": "acme-prod-rdk-read", "DeployPolicyName": "acme-prod-rdk-deploy", "WebPolicyName": "acme-prod-rdk-web", "EventsPolicyName": "acme-prod-rdk-events", "ParameterPath": "/acme/prod/",
 		"PublishedPath": "/published/prod/", "ProjectPublishedPath": "/published/prod/acme/", "AlarmTopic": "",
+		// Without domain names, what matches nothing.
+		"CertificateNames": "none.invalid", "DnsNames": "none.invalid", "DnsProofNames": "_none.none.invalid", "DnsZoneIds": "none",
+		"DnsZoneArns":  "arn:aws:route53:::hostedzone/NONE",
+		"DnsReadRoles": "arn:aws:iam::000000000000:role/none", "DnsWriteRoles": "arn:aws:iam::000000000000:role/none",
 	}
 	if got := RolesParametersMap(spec, spec.Environments[1])["AlarmTopic"]; got != ownTopic {
 		t.Errorf("the topic that the roles of dev may read is %q", got)
@@ -849,8 +853,10 @@ func TestReadmeRemovesOnlyThisReadmesState(t *testing.T) {
 		// The state.
 		`region=$(jq -r '.environments["dev"].region' "${deployment:?}")`,
 		`aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/acme/dev/"`,
+		`aws s3 rm --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/_rdk/templates/acme/acme-dev-rdk-bootstrap.yaml"`,
 		`region=$(jq -r '.environments["stage"].region' "${deployment:?}")`,
 		`aws s3 rm --recursive --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/acme/stage/"`,
+		`aws s3 rm --region "${region:?}" "s3://${prefix:?}-${account:?}-${region:?}-an/_rdk/templates/acme/acme-stage-rdk-bootstrap.yaml"`,
 		// The search for the state of other projects.
 		`aws s3 ls --recursive --region "$r" "s3://${prefix:?}-${account:?}-$r-an/"`,
 	}
@@ -876,7 +882,7 @@ case "$*" in
   {"RoleName": "lambda", "AssumeRolePolicyDocument": {"Statement": [{"Principal": {"Service": "lambda.amazonaws.com"}}]}}]}
 END
   ;;
-"s3api list-object-versions"*) echo '{"Versions": [{"Key": "acme/dev/terraform.tfstate"}, {"Key": "acme/dev/terraform.tfstate"}], "DeleteMarkers": [{"Key": "other/dev/terraform.tfstate"}]}' ;;
+"s3api list-object-versions"*) echo '{"Versions": [{"Key": "acme/dev/terraform.tfstate"}, {"Key": "acme/dev/terraform.tfstate"}], "DeleteMarkers": [{"Key": "other/dev/terraform.tfstate"}, {"Key": "_rdk/templates/acme/acme-dev-rdk-bootstrap.yaml"}]}' ;;
 "sts get-caller-identity"*) echo "$CALLER" ;;
 "cloudformation describe-stacks --region eu-west-2"*) echo arn-of-the-provider ;;
 "cloudformation delete-stack"* | "cloudformation update-termination-protection"*) [ -z "$REFUSES" ] || exit 1 ;;
@@ -964,6 +970,7 @@ esac
 		"cloudformation delete-stack --region eu-west-2 --stack-name acme-stage-rdk-bootstrap\n" + waits + " --region eu-west-2 --stack-name acme-stage-rdk-bootstrap\n",
 		"s3 rm --recursive --region eu-west-1 s3://state-111111111111-eu-west-1-an/acme/dev/\n",
 		"s3 rm --recursive --region eu-west-2 s3://state-111111111111-eu-west-2-an/acme/stage/\n",
+		"s3 rm --region eu-west-2 s3://state-111111111111-eu-west-2-an/_rdk/templates/acme/acme-stage-rdk-bootstrap.yaml\n",
 		"cloudformation delete-stack --region eu-west-1 --stack-name state\n" + waits + " --region eu-west-1 --stack-name state\n",
 		"s3 ls --recursive --region eu-west-1 s3://state-111111111111-eu-west-1-an/\npager= s3 ls --recursive --region eu-west-2 s3://state-111111111111-eu-west-2-an/\n",
 		"s3api list-object-versions --region eu-west-1 --bucket state-111111111111-eu-west-1-an --output json\n",
@@ -983,7 +990,7 @@ esac
 	// The roles of other projects, and whose files there are, old versions too.
 	for _, want := range []string{
 		"3 roles in the account 111111111111. These trust GitHub:\nother-dev-rdk-plan: rdk plan role for a/other (dev)\nours: \n",
-		"2 acme/dev\n", "1 other/dev\n",
+		"2 acme/dev\n", "1 other/dev\n", "1 _rdk/templates/acme\n",
 		// Only an account stack can say whether rdk made the provider.
 		"\neu-west-1\neu-west-2\narn-of-the-provider\n",
 	} {
@@ -1033,7 +1040,10 @@ func TestReadmeTablesListEveryParameter(t *testing.T) {
 	t.Parallel()
 	spec := sample()
 	text := file(t, render(t, spec), "workloads-dev/README.md")
-	data := map[string]bool{"RepositoryId": true, "RepositoryName": true, "RepositoryOwner": true, "RepositoryOwnerId": true, "StateBucket": true, "StatePrefix": true, "AlarmTopic": true}
+	data := map[string]bool{"StatePrefix": true}
+	for _, k := range deploymentParameters {
+		data[k] = true
+	}
 	for _, p := range append(rolesParameters(spec, spec.Environments[1]), accountParameters(spec, false)...) {
 		rows := tableRows(text, p.ParameterKey)
 		if len(rows) == 0 {
@@ -1071,8 +1081,8 @@ func TestReadmeGivesEveryWayToDeploy(t *testing.T) {
 		"--parameter-overrides file://\"$params/account-$region.json\"",
 		"--parameter-overrides file://\"$params/account-$region-oidc.json\"",
 		"--capabilities CAPABILITY_IAM --no-fail-on-empty-changeset",
-		"--stack-name acme-dev-rdk-bootstrap", "--parameter-overrides file://\"$params/roles-dev.json\"",
-		"--capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset",
+		"--stack-name acme-dev-rdk-bootstrap", "deploy_roles acme-dev-rdk-bootstrap dev UPDATE\n", "deploy_roles acme-stage-rdk-bootstrap stage UPDATE\n",
+		"--parameters \"file://$params/roles-$2.json\"", "--capabilities CAPABILITY_NAMED_IAM",
 		"update-termination-protection \\\n  --region \"$region\" --stack-name \"$prefix\"",
 		"rdk:state-profile", "standard@1", "`rdk:project`", "`rdk:environment`",
 		"repo:<owner>@<owner id>/<name>@<repository id>:pull_request", "repo:<owner>@<owner id>/<name>@<repository id>:environment:<environment>",
@@ -1148,7 +1158,7 @@ func TestChangingRolesTemplateChangesItsHash(t *testing.T) {
 	t.Parallel()
 	was := BaseTemplateSHA256()
 	changed := append(slices.Clone(rolesTemplate), []byte("# changed\n")...)
-	if hashOf(narrow(changed)) == was {
+	if hashOf(indentLess(changed)) == was {
 		t.Error("changing the template did not change its hash")
 	}
 	if got, err := RolesTemplateSHA256(perm.Policy{}); err != nil || got != was {

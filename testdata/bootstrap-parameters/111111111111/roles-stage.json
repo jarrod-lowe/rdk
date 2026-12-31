@@ -12,8 +12,36 @@
     "ParameterValue": "acme-stage-rdk-boundary"
   },
   {
+    "ParameterKey": "CertificateNames",
+    "ParameterValue": "none.invalid"
+  },
+  {
     "ParameterKey": "DeployPolicyName",
     "ParameterValue": "acme-stage-rdk-deploy"
+  },
+  {
+    "ParameterKey": "DnsNames",
+    "ParameterValue": "none.invalid"
+  },
+  {
+    "ParameterKey": "DnsProofNames",
+    "ParameterValue": "_none.none.invalid"
+  },
+  {
+    "ParameterKey": "DnsReadRoles",
+    "ParameterValue": "arn:aws:iam::000000000000:role/none"
+  },
+  {
+    "ParameterKey": "DnsWriteRoles",
+    "ParameterValue": "arn:aws:iam::000000000000:role/none"
+  },
+  {
+    "ParameterKey": "DnsZoneArns",
+    "ParameterValue": "arn:aws:route53:::hostedzone/NONE"
+  },
+  {
+    "ParameterKey": "DnsZoneIds",
+    "ParameterValue": "none"
   },
   {
     "ParameterKey": "Environment",

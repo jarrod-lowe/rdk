@@ -178,7 +178,23 @@ func fromAttrs(full string, p Path, attrs map[string]any) File {
 		if reviewers == nil {
 			reviewers = []string{}
 		}
-		f.Environments[name] = Environment{Region: str(e, "region"), Reviewers: reviewers, AlarmTopic: str(e, "alarm_topic")}
+		f.Environments[name] = Environment{Region: str(e, "region"), Reviewers: reviewers, AlarmTopic: str(e, "alarm_topic"), DNSZones: zonesFrom(e)}
 	}
 	return f
+}
+
+func zonesFrom(environment map[string]any) map[string]DNSZone {
+	out := map[string]DNSZone{}
+	zones, _ := environment["dns_zones"].(map[string]any)
+	for name, v := range zones {
+		z, _ := v.(map[string]any)
+		str := func(k string) string { v, _ := z[k].(string); return v }
+		names, _ := z["names"].(map[string]any)
+		given := map[string]string{}
+		for asked, full := range names {
+			given[asked], _ = full.(string)
+		}
+		out[name] = DNSZone{Type: str("type"), Domain: str("domain"), ZoneID: str("zone_id"), ReadRole: str("read_role"), WriteRole: str("write_role"), Names: given}
+	}
+	return out
 }

@@ -619,16 +619,20 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionTargetNoOffer, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q connects to %q, whose kind %q offers no connections", field, cn.Target, t.Kind),
-			Hint:    "connect to a resource whose kind offers connections, such as s3-bucket or dynamodb-table",
+			Hint:    "connect to a resource whose kind offers connections, such as s3-bucket, dynamodb-table or vector-bucket",
 		})
 	}
 	for _, need := range o.Requires {
 		if !offer.Has(caps, need) {
+			hint := "connect from a kind that has the capability, or remove the connection"
+			if need == offer.Secret {
+				hint = "connect a lambda to it: only the code of a function can read a secret"
+			}
 			return fail(diag.Diagnostic{
 				Code: diag.CodeConnectionCapabilityMissing, File: c.File, Field: field,
 				Summary: fmt.Sprintf("%q connects %q (kind %q) to %q (kind %q), whose offer needs the consumer to have the %q capability",
 					field, c.Name, c.Kind, cn.Target, t.Kind, string(need)),
-				Hint: "connect from a kind that has the capability, or remove the connection",
+				Hint: hint,
 			})
 		}
 	}
@@ -636,7 +640,7 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionMultiple, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q has %d entries, and %q (kind %q) takes one", field, len(entries), cn.Target, t.Kind),
-			Hint:    "keep one; a bucket, a table or an event bus can have several, and so can a module with access",
+			Hint:    "keep one; a bucket, a table, a vector bucket or an event bus can have several, and so can a module with access",
 		})
 	}
 	return offered{t, off, o}, diag.Diagnostic{}, false

@@ -1,0 +1,4 @@
+kind: cdn
+name: site
+description: The web app
+bucket: site-files

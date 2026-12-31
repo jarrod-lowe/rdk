@@ -61,8 +61,8 @@ change nothing outside rdk's kinds.
 ## Managed policies for the apply role: what is left
 
 The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
-names 5,824 of IAM's 6,144 characters. `WebPolicy` has what websites need (DD-54), with 2,567, and `EventsPolicy` what
-event buses need (DD-64), with 1,938. The inline policies have 7,797 of 10,240. A test fails as any of them grows.
+names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,691,
+and `EventsPolicy` what event buses need (DD-64), with 1,938. The inline policies have 9,196 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -322,6 +322,9 @@ tests themselves then shows before it reaches production.
 AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm for a
 failure, which goes to the environment's topic as the others do (DD-47). Policies, for how often they run in each type of environment.
 
+**It is also what finds a website that nobody can reach.** The alarm of a `cdn` (DD-65) counts answers in the 500s. A site that nobody can reach has no visits to count, and if the
+CDN may not read its bucket, that is a 403. So one of these tests should visit the site from outside AWS's own network, or as near to that as it can.
+
 **Open questions.**
 
 - Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
@@ -378,6 +381,36 @@ to undo. An alarm has to say that the change is bad, which in-prod testing needs
 - When the tests after a deploy run: on the new version before it gets any use, or after it has it all.
 - What the repository says after going back. `main` then has code that is not what runs, and the next deployment
   must not bring the fault back unseen.
+
+## A firewall (AWS WAF) for whatever is on the internet
+
+**Why.** AWS WAF looks at each request before it reaches the project, and can refuse it by its address, its country, how many came before it, or because it
+looks like a known attack. rdk uses it in one place only: a CDN on CloudFront's Free plan has a firewall, with one rule that
+blocks an address that asks too often (`requests_per_address`, DD-54). APIs have throttles, which count all callers together, so one busy address can use up an API for
+everyone. Login pages, live updates and pay-as-you-go CDNs have no firewall of the project's.
+
+**What it does.** A policy says, by type of environment, what has a firewall and which rules it has: a limit for each address, AWS's ready-made lists of known
+attacks and bad addresses, or countries.
+
+**What it touches.** AWS differs by kind (its documents, read 2026-12-31):
+
+- **CDNs:** the Free plan allows five rules, and rdk uses one. Some of AWS's ready-made rules need a paid plan, which the deploy role may not choose.
+- **HTTP APIs:** a firewall cannot be put on one, only on the older REST APIs. It takes a CDN in front, which `kind: cdn` cannot do yet
+  ([CDNs](#cdns-what-is-left)), and the API must then refuse whoever goes around the CDN. The other way is to make REST APIs instead.
+- **User pools:** one firewall for each pool. It covers the login pages and the calls that need no AWS login. It does not see what people type in the login pages.
+- **Live updates:** AppSync takes a firewall, which checks a page as it connects and not each message after that.
+- **Permissions:** the deploy role may make firewalls for CDNs only (`WebPolicy`), in `us-east-1`. The others are in the project's Region.
+- **Cost:** from 1 February 2027, US$7.30 a month for each thing protected, in each environment, and US$0.60 for a million requests. The Free plan
+  includes its own.
+
+**Open questions.**
+
+- Whether it is on by default anywhere, as it costs money when idle.
+- What comes first. User pools look simplest, and APIs matter most but need the most work.
+- How new rules are tried. AWS can count what a rule would refuse without refusing it. Ready-made rules can take a real request for an attack, such as a message
+  that contains code.
+- What is logged. A log of refused requests helps to find such mistakes, but holds visitors' addresses, so rdk keeps none for CDNs.
+- Whether an alarm goes off when much is refused.
 
 ## IAM unit tests
 
@@ -491,22 +524,41 @@ For a queue in custom Terraform, or a change to the kind:
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
 
+## Vector buckets: what is left
+
+`kind: vector-bucket` (DD-67) makes the bucket, and functions make the indexes. Not done:
+
+- **Indexes in YAML**, for a project that knows them beforehand. Terraform cannot set the fields for text search yet
+  (hashicorp/terraform-provider-aws, issue 51094 and pull request 51465). Most of an index's settings cannot be changed, so a changed
+  definition would delete it with its vectors, and that needs protection first.
+- **An encryption key of the project's own.** It has to be chosen when the bucket is made, and the functions, and S3 Vectors itself, need
+  to use it.
+- **Access logs**, which say who searched and changed what.
+
 ## CDNs: what is left
 
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
-- **A domain name (W8).** The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
-- **Alarms, and a place on the dashboard (W17).** CloudFront's numbers are only in `us-east-1`, so its alarms need a second topic there. The
-  dashboard (DD-62) can show another Region already: the module of a `cdn` needs the output `dashboard`, and the dashboard's module a row for it.
+- **A domain name (W8).** It is to come from a [`dns-zone`](#domain-names-what-is-left). The CDN takes one in place, without a new address. `WebPolicy` has room for its permissions.
+- **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#in-prod-testing-tests-that-run-all-the-time).
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 
+## Domain names: what is left
+
+`kind: dns-zone` (DD-55) gives a user pool a login address of its own. Not done:
+
+- **A live test in AWS.** It has to show whether a pool takes the name for its passkeys before the custom domain exists, whether the certificate in
+  `us-east-1` gets the project's tags, and how long Cognito holds an old certificate.
+- **`managed` zones (part 2)**, which `bootstrap.sh` makes.
+- **Names for HTTP APIs (part 3)**, and for CDNs after that.
+- **`by-hand`**, where rdk lists the records and waits; a script of the project's; NS and DNSSEC records in a parent zone; and moving a name to another zone.
+- **Names in `rdk explain`**, with where each full name came from.
+
 ## Alarms: what is left
 
-Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions log. Not done:
+Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs and CDNs, and for what functions log. Not done:
 
-- **A second Region, for a CDN.** A `cdn` (DD-54) has none yet. They have to be in `us-east-1`, as CloudFront's metrics are only there, and an alarm's topic must be in
-  its own Region. So an environment would name a second topic, in that Region, in a field beside `alarm_topic`. rdk would make neither, so it needs no stack there (DD-58). Each module knows only the topic that it is given.
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
 - **Default alarms for later kinds**: the delivery of events to queues, which comes with part 3 of DD-64, tests in production, and canary deployments.
@@ -514,9 +566,8 @@ Alarms (DD-47, DD-58) are for queues, functions and APIs, and for what functions
 
 ## The dashboard: what is left
 
-`kind: dashboard` (DD-62) shows the alarms, APIs, functions, queues and tables of one project. Not done:
+`kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues and tables of one project. Not done:
 
-- **CDNs (W17)**, as above.
 - **Graphs of `live-updates`** (DD-60), such as messages sent and pages that listen. Only their alarm is there.
 - **Event buses** (DD-64), with part 3: what is delivered and set aside. A table's relay and its unsent events are there already.
 - **A link to the dashboard in the message of each alarm**, so that whoever gets one is a click from the graphs. The alarms' modules would need the dashboard's name, and
@@ -702,6 +753,15 @@ hold the same values.
 - **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
   it to `GET /openapi.json` and the calls that the API's document opens (DD-56).
 
+## Warn when a secret is old
+
+**Why.** A `kind: secret` keeps its value until a person sets another (DD-61). Nothing says that one was set years ago, or that a value that was replaced
+was never ended, so functions still accept it.
+
+**What it touches.** The pipeline looks at the settings of each secret after a deployment (`check-secrets.sh`), and those have the dates. What is to be decided: from when
+a secret is old, whether that is a policy by type of environment, and who is told. A deployment can be months away, so the daily run is a better place, but it
+has no login to AWS today.
+
 ## Live updates: what is left
 
 **Why.** `kind: live-updates` (DD-60) tells open pages that something happened. These are left out of its first version.
@@ -713,8 +773,6 @@ hold the same values.
   someone loses access.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
-- **Room in the roles' template.** It is at 45,086 (DD-64) of the 51,200 bytes that CloudFormation takes inline, and the rest is for what definitions ask
-  for. CloudFormation takes more from a bucket, which `bootstrap.sh` would have to use.
 
 ## Events: what is left
 

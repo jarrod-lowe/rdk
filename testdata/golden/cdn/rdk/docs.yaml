@@ -4,3 +4,4 @@ description: The manual
 bucket: docs-files
 plan: free
 deletion_protection: false
+alarm_policy: patient
