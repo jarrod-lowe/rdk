@@ -1,0 +1,49 @@
+openapi: 3.1.0
+info:
+  title: Notes
+  version: "1"
+  description: Notes of the people who log in
+  contact: { name: Acme, url: "https://acme.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://api.acme.test" }]
+x-rdk-function: notes
+security: [{ login: [api] }]
+tags:
+  - { name: notes, description: What people wrote }
+paths:
+  /v1/notes:
+    get:
+      operationId: listNotes
+      tags: [notes]
+      summary: Your own notes
+      responses:
+        "200": { description: The notes, content: { application/json: { schema: { type: array, items: { type: string, pattern: "^.*$" } }, example: [Buy milk] } } }
+        "401": { $ref: "#/components/responses/NoLogin" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+  /v1/notes/count:
+    get:
+      operationId: countNotes
+      tags: [notes]
+      x-rdk-function: reports
+      security: [{ aws: [] }]
+      summary: How many notes there are
+      responses:
+        "200": { description: The number, content: { application/json: { schema: { type: integer }, example: 12 } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+components:
+  responses:
+    Forbidden: { description: You may not make this call }
+    NoLogin: { description: There is no login token or it is too old }
+    TooMany: { description: Too many calls at once. Try again later, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Too Many Requests } } } }
+  schemas:
+    Message:
+      type: object
+      description: What AWS answers by itself
+      required: [message]
+      example: { message: Too Many Requests }
+      properties: { message: { type: string, pattern: "^.*$", example: Too Many Requests } }
+  securitySchemes:
+    aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS }
+    login: { type: http, scheme: bearer, x-rdk-auth: token, x-rdk-user-pool: people, description: The login of a person }

@@ -11,7 +11,18 @@ the full names. No role of the pipeline makes, changes or deletes a zone, and ne
 ` + "`login.example.com`" + `. Cognito refuses the name without one. If a CDN of the same project has the name above, from the
 same ` + "`dns-zone`" + `, there is nothing to do: the deployment makes that record first. Otherwise its owner adds one, and any
 address will do if nothing else uses it, such as ` + "`198.51.100.1`" + `, which is nobody's. The scripts and the plan say if
-it is missing. A name for a CDN needs nothing above it.
+it is missing. A name for a CDN or an API needs nothing above it.
+
+**Before the first name of an API can be deployed,** the account needs a role of AWS's own,
+` + "`AWSServiceRoleForAPIGateway`" + `. The pipeline may not make it. ` + "`bootstrap.sh`" + ` looks for it if an API has a name in
+this account, and asks before it makes it. By hand, that is:
+
+` + "```sh" + `
+aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com
+` + "```" + `
+
+Only API Gateway can use it, for AWS's own part of a name. All projects of the account share it, so nothing here
+deletes it.
 
 ### A zone in the environment's own account (` + "`route53`" + `)
 

@@ -2,6 +2,7 @@ package apply
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -99,6 +100,71 @@ func TestANameForASite(t *testing.T) {
 	}
 }
 
+// A site, an API and a login name of one zone. An API is no site: it has an address for IPv4 alone, no
+// login name waits for it, and AWS asks for nothing above its name.
+func TestASiteAnAPIAndALoginNameInOneZone(t *testing.T) {
+	site := aSite("{ name: app }")
+	delete(site, "rdk/quiet.yaml") // anAPI has the same
+	m := repoOf(t, zoneRepo(noDomain, `main: { type: route53, domain: example.com, names: { api: v1.api.example.com, app: www.example.com } }`, anAPI("api", site)))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	core, people, main := moduleInputs(t, m.ReadFile, "core"), moduleInputs(t, m.ReadFile, "people"), moduleInputs(t, m.ReadFile, "main")
+	if core["domain_name"] != `${module.main.names["api"]}` || core["domain_after"] != nil || people["domain_after"] != "${module.main.sites}" {
+		t.Errorf("the API gets %v\nand the pool %v", core, people)
+	}
+	for input, want := range map[string]map[string]any{
+		"proofs":         {"api": "${module.core.domain_proof}", "app": "${module.site.domain_proof}", "login": "${module.people.domain_proof}"},
+		"addresses":      {"api": "${module.core.domain_address}", "login": "${module.people.domain_address}"},
+		"site_addresses": {"app": "${module.site.domain_address}"},
+	} {
+		if !reflect.DeepEqual(main[input], want) {
+			t.Errorf("the zone's %s are %v, want %v", input, main[input], want)
+		}
+	}
+	text, err := m.ReadFile("rdk-managed/deployments/github.com/acme/app.json")
+	if got := strings.Join(strings.Fields(string(text)), ""); err != nil || !strings.Contains(got, `"need_address_above":["login.example.com"]`) || strings.Contains(got, `"need_address_above":["v1`) {
+		t.Errorf("%v:\n%s", err, text)
+	}
+}
+
+// anAPI is an API that asks the zone for a name, beside the pool of zoneRepo, with its functions.
+func anAPI(name string, more map[string]string) map[string]string {
+	files := apiFiles(map[string]string{"rdk/core.yaml": apiYAML + "connections: { main: [{ name: " + name + " }] }\n",
+		"rdk/alarms.yaml": "kind: policy/alarms\nname: alarms\ndescription: d\nsend: { default: false }\n"})
+	maps.Copy(files, more)
+	return files
+}
+
+// A pool and an API in one zone. The function that answers the API calls it at AWS's address, or
+// Terraform would have a cycle.
+func TestANameForAnAPI(t *testing.T) {
+	m := repoOf(t, zoneRepo(noDomain, ourZone, anAPI("api", map[string]string{"rdk/mail.yaml": behindAnAPI("mail") + "connections:\n  core:\n    - calls: [listThreads]\n"})))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	core, main := moduleInputs(t, m.ReadFile, "core"), moduleInputs(t, m.ReadFile, "main")
+	if core["domain_name"] != `${module.main.names["api"]}` || core["domain_proved"] != `${module.main.proved["api"]}` {
+		t.Errorf("the API gets %v", core)
+	}
+	for input, want := range map[string]map[string]any{
+		"proofs":    {"api": "${module.core.domain_proof}", "login": "${module.people.domain_proof}"},
+		"addresses": {"api": "${module.core.domain_address}", "login": "${module.people.domain_address}"},
+	} {
+		if got, _ := main[input].(map[string]any); !maps.Equal(got, want) {
+			t.Errorf("the zone's %s are %v", input, main[input])
+		}
+	}
+	if got := fmt.Sprint(moduleInputs(t, m.ReadFile, "mail")); !strings.Contains(got, "${module.core.aws_url}") || strings.Contains(got, "${module.core.url}") {
+		t.Errorf("the function gets %s", got)
+	}
+	// bootstrap.sh has to know which names are an API's: they need no A record above, and a role of AWS's.
+	script, err := m.ReadFile("rdk-managed/bootstrap/dev/bootstrap.sh")
+	if err != nil || !strings.Contains(string(script), `NAME_KINDS='{"main":{"api":"http-api","login":"user-pool"}}'`) {
+		t.Errorf("bootstrap.sh does not say what the names are for: %v", err)
+	}
+}
+
 func TestWhatRdkApplyRefusesOfNames(t *testing.T) {
 	role := func(read, write string) string {
 		return "main: { type: by-role, domain: example.com, read_role: \"" + read + "\", write_role: \"" + write + "\" }"
@@ -140,6 +206,14 @@ func TestWhatRdkApplyRefusesOfNames(t *testing.T) {
 			code: diag.CodeDomainNameTooLong, file: file, field: prod, says: `a site's name of "site" would be`},
 		"a name that is no part of a domain name": {dev: noDomain, prod: noDomain, more: map[string]string{"rdk/people.yaml": aPool + "connections: { main: [{ name: log.in }] }\n"},
 			code: diag.CodeFieldNotIdentifier, file: "people.yaml", field: "connections.main[0].name"},
+		"a pool and an API":                       {dev: noDomain, prod: ourZone, more: anAPI("api", nil)},
+		"a pool and an API that ask for one name": {dev: noDomain, prod: noDomain, more: anAPI("login", nil), code: diag.CodeDomainNameTwice, file: "people.yaml", field: "connections.main", says: `and so does "core"`},
+		"a pool and an API with one full name": {dev: noDomain, prod: "main: { type: route53, domain: example.com, names: { api: login.example.com } }", more: anAPI("api", nil),
+			code: diag.CodeDomainNameTwice, file: file, field: prod},
+		"an API with two names": {dev: noDomain, prod: noDomain, more: anAPI("api }, { name: web", nil), code: diag.CodeConnectionMultiple, file: "core.yaml", field: "connections.main"},
+		"an API's name that is too long": {dev: noDomain, prod: "main: { type: route53, domain: example.com, names: { api: " + strings.Repeat("a", 53) + ".example.com } }", more: anAPI("api", nil),
+			code: diag.CodeDomainNameTooLong, file: file, field: prod, says: "a name for an API"},
+		"an API's longest name": {dev: noDomain, prod: "main: { type: route53, domain: example.com, names: { api: " + strings.Repeat("a", 52) + ".example.com } }", more: anAPI("api", nil)},
 		"a function that asks for a name": {dev: noDomain, prod: noDomain, more: map[string]string{"go.mod": "module example.com/app\n\ngo 1.24\n", "rdk/work.yaml": "kind: lambda\nname: work\ndescription: d\nconnections: { main: [{ name: work }] }\n"},
 			code: diag.CodeConnectionCapabilityMissing, file: "work.yaml", field: "connections.main", says: "domain-name"},
 	} {

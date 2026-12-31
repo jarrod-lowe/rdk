@@ -228,6 +228,14 @@ def values($of; $k): ($of | map(select(.ParameterKey == $k))[0].ParameterValue /
 ($want[0]) as $want
 | values($have; $of) - values($want; $of) - (if $of == "DnsNames" then [] else values($have; "DnsNames") end) | unique | .[]'
 
+# names_of KIND ENVIRONMENT: prints the full names that the definitions of a kind have in the
+# environment, on one line.
+names_of() {
+  jq -r --arg kind "$1" --arg e "$2" --argjson kinds "$NAME_KINDS" '[.environments[$e].dns_zones // {} | to_entries[] | .key as $zone
+    | .value.names | to_entries[] | select($kinds[$zone][.key] == $kind) | .value] | sort | join(" ")' "$DEPLOYMENT_JSON" ||
+    die "cannot read the domain names of environment $2"
+}
+
 # check_names REGION ENVIRONMENT STACK: finds the zones of one environment's domain names, puts
 # their ids in the stack's parameters, shows what the roles may do with them, and asks if that is
 # not what the stack has. It changes nothing.
@@ -331,5 +339,47 @@ check_names() {
   if [ -n "$gone" ]; then
     ask "Take away what is marked -? Another branch may have been bootstrapped with it, and the records and certificates that were made with it must be destroyed first, by a deployment." "$ALLOW_REMOVAL" --allow-removal
   fi
+}
+
+# API Gateway needs a role of AWS's own in the account before the first name of an API there (DD-69):
+# https://docs.aws.amazon.com/apigateway/latest/developerguide/using-service-linked-roles.html
+# The pipeline may make no such role, so it is made here. There is one for the whole account.
+API_ROLE=AWSServiceRoleForAPIGateway
+
+# check_api_role REGION: sets API_ROLE_STEP to create when an API has a name in this account, the role is
+# not there, and the person says yes, and to - when there is nothing to do. It changes nothing.
+check_api_role() {
+  local entry env stack names='' more error
+  API_ROLE_STEP=-
+  for entry in "${ROLES[@]}"; do
+    read -r env stack <<<"$entry"
+    more=$(names_of http-api "$env")
+    names="$names${names:+${more:+ }}$more"
+  done
+  [ -n "$names" ] || return 0
+  log ""
+  if error=$(aws iam get-role --region "$1" --role-name "$API_ROLE" --output json 2>&1 >/dev/null); then
+    log "$API_ROLE is there, which API Gateway needs for the names of APIs."
+    return 0
+  fi
+  case $error in
+    *NoSuchEntity*) ;;
+    *) die "cannot look for the role $API_ROLE, which API Gateway needs for the names of APIs: $(printf '%s' "$error" | one_line)" ;;
+  esac
+  log "API Gateway needs a role of AWS's own in the account for the names of APIs, and it is not there:"
+  log "  + $API_ROLE"
+  log "It is for: $names"
+  log "AWS wrote what it allows, and only API Gateway can use it. It is free, and all projects of the account"
+  log "share it. It stays when the names go, and nothing here deletes it."
+  ask "Make it in the account $ACCOUNT_NAME ($ACCOUNT)?" "$ALLOW_NEW" --allow-new
+  API_ROLE_STEP=create
+}
+
+# make_api_role REGION: after a yes.
+make_api_role() {
+  log ""
+  log "$API_ROLE: making the role that API Gateway needs"
+  aws iam create-service-linked-role --region "$1" --aws-service-name ops.apigateway.amazonaws.com --output json >/dev/null ||
+    die "$API_ROLE was not made, for the reason above. No stack was changed. If something else made it just now, run this again"
 }
 `

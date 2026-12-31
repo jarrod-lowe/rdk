@@ -372,7 +372,9 @@ func TestADashboardThroughItsProjectsChanges(t *testing.T) {
 		if s.last != "" && at(calls, "PutDashboard") < at(calls, s.last) {
 			t.Errorf("%s: the dashboard comes before what it shows: %v", s.name, calls)
 		}
+		fake.mu.Lock()
 		body, _ := fake.alarms[dashboardKey("demo-dev-health")]["DashboardBody"].(string)
+		fake.mu.Unlock()
 		page := pageOf(t, body)
 		if want := fmt.Sprintf("alarm of %d", s.alarms); strings.Contains(strings.Join(page, "\n"), "alarm of") != (s.alarms > 0) || s.alarms > 0 && !strings.HasSuffix(page[1], want) {
 			t.Errorf("%s: want %s in %q", s.name, want, page)
@@ -386,6 +388,8 @@ func TestADashboardThroughItsProjectsChanges(t *testing.T) {
 	if first, then := at(calls, "DeleteDashboards"), at(calls, "DeleteQueue"); first < 0 || then < first {
 		t.Errorf("the dashboard does not go first: %v", calls)
 	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
 	if len(fake.alarms) != 0 || len(fake.queues) != 0 {
 		t.Errorf("there is still %v and %v", fake.alarms, fake.queues)
 	}

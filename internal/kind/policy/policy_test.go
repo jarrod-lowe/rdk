@@ -121,6 +121,26 @@ func TestAPolicyHasABlockForEachFieldThatNamesAnEntry(t *testing.T) {
 	}
 }
 
+// What a connection to a kind asks for is in the policy about the kind too.
+func TestAPolicyHasABlockForWhatAConnectionNames(t *testing.T) {
+	bus := bucket
+	bus.ConnectionFields = []schema.Field{{Name: "retry_policy", Type: schema.IdentifierType, EntriesIn: "retries", Description: "d", Example: "patient", Entry: []schema.Field{
+		{Name: "minutes", Type: schema.IntType, RdkDefault: 5, Description: "d", Example: "5"},
+	}}}
+	s := New("policy/bucket", bus).Schema()
+	if block, ok := s.Field("retries"); !ok || len(block.Item.Fields) != 1 || block.Item.Fields[0].Name != "minutes" ||
+		block.Description != "What a connection to a bucket can ask for with retry_policy, by the names that you choose." {
+		t.Errorf("%+v", block)
+	}
+	defaults, _ := s.Field("defaults")
+	if len(defaults.Fields) != 2 || defaults.Fields[1].Name != "retry" {
+		t.Errorf("defaults is %+v", defaults)
+	}
+	if fe := s.Validate(map[string]any{}); fe == nil || fe.Summary != "the policy has no retention, no retries and no defaults, so it says nothing" {
+		t.Errorf("%+v", fe)
+	}
+}
+
 // A kind may have settings for one block only, and the message still reads as a sentence.
 func TestAPolicyWithOneBlockThatSaysNothing(t *testing.T) {
 	fe := New("policy/plain", schema.Kind{Name: "plain", Fields: function.Fields[2:]}).Schema().Validate(map[string]any{})
@@ -142,6 +162,12 @@ func TestASettingThatDoesNotAlwaysCount(t *testing.T) {
 	block, _ := New("policy/table", table).Schema().Field("capacity")
 	if want := "{ mode: { default: a }, top: { default: 9 } }"; block.Item.Example != want {
 		t.Errorf("the example is %s, want %s", block.Item.Example, want)
+	}
+	table.Fields[0].Entry[1].When = &schema.When{Setting: "mode", Not: "b"}
+	table.Fields[0].Entry[2].When = &schema.When{Setting: "mode", Not: "c"}
+	other, _ := New("policy/table", table).Schema().Field("capacity")
+	if want := "{ mode: { default: a }, top: { default: 9 }, level: { default: 7 } }"; other.Item.Example != want {
+		t.Errorf("the example is %s, want %s", other.Item.Example, want)
 	}
 	if len(block.Item.Fields) != 3 || block.Item.Fields[2].Required || block.Item.Fields[2].Item.When != nil {
 		t.Errorf("%+v", block.Item.Fields)

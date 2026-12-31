@@ -287,17 +287,17 @@ func TestABucketsSettings(t *testing.T) {
 		dev      m        // every value in dev
 		given    []string // what the module is told
 	}{
-		"nothing said": {m{}, nil, m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering"}, nil},
-		"its own": {m{"retention_policy": "keep", "storage_policy": "archive"}, nil, m{"retention." + days: "never", "retention." + versions: 7, "storage.class": "glacier-instant"},
+		"nothing said": {m{}, nil, m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering", "lock.mode": "disabled", "lock.days": nil}, nil},
+		"its own": {m{"retention_policy": "keep", "storage_policy": "archive"}, nil, m{"retention." + days: "never", "retention." + versions: 7, "storage.class": "glacier-instant", "lock.mode": "disabled", "lock.days": nil},
 			[]string{"retention." + days, "retention." + versions, "storage.class"}},
 		"an entry that leaves something out": {m{"retention_policy": "year"}, []parse.Definition{by(m{"default": "week"})},
-			m{"retention." + days: 365, "retention." + versions: 30, "storage.class": "intelligent-tiering"}, []string{"retention." + days}},
+			m{"retention." + days: 365, "retention." + versions: 30, "storage.class": "intelligent-tiering", "lock.mode": "disabled", "lock.days": nil}, []string{"retention." + days}},
 		"a default": {m{}, []parse.Definition{by(m{"default": "week"})},
-			m{"retention." + days: 7, "retention." + versions: 1, "storage.class": "intelligent-tiering"}, []string{"retention." + days, "retention." + versions}},
+			m{"retention." + days: 7, "retention." + versions: 1, "storage.class": "intelligent-tiering", "lock.mode": "disabled", "lock.days": nil}, []string{"retention." + days, "retention." + versions}},
 		"a default for another type": {m{}, []parse.Definition{by(m{"stage": "week"})},
-			m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering"}, nil},
+			m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering", "lock.mode": "disabled", "lock.days": nil}, nil},
 		"a default for some types": {m{}, []parse.Definition{by(m{"prod": "week"})},
-			m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering"}, []string{"retention." + days, "retention." + versions}},
+			m{"retention." + days: "never", "retention." + versions: 30, "storage.class": "intelligent-tiering", "lock.mode": "disabled", "lock.days": nil}, []string{"retention." + days, "retention." + versions}},
 		"folders": {m{"retention_policy": "keep", "folders": m{"a": m{"retention_policy": "week"}, "a/b": m{"retention_policy": "ninety-days"}, "ab": m{"retention_policy": "ninety-days"}}}, nil,
 			nil, []string{"folders.a." + days, "folders.a." + versions, "folders.a/b." + days, "folders.ab." + days, "retention." + days, "retention." + versions}},
 	} {
@@ -585,6 +585,7 @@ func TestFieldsThatNameAPolicysEntryEndInPolicy(t *testing.T) {
 			}
 		}
 		check(k.Schema().Fields)
+		check(k.Schema().ConnectionFields)
 	}
 }
 

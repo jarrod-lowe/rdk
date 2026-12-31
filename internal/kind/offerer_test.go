@@ -104,7 +104,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"deploy-tests":        {false, true},
 		"dynamodb-table":      {true, false},
 		"vector-bucket":       {true, false},
-		"http-api":            {true, false},
+		"http-api":            {true, true},
 		"s3-bucket":           {true, false},
 		"lambda":              {true, true},
 		"terraform":           {false, true},
@@ -115,6 +115,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"external-api":        {true, false},
 		"external-user-pool":  {true, false},
 		"queue":               {true, false},
+		"event-bus":           {false, false},
 		"secret":              {true, false},
 		"live-updates":        {true, false},
 	} {

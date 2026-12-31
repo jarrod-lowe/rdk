@@ -397,6 +397,7 @@ func TestWhoMayPassRoles(t *testing.T) {
 		statements := roleStatements(t, parseYAML(t, string(text)), "ApplyRole", byDefault(t, "acme", "dev"))
 		for _, pc := range []policyCase{
 			{"to Lambda", true, "iam:PassRole", ownRole + "acme-dev-api", to("lambda")},
+			{"to EventBridge", true, "iam:PassRole", ownRole + "acme-dev-api", to("events")},
 			{"to another service", c.any, "iam:PassRole", ownRole + "acme-dev-api", to("scheduler")},
 			{"another environment's", false, "iam:PassRole", strings.Replace(ownRole, "/dev/", "/prod/", 1) + "acme-prod-api", to("scheduler")},
 			{"someone else's", false, "iam:PassRole", "arn:aws:iam::111111111111:role/admin", to("scheduler")},

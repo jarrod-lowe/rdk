@@ -161,6 +161,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - read policy: `demo-dev-rdk-read`
   - deploy policy: `demo-dev-rdk-deploy`
   - web policy: `demo-dev-rdk-web`
+  - events policy: `demo-dev-rdk-events`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
@@ -173,6 +174,7 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - read policy: `demo-prod-rdk-read`
   - deploy policy: `demo-prod-rdk-deploy`
   - web policy: `demo-prod-rdk-web`
+  - events policy: `demo-prod-rdk-events`
   - bootstrap stack: `demo-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod/`
   - path of its SSM parameters: `/demo/prod/`
@@ -623,7 +625,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -714,8 +716,10 @@ instead, with an access token of the user pool that has the scope. **Anyone can 
 as open**, up to a limit of its own, and nobody is checked. `GET /openapi.json` is open too: it
 answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json` has too.
 The log says for each request when, which call, the answer's status, how long it took, the role
-and its session, or the ID of the person and of the app, and the address it came from. It has no path or
-query as sent, and no token.
+and its session, or the ID of the person and of the app, the address it came from and the host name
+that it was sent to. It has no path or query as sent, and no token.
+
+An API with a domain name answers at AWS's own address too, which its functions use.
 
 ### core API
 
