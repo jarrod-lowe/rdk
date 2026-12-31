@@ -906,14 +906,14 @@ Connected from:
 
 ### site (cdn)
 
+Connects to:
+
+- site-files (s3-bucket)
+
 Connected from:
 
 - logged-in (browser-tests)
 - pages (browser-tests)
-
-Uses values of:
-
-- site-files (s3-bucket): `name`, to serve its files
 
 Values used by:
 
@@ -921,13 +921,16 @@ Values used by:
 
 ### site-files (s3-bucket)
 
+Connected from:
+
+- site (cdn)
+
 Uses values of:
 
 - site (cdn): `arn`, to let that CDN, and no other, read the files
 
 Values used by:
 
-- site (cdn): `name`, to serve its files
 - web (typescript): `name`, for the pipeline to publish the app there
 
 ### web (typescript)

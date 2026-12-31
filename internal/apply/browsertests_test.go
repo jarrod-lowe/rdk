@@ -31,7 +31,7 @@ func siteFiles(more map[string]string) map[string]string {
 		"rdk/deployments/github.com/acme/web.yaml": "github: { repository_id: \"1\", owner_id: \"2\" }\naws: { accounts: { workloads: \"111111111111\" } }\n" +
 			"environments: { dev: { region: ap-southeast-2, alarm_topic: \"arn:aws:sns:ap-southeast-2:111111111111:rdk-alarms\" } }\n",
 		"rdk/files.yaml": "kind: s3-bucket\nname: files\ndescription: d\nserved_by: site\n",
-		"rdk/site.yaml":  "kind: cdn\nname: site\ndescription: d\nbucket: files\n",
+		"rdk/site.yaml":  "kind: cdn\nname: site\ndescription: d\nconnections: { files: [{}] }\n",
 		"rdk/pages.yaml": pagesYAML,
 	}
 	for name, text := range more {
@@ -155,7 +155,7 @@ func TestWhatBrowserTestsConnectTo(t *testing.T) {
 		"a name too long":    {map[string]string{"rdk/pages.yaml": strings.Replace(pagesYAML, "pages", strings.Repeat("a", 33), 1)}, diag.CodeStringTooLong, "32"},
 		"a name with a dash": {map[string]string{"rdk/pages.yaml": strings.Replace(pagesYAML, "name: pages", "name: pages-", 1)}, "", "pages-"},
 		"two sites": {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], admin: [{}] }"), "rdk/more.yaml": "kind: s3-bucket\nname: more\ndescription: d\nserved_by: admin\n",
-			"rdk/admin.yaml": "kind: cdn\nname: admin\ndescription: d\nbucket: more\n"}, diag.CodeConnectionKeyCollision, `"admin" and "site"`},
+			"rdk/admin.yaml": "kind: cdn\nname: admin\ndescription: d\nconnections: { more: [{}] }\n"}, diag.CodeConnectionKeyCollision, `"admin" and "site"`},
 		"a function": {map[string]string{"go.mod": "module example.com/x\n", "rdk/f.yaml": "kind: lambda\nname: f\ndescription: d\nconnections: { site: [{}] }\n"}, diag.CodeConnectionCapabilityMissing, "opens-site"},
 	} {
 		t.Run(name, func(t *testing.T) {

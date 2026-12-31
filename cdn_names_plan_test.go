@@ -154,8 +154,8 @@ type sitesProject struct {
 }
 
 const (
-	siteYAML  = "kind: cdn\nname: site\ndescription: The web app\nbucket: files\n"
-	siteName  = "connections: { main: [{ name: app }] }\n"
+	siteYAML  = "kind: cdn\nname: site\ndescription: The web app\nconnections:\n  files: [{}]\n"
+	siteName  = "  main: [{ name: app }]\n" // after siteYAML, which ends with its connections
 	loginName = "connections: { main: [{ name: login }] }\n"
 	loginYAML = "kind: user-pool\nname: people\ndescription: Everyone\nscopes: { api: Read }\nclients: { web: { description: d, return_to: [https://example.com/callback], log_out_to: [https://example.com/] } }\n"
 )

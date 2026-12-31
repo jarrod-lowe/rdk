@@ -464,3 +464,22 @@ func TestEffectsWithAnUnknownNameHaveNoMaximum(t *testing.T) {
 		t.Errorf("lengths = %+v, want %+v", got, want)
 	}
 }
+
+// A CDN can only read, and everything, so there is nothing to say. The bucket's policy lets it in (served_by), and
+// so the connection gives it nothing.
+func TestTheOfferToACDN(t *testing.T) {
+	all := New().Offers()
+	if len(all) != 2 || !reflect.DeepEqual(all[1], New().Offer()) {
+		t.Fatalf("%+v", all)
+	}
+	o := all[0]
+	if err := o.Validate(); err != nil || len(o.Settings) != 0 || o.Several || !slices.Equal(o.Requires, []offer.Capability{offer.ServesFiles}) {
+		t.Errorf("%+v, %v", o, err)
+	}
+	if got, err := New().Effects("files", nil, nil, []string{"acme-dev-files"}, []offer.Capability{offer.DomainName, offer.ServesFiles}); err != nil || len(got) != 0 {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if got := New().Edge(nil, map[string]any{}); got.Type != "serve" || got.Data != offer.DataToConsumer {
+		t.Errorf("%+v", got)
+	}
+}
