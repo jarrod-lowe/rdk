@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -274,6 +275,13 @@ func TestScriptKeepsTheTagsOfAZoneRight(t *testing.T) {
 				s["Outputs"] = []map[string]string{{"OutputKey": "ZoneId", "OutputValue": "ZMADE0"}, {"OutputKey": "ZoneVersion", "OutputValue": "2"}}
 			})
 		}},
+		"a newer template, and the tags of the stack itself": {spoil: func(w *world) {
+			w.stack(func(s map[string]any) {
+				s["Outputs"] = []map[string]string{{"OutputKey": "ZoneId", "OutputValue": "ZMADE0"}, {"OutputKey": "ZoneVersion", "OutputValue": "2"}}
+				s["Parameters"] = append(s["Parameters"].([]any), map[string]any{"ParameterKey": "FromLater", "ParameterValue": "kept"})
+				s["Tags"] = []map[string]string{{"Key": "team", "Value": "platform"}}
+			})
+		}, want: []string{"Somebody changed the tags of its stack"}, calls: []string{"update-stack"}},
 		"no protection": {spoil: func(w *world) { w.stack(func(s map[string]any) { s["EnableTerminationProtection"] = false }) }},
 	} {
 		t.Run(n, func(t *testing.T) {
@@ -300,6 +308,15 @@ func TestScriptKeepsTheTagsOfAZoneRight(t *testing.T) {
 			w.check("ap-southeast-2", c.more)
 			if n == "the tags of the stack itself" && !strings.Contains(jsonOf(t, w.stacks()["ap-southeast-2 "+testZoneStack]), "platform") {
 				t.Error("the stack lost a tag of the user's own")
+			}
+			if strings.HasPrefix(n, "a newer template") {
+				after := jsonOf(t, w.stacks()["ap-southeast-2 "+testZoneStack])
+				if !regexp.MustCompile(`"OutputValue": ?"2"`).MatchString(after) || strings.Contains(r.calls, "--template-body") {
+					t.Error("the stack got this older template")
+				}
+				if slices.Contains(c.calls, "update-stack") && !strings.Contains(after, `"kept"`) {
+					t.Error("the stack lost a parameter of the newer template")
+				}
 			}
 		})
 	}

@@ -197,6 +197,11 @@ check_managed_zone() {
   if [ "$version" -lt "$ZONE_VERSION" ]; then
     log "  Its stack is from an older version of rdk, so this run updates it."
     todo=update
+  elif [ "$todo" = update ] && [ "$version" -gt "$ZONE_VERSION" ]; then
+    todo=retag
+    # All that a newer template asks for, as it was.
+    printf '%s' "$doc" | jq '.Stacks[0].Parameters | map({ParameterKey, UsePreviousValue: true})' >"$PARAMS_DIR/$stack-same.json" ||
+      die "cannot write the parameters of the stack $stack"
   fi
   printf '%s' "$doc" | jq --arg project "$PROJECT" '[.Stacks[0].Tags // [] | .[] | select(.Key != "@TAG_PROJECT@" and (.Key | startswith("aws:") | not))] + [{Key: "@TAG_PROJECT@", Value: $project}]' >"$PARAMS_DIR/$stack-tags.json" ||
     die "cannot write the tags of the stack $stack"
@@ -253,7 +258,7 @@ make_managed_zones() {
         put_zone_id "$id" "$new"
         id=$new
         ;;
-      update) update_zone_stack "$domain" "$region" "$stack" ;;
+      update | retag) update_zone_stack "$domain" "$region" "$stack" "$todo" ;;
     esac
     zone_tags_right "$domain" "$region" "$stack" "$id" "$todo"
     MANAGED[i]="$domain $region $stack $id nothing"
@@ -291,15 +296,20 @@ make_zone() {
   log "$1: the zone is $ZONE_ID"
 }
 
-# update_zone_stack DOMAIN REGION STACK: gives the stack this template and its tags. It never replaces the
-# zone, as only another domain would, and that has a stack of its own.
+# update_zone_stack DOMAIN REGION STACK TODO: gives the stack this template and its tags, or with retag only
+# its tags, as a newer rdk made it. It never replaces the zone, as only another domain would, and that has a
+# stack of its own.
 update_zone_stack() {
-  local out
+  local out template=(--template-body "file://$PARAMS_DIR/dns-zone.yaml") parameters=$PARAMS_DIR/$3.json
   log ""
   log "$3: updating the stack of the zone $1 in $2"
-  zone_parameters_file "$1" "$3"
-  if ! out=$(aws cloudformation update-stack --region "$2" --stack-name "$3" --template-body "file://$PARAMS_DIR/dns-zone.yaml" \
-    --parameters "file://$PARAMS_DIR/$3.json" --tags "file://$PARAMS_DIR/$3-tags.json" --output json 2>&1); then
+  if [ "$4" = retag ]; then
+    template=(--use-previous-template) parameters=$PARAMS_DIR/$3-same.json
+  else
+    zone_parameters_file "$1" "$3"
+  fi
+  if ! out=$(aws cloudformation update-stack --region "$2" --stack-name "$3" "${template[@]}" \
+    --parameters "file://$parameters" --tags "file://$PARAMS_DIR/$3-tags.json" --output json 2>&1); then
     case $out in
       *"No updates are to be performed"*) return 0 ;;
     esac

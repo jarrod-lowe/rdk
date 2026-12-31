@@ -78,7 +78,17 @@ case $service in
     jq --arg k "$key" --arg i "$new" --arg a "$arn" --slurpfile p "${file#file://}" --argjson t "$(tags_of "$(option --tags "$@")")" \
       '.[$k] = {StackId: $a, StackStatus: "CREATE_COMPLETE", Parameters: $p[0], Tags: $t, Outputs: [{OutputKey: "ZoneId", OutputValue: $i}, {OutputKey: "ZoneVersion", OutputValue: "1"}]}' "$stacks" | save "$stacks"
     ;;
-  "cloudformation update-stack") jq --arg k "$key" --argjson t "$(tags_of "$(option --tags "$@")")" '.[$k] |= (.Tags = $t | .StackStatus = "UPDATE_COMPLETE" | (.Outputs[] | select(.OutputKey == "ZoneVersion")).OutputValue = "1")' "$stacks" | save "$stacks" ;;
+  "cloudformation update-stack")
+    parameters=$(option --parameters "$@")
+    version=1 # the template of this rdk
+    case " $* " in *" --use-previous-template "*) version='' ;; esac
+    # shellcheck disable=SC2016 # it is jq's
+    jq --arg k "$key" --argjson t "$(tags_of "$(option --tags "$@")")" --slurpfile p "${parameters#file://}" --arg v "$version" \
+      '.[$k] |= ((.Parameters | map({key: .ParameterKey, value: .ParameterValue}) | from_entries) as $old
+        | .Parameters = [$p[0][] | if .UsePreviousValue then {ParameterKey, ParameterValue: $old[.ParameterKey]} else . end]
+        | .Tags = $t | .StackStatus = "UPDATE_COMPLETE"
+        | if $v == "" then . else (.Outputs[] | select(.OutputKey == "ZoneVersion")).OutputValue = $v end)' "$stacks" | save "$stacks"
+    ;;
   "cloudformation update-termination-protection") jq --arg k "$key" '.[$k].EnableTerminationProtection = true' "$stacks" | save "$stacks" ;;
   "cloudformation wait") jq -e --arg k "$key" 'has($k)' "$stacks" >/dev/null || { echo "Waiter StackCreateComplete failed" >&2 && exit 255; } ;;
   *) echo "zones-world: $*" >&2 && exit 9 ;;
