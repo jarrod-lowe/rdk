@@ -25,6 +25,9 @@ type Class struct {
 	File        string // the policy that has it
 	// Shared says which shared policy that is (DD-79). It is empty for the project's own.
 	Shared settings.Shared
+	// CanBecome is what it names itself. Upgrades follow on from those: see Table.canBecome.
+	CanBecome   []string
+	MayBePublic bool
 }
 
 // Resource is a definition whose kind handles data.
@@ -138,7 +141,7 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 		}
 		class, _ := d.Attrs[schema.DataClassification].(string)
 		if _, known := t.classes[class]; class != "" && !known {
-			ds = append(ds, t.unknown(d, class))
+			ds = append(ds, t.unknown(d.File, schema.Place{Field: schema.DataClassification}, class))
 		}
 		t.resources = append(t.resources, Resource{Name: d.Name, Kind: d.Kind, File: d.File, Class: class})
 	}
@@ -188,15 +191,15 @@ func (t Table) theKnown() string {
 	return "the classifications are " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
-func (t Table) unknown(d parse.Definition, class string) diag.Diagnostic {
-	out := diag.Diagnostic{Code: diag.CodePolicyEntryUnknown, File: d.File, Field: schema.DataClassification}
+func (t Table) unknown(file string, at schema.Place, class string) diag.Diagnostic {
+	out := diag.Diagnostic{Code: diag.CodePolicyEntryUnknown, File: file, At: at.Line, Field: at.Field}
 	if !t.Any() {
-		out.Summary = fmt.Sprintf("%q is %q, and the project has no data classifications", schema.DataClassification, class)
+		out.Summary = fmt.Sprintf("%q is %q, and the project has no data classifications", at.Field, class)
 		out.Hint = "remove it, or say what the classifications are, in a file such as our-data.yaml beside this one:\n" +
 			"kind: " + policy.DataClassification + "\nname: our-data\ndescription: The data that this project handles\n" + policy.ClassificationExample
 		return out
 	}
-	out.Summary = fmt.Sprintf("%q is %q, which no %s defines", schema.DataClassification, class, policy.DataClassification)
+	out.Summary = fmt.Sprintf("%q is %q, which no %s defines", at.Field, class, policy.DataClassification)
 	if near, ok := parse.Nearest(class, slices.Sorted(maps.Keys(t.classes))); ok {
 		out.Summary += fmt.Sprintf("; did you mean %q?", near)
 	}
@@ -220,11 +223,14 @@ func (t Table) readClasses(defs []parse.Definition) []diag.Diagnostic {
 			}
 			first[name] = d
 			class, _ := classes[name].(map[string]any)
-			description, _ := class["description"].(string)
-			t.classes[name] = Class{Name: name, Description: description, File: d.File, Shared: settings.SharedOf(d)}
+			c := Class{Name: name, File: d.File, Shared: settings.SharedOf(d)}
+			c.Description, _ = class["description"].(string)
+			c.CanBecome, _ = class[policy.CanBecomeField].([]string)
+			c.MayBePublic, _ = class[policy.MayBePublicField].(bool)
+			t.classes[name] = c
 		}
 	}
-	return ds
+	return append(ds, t.checkUpgrades(first)...)
 }
 
 // CheckShared checks the classifications and levels of one source by themselves, as nobody knows what a
@@ -291,18 +297,20 @@ func (t *Table) readLevels(defs, sources []parse.Definition) []diag.Diagnostic {
 	return ds
 }
 
+// width is larger for a narrower scope.
+func (l Level) width() int {
+	switch {
+	case l.Resource != "":
+		return 2
+	case l.Kind != "":
+		return 1
+	}
+	return 0
+}
+
 // byWidth sorts from the widest to the narrowest. No two levels that hold have the same scope.
 func byWidth(a, b Level) int {
-	width := func(l Level) int {
-		switch {
-		case l.Resource != "":
-			return 2
-		case l.Kind != "":
-			return 1
-		}
-		return 0
-	}
-	return cmp.Or(cmp.Compare(width(a), width(b)), strings.Compare(a.Kind+a.Resource, b.Kind+b.Resource), strings.Compare(a.Finding.Name, b.Finding.Name))
+	return cmp.Or(cmp.Compare(a.width(), b.width()), strings.Compare(a.Kind+a.Resource, b.Kind+b.Resource), strings.Compare(a.Finding.Name, b.Finding.Name))
 }
 
 // levelsIn collects the levels of the project's own policies, or of those of one source. It refuses one that
@@ -407,7 +415,7 @@ func (t Table) unused(l Level, defs []parse.Definition) (problem, hint string) {
 		if r.Name != l.Resource {
 			continue
 		}
-		if r.Class != "" { // not_classified is the only finding so far
+		if r.Class != "" { // not_classified is the only finding that can have an exception
 			return fmt.Sprintf("%q has the classification %s", r.Name, r.Class), "remove the exception"
 		}
 		return "", ""

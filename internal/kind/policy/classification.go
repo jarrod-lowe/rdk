@@ -25,6 +25,12 @@ const (
 	ExceptionsField      = "exceptions"
 )
 
+// The rules of a classification.
+const (
+	CanBecomeField   = "can_become"
+	MayBePublicField = "may_be_public"
+)
+
 // The fields of an exception.
 const (
 	ExceptionResource = "resource"
@@ -49,15 +55,31 @@ type Finding struct {
 	Name        string // as a policy has it
 	Default     string // its level where no policy says
 	Description string
+	// Instead is what to do in place of an exception for one resource, for a finding that can have none.
+	Instead string
 }
 
 // NotClassified is the finding for what handles data and has no classification.
 const NotClassified = "not_classified"
 
+// The findings about data that goes from one definition to another, or to everyone.
+const (
+	NotAllowed     = "not_allowed"
+	Upgraded       = "upgraded"
+	OpenToEveryone = "open_to_everyone"
+)
+
+// aStatement is where to accept one case of the findings about where data goes. An exception would be for the
+// connections that somebody adds later, too.
+const aStatement = "say which data goes there instead, with " + schema.DataClassification + " and " + schema.LoweredFrom + " on the connection or in the API's document"
+
 // Findings are all that there are. Each has a check, and a code for which diag.HasLevel holds. One without
 // a check is not here, as a policy could then set a level for nothing.
 var Findings = []Finding{
-	{NotClassified, LevelError, "Something that handles data has no classification, and the project has some."},
+	{NotClassified, LevelError, "Something that handles data has no classification, and the project has some.", ""},
+	{NotAllowed, LevelError, "Data goes to a classification that it cannot become.", aStatement},
+	{Upgraded, LevelWarning, "Data is kept under a higher classification.", "say which data goes there instead, with " + schema.DataClassification + " on the connection, or set the level for a kind"},
+	{OpenToEveryone, LevelError, "Something that may not be public is there for everyone, with no login.", "give what is public a classification with " + MayBePublicField + ", or for a call, " + aStatement},
 }
 
 func findingNames() []string {
@@ -100,7 +122,7 @@ func (ClassificationKind) Name() string { return DataClassification }
 // Schema returns the field metadata.
 func (ClassificationKind) Schema() schema.Kind {
 	exceptionFinding := schema.Field{Name: ExceptionFinding, Type: schema.StringType, Required: true, Choices: findingNames(),
-		Description: "Which finding.", Example: NotClassified}
+		Description: "Which finding. It is " + NotClassified + ", as an exception for any other would be for later connections too: a statement on the connection is the way.", Example: NotClassified}
 	exceptionLevel := levelField(ExceptionLevel, "What it is for this resource: an error, a warning, or nothing at all.")
 	exceptionLevel.Required = true
 	const exception = "{ resource: scratch, finding: not_classified, level: ignore, reason: Only made-up data for trying things out }"
@@ -135,7 +157,7 @@ func (ClassificationKind) Schema() schema.Kind {
 				Example:     "[" + exception + "]",
 				Item: &schema.Field{Type: schema.ObjectType, Description: "One exception.", Example: exception,
 					Fields: []schema.Field{
-						{Name: ExceptionResource, Type: schema.IdentifierType, Required: true,
+						{Name: ExceptionResource, Type: schema.IdentifierType, Link: schema.LinkNoData, Required: true,
 							Description: "The name of the resource.", Example: "scratch"},
 						exceptionFinding,
 						exceptionLevel,
@@ -152,6 +174,13 @@ func classificationFields() []schema.Field {
 	return []schema.Field{
 		{Name: "description", Type: schema.StringType, Required: true,
 			Description: "What data this is.", Example: "Mail and addresses"},
+		{Name: CanBecomeField, Type: schema.ListType, Unique: true, NotEmpty: true,
+			Description: "The classifications that this data may be upgraded to, such as when a function that handles protected data gets it. Upgrades follow on through others. Without it, the data stays what it is.",
+			Example:     "[protected]",
+			Item: &schema.Field{Type: schema.StringType, Pattern: classificationPattern, PatternHint: classificationHint,
+				Description: "The name of a classification.", Example: "protected"}},
+		{Name: MayBePublicField, Type: schema.BoolType,
+			Description: "Whether everyone may get this data, with no login. The default is false.", Example: "true"},
 	}
 }
 
@@ -174,6 +203,13 @@ func validateClassification(attrs map[string]any) *schema.FieldError {
 	}
 	exceptions, _ := attrs[ExceptionsField].([]map[string]any)
 	for i, e := range exceptions {
+		for _, f := range Findings {
+			if e[ExceptionFinding] == f.Name && f.Instead != "" {
+				field := fmt.Sprintf("%s[%d].%s", ExceptionsField, i, ExceptionFinding)
+				return &schema.FieldError{Code: diag.CodeFindingNoException, Field: field,
+					Summary: fmt.Sprintf("%q is %s, which cannot have an exception, as that would be for later connections too", field, f.Name), Hint: f.Instead}
+			}
+		}
 		field := fmt.Sprintf("%s[%d].%s", ExceptionsField, i, ExceptionReason)
 		text, _ := e[ExceptionReason].(string)
 		bad := func(problem, hint string) *schema.FieldError {
@@ -199,4 +235,4 @@ func validateClassification(attrs map[string]any) *schema.FieldError {
 }
 
 // ClassificationExample is a block of classifications to copy, for a hint.
-const ClassificationExample = "classifications:\n  internal: { description: IDs and counts that identify nobody }\n  protected: { description: Mail and addresses }"
+const ClassificationExample = "classifications:\n  internal: { description: IDs and counts that identify nobody, can_become: [protected] }\n  protected: { description: Mail and addresses }"

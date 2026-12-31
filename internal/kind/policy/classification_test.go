@@ -12,6 +12,9 @@ func TestWhatADataClassificationPolicyMaySay(t *testing.T) {
 	because := func(reason string) m {
 		return m{"exceptions": []m{{"resource": "a", "finding": "not_classified", "level": "ignore", "reason": reason}}}
 	}
+	of := func(finding string) m {
+		return m{"exceptions": []m{{"resource": "a", "finding": finding, "level": "ignore", "reason": "Only made-up data is here"}}}
+	}
 	for name, tc := range map[string]struct {
 		attrs       m
 		code, field string
@@ -28,6 +31,9 @@ func TestWhatADataClassificationPolicyMaySay(t *testing.T) {
 		"a level alone":          {m{"findings": m{"not_classified": "warning"}}, "", ""},
 		"a level for a kind":     {m{"findings_by_kind": m{"cdn": m{"not_classified": "warning"}}}, "", ""},
 		"an exception by itself": {because("Only made-up data is here"), "", ""},
+		"one for a connection":   {of("not_allowed"), diag.CodeFindingNoException, "exceptions[0].finding"},
+		"one for keeping":        {of("upgraded"), diag.CodeFindingNoException, "exceptions[0].finding"},
+		"one for everyone":       {of("open_to_everyone"), diag.CodeFindingNoException, "exceptions[0].finding"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fe := NewClassification().Schema().Validate(tc.attrs)
