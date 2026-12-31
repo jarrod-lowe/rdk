@@ -4085,7 +4085,7 @@ project would carry it for something that few ever do.
 
 **Residual risk / still open.**
 
-- **Not tried in AWS yet.** The design lists what the live test has to show.
+- **The live test passed on 2027-01-01**, with the roles as they are here. The design has the results. Not tried: a zone shared by environments in two Regions, and the pipeline on GitHub.
 - **A person sets the NS record above.** rdk doing that, and DNSSEC, are in the [backlog](backlog.md#domain-names-what-is-left).
 - **If the tags are gone and the stack's Region is no longer one of the project's,** the script can't find the stack, and stops. A person puts `rdk:zone-stack` back.
 - **An answer of some of the zone's servers is enough** to count as connected.

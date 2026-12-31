@@ -1,6 +1,6 @@
 # W7 part 2: zones that rdk makes (DD-77)
 
-**Status:** approved on 31 December 2026 and built. Not tried in AWS yet: see [the live test](#the-live-test). **[M]** marks what was measured in earlier live tests, **[D]** what AWS documents, and **[G]** a guess.
+**Status:** approved on 31 December 2026 and built. It [passed its live test](#the-live-test) on 1 January 2027. **[M]** marks what was measured in live tests, **[D]** what AWS documents, and **[G]** a guess.
 
 It is part 2 of [domain names](2026-12-30-domain-names-design.md) (DD-55).
 
@@ -112,18 +112,24 @@ The login name `login.test.example.com` still needs an A record at `test.example
 
 ## The live test
 
-An API with a name, in an account for tests. The owner of a real domain adds and removes one NS record. It has to show that:
+An API with a name, in an account for tests. The owner of a real domain adds and removes one NS record. It showed that:
 
 1. `bootstrap.sh` makes the zone, with the tags above on the zone and the stack. A second run changes nothing.
 2. The deployment stops before the NS record is there, and works after it, without another bootstrap.
-3. A second environment, in another Region, shares the zone, and its tags stay.
+3. A second environment shares the zone, and its tags stay.
 4. Tags that somebody changed or took away are put right, on the zone and on the stack, and others stay.
 5. It refuses a zone of that name that it didn't make.
 6. The roles can't delete the zone, or change its NS record or its tags.
 7. Deleting the stack leaves the zone, and the next run stops.
 8. Changes to `route53` and to `none` leave the zone as it was, and the script lists it as unused.
 
-**About US$0.60 [G]**, nearly all of it AWS Config's records: 171 changes cost US$0.57 last time [M]. The zone is free if it is gone within 12 hours.
+**Passed on 1 January 2027**, all 121 checks of the test proper, with the real roles. Measured:
+
+- The first deployment after the NS record took 116 seconds, with the certificate, and the name answered 1.4 seconds later.
+- A changed tag on the stack makes CloudFormation write the stack's tags on the zone too. Those of rdk stay right.
+- When making a stack failed after AWS had made the zone, the zone went with it.
+
+**Not tried:** environments in two Regions with one zone, as only one Region of the test account has rdk's state bucket; another state profile or version of rdk; and the pipeline on GitHub. rdk's own tests have the first two.
 
 [policy]: https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-deletionpolicy.html
 [delete]: https://docs.aws.amazon.com/Route53/latest/APIReference/API_DeleteHostedZone.html
