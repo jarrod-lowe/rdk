@@ -216,7 +216,7 @@ func TestAccessIsCheckedAgainstTheEnvironments(t *testing.T) {
 	statement := func(resource string) string {
 		return "access: { x: { description: d, statements: [{ Effect: Allow, Action: \"sns:Publish\", Resource: \"" + resource + "\" }] } }\n"
 	}
-	res, err := Run(rawRepo(t, "", accessRepo("", statement("arn:aws:sns:*:*:demo-dev-x"))), "v")
+	res, err := Run(rawRepo(t, "", map[string]string{"rdk/nightly.yaml": rawText + statement("arn:aws:sns:*:*:demo-dev-x")}), "v")
 	if err != nil {
 		t.Fatal(err)
 	}
