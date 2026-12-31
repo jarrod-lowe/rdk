@@ -1714,8 +1714,10 @@ take messages.
 - **A workflow that is started by hand publishes a release** (`.github/workflows/release.yml`; *amended:* there was to be
   none). It checks that the version is new, runs CI's tests on the commit, and publishes the tag and the release in one
   call, so that neither is there without the other. It then installs the version from Go's proxy and upgrades projects of
-  the last release to it. Before it publishes, it does the same with the commit, as nothing can be corrected afterwards. It releases only the commit that `main`
-  is at, and only if that is not the last release already. The last release is read from the tags, so nothing has to be
+  the last release to it. Before it publishes, it does the same with the commit, as nothing can be corrected afterwards. It releases the commit that `main`
+  was at when it was started, and only if the last release does not have that already. *Amended (2026-12-31):* it stopped if
+  anything was merged while it ran. Now that is left for the next release. It still stops if `.github/workflows` has
+  changed on `main` since, as GitHub refuses a workflow's token such a release, whatever its permissions. The last release is read from the tags, so nothing has to be
   raised by hand in between. The upgrade test in CI may start from an older one, and then the workflow warns.
 - **v0.x promises no more than that.** A version may need a bootstrap or an edit of the definitions.
 - **Pinned defaults (DD-7) are not built, and that is accepted for v0.x.** So an upgrade can change what is deployed. The
