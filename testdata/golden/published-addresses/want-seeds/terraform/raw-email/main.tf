@@ -15,14 +15,14 @@
 #   "${var.rdk.parameter_path}settings/limit". Terraform can read back only plain
 #   ones, in a path that a statement with ssm:GetParameter names. Never make a
 #   SecureString: every later plan stops, until someone deletes it by hand.
-# - It may create functions, log groups, buckets, tables, HTTP APIs and roles for functions. Ask for
-#   other services under permissions in rdk/raw-email.yaml.
+# - It may create functions, log groups, buckets, vector buckets, tables, HTTP APIs and roles for functions.
+#   Ask for other services under permissions in rdk/raw-email.yaml.
 # - Give every route of an API an authorization_type: "AWS_IAM", or "JWT" with an authorizer and
 #   authorization_scopes. Without one it is NONE, which is open to everybody, and nothing in AWS or
 #   rdk stops that. For "CUSTOM", ask for apigateway:POST, PATCH and DELETE on the routes, under
 #   permissions too.
-# - A role made here may itself use only logs, traces, buckets, tables and HTTP APIs. Ask for more, for
-#   it and for functions that use this module, under access in the same file.
+# - A role made here may itself use only logs, traces, buckets, vector buckets, tables and HTTP APIs. Ask for
+#   more, for it and for functions that use this module, under access in the same file.
 #
 # Only the AWS provider can be used, at the version rdk pins. The bootstrap README
 # in rdk-managed/ says what the deploy role may do.

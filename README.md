@@ -64,7 +64,7 @@ is empty, make one, with a `README.md` for example, and push it.
 
    [Write a function](#write-a-function) adds one that uses the bucket.
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
-   region of `dev`. A function, an API or a queue also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
+   region of `dev`. A function, an API, a queue or a CDN also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
    needed too. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, commit everything, and push the branch.
 5. **Before you open the pull request**, an administrator of each AWS account prepares it,
@@ -230,7 +230,7 @@ Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in
 `RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`.
 
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
-whoever can view the function in AWS sees them.
+whoever can view the function in AWS sees them. For those there is [`kind: secret`](#keep-a-secret).
 
 ## Sizes and defaults
 
@@ -444,7 +444,7 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
   as that is what ends it in the folder's name.
 - **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
 - **A bucket's `folder` can hold a value, and so can the `rows` of a table**, as [below](#let-each-caller-reach-only-their-own-rows). An `ai-model` that the function connects to is in every limit
-  already, so do not name it.
+  already, so do not name it. Nor name a `secret`: the function reads it [in another way](#read-it-in-a-function).
 
 This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
@@ -556,6 +556,8 @@ served_by: site
 A CDN is on CloudFront's Free plan, which costs nothing however many visitors come. AWS may slow it down after 1 million requests or 100 GB in
 a month. S3 still charges for files that are not in the cache, so a firewall refuses an address that asks for more than 2,000 in 5
 minutes (`requests_per_address`).
+
+Its [alarm](#know-when-something-goes-wrong) costs under US$1 a month in each environment, on either plan.
 
 **AWS allows three Free plans in an account**, for all its projects together, and none while the account is on the AWS Free Tier. A deployment that needs one
 more fails, and a new site stays closed. **But its CDN and firewall then exist, and are charged by use**, about US$6 a month or more. Choose the other way
@@ -773,6 +775,90 @@ the table's capacity or ceilings, it fails and changes neither, so deploy one fi
 rdk's roles go by a table's tags, and DynamoDB counts those only where access control by tag is on. It is on in most
 accounts. Where it is not, the deployment gets `AccessDenied` for `dynamodb:CreateTable`. An administrator turns it on
 in the DynamoDB console, for each region: **Settings**, then **Attribute-based access control**, then **Enable**.
+
+## Search by meaning
+
+An S3 vector bucket keeps vectors: lists of numbers that an AI model makes from a text or a picture. Things that mean much the
+same have vectors that are close, so a search finds them without the same words. `rdk/search.yaml` is all that a bucket needs:
+
+```yaml
+kind: vector-bucket
+name: search
+description: Finds notes by their meaning
+```
+
+The vectors are in indexes, and your functions make those. This is `rdk/index-notes.yaml`:
+
+```yaml
+kind: lambda
+name: index-notes
+description: Makes the index of each person's notes, and fills it
+input: { type: NoteChanged }
+output: { type: NoteIndexed }
+connections:
+  search:
+    - { profile: make-indexes }
+    - { profile: fill }
+```
+
+There is no default, so each entry says its `profile`:
+
+| Profile | What the function may do |
+| --- | --- |
+| `search` | Search an index, and read and list its vectors |
+| `fill` | Add, replace and remove vectors, but not read them |
+| `make-indexes` | Make an index, and change which of its fields are for text search |
+| `delete-indexes` | Delete an index, with all its vectors |
+| `list-indexes` | See the names of all indexes in the bucket |
+
+- **`index` holds a profile to some indexes:** `index: notes` is that one, and `index: "notes-*"` is each whose name starts so. A `*`
+  can only be at the end. Without `index` the profile is for every index. `list-indexes` cannot have it, as AWS cannot limit that to some.
+- The function gets the bucket's name in `SEARCH_VECTOR_BUCKET_NAME`, and its ARN in `SEARCH_VECTOR_BUCKET_ARN`.
+- **Choose an index's settings with care.** Its name, the size of its vectors, the distance measure and which fields are not for filters cannot
+  be changed after it is made. For other settings, make a new index, fill it, and then search that one.
+- **A search with a filter also needs to read vectors**, and so does one that returns what is stored with them. `search` allows that, and `fill` does not.
+- **Keep what the vectors were made from**, such as the notes. AWS has no backups of vectors, so you can only make them again.
+- **Do not give an index tags.** AWS then asks for a permission that no function has, and refuses to make it.
+- **For some seconds after a deployment** AWS may refuse a function what is new. Try again, a few times. What you took away can work for some minutes more:
+  in a test, now and then for about seven.
+- **Terraform does not know the indexes**, so a deployment neither changes nor deletes one.
+- AWS charges for what is stored, written and searched.
+
+### Let each caller search only their own index
+
+`limits` work for `index` as they do for a bucket's `folder`. Here each person has an index, whose name is their ID. This is
+`rdk/search-notes.yaml`:
+
+```yaml
+kind: lambda
+name: search-notes
+description: Searches the caller's own notes
+input: { aws: APIGatewayV2HTTPRequest }
+output: { aws: APIGatewayV2HTTPResponse }
+connections:
+  search: [{ profile: search }]
+limits:
+  own-index:
+    description: The caller's own index
+    values:
+      user: { from: token.sub }
+    allow:
+      search: [{ profile: search, index: "${user}" }]
+```
+
+- **An ID cannot contain a character that is right beside its `${…}`**, or the caller gets a 403. With `index: "notes-${user}"` that is a `-`, which the IDs of
+  Cognito have. With `"${user}"` alone they are fine.
+- **An index's name has 3 to 63 characters:** `a` to `z` in small letters, digits, `.` and `-`, with a letter or a digit at each end. For IDs with
+  others, such as capital letters, no index can have that name.
+- **A limit cannot have `list-indexes`**, which would show each caller the names of everyone's indexes.
+
+### Delete a vector bucket
+
+AWS refuses to delete a vector bucket that has an index. If you remove or rename a definition, the deployment fails, and the bucket
+stays with its vectors. The plan in the pull request warns of it. To delete one and all of its vectors:
+
+1. Delete its indexes, in the S3 console or by a function with `delete-indexes`. Make sure that no function makes them again.
+2. Remove the definition, and what connects to it, and deploy.
 
 ## Give functions an API
 
@@ -1578,7 +1664,8 @@ clients:
 - **No app that people use has a secret.** The app logs in with a code and PKCE. The tests after a deployment can have
   [a login of their own](#let-the-tests-log-in).
 - **An access token is good for 15 minutes.** A refresh token works once, and gives the app the next one.
-- **Rename nothing once people have passkeys.** A passkey belongs to the login address, which has the names of the
+- **Rename nothing once people have passkeys.** A passkey belongs to the login address. Without
+  [a name of your own](#log-in-at-a-name-of-your-own), that has the names of the
   project, the environment and the pool: `https://notes-prod-people.auth.<region>.amazoncognito.com`. With another name,
   every passkey is useless.
   - **A new name for the pool** is stopped by the pipeline while the pool has deletion protection.
@@ -1586,8 +1673,71 @@ clients:
   - **A new name for an environment is not stopped.** The new environment starts empty, with a new pool that has no
     people in it. The old environment stays in AWS with its pool, and nothing manages it.
 
-Cognito refuses `aws`, `amazon` and `cognito` anywhere in that address, and it has at most 63 characters before `.auth`.
+Every pool has that address, also beside a name of its own. Cognito refuses `aws`, `amazon` and `cognito` anywhere in it, and it has at most 63 characters before `.auth`.
 All customers of AWS in a Region share these addresses, so the deployment fails if somebody else has yours.
+
+### Log in at a name of your own
+
+People can log in at `login.example.com` in place of Cognito's address. A zone holds the domain. This is `rdk/public.yaml`:
+
+```yaml
+kind: dns-zone
+name: public
+description: Where our names live
+```
+
+The pool asks it for a name, in `rdk/people.yaml`:
+
+```yaml
+connections:
+  public: [{ name: login }]
+```
+
+The deployment file says what the zone is in each environment. A new `dns-zone` needs an entry in every one:
+
+```yaml
+environments:
+  dev:
+    region: ap-southeast-2
+    dns_zones:
+      public: { type: none }
+  test:
+    region: ap-southeast-2
+    dns_zones:
+      public: { type: route53, domain: test.example.com }
+  prod:
+    region: ap-southeast-2
+    dns_zones:
+      public:
+        type: by-role
+        domain: example.com
+        read_role: arn:aws:iam::111122223333:role/dns-read
+        write_role: arn:aws:iam::111122223333:role/dns-write
+```
+
+| Type | What it is | What it needs |
+| --- | --- | --- |
+| `route53` | A public zone of Route 53 in the environment's own account | `domain`. `zone_id` too, if the account has several zones of that name |
+| `by-role` | A zone of Route 53 that is reached through two roles, usually in another account | `domain`, `read_role` and `write_role`. `zone_id` too, if you made the roles yourself |
+| `none` | No domain. Cognito's address stays, and `rdk apply` says so each time | Nothing |
+
+- **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
+  does not fit, add `names: { login: signin.example.com }` to the zone's entry.
+- **rdk makes the certificate, the record that proves it, and the address record.** It never makes, changes or deletes the zone.
+- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. Add
+  one yourself.
+- **Choose the name before people have passkeys.** A passkey made at one address does not work at another. Cognito's address goes
+  on working beside the new name, for passwords.
+- **A record that exists already is never taken over.** The deployment stops. Find out whose it is, as another project may use it, and
+  choose another name if so.
+- **The plan uses the `read_role`, and a deployment the `write_role`,** so they cannot be the same role. Terraform asks for a session with
+  the write role that can change only this environment's names.
+- **A name can be used once,** and none can be inside another, such as `a.login.example.com` beside `login.example.com`.
+- **To change or remove a name,** change the files and run `rdk apply`. An administrator then runs `bootstrap.sh`, and `dns-roles.sh` too for
+  `by-role`, which let the pipeline use the new name, and the old one while it has a record. Deploy, and run them
+  again to drop the old name. While the pool has deletion protection the pipeline stops such a change, as people's passkeys go with the name.
+- **To remove a zone,** first remove the connections to it, and deploy. Then remove its definition, and its entries in the deployment
+  file. The other order fails, as Terraform needs the zone to delete the records in it.
 
 ### What each app has to do
 
@@ -1621,7 +1771,7 @@ The function gets these variables, with the values of the environment that it is
 | Variable | What it is |
 | --- | --- |
 | `PEOPLE_ISSUER` | Who the pool's tokens are from |
-| `PEOPLE_LOGIN_URL` | The address of the login pages, with no slash after it |
+| `PEOPLE_LOGIN_URL` | The address of the login pages, with no slash after it. It is the pool's [own name](#log-in-at-a-name-of-your-own) if it has one |
 | `PEOPLE_WEB_CLIENT_ID`, `PEOPLE_CLI_CLIENT_ID` | The ID of each app that you named |
 | `PEOPLE_WEB_SCOPES`, `PEOPLE_CLI_SCOPES` | The scopes that the app can ask for, as it sends them at a login: `openid notes/api` |
 
@@ -2004,7 +2154,7 @@ test("my threads are there", async ({ page, login }) => {
 - **The app has to log in with a code and PKCE** (S256), as Cognito asks of an app without a secret. rdk checks what Cognito would. If it refuses something, the log says what.
 - **The access token is that of the test login.** It has its scopes, whatever the app asks for, and belongs to an app and not to a person. The API gets the same `Login` as from
   [the other tests](#let-the-tests-log-in).
-- **The ID token has no signature,** and no name or email address. An app that checks the signature cannot be tested in this way.
+- **The ID token is made up by rdk.** It looks like Cognito's, so the usual login libraries take it, but its signature proves nothing. It has no name or email address. An app that checks the signature refuses it, and cannot be tested in this way.
 - **These are not tested:** Cognito's own pages, passkeys, and whether the app's `return_to` and `log_out_to` are right. Look at those yourself after a change.
 - **A test that asks for `login` is skipped where test logins are off,** as in production by default. The others run.
 - **The token is in the container for the tests, and good for 15 minutes.** The AWS login that gets it is not in there. rdk takes the token out of all that comes out of the container. Print it nowhere all the
@@ -2101,9 +2251,159 @@ model's ID.
 - **A function with `limits` can use its models with the credentials of any limit**, and no limit names them. A
   model is the same for every caller, so do not write in `limits` who may use it: check that in the code.
 
+## Keep a secret
+
+A signing key, or the key of another company's API, belongs in no repository. `rdk/push-key.yaml` describes one, and
+[a function](#write-a-function), in `rdk/notify.yaml`, lists it in `connections`:
+
+```yaml
+kind: secret
+name: push-key
+description: Signs the notifications to phones
+```
+
+```yaml
+kind: lambda
+name: notify
+description: Sends notifications
+input: { type: Notification }
+output: { type: Receipt }
+connections:
+  push-key: [{}]
+```
+
+The deployment makes an empty secret in AWS Secrets Manager, in each environment. Then an administrator of the account gives it its
+value, on their own computer, in a checkout of the repository:
+
+```sh
+rdk-managed/pipeline/secret.sh set test push-key
+```
+
+It asks for the value, and does not show it. That is for one line. A value of several lines, or a long one, has to come from a pipe:
+
+```sh
+rdk-managed/pipeline/secret.sh set test push-key < key.pem
+```
+
+- **rdk never has the value.** It is not in the repository, in Terraform's state or a plan, or in a log of the pipeline. The two deploy roles
+  cannot read or replace it.
+- **Each environment has a value of its own.** Until it has one, the pipeline warns after every deployment, with the command to run.
+- **The script uses the AWS login that is active,** which has to be for the environment's account. It drops the line breaks at the end of a value, and
+  keeps all else. A value is text of up to 65,536 bytes, without Windows line breaks. Turn anything else into text first, for example with base64.
+- **Only a `lambda` can read a secret,** and only the secrets that it connects to. Tests after a deployment, modules of your own and other
+  projects cannot.
+- **`secret.sh status test push-key`** says whether there is a value, and since when. No command shows one.
+- **A secret costs US$0.40 a month in each environment,** and US$0.05 for each 10,000 reads (Sydney, December 2026). A function that is busy
+  all month reads it for about US$0.09.
+
+This is for secrets in Secrets Manager only. Those in SSM Parameter Store are something else, which rdk has no kind for yet.
+
+### Read it in a function
+
+rdk makes a package for each function, with one Go function for each secret. This signs messages, and checks signatures, in
+`handlers/notify/signature.go`:
+
+```go
+package notify
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"errors"
+
+	"github.com/acme/notes/rdk-managed/lambda/notify/secrets"
+	"github.com/acme/notes/rdk-managed/secret"
+)
+
+// sign uses the current value.
+func sign(ctx context.Context, message []byte) ([]byte, error) {
+	key, err := secrets.PushKey(ctx)
+	if errors.Is(err, secret.ErrNotSet) {
+		return nil, errors.New("nobody has set the key in this environment yet")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hash(message, key.Current), nil
+}
+
+// signed accepts the current value, and the one before it if there is one.
+func signed(ctx context.Context, message, signature []byte) (bool, error) {
+	key, err := secrets.PushKey(ctx)
+	if err != nil {
+		return false, err
+	}
+	return hmac.Equal(signature, hash(message, key.Current)) ||
+		key.Previous != nil && hmac.Equal(signature, hash(message, *key.Previous)), nil
+}
+
+func hash(message []byte, key secret.Value) []byte {
+	h := hmac.New(sha256.New, []byte(key.Reveal()))
+	h.Write(message)
+	return h.Sum(nil)
+}
+```
+
+- **Call it each time you need the value,** and do not keep the value yourself. rdk keeps it in memory for five minutes, and never writes it anywhere.
+- **Only `Reveal` gives the text.** A value that is printed by mistake, in a log, an error or JSON, shows as `[secret]`. What you do with the text is
+  up to you: do not log it.
+- **If Secrets Manager does not answer,** the function goes on with the value it has, for up to an hour, and logs a warning. If AWS says no, or the secret
+  is deleted, it stops at the end of the five minutes.
+- **With [`limits`](#let-each-caller-reach-only-what-is-theirs)** it works in the same way. A secret is the same for every caller, so check in the code who may
+  have something signed.
+- **In a test of your own,** `secret.NewValue("anything")` makes a value.
+
+A project with a function that reads a secret needs one more Go module, which `rdk apply` names.
+
+### Replace a secret
+
+`set` asks before it replaces a value. In a pipe, add `--replace`. Then:
+
+1. Functions get the new value as `Current`, and the one before it as `Previous`. Sign with `Current`, and accept both, as above.
+2. **For five minutes some copies of a function have the new value and others only the old one.** So if one function signs and another checks, a check
+   that fails should be tried again some minutes later.
+3. When nothing needs the old value any more, end it: `rdk-managed/pipeline/secret.sh end-previous test push-key`. A copy that is running
+   can have it for five minutes more.
+
+An old value has no time limit, and there is only one: another `set` ends it. If the new value is wrong, `rdk-managed/pipeline/secret.sh undo test push-key` makes the
+old one current again.
+
+**If a secret has leaked,** the old value has to go at once: first replace it where it is used, such as at the other company, then `set`, and `end-previous`.
+
+### Delete a secret
+
+The deploy role can delete a secret only when its definition allows it:
+
+1. Set `deletion_protection: false` in the definition, and deploy.
+2. Remove the definition and its connections, and deploy again.
+
+Without the first step the deployment fails, and the secret stays with its value. A new name for a secret takes the same two steps, and the new one is
+empty. The plan in the pull request warns of each.
+
+AWS keeps a deleted secret for 30 days, without cost, and until then nothing else can have its name. So a definition that comes back in that time makes the
+deployment fail. First find out why it was deleted, and whether its value is still needed. Then an administrator does one of these, with the secret's name in AWS,
+such as `notes-test-push-key`:
+
+- **To have it back with its value,** restore it, and then give it to Terraform again. For that, follow "Deploying by hand" in
+  `rdk-managed/README.md` as far as `terraform workspace select`, and then import it:
+
+  ```sh
+  aws secretsmanager restore-secret --secret-id <name>
+  terraform import "-var-file=environments/$env.tfvars.json" "-var-file=$vars" module.push-key.aws_secretsmanager_secret.this <ARN>
+  ```
+
+- **To begin with an empty one,** delete it for good. Nobody can undo that:
+
+  ```sh
+  aws secretsmanager delete-secret --secret-id <name> --force-delete-without-recovery
+  ```
+
+Then run the deployment again.
+
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API, queue, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue, CDN, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -2111,6 +2411,7 @@ of each has names and numbers only.
 | A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
 | An API | It gives one answer in the 500s in 5 minutes |
 | A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
+| A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 | A table that sends events | An event was not sent, events have waited 15 minutes for the bus, the relay is 15 minutes behind, or it crashes |
 | A queue that gets events | An event did not reach the queue, or AWS could not even leave a record of one |
@@ -2122,6 +2423,9 @@ of each has names and numbers only.
   is about that, or the queue's. A message that fails and works on a later try sends nothing, but a crash does.
 - **A call that you have not written yet answers 501,** which counts for the API's alarm. So [the tests after a deployment](#test-what-was-deployed)
   set it off, until you write the call.
+- **The alarm of a CDN goes on for about 15 minutes after the last failure,** as CloudFront's numbers come late. They are only in `us-east-1`, so a function of
+  rdk's own reads them. If you get a message that says `INSUFFICIENT_DATA`, that function does not answer, and nothing watches the CDN: look in the function's log.
+- **A website that nobody can reach sets nothing off,** as it has no visits. Nor do answers in the 400s, which the [dashboard](#see-how-it-is-doing) shows.
 - **An alarm cannot be left out,** but its limit can be raised.
 
 ### Get the alarms
@@ -2174,7 +2478,7 @@ alarms:
     oldest_minutes: { default: 60, prod: 30 }
 ```
 
-A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, a `policy/http-api` or a `policy/live-updates` the limit is `errors`, how many in 5
+A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
 minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
 a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
@@ -2231,7 +2535,7 @@ at all, AWS keeps to the last number that it has, so the alarm stays on for long
 `message` is the whole message of the line. **rdk cannot check that your code logs it.** So have the function log the line once, and look
 for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
 
-In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number.
+In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number. That of a CDN is under US$1 with its function.
 
 ## See how it is doing
 
@@ -2248,6 +2552,7 @@ its definition:
 
 | For | Graphs |
 | --- | --- |
+| CDNs | Visits, answers in the 500s and in the 400s, both in percent |
 | APIs | Calls, answers in the 500s, the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
 | Queues | Messages that wait, the age of the oldest, messages that were set aside |
@@ -2260,7 +2565,7 @@ its definition:
   or a person may use it, and choose another name if so.
 - **It has names and numbers only,** and nothing of what your code logs. Whoever may see CloudWatch in the account can see it.
 - **Live updates have their alarm there,** and no graph.
-- **It does not show** buckets, CDNs, user pools, AI models or modules of your own.
+- **It does not show** buckets, user pools, AI models or modules of your own.
 - **A project can have one.** `rdk apply` refuses a second, and one in a project that has nothing to show.
 
 AWS charges US$3 a month for each dashboard, by the hour, so for each environment. The first three in an AWS organisation are free if each has at most
@@ -2320,10 +2625,10 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   can read those of its environments, and so can any branch of its repository. rdk cannot see what a module's output holds, so only
   you can check that it is an address.
 - **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn`, a `live-updates` or a module of your own. A bucket,
-  a table, a function and an AI model belong to their own project.
+  a table, a function, a secret and an AI model belong to their own project.
 - **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
-  pool publishes `issuer`, `login-url`, and `<client>-client-id` for each of its clients, such as `web-client-id`. For a test
+  pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. For a test
   login with `used_by_projects` it also publishes `<login>-test-login`, which is all that [the other project's tests](#log-in-with-another-projects-user-pool) need, or `off`. A CDN publishes `url`, and a
   `live-updates` publishes `url`, `host` and `channels`.
 - **One definition has all that is read from one project**, and one address is in one definition. What a

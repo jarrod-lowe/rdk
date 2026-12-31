@@ -414,10 +414,16 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 	t := r.byName[cn.Target]
 	tk, _ := r.lookup(t.Kind)
 	target, off, _ := kind.OfferTo(tk, t.Attrs, r.limiter.Capabilities()) // it is connected, so it has an offer
+	if slices.Contains(off.Requires, offer.Secret) {
+		r.fail(diag.CodeLimitTargetCannotNarrow, at,
+			fmt.Sprintf("%q cannot be in a limit: %q reads a secret by itself, and it is the same for all callers", cn.Target, r.c.Name),
+			"remove it from allow, and keep the connection: the code that rdk writes reads the secret, and the credentials of a limit cannot")
+		return nil, nil, false
+	}
 	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
 		r.fail(diag.CodeLimitTargetCannotNarrow, at,
 			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),
-			"remove it: the credentials of a limit then reach nothing there; only a connection to an s3-bucket or a dynamodb-table can be narrowed. For the rest, use a function without limits")
+			"remove it: the credentials of a limit then reach nothing there; only a connection to an s3-bucket, a dynamodb-table or a vector-bucket can be narrowed. For the rest, use a function without limits")
 		return nil, nil, false
 	}
 	settings, err := parse.ValidateLimitSettings(r.c.File, field, off.Settings, cn.Settings)
@@ -429,6 +435,17 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 			r.bug(field, "validating settings: %v", err)
 		}
 		return nil, nil, false
+	}
+	if checker, ok := target.(kind.LimitEntryChecker); ok {
+		if fe := checker.CheckLimitEntry(settings); fe != nil {
+			at := field + "." + fe.Field
+			if !diag.Known(fe.Code) {
+				r.bug(at, "kind %q reported %q, which is not a registered diagnostic code: %s", t.Kind, fe.Code, fe.Summary)
+			} else {
+				r.fail(fe.Code, at, fmt.Sprintf("%q %s", at, fe.Summary), fe.Hint)
+			}
+			return nil, nil, false
+		}
 	}
 	if !r.placeholders(field, off.Settings, settings, values) {
 		return nil, nil, false

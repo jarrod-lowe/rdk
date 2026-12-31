@@ -195,14 +195,14 @@ func TestDeploymentChecksDoNotDependOnOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps, ds := resolveDeployments(defs, loaded)
+	deps, ds := resolveDeployments(defs, loaded, nil)
 	want := append(slices.Clone(ds), checkDeployment(defs, deps)...)
 	if len(want) != 8 {
 		t.Fatalf("diagnostics = %+v, want two prefixes and two warnings for each file", want)
 	}
 	for i := 1; i < len(loaded); i++ {
 		rot := append(slices.Clone(loaded[i:]), loaded[:i]...)
-		d2, ds2 := resolveDeployments(defs, rot)
+		d2, ds2 := resolveDeployments(defs, rot, nil)
 		got := append(slices.Clone(ds2), checkDeployment(defs, d2)...)
 		if !slices.EqualFunc(got, want, func(a, b diag.Diagnostic) bool {
 			return a.Code == b.Code && a.File == b.File && a.Field == b.Field && a.Summary == b.Summary

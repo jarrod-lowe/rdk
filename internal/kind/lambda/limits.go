@@ -32,6 +32,10 @@ const (
 	// queuesFile needs the client of SQS, and is only for a function that handles queues. The
 	// queue kind asks for the module.
 	queuesFile = "queues.go"
+	// secretsFile needs the client of Secrets Manager, and is only for a function that connects to a
+	// secret. That kind asks for the module.
+	secretsFile = "secrets.go"
+	secretKind  = "secret"
 	// launcherOut is where the launcher's main lands. It is not in lambda/, as the build
 	// program takes every directory there for a function.
 	launcherOut = "launcher"
@@ -411,6 +415,9 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 	}
 	if len(messagesOf(ctx.Callers)) == 0 {
 		except = append(except, queuesFile)
+	}
+	if !slices.ContainsFunc(ctx.Connected, func(c emit.Connected) bool { return c.Kind == secretKind }) {
+		except = append(except, secretsFile)
 	}
 	for _, dir := range []string{limitsDir, launchDir} {
 		if err := emitSource(out, limitsFS, dir, dir, except...); err != nil {

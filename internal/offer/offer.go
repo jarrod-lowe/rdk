@@ -106,9 +106,16 @@ const (
 	// TestLogin: the consumer is tests, which can log in as an app of their own (DD-49). A
 	// function never has it, also where it connects to a user pool for something else (DD-56).
 	TestLogin Capability = "test-login"
+	// DomainName: the consumer can be reached under a name of the project's own (DD-55). It makes
+	// the certificate for it, and says which records the name needs.
+	DomainName Capability = "domain-name"
 	// OpensSite: the consumer opens a site in a browser, as its tests do (DD-63). What a site
 	// gives is its address, which nothing else needs from a connection.
 	OpensSite Capability = "opens-site"
+	// Secret: the consumer's code can read a secret's value itself, while it runs (DD-61). Tests of
+	// a deployment never have it, as they run in the pipeline, and nor does a module of the user's,
+	// which could put the value in Terraform's state.
+	Secret Capability = "secret"
 	// SendsEvents: the consumer has what sends events to a bus as a definition describes them
 	// (DD-64). A function has not, as its own code would send.
 	SendsEvents Capability = "sends-events"
@@ -119,7 +126,7 @@ const (
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, OpensSite, SendsEvents, GetsEvents:
+	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents, GetsEvents:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))
@@ -352,11 +359,12 @@ type Effect struct {
 	permission *ServicePermission
 	access     []perm.Statement
 	document   *PolicyDocument
+	domain     *Domain
 }
 
 // members is how many of an effect's members are set: a valid one has one.
 func (e Effect) members() int {
-	return setCount(e.policy != nil, e.pair != nil, e.permission != nil, e.access != nil, e.document != nil)
+	return setCount(e.policy != nil, e.pair != nil, e.permission != nil, e.access != nil, e.document != nil, e.domain != nil)
 }
 
 func setCount(set ...bool) int {
@@ -404,6 +412,34 @@ func (e Effect) Document() (PolicyDocument, bool) {
 	return d, true
 }
 
+// Domain is a domain name for the consumer (DD-55).
+type Domain struct {
+	// Name is the full name. It is empty where the environment has no domain, and the consumer
+	// then makes nothing for it.
+	Name Value
+	// Proof is the name of the record that proves a certificate for Name, once that record is
+	// there. A certificate can only be waited for after it.
+	Proof Value
+}
+
+// DomainUse is what a full name has to be for a kind that can have one.
+type DomainUse struct {
+	What      string // what the name is for, in words: a login name
+	MaxLength int    // the longest full name
+	Partition string // the only partition of AWS where it can be made, or empty for any
+}
+
+// DomainEffect is a domain name for the consumer.
+func DomainEffect(d Domain) Effect { return Effect{domain: &d} }
+
+// Domain returns the domain name, if that is the member set.
+func (e Effect) Domain() (Domain, bool) {
+	if e.domain == nil {
+		return Domain{}, false
+	}
+	return *e.domain, true
+}
+
 // Policy is an identity policy statement effect.
 func Policy(effect string, actions []string, resources []Value) Effect {
 	return Effect{policy: &IdentityPolicy{Effect: effect, Actions: slices.Clone(actions), Resources: slices.Clone(resources)}}
@@ -449,6 +485,8 @@ func (e Effect) Needs() Capability {
 		return Principal
 	case e.pair != nil:
 		return KeyValue
+	case e.domain != nil:
+		return DomainName
 	}
 	return Service
 }
@@ -465,6 +503,14 @@ func (e Effect) Valid() error {
 	case e.access != nil:
 		if len(e.access) == 0 {
 			return errors.New("access has no statements")
+		}
+		return nil
+	case e.domain != nil:
+		if err := e.domain.Name.Valid(); err != nil {
+			return fmt.Errorf("domain name: %w", err)
+		}
+		if err := e.domain.Proof.Valid(); err != nil {
+			return fmt.Errorf("proof of a domain name: %w", err)
 		}
 		return nil
 	case e.document != nil:
@@ -546,6 +592,9 @@ func (e Effect) RenderWith(refFn, consumer func(output, suffix string) string) (
 	if e.access != nil {
 		return Rendered{access: slices.Clone(e.access)}, nil
 	}
+	if d, ok := e.Domain(); ok {
+		return Rendered{domain: &RenderedDomain{Name: d.Name.Render(refFn), Proof: d.Proof.Render(refFn)}}, nil
+	}
 	if d, ok := e.Document(); ok {
 		return Rendered{document: &RenderedDocument{JSON: refFn(d.Output, ""), Actions: d.Actions, Size: d.Size}}, nil
 	}
@@ -578,6 +627,9 @@ type RenderedDocument struct {
 	Actions []string
 	Size    int
 }
+
+// RenderedDomain is Domain with plain strings.
+type RenderedDomain struct{ Name, Proof string }
 
 // RenderedPair is KeyValuePair with a plain string value. ValueLength is kept:
 // the size check runs on the unrendered text's declared bounds, since a
@@ -681,6 +733,7 @@ type Rendered struct {
 	permission *RenderedPermission
 	access     []perm.Statement
 	document   *RenderedDocument
+	domain     *RenderedDomain
 	source     string
 	project    string
 }
@@ -700,6 +753,14 @@ func (r Rendered) Document() (RenderedDocument, bool) {
 	d := *r.document
 	d.Actions = slices.Clone(d.Actions)
 	return d, true
+}
+
+// Domain returns the domain name, if that is the member set.
+func (r Rendered) Domain() (RenderedDomain, bool) {
+	if r.domain == nil {
+		return RenderedDomain{}, false
+	}
+	return *r.domain, true
 }
 
 // WithProject returns r with the project's name, which the text of `access` may need, and the
@@ -767,7 +828,7 @@ func (r Rendered) Pair() (RenderedPair, bool) {
 
 // Valid reports an error unless exactly one member is set.
 func (r Rendered) Valid() error {
-	if setCount(r.policy != nil, r.pair != nil, r.permission != nil, r.access != nil, r.document != nil) != 1 {
+	if setCount(r.policy != nil, r.pair != nil, r.permission != nil, r.access != nil, r.document != nil, r.domain != nil) != 1 {
 		return errors.New("rendered effect must have exactly one member set")
 	}
 	return nil

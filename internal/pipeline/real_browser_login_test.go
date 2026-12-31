@@ -277,8 +277,8 @@ test("gets tokens as Cognito gives them", async ({ page, login }) => {
   expect(tokens["expires_in"]).toBeGreaterThan(300);
   const [head, claims, signature] = tokens["id_token"].split(".");
   const read = (text: string) => JSON.parse(atob(text.replaceAll("-", "+").replaceAll("_", "/")));
-  expect(read(head)).toEqual({ alg: "none", typ: "JWT" });
-  expect(signature).toBe("");
+  expect(read(head)).toEqual({ kid: "made-up-by-rdk", alg: "RS256" });
+  expect(signature).toMatch(/^[\w-]{342}$/);
   expect(read(claims)).toEqual({ iss: "https://`+realCognitoHost+`/ap-southeast-2_Fake", sub: "`+realClient+`", aud: "`+webClient+`", token_use: "id",
     auth_time: expect.any(Number), iat: expect.any(Number), exp: expect.any(Number), "cognito:username": "`+realClient+`", nonce: expect.any(String) });
 });

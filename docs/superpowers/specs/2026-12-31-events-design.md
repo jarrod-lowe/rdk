@@ -246,7 +246,7 @@ All are automatic and go to `alarm_topic`. Their limits are in `policy/event-bus
 
 ## Permissions
 
-Every environment needs a new bootstrap (`RolesVersion` 33).
+Every environment needs a new bootstrap (`RolesVersion` 34).
 
 | Role | Gets | Never |
 | --- | --- | --- |
@@ -255,9 +255,7 @@ Every environment needs a new bootstrap (`RolesVersion` 33).
 | The relay | Reads its own table's stream, sends to the buses that the table connects to, and uses its two queues | Reads the table |
 | AWS's delivery role, one for each queue that listens | Sends to that queue and to its `-undelivered` queue | Anything else |
 
-The apply role gets a policy of its own for this, as the shared one is nearly full.
-
-The roles template has a limit of 51,200 bytes. Less indentation (DD-62) made it smaller, and other changes made it 42,494 bytes without a project's own permissions. What it is with part 1 is at the end.
+The apply role gets a policy of its own for this, as the shared one is full. The sizes are at the end.
 
 ## Limits
 
@@ -329,9 +327,9 @@ In the Sandbox account, deployed by hand and not by GitHub Actions. **Up to US$1
 - **Only `PutRawEvents` sends to such a bus,** so the boundary does not allow `PutEvents`.
 - **A stream does not have its table's tags** (AWS's documentation). So the boundary holds the reading of streams to the table's name alone.
 - **`dynamodb:ListStreams` cannot be held to a table.** Lambda needs it to read a stream. It shows the names of all streams in the account and Region.
-- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,938, `DeployPolicy` 5,824 as before, and the boundary 4,421, where it had 4,095. The
-  apply role's inline policies have 7,797 of 10,240, where they had 7,603. `roles.yaml` has 45,086 of 51,200 bytes without a
-  project's own permissions, where it had 42,494. Its lists are no longer indented, which saves about 1,650.
+- **The sizes, at the longest names,** of 6,144 characters each: `EventsPolicy` 1,938, `DeployPolicy` 5,975 as before, and the boundary 5,395, where it had 5,011. So a
+  project's own `access` has 749 left. The apply role's inline policies have 9,196 of 10,240, where they had 9,002. `roles.yaml` has 50,712 bytes without a
+  project's own permissions, where it had 46,709. It goes through the state bucket (DD-68), where CloudFormation takes 1 MB, so it has room.
 
 ### What the trial showed
 
@@ -395,7 +393,7 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 | The relay's zip, for arm64 | 3.2 MB | 50 MB. It is kept small for a fast start |
 | One event, in the relay | 1,000,000 bytes | 1,048,576 for one call to the bus, and for one message of SQS |
 | The largest filter of the example | 300 characters | 4,096 |
-| `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 33 |
+| `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 34 |
 
 ### What the live test of part 2 has to show
 
@@ -458,7 +456,7 @@ those lines now, and a test holds the whole file to `go mod tidy`.
 | What | Size | Limit |
 | --- | --- | --- |
 | The filters of the example, together | 73 bytes | 4,096 |
-| `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 33 |
+| `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 34 |
 
 ### What the live test of part 3 has to show
 
