@@ -1,5 +1,6 @@
 // Package fetch keeps the copies in rdk-fetched/ of files that are somewhere else (DD-48). What a
-// definition wants, and how a file is checked, is its kind's to say (kind.Fetcher). It is the one
+// definition wants, and how a file is checked, is its kind's to say (kind.Fetcher). The policies of
+// another repository (DD-79) are in shared.go: nobody knows their files before they are there. It is the one
 // part of rdk that asks a network for what a definition names: rdk apply only reads the copies.
 package fetch
 
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -29,7 +32,8 @@ const atOnce = 4
 // Report is what the command line says.
 type Report struct {
 	Warnings []diag.Diagnostic
-	// Files says what happened to each copy that is not as it was, sorted.
+	// Files says what happened to each copy that is not as it was, sorted, and after each shared policy
+	// which of its values are not.
 	Files []diag.Diagnostic
 	Done  diag.Diagnostic
 }
@@ -46,11 +50,11 @@ type item struct {
 // copies. It writes nothing unless it has every one. It deletes the copies that no definition
 // wants, or with names, those in the directories of these.
 func Run(ctx context.Context, store repofs.Store, get Getter, names []string) (Report, error) {
-	defs, items, report, err := wanted(store, names)
+	defs, items, sources, report, err := wanted(store, names)
 	if err != nil {
 		return report, err
 	}
-	raw, failed := download(ctx, get, items)
+	raw, failed := download(ctx, get, items, sources)
 	// What the project uses is only for the messages, and is not known before the first copies.
 	uses, _ := apply.Uses(store, defs)
 	write := map[string][]byte{}
@@ -82,11 +86,23 @@ func Run(ctx context.Context, store repofs.Store, get Getter, names []string) (R
 		report.Files = append(report.Files, diag.Diagnostic{Code: diag.CodeFetchedFile, File: it.path, Summary: says,
 			Attrs: []diag.Attr{diag.Str("path", it.path), diag.Str("did", "wrote")}})
 	}
+	total := len(items)
+	shared := map[string][]string{} // the files that each source has now
+	for i, s := range sources {
+		files, commit, ds := s.files(raw[len(items)+i], failed[len(items)+i])
+		wrong = append(wrong, ds...)
+		if len(ds) > 0 {
+			continue
+		}
+		shared[s.def.Name] = slices.Collect(maps.Keys(files))
+		total += len(files)
+		report.Files = append(report.Files, s.update(store, files, commit, write)...)
+	}
 	if err := connect.Error(wrong); err != nil {
 		report.Files = nil
 		return report, err
 	}
-	remove, err := unwanted(store, defs, names)
+	remove, err := unwanted(store, defs, shared, names)
 	if err != nil {
 		return report, writeFailure(err)
 	}
@@ -102,8 +118,8 @@ func Run(ctx context.Context, store repofs.Store, get Getter, names []string) (R
 		}
 	}
 	report.Done = diag.Diagnostic{Code: diag.CodeFetchComplete,
-		Summary: fmt.Sprintf("rdk fetch: wrote %s to %s/, left %d as before, and deleted %d", count(len(write), "file"), schema.FetchedDir, len(items)-len(write), len(remove)),
-		Attrs:   []diag.Attr{diag.Int("written", len(write)), diag.Int("unchanged", len(items)-len(write)), diag.Int("deleted", len(remove))}}
+		Summary: fmt.Sprintf("rdk fetch: wrote %s to %s/, left %d as before, and deleted %d", count(len(write), "file"), schema.FetchedDir, total-len(write), len(remove)),
+		Attrs:   []diag.Attr{diag.Int("written", len(write)), diag.Int("unchanged", total-len(write)), diag.Int("deleted", len(remove))}}
 	if len(write)+len(remove) > 0 {
 		report.Done.Summary += ". Run rdk apply, and commit both"
 	}
@@ -111,10 +127,11 @@ func Run(ctx context.Context, store repofs.Store, get Getter, names []string) (R
 }
 
 // Check compares the copies with the files as they are now, and writes nothing. The error is for a
-// change to what the project uses. Anything else is a warning, as is a file that could not be got:
+// change to what the project uses, and for a shared policy that is not as the source has it at its tag.
+// Anything else is a warning, as is a file that could not be got:
 // the other project's server is not this one's to keep up.
 func Check(ctx context.Context, store repofs.Store, get Getter, names []string) (Report, error) {
-	defs, items, report, err := wanted(store, names)
+	defs, items, sources, report, err := wanted(store, names)
 	if err != nil {
 		return report, err
 	}
@@ -122,7 +139,7 @@ func Check(ctx context.Context, store repofs.Store, get Getter, names []string) 
 	if err != nil {
 		return report, err
 	}
-	raw, failed := download(ctx, get, items)
+	raw, failed := download(ctx, get, items, sources)
 	var broken []diag.Diagnostic
 	same, unchecked := 0, 0
 	for i, it := range items {
@@ -154,9 +171,27 @@ func Check(ctx context.Context, store repofs.Store, get Getter, names []string) 
 				Hint: "nothing that this project's connections name is in this. Run rdk fetch " + it.def.Name + " and rdk apply when it suits you"})
 		}
 	}
+	for i, s := range sources {
+		found, d, err := s.compare(store, raw[len(items)+i], failed[len(items)+i])
+		if err != nil {
+			return report, err // unreachable but for a change since apply.Uses read them
+		}
+		switch found {
+		case isSame:
+			same++
+		case isMoved:
+			report.Warnings = append(report.Warnings, d)
+		case isUnchecked:
+			unchecked++
+			report.Warnings = append(report.Warnings, d)
+		case isDifferent:
+			broken = append(broken, d)
+		}
+	}
+	total := len(items) + len(sources)
 	report.Done = diag.Diagnostic{Code: diag.CodeFetchComplete,
-		Summary: fmt.Sprintf("rdk fetch --check: of %s, %d the same, %d changed, %d not compared", count(len(items), "copy"), same, len(items)-same-unchecked, unchecked),
-		Attrs:   []diag.Attr{diag.Int("same", same), diag.Int("changed", len(items)-same-unchecked), diag.Int("unchecked", unchecked)}}
+		Summary: fmt.Sprintf("rdk fetch --check: of %s, %d the same, %d changed, %d not compared", count(total, "copy"), same, total-same-unchecked, unchecked),
+		Attrs:   []diag.Attr{diag.Int("same", same), diag.Int("changed", total-same-unchecked), diag.Int("unchecked", unchecked)}}
 	return report, connect.Error(broken)
 }
 
@@ -190,27 +225,32 @@ func changed(it item, before, after []byte, uses []map[string]any) string {
 }
 
 // wanted reads the definitions, and lists the files that those with the names want, or all.
-func wanted(store repofs.Store, names []string) ([]parse.Definition, []item, Report, error) {
+func wanted(store repofs.Store, names []string) ([]parse.Definition, []item, []source, Report, error) {
 	defs, warnings, err := parse.Dir(store, apply.DefsDir)
 	report := Report{Warnings: warnings}
 	if err != nil {
-		return nil, nil, report, err
+		return nil, nil, nil, report, err
 	}
 	if err := connect.Error(settings.CheckOnlyForRdk(defs)); err != nil {
-		return nil, nil, report, err
+		return nil, nil, nil, report, err
 	}
 	var items []item
+	var sources []source
 	var known []string
 	kinds := map[string]string{}
 	for _, d := range defs {
 		kinds[d.Name] = d.Kind
 		k, _ := kind.Lookup(d.Kind)
 		f, ok := k.(kind.Fetcher)
-		if !ok {
+		if !ok && d.Kind != externalpolicies.Name {
 			continue
 		}
 		known = append(known, d.Name)
 		if len(names) > 0 && !slices.Contains(names, d.Name) {
+			continue
+		}
+		if !ok {
+			sources = append(sources, source{def: d, Source: externalpolicies.FromAttrs(d.Attrs)})
 			continue
 		}
 		for _, file := range f.Fetches(d.Attrs) {
@@ -236,27 +276,36 @@ func wanted(store repofs.Store, names []string) ([]parse.Definition, []item, Rep
 		}
 		unknown = append(unknown, diag.Diagnostic{Code: diag.CodeFetchNameUnknown, Summary: summary, Hint: hint})
 	}
-	return defs, items, report, connect.Error(unknown)
+	slices.SortFunc(sources, func(a, b source) int { return strings.Compare(a.def.Name, b.def.Name) })
+	return defs, items, sources, report, connect.Error(unknown)
 }
 
-// download gets every file, a few at a time. Each has either its content or an error.
-func download(ctx context.Context, get Getter, items []item) ([][]byte, []error) {
-	raw, failed := make([][]byte, len(items)), make([]error, len(items))
+// download gets every file, and then the archive of every source, a few at a time. Each has either its
+// content or an error.
+func download(ctx context.Context, get Getter, items []item, sources []source) ([][]byte, []error) {
+	var addresses []string
+	for _, it := range items {
+		addresses = append(addresses, it.Address)
+	}
+	for _, s := range sources {
+		addresses = append(addresses, s.Archive())
+	}
+	raw, failed := make([][]byte, len(addresses)), make([]error, len(addresses))
 	var all sync.WaitGroup
 	turn := make(chan struct{}, atOnce)
-	for i, it := range items {
+	for i, address := range addresses {
 		all.Go(func() {
 			turn <- struct{}{}
 			defer func() { <-turn }()
-			raw[i], failed[i] = get(ctx, it.Address)
+			raw[i], failed[i] = get(ctx, address)
 		})
 	}
 	all.Wait()
 	return raw, failed
 }
 
-func unwanted(store repofs.Store, defs []parse.Definition, names []string) ([]string, error) {
-	files, err := apply.Unwanted(store, defs)
+func unwanted(store repofs.Store, defs []parse.Definition, shared map[string][]string, names []string) ([]string, error) {
+	files, err := apply.Unwanted(store, defs, func(name string) []string { return shared[name] })
 	if err != nil || len(names) == 0 {
 		return files, err
 	}
