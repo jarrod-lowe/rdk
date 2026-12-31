@@ -1,0 +1,10 @@
+kind: schedule
+name: month-end
+description: Writes the report of the month
+time: 18:00
+time_zone: Pacific/Auckland
+days_of_month: [last]
+enabled: { default: true, dev: false }
+alarm_policy: relaxed
+connections:
+  nightly: [{}]

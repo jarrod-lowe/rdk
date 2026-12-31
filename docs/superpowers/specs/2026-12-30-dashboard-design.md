@@ -33,7 +33,7 @@ A row is there only if the project has such a thing. Each graph answers one ques
 | CDNs | Visits, and answers in the 500s and in the 400s, in percent. Added since, by DD-65 |
 | APIs | Calls, answers in the 500s, and the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, and the time taken |
-| Queues | Messages that wait, the age of the oldest, and messages that were set aside |
+| Queues | Messages that wait, with a line of its own for those that are delayed (DD-72), the age of the oldest, and messages that were set aside |
 | Tables | Reads and writes, and those refused for lack of capacity. Two lines for each table |
 
 - **It opens on the last 24 hours.** The console can show other times.

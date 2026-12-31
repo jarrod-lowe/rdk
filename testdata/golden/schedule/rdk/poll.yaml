@@ -1,0 +1,7 @@
+kind: schedule
+name: poll
+description: Looks for new files
+every: 15 minutes
+connections:
+  jobs:
+    - message: { task: poll }

@@ -234,6 +234,18 @@ func TestAQueueThroughItsChanges(t *testing.T) {
 			{"a function", function + `, "deletion_protection": false`, gets, "7 added, 1 changed, 1 destroyed"},
 		})
 	})
+	// SQS changes a delay in place, so the messages stay.
+	t.Run("a delay", func(t *testing.T) {
+		t.Parallel()
+		fake := changeQueue(t, tf, []queueStep{
+			{"none", "", []string{`"SqsManagedSseEnabled":"true"`}, "1 added, 0 changed, 0 destroyed"},
+			{"two minutes", `, "delay": {"delay_seconds": 120}`, []string{`"DelaySeconds":"120"`}, "0 added, 1 changed, 0 destroyed"},
+			{"none again", "", []string{`"DelaySeconds":"0"`}, "0 added, 1 changed, 0 destroyed"},
+		})
+		if len(fake.queues) != 1 {
+			t.Errorf("%v", fake.queues)
+		}
+	})
 	t.Run("loses it", func(t *testing.T) {
 		t.Parallel()
 		fake := changeQueue(t, tf, []queueStep{

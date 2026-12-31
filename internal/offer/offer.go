@@ -122,14 +122,21 @@ const (
 	// CallsFunctions: the consumer has what calls a function, and settings of its own for how
 	// (DD-71). What the function may be asked for is then the consumer's to say, and not the function's.
 	CallsFunctions Capability = "calls-functions"
+	// SendsMessage: the consumer has no code, and sends one message that its definition says (DD-70). So the
+	// connection has the message (MessageSetting), and a target that takes messages asks it for nothing else.
+	SendsMessage Capability = "sends-message"
 	// GetsEvents: the consumer can be what a bus puts events in, as a queue can (DD-64).
 	GetsEvents Capability = "gets-events"
 )
 
+// MessageSetting is the setting of an offer to a consumer that SendsMessage. It is of the type FreeType. What may
+// be in the message is the consumer's to check.
+const MessageSetting = "message"
+
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents, CallsFunctions, GetsEvents:
+	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents, CallsFunctions, SendsMessage, GetsEvents:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

@@ -62,7 +62,7 @@ change nothing outside rdk's kinds.
 
 The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
 names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,762,
-and `EventsPolicy` what event buses (DD-64) and the backups of tables (DD-75) need, with 2,252. The inline policies have 9,542 of 10,240. A test fails as any of them grows.
+and `EventsPolicy` what event buses (DD-64), the backups of tables (DD-75) and schedules (DD-70) need, with 3,238. The inline policies have 9,568 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
@@ -328,7 +328,7 @@ CDN may not read its bucket, that is a 403. So one of these tests should visit t
 **Open questions.**
 
 - Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
-- What runs them: a function on a schedule, or CloudWatch Synthetics, which charges for each run and calls its tests canaries.
+- What runs them: a function on a schedule (DD-70), or CloudWatch Synthetics, which charges for each run and calls its tests canaries.
   That is another thing from the canary deployments below.
 - Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
   its counts, and cleared away.
@@ -509,10 +509,7 @@ what keeps failing. Not done:
 
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
-- **Delay (R24) and pausing (R25).** For events from a table (R20), see [Events](#events-what-is-left).
-- **A schedule that calls a function** (R23). It would connect to the function as a queue does (DD-71), as `nightly: [{}]`, with nothing that has to be set
-  (`kind.FunctionConnector`).
-- **A function that serves a queue and something else**, such as a schedule.
+- **Pausing (R25).** A delay for each sender, or one of more than 15 minutes, for which AWS suggests EventBridge Scheduler, is not done either (DD-72). For events from a table (R20), see [Events](#events-what-is-left).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
   `kms:Decrypt`. SQS's default encryption needs neither.
@@ -525,6 +522,16 @@ For a queue in custom Terraform, or a change to the kind:
 - **The provider** retries a mapping for ten minutes when the role may not read yet (read in its source, not measured).
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
+
+## Schedules: what is left
+
+`kind: schedule` (DD-70) starts functions and sends messages to queues. Not done:
+
+- **Event buses as targets** (DD-64).
+- **Cron expressions, days 29 to 31, particular months, and times that come once.**
+- **Pausing by hand** that a deployment does not undo. `enabled: false` in the definition is the lasting way.
+- **An alarm for a schedule that AWS never tried to run.** That belongs with the [tests in production](#in-prod-testing-tests-that-run-all-the-time), which would see that the work was not done.
+- **Newer time zones without a new rdk.** rdk's copy is in `internal/kind/schedule/zoneinfo/`, and someone has to renew it when IANA has a release. Nothing reminds them yet.
 
 ## Vector buckets: what is left
 
@@ -574,7 +581,7 @@ An `http-api` can have a name (DD-69). Not done:
 
 ## Alarms: what is left
 
-Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs and CDNs, and for what functions log. Not done:
+Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs, CDNs and schedules, and for what functions log. Not done:
 
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
@@ -583,7 +590,7 @@ Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs and CDNs, and for w
 
 ## The dashboard: what is left
 
-`kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues and tables of one project. Not done:
+`kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues, schedules and tables of one project. Not done:
 
 - **Graphs of `live-updates`** (DD-60), such as messages sent and pages that listen. Only their alarm is there.
 - **Event buses** (DD-64): how many events come in, and how many are delivered to each queue. What was not delivered is there already, and so are a table's relay and its unsent events.

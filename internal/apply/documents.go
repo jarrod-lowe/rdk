@@ -88,6 +88,8 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 				switch {
 				case c.Kind == liveupdates.Name:
 					has = "each channel has a method that says who may listen"
+				case c.Input == lambda.ScheduleStart:
+					has = "each schedule has a method that gets the time that the run was due"
 				case c.Message != "":
 					has = "each " + c.Kind + " has a method that gets one message, of the type that the " + c.Kind + " names"
 				}
@@ -99,8 +101,8 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 				attrs[field] = schema.TypeRef{AWS: typ}
 			case !stated && !named[d.Name]:
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeMissingField, File: d.File, Field: field,
-					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api, queue or live-updates names the function %q", field, d.Name),
-					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, name it under the queue's connections; or if it decides who may listen to live-updates, put function: %s there. Then there is none here", field, d.Name, d.Name)})
+					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api, queue, schedule or live-updates names the function %q", field, d.Name),
+					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, or a schedule starts it, name it under the connections of that; or if it decides who may listen to live-updates, put function: %s there. Then there is none here", field, d.Name, d.Name)})
 			}
 		}
 		out[i].Attrs = attrs
@@ -148,8 +150,13 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 			}
 			first := callers[name][0]
 			if c.Kind != first.Kind {
-				at(diag.CodeFunctionCallersMixed, fmt.Sprintf("the %s %q cannot call the function %q, as the %s %q does: what it gets, and who sends it, would not be the same", c.Kind, c.Name, name, first.Kind, first.Name),
-					"give each a function of its own; they can share Go packages")
+				hint := "give each a function of its own; they can share Go packages"
+				if first.Message != "" && c.NoCaller { // sorted by name, so either can be the first
+					hint = sendInstead(c.Name, first.Name)
+				} else if c.Message != "" && first.NoCaller {
+					hint = sendInstead(first.Name, c.Name)
+				}
+				at(diag.CodeFunctionCallersMixed, fmt.Sprintf("the %s %q cannot call the function %q, as the %s %q does: what it gets, and who sends it, would not be the same", c.Kind, c.Name, name, first.Kind, first.Name), hint)
 				continue
 			}
 			if c.Shared {
@@ -174,7 +181,11 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 					"give the two APIs a function each; they can share Go packages")
 				continue
 			}
-			if i == 0 && c.Anyone && len(f.Limits) > 0 {
+			if i == 0 && c.NoCaller && len(f.Limits) > 0 {
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitsNotAccepted, File: f.File, Field: "limits",
+					Summary: fmt.Sprintf("the %s %q starts the function by itself, so there is no caller to limit", c.Kind, c.Name),
+					Hint:    "remove limits, and connect the function only to what a run needs; or connect the schedule to a queue, whose messages say whose things each is about"})
+			} else if i == 0 && c.Anyone && len(f.Limits) > 0 {
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitsNotAccepted, File: f.File, Field: "limits",
 					Summary: fmt.Sprintf("the function answers calls of the %s %q that are open to anyone: nobody has been checked, so no limit could say whose things a request may reach", c.Kind, c.Name),
 					Hint:    "remove limits, and connect the function only to what anyone may see; or let the calls take a login token or a signature"})
@@ -188,6 +199,11 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 		}
 	}
 	return ds
+}
+
+// sendInstead is the hint for a function that a schedule starts and that handles a queue too.
+func sendInstead(schedule, queue string) string {
+	return fmt.Sprintf("connect the schedule to the queue %q in place of the function, with a message for it: connections of %q: { %s: [{ message: { ... } }] }; or give each a function of its own", queue, schedule, queue)
 }
 
 // checkTokens checks each login token that a definition asks for: that its user pool and its
