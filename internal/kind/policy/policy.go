@@ -47,23 +47,32 @@ func New(name string, about schema.Kind) Kind {
 			Item: &schema.Field{Type: schema.ObjectType, Fields: sized,
 				Description: "What one size means.", Example: example}})
 	}
-	for _, f := range about.Fields {
-		if len(f.Entry) == 0 {
-			continue
-		}
+	for _, f := range about.EntryFields() {
 		settings, example := byType(f.Entry, false, func(schema.Field) bool { return true })
 		k.blocks = append(k.blocks, schema.Field{Name: f.EntriesBlock(), Type: schema.MapType,
-			Description: "What a " + about.Name + " can ask for with " + f.Name + ", by the names that you choose.",
+			Description: "What " + asks(about, f) + " can ask for with " + f.Name + ", by the names that you choose.",
 			Example:     "{ my-" + f.EntryBlock() + ": " + example + " }",
 			Item: &schema.Field{Type: schema.ObjectType, Fields: settings,
 				Description: "What one name means. rdk's own value holds for what it leaves out.", Example: example}})
 	}
-	if defaults, example := byType(about.Fields, false, func(f schema.Field) bool { return f.RdkDefault != nil || len(f.Entry) > 0 }); len(defaults) > 0 {
+	if defaults, example := byType(slices.Concat(about.Fields, about.ConnectionFields), false, func(f schema.Field) bool { return f.RdkDefault != nil || len(f.Entry) > 0 }); len(defaults) > 0 {
 		k.blocks = append(k.blocks, schema.Field{Name: "defaults", Type: schema.ObjectType, Fields: defaults,
 			Description: "What each " + about.Name + " gets for a setting that its definition leaves out. A type of environment with no value gets rdk's own default.",
 			Example:     example})
 	}
 	return k
+}
+
+// asks is what has the field f, which names an entry: a definition of the kind, or a connection to it.
+func asks(about schema.Kind, f schema.Field) string {
+	name := "a " + about.Name
+	if strings.ContainsRune("aeiou", rune(about.Name[0])) {
+		name = "an " + about.Name
+	}
+	if _, own := about.Field(f.Name); own {
+		return name
+	}
+	return "a connection to " + name
 }
 
 // byType is a field for each setting that is wanted, which holds a value for

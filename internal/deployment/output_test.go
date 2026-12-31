@@ -22,6 +22,7 @@ func outputNames(envs ...string) naming.Table {
 		t.Set(e, "rdk", naming.Item{Input: "read_policy_name", Name: "demo-" + e + "-rdk-read"})
 		t.Set(e, "rdk", naming.Item{Input: "deploy_policy_name", Name: "demo-" + e + "-rdk-deploy"})
 		t.Set(e, "rdk", naming.Item{Input: "web_policy_name", Name: "demo-" + e + "-rdk-web"})
+		t.Set(e, "rdk", naming.Item{Input: "events_policy_name", Name: "demo-" + e + "-rdk-events"})
 		t.Set(e, "rdk", naming.Item{Input: "stack_name", Name: "demo-" + e + "-rdk-bootstrap"})
 	}
 	return t
@@ -74,7 +75,7 @@ func TestOutputContent(t *testing.T) {
 				"reviewers":      []any{},
 				"stack_parameters": map[string]any{
 					"ApplyRoleName": "demo-dev-rdk-apply", "Environment": "dev", "PlanRoleName": "demo-dev-rdk-plan",
-					"AlarmTopic": "", "RolePath": "/rdk/demo/dev/", "BoundaryPolicyName": "demo-dev-rdk-boundary", "ReadPolicyName": "demo-dev-rdk-read", "DeployPolicyName": "demo-dev-rdk-deploy", "WebPolicyName": "demo-dev-rdk-web", "ParameterPath": "/demo/dev/",
+					"AlarmTopic": "", "RolePath": "/rdk/demo/dev/", "BoundaryPolicyName": "demo-dev-rdk-boundary", "ReadPolicyName": "demo-dev-rdk-read", "DeployPolicyName": "demo-dev-rdk-deploy", "WebPolicyName": "demo-dev-rdk-web", "EventsPolicyName": "demo-dev-rdk-events", "ParameterPath": "/demo/dev/",
 					"PublishedPath": "/published/dev/", "ProjectPublishedPath": "/published/dev/demo/",
 					"Project": "demo", "RepositoryId": "1508062318", "RepositoryName": "acme", "RepositoryOwner": "Acme-Org",
 					"RepositoryOwnerId": "41766555", "StateBucket": "acme-state-123456789012-ap-southeast-2-an",

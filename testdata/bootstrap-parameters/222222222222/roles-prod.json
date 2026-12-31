@@ -48,6 +48,10 @@
     "ParameterValue": "prod"
   },
   {
+    "ParameterKey": "EventsPolicyName",
+    "ParameterValue": "acme-prod-rdk-events"
+  },
+  {
     "ParameterKey": "ParameterPath",
     "ParameterValue": "/acme/prod/"
   },

@@ -585,6 +585,7 @@ func TestFieldsThatNameAPolicysEntryEndInPolicy(t *testing.T) {
 			}
 		}
 		check(k.Schema().Fields)
+		check(k.Schema().ConnectionFields)
 	}
 }
 

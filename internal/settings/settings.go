@@ -625,8 +625,8 @@ func theKnown(kindName, field string, known []string) string {
 // under a name, such as retries for retry.
 func entriesField(k schema.Kind, name string) schema.Field {
 	about, _ := kind.Lookup(strings.TrimPrefix(k.Name, policy.Prefix))
-	for _, f := range about.Schema().Fields {
-		if len(f.Entry) > 0 && f.EntryBlock() == name {
+	for _, f := range about.Schema().EntryFields() {
+		if f.EntryBlock() == name {
 			block, _ := k.Field(f.EntriesBlock())
 			return block
 		}
@@ -711,8 +711,8 @@ func entryName(policyKind, block string) string {
 		return size
 	}
 	if about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
-		for _, f := range about.Schema().Fields {
-			if len(f.Entry) > 0 && f.EntriesBlock() == block {
+		for _, f := range about.Schema().EntryFields() {
+			if f.EntriesBlock() == block {
 				return f.EntryBlock()
 			}
 		}
@@ -727,8 +727,8 @@ func entryFields(policyKind, field string) []schema.Field {
 	if !ok {
 		return nil
 	}
-	for _, f := range k.Schema().Fields {
-		if len(f.Entry) > 0 && f.EntryBlock() == field {
+	for _, f := range k.Schema().EntryFields() {
+		if f.EntryBlock() == field {
 			return f.Entry
 		}
 	}
