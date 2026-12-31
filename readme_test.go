@@ -51,6 +51,11 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["rdk/core.yaml"] += text
 			continue
 		}
+		if strings.HasPrefix(text, "delays:\n") { // and the line for the queue, which the README has in words
+			files["rdk/queues.yaml"] += text
+			files["rdk/index-mail.yaml"] += "delay_policy: settle\n"
+			continue
+		}
 		if strings.HasPrefix(text, "test_logins:\n") {
 			if strings.Contains(files["rdk/people.yaml"], "\ntest_logins:\n") { // one more
 				text = strings.TrimPrefix(text, "test_logins:\n")
