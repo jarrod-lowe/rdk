@@ -433,6 +433,9 @@ type DomainUse struct {
 	// Site is whether people open the name itself, as a site. It then has an address for IPv6 too,
 	// and a name inside it that needs an address above it waits for the record.
 	Site bool
+	// IPv6 is whether a name that is no site has an address for IPv6 too. The consumer's module has to
+	// answer there before it gives the zone the address.
+	IPv6 bool
 	// AddressAbove is whether AWS refuses the name until the name above it has an A record.
 	AddressAbove bool
 }

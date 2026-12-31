@@ -31,6 +31,7 @@
       "asked": [
         "staff-login"
       ],
+      "ipv6_names": [],
       "proofs": {
         "staff-login": "${module.staff.domain_proof}"
       },
@@ -49,6 +50,7 @@
         "login",
         "notes"
       ],
+      "ipv6_names": [],
       "proofs": {
         "login": "${module.people.domain_proof}",
         "notes": "${module.site.domain_proof}"
@@ -144,6 +146,7 @@
     "spare": {
       "addresses": {},
       "asked": [],
+      "ipv6_names": [],
       "proofs": {},
       "providers": {
         "aws": "aws.dns_spare"

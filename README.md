@@ -1243,7 +1243,7 @@ connections:
 - **Whoever signs requests signs for the name,** as the host is part of a signature. The Region is not in the name, so a program has to know it.
 - **The log says which address was called,** as `domainName`. So you can see who still uses the other one.
 - **Make no other certificate for the same name in that Region,** and that includes one with a `*`. AWS advises against two.
-- **For now a name has only an IPv4 address.**
+- **A name answers over IPv4 and IPv6.** AWS's own address answers over IPv4 alone.
 
 ### Floods, and the log
 

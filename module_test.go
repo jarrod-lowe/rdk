@@ -1241,6 +1241,7 @@ var httpAPITests = map[string]string{
     condition = (aws_apigatewayv2_domain_name.this[0].domain_name == "api.example.com" && aws_apigatewayv2_domain_name.this[0].tags == tomap({ Purpose = "Mail for our apps" }) &&
       one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).endpoint_type == "REGIONAL" &&
       one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).security_policy == "TLS_1_2" &&
+      one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).ip_address_type == "dualstack" &&
     one(aws_apigatewayv2_domain_name.this[0].domain_name_configuration).certificate_arn == aws_acm_certificate.name[0].arn)
     error_message = "the name is not as it should be"
   }
@@ -2537,6 +2538,20 @@ run "zone" {
     condition     = output.names == { login = "login.example.com" } && output.proved == { login = "_abc.login.example.com" }
     error_message = "what asked for the name does not get it"
   }`),
+		// An API's name has both addresses too, and its first record is where it was before.
+		"api.tftest.hcl": strings.Replace(zone(`zone      = { type = "route53", zone_id = "Z01", names = { api = "api.example.com", login = "login.example.com" } }
+    proofs    = { api = { name = "_abc.api.example.com.", type = "CNAME", value = "_def.acm-validations.aws." }, login = { name = "_abc.login.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } }
+    addresses = { api = { target = "d-abc.execute-api.ap-southeast-2.amazonaws.com", zone_id = "Z03" }, login = { target = "d1.cloudfront.net", zone_id = "Z02" } }
+    ipv6_names = ["api"]`, `
+  assert {
+    condition = alltrue([for r in [aws_route53_record.address["api"], aws_route53_record.address_ipv6["api"]] : r.zone_id == "Z01" && r.name == "api.example.com" &&
+    one(r.alias).name == "d-abc.execute-api.ap-southeast-2.amazonaws.com" && one(r.alias).zone_id == "Z03" && !one(r.alias).evaluate_target_health && r.allow_overwrite == false]) && aws_route53_record.address["api"].type == "A" && aws_route53_record.address_ipv6["api"].type == "AAAA"
+    error_message = "the API's name leads nowhere"
+  }
+  assert {
+    condition     = keys(aws_route53_record.address) == ["api", "login"] && keys(aws_route53_record.address_ipv6) == ["api"] && length(aws_route53_record.site) + length(aws_route53_record.site_ipv6) == 0
+    error_message = "a name has the records of the other sort"
+  }`), `asked = ["login"]`, `asked = ["api", "login"]`, 1),
 		// A site has an address for IPv6 too. A login name has only the one that Cognito asks for.
 		"site.tftest.hcl": strings.Replace(zone(`zone      = { type = "route53", zone_id = "Z01", names = { app = "example.com", login = "login.example.com" } }
     proofs    = { app = { name = "_abc.example.com.", type = "CNAME", value = "_def.acm-validations.aws." }, login = { name = "_abc.login.example.com.", type = "CNAME", value = "_def.acm-validations.aws." } }
@@ -2557,9 +2572,10 @@ run "zone" {
   }`), `asked = ["login"]`, `asked = ["app", "login"]`, 1),
 		"none.tftest.hcl": zone(`zone      = { type = "none", zone_id = "", names = {} }
     proofs    = { login = null }
-    addresses = { login = null }`, `
+    addresses = { login = null }
+    ipv6_names = ["login"]`, `
   assert {
-    condition     = length(aws_route53_record.proof) + length(aws_route53_record.address) == 0 && output.names == { login = "" } && output.proved == { login = "" }
+    condition     = length(aws_route53_record.proof) + length(aws_route53_record.address) + length(aws_route53_record.address_ipv6) == 0 && output.names == { login = "" } && output.proved == { login = "" }
     error_message = "there is something where there is no domain"
   }`),
 	})

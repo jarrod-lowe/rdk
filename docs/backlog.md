@@ -567,10 +567,6 @@ For a queue in custom Terraform, or a change to the kind:
 
 An `http-api` can have a name (DD-69). Not done:
 
-- **A live test in AWS.** The design lists what it has to show. The first is whether AWS judges a mapping by its name's tags.
-- **IPv6.** The name can be `dualstack` once the zone's module makes an AAAA record for it too, as it does for a CDN's (DD-66).
-- **Tests that wait for a new name.** The tests of a deployment start as soon as Terraform ends. If the live test shows that the name does not answer everywhere by
-  then, their client has to wait for it, as it does for new permissions.
 - **A setting that closes AWS's own address**, if somebody needs it. Functions would need the name then.
 - **Several APIs behind one name, by path.**
 
