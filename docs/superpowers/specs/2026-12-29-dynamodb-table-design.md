@@ -172,4 +172,4 @@ deletes an expired row, which takes days.
 
 ## Left for later
 
-- Streams, backups and restores (**since built, DD-75**), moving to a restored table, auto scaling, indexes, and the cheaper class of storage.
+- Streams, backups and restores (**since built, DD-75**), moving to a restored table (**since decided, DD-76**: by hand, under the same name), auto scaling, indexes, and the cheaper class of storage.
