@@ -46,6 +46,26 @@ type Diagnostic struct {
 	Summary string // what is wrong and where
 	Hint    string // what to do next
 	Attrs   []Attr
+	// Level is for a code whose level the project chooses (HasLevel), and says nothing of any other.
+	Level Level
+}
+
+// Level is whether a diagnostic stops an apply, for a code that does not say so by itself.
+type Level int
+
+// LevelError is the zero value, so one that was forgotten stops the apply.
+const (
+	LevelError Level = iota
+	LevelWarning
+)
+
+// IsWarning reports whether d is a warning rather than an error: by its code, or by its own level for a
+// code whose level the project chooses.
+func (d Diagnostic) IsWarning() bool {
+	if leveled[d.Code] {
+		return d.Level == LevelWarning
+	}
+	return warnings[d.Code]
 }
 
 // Line is the one-line human form. Field is deliberately absent: the summary
