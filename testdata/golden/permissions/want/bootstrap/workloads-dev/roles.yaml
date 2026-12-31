@@ -444,7 +444,11 @@ Resources:
         - appsync:GetApi
         - appsync:GetChannelNamespace
         - appsync:ListTagsForResource
-        Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+        - s3vectors:GetVectorBucket
+        - s3vectors:ListTagsForResource
+        Resource:
+        - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+        - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
         Condition:
          StringEqualsIfExists:
           aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -540,7 +544,11 @@ Resources:
       - appsync:GetApi
       - appsync:GetChannelNamespace
       - appsync:ListTagsForResource
-      Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+      - s3vectors:GetVectorBucket
+      - s3vectors:ListTagsForResource
+      Resource:
+      - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+      - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
       Condition:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -863,6 +871,10 @@ Resources:
         - lambda:*
         - logs:*
         - s3:*
+        - s3vectors:CreateVectorBucket
+        - s3vectors:DeleteVectorBucket
+        - s3vectors:TagResource
+        - s3vectors:UntagResource
         - iam:TagRole
         - iam:UntagRole
         - secretsmanager:CreateSecret
@@ -885,6 +897,7 @@ Resources:
         - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
         - !Sub arn:${AWS::Partition}:s3:::${Project}-${Environment}-*
+        - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
@@ -1246,6 +1259,24 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: UseOwnVectors
+      Effect: Allow
+      Action:
+      - s3vectors:CreateIndex
+      - s3vectors:DeleteIndex
+      - s3vectors:DeleteVectors
+      - s3vectors:GetIndex
+      - s3vectors:GetVectors
+      - s3vectors:ListIndexes
+      - s3vectors:ListVectors
+      - s3vectors:PutVectors
+      - s3vectors:QueryVectors
+      - s3vectors:UpdateMetadataConfiguration
+      Resource: !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
+        s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
     - Sid: UseOwnQueues
       Effect: Allow
       Action:
@@ -1350,13 +1381,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "3a5a603bd212d48ab4716d95ac3c7be6f8536adc4979e447ae9a2c2014d243b3"
+  Value: "9e4efd538eb871aba885a067a726ab60e6805318ad1c0ede778ed5d27f26268f"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: b5baccdf447bf2c09ae251d8aa09f56ef17808a43b50d086e63f868452475832
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "f94ba3723f20f31d66d123532814cd7aa4c6132765a2437f3be4742d2081100b"
+  Value: "1b57c27108f034b187c46e3574fae83ee782ec5ad1a49dc7dd214ab699edd54e"
  Permissions1:
   Value: Apigateway228e8490a7b876ceb12711fd87ea8cd255682acb0e91d8e404d731cc28737b1e Apigatewaybfd7ccb23c13c935b8ed77ca1d18ef772cf4f30aa8dc87d29ac3a413c6ef7736 Eventsbafecf538a077128c9b69aaba0690c30a5941c893b2a9b86be9b0f244becd925 Sns8128d8727f90d2b4cb563b5a385a8c7633126708fcd7431347eb4aa8bb01a99b Snsf088c4c1521a6360b6f32903115aa4410ece19523b63b9b2d7d7f296ed14096e Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

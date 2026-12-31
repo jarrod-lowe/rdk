@@ -610,7 +610,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -725,6 +725,7 @@ project and environment, and tagged for them. Without `permissions` that is only
 - Lambda functions, with their permissions and URLs
 - CloudWatch log groups
 - S3 buckets, with their settings, such as notifications
+- S3 vector buckets, but not the indexes in them
 - DynamoDB tables, with their expiry, but not their backups
 - SQS queues, and the event source mappings that give their messages to this environment's
   functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`
@@ -751,7 +752,7 @@ such a role to any service. A deployment that needs what was not asked for fails
 says what was refused; a plan does not.
 
 What a function, or a role that a module makes, may do when it runs has its own limit: logs,
-traces, the project's buckets, tables, queues, secrets, functions and live updates, HTTP APIs, and models through the project's own Bedrock application
+traces, the project's buckets, vector buckets, tables, queues, secrets, functions and live updates, HTTP APIs, and models through the project's own Bedrock application
 inference profiles. For more, a module's definition declares profiles in
 `access`, an administrator approves them in the same way, and a function connects to a
 profile to have it. A role that a module makes needs no connection, only the profile: the

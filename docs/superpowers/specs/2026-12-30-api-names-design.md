@@ -75,10 +75,10 @@ AWS warns against [two certificates for one name in a Region][regional], such as
 | Apply, inline `CreateApiNames` | `/domainnames`: create, if the request has both tags | about 260 |
 | Apply, inline `ChangeOwnApis` | `/domainnames/*`: change, map, delete, by tags | about 55 |
 | Plan, inline `websites`, and `WebPolicy`: `ReadWebsites` | `apigateway:GET` on `/domainnames/*`, by tags | 71 in each |
-| `ReadPolicy` (5,245), `DeployPolicy` (5,824) | Nothing | 0 |
+| `ReadPolicy` (5,245), `DeployPolicy` (5,975) | Nothing | 0 |
 
-- `roles.yaml` grows by 618 bytes, to 51,195 in the largest golden project. It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so this is no limit. At their longest, the apply role's inline policies went from 8,801 to
-  9,116 characters and the plan role's from 3,723 to 3,794, both of 10,240. `WebPolicy` went from 4,691 to 4,762, of 6,144.
+- `roles.yaml` grows by 618 bytes, to 52,514 in the largest golden project. It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so this is no limit. At their longest, the apply role's inline policies went from 9,002 to
+  9,317 characters and the plan role's from 3,874 to 3,945, both of 10,240. `WebPolicy` went from 4,691 to 4,762, of 6,144.
 - **Reading a name is not in `ReadPolicy`**, as this design first had it. The definitions' own permissions need the room there. With secrets (DD-61) and 59
   characters more, the golden project `parameters` no longer fitted, and nor would a user's project like it.
 - The reference also lists `AddCertificateToDomain` for creation, though it describes it as for mutual TLS. It is not needed (measured).
