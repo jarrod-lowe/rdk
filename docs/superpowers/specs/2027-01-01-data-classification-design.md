@@ -118,8 +118,8 @@ connections:
   `http-api` that takes that pool's logins. For an `external-user-pool` rdk can't see those, so the connection always needs a statement.
 - **A CDN's bucket becomes a connection.** Today it is a field, `bucket`, so nothing would compare the two. It moves under the CDN's `connections`,
   and the bucket keeps `served_by`. A protected bucket behind a public CDN is then `not_allowed`.
-- **Other fields that link two resources** have to say in their kind's code whether they carry data. A `typescript` app's `bucket` carries only code,
-  and a live-updates `function` only answers yes or no.
+- **Other fields that link two resources** have to say in their kind's code whether they carry data. A `typescript` app's `bucket` carries only code.
+  A live-updates `function` gets the caller's login and channel, which count as the live-updates' classification. Its answer is yes or no, and no data.
 
 ### What a function returns
 
@@ -137,7 +137,7 @@ connections:
 ```
 
 It covers only the result, so anything else that the function sends to still needs a statement. It is an error on a function whose result goes
-nowhere, such as one that only a schedule starts. The yes or no of a live-updates function counts as no data.
+nowhere, such as one that only a schedule starts. The yes or no of a live-updates function is no data.
 
 ### The calls of an API
 
