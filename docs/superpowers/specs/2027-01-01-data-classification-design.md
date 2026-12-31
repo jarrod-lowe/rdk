@@ -101,12 +101,17 @@ connections:
 | Can become the receiver's, and a bucket, table or vector bucket keeps it | Warning, `upgraded` |
 | Can become the receiver's, and nothing keeps it | Fine |
 | Can't become the receiver's | Error, `not_allowed` |
+| One end has no classification, and `not_classified` was lowered to allow that | Error, `not_allowed`, unless the connection states one |
 
 - **A statement needs a reason** when the sender's classification can't become the stated one.
 - **It covers all that the connection carries,** in both directions if it reads and writes.
 - **Folders, rows and single events need no field of their own.** A connection already names them, so it states their classification.
-- **Some connections carry no data:** a user pool's app settings and test logins, a live-updates address, and names in a zone. Each kind says this in
-  its code.
+- **Some connections carry no data:** a user pool's app settings, a live-updates address, names in a zone, and a test login of `deploy-tests`, whose
+  calls are connections of their own. Each kind says this in its code.
+- **A test login of `browser-tests` does carry data,** as the page then shows what the API answers, on GitHub's machine. It counts as a read of every
+  `http-api` that takes that pool's logins. For an `external-user-pool` rdk can't see those, so the connection always needs a statement.
+- **Fields that link two resources count too.** A `cdn` reads its `bucket`, so a protected bucket behind a public CDN is `not_allowed`. The two have to
+  match, as that link has no place for a statement. A `typescript` app's `bucket` carries only code. Each kind says which of its fields carry data.
 - **A connection of custom Terraform** is checked in both directions, as rdk doesn't know which way its data goes.
 
 ### What a function returns
@@ -169,10 +174,14 @@ exceptions:
   - resource: reranker
     finding: outside_regions
     level: ignore
+    accepted_regions: [us-west-2]
     reason: No model of this sort runs in Australia
 ```
 
 - **An exception needs a reason,** and names a resource, so a shared source can't have one.
+- **An exception covers no more than was meant.** One for `outside_regions` lists the Regions, and any other is still a finding. There is none for
+  `not_allowed` or `upgraded`, as it would cover later connections too: a statement on the connection is the way. One that matches nothing is an error.
+- **Lowering `not_classified` hides only that message.** The README lists what has no classification.
 - **The project's own level wins over a shared one.** The generated README lists each level that was loosened, and the audit report (B48) can use the
   same list.
 - **Mistakes in the classifications themselves are always errors,** such as an unknown name, a circle or a missing reason.
@@ -243,7 +252,7 @@ Three pull requests, each useful alone and each a draft until it is tested:
 3. **Regions, TLS, logs and the limit on functions.** It needs a live test. This completes R32.
 
 - **In the code:** each kind says whether it handles data, and each connection whether it carries any. A missing answer is a failure in rdk's tests,
-  as it already is for which way data goes. A message's level is fixed by its code today, so messages need a level of their own.
+  as it already is for which way data goes. The same holds for each field that links two resources. A message's level is fixed by its code today, so messages need a level of their own.
 - **Deploy roles:** no change is expected. They check only the project and environment tags, and an extra one passes. The live test has to show this,
   also for a project that adds classifications later.
 - **Tests first:** each finding at each level, each row of the connection table in both directions, shared and own files together, a project with no
