@@ -84,7 +84,7 @@ func TestTheStepsForAWS(t *testing.T) {
 	if got, want := states["AskOwner"], map[string]any{
 		"Type": "Task", "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken", "TimeoutSeconds": json.Number("1209600"), "Next": "Decide",
 		"Arguments": map[string]any{"FunctionName": FunctionARN("ask-owner"), "Payload": map[string]any{
-			"step_function": "close-account", "step": "AskOwner", "input": "{% $states.input %}", "token": "{% $states.context.Task.Token %}"}},
+			"step_function": "close-account", "step": "AskOwner", "method": "AskOwner", "input": "{% $states.input %}", "token": "{% $states.context.Task.Token %}"}},
 		"Retry": Retries{"ask-owner", true},
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)

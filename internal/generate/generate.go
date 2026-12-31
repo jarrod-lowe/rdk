@@ -353,7 +353,7 @@ func Callers(defs []parse.Definition) map[string][]Caller {
 		}
 	}
 	for _, callers := range out {
-		slices.SortFunc(callers, func(a, b Caller) int { return strings.Compare(a.Name, b.Name) })
+		slices.SortStableFunc(callers, func(a, b Caller) int { return strings.Compare(a.Name, b.Name) })
 	}
 	return out
 }

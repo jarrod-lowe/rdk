@@ -503,7 +503,7 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 	if !given {
 		input = "{% $states.input %}"
 	}
-	payload := map[string]any{"step_function": r.name, "step": name, "input": input}
+	payload := map[string]any{"step_function": r.name, "step": name, "method": c.Method, "input": input}
 	if c.Waits {
 		out["Resource"] = invoke + waits
 		payload["token"] = "{% $states.context.Task.Token %}"
