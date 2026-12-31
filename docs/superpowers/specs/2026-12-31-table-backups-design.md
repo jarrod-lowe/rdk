@@ -59,7 +59,7 @@ The summary of a plan warns when a change turns a table's backups off, or keeps 
 
 | Characters, at the longest names | Before | Now | Limit |
 | --- | --- | --- | --- |
-| Apply role, inline | 9,002 | 9,037 | 10,240, and a test stops at 9,300 |
+| Apply role, inline | 9,196 | 9,231 | 10,240, and a test stops at 9,300 |
 
 ## Restoring
 

@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaluserpool"
@@ -44,6 +45,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	dynamodbtable.New(),
 	vectorbucket.New(),
 	queue.New(),
+	eventbus.New(),
 	secret.New(),
 	liveupdates.New(),
 	cdn.New(),

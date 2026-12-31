@@ -48,6 +48,10 @@
     "ParameterValue": "stage"
   },
   {
+    "ParameterKey": "EventsPolicyName",
+    "ParameterValue": "acme-stage-rdk-events"
+  },
+  {
     "ParameterKey": "ParameterPath",
     "ParameterValue": "/acme/stage/"
   },

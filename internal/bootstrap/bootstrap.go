@@ -135,10 +135,11 @@ func hashOf(b []byte) string {
 // 26's know nothing of domain names: no certificate, no record and no role that reaches a zone
 // elsewhere (DD-55). Version 29's can neither make a secret nor let a function read one (DD-61).
 // Version 30's boundary refuses rdk's own function the numbers of CDNs (DD-65). Version 32's can
-// neither make a vector bucket nor let a function use one (DD-67). Version 33's cannot turn on
-// a table's backups (DD-75). Nothing here has the numbers from
-// 18 to 22, 24, 27, 28 and 31.
-const RolesVersion = 34
+// neither make a vector bucket nor let a function use one (DD-67). Version 33's can neither
+// make an event bus nor read one, and its boundary refuses a function that sends events or reads a
+// table's stream (DD-64). Version 34's cannot turn on a table's backups (DD-75). Nothing here has
+// the numbers from 18 to 22, 24, 27, 28, 31 and 35 to 38.
+const RolesVersion = 39
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.
@@ -174,6 +175,8 @@ type Environment struct {
 	DeployPolicy string
 	// WebPolicy is the managed policy of what the apply role may do for websites (DD-54).
 	WebPolicy string
+	// EventsPolicy is the managed policy of what the apply role may do for events (DD-64).
+	EventsPolicy string
 	// ParameterPath is the path of SSM parameters that is the environment's own. A
 	// definition may open what is under it to both roles.
 	ParameterPath string
@@ -195,7 +198,7 @@ func (e *Environment) FillNames(names naming.Table) error {
 	for _, f := range []struct {
 		input string
 		dst   *string
-	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}, {InputDeploy, &e.DeployPolicy}, {InputWeb, &e.WebPolicy}, {InputParameterPath, &e.ParameterPath},
+	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}, {InputDeploy, &e.DeployPolicy}, {InputWeb, &e.WebPolicy}, {InputEvents, &e.EventsPolicy}, {InputParameterPath, &e.ParameterPath},
 		{InputPublishedPath, &e.PublishedPath}, {InputProjectPublishedPath, &e.ProjectPublishedPath}} {
 		name, ok := names.Get(e.Name, Resource, f.input)
 		if !ok {
@@ -365,6 +368,9 @@ func check(spec Spec) (profile, error) {
 		if e.WebPolicy == "" {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has no web policy name", e.Name)
 		}
+		if e.EventsPolicy == "" {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has no events policy name", e.Name)
+		}
 	}
 	return prof, nil
 }
@@ -393,6 +399,7 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 		{"BoundaryPolicyName", e.Boundary},
 		{"DeployPolicyName", e.DeployPolicy},
 		{"Environment", e.Name},
+		{"EventsPolicyName", e.EventsPolicy},
 		{"ParameterPath", e.ParameterPath},
 		{"PlanRoleName", e.PlanRole},
 		{"Project", spec.Project},

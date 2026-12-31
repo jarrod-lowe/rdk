@@ -88,6 +88,11 @@ Parameters:
     Description: The name of the policy of what the apply role may do for websites, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  EventsPolicyName:
+    Type: String
+    Description: The name of the policy of what the apply role may do for events, which this stack creates.
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+    MaxLength: 128
   # Domain names (DD-55), from the deployment file. bootstrap.sh finds the zones' ids, and an
   # administrator approves all of it there. A deployment without names has a value in each that
   # matches nothing: a list may not be empty. A wildcard would
@@ -539,6 +544,27 @@ Resources:
                   - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
                   - P: !Join [_, !Split ["-", !Ref Project]]
                     E: !Join [_, !Split ["-", !Ref Environment]]
+        # The environment's event buses, and the subscribers that take events from them to queues
+        # (DD-64). The apply role has the same, in EventsPolicy.
+        - PolicyName: events
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # "If exists" as in ReadOwnSettings: Terraform asks for a bus again until it is gone.
+              # These are settings. No call returns an event that a bus keeps.
+              - Sid: ReadEvents
+                Effect: Allow
+                Action:
+                  - events:DescribeEventBus
+                  - events:DescribeSubscriber
+                  - events:ListTagsForResource
+                Resource:
+                  - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+                Condition:
+                  StringEqualsIfExists:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
         # What projects publish for each other (DD-43). The apply role has the same. It is here
         # and not in ReadPolicy as it is the only part with a path that is not the project's, and
         # what definitions add needs the room there.
@@ -766,10 +792,10 @@ Resources:
               StringEquals:
                 aws:RequestTag/rdk:project: !Sub ${Project}
                 aws:RequestTag/rdk:environment: !Sub ${Environment}
-          # The Cloud Control API makes the pools. AWS has no resource and no condition
-          # for it. It gives nothing alone, as AWS judges what it does by this role's own
-          # permissions (measured). (A type from outside AWS, if an administrator activated
-          # one, can have a role of its own.)
+          # The Cloud Control API makes the pools, and the subscribers of event buses. AWS has
+          # no resource and no condition for it. It gives nothing alone, as AWS judges what it
+          # does by this role's own permissions (measured). (A type from outside AWS, if an
+          # administrator activated one, can have a role of its own.)
           - Sid: CloudControl
             Effect: Allow
             Action:
@@ -1000,6 +1026,86 @@ Resources:
             Action: sts:AssumeRole
             Resource: !Ref DnsWriteRoles
 
+  # What the apply role may do for events (DD-64): the buses, and the subscribers that take events
+  # from them to queues. It is a policy of its own as DeployPolicy has no room for it. All that is
+  # said of that one holds for this one: only Allows, and KeepRdk stops the role from changing or
+  # detaching it.
+  #
+  # The role can neither send an event nor read one. The Cloud Control API makes the subscribers
+  # (CloudControl), and EventBridge delivers to a queue with a role of the project (PassOwnRoles).
+  EventsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Ref EventsPolicyName
+      # Never edit the description, for the reason that Boundary's has.
+      Description: What the apply role of this environment may do for events.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # The same as the plan role has, where it is explained. A test compares them.
+          - Sid: ReadEvents
+            Effect: Allow
+            Action:
+              - events:DescribeEventBus
+              - events:DescribeSubscriber
+              - events:ListTagsForResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What is new has its name and the tags in the request (measured, and that making one needs
+          # its TagResource). "If exists" so that this does not take what has another project's tags.
+          # Something without tags that has this environment's names, it could take.
+          - Sid: CreateOwnEvents
+            Effect: Allow
+            Action:
+              - events:CreateEventBus
+              - events:CreateSubscriber
+              - events:TagResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # Then both the name and its own tags hold it (measured). AWS checks what makes or changes a
+          # subscriber on its bus too, so both have to be this environment's. The ARN of each ends in an
+          # id, which the * takes. Never PutResourcePolicy, which could let another account in.
+          - Sid: ChangeOwnEvents
+            Effect: Allow
+            Action:
+              - events:CreateSubscriber
+              - events:DeleteSubscriber
+              - events:TagResource
+              - events:UntagResource
+              - events:UpdateEventBus
+              - events:UpdateSubscriber
+            Resource:
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # EventBridge has no protection from deletion, so this is it, as for a queue: a bus goes
+          # only once a deployment has given it this tag.
+          - Sid: DeleteOwnBuses
+            Effect: Allow
+            Action: events:DeleteEventBus
+            Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:deletable: "true"
+
   # Assumed by workflows that run in this environment's GitHub environment, so
   # a production environment's reviewers gate its use. It can read what the plan
   # role can, create the kinds of resource rdk has, with this project's and environment's
@@ -1026,6 +1132,7 @@ Resources:
         - !Ref ReadPolicy
         - !Ref DeployPolicy
         - !Ref WebPolicy
+        - !Ref EventsPolicy
       # IAM takes 10,240 characters for these policies together, so each says a thing
       # once. A new kind's actions and ARN go in ChangeOwn. It needs more than that if its
       # service does not count a new resource's tags, as S3 does not, or does not show IAM the
@@ -1225,7 +1332,7 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
-                    iam:PassedToService: [appsync.amazonaws.com, lambda.amazonaws.com]
+                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com]
               # Terraform's state and its lock. Terraform lists the project's prefix to find
               # its workspaces, and before the first apply asks for a state that is not there,
               # which S3 answers with "access denied" without s3:ListBucket. That question has
@@ -1276,8 +1383,8 @@ Resources:
               # project's or environment's state, by the role's tags. These two roles:
               # changing their tags or permissions would undo that policy, or this one.
               # The boundary and ReadPolicy: a new version would undo the limits of every role
-              # that has them. DeployPolicy and WebPolicy: one could allow this role anything. The stacks: they
-              # define all of these, and the pipeline deploys none.
+              # that has them. DeployPolicy, WebPolicy and EventsPolicy: one could allow this role
+              # anything. The stacks: they define all of these, and the pipeline deploys none.
               - Sid: KeepRdk
                 Effect: Deny
                 NotAction:
@@ -1302,6 +1409,7 @@ Resources:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ReadPolicyName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployPolicyName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${WebPolicyName}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${EventsPolicyName}
                   - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
               # Every roles stack in the account trusts the OIDC provider. A role's
               # boundary is set when it is created, and nothing needs to set it again,
@@ -1449,7 +1557,7 @@ Resources:
               - logs:CreateLogStream
               - logs:PutLogEvents
             Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${Project}/${Environment}/*
-          # AWS has no resource to name for any of these. They are one statement, as the template has
+          # AWS has no resource to name for any of these. They are one statement, as the boundary has
           # little room left.
           # - What rdk's own function reads for the alarms of CDNs, whose numbers are in another
           #   region (DD-65). There are no tags for it either, so it is every number of the account.
@@ -1457,11 +1565,14 @@ Resources:
           #   grants it, and a definition's `access` with it still needs approval.
           # - A function with limits asks for credentials that can do less than its role (DD-37). The
           #   call can only narrow. Those credentials have this boundary too.
+          # - Lambda needs to list the streams to read one (DD-64). It shows the names of the streams,
+          #   and of their tables, in the account and region.
           # - Traces to X-Ray. These are AWSXRayDaemonWriteAccess's.
           - Sid: NoResourceToName
             Effect: Allow
             Action:
               - cloudwatch:GetMetricStatistics
+              - dynamodb:ListStreams
               - sts:GetScopedCredentials
               - xray:GetSamplingRules
               - xray:GetSamplingStatisticSummaries
@@ -1488,12 +1599,26 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # What connections to tables grant. Never dynamodb:Scan, nor PartiQL, one of
-          # whose statements can scan. A table's tags count from the start, so this asks
-          # for them, and another project's table whose name overlaps is refused.
-          - Sid: UseOwnTables
+          # What has the environment's own tags. These count from the start for each of them, so this asks
+          # for them, and what another project has under a name that overlaps is refused. It is one
+          # statement for its room: an action of one service matches no ARN of another, so together
+          # they allow what a statement for each would. That holds as long as each service has one kind of ARN here.
+          # A test checks both.
+          - Sid: UseOwnTagged
             Effect: Allow
             Action:
+              # What connections to models grant, in any region. A profile's ARN has no name in it, so
+              # its tags alone say whose it is.
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+              # What tests of a deployment need to log in with a test login (DD-49): a secret for a
+              # moment. AWS cannot hold this to one app. The apps that people log in to have no
+              # secret, and Cognito gives none to an app that was made without.
+              - cognito-idp:AddUserPoolClientSecret
+              - cognito-idp:DeleteUserPoolClientSecret
+              - cognito-idp:ListUserPoolClientSecrets
+              # What connections to tables grant. Never dynamodb:Scan, nor PartiQL, one of whose
+              # statements can scan.
               - dynamodb:BatchGetItem
               - dynamodb:BatchWriteItem
               - dynamodb:ConditionCheckItem
@@ -1502,7 +1627,26 @@ Resources:
               - dynamodb:PutItem
               - dynamodb:Query
               - dynamodb:UpdateItem
-            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+              # To send an event to a bus (DD-64). PutEvents is for buses of the older kind (measured).
+              # What delivers an event to a queue has a role of its own.
+              - events:PutRawEvents
+              # AppSync asks a function if someone may listen, with a role that rdk's module makes. That
+              # role has this boundary, and a policy that names the one function.
+              - lambda:InvokeFunction
+              # What a function that handles a queue needs, and what connections to queues grant
+              # (DD-44). Lambda receives and deletes messages with the function's own role.
+              - sqs:ChangeMessageVisibility
+              - sqs:DeleteMessage
+              - sqs:GetQueueAttributes
+              - sqs:ReceiveMessage
+              - sqs:SendMessage
+            Resource:
+              - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+              - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+              - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1528,22 +1672,6 @@ Resources:
               StringEquals:
                 s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
                 s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
-          # What a function that handles a queue needs, and what connections to queues grant
-          # (DD-44). Lambda receives and deletes messages with the function's own role.
-          # A queue's tags count from the start.
-          - Sid: UseOwnQueues
-            Effect: Allow
-            Action:
-              - sqs:ChangeMessageVisibility
-              - sqs:DeleteMessage
-              - sqs:GetQueueAttributes
-              - sqs:ReceiveMessage
-              - sqs:SendMessage
-            Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What connections to secrets grant (DD-61): the value in use and the one before it, and
           # no older one. A call that names neither label is refused. A secret's tags count from the
           # start.
@@ -1556,21 +1684,20 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
                 secretsmanager:VersionStage: [AWSCURRENT, AWSPREVIOUS]
-          # What connections to models grant, in any region. A profile's ARN has no name
-          # in it, so its tags alone say whose it is, and they are there from the start.
-          - Sid: UseOwnModels
+          # What a table's connection to an event bus needs (DD-64): a function of rdk's that reads the
+          # changes in the table's stream. (UseOwnTagged has what sends to the bus.) The ARN of a
+          # stream has the name of its table. It does not have the table's tags, so the name alone
+          # holds it.
+          - Sid: ReadOwnStreams
             Effect: Allow
             Action:
-              - bedrock:InvokeModel
-              - bedrock:InvokeModelWithResponseStream
-            Resource: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              - dynamodb:DescribeStream
+              - dynamodb:GetRecords
+              - dynamodb:GetShardIterator
+            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*/stream/*
           # AWS asks for the model behind the profile as well. Not without a profile: that
-          # is what tells the project's costs apart. Whose profile it is, the statement
-          # above has checked.
+          # is what tells the project's costs apart. Whose profile it is, UseOwnTagged
+          # has checked.
           - Sid: ModelsBehindProfiles
             Effect: Allow
             Action:
@@ -1595,32 +1722,7 @@ Resources:
             Effect: Allow
             Action: appsync:EventPublish
             Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
-          # AppSync asks a function if someone may listen, with a role that rdk's module makes. That
-          # role has this boundary, and a policy that names the one function.
-          - Sid: AskOwnFunctions
-            Effect: Allow
-            Action: lambda:InvokeFunction
-            Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # What tests of a deployment need to log in with a test login (DD-49): a secret for a
-          # moment. AWS cannot hold this to one app. The apps that people log in to have no
-          # secret, and Cognito gives none to an app that was made without. A pool's tags
-          # count from the start.
-          - Sid: LogInTests
-            Effect: Allow
-            Action:
-              - cognito-idp:AddUserPoolClientSecret
-              - cognito-idp:DeleteUserPoolClientSecret
-              - cognito-idp:ListUserPoolClientSecrets
-            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # The same in another project's pool, for tests in a browser (DD-63), if that project
+          # To log in with a test login in another project's pool, for tests in a browser (DD-63), if that project
           # says so: rdk:test-logins-for has the names of the projects that it lets in, each
           # with a / on both sides, so none matches a part of another. Only the pool's own apply
           # role can set the tag (ChangeOwnPools), and only on its own pools. A * in a tag is
@@ -1652,7 +1754,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "34"
+    Value: "39"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

@@ -117,7 +117,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "secret", "userpool", "vectorbucket"} {
+	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "secret", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		for _, f := range files {
 			tf, err := os.ReadFile(f)
@@ -627,6 +627,47 @@ func TestPlanSummaryWarnsAboutQueues(t *testing.T) {
 				t.Errorf("it warns of lost protection: %v, want %v\n%s", got, c.wantLoss, out)
 			}
 			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one queue
+		})
+	}
+}
+
+// Events go with their bus, which has the same protection as a queue.
+func TestPlanSummaryWarnsAboutEventBuses(t *testing.T) {
+	const (
+		deleted = "**Warning:** this deletes or replaces an event bus, with all the events that it keeps: "
+		loses   = "**Warning:** this turns off the deletion protection of an event bus, or may do so."
+		on, off = `{"name": "hunter2", "tags": {}, "tags_all": {"rdk:project": "acme"}}`, `{"name": "hunter2", "tags": {"rdk:deletable": "true"}, "tags_all": {"rdk:deletable": "true"}}`
+		main    = "module.events.aws_eventbridgev2_event_bus.this"
+		custom  = "module.news.aws_eventbridgev2_event_bus.rows"
+	)
+	for name, c := range map[string]struct {
+		address, change       string
+		wantDeleted, wantLoss bool
+	}{
+		"deleted":               {main, `"actions": ["delete"], "before": ` + on + `, "after": null`, true, false},
+		"replaced":              {main, `"actions": ["delete", "create"], "before": ` + on + `, "after": ` + on, true, false},
+		"protection off":        {main, `"actions": ["update"], "before": ` + on + `, "after": ` + off, false, true},
+		"protection not known":  {main, `"actions": ["update"], "before": ` + on + `, "after": {}, "after_unknown": {"tags_all": true}`, false, true},
+		"protection on":         {main, `"actions": ["update"], "before": ` + off + `, "after": ` + on, false, false},
+		"another change":        {main, `"actions": ["update"], "before": ` + on + `, "after": ` + on, false, false},
+		"new":                   {main, `"actions": ["create"], "before": null, "after": ` + off, false, false},
+		"deleted, a custom one": {custom, `"actions": ["delete"], "before": ` + on + `, "after": null`, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			s.write("rdk-managed/terraform/main.tf.json", `{"module": {"news": {"source": "../../terraform/news"}}}`)
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+c.address+`", "type": "aws_eventbridgev2_event_bus", "change": {`+c.change+`}}]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			if got := strings.Contains(out, deleted+"`"+c.address+"`."); got != c.wantDeleted || strings.Contains(out, deleted) != c.wantDeleted {
+				t.Errorf("it warns of a bus that is deleted: %v, want %v\n%s", got, c.wantDeleted, out)
+			}
+			if got := strings.Contains(out, "with all its events: `"+c.address+"`."); got != c.wantLoss || strings.Contains(out, loses) != c.wantLoss {
+				t.Errorf("it warns of lost protection: %v, want %v\n%s", got, c.wantLoss, out)
+			}
+			mustNotContain(t, "summary", out, "hunter2", dataWarning) // one warning for one bus
 		})
 	}
 }
