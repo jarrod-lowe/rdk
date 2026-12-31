@@ -99,7 +99,7 @@ func TestAnAlarmThatIsTooSoon(t *testing.T) {
 	envs := map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "dev"), "rdk/prod.yaml": envYAML("prod", "prod", "prod")}
 	timeout := func(seconds string) string { return behindAnAPI("mail") + "timeout_seconds: " + seconds + "\n" }
 	queues := func(text string) string { return "kind: policy/queue\nname: queues\ndescription: d\n" + text }
-	settle := "delays:\n  settle: { delay_seconds: { default: 0, prod: 120 } }\ndefaults:\n  delay: { default: settle }\n"
+	settle := "delays:\n  settle: { delay_seconds: { default: 900 } }\ndefaults:\n  delay: { default: settle }\n"
 	for name, tt := range map[string]struct {
 		files      map[string]string
 		says, hint []string // none: it is right
@@ -114,9 +114,8 @@ func TestAnAlarmThatIsTooSoon(t *testing.T) {
 		"a policy that is longer": {map[string]string{"rdk/mail.yaml": timeout("180"), "rdk/queues.yaml": queues("alarms:\n  relaxed: { oldest_minutes: { default: 16 } }\ndefaults:\n  alarm: { default: relaxed }\n")}, nil, nil},
 		"a policy that is shorter, in one type": {map[string]string{"rdk/queues.yaml": queues("alarms:\n  strict: { oldest_minutes: { default: 15, prod: 5 } }\n"), "rdk/jobs.yaml": queueWith("jobs", "mail", "message: { type: Job }", "alarm_policy: strict")},
 			[]string{`5 minutes (alarm "strict" in rdk/queues.yaml)`, "390 seconds", "type prod"}, []string{"to 7 or more"}},
-		"just in time after a delay": {map[string]string{"rdk/mail.yaml": timeout("139"), "rdk/queues.yaml": queues(settle)}, nil, nil},
-		"one second too slow after a delay": {map[string]string{"rdk/mail.yaml": timeout("140"), "rdk/queues.yaml": queues(settle)},
-			[]string{"900 seconds: a delay of 120 seconds (delay \"settle\" in rdk/queues.yaml, by a default), and waits of 60 and 300 seconds", "type prod"}, []string{"to 16 or more", "or lower the delay_seconds, the waits_seconds, or the function's timeout_seconds"}},
+		// SQS begins with a message's age when its delay is over (measured, DD-72).
+		"just in time after a delay, which does not count": {map[string]string{"rdk/mail.yaml": timeout("179"), "rdk/queues.yaml": queues(settle)}, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := queueFiles(envs)

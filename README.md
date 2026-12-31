@@ -2111,7 +2111,7 @@ connection asks for it. `defaults: { alarm: { default: relaxed } }` in the polic
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
 default waits, that is so for the default 15 minutes until a function's `timeout_seconds` is 180. From there, give the queue a higher
-`oldest_minutes`. A queue's [delay](#make-messages-wait-first) counts too: with one of 120 seconds, it is so until 140.
+`oldest_minutes`. A queue's [delay](#make-messages-wait-first) does not count, as SQS begins with a message's age when the delay is over.
 
 To make the alarms of some environments silent, use `rdk/quiet.yaml`. They still show in AWS:
 

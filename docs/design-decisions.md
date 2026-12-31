@@ -3506,7 +3506,8 @@ connections:
   of them could have two. For two delays, make two queues, which can connect to the same function.
 - **It can differ by type of environment** (the user's), so it is in a policy (DD-29): `delays` in `policy/queue`, with `delay_seconds` from 0 to 900.
 - **The default policy's delay is 0,** so nothing that is deployed changes.
-- **The check of `oldest_minutes` counts the delay** (DD-47), as SQS is taken to count a message's age from when it was sent. AWS's documentation does not say so for a delay.
+- **The check of `oldest_minutes` leaves the delay out** (DD-47). The first design counted it. The live test showed that SQS begins with a message's age when its delay is over:
+  it said 18 seconds for a message that was sent more than two minutes before. AWS's documentation does not say this.
 - **The dashboard has a line for delayed messages** (DD-62), only for a queue with a delay. SQS leaves them out of the number of those that wait.
 - **It needs no bootstrap.** The apply role may change a queue's settings already. The change is made in place, and the messages stay.
 

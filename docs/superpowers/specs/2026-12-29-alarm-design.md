@@ -49,7 +49,7 @@ defaults:
 - **An alarm can't be removed, but its limit can be raised.**
 - **`rdk apply` refuses an `oldest_minutes` that an ordinary message would reach.** AWS counts a message's age until it has been tried three times. So
   the limit has to be longer than the first two waits and three runs of the function, at its full timeout. With the default waits and 15 minutes, a
-  `timeout_seconds` of 180 or more is refused. A queue's delay counts too (DD-72).
+  `timeout_seconds` of 180 or more is refused.
 - After a crash or a timeout a message comes back after 6 times the timeout. The check doesn't count that, as such a message sets off an alarm anyway.
 
 ## Alarms of your own
