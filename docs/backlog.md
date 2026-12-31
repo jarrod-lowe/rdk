@@ -954,7 +954,9 @@ is said to carry none.
 has a class, a check has to find only what is not in the schema, or is in the wrong field. Without them it can only guess from what a text looks like.
 
 **What it touches.** The code that rdk makes for functions, which sees each request, answer and message already, and the relay that sends a table's events. Raw Terraform and
-calls that a function makes by itself go past both.
+calls that a function makes by itself go past both, unless rdk supplies the client for them.
+
+It is there to find accidents. It is no guarantee against somebody who wants to get data out.
 
 **Open questions.**
 
@@ -962,13 +964,15 @@ calls that a function makes by itself go past both.
 - How it knows what data is. A pattern finds an email address, and not a name or what a letter is about. A service or a model finds more, but is then one more place where the data goes.
 - What happens on a match: a log line and an alarm, or the data is stopped. A wrong match that stops a real message does harm.
 - What a finding says. It must name the connection and the field, and never hold the data itself.
-- Whether data that was marked on purpose, and is sent only in tests, could show where it ends up.
+- Whether other ways are enough: a marked value that the tests after a deployment send through, to see where it ends up, or the data protection of CloudWatch Logs,
+  which finds patterns in logs only.
 - Whether the findings go into the [audit report](#b48-audit-report).
 
 ## B50: Schemas defined in one place
 
 **Why.** What goes over a connection is described in several ways today. An API has an OpenAPI document, with schemas that rdk checks each request against. A queue's messages
-have a Go type of the project's own, and a schedule's `message` is JSON that rdk cannot check against that type. So two sides of a connection can disagree,
+have a Go type of the project's own, and a schedule's `message` is JSON that rdk cannot check against that type. Live updates name a type for each channel's messages, and a table's events
+have named fields. So two sides of a connection can disagree,
 and nobody knows until a message fails. The user asked for this entry (2027-01-01).
 
 **What it does.** A project defines its schemas in one place, and a connection says which of them it uses. rdk makes that easy where it can. For a function, it makes the Go types
@@ -983,8 +987,9 @@ The making of Go types and the library that checks requests, which exist for Ope
 - Which format. JSON Schema is close to what OpenAPI has, so the same tools could serve both.
 - Whether an OpenAPI document can refer to a shared schema, so that an API and a queue have the same thing described once.
 - Whether naming a schema is optional. The Go types that projects have today must keep working.
-- Which changes to a schema are safe while old messages wait in a queue, and whether `rdk apply` refuses the others.
+- Which changes to a schema are safe while old messages wait in a queue, or while the two sides are deployed at different times, and whether `rdk apply` refuses the others.
 - Whether another repository can use a project's schemas, through `rdk fetch` or as [external policies](#b14-external-policies-shared-by-several-repositories) are shared.
-- Whether a field can have a class for data classification, and other marks such as "never in a log".
+- Whether a field can have a class for data classification, and other marks such as "never in a log". rdk could then work out what a connection carries, and people
+  would have less to write.
 - Whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these, or something of its own.
 - What a connection to raw Terraform or to something outside rdk does with a schema, as rdk makes no code there.
