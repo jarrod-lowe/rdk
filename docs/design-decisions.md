@@ -4032,6 +4032,30 @@ schedule, which cost more to look after and go back only to the moments when the
 
 - **IAM cannot tell turning backups on from turning them off.** So merged Terraform can turn them off, and only the warning and the review stand before that.
 - **AWS keeps the last state of a deleted table for 35 days, even if the policy says fewer.** Only a table whose backups are off when it is deleted leaves nothing. The README says so, for projects that promise to erase data sooner.
-- **A project cannot move to the restored table yet.** Terraform knows only the old one.
+- **A project can go on with a restored table only under the old name** (DD-76).
 - **The backups are in the same account and Region as the table,** and go with the account.
 - **A live test passed on 31 December 2026**, with the real deploy roles: the README's steps brought back rows, and a deleted table. Not tried: a provisioned table, a large one, and a deployment through GitHub.
+
+## DD-76 — A restored table takes the old one's name
+
+**Decision (the user's, 2026-12-31).** There is no setting for which copy of a table is in use. If a whole table has to be put back, an administrator replaces it with the good copy under the same name, by steps in the README, and the next
+deployment does the rest.
+
+**Why.** Restoring "isn't a function of definition of infrastructure or code" (the user). The definition says that the project has a table, and that is as true after a restore as before it. Terraform knows a table by its name, so it
+takes the restored one for the old one, puts its settings back, and connects its events again.
+
+- **Both tables are backed up first,** as AWS cannot rename a table, so the damaged one has to go before the good one can have its name. Its backup is the way back, and stays until somebody deletes it.
+- **The administrator turns on two things,** the tags and deletion protection. The apply role goes by the tags, and AWS refuses deletion protection and a stream in one change, which is what Terraform would ask for.
+- **Functions are stopped with a limit of 0 on how many run at once.** rdk sets no such limit, so the next deployment takes it away.
+
+**Not chosen.** A setting in the deployment file, with the table in use and those to keep. It worked against a stand-in for DynamoDB, and would keep the old table and avoid the gap. But it puts an operation in the definitions, and every
+project would carry it for something that few ever do.
+
+**Residual risk / still open.**
+
+- **The table is gone while AWS restores it,** which is minutes for a few rows and can be hours for a large one.
+- **A deployment halfway makes an empty table with the name.** Only the README says to wait. The restore then fails, as the name is taken, and the backups are still there.
+- **The table's history starts again.** Before that there are only the backups.
+- **Tried in AWS on 31 December 2026,** with the README's commands, on a table of 21 rows that sends events to a bus: to the good copy, and back to the damaged one. The table was gone for some 3.5 minutes each time. The
+  deployment changed it in place, connected its events again and started the stopped function, and the next plan was empty. An event sent just after it took more than 40 seconds to arrive. The deployment ran from a computer as an
+  administrator. Not tried: rdk's own roles, the pipeline, a large or a provisioned table, and a queue's trigger.

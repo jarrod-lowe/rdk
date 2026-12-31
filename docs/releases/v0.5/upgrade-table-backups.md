@@ -4,6 +4,6 @@
 
   A policy can say another number of days, or turn backups off, by type of environment. This turns them off everywhere: a `kind: policy/dynamodb-table` with `backup: { no-backups: { days: { default: none } } }` and `defaults: { backup: { default: no-backups } }`. A table can also name an entry itself, with `backup_policy`. To pay nothing at all, merge that together with the upgrade.
 
-  Fewer days, or none, drops the older history at once, so the plan in a pull request now warns of that, also for tables in Terraform of your own. The README says how an administrator gets rows back. If a table is deleted while it has backups, AWS keeps its last state for 35 days, even if the policy says fewer.
+  Fewer days, or none, drops the older history at once, so the plan in a pull request now warns of that, also for tables in Terraform of your own. The README says how an administrator gets rows back, or puts a whole table back under its own name. If a table is deleted while it has backups, AWS keeps its last state for 35 days, even if the policy says fewer.
 
   If Terraform of your own sets `point_in_time_recovery` on its tables, it no longer needs `permissions` for that.
