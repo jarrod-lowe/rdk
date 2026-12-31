@@ -576,7 +576,7 @@ A project with an older rdk makes it again when someone runs that project's `boo
 - The apply role is assumed by workflows running in the GitHub environment of
   the same name. It reads the same settings, reads and writes its environment's
   state, and can:
-  - create Lambda functions, log groups, S3 buckets, DynamoDB tables and SQS queues, only with the tags
+  - create Lambda functions, log groups, S3 buckets, S3 vector buckets, DynamoDB tables and SQS queues, only with the tags
     `rdk:project` = `acme` and `rdk:environment` = the environment's name, and
     only under this project's and environment's names (`acme-<environment>-*`,
     and `/acme/<environment>/*` for log groups);
@@ -635,7 +635,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   - change and delete those that already carry both tags and, for roles, the
     boundary. A queue, a secret or a distribution can be deleted only if it also has the tag
     `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
-    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it;
+    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
+    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one;
   - pass such roles to Lambda and AppSync, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
@@ -643,7 +644,7 @@ A project with an older rdk makes it again when someone runs that project's `boo
   provider or the state bucket's settings, or remove or falsify those two tags,
   and the bucket stops it writing another project's or environment's state.
 - Both roles can read the settings of this environment's own functions, log
-  groups, buckets, tables, queues and roles, and the names of every log group in the account.
+  groups, buckets, vector buckets, tables, queues and roles, and the names of every log group in the account.
   What shows another project's or environment's tags is refused. They can read the
   settings of a Bedrock application inference profile, an HTTP API and an event source mapping by the tags
   alone, so also of one with neither tag. Neither role can call a model or an API.
@@ -681,7 +682,7 @@ A project with an older rdk makes it again when someone runs that project's `boo
   send X-Ray traces, ask for credentials that can do less than the role itself
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
-  but never scan one, send, receive and delete messages in its queues, read the current and the previous
+  but never scan one, make, fill, search and delete the indexes of its vector buckets, send, receive and delete messages in its queues, read the current and the previous
   value of its secrets, call HTTP APIs and this environment's own functions, send its live updates, and add, list
   and delete the secrets of the apps in its user pools, for the tests of a deployment to log
   in (a list never shows a secret). It can do the last in a user pool of another project too, if that
@@ -769,7 +770,7 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - The boundary names only this environment's state bucket. If `state_prefix`
   begins with this project's and environment's names, the state buckets of other
   regions look like this environment's own.
-- Bucket, table and function names can overlap: the project `acme` with an environment
+- Bucket, vector bucket, table and function names can overlap: the project `acme` with an environment
   `dev`, and the project `acme-dev`, both have names that begin `acme-dev-`.
   Their roles' paths do not overlap.
 - rdk cannot see the other projects in a shared account. Their role paths are
@@ -871,6 +872,19 @@ parameter is `not set` did nothing: run these lines first.
 
    **Let the queues go** in the same way, with all their messages: `deletion_protection: false`
    in each `queue`. The apply role deletes no queue without the tag that this gives it.
+
+   **Delete the indexes of the vector buckets**, with all their vectors, for each `vector-bucket`.
+   AWS has no backups of them, and deletes no vector bucket that has an index. This shows what there is:
+
+   ```sh
+   aws s3vectors list-indexes --region <region> --vector-bucket-name <bucket>
+   ```
+
+   And this deletes one of them:
+
+   ```sh
+   aws s3vectors delete-index --region <region> --vector-bucket-name <bucket> --index-name <index>
+   ```
 
 3. **Destroy each environment**: set it up as under "Deploying by hand" in
    `rdk-managed/README.md`, and run `terraform destroy` with the same `-var-file`

@@ -14,6 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 )
@@ -115,6 +116,7 @@ func TestTerraformMakesThePolicyOfAConnectionWithConditions(t *testing.T) {
 		{s3bucket.New(), map[string]any{"profile": "add-only", "folder": "mail"}},
 		{s3bucket.New(), map[string]any{"profile": "read-only", "folder": "it's/(new) a&b"}},
 		{dynamodbtable.New(), map[string]any{"profile": "read-only", "rows": []string{"LOGIN#*", "ACCTS"}}},
+		{vectorbucket.New(), map[string]any{"profile": "fill", "index": "notes-*"}},
 	} {
 		effects, err := c.target.Effects("photos", nil, c.settings, nil, []offer.Capability{offer.Principal})
 		if err != nil {
@@ -192,6 +194,7 @@ func TestTerraformMakesThePolicyOfAConnectionWithConditions(t *testing.T) {
 		`s3:ListBucket arn:aws:s3:::b map[StringLike:map[s3:prefix:it's/(new) a&b/*]]`,
 		// The table's own ARN would be here: the target in this test is one, called photos.
 		`[dynamodb:BatchGetItem dynamodb:ConditionCheckItem dynamodb:GetItem dynamodb:Query] arn:aws:s3:::b map[ForAllValues:StringLike:map[dynamodb:LeadingKeys:[ACCTS LOGIN#*]] Null:map[dynamodb:LeadingKeys:false]]`,
+		`[s3vectors:DeleteVectors s3vectors:GetIndex s3vectors:PutVectors] arn:aws:s3:::b/index/notes-* map[]`,
 	}
 	for _, output := range []string{"function", "raw"} {
 		out, err := terraformOutput(terraformCommand(tf, dir, "output", "-raw", output))

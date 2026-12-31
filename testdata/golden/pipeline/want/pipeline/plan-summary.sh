@@ -54,7 +54,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     "aws_lambda_event_source_mapping.this", "aws_lambda_function.this", "aws_lambda_permission.alarms", "aws_pricingplanmanager_subscription.this",
     "aws_s3_bucket.this", "aws_s3_bucket_abac.this", "aws_s3_bucket_cors_configuration.this",
     "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_policy.this",
-    "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this",
+    "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this", "aws_s3vectors_vector_bucket.this",
     "aws_secretsmanager_secret.this",
     "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue_policy.senders",
     "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_policy.this", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this", "terraform_data.plan_ended"];
@@ -165,6 +165,9 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     [tables | select(.change.actions == ["update"])
       | select(.change.before.deletion_protection_enabled == true and .change.after.deletion_protection_enabled != true)
       | "`\(.address | shown_address)`"];
+  # Vector buckets, whoever made them.
+  def vectors_deleted:
+    [.resource_changes[]? | select(.type == "aws_s3vectors_vector_bucket" and (.change.actions | index("delete"))) | "`\(.address | shown_address)`"];
   # The same for queues. What protects one is that it lacks the tag with which the apply role
   # may delete it. A tag that the plan does not know may be that one.
   # A CDN and a secret have the same.
@@ -226,6 +229,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   | paused as $paused
   | tables_deleted as $tables
   | unprotected as $unprotected
+  | vectors_deleted as $vectors
   | queues_deleted as $queues
   | queues_unprotected as $open_queues
   | cdns_deleted as $cdns
@@ -240,7 +244,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
-  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_cloudfront_distribution", "aws_secretsmanager_secret", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_s3vectors_vector_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_cloudfront_distribution", "aws_secretsmanager_secret", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
   | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | shown_address), action: action, publisher: $publishers[.address]}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
@@ -259,6 +263,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
           (if $bucket then "**Warning:** this deletes an S3 bucket. One that holds objects, old versions included, normally makes the deployment fail until it is emptied. With `force_destroy`, do not count on that to protect the objects. Objects are never moved.\n" else empty end),
           (if ($tables | length) > 0 then "**Warning:** this deletes or replaces a DynamoDB table, with all the rows in it: \($tables | listed). While a table has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
           (if ($unprotected | length) > 0 then "**Warning:** this turns off the deletion protection of a table, or may do so. A later deployment can then delete it, with all its rows: \($unprotected | listed).\n" else empty end),
+          (if ($vectors | length) > 0 then "**Warning:** this deletes or replaces a vector bucket: \($vectors | listed). While it has an index, AWS refuses that, and the deployment fails. With `force_destroy`, do not count on that to protect the vectors. Vectors are never moved.\n" else empty end),
           (if ($queues | length) > 0 then "**Warning:** this deletes or replaces a queue, with all the messages in it: \($queues | listed). While a queue has deletion protection, AWS refuses that, and the deployment fails. Its function may be disconnected by then, and messages wait until the definition is back.\n" else empty end),
           (if ($open_queues | length) > 0 then "**Warning:** this turns off the deletion protection of a queue, or may do so. A later deployment can then delete it, with all its messages: \($open_queues | listed).\n" else empty end),
           (if ($cdns | length) > 0 then "**Warning:** this deletes or replaces a CDN, and its address is then gone for good: \($cdns | listed). While a CDN has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
