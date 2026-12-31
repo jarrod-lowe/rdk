@@ -63,7 +63,7 @@
               "job": "{% $states.input.job %}"
             },
             "Next": "Decide",
-            "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+            "Resource": "arn:@rdk-partition@:states:::lambda:invoke.waitForTaskToken",
             "Retry": "@rdk-retry@waiting:ask-owner@",
             "TimeoutSeconds": 1209600,
             "Type": "Task"
@@ -98,7 +98,7 @@
                     },
                     "End": true,
                     "Output": "{% $states.result.Payload %}",
-                    "Resource": "arn:aws:states:::lambda:invoke",
+                    "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
                     "Retry": "@rdk-retry@erase-files@",
                     "Type": "Task"
                   }
@@ -129,7 +129,7 @@
                     ],
                     "End": true,
                     "Output": "{% $states.result.Payload %}",
-                    "Resource": "arn:aws:states:::lambda:invoke",
+                    "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
                     "Retry": [
                       {
                         "ErrorEquals": [
@@ -309,7 +309,7 @@
                   },
                   "End": true,
                   "Output": "{% $states.result.Payload %}",
-                  "Resource": "arn:aws:states:::lambda:invoke",
+                  "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
                   "Retry": "@rdk-retry@erase-files@",
                   "Type": "Task"
                 }

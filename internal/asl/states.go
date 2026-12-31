@@ -93,8 +93,8 @@ func (t stateType) is(name string) bool {
 }
 
 // state reads one step. It returns the step for AWS, and the names of those that it leads to.
-func (r *reader) state(p place, name, around string, states place) (map[string]any, []string) {
-	language := r.language(p, around)
+func (r *reader) state(p place, name string, states place) (map[string]any, []string) {
+	language := r.languageOf(p)
 	kind := p.at("Type")
 	if !kind.there() {
 		r.wrong(RuleStructure, keyPlace(kind, p, "Type"), fmt.Sprintf("the step %q has no Type", name), "write one of "+strings.Join(typeNames(), ", "))
@@ -140,7 +140,7 @@ func (r *reader) state(p place, name, around string, states place) (map[string]a
 		}
 		var all []any
 		for i := range branches.node.Items {
-			all = append(all, r.inner(branches.item(i), scopeFields, language))
+			all = append(all, r.inner(branches.item(i), scopeFields))
 		}
 		out["Branches"] = all
 	case "Map":
@@ -149,17 +149,17 @@ func (r *reader) state(p place, name, around string, states place) (map[string]a
 			r.wrong(RuleStructure, keyPlace(each, p, "ItemProcessor"), "a step of the type Map needs an ItemProcessor", "write what to do with each item, with a StartAt and States of its own")
 			break
 		}
-		out["ItemProcessor"] = r.inner(each, processorFields, language)
+		out["ItemProcessor"] = r.inner(each, processorFields)
 	}
 	return out, leads
 }
 
-func (r *reader) inner(p place, fields map[string]check, language string) map[string]any {
+func (r *reader) inner(p place, fields map[string]check) map[string]any {
 	if p.node.Kind != openapi.Map {
 		r.wrong(RuleStructure, p, "this has to have a StartAt and States", "write them as at the top of the file")
 		return nil
 	}
-	return r.scope(p, fields, language)
+	return r.scope(p, fields)
 }
 
 func typeNames() []string {
@@ -470,10 +470,8 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 	if c.Method == "" {
 		r.wrong(RuleFunction, p, fmt.Sprintf("the step's name %q cannot be that of a method in Go, which the function has for it", name), "begin it with a letter, and use only letters, digits, spaces, dashes and underscores")
 	}
-	switch called {
-	case "", invoke, invoke + waits:
-	default:
-		r.wrong(RuleFunction, resource, fmt.Sprintf("a step with %s cannot have the Resource %q", functionWord, called), "remove it, or write "+invoke+waits+" if the step waits for an answer")
+	if called != "" && !ownInvoke.MatchString(called) {
+		r.wrong(RuleFunction, resource, fmt.Sprintf("a step with %s cannot have the Resource %q", functionWord, called), "remove it, or write arn:aws:states:::"+invoke+waits+" if the step waits for an answer")
 	}
 	for _, t := range []struct {
 		word, about string
@@ -498,14 +496,14 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 		return
 	}
 	r.calls = append(r.calls, c)
-	out["Resource"] = invoke
+	out["Resource"] = Integration(invoke)
 	input, given := out["Arguments"]
 	if !given {
 		input = "{% $states.input %}"
 	}
 	payload := map[string]any{"step_function": r.name, "step": name, "method": c.Method, "input": input}
 	if c.Waits {
-		out["Resource"] = invoke + waits
+		out["Resource"] = Integration(invoke + waits)
 		payload["token"] = "{% $states.context.Task.Token %}"
 	} else if _, own := out["Output"]; !own {
 		out["Output"] = "{% $states.result.Payload %}"

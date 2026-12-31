@@ -294,6 +294,8 @@ func forTerraform(v any) any {
 		// Not function_arn: AWS checks the steps in the plan only if nothing in them waits for something to be
 		// made, and a function that they call can start jobs too.
 		return "${module." + string(v) + ".arn_by_name}"
+	case asl.Integration: // see the module's main.tf: a project can have environments in several partitions
+		return "arn:@rdk-partition@:states:::" + string(v)
 	case asl.Retries: // see the module's main.tf
 		if v.Waits {
 			return "@rdk-retry@waiting:" + v.Function + "@"

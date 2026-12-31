@@ -82,7 +82,7 @@ func TestTheStepsForAWS(t *testing.T) {
 	}
 	states := m.Definition["States"].(map[string]any)
 	if got, want := states["AskOwner"], map[string]any{
-		"Type": "Task", "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken", "TimeoutSeconds": json.Number("1209600"), "Next": "Decide",
+		"Type": "Task", "Resource": Integration("lambda:invoke.waitForTaskToken"), "TimeoutSeconds": json.Number("1209600"), "Next": "Decide",
 		"Arguments": map[string]any{"FunctionName": FunctionARN("ask-owner"), "Payload": map[string]any{
 			"step_function": "close-account", "step": "AskOwner", "method": "AskOwner", "input": "{% $states.input %}", "token": "{% $states.context.Task.Token %}"}},
 		"Retry": Retries{"ask-owner", true},
@@ -91,7 +91,7 @@ func TestTheStepsForAWS(t *testing.T) {
 	}
 	branches := states["Both"].(map[string]any)["Branches"].([]any)
 	erase := branches[0].(map[string]any)["States"].(map[string]any)["erase files"].(map[string]any)
-	if erase["Resource"] != "arn:aws:states:::lambda:invoke" || erase["Output"] != "{% $states.result.Payload.count %}" || reflect.TypeOf(erase["Retry"]) != reflect.TypeFor[[]any]() {
+	if erase["Resource"] != Integration("lambda:invoke") || erase["Output"] != "{% $states.result.Payload.count %}" || reflect.TypeOf(erase["Retry"]) != reflect.TypeFor[[]any]() {
 		t.Errorf("what the step has of its own is not kept: %v", erase)
 	}
 	if input := erase["Arguments"].(map[string]any)["Payload"].(map[string]any)["input"].(map[string]any); input["job"] != "{% $states.input.job %}" || input["what"] != "${x}" {
@@ -112,6 +112,36 @@ func TestStepsInJSONPath(t *testing.T) {
 "D": {"QueryLanguage": "JSONata", "Type": "Task", "x-rdk-function": "f", "x-rdk-input": "In", "x-rdk-output": "Out", "End": true}}}`), "steps.json", "a", false)
 	if len(wrong) > 0 || len(m.Calls) != 1 || m.Definition["QueryLanguage"] != "JSONPath" {
 		t.Errorf("%+v, %+v", m, wrong)
+	}
+}
+
+// A step inside another has the language of the whole file, and not that of the step around it:
+// https://docs.aws.amazon.com/step-functions/latest/dg/transforming-data.html
+func TestStepsInsideAnotherHaveTheFilesLanguage(t *testing.T) {
+	const file = `{"QueryLanguage": "JSONPath", "StartAt": "A", "States": {
+"A": {"QueryLanguage": "JSONata", "Type": "Parallel", "Output": "{% $states.result %}", "Next": "M", "Branches": [{"StartAt": "B", "States": {
+"B": {"Type": "Pass", INSIDE, "End": true}}}]},
+"M": {"QueryLanguage": "JSONata", "Type": "Map", "Items": "{% $states.input %}", "End": true, "ItemProcessor": {"StartAt": "C", "States": {
+"C": {"Type": "Pass", INSIDE, "End": true}}}}}}`
+	for inside, bad := range map[string]int{
+		`"Parameters": {"x.$": "$.y"}`:                                0,
+		`"Output": "{% $states.input %}"`:                             2,
+		`"QueryLanguage": "JSONata", "Output": "{% $states.input %}"`: 0,
+	} {
+		_, wrong := Parse([]byte(strings.ReplaceAll(file, "INSIDE", inside)), "steps.json", "a", false)
+		if len(wrong) != bad || bad > 0 && (wrong[0].Field != "States.A.Branches[0].States.B.Output" || wrong[1].Field != "States.M.ItemProcessor.States.C.Output") {
+			t.Errorf("%s: %+v", inside, wrong)
+		}
+	}
+}
+
+// Environments can be in different partitions, and a file is for all of them.
+func TestAWaitCanNameAnyPartition(t *testing.T) {
+	for _, partition := range []string{"aws", "aws-cn", "aws-us-gov"} {
+		m, wrong := Parse([]byte("StartAt: A\nStates:\n  A: { Type: Task, x-rdk-function: f, x-rdk-input: In, x-rdk-output: Out, TimeoutSeconds: 60, End: true, Resource: arn:"+partition+":states:::lambda:invoke.waitForTaskToken }"), "steps.yaml", "a", false)
+		if len(wrong) > 0 || !m.Calls[0].Waits || m.Definition["States"].(map[string]any)["A"].(map[string]any)["Resource"] != Integration("lambda:invoke.waitForTaskToken") {
+			t.Errorf("%s: %+v, %+v", partition, m, wrong)
+		}
 	}
 }
 

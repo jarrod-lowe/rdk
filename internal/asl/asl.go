@@ -61,8 +61,8 @@ type Call struct {
 
 // Machine is what a file says.
 type Machine struct {
-	// Definition is for AWS. Its values are those of encoding/json with UseNumber, but for a FunctionARN and a
-	// Retries, which the caller has to fill in.
+	// Definition is for AWS. Its values are those of encoding/json with UseNumber, but for a FunctionARN, an
+	// Integration and a Retries, which the caller has to fill in.
 	Definition map[string]any
 	// Calls are the steps that call functions, in the file's order.
 	Calls []Call
@@ -70,6 +70,10 @@ type Machine struct {
 
 // FunctionARN is in a Definition where AWS wants the ARN of this function.
 type FunctionARN string
+
+// Integration is in a Definition where AWS wants the ARN of something that a step can do, such as lambda:invoke. It is
+// the end of the ARN: the partition before it is the environment's.
+type Integration string
 
 // Retries is in a Definition where a step gets the retries of the connection to its function, as it has none of
 // its own.
@@ -89,7 +93,7 @@ const (
 	connectionWord = "x-rdk-connection"
 	ourWords       = "x-rdk-"
 
-	invoke = "arn:aws:states:::lambda:invoke"
+	invoke = "lambda:invoke"
 	// waits is the end of a Resource with which AWS waits for an answer, and syncs that with which it waits for the end.
 	waits = ".waitForTaskToken"
 	syncs = ".sync"
@@ -101,6 +105,10 @@ const (
 	expressSeconds = 300
 )
 
+// ownInvoke is the Resource of a call of a function, as a file can have it. Which partition it says does not matter,
+// as one file is for environments in any of them.
+var ownInvoke = regexp.MustCompile(`^arn:aws(-[a-z]+)*:states:::` + invoke + `(` + regexp.QuoteMeta(waits) + `)?$`)
+
 // Parse reads a file for the step function with this name. express says that the step function is of that type, whose jobs cannot wait for an answer.
 func Parse(raw []byte, file, name string, express bool) (Machine, []Problem) {
 	root, bad := openapi.ReadTree(raw, file)
@@ -111,7 +119,11 @@ func Parse(raw []byte, file, name string, express bool) (Machine, []Problem) {
 	if root.Kind != openapi.Map {
 		return Machine{}, []Problem{{RuleStructure, root.Line, "", "the file is not a mapping with StartAt and States", "start it with StartAt: and the name of the first step"}}
 	}
-	definition := r.scope(place{node: root}, topFields, "")
+	r.language = jsonata
+	if l := (place{node: root}).at("QueryLanguage"); l.there() && l.node.Text == jsonpath {
+		r.language = jsonpath
+	}
+	definition := r.scope(place{node: root}, topFields)
 	if len(r.problems) > 0 {
 		slices.SortStableFunc(r.problems, func(a, b Problem) int { return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Field, b.Field)) })
 		return Machine{}, r.problems
@@ -148,6 +160,7 @@ type reader struct {
 	names    map[string]int // the line of each step, by its name
 	calls    []Call
 	problems []Problem
+	language string // of the whole file
 }
 
 func (r *reader) wrong(rule Rule, at place, summary, hint string) {
@@ -158,31 +171,27 @@ func (r *reader) wrong(rule Rule, at place, summary, hint string) {
 	r.problems = append(r.problems, Problem{rule, line, at.path, summary, hint})
 }
 
-// language is which of the two a mapping says, or else the one around it.
-func (r *reader) language(p place, around string) string {
+// languageOf is which of the two a step says, or else that of the whole file, also for a step inside another one:
+// https://docs.aws.amazon.com/step-functions/latest/dg/transforming-data.html
+func (r *reader) languageOf(p place) string {
 	l := p.at("QueryLanguage")
 	if !l.there() {
-		return around
+		return r.language
 	}
 	if l.node.Text != jsonata && l.node.Text != jsonpath {
 		r.wrong(RuleStructure, l, "QueryLanguage is JSONata or JSONPath", "remove it: rdk's default is JSONata, which is the newer one")
-		return around
+		return r.language
 	}
-	if l.node.Text == jsonpath && around == jsonata && strings.Contains(p.path, ".") {
+	if l.node.Text == jsonpath && r.language == jsonata && strings.Contains(p.path, ".") {
 		r.wrong(RuleStructure, l, "a step cannot be JSONPath in a file that is JSONata", "write QueryLanguage: JSONPath at the top of the file, and QueryLanguage: JSONata in each step that has it")
 	}
 	return l.node.Text
 }
 
 // scope reads steps that lead to each other: those of the file, of a branch, or of what a Map does.
-func (r *reader) scope(p place, fields map[string]check, around string) map[string]any {
-	if around == "" {
-		around = jsonata
-		if l := p.at("QueryLanguage"); l.there() && l.node.Text == jsonpath {
-			around = jsonpath
-		}
-	}
-	language, before := r.language(p, around), len(r.problems)
+func (r *reader) scope(p place, fields map[string]check) map[string]any {
+	before := len(r.problems)
+	r.languageOf(p)
 	out := map[string]any{}
 	for _, item := range p.node.Items {
 		at := p.at(item.Key)
@@ -213,7 +222,7 @@ func (r *reader) scope(p place, fields map[string]check, around string) map[stri
 			r.wrong(RuleStructure, at, fmt.Sprintf("the step %q is not a mapping", item.Key), "give it a Type, such as Task")
 			continue
 		}
-		steps[item.Key], leads[item.Key] = r.state(at, item.Key, language, states)
+		steps[item.Key], leads[item.Key] = r.state(at, item.Key, states)
 	}
 	// Where a step does not say rightly where it leads, what it does not lead to would only hide that.
 	astray := slices.ContainsFunc(r.problems[before:], func(p Problem) bool { return p.Rule == RuleFlow || strings.HasSuffix(p.Field, "Type") })

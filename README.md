@@ -1767,7 +1767,7 @@ States:
 - **`Arguments` is what the function gets,** and without it that is the step's whole input. `Output` can change what the next step gets, with
   `$states.result.Payload` for what the function gave.
 - **Expressions are in [JSONata](https://docs.aws.amazon.com/step-functions/latest/dg/transforming-data.html),** between `{%` and `%}`. A file in the older language says `QueryLanguage: JSONPath` at its
-  top. Its steps that call functions still have to be in JSONata, so each says `QueryLanguage: JSONata`.
+  top. Its steps that call functions still have to be in JSONata, so each says `QueryLanguage: JSONata`. That counts for the step alone: a step inside a `Map` or `Parallel` has the language of the file, or its own.
 - **`rdk apply` checks the file,** and names the line of a mistake. AWS checks it again in the plan. **Neither knows what is wrong inside an expression,** so a wrong one
   fails the job when it runs.
 - **A step can only call a function,** for now. A function can do the rest, such as use a table.

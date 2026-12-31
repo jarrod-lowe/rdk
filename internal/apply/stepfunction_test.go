@@ -88,7 +88,7 @@ func TestAStepFunction(t *testing.T) {
 	if definition["QueryLanguage"] != "JSONata" || definition["StartAt"] != "AskOwner" || len(states) != 3 {
 		t.Errorf("%v", definition)
 	}
-	if got, want := states["EraseFiles"], map[string]any{"Type": "Task", "Resource": "arn:aws:states:::lambda:invoke", "Next": "EraseRows", "Output": "{% $states.result.Payload %}",
+	if got, want := states["EraseFiles"], map[string]any{"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Next": "EraseRows", "Output": "{% $states.result.Payload %}",
 		"Retry": "@rdk-retry@erase@", "Arguments": map[string]any{"FunctionName": "${module.erase.arn_by_name}",
 			"Payload": map[string]any{"step_function": "close-account", "step": "EraseFiles", "method": "EraseFiles", "input": map[string]any{"note": "$${x} %%{y}", "$${z}": float64(1)}}},
 	}; !reflect.DeepEqual(got, want) {

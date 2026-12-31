@@ -53,7 +53,7 @@ variables {
   definition = {
     StartAt = "Ask"
     States = {
-      Ask   = { Type = "Task", Resource = "a", Retry = "@rdk-retry@waiting:ask@", Next = "Erase" }
+      Ask   = { Type = "Task", Resource = "arn:@rdk-partition@:states:::lambda:invoke.waitForTaskToken", Retry = "@rdk-retry@waiting:ask@", Next = "Erase" }
       Erase = { Type = "Task", Resource = "b", Retry = "@rdk-retry@erase@", Next = "Own" }
       Own   = { Type = "Task", Resource = "c \"quoted\" $${x} @", Retry = [{ ErrorEquals = ["States.ALL"] }], End = true }
     }
@@ -94,6 +94,10 @@ var stepFunctionModuleTests = map[string]string{
   assert {
     condition     = `+states+`.Ask.Retry[0] == { ErrorEquals = ["States.HeartbeatTimeout", "States.Timeout"], MaxAttempts = 0 } && slice(`+states+`.Ask.Retry, 1, 3) == `+states+`.Erase.Retry
     error_message = "a step that waits asks again after its time ran out"
+  }
+  assert {
+    condition     = `+states+`.Ask.Resource == "arn:aws-cn:states:::lambda:invoke.waitForTaskToken"
+    error_message = "a step's ARN is not one of this partition"
   }
   assert {
     condition     = `+states+`.Own == { Type = "Task", Resource = "c \"quoted\" $${x} @", Retry = [{ ErrorEquals = ["States.ALL"] }], End = true } && `+states+`.Erase.Next == "Own"
@@ -297,7 +301,7 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 		module = `"module":{"job":{"source": "./stepfunction", "name": "demo-dev-close", "description": "Closes",
 "role_name": "demo-dev-close", "role_path": "/rdk/demo/dev/", "role_boundary_name": "demo-dev-rdk-boundary", "failed_alarm_name": "demo-dev-close-failed", "log_group_name": "/demo/dev/close",
 "function_arns": {"erase": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-erase"}`
-		steps = `, "definition": {"StartAt": "Erase", "States": {"Erase": {"Type": "Task", "Resource": "arn:aws:states:::lambda:invoke", "Comment": "$${x} & %%{y}", "Retry": "@rdk-retry@erase@", "End": true}}}`
+		steps = `, "definition": {"StartAt": "Erase", "States": {"Erase": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Comment": "$${x} & %%{y}", "Retry": "@rdk-retry@erase@", "End": true}}}`
 	)
 	other := strings.Replace(steps, "%%{y}", "z", 1)
 	for i, s := range []struct {
@@ -339,7 +343,7 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 		switch s.name {
 		case "new":
 			definition, _ := got["definition"].(string)
-			if got["type"] != "STANDARD" || got["roleArn"] != "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-close" || !strings.Contains(definition, "${x} ") || !strings.Contains(definition, "%{y}") || !strings.Contains(definition, `"Retry":[{`) || strings.Contains(definition, "@rdk") {
+			if got["type"] != "STANDARD" || got["roleArn"] != "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-close" || !strings.Contains(definition, "${x} ") || !strings.Contains(definition, "%{y}") || !strings.Contains(definition, `"Retry":[{`) || !strings.Contains(definition, `"arn:aws:states:::lambda:invoke"`) || strings.Contains(definition, "@rdk") {
 				t.Errorf("AWS is sent %v", got)
 			}
 			if trust := fake.roles["demo-dev-close"].Get("AssumeRolePolicyDocument"); !strings.Contains(trust, `"`+fakeMachineARN+`demo-dev-close"`) || !strings.Contains(trust, `"states.amazonaws.com"`) {

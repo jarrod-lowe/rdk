@@ -179,7 +179,7 @@ AWS checks the finished steps again when Terraform plans. Neither can check ever
 ## Where part 1 differs from the approved design
 
 - **The boundary leaves 1,082 characters for `access`,** and not about 1,290: an express step function's log delivery needs eight actions on everything.
-- **A step that calls a function has to be in JSONata.** In a file in JSONPath, such a step says `QueryLanguage: JSONata`.
+- **A step that calls a function has to be in JSONata.** In a file in JSONPath, such a step says `QueryLanguage: JSONata`, also inside a `Map` or `Parallel` that says so: AWS gives a step without the word the language of the whole file.
 - **A `Map` that runs each item as a job of its own is refused,** as its role would have to read and stop jobs. So is `Credentials`, a step with a role of its own.
 - **A `retry_policy` is for one function's steps,** as it is in the connection. A step that needs others has a `Retry`.
 - **Waits that cannot fit are refused** (`steps-retry`): those of a policy whose longest is less than its first, or that come to 300 seconds or more in an express step function. So is a `Wait` of that length there.

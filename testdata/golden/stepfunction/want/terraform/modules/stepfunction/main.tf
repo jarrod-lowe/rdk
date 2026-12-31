@@ -64,7 +64,8 @@ locals {
 
   # A step without a Retry of its own has the text "@rdk-retry@<which>@" in the place of one. After the split,
   # each part but the first starts with <which>@".
-  parts = split("\"@rdk-retry@", jsonencode(var.definition))
+  # What a step does with AWS has an ARN with this partition in it, for which rdk writes "arn:@rdk-partition@:".
+  parts = split("\"@rdk-retry@", replace(jsonencode(var.definition), "\"arn:@rdk-partition@:", "\"arn:${data.aws_partition.current.partition}:"))
   definition = join("", concat(
     [local.parts[0]],
     [for p in slice(local.parts, 1, length(local.parts)) : "${local.retries[regex("^[^@]*", p)]}${replace(p, "/^[^@]*@\"/", "")}"],
