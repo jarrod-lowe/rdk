@@ -55,10 +55,10 @@ The zone's module makes the proof and the alias, from the same two outputs that 
 - **Adding** a name changes nothing at the old address, so no downtime. In the live test Terraform took 40 seconds for it, AWS's address answered each of 135 calls
   meanwhile, and the deploy tests passed 11 seconds after Terraform had ended (measured).
 - **Changing** it stops the old name at the start of the deployment, as its record and its mapping go first. The new one works once its certificate is proved, some
-  minutes later. Pages and other projects that have the old name fail until they change.
-- **Removing** it is the same, and `url` goes back to AWS's.
+  minutes later. In the live test the old one stopped 7 seconds after Terraform began, Terraform took 143 seconds, and the new one answered 17 seconds after that (measured). Pages and other projects that have the old name fail until they change.
+- **Removing** it is the same, and `url` goes back to AWS's. It took 69 seconds (measured).
 - The plan warns of a change or removal. `bootstrap.sh` runs before and after, as in W7.
-- **Reuse** after deletion: no wait is documented **[M]**.
+- **Reuse** after deletion: AWS took the same name again at once (measured).
 
 ## The certificate and Cognito
 
@@ -92,7 +92,10 @@ AWS warns against [two certificates for one name in a Region][regional], such as
 
 ## Failures
 
-- **Halfway:** AWS's address still works. The next deployment goes on from there.
+- **Halfway:** AWS's address still works. The next deployment goes on from there, with one exception. If Terraform is stopped while AWS makes something, AWS can finish that, and
+  Terraform does not know of it. In the live test that was the mapping. The next deployment then failed: `409 ConflictException: ApiMapping key already exists for this domain
+  name` (measured). It is Terraform's usual weakness, and a name that was cut off is the same (not measured). **[M]** What puts it right is still being tried. The module cannot
+  take over a mapping that is there, and should not: something else may have made it.
 - **An unproved certificate:** Terraform stops after 30 minutes.
 - **An existing record:** `check-records.sh` stops it, as now. The check for an A record above the name stays for pools only.
 - **A name that exists in API Gateway** already: AWS refuses it.
@@ -123,7 +126,12 @@ API's module, `ip_address_type`, and a word to the zone that the user wants an A
 - **`bootstrap.sh` knew only names for logins.** It warned of a missing A record above every name. It now has the kind of what asks for each name (`NAME_KINDS`). The same list says
   whether the account needs AWS's role.
 - **The new name is made before the old one is deleted, and that helps little.** The zone's module deletes the old record first, so the old name is gone by then.
-- **The tests of a deployment** start as soon as Terraform ends. They wait for permissions, but not for a name that is not there yet **[M]**.
+- **The tests of a deployment** start as soon as Terraform ends. In the live test the first 200 came 17 to 30
+  seconds after that, and a later connection could still get API Gateway's own certificate, as its servers learn a name at different times (measured). So the tests' client sends a
+  request again if DNS has no such name or the certificate is for another, within the two minutes that all tests share. Then nothing was sent, so nothing is done twice. It never
+  takes a wrong certificate, and any other error is final.
+- **A server that knows a name and not its mapping** may answer 403 with AWS's `{"message":"Forbidden"}` **[M]**. A test that wants a refusal would then pass without reaching the API.
+- **The log shows which host was called** (measured).
 
 ## Decisions
 

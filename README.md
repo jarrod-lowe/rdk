@@ -1087,6 +1087,8 @@ connections:
 - **The first name in an account needs a role of AWS's own,** `AWSServiceRoleForAPIGateway`. `bootstrap.sh` looks for it, and asks before it makes it.
 - **Changing or removing a name stops the old one at once,** and a new one takes some minutes to work. Pages and other projects that have the old
   name fail until they get the new address. Other projects get it when they are deployed again. The plan warns, and nothing stops the change. AWS's address works throughout.
+- **Do not cancel a deployment that makes or changes a name.** The next one can fail, as AWS has something that Terraform does not know: see `ApiMapping key already exists` in
+  [the list of errors](docs/errors.md#messages-from-the-generated-scripts).
 - **A web page has to be told of the new address.** `cors_origins` lists pages and not APIs, so it stays as it is. For a site that rdk publishes, change
   the address in `settings_allowed_addresses`.
 - **Whoever signs requests signs for the name,** as the host is part of a signature. The Region is not in the name, so a program has to know it.
@@ -1720,6 +1722,7 @@ func TestCoreGetThreadAnswers(t *testing.T) {
 
 - **The pipeline runs them after it has deployed each environment.** If they fail in `dev` or `stage`, production is not deployed. In
   production a failure undoes nothing, and marks the run as failed.
+- **They wait for up to two minutes** for new permissions, and for a new [name of an API](#give-an-api-a-name-of-its-own), which AWS's servers do not all know at once.
 - **The tests that rdk writes** check two things of each call: a signed request reaches the function and does not make it fail, and AWS refuses
   one that is not signed. A call that is not written yet, and answers 501, passes. For [an open call](#open-a-route-on-purpose) there is one
   test: a request that nobody signed gets an answer.

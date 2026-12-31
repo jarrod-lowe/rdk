@@ -3642,6 +3642,8 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 - **The apply role is held to the tags of a name**, as for an API, and not to a list of names. AWS's request that makes one has no name in its ARN.
   For that request AWS shows only the tags in it, and not as the new name's own (measured), so it has a statement of its own (`CreateApiNames`).
 - **Nothing needs an A record above the name.** Only Cognito asks for that.
+- **The tests after a deployment wait for a new name**, for up to two minutes: while DNS has none, or a server of API Gateway still shows its own certificate (measured). Only then was
+  nothing sent, so no other error is tried again.
 - **The log says which host was called** (`domainName`), to show who still uses the other address.
 
 **Not chosen.** An API mapping with a path. Routing rules, which send requests to REST APIs only. A TLS policy with post-quantum keys, which AWS has for REST
@@ -3651,6 +3653,8 @@ APIs only. The name in functions' variables.
 
 - **The live test in AWS is not finished.** The first name works: the roles can make it and lead it to its API, and nobody's calls failed meanwhile. The design marks what is still to be shown.
 - **IPv4 only**, until the zone's module makes AAAA records.
+- **A deployment that is cancelled while AWS makes a mapping can leave one that Terraform does not know.** The next then fails with `ApiMapping key already exists for this domain name`
+  (measured). `docs/errors.md` has it.
 - **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.
 - **AWS makes, changes or deletes one name every 30 seconds in an account.** Several in one deployment rely on the provider's retries.
 
