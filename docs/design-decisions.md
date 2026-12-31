@@ -4070,6 +4070,8 @@ schedule, which cost more to look after and go back only to the moments when the
 - **The backups are in the same account and Region as the table,** and go with the account.
 - **A live test passed on 31 December 2026**, with the real deploy roles: the README's steps brought back rows, and a deleted table. Not tried: a provisioned table, a large one, and a deployment through GitHub.
 
+---
+
 ## DD-76 — A restored table takes the old one's name
 
 **Decision (the user's, 2026-12-31).** There is no setting for which copy of a table is in use. If a whole table has to be put back, an administrator replaces it with the good copy under the same name, by steps in the README, and the next
@@ -4093,6 +4095,35 @@ project would carry it for something that few ever do.
 - **Tried in AWS on 31 December 2026,** with the README's commands, on a table of 21 rows that sends events to a bus: to the good copy, and back to the damaged one. The table was gone for some 3.5 minutes each time. The
   deployment changed it in place, connected its events again and started the stopped function, and the next plan was empty. An event sent just after it took more than 40 seconds to arrive. The deployment ran from a computer as an
   administrator. Not tried: rdk's own roles, the pipeline, a large or a provisioned table, and a queue's trigger.
+
+---
+
+## DD-77 — Zones that rdk makes
+
+**Decision (the user's, 2026-12-31).** A `dns-zone` can have the type `managed` in an environment. `bootstrap.sh` then makes the zone, in the environment's account. The design is
+`docs/superpowers/specs/2026-12-31-managed-zones-design.md`. It is part 2 of DD-55.
+
+- **An administrator's script makes the zone, and the pipeline never does.** To the roles, the pipeline and Terraform it is the same as `route53`, so no permission is new, and `RolesVersion` stays.
+- **Each zone has a CloudFormation stack of its own,** as environments share a zone and it outlives them. The zone stays when its stack goes.
+- **Only the stack says that a zone is ours.** It has the domain, the repository's number and the zone's id. The tags say in which Region to look. A zone without a stack of ours is never touched (the user's:
+  what exists is investigated, and not deleted).
+- **The tags are `rdk:project` and `rdk:zone-stack`, and no `rdk:environment`** (the user asked that they stay right). Any environment's name would be wrong for the others, and would change with each bootstrap.
+  Nothing in the tags changes with the definition's name, the state profile or rdk's version. `bootstrap.sh` puts them right if the stack is certain, and otherwise stops.
+- **A deployment stops if the zone isn't connected** (the user's), before it changes anything. This holds for `route53` too. Only `none` leaves names out.
+- **The servers of the zone above are asked directly,** as resolvers remember for some time that there was no answer.
+- **A domain that has name servers already needs a person's yes,** which no option can give (the user's). A new domain has its registrar's, so it can't be an error.
+- **rdk never deletes a zone** (the user's). `bootstrap.sh` lists the ones that nothing uses, with what they cost.
+
+**Not chosen.** The zone in a roles stack, which is of one environment. The stack in one fixed Region, which an organization may block. Taking over a zone that exists. AWS's paid guard against deleting records in use, at US$5.00 a month.
+
+**Residual risk / still open.**
+
+- **The live test passed on 2027-01-01**, with the roles as they are here. The design has the results. Not tried: a zone shared by environments in two Regions, and the pipeline on GitHub.
+- **A person sets the NS record above.** rdk doing that, and DNSSEC, are in the [backlog](backlog.md#domain-names-what-is-left).
+- **If the tags are gone and the stack's Region is no longer one of the project's,** the script can't find the stack, and stops. A person puts `rdk:zone-stack` back.
+- **An answer of some of the zone's servers is enough** to count as connected.
+
+---
 
 ## DD-79 — Policies that several repositories share
 
