@@ -934,8 +934,8 @@ large**, and what was written after the moment that you choose is then only in a
 1. Do steps 1 and 2 above, and leave out the others. Look at the restored table, and be sure that it is the one you want: this
    section replaces `$table` with `$restored`.
 
-2. Stop what writes to the table, and see that nobody merges a pull request until you have finished. **A deployment halfway would make an empty table.** This
-   stops a function, until the next deployment starts it again:
+2. Stop what writes to the table, and see that nobody merges a pull request until you have finished. **A deployment
+   halfway would make an empty table.** This stops a function, until the next deployment starts it again:
 
    ```sh
    aws lambda put-function-concurrency --function-name notes-prod-api --reserved-concurrent-executions 0
@@ -968,19 +968,22 @@ large**, and what was written after the moment that you choose is then only in a
    aws dynamodb wait table-not-exists --table-name "$table"
    ```
 
-5. Restore the good copy under the old name, and give it the tags, without which rdk's roles may not change it:
+5. Restore the good copy under the old name. Give it the tags, without which rdk's roles may not change it, and deletion protection,
+   which AWS refuses to turn on together with a table's stream:
 
    ```sh
    aws dynamodb restore-table-from-backup --target-table-name "$table" --backup-arn "$good"
    aws dynamodb wait table-exists --table-name "$table"
    aws dynamodb tag-resource --resource-arn "$arn" --tags "$tags"
+   aws dynamodb update-table --table-name "$table" --deletion-protection-enabled
    ```
 
-   As before, run the `wait` again if it gives up.
+   As before, run the `wait` again if it gives up. Leave out the last command if the table's definition says `deletion_protection: false`.
 
 6. Deploy. In the repository's **Actions** tab, open the last run on `main` and choose **Re-run all jobs**. If that run is more than 30
    days old, merge any pull request. The deployment finds the table by its name, puts its settings back, connects its events again,
-   and starts the functions that you stopped. It also turns on expiry, and **DynamoDB then deletes the rows that have expired.**
+   and starts the functions that you stopped. The first events can take a minute or two to arrive. It also turns on expiry, and
+   **DynamoDB then deletes the rows that have expired.**
 
 7. See that the project works, and turn on the triggers that you turned off. Copy newer rows from the damaged table's backup if you need
    them: restore it to another name, and go on as in step 4 of [the section above](#get-rows-back-from-a-backup). Then delete `$restored`, as in its step 5.
@@ -993,8 +996,9 @@ large**, and what was written after the moment that you choose is then only in a
    aws dynamodb delete-backup --backup-arn "$good"
    ```
 
-Until then you can go back: do steps 2 to 6 again, and restore from `$damaged` in step 5. The table's history of the last days starts from nothing
-at the deployment. What AWS keeps of a deleted table is [below](#a-table-that-was-deleted).
+Until then you can go back: do steps 2 and 4 to 6 again, with `$damaged` in place of `$good`. If the table has new rows by then, back it up
+first, under another name. The table's history of the last days starts from nothing at the deployment. What AWS keeps of a deleted table is [below](#a-table-that-was-deleted).
+
 #### A table that was deleted
 
 If a table has backups when it is deleted, AWS keeps one more, of its last moment, for 35 days, **even if the policy says

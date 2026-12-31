@@ -71,6 +71,8 @@ back. The new table's name starts with the project and the environment, so that 
 
 A command of rdk's own was not chosen: rdk never touches the cloud (philosophy, rule 2), and the roles of the pipeline must not reach rows.
 
+If a whole table is damaged, the good copy takes its place under the same name, by more steps in the README, and nothing in the definitions says so (DD-76).
+
 ## The live test
 
 It passed on 31 December 2026, in two environments, with the real deploy roles. Terraform ran from a computer, and not in GitHub. It showed:
