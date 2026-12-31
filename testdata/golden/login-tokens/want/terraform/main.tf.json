@@ -91,7 +91,7 @@
     "nightly": {
       "alarm_topic": "${var.deployment.alarm_topic}",
       "connection_values": {
-        "CORE_URL": "${module.core.url}"
+        "CORE_URL": "${module.core.aws_url}"
       },
       "description": "Counts the notes of the day",
       "environment": "${var.environment}",

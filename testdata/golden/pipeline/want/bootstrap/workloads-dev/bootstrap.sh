@@ -41,6 +41,8 @@ ROLES=(
 # roles' permissions boundary, the policy of what the plan and apply roles may
 # read, and the managed policy of the apply role alone, as the naming policy chose them.
 ROLE_NAMES='{"dev":{"plan":"acme-dev-rdk-plan","apply":"acme-dev-rdk-apply","path":"/rdk/acme/dev/","boundary":"acme-dev-rdk-boundary","read":"acme-dev-rdk-read","deploy":"acme-dev-rdk-deploy","web":"acme-dev-rdk-web","events":"acme-dev-rdk-events","parameters":"/acme/dev/","published":"/published/dev/","project_published":"/published/dev/acme/"},"stage":{"plan":"acme-stage-rdk-plan","apply":"acme-stage-rdk-apply","path":"/rdk/acme/stage/","boundary":"acme-stage-rdk-boundary","read":"acme-stage-rdk-read","deploy":"acme-stage-rdk-deploy","web":"acme-stage-rdk-web","events":"acme-stage-rdk-events","parameters":"/acme/stage/","published":"/published/stage/","project_published":"/published/stage/acme/"}}'
+# The kind of what asks each dns-zone for each name.
+NAME_KINDS='{}'
 
 OIDC_HOST=token.actions.githubusercontent.com
 DEPLOYMENTS=$PWD/../../deployments
@@ -1150,7 +1152,7 @@ check_internet_uses_zone() {
 }
 
 # check_parent NAME: Cognito refuses a name for login pages until the name above it has an A
-# record. (Every name is one for login pages, until something else can have one.)
+# record. No other name needs one.
 check_parent() {
   local parent=${1#*.}
   ask_dns "$parent" A
@@ -1232,11 +1234,19 @@ def values($of; $k): ($of | map(select(.ParameterKey == $k))[0].ParameterValue /
 ($want[0]) as $want
 | values($have; $of) - values($want; $of) - (if $of == "DnsNames" then [] else values($have; "DnsNames") end) | unique | .[]'
 
+# names_of KIND ENVIRONMENT: prints the full names that the definitions of a kind have in the
+# environment, on one line.
+names_of() {
+  jq -r --arg kind "$1" --arg e "$2" --argjson kinds "$NAME_KINDS" '[.environments[$e].dns_zones // {} | to_entries[] | .key as $zone
+    | .value.names | to_entries[] | select($kinds[$zone][.key] == $kind) | .value] | sort | join(" ")' "$DEPLOYMENT_JSON" ||
+    die "cannot read the domain names of environment $2"
+}
+
 # check_names REGION ENVIRONMENT STACK: finds the zones of one environment's domain names, puts
 # their ids in the stack's parameters, shows what the roles may do with them, and asks if that is
 # not what the stack has. It changes nothing.
 check_names() {
-  local region=$1 env=$2 stack=$3 rows zone type domain id read_role write_role names name have='[]' changes new gone arns='' ids='' kept='' far='' leaving deployed_zones partition file=$PARAMS_DIR/roles-$2.json
+  local region=$1 env=$2 stack=$3 rows zone type domain id read_role write_role names name have='[]' changes new gone arns='' ids='' kept='' far='' leaving deployed_zones partition logins file=$PARAMS_DIR/roles-$2.json
   if [ "$STACK_STATE" = present ]; then
     have=$(aws cloudformation describe-stacks --region "$region" --stack-name "$stack" --query 'Stacks[0].Parameters' --output json) ||
       die "cannot read the parameters of stack $stack in $region"
@@ -1250,6 +1260,7 @@ check_names() {
     cn-*) partition=aws-cn ;;
     *) partition=aws ;;
   esac
+  logins=$(names_of user-pool "$env")
   [ -z "$rows" ] || log "$stack: the domain names of environment $env"
   while IFS=$'\t' read -r zone type domain id read_role write_role names <&3; do
     [ -n "$zone" ] || continue
@@ -1276,7 +1287,10 @@ check_names() {
     fi
     for name in $names; do
       log "    name: $name"
-      check_parent "$name"
+      case " $logins " in
+        *" $name "*) check_parent "$name" ;;
+        *) ;;
+      esac
       if [ "$type" = route53 ] && ! printf '%s' "$have" | jq -e --arg n "$name" 'any(.[]; .ParameterKey == "DnsNames" and (.ParameterValue | split(",") | index([$n])))' >/dev/null; then
         warn_of_record "$region" "$name"
       fi
@@ -1335,6 +1349,48 @@ check_names() {
   if [ -n "$gone" ]; then
     ask "Take away what is marked -? Another branch may have been bootstrapped with it, and the records and certificates that were made with it must be destroyed first, by a deployment." "$ALLOW_REMOVAL" --allow-removal
   fi
+}
+
+# API Gateway needs a role of AWS's own in the account before the first name of an API there (DD-69):
+# https://docs.aws.amazon.com/apigateway/latest/developerguide/using-service-linked-roles.html
+# The pipeline may make no such role, so it is made here. There is one for the whole account.
+API_ROLE=AWSServiceRoleForAPIGateway
+
+# check_api_role REGION: sets API_ROLE_STEP to create when an API has a name in this account, the role is
+# not there, and the person says yes, and to - when there is nothing to do. It changes nothing.
+check_api_role() {
+  local entry env stack names='' more error
+  API_ROLE_STEP=-
+  for entry in "${ROLES[@]}"; do
+    read -r env stack <<<"$entry"
+    more=$(names_of http-api "$env")
+    names="$names${names:+${more:+ }}$more"
+  done
+  [ -n "$names" ] || return 0
+  log ""
+  if error=$(aws iam get-role --region "$1" --role-name "$API_ROLE" --output json 2>&1 >/dev/null); then
+    log "$API_ROLE is there, which API Gateway needs for the names of APIs."
+    return 0
+  fi
+  case $error in
+    *NoSuchEntity*) ;;
+    *) die "cannot look for the role $API_ROLE, which API Gateway needs for the names of APIs: $(printf '%s' "$error" | one_line)" ;;
+  esac
+  log "API Gateway needs a role of AWS's own in the account for the names of APIs, and it is not there:"
+  log "  + $API_ROLE"
+  log "It is for: $names"
+  log "AWS wrote what it allows, and only API Gateway can use it. It is free, and all projects of the account"
+  log "share it. It stays when the names go, and nothing here deletes it."
+  ask "Make it in the account $ACCOUNT_NAME ($ACCOUNT)?" "$ALLOW_NEW" --allow-new
+  API_ROLE_STEP=create
+}
+
+# make_api_role REGION: after a yes.
+make_api_role() {
+  log ""
+  log "$API_ROLE: making the role that API Gateway needs"
+  aws iam create-service-linked-role --region "$1" --aws-service-name ops.apigateway.amazonaws.com --output json >/dev/null ||
+    die "$API_ROLE was not made, for the reason above. No stack was changed. If something else made it just now, run this again"
 }
 
 # SAME_TEMPLATE is whether the only answer of get-template has our template. roles.yaml is ASCII, as
@@ -1660,10 +1716,12 @@ main() {
     check_old_topic "$region"
     steps+=("$region $params $OLD_STEP")
   done
+  check_api_role "${REGION_LIST[0]}"
   log ""
   log "Every stack is checked, and nothing was changed until now."
   check_unchanged
   check_access_again
+  [ "$API_ROLE_STEP" != create ] || make_api_role "${REGION_LIST[0]}"
   for step in "${steps[@]}"; do
     read -r region params old <<<"$step"
     log ""

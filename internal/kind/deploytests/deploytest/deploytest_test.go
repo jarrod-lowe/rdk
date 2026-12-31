@@ -2,8 +2,13 @@ package deploytest
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -308,5 +313,115 @@ func TestTheRegionIsTheAPIs(t *testing.T) {
 		if got := regionOf(host); got != want {
 			t.Errorf("%s: %q, want %q", host, got, want)
 		}
+	}
+}
+
+// transport answers in place of the network.
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func through(t *testing.T, f transport) {
+	t.Helper()
+	before := client.Transport
+	t.Cleanup(func() { client.Transport = before })
+	client.Transport = f
+}
+
+// What API Gateway's edges and DNS do while a name is new.
+var (
+	noSuchName = &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "api.example.com", IsNotFound: true}}
+	othersCert = &tls.CertificateVerificationError{Err: x509.HostnameError{Host: "api.example.com", Certificate: &x509.Certificate{DNSNames: []string{"*.execute-api.ap-southeast-2.amazonaws.com"}}}}
+)
+
+// A request that never got to the API is sent again, whoever sends it and whatever it is.
+func TestANameThatIsNotReady(t *testing.T) {
+	open, post := get, get
+	open.Open = true
+	post.Method, post.Body = "POST", []byte("all of it")
+	for name, send := range map[string]func(testing.TB){
+		"signed":        func(t testing.TB) { core(t).Send(post).Answered() },
+		"unsigned":      func(t testing.TB) { core(t).Unsigned().Send(post) },
+		"open":          func(t testing.TB) { core(t).Send(open).Answered() },
+		"without retry": func(t testing.TB) { core(t).WithoutRetry().Send(post) },
+		"the document":  func(t testing.TB) { _, _, _ = core(t).document(t.Context()) },
+	} {
+		for why, err := range map[string]error{"no record": noSuchName, "another's certificate": othersCert} {
+			t.Run(name+", "+why, func(t *testing.T) {
+				passed := clock(t)
+				got := ""
+				deployed(t, func(_ http.ResponseWriter, r *http.Request) {
+					b, _ := io.ReadAll(r.Body)
+					got += r.Method + string(b)
+				})
+				tries, ready := 0, 5 // more than document asks on its own account
+				through(t, func(r *http.Request) (*http.Response, error) {
+					if tries++; tries < ready {
+						return nil, err
+					}
+					return http.DefaultTransport.RoundTrip(r)
+				})
+				f := run(t, send)
+				want := "POSTall of it"
+				if name == "open" || name == "the document" {
+					want = "GET"
+				}
+				if f.failed != "" || got != want || tries != 5 || len(f.logged) != 1 || !strings.Contains(f.logged[0], "not ready") {
+					t.Errorf("%d tries, the API got %q: %+v", tries, got, f)
+				}
+
+				// It never is: the tests share the two minutes.
+				*passed, tries, ready, patience.since = 0, 0, 1000, time.Time{}
+				f = run(t, send)
+				run(t, send)
+				if *passed != 2*time.Minute || tries > 50 {
+					t.Errorf("waited %s, with %d tries", *passed, tries)
+				}
+				if name != "the document" && (!strings.Contains(f.failed, "may not be ready yet") || !strings.Contains(f.failed, err.Error())) {
+					t.Errorf("%+v", f)
+				}
+			})
+		}
+	}
+}
+
+// The API could have got any other request that fails, and done what it asks.
+func TestARequestThatMayHaveArrivedIsNotSentAgain(t *testing.T) {
+	clock(t)
+	deployed(t, answer(200, ""))
+	for name, err := range map[string]error{
+		"cut off":             io.ErrUnexpectedEOF,
+		"too slow":            context.DeadlineExceeded,
+		"no connection":       &net.OpError{Op: "dial", Err: errors.New("connection refused")},
+		"DNS that is down":    &net.DNSError{Err: "server misbehaving", IsTemporary: true},
+		"nobody's signature":  &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}},
+		"an old certificate":  &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Reason: x509.Expired}},
+		"a broken connection": &net.OpError{Op: "read", Err: errors.New("connection reset by peer")},
+	} {
+		tries := 0
+		through(t, func(*http.Request) (*http.Response, error) { tries++; return nil, err })
+		got := run(t, func(t testing.TB) { core(t).Send(get) })
+		if tries != 1 || !strings.Contains(got.failed, "no answer") || strings.Contains(got.failed, "ready") {
+			t.Errorf("%s: %d tries: %+v", name, tries, got)
+		}
+	}
+}
+
+// With a real server, whose certificate is for another name.
+func TestACertificateForAnotherNameIsNeverTaken(t *testing.T) {
+	clock(t)
+	got := 0
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { got++ }))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	deployed(t, answer(200, ""))
+	t.Setenv("RDK_API_CORE_URL", strings.Replace(server.URL, "127.0.0.1", "localhost", 1))
+	before := client.Transport
+	t.Cleanup(func() { client.Transport = before })
+	client.Transport = server.Client().Transport // which trusts the server's certificate
+	f := run(t, func(t testing.TB) { core(t).Send(get) })
+	if got != 0 || !strings.Contains(f.failed, "may not be ready yet") {
+		t.Errorf("the server got %d requests: %+v", got, f)
 	}
 }

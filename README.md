@@ -1186,11 +1186,38 @@ It is the same field as [for a bucket](#let-a-web-page-use-a-bucket), with the s
   make calls for that long.
 - **A call that a role signs needs more headers,** such as `x-amz-date`. A page can make such a call only if the document has them as parameters.
 
+### Give an API a name of its own
+
+An API can answer at `api.example.com` as well as at the address that AWS gives it. A zone holds the domain, and the deployment file says what
+that is in each environment: see [how a login gets its name](#log-in-at-a-name-of-your-own). The API asks the zone for a name:
+
+```yaml
+connections:
+  public: [{ name: api }]
+```
+
+- **AWS's own address stays open,** with the same checks, limits and log. So adding a name breaks nobody's calls.
+- **The project's functions go on calling AWS's address,** as it works also while the name is being made or changed. A module of yours that connects
+  to the API gets that address too. The tests after a deployment use the name, and so does the `url` that
+  [other projects find](#let-another-project-find-an-address).
+- **An API has one name, and a name is for one API.** It is the whole host, with no path before those of your calls. It can have 64 characters.
+- **The first name in an account needs a role of AWS's own,** `AWSServiceRoleForAPIGateway`. `bootstrap.sh` looks for it, and asks before it makes it.
+- **Changing or removing a name stops the old one at once,** and a new one takes some minutes to work. Pages and other projects that have the old
+  name fail until they get the new address. Other projects get it when they are deployed again. The plan warns, and nothing stops the change. AWS's address works throughout.
+- **Do not cancel a deployment that makes or changes a name.** The next one can fail, as AWS has something that Terraform does not know: see `ApiMapping key already exists` in
+  [the list of errors](docs/errors.md#messages-from-the-generated-scripts).
+- **A web page has to be told of the new address.** `cors_origins` lists pages and not APIs, so it stays as it is. For a site that rdk publishes, change
+  the address in `settings_allowed_addresses`.
+- **Whoever signs requests signs for the name,** as the host is part of a signature. The Region is not in the name, so a program has to know it.
+- **The log says which address was called,** as `domainName`. So you can see who still uses the other one.
+- **Make no other certificate for the same name in that Region,** and that includes one with a `*`. AWS advises against two.
+- **For now a name has only an IPv4 address.**
+
 ### Floods, and the log
 
 An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go
 somewhat over it. There is always a log, kept for 30 days. For each request it has the time, the method, the call as your document
-writes it, the status, how long it took, the role and its session, or the person's ID in the user pool and the app's (`sub` and `client`), and the address it came from.
+writes it, the status, how long it took, the role and its session, or the person's ID in the user pool and the app's (`sub` and `client`), the address it came from, and the host name that it was sent to.
 It never has a token, nor the path or the query as sent. A policy can change the numbers by type of environment, as in `rdk/apis.yaml`:
 
 ```yaml
@@ -1753,7 +1780,7 @@ environments:
 | --- | --- | --- |
 | `route53` | A public zone of Route 53 in the environment's own account | `domain`. `zone_id` too, if the account has several zones of that name |
 | `by-role` | A zone of Route 53 that is reached through two roles, usually in another account | `domain`, `read_role` and `write_role`. `zone_id` too, if you made the roles yourself |
-| `none` | No domain. Cognito's address stays, and `rdk apply` says so each time | Nothing |
+| `none` | No domain. AWS's own address stays, and `rdk apply` says so each time | Nothing |
 
 - **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
   does not fit, add `names: { login: signin.example.com }` to the zone's entry.
@@ -2042,6 +2069,7 @@ func TestCoreGetThreadAnswers(t *testing.T) {
 
 - **The pipeline runs them after it has deployed each environment.** If they fail in `dev` or `stage`, production is not deployed. In
   production a failure undoes nothing, and marks the run as failed.
+- **They wait for up to two minutes** for new permissions, and for a new [name of an API](#give-an-api-a-name-of-its-own), which AWS's servers do not all know at once.
 - **The tests that rdk writes** check two things of each call: a signed request reaches the function and does not make it fail, and AWS refuses
   one that is not signed. A call that is not written yet, and answers 501, passes. For [an open call](#open-a-route-on-purpose) there is one
   test: a request that nobody signed gets an answer.
@@ -2660,7 +2688,7 @@ A function that has `mail-service: [{}]` under `connections` gets `MAIL_SERVICE_
   you can check that it is an address.
 - **Only an entry point can be published.** That is an `http-api`, a `queue`, a `user-pool`, a `cdn`, a `live-updates` or a module of your own. A bucket,
   a table, a function, a secret and an AI model belong to their own project.
-- **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` and
+- **An API, a queue, a user pool, a CDN and a `live-updates` need only `target`**, and have no `values` to choose. An API publishes `url` (at its [own name](#give-an-api-a-name-of-its-own) if it has one) and
   `arn`, which is how the ARN of each of its calls starts. A queue publishes its `url` and `arn`: a rule of EventBridge's needs the ARN. A
   pool publishes `issuer`, `login-url` (at the pool's [own name](#log-in-at-a-name-of-your-own) if it has one), and `<client>-client-id` for each of its clients, such as `web-client-id`. For a test
   login with `used_by_projects` it also publishes `<login>-test-login`, which is all that [the other project's tests](#log-in-with-another-projects-user-pool) need, or `off`. A CDN publishes `url`, and a

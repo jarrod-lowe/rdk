@@ -61,7 +61,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     "aws_sqs_queue_policy.senders", "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_allow_policy.unsent",
     "aws_sqs_queue_redrive_policy.this", "aws_sqs_queue_redrive_policy.waiting", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this", "terraform_data.plan_ended"];
   # Also theirs, whatever their names, and nothing is lost with them: what a domain name needs.
-  def of_names: test("^aws_(route53_record|acm_certificate|acm_certificate_validation)\\.");
+  def of_names: test("^aws_(route53_record|acm_certificate|acm_certificate_validation|apigatewayv2_domain_name|apigatewayv2_api_mapping)\\.");
   # These hold no data, and some are replaced often. They are only in the list of changes.
   # A type belongs here only if that is certain.
   def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or startswith("random_") or IN(
@@ -226,6 +226,9 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
       | "`\(.address | shown_address)`"];
   def logins_deleted: [.resource_changes[]? | select(.type == "aws_cognito_user_pool_domain" and (.change.actions | index("delete")))
     | "`\(.address | shown_address)`"];
+  # The names of APIs, whoever made them. Nothing is lost with one, and whoever has it finds nothing there.
+  def api_names_gone: [.resource_changes[]? | select(.type == "aws_apigatewayv2_domain_name" and (.change.actions | index("delete")))
+    | "`\(.address | shown_address)`"];
   # A pool that is there now and gets a domain name for its login pages. Taking one away is above.
   # If its passkeys are for that name already, an earlier deployment stopped before it was made.
   def module_of: sub("\\.?[a-z0-9_]+\\.[A-Za-z0-9_-]+(\\[[^\\]]*\\])?$"; "");
@@ -275,11 +278,12 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   | pools_unprotected as $open_pools
   | logins_deleted as $logins
   | logins_named as $named
+  | api_names_gone as $api_names
   | swapped as $swapped
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
-  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_s3vectors_vector_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_eventbridgev2_event_bus", "aws_cloudfront_distribution", "aws_secretsmanager_secret", "aws_cognito_user_pool_domain") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_s3vectors_vector_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_eventbridgev2_event_bus", "aws_cloudfront_distribution", "aws_secretsmanager_secret", "aws_cognito_user_pool_domain", "aws_apigatewayv2_domain_name") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
   | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | shown_address), action: action, publisher: $publishers[.address]}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
@@ -311,6 +315,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
           (if ($open_pools | length) > 0 then "**Warning:** this turns off the deletion protection of a user pool, or may do so. A later deployment can then delete it, with all its users: \($open_pools | listed).\n" else empty end),
           (if ($logins | length) > 0 then "**Warning:** this deletes or replaces a login address. Nobody can log in there afterwards, and a passkey that was made for it works nowhere else: \($logins | listed). While the pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($named | length) > 0 then "**Warning:** this gives the login pages of a user pool a domain name: \($named | listed). Every passkey that people have now stops working, as it is for the old address. While the pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
+          (if ($api_names | length) > 0 then "**Warning:** this changes or removes the name of an API: \($api_names | listed). Calls to the old name fail at once, from web pages, other projects and everyone else who has it, until they get the new address. Other projects get it when they are deployed again. If the API itself stays, the address that AWS gave it goes on working.\n" else empty end),
           (if ($swapped | length) > 0 then "**Warning:** requests of these calls of an API may fail for a moment, as their routes are deleted and made again: \($swapped | listed). That is so for every caller.\n" else empty end),
           (if ($types | length) > 0 then "**Warning:** this deletes or replaces resources of your own Terraform: \([$types[:20][] | "`\(.)`"] | join(", "))\(if ($types | length) > 20 then " and \(($types | length) - 20) more types" else "" end). If they hold data, it is lost unless you have moved it.\n" else empty end),
           (if ($shorter | length) > 0 then "**Warning:** this keeps logs for a shorter time, or may do so. Logs that are older than the new time are deleted: \($shorter | listed).\n" else empty end),
