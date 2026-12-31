@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B47**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B48**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -353,7 +353,7 @@ for functions.
 **What it touches.** Every kind, each of which would say how it can be changed little by little, or that it cannot. What AWS
 offers differs:
 
-- **Functions:** Lambda can split calls between two published versions behind an alias. Everything calls the latest code
+- **Functions:** these wait for [versions of functions](#b47-versions-of-functions). Lambda can split calls between two published versions behind an alias. Everything calls the latest code
   today, so all that calls a function would have to call the alias: APIs, queues, schedules and live updates, the permissions for each,
   and raw Terraform that is given a function's ARN.
 - **HTTP APIs:** routes, their checks of the caller and their settings change at once. API Gateway's own canary releases are
@@ -863,3 +863,32 @@ are programs of the same sort.
 - **Whose rows it may read.** A function's `limits` (DD-37) narrow its credentials for each call. AppSync reads the table with one role for every
   caller, so IAM can hold it to a kind of row, such as `LOGIN#`, but not to the caller's own.
 - **The definition of live updates,** where such a program would stand in place of `function`. Channels, messages and pages stay as they are.
+
+## B47: Versions of functions
+
+**Why.** Everything calls a function's latest code today. So a deployment changes it for every caller at once, and the code that ran before is
+no longer in AWS. Lambda can keep numbered versions, each with its code and settings as they were, and an alias, which is a name that points at one of them.
+[Canary deployments](#b17-canary-deployments) of functions need both. The user asked for this entry (2027-01-01).
+
+**What it would give.**
+
+- **Canary deployments:** an alias can split the calls between two versions.
+- **Going back fast:** the alias points at the version before, with nothing to build.
+- **Long jobs that end with the code they began with.** With Step Functions, a running job keeps its old steps after a deployment, but the functions that
+  it calls run the newest code, unless its steps name a version.
+
+**What it touches.**
+
+- **The module of `kind: lambda`,** which would publish a version for each change and make the alias.
+- **Everything that calls a function,** which would call the alias: APIs, queues, schedules and live updates, with the permission for each. An alias has an ARN of
+  its own, and a permission for the function alone does not cover it.
+- **Raw Terraform** that is given a function's ARN.
+- **An upgrade of a project that is deployed,** which changes what each caller calls. It should lose no request and no message.
+- **Alarms and the dashboard,** which count a function as a whole. A canary has to tell the two versions apart.
+
+**Open questions.**
+
+- Whether every function has versions, or only one whose definition or policy asks.
+- How long old versions are kept, and what deletes them. They count towards a limit on code for the whole account.
+- What does not go back with the code: a function's role, and the secrets, tables and buckets that it uses, are the same for all versions.
+- Who moves the alias. If something other than Terraform does, Terraform must not see that as a change to undo.
