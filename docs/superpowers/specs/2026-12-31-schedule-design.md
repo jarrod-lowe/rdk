@@ -138,7 +138,7 @@ The alarm is US$0.10 a month for each definition in each environment. The first 
 ## Left for later
 
 Event buses as targets, cron expressions, days 29 to 31, particular months, times that come once, and pausing by hand that a deployment does not undo. They are in the
-[backlog](../../backlog.md#schedules-what-is-left).
+[backlog](../../backlog.md#b24-schedules-what-is-left).
 
 ## What the live test showed
 
