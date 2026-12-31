@@ -165,10 +165,19 @@ One project in an AWS account for tests, with two environments: one zone by role
 
 ### What the live test showed
 
-- **Adding a name to a live site** left a gap of 3 min 46 s, in which the old address redirected and the new one didn't work yet.
-- **Taking the name off a CDN that stays ends in an error.** ACM went on saying that the CDN used the certificate for 45 minutes after the change of the CDN (one case). Terraform's provider gives up after 20, and that can't be
-  set. The site is fine by then, and has no name. The certificate stays in Terraform's state, and the next deployment deletes it. The plan warns of this, and the pipeline explains the error.
-- **The two other ways are fine.** When a name changed, ACM let go of the old certificate within 22 seconds. When the whole CDN was deleted, the certificate went in 1 second.
+Steps 1 to 7 passed on 31 December 2026, as the real plan and apply roles.
+
+- **The pattern does what the design says.** The role for the outer name was refused a real-looking proof of the inner one, the inner one's own proof and its address. It could make the made-up kind.
+- **A first deployment** of a site with a login page inside its name took 9 min 22 s, with nothing added by hand. Both answered within seconds of its end.
+- **Adding a name to a live site** left a gap of 3 min 46 s, in which the old address redirected and the new one didn't work yet. The CDN and its Free plan stayed the same.
+- **The redirect** kept each of 27 paths and queries letter for letter, with repeated keys, keys without a value and paths made to lead to another site. CloudFront itself refuses a path that begins with `/%2e%2e/` (400).
+- **Taking the name off a CDN that stays ends in an error.** ACM went on saying that the CDN used the certificate for 45 minutes after the change of the CDN, both times that it was measured. Terraform's provider gives up after 20, and
+  that can't be set. The site is fine by then, and has no name. The certificate stays in Terraform's state, and the next deployment after that time deleted it. The plan warns of this, and the pipeline explains the error.
+- **The two other ways are fine.** When one certificate was swapped for another, as for a changed name, ACM let go of the old one within 22 seconds. That was a trial with a CDN made by hand. When the whole CDN was deleted, the
+  certificate went in 1 second.
+- **TLS 1.0 and 1.1 are refused, and the quantum-safe key exchange is offered** (`X25519MLKEM768`).
+
+Not tested: a visit over IPv6 (its records are there), a changed name through rdk itself, and the pipeline on GitHub.
 
 ## Left for later
 
