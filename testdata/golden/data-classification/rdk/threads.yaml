@@ -8,3 +8,6 @@ connections:
       on: [changed]
       reshape:
         thread: ${new.PK}
+      data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Only the ID of the thread that changed
