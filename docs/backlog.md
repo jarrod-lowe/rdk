@@ -1043,6 +1043,8 @@ data goes. The code that rdk makes for a function, for levels and sampling. The 
 **Open questions.**
 
 - What the place is: a block in each definition, such as `logs:` on a function, a kind of its own, or only a policy.
+- Whether logs and traces are connections like any other, to a destination with settings of its own, and to one that rdk makes if nothing is said. Their settings and
+  classification would then have a place without new fields on every kind.
 - Whether one setting holds for a whole project, with exceptions for single resources.
 - Whether `log_retention_days` moves there. That would change definitions and policies that exist.
 - Whether R32 needs all of this first, or only the place for a classification.
