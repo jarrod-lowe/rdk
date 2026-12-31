@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B51**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B52**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -516,7 +516,7 @@ what keeps failing. Not done:
   deletion, but the function is disconnected first (measured).
 - **A delay for each sender,** or one of more than 15 minutes, for which AWS suggests EventBridge Scheduler (DD-72). (Pausing, R25, came with DD-73: an administrator uses the switch of AWS.) For events from a table (R20), see [Events](#b45-events-what-is-left).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
-- **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
+- **A KMS key of one's own** ([B51](#b51-encryption-keys-of-the-projects-own)): a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
   `kms:Decrypt`. SQS's default encryption needs neither.
 
 For a queue in custom Terraform, or a change to the kind:
@@ -545,7 +545,7 @@ For a queue in custom Terraform, or a change to the kind:
 - **Indexes in YAML**, for a project that knows them beforehand. Terraform cannot set the fields for text search yet
   (hashicorp/terraform-provider-aws, issue 51094 and pull request 51465). Most of an index's settings cannot be changed, so a changed
   definition would delete it with its vectors, and that needs protection first.
-- **An encryption key of the project's own.** It has to be chosen when the bucket is made, and the functions, and S3 Vectors itself, need
+- **An encryption key of the project's own** ([B51](#b51-encryption-keys-of-the-projects-own)). It has to be chosen when the bucket is made, and the functions, and S3 Vectors itself, need
   to use it.
 - **Access logs**, which say who searched and changed what.
 
@@ -993,3 +993,30 @@ The making of Go types and the library that checks requests, which exist for Ope
   would have less to write.
 - Whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these, or something of its own.
 - What a connection to raw Terraform or to something outside rdk does with a schema, as rdk makes no code there.
+
+## B51: Encryption keys of the project's own
+
+**Why.** Everything that rdk stores is encrypted with a key of AWS's, at no charge. Some rules ask for a KMS key that the project owns: then it decides who may
+decrypt, each use of the key is in CloudTrail, and to turn the key off closes all the data at once. No kind can use such a key today. Data classification
+(R32 of jmail-core's requirements) is to have a level for this, `own-key`. rdk will refuse that level as not supported yet until this is built. Nothing else
+in R32 waits for it. The user agreed to make it an item of its own (2027-01-01).
+
+**What it does.** A project has a key, and its stores use that one in place of AWS's.
+
+**What it touches.**
+
+- **Every kind that stores something:** buckets, tables with their backups, queues, secrets, vector buckets, event buses, user pools and logs, as far as AWS allows it for each.
+  Some, such as a vector bucket, take a key only when they are made.
+- **The permissions of whoever uses a store.** Each function needs the key too, and so do AWS's services that read or write for it, such as a CDN that serves a bucket.
+- **The deploy roles.** They would make and look after the key. They may not decrypt with it, as they may read nothing that is stored (`NeverDecrypt`, DD-34).
+- **Protection.** Data whose key is deleted is gone for good, backups included. AWS waits 7 to 30 days before it deletes one.
+- **Cost:** US$1 a month for each key, up to US$3 once it has been rotated, and a charge for requests (AWS's prices, read 2027-01-01). It is paid in each environment, used or not.
+
+**Open questions.**
+
+- Whether rdk makes the key, or takes one that someone else looks after, perhaps in another account.
+- One key for an environment, or one for each store or each class of data. More keys keep things apart better, and cost more.
+- Where it is chosen: in a definition, in a policy by type of environment, or only by the classification.
+- What happens to a store that exists already. Old files in a bucket keep the key that they were written with.
+- Whether logs, and the bucket for Terraform's state ([secrets in Terraform's state](#b38-secrets-in-terraforms-state)), are included.
+- How another project that reads a store, or sends to a queue, gets to use the key.
