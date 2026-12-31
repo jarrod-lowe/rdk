@@ -10,6 +10,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 )
 
 func TestModuleCall(t *testing.T) {
@@ -120,5 +121,39 @@ func TestAConnectionIsLeaveToSendAndNothingElse(t *testing.T) {
 	}
 	if e := k.Edge(nil, settings); e.Valid() != nil || !strings.Contains(e.Description, "placed") {
 		t.Errorf("%+v", e)
+	}
+}
+
+// A queue gets no leave: EventBridge sends to it, with a role that the queue's own module makes.
+func TestAQueuesConnectionGivesNothing(t *testing.T) {
+	k := New()
+	is := []offer.Capability{offer.GetsEvents}
+	settings := map[string]any{"events": []string{"placed", "gone"}, "filter": map[string]any{"total": []any{map[string]any{"above": 200}}}}
+	if fe := k.CheckConnection("events", nil, settings, is); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	if effects, err := k.Effects("events", nil, settings, nil, is); err != nil || len(effects) > 0 {
+		t.Errorf("%v, %v", effects, err)
+	}
+	if e := k.Edge(nil, settings); e.Valid() != nil || e.Data != offer.DataToConsumer || !strings.Contains(e.Description, "placed, gone") {
+		t.Errorf("%+v", e)
+	}
+	settings["filter"] = map[string]any{"total": []any{map[string]any{"matches": "a*"}}}
+	if fe := k.CheckConnection("events", nil, settings, is); fe == nil || fe.Field != "filter.total[0]" {
+		t.Errorf("%+v", fe)
+	}
+	// The one policy has the limits of both, and each sees its own.
+	all := map[string]bool{}
+	for _, f := range append(SenderAlarms().Entry, ListenerAlarms().Entry...) {
+		if all[f.Name] {
+			t.Errorf("%s is for tables and for queues", f.Name)
+		}
+		all[f.Name] = true
+	}
+	for _, f := range AlarmPolicy().Entry {
+		delete(all, f.Name)
+	}
+	if len(all) > 0 || len(AlarmPolicy().Entry) != 6 {
+		t.Errorf("the policy does not have %v", all)
 	}
 }

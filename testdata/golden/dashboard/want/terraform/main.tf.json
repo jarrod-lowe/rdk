@@ -87,6 +87,7 @@
         "jobs": "${module.jobs.dashboard}",
         "main": "${module.main.dashboard}",
         "sign-ins": "${module.sign-ins.dashboard}",
+        "site": "${module.site.dashboard}",
         "worker": "${module.worker.dashboard}"
       },
       "source": "./modules/dashboard"
@@ -112,6 +113,14 @@
       "sort_key": "SK",
       "source": "./modules/dynamodb-table"
     },
+    "rdk_cdn_numbers": {
+      "log_group_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/cdn-numbers"
+    },
     "sign-ins": {
       "alarm_names": {
         "refused": "${replace(replace(var.names[\"sign-ins\"][\"alarm_names/refused\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
@@ -130,6 +139,25 @@
       },
       "project": "demo",
       "source": "./modules/alarms"
+    },
+    "site": {
+      "access_name": "${replace(replace(var.names[\"site\"][\"access_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "bucket_domain_name": "${module.site-files.regional_domain_name}",
+      "description": "The web app",
+      "errors_alarm_name": "${replace(replace(var.names[\"site\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "helper_function": "${module.rdk_cdn_numbers.function_name}",
+      "source": "./modules/cdn",
+      "unknown_paths": "not-found"
+    },
+    "site-files": {
+      "account_local": true,
+      "cdn_arn": "${module.site.arn}",
+      "description": "The files of the web app",
+      "name": "${replace(replace(var.names[\"site-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
     },
     "worker": {
       "alarm_topic": "${var.deployment.alarm_topic}",

@@ -1,0 +1,3 @@
+kind: dns-zone
+name: main
+description: Where our names live

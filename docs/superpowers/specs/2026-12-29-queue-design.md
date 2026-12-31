@@ -168,7 +168,7 @@ Every environment needs a new bootstrap (`RolesVersion` 11).
 - **`ChangeOwn`** has `sqs:CreateQueue`, `sqs:SetQueueAttributes`, `sqs:TagQueue` and `sqs:UntagQueue`, and covers triggers for Lambda's changes.
 - **`DeleteOwnQueues`** has `sqs:DeleteQueue`, and also wants the tag `rdk:deletable`.
 - **`OwnMappingsOnly`** denies making or changing a trigger for a function outside the environment.
-- **`UseOwnQueues`**, in the boundary, has what functions may do: send, receive, delete, change the wait, and read the settings.
+- **`UseOwnQueues`**, in the boundary (a part of `UseOwnTagged` since DD-64), has what functions may do: send, receive, delete, change the wait, and read the settings.
 
 AWS limits how long the policies may be. At the longest names that rdk allows:
 

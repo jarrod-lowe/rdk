@@ -3,7 +3,7 @@ package events
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -210,7 +210,7 @@ func fieldsPattern(fields map[string]rows.Field) object {
 func anyOf(tests []rows.Test) object {
 	byType := map[string][]any{}
 	add := func(kind string, test any) {
-		if !slices.ContainsFunc(byType[kind], func(have any) bool { return fmt.Sprint(have) == fmt.Sprint(test) }) {
+		if !slices.ContainsFunc(byType[kind], func(have any) bool { return reflect.DeepEqual(have, test) }) {
 			byType[kind] = append(byType[kind], test)
 		}
 	}

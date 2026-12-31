@@ -29,7 +29,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	files["rdk-fetched/mailer/openapi.json"] = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256"}}},
 "paths": {"/v1/letters/{type}": {"post": {"operationId": "sendLetter", "security": [{"aws": []}], "parameters": [{"name": "type", "in": "path", "required": true, "schema": {"type": "string"}}],
 "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "d"}}}}}}`
-	for _, f := range []string{"mail", "old", "my-mail", "indexer"} { // the functions of the README's API and queue, which it only describes
+	for _, f := range []string{"mail", "old", "my-mail", "indexer", "review"} { // the functions of the README's API and queues, which it only describes
 		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\n"
 	}
 	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
@@ -47,11 +47,15 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			continue
 		}
 		// What a definition has as well, or in place of what it had.
-		if strings.HasPrefix(text, "cors_origins:\n") {
+		if strings.HasPrefix(text, "cors_origins:\n") || strings.HasPrefix(text, "connections:\n  public: [{ name: api }]\n") {
 			files["rdk/core.yaml"] += text
 			continue
 		}
-		if strings.HasPrefix(text, "test_logins:\n") {
+		if strings.HasPrefix(text, "lock:\n") {
+			files["rdk/files.yaml"] += text
+			continue
+		}
+		if strings.HasPrefix(text, "test_logins:\n") || strings.HasPrefix(text, "connections:\n  public:") {
 			if strings.Contains(files["rdk/people.yaml"], "\ntest_logins:\n") { // one more
 				text = strings.TrimPrefix(text, "test_logins:\n")
 			}
@@ -66,8 +70,16 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["rdk/smoke.yaml"] = smoke + text
 			continue
 		}
-		if strings.HasPrefix(text, "environments:\n") { // of the deployment file, which rdk init makes
-			files["rdk/deployments/github.com/acme/notes.yaml"] = "github: { repository_id: \"1\", owner_id: \"2\" }\naws:\n  accounts:\n    workloads-dev: \"111111111111\"\n" + text
+		if strings.HasPrefix(text, "environments:\n") { // of a deployment file, whose environments the README only names
+			deployment := "rdk/deployments/github.com/acme/notes.yaml"
+			if topic := regexp.MustCompile(`(?m)^    alarm_topic: .*\n`).FindString(text); topic != "" { // what every environment has as well
+				files[deployment] = strings.ReplaceAll(files[deployment], "    region: ap-southeast-2\n", "    region: ap-southeast-2\n"+topic)
+				continue
+			}
+			files[deployment] = "github: { repository_id: \"2\", owner_id: \"1\" }\naws: { accounts: { workloads-dev: \"123456789012\", workloads-prod: \"210987654321\" } }\n" + text
+			for env, kind := range map[string]string{"test": "dev", "prod": "prod"} {
+				files["rdk/"+env+".yaml"] = "kind: environment\nname: " + env + "\ndescription: d\ntype: " + kind + "\naccount: workloads-prod\n"
+			}
 			continue
 		}
 		if strings.HasPrefix(text, "openapi:") {
@@ -75,7 +87,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		} else if m[2] == "yaml" {
 			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
 		} else {
-			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer", "maylisten": "may-listen", "live": "live", "smoke_test": "smoke", "invite": "invite"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
+			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer", "review": "review", "maylisten": "may-listen", "live": "live", "smoke_test": "smoke", "invite": "invite", "notify": "notify"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
 			of := declares.FindStringSubmatch(text) // the file of a call or a queue has only a method
 			if of == nil {
 				of = []string{"", "a method of " + dir}
@@ -84,7 +96,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			if dir == "smoke" {
 				top, of = "deploy-tests/", []string{"", "a test"}
 			}
-			file = top + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go", "NotesChanged": "notes_changed_type.go", "a method of may-listen": "notes_channel.go", "a test": "core_get_thread_call_test.go"}[of[1]]
+			file = top + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "OrderToReview": "order_to_review_type.go", "a method of review": "reviews_queue.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go", "NotesChanged": "notes_changed_type.go", "a method of notify": "signature.go", "a method of may-listen": "notes_channel.go", "a test": "core_get_thread_call_test.go"}[of[1]]
 		}
 		if _, twice := files[file]; twice {
 			t.Errorf("the README has two examples of %s", file)
@@ -94,8 +106,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 73 {
-		t.Fatalf("found %d files, want 73: the README's examples are not where this test looks", len(files))
+	if len(files) != 86 {
+		t.Fatalf("found %d files, want 86: the README's examples are not where this test looks", len(files))
 	}
 	// The calls of ingest, which the README gives in words.
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `

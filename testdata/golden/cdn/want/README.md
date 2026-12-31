@@ -133,10 +133,12 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - CloudFront function: `demo-dev-docs`
   - origin access control: `demo-dev-docs`
   - firewall: `demo-dev-docs`
+  - alarm for errors: `demo-dev-docs-errors`
 - prod
   - CloudFront function: `demo-prod-docs`
   - origin access control: `demo-prod-docs`
   - firewall: `demo-prod-docs`
+  - alarm for errors: `demo-prod-docs-errors`
 
 ### docs-files
 
@@ -181,16 +183,31 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - path of the addresses that projects publish for each other: `/published/prod/`
   - path of the addresses that it publishes: `/published/prod/demo/`
 
+### rdk_cdn_numbers
+
+rdk adds this function by itself. It reads the numbers of the project's CDNs for their alarms, as CloudFront has them in us-east-1 only.
+
+- dev
+  - helper function: `demo-dev-rdk-cdn-numbers`
+  - helper function's role: `demo-dev-rdk-cdn-numbers`
+  - helper function's log group: `/demo/dev/rdk/cdn-numbers`
+- prod
+  - helper function: `demo-prod-rdk-cdn-numbers`
+  - helper function's role: `demo-prod-rdk-cdn-numbers`
+  - helper function's log group: `/demo/prod/rdk/cdn-numbers`
+
 ### site
 
 - dev
   - CloudFront function: `demo-dev-site`
   - origin access control: `demo-dev-site`
   - firewall: `demo-dev-site`
+  - alarm for errors: `demo-dev-site-errors`
 - prod
   - CloudFront function: `demo-prod-site`
   - origin access control: `demo-prod-site`
   - firewall: `demo-prod-site`
+  - alarm for errors: `demo-prod-site-errors`
 
 ### site-files
 
@@ -209,6 +226,55 @@ value in a definition comes before a default.
 - `docs-files`: `storage.class` is intelligent-tiering in every environment (storage `ordinary`, from `rdk/buckets.yaml`)
 - `site`: `plan` is pay-as-you-go in `dev`, free in `prod` (a default, from `rdk/cdns.yaml`)
 - `site-files`: `storage.class` is intelligent-tiering in every environment (rdk's default)
+
+## Alarms
+
+rdk makes these by itself, in every environment:
+
+- A queue with a function has one for messages that were set aside (`alarm.set_aside` is how many), one
+  for a message that waits too long (`alarm.oldest_minutes`), and one for a queue that is stopped, which has
+  no limit to set: it goes off when nothing has asked for messages for 10 minutes, or for 5 minutes more than the
+  function's timeout if that is longer.
+- A function has one for runs that crash, run out of time or return an error to AWS
+  (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
+  those: the API's alarm, or the queue's, is about that.
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
+  of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
+  and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
+  function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
+  can reach sets nothing off, as it has no visits.
+- A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
+  (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
+  (`alarm.relay_errors`).
+- A queue that gets events from a bus has two: for records of events that did not reach it (`alarm.undelivered`), and for
+  events in 5 minutes that AWS could not leave a record of (`alarm.unrecorded`).
+
+An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
+says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
+new it also sends one that says OK. The text of an alarm says what is wrong and where to look, and has names and numbers only.
+
+They go to an SNS topic of your own: the `alarm_topic` of the environment in the deployment file. rdk makes
+none, and "Who gets the alarms" in the `README.md` of each account, in `bootstrap/`, has the commands to make
+one. To get the messages by email, with the ARN of the topic:
+
+```sh
+aws sns subscribe --region <region> --topic-arn <topic> --protocol email --notification-endpoint <address>
+```
+
+AWS sends a link to that address. Do not follow it. Copy the text after `Token=` in it, up to the next
+`&`, and confirm with this, so that nobody who is sent one of the messages can end your subscription:
+
+```sh
+aws sns confirm-subscription --region <region> --topic-arn <topic> --token <token> --authenticate-on-unsubscribe true
+```
+
+Whether alarms send messages: true in every environment (rdk's default).
+
+When each goes off:
+
+- `docs`: `alarm.errors` is 50 in `dev`, 20 in `prod` (alarm `patient`, from `rdk/cdns.yaml`)
+- `site`: `alarm.errors` is 5 in every environment (rdk's default)
 
 ## Bootstrap
 
@@ -518,7 +584,8 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates, event buses and roles, and
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,
+make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
 boundary and tags.
@@ -599,6 +666,9 @@ find it, open **Distributions** in the CloudFront console, and look for the desc
 A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.
 The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give
 `index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.
+
+Each has an alarm for its answers in the 500s: see "Alarms" above. A site that nobody can reach has no visits,
+and so sets nothing off.
 
 AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the
 AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its

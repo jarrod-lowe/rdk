@@ -136,11 +136,12 @@ func (l *realLogin) inFrontOfGo(t *testing.T, s *sandbox, port int, ca string) {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		from, _, err := http.NewResponseController(w).Hijack()
+		from, read, err := http.NewResponseController(w).Hijack()
 		if err != nil {
 			return
 		}
-		go func() { _, _ = io.Copy(to, from); _ = to.Close() }()
+		// The server may have read the first bytes of the tunnel already, so not from the connection itself.
+		go func() { _, _ = io.Copy(to, read); _ = to.Close() }()
 		_, _ = io.Copy(from, to)
 		_ = from.Close()
 	}))
@@ -277,8 +278,8 @@ test("gets tokens as Cognito gives them", async ({ page, login }) => {
   expect(tokens["expires_in"]).toBeGreaterThan(300);
   const [head, claims, signature] = tokens["id_token"].split(".");
   const read = (text: string) => JSON.parse(atob(text.replaceAll("-", "+").replaceAll("_", "/")));
-  expect(read(head)).toEqual({ alg: "none", typ: "JWT" });
-  expect(signature).toBe("");
+  expect(read(head)).toEqual({ kid: "made-up-by-rdk", alg: "RS256" });
+  expect(signature).toMatch(/^[\w-]{342}$/);
   expect(read(claims)).toEqual({ iss: "https://`+realCognitoHost+`/ap-southeast-2_Fake", sub: "`+realClient+`", aud: "`+webClient+`", token_use: "id",
     auth_time: expect.any(Number), iat: expect.any(Number), exp: expect.any(Number), "cognito:username": "`+realClient+`", nonce: expect.any(String) });
 });

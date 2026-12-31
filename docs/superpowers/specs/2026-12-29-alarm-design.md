@@ -17,6 +17,7 @@ own with `kind: alarms`.
 | Queue with a function | A message has waited too long to be handled | 15 minutes |
 | API | It gives answers in the 500s | 1 in 5 minutes |
 | Function | It crashes, runs out of time or returns an error to AWS | 1 in 5 minutes |
+| CDN (since DD-65) | It gives answers in the 500s | 5 within 5 minutes |
 
 *(Since DD-73 a queue with a function has a third, for a queue that is stopped: `2026-12-31-stopped-queue-design.md`.)*
 
@@ -171,7 +172,7 @@ hours, by AWS's documentation), a deployment through GitHub, and OpenTofu.
 - Alarms on the delivery of events (R17 to R20), tests in production and canary deployments. Each kind can add its own.
 - A dashboard (R26). Done since, in DD-62.
 - A generated Go function that writes the line of the log.
-- Alarms in a second Region, for a CDN. It is in the backlog.
+- Alarms for a CDN, whose numbers are in another Region. Done since, in `2026-12-31-cdn-alarm-design.md` (DD-65).
 
 ## Sources
 

@@ -171,7 +171,7 @@ func (k Kind) EntryUses(attrs map[string]any) []schema.EntryUse {
 	for _, e := range sent {
 		out = append(out, schema.EntryUse{About: eventbus.Name, Field: eventbus.RetryPolicy(), Name: e.Retry, At: e.At(events.RetryField), To: []string{"retries", e.Bus + "/" + e.Name}})
 	}
-	alarms := schema.EntryUse{About: eventbus.Name, Field: eventbus.AlarmPolicy(), At: sent[0].At(events.AlarmField), To: []string{"alarm"}}
+	alarms := schema.EntryUse{About: eventbus.Name, Field: eventbus.SenderAlarms(), At: sent[0].At(events.AlarmField), To: []string{"alarm"}}
 	for _, e := range sent {
 		if e.Alarm != "" {
 			alarms.Name, alarms.At = e.Alarm, e.At(events.AlarmField)

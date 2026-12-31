@@ -29,10 +29,14 @@ func checkAlarms(defs []parse.Definition, given settings.Table, envs []naming.En
 	var ds []diag.Diagnostic
 	for _, q := range defs {
 		k, _ := kind.Lookup(q.Kind)
-		if q.Kind != "queue" || !kind.AlarmsOf(k, q.Attrs) {
+		if q.Kind != "queue" {
 			continue
 		}
-		f, ok := byName(defs, k.(kind.FunctionCaller).CallsFunctions(q.Attrs)[0].Function)
+		uses := k.(kind.FunctionCaller).CallsFunctions(q.Attrs)
+		if len(uses) == 0 {
+			continue // what it holds may wait, and it has no such alarm
+		}
+		f, ok := byName(defs, uses[0].Function)
 		if !ok {
 			continue // the resolver says so
 		}

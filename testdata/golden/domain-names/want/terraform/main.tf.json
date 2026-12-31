@@ -1,0 +1,138 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "internal": {
+      "addresses": {
+        "staff-login": "${module.staff.domain_address}"
+      },
+      "asked": [
+        "staff-login"
+      ],
+      "proofs": {
+        "staff-login": "${module.staff.domain_proof}"
+      },
+      "providers": {
+        "aws": "aws.dns_internal"
+      },
+      "source": "./modules/dns-zone",
+      "zone": "${var.deployment.dns_zones[\"internal\"]}"
+    },
+    "main": {
+      "addresses": {
+        "login": "${module.people.domain_address}"
+      },
+      "asked": [
+        "login"
+      ],
+      "proofs": {
+        "login": "${module.people.domain_proof}"
+      },
+      "providers": {
+        "aws": "aws.dns_main"
+      },
+      "source": "./modules/dns-zone",
+      "zone": "${var.deployment.dns_zones[\"main\"]}"
+    },
+    "people": {
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://notes.example.com/"
+          ],
+          "return_to": [
+            "https://notes.example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Everyone who can use the notes",
+      "domain_name": "${module.main.names[\"login\"]}",
+      "domain_proved": "${module.main.proved[\"login\"]}",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "api": "Read and change your own notes"
+      },
+      "source": "./modules/user-pool"
+    },
+    "rdk_published_addresses": {
+      "parameters": {
+        "login/issuer": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/issuer\"]}",
+          "value": "${module.people.issuer}"
+        },
+        "login/login-url": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/login-url\"]}",
+          "value": "${module.people.login_url}"
+        },
+        "login/web-client-id": {
+          "definition": "entry-points",
+          "name": "${var.names[\"entry-points\"][\"login/web-client-id\"]}",
+          "value": "${module.people.client_ids[\"web\"]}"
+        }
+      },
+      "source": "./modules/published-addresses"
+    },
+    "spare": {
+      "addresses": {},
+      "asked": [],
+      "proofs": {},
+      "providers": {
+        "aws": "aws.dns_spare"
+      },
+      "source": "./modules/dns-zone",
+      "zone": "${var.deployment.dns_zones[\"spare\"]}"
+    },
+    "staff": {
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://admin.example.net/"
+          ],
+          "return_to": [
+            "https://admin.example.net/callback"
+          ],
+          "scopes": [
+            "admin"
+          ]
+        }
+      },
+      "description": "The people who work here",
+      "domain_name": "${module.internal.names[\"staff-login\"]}",
+      "domain_proved": "${module.internal.proved[\"staff-login\"]}",
+      "name": "${replace(replace(var.names[\"staff\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "admin": "Read the accounts and close one"
+      },
+      "source": "./modules/user-pool"
+    }
+  }
+}

@@ -231,12 +231,45 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - path of the addresses that projects publish for each other: `/published/prod/`
   - path of the addresses that it publishes: `/published/prod/demo/`
 
+### rdk_cdn_numbers
+
+rdk adds this function by itself. It reads the numbers of the project's CDNs for their alarms, as CloudFront has them in us-east-1 only.
+
+- dev
+  - helper function: `demo-dev-rdk-cdn-numbers`
+  - helper function's role: `demo-dev-rdk-cdn-numbers`
+  - helper function's log group: `/demo/dev/rdk/cdn-numbers`
+- prod
+  - helper function: `demo-prod-rdk-cdn-numbers`
+  - helper function's role: `demo-prod-rdk-cdn-numbers`
+  - helper function's log group: `/demo/prod/rdk/cdn-numbers`
+
 ### sign-ins
 
 - dev
   - alarm refused: `demo-dev-sign-ins-refused`
 - prod
   - alarm refused: `demo-prod-sign-ins-refused`
+
+### site
+
+- dev
+  - CloudFront function: `demo-dev-site`
+  - origin access control: `demo-dev-site`
+  - firewall: `demo-dev-site`
+  - alarm for errors: `demo-dev-site-errors`
+- prod
+  - CloudFront function: `demo-prod-site`
+  - origin access control: `demo-prod-site`
+  - firewall: `demo-prod-site`
+  - alarm for errors: `demo-prod-site-errors`
+
+### site-files
+
+- dev
+  - bucket: `demo-dev-site-files-{account}-{region}-an`
+- prod
+  - bucket: `demo-prod-site-files-{account}-{region}-an`
 
 ### worker
 
@@ -263,9 +296,16 @@ rdk makes these by itself, in every environment:
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
+  of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
+  and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
+  function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
+  can reach sets nothing off, as it has no visits.
 - A table that sends events has four: for events that no bus took (`alarm.unsent`), for those that wait
   (`alarm.waiting_minutes`), for a relay that is behind (`alarm.behind_minutes`) and for one that crashes
   (`alarm.relay_errors`).
+- A queue that gets events from a bus has two: for records of events that did not reach it (`alarm.undelivered`), and for
+  events in 5 minutes that AWS could not leave a record of (`alarm.unrecorded`).
 
 An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is
@@ -294,12 +334,13 @@ When each goes off:
 - `core`: `alarm.errors` is 1 in every environment (rdk's default)
 - `jobs`: `alarm.set_aside` is 1 in every environment (rdk's default)
 - `jobs`: `alarm.oldest_minutes` is 15 in every environment (rdk's default)
+- `site`: `alarm.errors` is 5 in every environment (rdk's default)
 - `worker`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Dashboard
 
-One page shows the project's alarms, those that are on first, and graphs of its APIs, functions, queues and
-tables for the last 24 hours. It has names and numbers only. Its name in each environment:
+One page shows the project's alarms, those that are on first, and graphs of its CDNs, APIs, functions,
+queues and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
 
 - `dev`: `demo-dev-health`
 - `prod`: `demo-prod-health`
@@ -639,7 +680,8 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates, event buses and roles, and
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,
+make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
 boundary and tags.
@@ -731,6 +773,36 @@ once, and look in the CloudWatch console, under **All metrics**, for a namespace
 - Description: Says when somebody may be guessing
 - refused: Many refused sign-ins. It goes off when the function api logs "sign-in refused" more than 50 times, in the last hour.
 
+## CDNs
+
+Each CDN serves the files of one bucket to everyone, over HTTPS. Its address ends in `cloudfront.net`. To
+find it, open **Distributions** in the CloudFront console, and look for the description.
+
+A file is kept in the CDN's cache for as long as its `Cache-Control` says, and for a day if it says nothing.
+The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give
+`index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.
+
+Each has an alarm for its answers in the 500s: see "Alarms" above. A site that nobody can reach has no visits,
+and so sets nothing off.
+
+AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the
+AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its
+firewall are then there, and are charged by use, about US$6 a month or more. So choose `plan: pay-as-you-go`
+for that environment, in a `policy/cdn`, or delete the CDN. That plan is charged by use, with no hard limit. A
+change of plan keeps the address. If AWS refuses the Free plan to a CDN that was on `pay-as-you-go`, its files
+stay open to everyone.
+
+A deployment cannot delete a CDN while it has deletion protection. To delete one, set
+`deletion_protection: false` and deploy, and then remove the definition, and the bucket's `served_by`, and
+deploy again. Its address is then gone for good.
+
+### site CDN
+
+- Description: The web app
+- Bucket: `site-files`
+- A path that is not a file: a 404
+- Connected from: nothing
+
 ## APIs
 
 Each call goes to one function, and AWS lets in only a request that is signed by a role which may
@@ -740,8 +812,10 @@ instead, with an access token of the user pool that has the scope. **Anyone can 
 as open**, up to a limit of its own, and nobody is checked. `GET /openapi.json` is open too: it
 answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json` has too.
 The log says for each request when, which call, the answer's status, how long it took, the role
-and its session, or the ID of the person and of the app, and the address it came from. It has no path or
-query as sent, and no token.
+and its session, or the ID of the person and of the app, the address it came from and the host name
+that it was sent to. It has no path or query as sent, and no token.
+
+An API with a domain name answers at AWS's own address too, which its functions use.
 
 ### core API
 
@@ -828,6 +902,26 @@ Connects to:
 Uses values of:
 
 - api (lambda): `log_group_name`, to watch the log for refused
+
+### site (cdn)
+
+Uses values of:
+
+- site-files (s3-bucket): `name`, to serve its files
+
+Values used by:
+
+- site-files (s3-bucket): `arn`, to let that CDN, and no other, read the files
+
+### site-files (s3-bucket)
+
+Uses values of:
+
+- site (cdn): `arn`, to let that CDN, and no other, read the files
+
+Values used by:
+
+- site (cdn): `name`, to serve its files
 
 ### worker (lambda)
 

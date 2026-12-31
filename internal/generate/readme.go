@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -227,10 +228,12 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- Lambda functions, with their permissions and URLs\n")
 			b.WriteString("- CloudWatch log groups\n")
 			b.WriteString("- S3 buckets, with their settings, such as notifications\n")
+			b.WriteString("- S3 vector buckets, but not the indexes in them\n")
 			b.WriteString("- DynamoDB tables, with their expiry, but not their backups\n")
 			b.WriteString("- SQS queues, and the event source mappings that give their messages to this environment's\n  functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin\n  access controls. A distribution can be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- Bedrock application inference profiles, by their tags alone\n")
+			b.WriteString("- secrets in Secrets Manager. Use `kind: secret`, and never let a module set a value: it would be in\n  Terraform's state. One can be deleted only while it has the tag `rdk:deletable`, with the value `true`,\n  and with AWS's 30 days to restore it\n")
 			b.WriteString("- API Gateway HTTP APIs, by their tags alone, with the stage that AWS makes for one that has a\n  `target`. Without a check of the caller, a call is open to everybody\n")
 			b.WriteString("- AppSync Events APIs, by their tags alone, with their namespaces and data sources. A data source's\n  name has `_` where the others have `-`\n")
 			b.WriteString("- EventBridge's event buses (Custom Event Buses, and not the older kind), with their subscribers. A bus can\n  be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
@@ -245,7 +248,7 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("such a role to any service. A deployment that needs what was not asked for fails part way, and\n")
 			b.WriteString("says what was refused; a plan does not.\n\n")
 			b.WriteString("What a function, or a role that a module makes, may do when it runs has its own limit: logs,\n")
-			b.WriteString("traces, the project's buckets, tables, queues, functions, live updates and event buses, HTTP APIs, and models through the project's own Bedrock application\n")
+			b.WriteString("traces, the project's buckets, vector buckets, tables, queues, secrets, functions, live updates and event buses, HTTP APIs, and models through the project's own Bedrock application\n")
 			b.WriteString("inference profiles. For more, a module's definition declares profiles in\n")
 			b.WriteString("`access`, an administrator approves them in the same way, and a function connects to a\n")
 			b.WriteString("profile to have it. A role that a module makes needs no connection, only the profile: the\n")
@@ -554,7 +557,7 @@ func deploymentsSection() string {
 // namesSection lists each resource's physical names per environment, with the
 // label the kind gave each name. The names are literals known at generate
 // time, so they may appear here. Empty when no resource has a name.
-func namesSection(envs []naming.Environment, names naming.Table) string {
+func namesSection(envs []naming.Environment, names naming.Table, helpers []helper.Helper) string {
 	resources := map[string]bool{}
 	for _, e := range envs {
 		for _, r := range names.Resources(e.Name) {
@@ -581,6 +584,11 @@ func namesSection(envs []naming.Environment, names naming.Table) string {
 			return slices.ContainsFunc(names.Names(e.Name, r), func(it naming.Item) bool { return it.Theirs })
 		}) {
 			b.WriteString("Another project makes these, under the names that this project's naming policy gives them.\n\n")
+		}
+		for _, h := range helpers {
+			if h.Call() == r {
+				b.WriteString("rdk adds this function by itself. It " + h.Does + ".\n\n")
+			}
 		}
 		for _, e := range envs {
 			items := names.Names(e.Name, r)
@@ -792,7 +800,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment, testLoginPools []string, published []schema.PublishedApp, hasDashboard bool) string {
+func deploySection(envs []naming.Environment, testLoginPools []string, zones bool, published []schema.PublishedApp, hasDashboard bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -836,13 +844,24 @@ func deploySection(envs []naming.Environment, testLoginPools []string, published
 	for i, e := range envs {
 		names[i] = "`" + e.Name + "`"
 	}
+	zoneIDs, zonesArg, zonesField := "", "", ""
+	if zones {
+		b.WriteString("This project has domains. Terraform needs the ID of each zone whose `zone_id` is empty in the\n")
+		b.WriteString("deployment's JSON. For a zone of the type `route53` it is in the parameter `DnsZoneIds` of the roles\n")
+		b.WriteString("stack, and for `by-role` in the outputs of the stack that made its two roles. Put them in `zone_ids`,\n")
+		b.WriteString("such as `main=Z0123456789`, with commas between them, or leave it empty. For `by-role`, your credentials\n")
+		b.WriteString("have to be able to assume the `write_role`.\n\n")
+		b.WriteString("If you changed or removed a name since the last deployment, put the old full name in `leaving`, such as\n")
+		b.WriteString("`main=login.example.com`, so that Terraform may delete its records. Otherwise leave it empty.\n\n")
+		zoneIDs, zonesArg, zonesField = "zone_ids=<ids>\nleaving=<old names>\n", " --arg ids \"$zone_ids\" --arg leaving \"$leaving\"", zonesOfTheJSON
+	}
 	b.WriteString("Set `deployment` to the path of your deployment's JSON and `env` to one of:\n" + strings.Join(names, ", ") + ".\n\n")
 	b.WriteString("```sh\n")
 	b.WriteString("deployment=\"$(git rev-parse --show-toplevel)/rdk-managed/deployments/<host>/<owner>/<repo>.json\"\n")
-	b.WriteString("env=<environment>\n\n")
+	b.WriteString("env=<environment>\n" + zoneIDs + "\n")
 	b.WriteString("cd \"$(git rev-parse --show-toplevel)/rdk-managed/terraform\"\n")
 	b.WriteString("vars=$(mktemp -d)/deployment.tfvars.json\n")
-	b.WriteString("jq -e --arg e \"$env\" '(.repository | split(\"/\")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, " +
+	b.WriteString("jq -e --arg e \"$env\"" + zonesArg + " '(.repository | split(\"/\")) as $r | {deployment: {account: .environments[$e].account, region: .environments[$e].region, alarm_topic: .environments[$e].alarm_topic, " + zonesField +
 		"repository: {owner: $r[0], owner_id: .owner_id, name: $r[1], id: .repository_id}}}' \"$deployment\" >\"$vars\"\n")
 	b.WriteString("terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfbackend \\\n")
 	b.WriteString("  \"-backend-config=bucket=$(jq -er --arg e \"$env\" '.environments[$e].state_bucket' \"$deployment\")\" \\\n")
@@ -1039,7 +1058,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets, tables, queues, HTTP APIs, live updates, event buses and roles, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses and roles,\nmake and delete its secrets, but not read or replace their values, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {
@@ -1174,8 +1193,9 @@ then shows.
 - **Nobody sees Cognito's login pages.** The browser gets an answer of rdk's in their place, as if someone had
   logged in, and your app's own code goes on from there. The access token is a real one, and the API
   takes it. It has the scopes of the test login, whatever the app asks for.
-- **The ID token has no signature**, and no name or email address, as a test login is no person. An
-  app that checks the signature cannot be tested so.
+- **The ID token is made up by rdk.** It looks like Cognito's, so the usual login libraries take it, but its
+  signature proves nothing. It has no name or email address, as a test login is no person. An app that
+  checks the signature refuses it, and cannot be tested so.
 - **What this does not test** is all that Cognito does itself: its pages, passkeys, and whether the app's
   ` + "`return_to`" + ` and ` + "`log_out_to`" + ` are right. The log says what rdk refused in the place of the login pages.
 - **The token is taken out of the log**, and is good for 15 minutes. Print it nowhere all the same.

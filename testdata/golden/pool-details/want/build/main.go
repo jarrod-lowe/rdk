@@ -155,18 +155,20 @@ func run(args []string, stdout, stderr io.Writer, r Runner) int {
 }
 
 // moduleRoot finds the directory of the go.mod that governs the current
-// directory.
+// directory. A repository whose only Go code is rdk's relay has none of its own,
+// and then a go.mod in a folder above is another project's: so that is looked at first.
 func moduleRoot(r Runner) (string, error) {
+	if here, err := os.Getwd(); err == nil && isDir(filepath.Join(here, relayDir)) {
+		if _, err := os.Stat(filepath.Join(here, "go.mod")); os.IsNotExist(err) {
+			return here, nil
+		}
+	}
 	out, err := r.Run("", toolEnv(), "env", "GOMOD")
 	if err != nil {
 		return "", fmt.Errorf("go env GOMOD: %w", err)
 	}
 	gomod := strings.TrimSpace(string(out))
 	if gomod == "" || gomod == os.DevNull {
-		// A repository whose only Go code is rdk's relay has no go.mod of its own.
-		if here, err := os.Getwd(); err == nil && isDir(filepath.Join(here, relayDir)) {
-			return here, nil
-		}
 		return "", errors.New("not inside a Go module (no go.mod found above the current directory)")
 	}
 	return filepath.Dir(gomod), nil

@@ -69,11 +69,12 @@ func (c Client) Unchanged(d Document) {
 	}
 }
 
-// document asks for the document without a signature, and again if the API is busy.
+// document asks for the document without a signature, and again if the API is busy. reach has
+// waited already for a name that is not ready.
 func (c Client) document(ctx context.Context) (body []byte, status int, err error) {
 	for try := 1; ; try++ {
 		body, status, err = c.getDocument(ctx)
-		if try == 3 || err == nil && status != http.StatusTooManyRequests && status < http.StatusInternalServerError {
+		if try == 3 || neverSent(err) || err == nil && status != http.StatusTooManyRequests && status < http.StatusInternalServerError {
 			return body, status, err
 		}
 		if err := again(ctx, pause); err != nil {
@@ -90,7 +91,9 @@ func (c Client) getDocument(ctx context.Context) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	answer, err := client.Do(request)
+	answer, err := reach(request, func(why error) {
+		c.t.Logf("GET %s: the API's name is not ready everywhere yet (%v). It is tried again for up to %s", documentPath, why, patience.limit)
+	})
 	if err != nil {
 		return nil, 0, err
 	}

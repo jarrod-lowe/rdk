@@ -64,6 +64,12 @@ variable "buses" {
   description = "ARN of each event bus that the table sends to, by the name of its definition."
 }
 
+variable "listeners" {
+  type        = map(string)
+  default     = {}
+  description = "ARN of the last subscriber of each event bus that the table sends to, by the name of the bus's definition. A subscriber gets only what comes after it, so the relay starts, and changes, only once they are there."
+}
+
 variable "retries" {
   type = map(object({
     keep_trying_minutes = optional(number, 1440)
