@@ -48,6 +48,10 @@
     "ParameterValue": "dev"
   },
   {
+    "ParameterKey": "EventsPolicyName",
+    "ParameterValue": "acme-dev-rdk-events"
+  },
+  {
     "ParameterKey": "ParameterPath",
     "ParameterValue": "/acme/dev/"
   },

@@ -55,6 +55,9 @@ AWS takes a while to use a new policy everywhere. So a signed request that AWS i
 tests of a run share. rdk knows AWS's own refusal by its body, `{"message":"Forbidden"}` and nothing else. A 403 of the user's code
 counts at once. `WithoutRetry()` takes the first answer, for a test that expects a refusal.
 
+Since an API can have a name of its own (DD-69), any client also sends a request again if it never got to the API: DNS has no such name yet, or the server's certificate is for
+another. It takes from the same two minutes. No other error is tried again, as the API could have got the request.
+
 ## The pipeline
 
 ```text

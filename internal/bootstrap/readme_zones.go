@@ -7,9 +7,20 @@ const zonesReadme = `
 The deployment file says, for each environment, in which zone its names are (` + "`dns_zones`" + `). Its JSON has
 the full names. No role of the pipeline makes, changes or deletes a zone, and neither does a script here.
 
-**Before a name can be deployed,** the name above it needs an A record: ` + "`example.com`" + `, for
+**Before a user pool's name can be deployed,** the name above it needs an A record: ` + "`example.com`" + `, for
 ` + "`login.example.com`" + `. Cognito refuses the name without one. Any address will do if nothing else uses it,
 such as ` + "`198.51.100.1`" + `, which is nobody's. Its owner adds it. The scripts and the plan say if it is missing.
+
+**Before the first name of an API can be deployed,** the account needs a role of AWS's own,
+` + "`AWSServiceRoleForAPIGateway`" + `. The pipeline may not make it. ` + "`bootstrap.sh`" + ` looks for it if an API has a name in
+this account, and asks before it makes it. By hand, that is:
+
+` + "```sh" + `
+aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com
+` + "```" + `
+
+Only API Gateway can use it, for AWS's own part of a name. All projects of the account share it, so nothing here
+deletes it.
 
 ### A zone in the environment's own account (` + "`route53`" + `)
 

@@ -2,15 +2,15 @@
 
 **Status:** approved on 30 December 2026. Part 1 is built, and its [live test](#the-live-test) passed that day.
 
-**Superseded in part by [DD-66](2026-12-31-cdn-names-design.md):** one name may be inside another, and the permission for the records that prove a name is narrower. `RolesVersion` is 36. The sentences are marked below.
+**Superseded in part by [DD-66](2026-12-31-cdn-names-design.md):** one name may be inside another, and the permission for the records that prove a name is narrower. `RolesVersion` is 37. The sentences are marked below.
 
-`kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs come in part 3, and CDNs later.
+`kind: dns-zone` holds a domain for each environment. A user pool asks it for a name for its login pages. HTTP APIs have [part 3](2026-12-30-api-names-design.md), and CDNs come later.
 
 | Part | What |
 | --- | --- |
 | 1 | `dns-zone` with the types `route53`, `by-role` and `none`, for login pages |
 | 2 | `managed` zones, which `bootstrap.sh` makes |
-| 3 | Names for HTTP APIs |
+| 3 | [Names for HTTP APIs](2026-12-30-api-names-design.md) (DD-69) |
 | Later | `by-hand` (rdk lists the records and waits), a script of the project's, NS and DNSSEC records in a parent zone, moving a zone, CDNs |
 
 ## What you write
@@ -103,7 +103,7 @@ These only warn:
 
 ## The roles
 
-`RolesVersion` 29 *(36 since DD-66)*. New permissions of the apply role go in `WebPolicy`, and those of the plan role in its inline policy.
+`RolesVersion` 29 *(37 since DD-66)*. New permissions of the apply role go in `WebPolicy`, and those of the plan role in its inline policy.
 
 | Who | May | On |
 | --- | --- | --- |

@@ -4,4 +4,4 @@
 
   The role that deploys could make the record that proves a name to AWS, and those of all names inside it. Now it is held to `_`, exactly 32 characters, and the name. That stops one environment from changing the real proofs of another by mistake. It isn't a perfect wall, as a `?` of IAM matches a dot too.
 
-  There is room for fewer names: about 8 of 30 characters in a zone of the type `by-role`, and about 9 for each environment in zones of its own account. `rdk apply` says so if there are too many.
+  There is room for fewer names: about 8 of 30 characters in a zone of the type `by-role`, and as many for each environment in zones of its own account. `rdk apply` says so if there are too many.

@@ -114,7 +114,7 @@ check_internet_uses_zone() {
 }
 
 # check_parent NAME: Cognito refuses a name for login pages until the name above it has an A
-# record. (Every name is one for login pages, until something else can have one.)
+# record. No other name needs one.
 check_parent() {
   local parent=${1#*.}
   ask_dns "$parent" A

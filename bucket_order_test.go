@@ -39,7 +39,7 @@ func TestBucketOutputsWaitForAccessByTag(t *testing.T) {
 			}
 			continue
 		}
-		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this, aws_s3_bucket_public_access_block\.this, aws_s3_bucket_policy\.this, aws_s3_bucket_versioning\.this\]$`).MatchString(m[2]) {
+		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this, aws_s3_bucket_public_access_block\.this, aws_s3_bucket_policy\.this, aws_s3_bucket_versioning\.this, aws_s3_bucket_object_lock_configuration\.this\]$`).MatchString(m[2]) {
 			t.Errorf("output %s does not wait for the settings", m[1])
 		}
 	}

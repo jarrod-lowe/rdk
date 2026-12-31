@@ -285,6 +285,66 @@ func TestScriptAsksAboutNames(t *testing.T) {
 	}
 }
 
+// API Gateway needs a role of AWS's own in the account before the first name of an API, and the pipeline
+// may not make it. So bootstrap.sh looks, shows it and asks, only where an API has a name.
+func TestScriptMakesTheRoleForNamesOfAPIs(t *testing.T) {
+	t.Parallel()
+	const look, make = "iam get-role --region ap-southeast-2 --role-name AWSServiceRoleForAPIGateway", "iam create-service-linked-role --region ap-southeast-2 --aws-service-name ops.apigateway.amazonaws.com"
+	zone := Zone{Definition: "main", Type: ZoneRoute53, Names: []string{"api.test.example.com", "login.test.example.com"}}
+	api := map[string]map[string]string{"main": {"n": "http-api", "nn": "user-pool"}}
+	absent := rule{match: "iam get-role", err: "An error occurred (NoSuchEntity) when calling the GetRole operation", rc: 254}
+	for n, tc := range map[string]struct {
+		zone  Zone
+		kinds map[string]map[string]string
+		rules []rule
+		args  []string
+		code  int
+		made  bool
+		looks bool
+		want  []string
+		not   []string
+	}{
+		"missing": {zone, api, []rule{absent}, []string{"--allow-new"}, 0, true, true,
+			[]string{"+ AWSServiceRoleForAPIGateway", "api.test.example.com", "only API Gateway can use it", "Make it in the account workloads-dev (111111111111)?", "Allowed by --allow-new"}, nil},
+		"missing, and nobody to ask": {zone, api, []rule{absent}, nil, 1, false, false, []string{"There is no terminal"}, nil},
+		"there":                      {zone, api, nil, []string{"--allow-new"}, 0, false, true, []string{"AWSServiceRoleForAPIGateway is there"}, []string{"Make it in"}},
+		"cannot look":                {zone, api, []rule{{match: "iam get-role", err: "AccessDenied", rc: 254}}, []string{"--allow-new"}, 1, false, true, []string{"cannot look for the role AWSServiceRoleForAPIGateway", "AccessDenied"}, nil},
+		"AWS refuses": {zone, api, []rule{absent, {match: "create-service-linked-role", err: "AccessDenied", rc: 254}}, []string{"--allow-new"}, 1, true, true,
+			[]string{"AWSServiceRoleForAPIGateway was not made", "No stack was changed"}, nil},
+		"no API has a name": {zone, nil, []rule{absent}, []string{"--allow-new"}, 0, false, false, nil, []string{"AWSServiceRole"}},
+		"no domain here":    {Zone{Definition: "main", Type: ZoneNone}, api, []rule{absent}, []string{"--allow-new"}, 0, false, false, nil, []string{"AWSServiceRole"}},
+	} {
+		t.Run(n, func(t *testing.T) {
+			t.Parallel()
+			dns := map[string]string{"test.example.com NS": servers}
+			r := runWith(t, options{deployments: []fakeDeployment{withZones(t, tc.zone)}, kinds: tc.kinds, args: tc.args, dns: dns}, append(tc.rules, zoneRules("test.example.com", "Z0123")...)...)
+			all := r.stdout + r.stderr
+			if r.code != tc.code || strings.Contains(r.calls, make) != tc.made || strings.Contains(r.calls, look) != tc.looks {
+				t.Fatalf("exit %d, want %d:\n%s\n%s", r.code, tc.code, all, r.calls)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(all, w) {
+					t.Errorf("no %q in:\n%s", w, all)
+				}
+			}
+			for _, w := range tc.not {
+				if strings.Contains(all, w) {
+					t.Errorf("%q is in:\n%s", w, all)
+				}
+			}
+			if at := strings.Index(r.calls, "cloudformation deploy"); tc.made && at >= 0 && at < strings.Index(r.calls, make) || tc.code != 0 && at >= 0 {
+				t.Errorf("a stack was deployed too early:\n%s", r.calls)
+			}
+			// Only Cognito asks for an A record above the name.
+			if tc.zone.Type != ZoneNone && tc.args != nil && tc.code == 0 {
+				if api := strings.Contains(all, "Cognito refuses api.test.example.com"); api == (tc.kinds != nil) || !strings.Contains(all, "Cognito refuses login.test.example.com") {
+					t.Errorf("the A record above the names:\n%s", all)
+				}
+			}
+		})
+	}
+}
+
 func TestScriptRefusesMalformedZones(t *testing.T) {
 	t.Parallel()
 	const reader, writer = "arn:aws:iam::111122223333:role/dns-read", "arn:aws:iam::111122223333:role/dns-write"

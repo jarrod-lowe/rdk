@@ -307,6 +307,14 @@ func TestRegisteredFieldsAreCoherent(t *testing.T) {
 		for _, p := range fieldProblems(k.Name(), k.Schema().Fields) {
 			t.Error(p)
 		}
+		for _, p := range fieldProblems(k.Name()+" connection", k.Schema().ConnectionFields) {
+			t.Error(p)
+		}
+		for _, f := range k.Schema().ConnectionFields {
+			if _, own := k.Schema().Field(f.Name); own || len(f.Entry) == 0 {
+				t.Errorf("%s: the connection's field %s names no entry of a policy, or is a definition's field too", k.Name(), f.Name)
+			}
+		}
 		if o, ok := k.(kind.Offerer); ok {
 			for _, p := range fieldProblems(k.Name()+" offer", o.Offer().Settings) {
 				t.Error(p)
@@ -365,9 +373,9 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		}
 		for _, e := range f.Entry {
 			if w := e.When; w != nil && !slices.ContainsFunc(f.Entry, func(o schema.Field) bool {
-				return o.Name == w.Setting && slices.Contains(o.Choices, w.Is) && o.RdkDefault != nil && o.When == nil
+				return o.Name == w.Setting && slices.Contains(o.Choices, w.Is+w.Not) && (w.Is == "") != (w.Not == "") && o.RdkDefault != nil && o.When == nil
 			}) {
-				bad("its entry's %s counts only for a %s that cannot be %s", e.Name, w.Setting, w.Is)
+				bad("its entry's %s counts only where %s, which cannot be", e.Name, w)
 			}
 			if e.Required && (e.When == nil || e.RdkDefault != nil) {
 				bad("its entry's %s is Required, which is only for a setting with When and no RdkDefault", e.Name)

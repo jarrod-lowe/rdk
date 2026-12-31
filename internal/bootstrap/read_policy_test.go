@@ -104,6 +104,8 @@ func readCalls() []policyCase {
 		{"dashboard", "cloudwatch:GetDashboard", dashboardARN + "acme-dev-health", dashboardARN + "payroll"},
 		{"vector bucket", "s3vectors:GetVectorBucket s3vectors:ListTagsForResource", vectorARN + "acme-dev-search", vectorARN + "payroll"},
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
+		{"event bus", "events:DescribeEventBus events:ListTagsForResource", busARN + "acme-dev-events/a1", busARN + "payroll/a1"},
+		{"subscriber of a bus", "events:DescribeSubscriber events:ListTagsForResource", subscriberARN + "acme-dev-reviews-events/b2", subscriberARN + "payroll/b2"},
 		{"secret", "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", secretARN + "payroll-AbCdEf"},
 		{"function of a CDN", "cloudfront:DescribeFunction cloudfront:GetFunction cloudfront:ListTagsForResource", edgeARN + "acme-dev-site", edgeARN + "payroll"},
 		{"firewall", "wafv2:GetWebACL wafv2:ListTagsForResource", wallARN + "acme-dev-site/0f", wallARN + "payroll/0f"},
@@ -157,6 +159,7 @@ func readCalls() []policyCase {
 		policyCase{"how a CDN signs", true, "cloudfront:GetOriginAccessControl", accessARN, nil},
 		policyCase{"how a CDN is paid for", true, "pricingplanmanager:GetSubscription", noARN, nil},
 		policyCase{"what else CloudFront and its firewalls have", false, "cloudfront:ListDistributions cloudfront:GetPublicKey cloudfront:GetRealtimeLogConfig wafv2:ListWebACLs wafv2:GetIPSet wafv2:GetSampledRequests pricingplanmanager:ListSubscriptions", "*", nil},
+		policyCase{"what else EventBridge has", false, "events:ListEventBuses events:ListSubscribers events:ListEventSources events:GetResourcePolicy events:DescribeEventSource events:ListRules events:DescribeReplay", busARN + "acme-dev-events/a1", ownTags},
 		// A zone (DD-55). AWS cannot limit reading one to some of its names.
 		policyCase{"its zone", true, "route53:GetHostedZone route53:ListResourceRecordSets", zoneID, nil},
 		policyCase{"another zone", false, "route53:GetHostedZone route53:ListResourceRecordSets", "arn:aws:route53:::hostedzone/ZOTHER", nil},
@@ -183,6 +186,10 @@ func readCalls() []policyCase {
 		policyCase{"another project's API", false, "apigateway:GET", apiARN + "/routes", otherTags},
 		policyCase{"another environment's API", false, "apigateway:GET", apiARN, keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
 		policyCase{"the list of APIs", false, "apigateway:GET", apisARN, nil},
+		policyCase{"its API's name, and what that leads to", true, "apigateway:GET", apiNamesARN + "/api.example.com/apimappings/abc", ownTags},
+		policyCase{"a name that is gone", true, "apigateway:GET", apiNamesARN + "/api.example.com", nil},
+		policyCase{"another project's name", false, "apigateway:GET", apiNamesARN + "/api.example.com", otherTags},
+		policyCase{"the list of names", false, "apigateway:GET", apiNamesARN, nil},
 		policyCase{"the keys of APIs", false, "apigateway:GET", "arn:aws:apigateway:us-east-1::/apikeys/abc", nil},
 		policyCase{"other things in Bedrock", false, "bedrock:GetModelInvocationLoggingConfiguration bedrock:ListInferenceProfiles bedrock:GetGuardrail", "*", ownTags},
 		policyCase{"a role in another path", false, role, roleARN + "teams/acme-dev-api", nil},
@@ -412,6 +419,17 @@ func TestBothRolesReadTheSameOfLiveUpdates(t *testing.T) {
 	}
 }
 
+// And this, in the plan role and in EventsPolicy.
+func TestBothRolesReadTheSameOfEvents(t *testing.T) {
+	t.Parallel()
+	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
+	plan := inlinePolicy(t, doc, "PlanRole", "events", f)
+	apply := slices.DeleteFunc(eventsStatements(t, doc, f), func(s map[string]any) bool { return s["Sid"] != "ReadEvents" })
+	if len(plan) != 1 || !reflect.DeepEqual(plan, apply) {
+		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+	}
+}
+
 // AppSync takes no dash in a data source's name, so the names there have _ for each.
 func TestTheNamesOfDataSourcesFollowTheProject(t *testing.T) {
 	t.Parallel()
@@ -431,6 +449,7 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "websites", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "domain-names", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "live-updates", f)...)
+	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "events", f)...)
 	refused := readRefused()
 	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil})
 	everyActionMatters(t, statements, func() bool {

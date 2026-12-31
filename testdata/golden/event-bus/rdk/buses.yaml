@@ -1,0 +1,15 @@
+kind: policy/event-bus
+name: buses
+description: How long events are kept, and how long rdk tries
+retention:
+  two-weeks:
+    days: { default: 14, prod: 90 }
+  short:
+    days: { default: 1 }
+retries:
+  patient:
+    keep_trying_minutes: { default: 1440 }
+defaults:
+  retention: { default: two-weeks }
+  retry: { default: patient }
+  deletion_protection: { dev: false }

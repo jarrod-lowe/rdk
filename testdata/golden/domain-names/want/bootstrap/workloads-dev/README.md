@@ -95,9 +95,20 @@ roles stacks that use its bucket.
 The deployment file says, for each environment, in which zone its names are (`dns_zones`). Its JSON has
 the full names. No role of the pipeline makes, changes or deletes a zone, and neither does a script here.
 
-**Before a name can be deployed,** the name above it needs an A record: `example.com`, for
+**Before a user pool's name can be deployed,** the name above it needs an A record: `example.com`, for
 `login.example.com`. Cognito refuses the name without one. Any address will do if nothing else uses it,
 such as `198.51.100.1`, which is nobody's. Its owner adds it. The scripts and the plan say if it is missing.
+
+**Before the first name of an API can be deployed,** the account needs a role of AWS's own,
+`AWSServiceRoleForAPIGateway`. The pipeline may not make it. `bootstrap.sh` looks for it if an API has a name in
+this account, and asks before it makes it. By hand, that is:
+
+```sh
+aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com
+```
+
+Only API Gateway can use it, for AWS's own part of a name. All projects of the account share it, so nothing here
+deletes it.
 
 ### A zone in the environment's own account (`route53`)
 
@@ -310,6 +321,7 @@ Roles stack `demo-dev-rdk-bootstrap`
 | `DnsZoneArns` | from `environments.dev.stack_parameters.DnsZoneArns` in the deployment's JSON |
 | `DnsZoneIds` | from `environments.dev.stack_parameters.DnsZoneIds` in the deployment's JSON |
 | `Environment` | `dev` |
+| `EventsPolicyName` | `demo-dev-rdk-events` |
 | `ParameterPath` | `/demo/dev/` |
 | `PlanRoleName` | `demo-dev-rdk-plan` |
 | `Project` | `demo` |
@@ -345,6 +357,7 @@ Roles stack `demo-test-rdk-bootstrap`
 | `DnsZoneArns` | from `environments.test.stack_parameters.DnsZoneArns` in the deployment's JSON |
 | `DnsZoneIds` | from `environments.test.stack_parameters.DnsZoneIds` in the deployment's JSON |
 | `Environment` | `test` |
+| `EventsPolicyName` | `demo-test-rdk-events` |
 | `ParameterPath` | `/demo/test/` |
 | `PlanRoleName` | `demo-test-rdk-plan` |
 | `Project` | `demo` |
@@ -539,6 +552,7 @@ One roles stack for each environment:
   - what both roles may read (a managed policy): `demo-dev-rdk-read`
   - part of what the apply role may do (a managed policy): `demo-dev-rdk-deploy`
   - what it may do for websites (a managed policy): `demo-dev-rdk-web`
+  - what it may do for events (a managed policy): `demo-dev-rdk-events`
   - path of its own SSM parameters: `/demo/dev/`
   - path of the addresses that projects publish for each other: `/published/dev/`
   - path of those that this project publishes: `/published/dev/demo/`
@@ -550,6 +564,7 @@ One roles stack for each environment:
   - what both roles may read (a managed policy): `demo-test-rdk-read`
   - part of what the apply role may do (a managed policy): `demo-test-rdk-deploy`
   - what it may do for websites (a managed policy): `demo-test-rdk-web`
+  - what it may do for events (a managed policy): `demo-test-rdk-events`
   - path of its own SSM parameters: `/demo/test/`
   - path of the addresses that projects publish for each other: `/published/test/`
   - path of those that this project publishes: `/published/test/demo/`
@@ -655,6 +670,7 @@ A project with an older rdk makes it again when someone runs that project's `boo
     route that a function checks (`CUSTOM`) is refused. AWS does not show what a token has to
     have: rdk's own always need a scope of the project's user pool, and other Terraform is
     yours to check;
+  - give an API a name, only with those tags, and say which API it leads to;
   - create Cognito user pools, only with those tags, and what is in them: apps, scopes,
     login pages and the address. AWS gives them no name to hold them to either. It
     cannot add, change or log in a user. It can add, list and delete the secrets of those
@@ -680,7 +696,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     hold them to, and their namespaces, with those tags and this environment's names. AWS has no
     tags for the data source through which such an API asks a function, so its name alone holds it.
     It can neither make nor see an API's key, and neither listen nor send;
-  - ask AWS's Cloud Control API for any change, as that is how pools are made. AWS judges
+  - create the event buses of EventBridge, and the subscribers that take events from a bus to a queue,
+    only with those tags and this environment's names. It can neither send an event nor read one;
+  - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
     when API Gateway asks with this role's credentials. It does that when a stage that has
@@ -690,11 +708,11 @@ A project with an older rdk makes it again when someone runs that project's `boo
     - `dev`: path `/rdk/demo/dev/`, boundary `demo-dev-rdk-boundary`;
     - `test`: path `/rdk/demo/test/`, boundary `demo-test-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue, a secret or a distribution can be deleted only if it also has the tag
+    boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag
     `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
     can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
     vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one;
-  - pass such roles to Lambda and AppSync, and to nothing else.
+  - pass such roles to Lambda, AppSync and EventBridge, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change
   its own two roles, their policies, the boundary, any CloudFormation stack, the GitHub OIDC
@@ -720,6 +738,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   name, so they can read one with neither tag too.
 - Both roles can read the settings of this environment's live updates. An API of AppSync has no name,
   so they can read one with neither tag too, but never the keys of one.
+- Both roles can read the settings of this environment's event buses, and of their subscribers. No
+  setting shows an event.
 - Both roles can read every address that a project publishes for others in the same
   environment, in the path listed above. They can also list the names and descriptions of
   all parameters in the account and region, as AWS cannot narrow that, but not their values.
@@ -740,7 +760,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   (only a function with `limits` does), list, read, write and delete objects in
   this environment's buckets, and get, query, write and delete rows in its tables,
   but never scan one, make, fill, search and delete the indexes of its vector buckets, send, receive and delete messages in its queues, read the current and the previous
-  value of its secrets, call HTTP APIs and this environment's own functions, send its live updates, and add, list
+  value of its secrets, call HTTP APIs and this environment's own functions, send its live updates, send events to its
+  event buses, read the changes in the streams of its tables, list the names of all tables with a stream, and add, list
   and delete the secrets of the apps in its user pools, for the tests of a deployment to log
   in (a list never shows a secret). It can do the last in a user pool of another project too, if that
   has the same `rdk:environment` and names this project in its tag `rdk:test-logins-for`, which only
@@ -778,6 +799,12 @@ apply job runs can use everything it may do, on purpose, and these remain:
   project's API. So look for `aws_appsync_channel_namespace` in its pull requests.
 - AWS ignores tags when a function sends a live update, so the boundary holds that to the namespace's name.
   Another project's whose name begins with this environment's is open to a role whose own policy allows it.
+- A table's stream does not have the table's tags, so the boundary holds the reading of streams to the table's name.
+  Another project's whose name begins with this environment's is open to a role whose own policy allows it.
+- The apply role can take over an event bus or a subscriber that has no tags, if its name begins with this
+  environment's. AWS does not show a policy whether such a thing is new.
+- The apply role can make a subscriber that puts the events of a bus in a queue of this environment, older
+  ones too. Merged code could so read events, as it can read any data of this environment.
 - An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged
   Terraform could point one at another topic of the account that lets CloudWatch publish.
 - An alarm that something else made, with a name that fits and none of rdk's tags, can be changed.
@@ -793,9 +820,14 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - An environment with a domain name can change the settings of a CloudFront distribution that has
   neither tag. AWS's guide asks for that permission on all, as Cognito serves a login name from a
   distribution of AWS's own. One with another project's or environment's tag is refused.
+- An API's own name can be made under any name that is free in the account and region, as AWS's list of
+  permissions has no name for that. It is of no use without a certificate for it, which the apply role
+  can get for this environment's names alone.
 - Where the deployment file has roles of your own for a zone, what those allow is yours to check.
 - If a definition is allowed `cloudfront:DeleteDistribution`, the apply role can delete a
   distribution with or without the tag `rdk:deletable`.
+- If a definition is allowed `events:DeleteEventBus` on this environment's names, the apply role can
+  delete every event bus of it, with or without the tag `rdk:deletable`.
 - If a definition is allowed `sqs:DeleteQueue` on this environment's names, the apply role can
   delete every queue of it, with or without the tag `rdk:deletable`.
 - The apply role can make a new secret with a value in it, which AWS does not show to its permissions.
@@ -806,7 +838,7 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - If a definition is allowed to change a table's rows, the apply role can have the
   old ones returned by the change.
 - A role that someone else puts in the environment's path, with a name that fits
-  and without the boundary, can be passed to a Lambda function or to AppSync. Put nothing else there.
+  and without the boundary, can be passed to a Lambda function, to AppSync or to EventBridge. Put nothing else there.
 - The boundary does not limit what a resource's own policy grants directly to a
   session of a role.
 - S3 ignores a bucket's tags while access control by tag is off, so names decide.
@@ -928,7 +960,8 @@ parameter is `not set` did nothing: run these lines first.
    ```
 
    **Let the queues go** in the same way, with all their messages: `deletion_protection: false`
-   in each `queue`. The apply role deletes no queue without the tag that this gives it.
+   in each `queue`. The apply role deletes no queue without the tag that this gives it. **Let the event
+   buses go** too, with all their events: the same in each `event-bus`.
 
    **Delete the indexes of the vector buckets**, with all their vectors, for each `vector-bucket`.
    AWS has no backups of them, and deletes no vector bucket that has an index. This shows what there is:

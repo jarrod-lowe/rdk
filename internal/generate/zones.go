@@ -24,6 +24,25 @@ func zonesOf(defs []parse.Definition) []string {
 	return out
 }
 
+// nameKinds is the kind of what asks each zone for each name, by the zone and the name.
+func nameKinds(defs []parse.Definition, graph connect.Graph) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		zone, ok := k.(kind.ZoneKeeper)
+		if !ok {
+			continue
+		}
+		kinds := map[string]string{}
+		node, _ := graph.Node(d.Name)
+		for _, in := range node.In {
+			kinds[zone.AskedName(in.Settings)] = in.ConsumerKind
+		}
+		out[d.Name] = kinds
+	}
+	return out
+}
+
 // zoneProvider is the alias of a zone's provider. No other alias starts like this.
 func zoneProvider(zone string) string { return "dns_" + zone }
 

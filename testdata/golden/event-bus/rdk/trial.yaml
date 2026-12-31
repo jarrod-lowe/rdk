@@ -1,0 +1,6 @@
+# Its own choice from the policy, and it may be deleted anywhere.
+kind: event-bus
+name: trial
+description: "Events that we try out, for a while"
+retention_policy: short
+deletion_protection: false

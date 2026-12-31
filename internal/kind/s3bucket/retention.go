@@ -16,11 +16,13 @@ const (
 	versionsField  = "versions"
 	retentionField = retentionBlock + schema.PolicySuffix
 	storageField   = storageBlock + schema.PolicySuffix
+	lockField      = lockBlock + schema.PolicySuffix
 	foldersField   = "folders"
 
 	// What a policy calls them, and so the settings that it gives.
 	retentionBlock = "retention"
 	storageBlock   = "storage"
+	lockBlock      = "lock"
 
 	// RemoveAfter is the setting that removes current files by their age.
 	RemoveAfter    = "remove_after_days"
@@ -93,7 +95,7 @@ func validate(attrs map[string]any) *schema.FieldError {
 // bucket or another folder. S3 applies the rules of both and the shorter time holds, so
 // the longer one would do nothing.
 //
-// It refuses storage that a CDN would make expensive too (servedFromGlacier), and a page of the
+// It refuses a lock without versions (checkLock), and storage that a CDN would make expensive too (servedFromGlacier), and a page of the
 // developer's own computer in prod (cors.CheckProd).
 func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError {
 	folders, _ := attrs[foldersField].(map[string]any)
@@ -124,7 +126,7 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 			}
 		}
 	}
-	return append(out, removedEarly(attrs, names, in)...)
+	return append(append(out, removedEarly(attrs, names, in)...), checkLock(attrs, names, in)...)
 }
 
 // servedFromGlacier refuses a CDN for files in Glacier Instant Retrieval, where a read costs
