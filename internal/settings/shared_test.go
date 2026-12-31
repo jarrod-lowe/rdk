@@ -215,3 +215,23 @@ func TestASharedPolicyForAlarms(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+// A policy can be about something else than a kind of resource, and then its blocks are not by type of
+// environment: nothing here may check them as if they were.
+func TestOnlyBlocksByTypeOfEnvironmentAreEntries(t *testing.T) {
+	for at, want := range map[[2]string]string{
+		{"policy/lambda", "sizes"}: "size", {"policy/s3-bucket", "retention"}: "retention",
+		{"policy/lambda", "classes"}: "", {"policy/data-classification", "classes"}: "", {"policy/data-classification", "sizes"}: "",
+	} {
+		if got, ok := entryName(at[0], at[1]); got != want || ok != (want != "") {
+			t.Errorf("%s: %q, %v", at, got, ok)
+		}
+	}
+	d := defaults("a.yaml", map[string]values{logDays: {"default": 9}})
+	if len(defaultsIn(d)) != 1 {
+		t.Errorf("%v", defaultsIn(d))
+	}
+	if d.Kind = "policy/data-classification"; len(defaultsIn(d)) != 0 {
+		t.Errorf("%v", defaultsIn(d))
+	}
+}

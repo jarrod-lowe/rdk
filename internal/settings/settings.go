@@ -940,7 +940,10 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 			if block.Type != schema.MapType || block.Item.Type != schema.ObjectType {
 				continue // name, description, the defaults, and what holds for the whole project
 			}
-			field := entryName(d.Kind, block.Name)
+			field, ok := entryName(d.Kind, block.Name)
+			if !ok {
+				continue // it is not by type of environment, so nothing here is about it
+			}
 			if out[d.Kind][field] == nil {
 				out[d.Kind][field] = map[string]entry{}
 			}
@@ -952,19 +955,30 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 }
 
 // entryName is what definitions ask for with an entry of a policy's block: size for sizes,
-// and retention for retention.
-func entryName(policyKind, block string) string {
-	if block == sizesBlock {
-		return size
-	}
+// and retention for retention. It is false for a block whose values are not by type of environment, which
+// is any that the kind that the policy is about does not give it (see policy.New).
+func entryName(policyKind, block string) (string, bool) {
 	if about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
+		if block == sizesBlock {
+			return size, true
+		}
 		for _, f := range about.Schema().EntryFields() {
 			if f.EntriesBlock() == block {
-				return f.EntryBlock()
+				return f.EntryBlock(), true
 			}
 		}
 	}
-	return block
+	return "", false
+}
+
+// defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
+// A policy that is not about a kind of resource has none: what is in it is for its own kind to say.
+func defaultsIn(d parse.Definition) map[string]any {
+	if _, ok := kind.Lookup(strings.TrimPrefix(d.Kind, policy.Prefix)); !ok {
+		return nil
+	}
+	out, _ := d.Attrs["defaults"].(map[string]any)
+	return out
 }
 
 // entryFields is the settings of an entry, as the kind that the policy is about has them.
@@ -1077,7 +1091,7 @@ func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
 		if !policy.Is(d.Kind) {
 			continue
 		}
-		bySetting, _ := d.Attrs["defaults"].(map[string]any)
+		bySetting := defaultsIn(d)
 		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
 			byName, isEntry := r.entries[d.Kind][setting]
 			if !isEntry {
@@ -1123,7 +1137,7 @@ func readDefaults(defs []parse.Definition, envs []naming.Environment) (defaultVa
 		if !policy.Is(d.Kind) {
 			continue
 		}
-		bySetting, _ := d.Attrs["defaults"].(map[string]any)
+		bySetting := defaultsIn(d)
 		in := "defaults."
 		if d.Kind == policy.Alarms {
 			send := policy.SendField().Name
