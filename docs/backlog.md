@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B49**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B51**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -941,3 +941,50 @@ Exceptions for where data may be (R32 of jmail-core's requirements), once rdk ha
 - Whether a project can change or delete a report once it is sent. A compliance report should be safe from that.
 - Whether a pull request shows the bypasses that it adds or takes away.
 - What happens inside raw Terraform, which rdk cannot see. The report must say so, and not look complete.
+
+## B49: Check data in flight against its classification
+
+**Why.** Data classification, which is being discussed with data residency (R32 of jmail-core's requirements), is to say what class of data goes where. That is only what
+people wrote down. Code can send something else, by mistake or after a change, and nothing would notice. The user asked for this entry (2027-01-01).
+
+**What it does.** It looks at data as it is sent, and finds what does not match the classification: a message with a person's address in it, on a connection that
+is said to carry none.
+
+**What it waits for.** The classification itself (R32), as there is nothing to compare with before. It may also depend on [shared schemas](#b50-schemas-defined-in-one-place): if each field
+has a class, a check has to find only what is not in the schema, or is in the wrong field. Without them it can only guess from what a text looks like.
+
+**What it touches.** The code that rdk makes for functions, which sees each request, answer and message already, and the relay that sends a table's events. Raw Terraform and
+calls that a function makes by itself go past both.
+
+**Open questions.**
+
+- Whether it looks at everything, at a sample, or only in the tests after a deployment and at data made for tests. Looking costs time in each call, and money.
+- How it knows what data is. A pattern finds an email address, and not a name or what a letter is about. A service or a model finds more, but is then one more place where the data goes.
+- What happens on a match: a log line and an alarm, or the data is stopped. A wrong match that stops a real message does harm.
+- What a finding says. It must name the connection and the field, and never hold the data itself.
+- Whether data that was marked on purpose, and is sent only in tests, could show where it ends up.
+- Whether the findings go into the [audit report](#b48-audit-report).
+
+## B50: Schemas defined in one place
+
+**Why.** What goes over a connection is described in several ways today. An API has an OpenAPI document, with schemas that rdk checks each request against. A queue's messages
+have a Go type of the project's own, and a schedule's `message` is JSON that rdk cannot check against that type. So two sides of a connection can disagree,
+and nobody knows until a message fails. The user asked for this entry (2027-01-01).
+
+**What it does.** A project defines its schemas in one place, and a connection says which of them it uses. rdk makes that easy where it can. For a function, it makes the Go types
+from the schema and checks what comes in, as it does for an API's calls.
+
+**What it touches.** A new kind of definition, or a directory of schema files. The connections of queues, schedules, event buses, tables' events, live updates and functions, which would name a schema.
+The making of Go types and the library that checks requests, which exist for OpenAPI. TypeScript apps, which could have types from the same schemas.
+[The check of data in flight](#b49-check-data-in-flight-against-its-classification), which would gain from it.
+
+**Open questions.**
+
+- Which format. JSON Schema is close to what OpenAPI has, so the same tools could serve both.
+- Whether an OpenAPI document can refer to a shared schema, so that an API and a queue have the same thing described once.
+- Whether naming a schema is optional. The Go types that projects have today must keep working.
+- Which changes to a schema are safe while old messages wait in a queue, and whether `rdk apply` refuses the others.
+- Whether another repository can use a project's schemas, through `rdk fetch` or as [external policies](#b14-external-policies-shared-by-several-repositories) are shared.
+- Whether a field can have a class for data classification, and other marks such as "never in a log".
+- Whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these, or something of its own.
+- What a connection to raw Terraform or to something outside rdk does with a schema, as rdk makes no code there.
