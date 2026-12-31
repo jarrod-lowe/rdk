@@ -381,12 +381,12 @@ const (
 // Outputs lists what other definitions may refer to. None gives any access.
 func (Kind) Outputs(map[string]any) []string { return []string{outputARN, outputName} }
 
-// CheckSettings refuses waits that no job could have.
+// CheckSettings refuses waits that no job could have, where a step uses them.
 func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError {
 	var out []schema.FieldError
 	done := map[string]bool{}
 	for _, c := range callsOf(attrs) {
-		if done[c.Function] {
+		if c.OwnRetry || done[c.Function] {
 			continue
 		}
 		done[c.Function] = true
@@ -397,6 +397,9 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 				return n
 			}
 			first, times, longest, more := get(firstWait), get(timesLonger), get(longestWait), get(moreTries)
+			if more == 0 {
+				continue // nothing waits
+			}
 			wrong := func(summary, hint string) {
 				out = append(out, schema.FieldError{Code: diag.CodeStepsRetry, Field: lambda.SettingField(c.Function, retryField),
 					Summary: fmt.Sprintf("the waits for %q %s: %s", c.Function, s.Where, summary), Hint: hint})

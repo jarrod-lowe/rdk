@@ -55,8 +55,10 @@ type Call struct {
 	Input, Output string
 	// Waits says that someone else gives the result later, with a token.
 	Waits bool
-	Line  int
-	Field string // where it names the function
+	// OwnRetry says that the step has a Retry of its own, so the connection's waits are not for it.
+	OwnRetry bool
+	Line     int
+	Field    string // where it names the function
 }
 
 // Machine is what a file says.

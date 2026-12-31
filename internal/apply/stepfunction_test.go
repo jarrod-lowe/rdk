@@ -191,6 +191,35 @@ func TestMistakesWithAStepFunction(t *testing.T) {
 	}
 }
 
+// A policy counts only for the steps that use it: those without a Retry of their own, and only if it has a second try.
+func TestWaitsThatNoStepUses(t *testing.T) {
+	quick := strings.Replace(quickYAML, "erase: [{}]", "erase: [{ retry_policy: patient }]", 1)
+	own := strings.Replace(quickText, "x-rdk-function: erase", "x-rdk-function: erase, Retry: [{ ErrorEquals: [States.ALL], MaxAttempts: 1 }]", 1)
+	if own == quickText {
+		t.Fatal("the step has no Retry")
+	}
+	second := strings.Replace(strings.Replace(quickText, "Tidy", "Sweep", 2), "End: true", "Next: Tidy", 1) + quickText[strings.Index(quickText, "  Tidy:"):]
+	shrinks := strings.Replace(patientYAML, "longest_wait_seconds: { default: 3600 }", "longest_wait_seconds: { default: 60 }", 1)
+	for name, tt := range map[string]struct {
+		steps, policy string
+		refused       bool
+	}{
+		"no step uses waits that are too long": {own, patientYAML, false},
+		"no step uses waits that shrink":       {own, shrinks, false},
+		"one step of two uses them":            {strings.Replace(second, "x-rdk-function: erase", "x-rdk-function: erase, Retry: []", 1), patientYAML, true},
+		"there is no second try to wait for":   {quickText, strings.Replace(shrinks, "more_tries: { default: 8 }", "more_tries: { default: 0 }", 1), false},
+		"a second try with waits that shrink":  {quickText, strings.Replace(shrinks, "more_tries: { default: 8 }", "more_tries: { default: 1 }", 1), true},
+	} {
+		files := map[string]string{"rdk/quick.yaml": quick, "workflows/quick.yaml": tt.steps, "rdk/policies.yaml": tt.policy,
+			"rdk/close.yaml": strings.Replace(closeYAML, "{ retry_policy: patient }", "{}", 1)}
+		_, err := Run(repoOf(t, jobFiles(files)), "v")
+		var d *diag.Error
+		if refused := errors.As(err, &d) && d.Code == diag.CodeStepsRetry && d.File == "quick.yaml"; refused != tt.refused || !tt.refused && err != nil {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
+}
+
 // What becomes of the user's files when steps come, go and get other names. A job that started before still calls
 // the old method.
 func TestHandlersOfSteps(t *testing.T) {

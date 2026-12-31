@@ -495,6 +495,7 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 	if len(r.problems) > before {
 		return
 	}
+	_, c.OwnRetry = out["Retry"]
 	r.calls = append(r.calls, c)
 	out["Resource"] = Integration(invoke)
 	input, given := out["Arguments"]
@@ -509,7 +510,7 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 		out["Output"] = "{% $states.result.Payload %}"
 	}
 	out["Arguments"] = map[string]any{"FunctionName": FunctionARN(c.Function), "Payload": payload}
-	if _, own := out["Retry"]; !own {
+	if !c.OwnRetry {
 		out["Retry"] = Retries{c.Function, c.Waits}
 	}
 }

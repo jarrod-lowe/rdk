@@ -66,9 +66,9 @@ func TestTheStepsForAWS(t *testing.T) {
 		t.Fatalf("%+v", wrong)
 	}
 	want := []Call{
-		{"AskOwner", "AskOwner", "ask-owner", "Question", "Answer", true, 10, "States.AskOwner.x-rdk-function"},
-		{"erase files", "EraseFiles", "erase-files", "EraseJob", "Erased", false, 30, "States.Both.Branches[0].States.erase files.x-rdk-function"},
-		{"TellFriend", "TellFriend", "erase-files", "Friend", "Told", false, 49, "States.Both.Branches[1].States.Each.ItemProcessor.States.TellFriend.x-rdk-function"},
+		{"AskOwner", "AskOwner", "ask-owner", "Question", "Answer", true, false, 10, "States.AskOwner.x-rdk-function"},
+		{"erase files", "EraseFiles", "erase-files", "EraseJob", "Erased", false, true, 30, "States.Both.Branches[0].States.erase files.x-rdk-function"},
+		{"TellFriend", "TellFriend", "erase-files", "Friend", "Told", false, false, 49, "States.Both.Branches[1].States.Each.ItemProcessor.States.TellFriend.x-rdk-function"},
 	}
 	if !reflect.DeepEqual(m.Calls, want) {
 		t.Errorf("got  %+v\nwant %+v", m.Calls, want)

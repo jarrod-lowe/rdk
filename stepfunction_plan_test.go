@@ -320,7 +320,11 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}}}`})
 		if i == 0 {
 			initTerraform(t, tf, dir)
-			if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color"); err != nil || !fake.used["states:ValidateStateMachineDefinition"] || len(fake.calls) > 0 {
+			out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color")
+			fake.mu.Lock()
+			checked := fake.used["states:ValidateStateMachineDefinition"] && len(fake.calls) == 0
+			fake.mu.Unlock()
+			if err != nil || !checked {
 				t.Fatalf("AWS does not check the steps in the first plan: %v\n%s", err, out)
 			}
 		}
@@ -339,7 +343,10 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
+		// Nothing changes these until the next apply, but the last call to the server must be seen to be over.
+		fake.mu.Lock()
 		got := fake.machines["demo-dev-close"]
+		fake.mu.Unlock()
 		switch s.name {
 		case "new":
 			definition, _ := got["definition"].(string)
@@ -356,6 +363,8 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 			}
 		}
 	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
 	var got []string
 	for a := range fake.used {
 		if strings.HasPrefix(a, "states:") {
