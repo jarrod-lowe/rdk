@@ -591,15 +591,18 @@ const maxText = 80
 // short is text of the document's that is not too long, on one line, and only in signs that
 // can be seen.
 func short(s string) string {
+	q := quote(s)
+	return q[1 : len(q)-1]
+}
+
+// quote is the same in quotes, which the text cannot end, as any quote in it is escaped.
+func quote(s string) string {
 	q := strconv.QuoteToASCII(s)
-	q = q[1 : len(q)-1]
-	if len(q) > maxText {
-		q = strings.TrimRight(q[:maxText], `\`) + "..."
+	if len(q)-2 > maxText {
+		q = strings.TrimRight(q[:1+maxText], `\`) + `..."`
 	}
 	return q
 }
-
-func quote(s string) string { return `"` + short(s) + `"` }
 
 const maxNames = 10
 
