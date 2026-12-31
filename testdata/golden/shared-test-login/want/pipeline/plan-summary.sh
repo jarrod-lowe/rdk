@@ -42,22 +42,23 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   # that is gone, or now of another kind. So unless the module is a custom one now, one
   # with nothing else is taken for one of these. A log group alone is not, if it is gone.
   def rdks: [
-    "aws_appsync_api.this", "aws_appsync_channel_namespace.this", "aws_appsync_datasource.this",
-    "aws_cloudcontrolapi_resource.client_sessions", "aws_cloudcontrolapi_resource.pool", "aws_cloudcontrolapi_resource.sessions",
-    "aws_cloudfront_distribution.this", "aws_cloudfront_function.this", "aws_cloudfront_origin_access_control.this",
-    "aws_cloudwatch_dashboard.this", "aws_cloudwatch_log_group.this", "aws_cloudwatch_log_metric_filter.this",
-    "aws_cloudwatch_metric_alarm.errors", "aws_cloudwatch_metric_alarm.set_aside", "aws_cloudwatch_metric_alarm.this", "aws_cloudwatch_metric_alarm.waiting",
-    "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
-    "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.own", "aws_cognito_user_pool_domain.this", "aws_dynamodb_table.this", "aws_eventbridgev2_event_bus.this", "aws_iam_role.this", "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections",
-    "aws_iam_role_policy.handle", "aws_iam_role_policy.numbers",
-    "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray",
-    "aws_lambda_event_source_mapping.this", "aws_lambda_function.this", "aws_lambda_permission.alarms", "aws_pricingplanmanager_subscription.this",
-    "aws_s3_bucket.this", "aws_s3_bucket_abac.this", "aws_s3_bucket_cors_configuration.this",
-    "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_object_lock_configuration.this", "aws_s3_bucket_policy.this",
-    "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this", "aws_s3vectors_vector_bucket.this",
-    "aws_secretsmanager_secret.this",
-    "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue_policy.senders",
-    "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_policy.this", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this", "terraform_data.plan_ended"];
+    "aws_appsync_api.this", "aws_appsync_channel_namespace.this", "aws_appsync_datasource.this", "aws_cloudcontrolapi_resource.client_sessions",
+    "aws_cloudcontrolapi_resource.pool", "aws_cloudcontrolapi_resource.sessions", "aws_cloudfront_distribution.this", "aws_cloudfront_function.this",
+    "aws_cloudfront_origin_access_control.this", "aws_cloudwatch_dashboard.this", "aws_cloudwatch_log_group.relay", "aws_cloudwatch_log_group.this",
+    "aws_cloudwatch_log_metric_filter.this", "aws_cloudwatch_metric_alarm.behind", "aws_cloudwatch_metric_alarm.errors",
+    "aws_cloudwatch_metric_alarm.relay_errors", "aws_cloudwatch_metric_alarm.set_aside", "aws_cloudwatch_metric_alarm.this",
+    "aws_cloudwatch_metric_alarm.unsent", "aws_cloudwatch_metric_alarm.waiting", "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
+    "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.own", "aws_cognito_user_pool_domain.this",
+    "aws_dynamodb_table.this", "aws_eventbridgev2_event_bus.this", "aws_iam_role.relay", "aws_iam_role.this", "aws_iam_role_policy.access",
+    "aws_iam_role_policy.call", "aws_iam_role_policy.connections", "aws_iam_role_policy.handle", "aws_iam_role_policy.numbers", "aws_iam_role_policy.relay",
+    "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray", "aws_lambda_event_source_mapping.stream",
+    "aws_lambda_event_source_mapping.this", "aws_lambda_event_source_mapping.waiting", "aws_lambda_function.relay", "aws_lambda_function.this",
+    "aws_lambda_permission.alarms", "aws_pricingplanmanager_subscription.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
+    "aws_s3_bucket_cors_configuration.this", "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_object_lock_configuration.this",
+    "aws_s3_bucket_policy.this", "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this", "aws_s3vectors_vector_bucket.this", "aws_secretsmanager_secret.this",
+    "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue.unsent", "aws_sqs_queue.waiting", "aws_sqs_queue_policy.senders",
+    "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_allow_policy.unsent", "aws_sqs_queue_redrive_policy.this",
+    "aws_sqs_queue_redrive_policy.waiting", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this", "terraform_data.plan_ended"];
   # Also theirs, whatever their names, and nothing is lost with them: what a domain name needs.
   def of_names: test("^aws_(route53_record|acm_certificate|acm_certificate_validation|apigatewayv2_domain_name|apigatewayv2_api_mapping)\\.");
   # These hold no data, and some are replaced often. They are only in the list of changes.

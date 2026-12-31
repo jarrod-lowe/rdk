@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 )
 
@@ -54,8 +55,14 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 func TestTheLimitsOfThePolicy(t *testing.T) {
 	s := New().Schema()
 	retention, _ := s.Field(retentionField)
-	if len(s.ConnectionFields) != 1 {
-		t.Fatalf("%+v", s.ConnectionFields)
+	if len(s.ConnectionFields) != 2 {
+		t.Fatalf("%d fields of a connection", len(s.ConnectionFields))
+	}
+	// AWS keeps a change for a day, and an alarm of CloudWatch looks back over one at most.
+	for _, f := range s.ConnectionFields[1].Entry {
+		if strings.HasSuffix(f.Name, "_minutes") && (*f.Max != 1440 || strings.Contains(f.Description, "7 days")) {
+			t.Errorf("%s: %d, %s", f.Name, *f.Max, f.Description)
+		}
 	}
 	retry := s.ConnectionFields[0]
 	if retry.EntryBlock() != "retry" || retry.EntriesBlock() != "retries" || len(retry.Entry) != 1 || retry.Entry[0].Name != "keep_trying_minutes" {
@@ -87,5 +94,31 @@ func TestNameNeeds(t *testing.T) {
 func TestOutputs(t *testing.T) {
 	if got := New().Outputs(nil); !reflect.DeepEqual(got, []string{"arn", "name"}) {
 		t.Errorf("%v", got)
+	}
+}
+
+func TestAConnectionIsLeaveToSendAndNothingElse(t *testing.T) {
+	k := New()
+	settings := map[string]any{"event": "placed", "on": []string{"added"}, "reshape": map[string]any{"a": 1}}
+	if fe := k.CheckConnection("events", nil, settings, nil); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	settings["filter"] = map[string]any{"new": map[string]any{"a": []any{map[string]any{"above": 1}}}}
+	if fe := k.CheckConnection("events", nil, settings, nil); fe == nil || fe.Code != diag.CodeEventTestInRefine || fe.Field != "filter.new.a[0]" {
+		t.Errorf("%+v", fe)
+	}
+	effects, err := k.Effects("events", nil, settings, nil, nil)
+	if err != nil || len(effects) != 1 {
+		t.Fatalf("%v, %v", effects, err)
+	}
+	r, err := effects[0].Render(func(output, _ string) string { return output })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := r.Policy(); !ok || p.Effect != "Allow" || !reflect.DeepEqual(p.Actions, []string{"events:PutRawEvents"}) || !reflect.DeepEqual(p.Resources, []string{"arn"}) {
+		t.Errorf("%+v", p)
+	}
+	if e := k.Edge(nil, settings); e.Valid() != nil || !strings.Contains(e.Description, "placed") {
+		t.Errorf("%+v", e)
 	}
 }

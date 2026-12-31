@@ -265,7 +265,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
-		if e, ok := r.(kind.EntryNamer); ok {
+		if e, ok := r.(kind.EntryNamer); ok && len(e.EntryNames(d.Attrs)) > 0 {
 			byEntry := map[string]any{}
 			for _, entry := range e.EntryNames(d.Attrs) {
 				byEntry[entry] = nameExpression(d.Name, naming.EntryInput(e.EntryNamesInput(), entry))
@@ -277,7 +277,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 		if inputs, err = mergeInputs(d.File, d.Name, inputs, readInputs(d)); err != nil {
 			return tfRoot{}, err
 		}
-		if _, createsRoles := r.(kind.RoleCreator); createsRoles && !connect.WithoutRole(d, defs, kind.Lookup) {
+		if kind.MakesRole(r, d.Attrs) && !connect.WithoutRole(d, defs, kind.Lookup) {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, roleInputs()); err != nil {
 				return tfRoot{}, err
 			}

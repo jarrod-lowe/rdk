@@ -116,12 +116,15 @@ const (
 	// a deployment never have it, as they run in the pipeline, and nor does a module of the user's,
 	// which could put the value in Terraform's state.
 	Secret Capability = "secret"
+	// SendsEvents: the consumer has what sends events to a bus as a definition describes them
+	// (DD-64). A function has not, as its own code would send.
+	SendsEvents Capability = "sends-events"
 )
 
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret:
+	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

@@ -50,6 +50,7 @@ type Node struct {
 // Link is one resolved connection, as seen from the consumer.
 type Link struct {
 	Target, TargetKind string
+	Entry              int // which of the entries for the target it is, from 0
 	// Settings are the validated settings with the offer's defaults applied.
 	Settings map[string]any
 	// Effects are what the target's offer returned, valid, in the order
@@ -244,7 +245,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 			}
 		}
 		if k, _ := lookup(c.Kind); len(c.Connections) == 0 {
-			if only, ok := k.(kind.Connector); ok {
+			if only, ok := k.(kind.OnlyConnector); ok {
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeConnectionMissing, File: c.File, Field: "connections",
 					Summary: fmt.Sprintf("%q (kind %q) has no connections, and does nothing without one", c.Name, c.Kind),
 					Hint:    "connect it to a resource of the kind " + strings.Join(only.TargetKinds(), " or ") + hintTargets(offerers(c, only.Capabilities(), byName, names, lookup))})
@@ -290,6 +291,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 	}
 	ds = append(ds, checkReaders(consumers, lookup, pn.project)...)
 	ds = append(ds, checkSharedLogins(consumers, lookup, pn.project)...)
+	ds = append(ds, checkEventNames(consumers, lookup)...)
 
 	g := Graph{}
 	for _, n := range nodes {
@@ -517,7 +519,7 @@ func checkLinks(c parse.Definition, links []Link, byName map[string]parse.Defini
 	}
 	var to []emit.Connected
 	for _, l := range links {
-		to = append(to, emit.Connected{Target: l.Target, Kind: l.TargetKind, Attrs: byName[l.Target].Attrs, Settings: l.Settings})
+		to = append(to, emit.Connected{Target: l.Target, Kind: l.TargetKind, Entry: l.Entry, Attrs: byName[l.Target].Attrs, Settings: l.Settings})
 	}
 	fe := checker.CheckLinks(to)
 	if fe == nil {
@@ -638,7 +640,7 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionMultiple, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q has %d entries, and %q (kind %q) takes one", field, len(entries), cn.Target, t.Kind),
-			Hint:    "keep one; a bucket, a table or a vector bucket can have several, and so can a module with access",
+			Hint:    "keep one; a bucket, a table, a vector bucket or an event bus can have several, and so can a module with access",
 		})
 	}
 	return offered{t, off, o}, diag.Diagnostic{}, false
@@ -738,7 +740,7 @@ func resolveEntry(c parse.Definition, cn parse.Connection, t offered, cons kind.
 	}
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].key < pairs[j].key })
 
-	l := Link{Target: cn.Target, TargetKind: t.Kind, Settings: settings, Edge: t.Edge(t.Attrs, settings)}
+	l := Link{Target: cn.Target, TargetKind: t.Kind, Entry: cn.Entry, Settings: settings, Edge: t.Edge(t.Attrs, settings)}
 	if err := l.Edge.Valid(); err != nil {
 		return fail(internal(field, "kind %q does not say what connecting to %q means: %v", t.Kind, cn.Target, err))
 	}

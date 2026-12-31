@@ -1,7 +1,7 @@
 # Events from a table: the event-bus kind, and what sends to it and listens to it
 
-**Status:** approved on 31 December 2026 (DD-64). Part 1 is built: the bus, its policy and all the permissions. Parts 2 and 3 are not. A trial
-in AWS passed. The live test has not been run yet. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
+**Status:** approved on 31 December 2026 (DD-64). Parts 1 and 2 are built: the bus, its policy and all the permissions, and the table's
+connection. Part 3 is not. A trial in AWS passed. The live test has not been run yet. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
 (`2026-12-29-queue-design.md`) and alarms (`2026-12-29-alarm-design.md`, with DD-58). It covers R17 to R20 of jmail-core's requirements. What
 building changed is at the end.
 
@@ -74,6 +74,7 @@ The table and the queue both connect to the bus. The bus doesn't list who sends 
 | `refine` | No more tests | Closer tests, on the changes that `filter` lets through |
 | `reshape` | Required | What the event looks like. Nothing else leaves the table |
 | `retry_policy` | The default policy's | How long to keep trying to reach the bus |
+| `alarm_policy` | The default policy's | When the table's alarms go off. All its events share one |
 
 **These settings are all you write.** rdk makes the function that carries them out, and you never edit its code. A row must pass both `filter` and `refine`.
 
@@ -269,7 +270,7 @@ Sydney prices, in US$. SQS's first million requests a month are free across the 
 
 | What | Cost |
 | --- | --- |
-| Each table that sends | About $0.66 a month: four alarms, and Lambda checking the waiting queue |
+| Each table that sends | About $0.75 a month: four alarms, one of them with two metrics, and Lambda checking the waiting queue |
 | Each queue that listens | $0.20 a month: two alarms |
 | The bus | Nothing when idle |
 | A million events of 1 KB, to one queue | About $0.30 for the bus, and a few cents to $0.20 for the relay |
@@ -355,6 +356,57 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 - That a bus or a subscriber that is gone gives "not found" to the plan role, and not "access denied".
 - That a function with the boundary can send to its environment's bus and read the stream of its table, by the name alone, and that Lambda's trigger works with it.
 - That EventBridge takes a role in the environment's path, with the boundary, and can put events in the queue with it.
+
+## What building part 2 changed
+
+### Choices that the design left open
+
+- **`alarm_policy` is a setting of the connection,** as the limits need a name that a table can ask for. The entries of one table have to name the same one, as it has
+  one set of alarms. Its limits are `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`.
+- **An event has at most 1,000,000 bytes.** A bus and SQS each take 1,048,576, with the metadata or the rest of the message. So each event that can go to the bus can
+  also wait for it. A larger one leaves a note in `<table>-unsent`, without data, and so an alarm.
+- **Everything that a bus refuses waits,** also what AWS says is not valid. If AWS refuses a whole call for one entry, the relay sends the halves apart until it is alone.
+- **A change that the relay cannot read** leaves a note of its place in the stream, and the changes after it go on.
+- **`not` passes only for a field that is there, with a value of the same type.** That is what AWS's filter does with the types that DynamoDB writes. A row without the field does not pass.
+- **`exists` in `filter`** is for text, numbers and true or false, as AWS looks only at the last level. In `refine` it is for anything.
+- **One item of a field's list has one test,** except for a range, such as `{ above: 10, below: 20 }`.
+- **More than 5 events share the filters.** Those that go best together are joined with `$or`. If that is too large for AWS, the filter is only by `on`. If one event wants every change,
+  there is no filter at all.
+- **The id is `<AWS's id of the change>-<event>`,** so it is the same each time. The bus is not asked to drop repeats, as that was not tried.
+- **The time in the metadata** is when the stream says that the row changed, which AWS calls approximate.
+- **The alarm for events that wait** counts the messages in the queue, seen and unseen, for 15 minutes in a row. SQS's age of the oldest message leaves out one that was received three
+  times. So it can go off for several events, one after the other, of which none waited 15 minutes.
+- **The two queues always have the tag `rdk:deletable`.** Without it, whoever takes the last event out of a table could not deploy. The plan warns that a queue goes.
+- **After a redrive an event has all its time again,** as SQS gives it a new time of sending. The command names both queues, as the relay itself put the message in the second.
+- **A project with no Go code of its own needs no `go.mod`.** The pipeline runs the build program by its files, and gets Go by the relay's `go.mod`.
+
+### What part 3 can use
+
+- `connect.EventsOn` gives the events on each bus: the name, who sends it, and the shape, which has the fields that a queue's filter may test.
+- A name that two entries send to one bus is refused already.
+- The bus's offer has the settings of a table only. A queue needs others on the same bus, and its limits beside those in the policy's `alarms`.
+
+### Sizes, against the limits
+
+| What | Size | Limit |
+| --- | --- | --- |
+| The relay's zip, for arm64 | 3.2 MB | 50 MB. It is kept small for a fast start |
+| One event, in the relay | 1,000,000 bytes | 1,048,576 for one call to the bus, and for one message of SQS |
+| The largest filter of the example | 300 characters | 4,096 |
+| `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 34 |
+
+### What the live test of part 2 has to show
+
+- That Lambda takes the filters that rdk writes, with `$or` inside one row and at the top, for more than 5 events too, and that the relay gets no more than it should.
+- That the trigger can read the stream with the relay's role and the boundary, which know the table by its name only.
+- That an event is the one in the example, with numbers as they were, and has all four values beside it.
+- That a table which is there gets its stream in place, and that no change is lost between the stream and the trigger.
+- With the bus refused, that events wait, that the alarms go off, that they arrive once it is allowed again, and that the redrive works.
+- That one apply makes everything and one destroy deletes it, with the real apply role, and that the next plan shows no change.
+- How long the relay takes to start, how many rows it gets in a call, and what it costs.
+
+**Known gaps.** A filter that is changed takes a minute or so to hold in AWS, and until then the old one can leave out a row that the new one wants. If AWS cannot call the relay at all, the alarm for
+one that is behind may have no numbers. The relay is not in the look for vulnerabilities, and has no traces.
 
 ## Sources
 

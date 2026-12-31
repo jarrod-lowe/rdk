@@ -28,6 +28,9 @@ rdk makes these by itself, in every environment:
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
   function does not answer, and nothing watches the CDN: its log says why. That is a message too. A site that nobody
   can reach sets nothing off, as it has no visits.
+- A table that sends events has four: for events that no bus took (` + "`alarm.unsent`" + `), for those that wait
+  (` + "`alarm.waiting_minutes`" + `), for a relay that is behind (` + "`alarm.behind_minutes`" + `) and for one that crashes
+  (` + "`alarm.relay_errors`" + `).
 
 An alarm sends one message when it goes off, and one when it is over, and nothing in between. So it
 says nothing new of a second message that is set aside, until that queue is empty again. When an alarm is

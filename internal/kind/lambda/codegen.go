@@ -140,10 +140,7 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir); err != nil {
 		return err
 	}
-	if err := emitSource(out, buildFS, buildDir, buildOut, versionsFile); err != nil {
-		return err
-	}
-	if err := emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", ctx.GoRequires); err != nil {
+	if err := ShareBuild(ctx, out); err != nil {
 		return err
 	}
 	if len(ctx.Limits) > 0 {
@@ -195,6 +192,15 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		}
 	}
 	return nil
+}
+
+// ShareBuild emits the program that builds the project's Lambda functions, for this kind and any other
+// whose function rdk writes.
+func ShareBuild(ctx emit.Context, out emit.Emitter) error {
+	if err := emitSource(out, buildFS, buildDir, buildOut, versionsFile); err != nil {
+		return err
+	}
+	return emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", ctx.GoRequires)
 }
 
 // callerImport imports the package that the kind which calls the function makes for it.

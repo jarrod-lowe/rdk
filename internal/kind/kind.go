@@ -14,6 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -170,6 +171,13 @@ type CodeGen interface {
 	Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error
 }
 
+// OwnGoModule is an optional capability of a CodeGen kind whose Go code is a module of its own in
+// rdk-managed/, so the repository needs no go.mod for it.
+type OwnGoModule interface {
+	CodeGen
+	OwnGoModule()
+}
+
 // TypeScriptApp is an optional capability of a CodeGen kind whose code is an app in TypeScript,
 // and not Go: the pipeline checks and builds it, and the repository needs no go.mod for it.
 type TypeScriptApp interface {
@@ -244,6 +252,23 @@ const (
 type RoleCreator interface {
 	Resource
 	CreatesRoles()
+}
+
+// SometimesRole is an optional capability of a RoleCreator: only some of its definitions have a role.
+// Any other gets no place for one.
+type SometimesRole interface {
+	RoleCreator
+	MakesRole(attrs map[string]any) bool
+}
+
+// MakesRole reports whether the module of a definition of kind k with these attributes makes a role.
+// A ConnectedRole's also depends on its connections.
+func MakesRole(k Kind, attrs map[string]any) bool {
+	if s, ok := k.(SometimesRole); ok {
+		return s.MakesRole(attrs)
+	}
+	_, ok := k.(RoleCreator)
+	return ok
 }
 
 // ConnectedRole is an optional capability of a RoleCreator that is Named and a Consumer: only a
@@ -605,11 +630,43 @@ type Consumer interface {
 }
 
 // Connector is an optional capability of a Consumer that can do only one thing with a
-// connection, so it takes only some kinds of target, and does nothing without one. The
-// resolver refuses any other target, and a definition with no connections.
+// connection, so it takes only some kinds of target. The resolver refuses any other.
 type Connector interface {
 	Consumer
 	TargetKinds() []string // sorted
+}
+
+// OnlyConnector is an optional capability of a Connector that does nothing without a connection. The
+// resolver refuses a definition with none.
+type OnlyConnector interface {
+	Connector
+	NeedsConnection()
+}
+
+// ConnectionReader is an optional capability of a Consumer: what its definitions are, such as whether
+// they have alarms, depends on their connections.
+type ConnectionReader interface {
+	Consumer
+	// WithConnections returns the attributes with what the connections say. rdk apply does this before
+	// all else, so the kind's other methods see it. to has each connection whose settings are right as the
+	// offer describes them. It does not modify attrs.
+	WithConnections(attrs map[string]any, to []emit.Connected) map[string]any
+}
+
+// EventSender is an optional capability of a ConnectionReader: its definitions send events to event
+// buses (DD-64).
+type EventSender interface {
+	ConnectionReader
+	// SentEvents is each event, with its bus, its name and its shape. attrs have been through
+	// WithConnections.
+	SentEvents(attrs map[string]any) []events.Sent
+}
+
+// EntryUser is an optional capability of a Module: its definitions ask for entries of the policies about
+// what they connect to. attrs have been through WithConnections.
+type EntryUser interface {
+	Module
+	EntryUses(attrs map[string]any) []schema.EntryUse
 }
 
 // LinksChecker is an optional capability of a Consumer: what its connections come to

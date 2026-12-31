@@ -48,6 +48,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"pool-details":       "a connection's `apps` is new",
 	"secret":             "the kind `secret` is new",
 	"shared-test-login":  "a test login's `used_by_projects` is new",
+	"table-events":       "the kinds `event-bus` and `policy/event-bus` are new, and so is a table's connection to a bus",
 	"typescript":         "the kind `typescript` is new",
 	"vector-bucket":      "the kind `vector-bucket` is new",
 	"web-app":            "the kinds `typescript` and `cdn` are new",
