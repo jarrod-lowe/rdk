@@ -77,8 +77,8 @@ AWS warns against [two certificates for one name in a Region][regional], such as
 | Plan, inline `websites`, and `WebPolicy`: `ReadWebsites` | `apigateway:GET` on `/domainnames/*`, by tags | 71 in each |
 | `ReadPolicy` (5,245), `DeployPolicy` (5,975) | Nothing | 0 |
 
-- `roles.yaml` grows by 618 bytes, to 55,630 in the largest golden project. It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so this is no limit. At their longest, the apply role's inline policies went from 9,196 to
-  9,511 characters and the plan role's from 4,337 to 4,408, both of 10,240. `WebPolicy` went from 4,691 to 4,762, of 6,144.
+- `roles.yaml` grows by 618 bytes, to 55,669 in the largest golden project. It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so this is no limit. At their longest, the apply role's inline policies went from 9,227 to
+  9,542 characters and the plan role's from 4,337 to 4,408, both of 10,240. `WebPolicy` went from 4,691 to 4,762, of 6,144.
 - **Reading a name is not in `ReadPolicy`**, as this design first had it. The definitions' own permissions need the room there. With secrets (DD-61) and 59
   characters more, the golden project `parameters` no longer fitted, and nor would a user's project like it.
 - The reference also lists `AddCertificateToDomain` for creation, though it describes it as for mutual TLS. It is not needed (measured).

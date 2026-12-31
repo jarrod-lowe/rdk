@@ -1111,6 +1111,7 @@ Resources:
         Action:
         - iam:*OpenIDConnectProvider*
         - iam:*PermissionsBoundary
+        - s3:BypassGovernanceRetention
         - s3:PutBucketTagging
         Resource: "*"
       - Sid: OwnMappingsOnly
@@ -1401,13 +1402,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "4fcaabb0aba02abc1c021816b7499adad3297450cfe2d071888cf108970785d8"
+  Value: "cf9cd1ea6daf7d5920463fefbd6e9b2784fb07e2a0aa93c61c6a998e048e9bda"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "678df98d32818fbff8556dfad2fa897e55295c0e6bda0beefa8d0fde6f427d76"
+  Value: "b15e056614c80c380934472a5ce600a0bb6a7a8e69c2f79774a8edbccd38b73f"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

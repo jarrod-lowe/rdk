@@ -961,6 +961,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"remove some other tag", true, "dynamodb:UntagResource lambda:UntagResource iam:UntagRole", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"replace a bucket's tags where they cannot be checked", false, "s3:PutBucketTagging", bucketARN + "acme-dev-photos", own},
 
+		{"delete a locked file, or shorten its lock", false, "s3:BypassGovernanceRetention", bucketARN + "acme-dev-photos/a", own},
+		{"set how long a bucket locks its files", true, "s3:PutBucketObjectLockConfiguration", bucketARN + "acme-dev-photos", own},
+
 		// Passing roles.
 		{"pass a role to another service", false, "iam:PassRole", ownRole + "acme-dev-api", keys{"iam:PassedToService": {"ec2.amazonaws.com"}}},
 		{"pass a role with another name", false, "iam:PassRole", roleARN + "admin", toLambda},
@@ -1574,8 +1577,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// others' CDNs, as Cognito needs a permission that has no resource to name. Secrets (DD-61) took it to
 	// 8,801: DeployPolicy had no room for DeleteOwnSecrets, so that is here.
 	// Vector buckets (DD-67) took it to 9,002: an ARN, and four actions written out, as a wildcard would reach indexes.
-	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 9,196.
-	// Names for APIs (DD-69) took it to 9,511: an ARN, and a statement to make one, as AWS shows only the request's tags for that.)
+	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 9,196,
+	// and that no locked file is deleted (DD-74) to 9,227.
+	// Names for APIs (DD-69) took it to 9,542: an ARN, and a statement to make one, as AWS shows only the request's tags for that.)
 	if total > 9600 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1612,7 +1616,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
 	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three. Vector
-	// buckets (DD-67) took it to 46,709, and events (DD-64) to 49,847. Names for APIs (DD-69) took it to 50,465.
+	// buckets (DD-67) took it to 46,709, and events (DD-64) to 49,847.
+	// Locked files (DD-74) took it to 49,886, and names for APIs (DD-69) to 50,504.
 	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
 		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 50,000: is that meant?", n)
@@ -1627,7 +1632,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 36, "678df98d32818fbff8556dfad2fa897e55295c0e6bda0beefa8d0fde6f427d76"
+	const version, hash = 36, "b15e056614c80c380934472a5ce600a0bb6a7a8e69c2f79774a8edbccd38b73f"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

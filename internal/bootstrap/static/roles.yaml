@@ -1434,12 +1434,14 @@ Resources:
               # boundary is set when it is created, and nothing needs to set it again,
               # even to the right one. And the provider falls back to PutBucketTagging,
               # an older call, when s3:TagResource is refused: IAM cannot see its tags.
-              # What neither role may read is in ReadPolicy.
+              # What neither role may read is in ReadPolicy. A deployment never deletes a
+              # locked file, though ChangeOwn has all of S3's actions for the project's buckets.
               - Sid: Never
                 Effect: Deny
                 Action:
                   - iam:*OpenIDConnectProvider*
                   - iam:*PermissionsBoundary
+                  - s3:BypassGovernanceRetention
                   - s3:PutBucketTagging
                 Resource: "*"
               # An event source mapping makes AWS call a function, and a mapping's own tags say

@@ -1086,6 +1086,7 @@ Resources:
         Action:
         - iam:*OpenIDConnectProvider*
         - iam:*PermissionsBoundary
+        - s3:BypassGovernanceRetention
         - s3:PutBucketTagging
         Resource: "*"
       - Sid: OwnMappingsOnly
@@ -1342,4 +1343,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "678df98d32818fbff8556dfad2fa897e55295c0e6bda0beefa8d0fde6f427d76"
+  Value: "b15e056614c80c380934472a5ce600a0bb6a7a8e69c2f79774a8edbccd38b73f"
