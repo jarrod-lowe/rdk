@@ -139,8 +139,8 @@ repository. Those designs should let a policy name the place without the number.
 
 Part 2 still has to be tried on GitHub, with a public source, a private one, and an issue that opens and closes.
 
-The live test of part 1 is still to do. It uses a private repository as the source, and a small project in an account for tests with a dev and a prod
-environment. It checks that a shared size and a shared default arrive in AWS, that the repository's own default replaces one, and that a new version
-changes only what it should. No new permissions are expected, so the roles stay as they are.
+The live test of part 1 passed on 1 January 2027 (US$0.19). It used a private repository as the source, and a small project in an account for tests with
+a dev and a prod environment. A shared size and a shared default arrived in AWS, the repository's own default replaced one, and a new version changed
+only what it should. No new permissions were needed.
 
 **Not included:** other git hosts, fetching from a branch, and sharing anything but policies.
