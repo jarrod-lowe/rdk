@@ -1,0 +1,9 @@
+kind: schedule
+name: daily-sweep
+description: Finds anything that was missed, and tidies up
+time: "03:30"
+time_zone: Pacific/Auckland
+connections:
+  jobs:
+    - message: { task: daily-sweep, due: "${due_at}", limits: { most: 100, share: "5%" } }
+  nightly: [{}]

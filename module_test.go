@@ -1603,6 +1603,22 @@ var queueModuleTests = map[string]string{
     error_message = "the tags are not right: ${jsonencode(aws_sqs_queue.this.tags)}"
   }
 `),
+	// Only new messages of the queue itself wait. SQS counts them on their own, so the dashboard does too.
+	"delay.tftest.hcl": queueTest(aFunction+`
+    delay = { delay_seconds = 120 }`, `
+  assert {
+    condition     = aws_sqs_queue.this.delay_seconds == 120 && coalesce(aws_sqs_queue.set_aside[0].delay_seconds, 0) == 0
+    error_message = "the queue does not have the delay, or the set-aside queue has one"
+  }
+  assert {
+    condition     = [for l in output.dashboard.lines.queue_waiting : "${l.metric} ${try(l.part, "")}"] == ["ApproximateNumberOfMessagesVisible ", "ApproximateNumberOfMessagesDelayed delayed"]
+    error_message = "the dashboard shows ${jsonencode(output.dashboard.lines.queue_waiting)}"
+  }`),
+	"no_delay.tftest.hcl": queueTest("", `
+  assert {
+    condition     = aws_sqs_queue.this.delay_seconds == 0 && [for l in output.dashboard.lines.queue_waiting : l.metric] == ["ApproximateNumberOfMessagesVisible"]
+    error_message = "there is a delay that nobody asked for"
+  }`),
 	"function.tftest.hcl": queueTest(aFunction, `
   assert {
     condition     = aws_sqs_queue.this.visibility_timeout_seconds == 360

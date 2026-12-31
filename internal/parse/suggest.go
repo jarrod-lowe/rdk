@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/suggest"
 )
 
 // Typos are the common case for an unrecognised kind or field, so the error
@@ -47,46 +48,8 @@ func knownKinds() []string {
 	return names
 }
 
-// Nearest returns the candidate closest to s, when one is close enough that a
-// typo is the likely explanation. Short names get a tighter budget: at two
-// edits, a four-letter word is no longer a misspelling of another.
-func Nearest(s string, candidates []string) (string, bool) {
-	budget := 2
-	if len(s) < 4 {
-		budget = 1
-	}
-	best, bestDist := "", budget+1
-	for _, c := range candidates {
-		if d := editDistance(s, c); d < bestDist {
-			best, bestDist = c, d
-		}
-	}
-	return best, bestDist <= budget
-}
-
-// editDistance is Levenshtein distance, computed over two rolling rows rather
-// than a full matrix. Inputs are single definition keys, so this is small by
-// construction.
-func editDistance(a, b string) int {
-	ar, br := []rune(a), []rune(b)
-	prev := make([]int, len(br)+1)
-	curr := make([]int, len(br)+1)
-	for j := range prev {
-		prev[j] = j
-	}
-	for i := 1; i <= len(ar); i++ {
-		curr[0] = i
-		for j := 1; j <= len(br); j++ {
-			cost := 1
-			if ar[i-1] == br[j-1] {
-				cost = 0
-			}
-			curr[j] = min(prev[j]+1, curr[j-1]+1, prev[j-1]+cost)
-		}
-		prev, curr = curr, prev
-	}
-	return prev[len(br)]
-}
+// Nearest is suggest.Nearest, which a kind can use too.
+func Nearest(s string, candidates []string) (string, bool) { return suggest.Nearest(s, candidates) }
 
 // yamlType names the YAML type of a decoded value. Error messages address
 // someone editing YAML, so "number" is the useful word for what they wrote;

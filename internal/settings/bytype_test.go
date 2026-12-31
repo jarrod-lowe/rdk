@@ -340,7 +340,7 @@ func TestKindsWithItemsByType(t *testing.T) {
 			nested(k, i)
 		}
 	}
-	found, lists, ownLists := 0, 0, 0
+	found, lists, ownLists, ownBools := 0, 0, 0, 0
 	for _, k := range kind.All() {
 		for _, f := range k.Schema().Fields {
 			if f.Type == schema.ListType && f.Item.Type == schema.ObjectType && f.Item.Fields[0].ByType {
@@ -362,8 +362,12 @@ func TestKindsWithItemsByType(t *testing.T) {
 				}
 				continue
 			}
-			if f.Type == schema.ListType { // it is one input, with the field's name
-				ownLists++
+			if f.Type == schema.ListType || f.Type == schema.BoolType { // it is one input, with the field's name
+				if f.Type == schema.BoolType {
+					ownBools++
+				} else {
+					ownLists++
+				}
 				attrs := map[string]any{"name": "x", "description": "x", f.Name: reference}
 				if r, ok := k.(kind.DocumentReader); ok {
 					var ds []diag.Diagnostic
@@ -397,8 +401,8 @@ func TestKindsWithItemsByType(t *testing.T) {
 			}
 		}
 	}
-	if found == 0 || lists == 0 || ownLists == 0 {
-		t.Error("no kind has variables, or a list, by type, so this tested nothing")
+	if found == 0 || lists == 0 || ownLists == 0 || ownBools == 0 {
+		t.Error("no kind has variables, a list, or true or false, by type, so this tested nothing")
 	}
 }
 
@@ -428,5 +432,40 @@ func TestAnAddressThatOnlyRdkUses(t *testing.T) {
 		if ds := CheckOnlyForRdk(append(envs, api(given))); len(ds) != 1 || ds[0].Code != code || !strings.HasPrefix(ds[0].Field, "openapi") {
 			t.Errorf("%s: %+v", code, ds)
 		}
+	}
+}
+
+// Whether a schedule runs is one value, or one for each type of environment. What a definition does not say is a
+// setting with rdk's own default, for rdk explain, and what it says is a variable: never both.
+func TestTrueOrFalseByType(t *testing.T) {
+	schedule := func(enabled any) parse.Definition {
+		attrs := map[string]any{"name": "sweep", "every": "2 hours"}
+		if enabled != nil {
+			attrs["enabled"] = enabled
+		}
+		return parse.Definition{Kind: "schedule", Name: "sweep", File: "sweep.yaml", Attrs: attrs}
+	}
+	envs := []parse.Definition{env("test", "dev"), env("live", "prod")}
+	isSetting := func(table Table) bool {
+		return slices.ContainsFunc(table.All("sweep"), func(s Setting) bool { return s.Name == "enabled" })
+	}
+	table, ds := Resolve(append(envs, schedule(schema.ByType{"default": true, "dev": false})))
+	v := table.Variables("sweep")
+	if len(ds) > 0 || len(v) != 1 || v[0].Name != "enabled" || v[0].OnlyForRdk() || v[0].Same != nil || v[0].For("prod").Value != "true" || v[0].For("dev").Value != "false" || !v[0].InReadmeList() {
+		t.Errorf("%+v, %+v", v, ds)
+	}
+	if isSetting(table) || !table.VariablesVary() || len(table.Varying("live")["sweep"]) != 1 {
+		t.Errorf("%+v", table.All("sweep"))
+	}
+	table, _ = Resolve(append(envs, schedule(false)))
+	if v := table.Variables("sweep"); len(v) != 1 || v[0].Same != "false" || isSetting(table) {
+		t.Errorf("%+v", v)
+	}
+	table, _ = Resolve(append(envs, schedule(nil)))
+	if v := table.Variables("sweep"); len(v) != 0 || !isSetting(table) {
+		t.Errorf("%+v", v)
+	}
+	if _, ds := Resolve(append(envs, schedule(schema.ByType{"dev": false}))); len(ds) != 1 || ds[0].Code != diag.CodeEnvironmentValueMissing {
+		t.Errorf("%+v", ds)
 	}
 }

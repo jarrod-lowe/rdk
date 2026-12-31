@@ -380,6 +380,21 @@ func runFunction(t *testing.T, bin string, rows map[string][]string, inputs ...s
 // answers too, and what it is asked for is the key that signed it and the body.
 func runCalledFunction(t *testing.T, bin, callers string, rows map[string][]string, inputs ...string) (answers, policies []string) {
 	t.Helper()
+	answers, policies = runFunctionRaw(t, bin, callers, rows, inputs...)
+	for i, a := range answers {
+		body, ok := strings.CutPrefix(a, "invocation/r/response ")
+		if !ok {
+			t.Fatalf("the function gave %s", a)
+		}
+		answers[i] = body
+	}
+	return answers, policies
+}
+
+// runFunctionRaw is runCalledFunction with each answer as Lambda gets it: "invocation/r/response" or
+// "invocation/r/error", a space, and the body. After a panic the function ends, so that has to be the last input.
+func runFunctionRaw(t *testing.T, bin, callers string, rows map[string][]string, inputs ...string) (answers, policies []string) {
+	t.Helper()
 	proxy, certificate, asked := fakeAWS(t, rows, callers != "")
 
 	done := make(chan string, len(inputs)+1)
@@ -440,15 +455,14 @@ func runCalledFunction(t *testing.T, bin, callers string, rows map[string][]stri
 			answers = append(answers, answer)
 		case err := <-ended:
 			ended <- err
+			select {
+			case answer := <-done: // it answered first
+				answers = append(answers, answer)
+				continue
+			default:
+			}
 			t.Fatalf("the function ended: %v\n%s", err, logs.String())
 		}
-	}
-	for i, a := range answers {
-		body, ok := strings.CutPrefix(a, "invocation/r/response ")
-		if !ok {
-			t.Fatalf("the function gave %s", a)
-		}
-		answers[i] = body
 	}
 	close(asked)
 	for p := range asked {

@@ -131,6 +131,10 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 	if want := "optional(list(number), " + schema.ValueText(f.Entry[0].RdkDefault) + ")"; len(f.Entry) != 1 || !strings.Contains(block("retry"), want) {
 		t.Errorf("the module does not have %s", want)
 	}
+	delay, _ := New().Schema().Field(delayField)
+	if want := "optional(number, " + schema.ValueText(delay.Entry[0].RdkDefault) + ")"; len(delay.Entry) != 1 || !strings.Contains(block("delay"), want) {
+		t.Errorf("the module does not have %s", want)
+	}
 	for _, name := range []string{concurrentField, perCallField, protectionField} {
 		f, own := New().Schema().Field(name)
 		if !own {
@@ -233,5 +237,36 @@ func TestCallsFunctions(t *testing.T) {
 	}
 	if u := got[0]; u.Function != "worker" || !u.Shared || u.Message != "IndexJob" || u.Method != "IndexMail" || u.Field != "connections.worker" || u.MessageField != "connections.worker[0].message" || u.Tells != "for_function" || u.MaxTimeoutSeconds != 0 {
 		t.Errorf("%+v", u)
+	}
+}
+
+// A schedule sends one message that its definition has, so that is all there is to say. Anything else that
+// sends has code of its own for it.
+func TestTheOfferToASchedule(t *testing.T) {
+	schedule := []offer.Capability{offer.CallsFunctions, offer.Principal, offer.SendsMessage}
+	o := New().Offers()[0]
+	if err := o.Validate(); err != nil {
+		t.Error(err)
+	}
+	if len(o.Settings) != 1 || o.Settings[0].Name != "message" || !o.Settings[0].Required || o.Settings[0].Type != schema.FreeType {
+		t.Errorf("%+v", o.Settings)
+	}
+	if !slices.Contains(o.Requires, offer.SendsMessage) {
+		t.Error("it is for others too")
+	}
+	if all := New().Offers(); len(all) != 2 || !reflect.DeepEqual(all[1], New().Offer()) || all[1].Settings[0].Name != "profile" {
+		t.Errorf("%+v", all)
+	}
+	settings := map[string]any{"message": map[string]any{"task": "sweep"}}
+	got, err := New().Effects("jobs", nil, settings, []string{"acme-dev-jobs"}, schedule)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	r, err := got[0].Render(func(output, _ string) string { return output })
+	if p, ok := r.Policy(); err != nil || !ok || !reflect.DeepEqual(p.Actions, []string{"sqs:SendMessage"}) || !reflect.DeepEqual(p.Resources, []string{"arn"}) {
+		t.Errorf("%+v, %v", r, err)
+	}
+	if e := New().Edge(nil, settings); e.Type != "send" || e.Valid() != nil {
+		t.Errorf("%+v", e)
 	}
 }

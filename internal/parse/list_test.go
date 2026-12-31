@@ -131,3 +131,45 @@ func TestFieldProblemsOfLists(t *testing.T) {
 		}
 	}
 }
+
+// A list of numbers can have words among them, if its item does. It is then a list of both.
+func TestAListOfNumbersWithWords(t *testing.T) {
+	item := schema.Field{Type: schema.IntType, Min: intp(1), Max: intp(28), Words: []string{"last"}, Description: "d", Example: "1"}
+	fields := []schema.Field{fakeFields[0], {Name: "days", Type: schema.ListType, NotEmpty: true, Description: "d", Example: "[1]", Item: &item}}
+	attrs, err := validateFake(t, fields, "days: [15, last]\n")
+	if err != nil || !reflect.DeepEqual(attrs["days"], []any{15, "last"}) {
+		t.Errorf("%#v, %v", attrs["days"], err)
+	}
+	for doc, want := range map[string]struct{ code, field, says string }{
+		"days: [29]\n":     {diag.CodeIntOutOfRange, "days[0]", "or last"},
+		"days: [1, end]\n": {diag.CodeFieldNotInt, "days[1]", "or last"},
+		"days: last\n":     {diag.CodeFieldNotList, "days", "list"},
+		"days: []\n":       {diag.CodeEmptyField, "days", "empty"},
+	} {
+		_, err := validateFake(t, fields, doc)
+		if d := diagOf(t, err); d.Code != want.code || d.Field != want.field || !strings.Contains(d.Summary, want.says) {
+			t.Errorf("%s: %+v", doc, d)
+		}
+	}
+}
+
+// A kind's own true or false can be by type of environment.
+func TestTrueOrFalseByType(t *testing.T) {
+	fields := []schema.Field{fakeFields[0], {Name: "enabled", Type: schema.BoolType, ByType: true, Description: "d", Example: "{ default: true, dev: false }"}}
+	if got := fieldProblems("k", fields); len(got) != 0 {
+		t.Errorf("%v", got)
+	}
+	for doc, want := range map[string]any{
+		"enabled: false\n": false, "enabled: { default: true, dev: false }\n": schema.ByType{"default": true, "dev": false}, "enabled: {}\n": schema.ByType{},
+	} {
+		if attrs, err := validateFake(t, fields, doc); err != nil || !reflect.DeepEqual(attrs["enabled"], want) {
+			t.Errorf("%s: %#v, %v", doc, attrs["enabled"], err)
+		}
+	}
+	for doc, field := range map[string]string{"enabled: \"no\"\n": "enabled", "enabled: { dev: 1 }\n": "enabled.dev", "enabled: { dev: { a: true } }\n": "enabled.dev"} {
+		_, err := validateFake(t, fields, doc)
+		if d := diagOf(t, err); d.Code != diag.CodeFieldNotBool || d.Field != field || !strings.Contains(d.Hint, field[strings.LastIndex(field, ".")+1:]+": true") {
+			t.Errorf("%s: %+v", doc, d)
+		}
+	}
+}
