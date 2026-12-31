@@ -172,4 +172,4 @@ For the 90 days, the time as an old version counts, as the file is stored for th
 ## Left for later
 
 - Different storage for one folder. S3 cannot make an exception to the bucket's rule.
-- Locked files, and deleting old or locked files for good.
+- Locked files (since done: DD-74), and deleting old or locked files for good.

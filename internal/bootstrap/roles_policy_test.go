@@ -945,6 +945,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"remove some other tag", true, "dynamodb:UntagResource lambda:UntagResource iam:UntagRole", "*", merge(own, keys{"aws:TagKeys": {"Purpose"}})},
 		{"replace a bucket's tags where they cannot be checked", false, "s3:PutBucketTagging", bucketARN + "acme-dev-photos", own},
 
+		{"delete a locked file, or shorten its lock", false, "s3:BypassGovernanceRetention", bucketARN + "acme-dev-photos/a", own},
+		{"set how long a bucket locks its files", true, "s3:PutBucketObjectLockConfiguration", bucketARN + "acme-dev-photos", own},
+
 		// Passing roles.
 		{"pass a role to another service", false, "iam:PassRole", ownRole + "acme-dev-api", keys{"iam:PassedToService": {"ec2.amazonaws.com"}}},
 		{"pass a role with another name", false, "iam:PassRole", roleARN + "admin", toLambda},
@@ -1610,7 +1613,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 34, "02d9be21c25faeb4c2efad6f4f1626de7f8a2d6e4cc6c777fe9d55f3c4d37d6c"
+	const version, hash = 35, "aea7e015bdb138d421d2b6854469cd05f721b8b919dd91fb975c45967c18c56c"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

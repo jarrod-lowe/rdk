@@ -340,6 +340,39 @@ environment, and which file says so.
 the definition of one, the deployment fails, and its versions are then paused. Put the definition
 back to turn them on again.
 
+### Lock new files for some days
+
+A lock stops everyone from deleting a file for good until its days are over: your functions, a deployment, and a script
+that is wrong. A policy says how long, by type of environment. Add this to `rdk/files.yaml`:
+
+```yaml
+lock:
+  keep-safe:
+    mode: { default: governance }
+    days: { default: 1, prod: 30 }
+```
+
+A bucket asks for it with `lock_policy: keep-safe`. With nothing said, the mode is `disabled`, and there is no lock.
+
+| `mode` | Who can delete a locked file for good |
+| --- | --- |
+| `disabled` | There is no lock |
+| `governance` | Only someone with the permission `s3:BypassGovernanceRetention`, who asks for the bypass. An administrator has it, and **the S3 console asks by itself** |
+| `compliance` | Nobody, not even the account's root user |
+
+- **S3 can never undo a lock for the bucket.** You can change the days, or go back to `disabled`, but only for files that are written
+  afterwards. The bucket can never have `versions: false` again.
+- **In `compliance` mode, check the days twice.** Nothing can shorten them for a file that is there, and the bucket cannot be deleted before
+  they are over.
+- **A plain delete still works.** It hides the file, and the locked version stays. In the S3 console, **Show versions** has it.
+- **Only new files are locked**, and the lock is for the whole bucket. Keep files that must go sooner in a bucket of their own.
+- **Old versions stay until their lock ends**, even if a retention has fewer days. `rdk apply` warns of that.
+- **Sign a checksum into upload links.** A bucket with a lock refuses every upload without a `Content-MD5` or an
+  `x-amz-checksum-` header, also of a part of a file. So links that work today can stop working when a bucket gets a lock.
+  The AWS SDKs send one with an ordinary upload.
+
+The plan in the pull request warns of a new lock, of `compliance` with its days, and of a lock that goes or gets weaker.
+
 ### Let a function only add files
 
 A connection can be for one folder, and a function can have several for one bucket, as in
