@@ -2866,6 +2866,79 @@ such as `notes-test-push-key`:
 
 Then run the deployment again.
 
+## Classify your data
+
+You can say which sort of data each thing handles, and rdk sees to it that nothing is left out. **The goal
+is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
+rdk believes what your definitions say. It does not look at the data, or at what your code does with it.
+And so far it does not compare what a thing sends with who gets it.
+
+First name your classifications, as you like, in a file such as `our-data.yaml`:
+
+```yaml
+kind: policy/data-classification
+name: our-data
+description: The data that this project handles
+classifications:
+  public:
+    description: Anyone may see it
+  internal:
+    description: IDs and counts that identify nobody
+  protected:
+    description: Notes, addresses and logins
+```
+
+Then give one to each thing that handles data. It says what that thing is prepared to handle. In
+`diary.yaml`:
+
+```yaml
+kind: s3-bucket
+name: diary
+description: What people write each day
+data_classification: protected
+```
+
+`rdk apply` refuses a definition that handles data and has no `data_classification`, and a name
+that no policy has. Buckets, tables, functions, queues, APIs, websites and everything else that holds
+or passes on data has the field, tests and your own Terraform too. A schedule, an alarm or a zone of
+names has none, as it handles no data. `rdk explain our-data` lists what has which.
+
+**What rdk makes in AWS gets the tag `rdk:classification`,** so you can find and count it there. The
+log and the role of a function have the function's. What handles no data has `none`,
+such as an alarm, and so does what has no classification. That is why you cannot call one `none`. In X-Ray,
+you find a function's traces with `annotation.rdk_classification = "protected"`. The stage of an API and a
+single schedule have no tags. Tag your own Terraform yourself: rdk cannot look into it.
+
+Without a policy of this kind, nothing changes, and rdk says nothing.
+
+### Begin with a project that exists
+
+You need not classify everything at once. A policy can make the finding `not_classified` an `error`, which it is
+by itself, a `warning`, or nothing at all with `ignore`. It can do so for the whole project, for one kind, and for
+one definition, which needs a reason. The narrowest of them counts. In `our-levels.yaml`:
+
+```yaml
+kind: policy/data-classification
+name: our-levels
+description: How strict this project is about its data
+findings:
+  not_classified: warning
+findings_by_kind:
+  dynamodb-table: { not_classified: error }
+exceptions:
+  - resource: scratch
+    finding: not_classified
+    level: ignore
+    reason: Only made-up data, for trying things out
+```
+
+An exception that is no longer needed is an error, so none is left behind. The generated README lists
+the exceptions with their reasons, each level that is less strict than rdk's own, and what still has no
+classification.
+
+The first deployment after you add classifications changes the tags of everything, once, and the code
+of every function. Nothing is made again.
+
 ## Know when something goes wrong
 
 rdk makes alarms for every function, API, queue, schedule, CDN, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text

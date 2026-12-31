@@ -4143,4 +4143,6 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README.
-- **Not built or tried in AWS yet.**
+- **Only the first part is built:** the policy, the field, the tags and `not_classified`. rdk compares nothing yet, and says so in its README. A
+  classification has no rules until rdk checks them, so that nobody trusts one that does nothing.
+- **Not tried in AWS yet.**
