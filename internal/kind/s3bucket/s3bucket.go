@@ -88,14 +88,14 @@ func (Kind) Schema() schema.Kind {
 							Example:     "ninety-days"},
 					}}},
 			{Name: ServedByField, Type: schema.IdentifierType,
-				Description: "The cdn that serves the bucket's files to everyone who asks. The CDN's own definition has to name this bucket too. The bucket itself stays closed. A bucket with storage of glacier-instant cannot have one.",
+				Description: "The cdn that serves the bucket's files to everyone who asks. The CDN has to connect to this bucket too. The bucket itself stays closed. A bucket with storage of glacier-instant cannot have one.",
 				Example:     "site"},
 			cors.OriginsField("upload files to the bucket, and read them, with a signed link that a program of yours gives them"),
 		},
 	}
 }
 
-// ServedByField names the CDN that serves the bucket. The CDN's bucket has to name this one back,
+// ServedByField names the CDN that serves the bucket. The CDN has to connect to this bucket,
 // so that one wrong name cannot show a bucket's files to everyone. internal/apply checks that.
 const ServedByField = "served_by"
 
@@ -247,13 +247,25 @@ func (Kind) Offer() offer.Offer {
 	}
 }
 
+// Offers is that, but for what serves the files to everyone, as a CDN does. That one can only read, and all of the
+// bucket, so there is nothing to say.
+func (k Kind) Offers() []offer.Offer {
+	return []offer.Offer{{
+		Description: "Having the bucket's files served to everyone. The bucket has to name the CDN too, with " + ServedByField + ".",
+		Requires:    []offer.Capability{offer.ServesFiles},
+	}, k.Offer()}
+}
+
 // Outputs lists what other definitions may refer to. The module's `id` is not
 // among them: it is the name again.
 func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
 
-// Edge says what each profile means.
+// Edge says what each profile means. Only a connection from what serves the files has none.
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	profile, _ := settings[ProfileSetting].(string)
+	if profile == "" {
+		return offer.Edge{Type: "serve", Description: "serves to everyone the objects in", Data: offer.DataToConsumer}
+	}
 	folder, _ := settings[folderSetting].(string)
 	e := offer.Edge{Type: profile, Description: "reads and writes objects in", Data: offer.DataBothWays}
 	switch profile {
@@ -319,8 +331,12 @@ func condition(operator, key, value string) []perm.Operator {
 
 // Effects turns one connection into IAM policies for the consumer's
 // principal and, if the consumer can receive key-value data, the bucket's name
-// and ARN as bucket_name and bucket_arn.
+// and ARN as bucket_name and bucket_arn. What serves the files gets nothing: the bucket's own policy lets it in, by
+// served_by.
 func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
+	if offer.Has(consumer, offer.ServesFiles) {
+		return nil, nil
+	}
 	profile, _ := settings[ProfileSetting].(string)
 	folder, _ := settings[folderSetting].(string)
 	statements, err := Statements(profile, folder)

@@ -15,15 +15,20 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/offer"
 )
 
+// served is attrs with a connection to the bucket files.
+func served(attrs map[string]any) map[string]any {
+	return New().WithConnections(attrs, []emit.Connected{{Target: "files", Kind: "s3-bucket"}})
+}
+
 func TestModuleCall(t *testing.T) {
-	got, err := New().ModuleCall(map[string]any{"name": "site", "description": "d", "bucket": "files", "unknown_paths": "start-page"})
+	got, err := New().ModuleCall(served(map[string]any{"name": "site", "description": "d", "unknown_paths": "start-page"}))
 	want := map[string]any{"description": "d", "unknown_paths": "start-page",
 		"bucket_domain_name": "${module.files.regional_domain_name}"}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
 	}
-	got, err = New().ModuleCall(map[string]any{"name": "site", "description": "d", "bucket": "files", "unknown_paths": "not-found",
-		"plan": "pay-as-you-go", "requests_per_address": 50, "deletion_protection": false})
+	got, err = New().ModuleCall(served(map[string]any{"name": "site", "description": "d", "unknown_paths": "not-found",
+		"plan": "pay-as-you-go", "requests_per_address": 50, "deletion_protection": false}))
 	want = map[string]any{"description": "d", "unknown_paths": "not-found", "plan": "pay-as-you-go", "requests_per_address": 50, "deletion_protection": false,
 		"bucket_domain_name": "${module.files.regional_domain_name}"}
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -57,10 +62,41 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 	}
 }
 
-func TestReferences(t *testing.T) {
-	got := New().References(map[string]any{"bucket": "files"})
-	if want := []offer.Reference{{Field: "bucket", Resource: "files", Output: "name", Kind: "s3-bucket", Purpose: "to serve its files"}}; !reflect.DeepEqual(got, want) {
+// The bucket is a connection, so it is no reference beside that.
+func TestTheBucketOfTheConnections(t *testing.T) {
+	zone, files, more := emit.Connected{Target: "main", Kind: "dns-zone"}, emit.Connected{Target: "files", Kind: "s3-bucket"}, emit.Connected{Target: "more", Kind: "s3-bucket"}
+	for name, tt := range map[string]struct {
+		to   []emit.Connected
+		want string
+	}{
+		"none":         {nil, ""},
+		"a name alone": {[]emit.Connected{zone}, ""},
+		"one":          {[]emit.Connected{files, zone}, "files"},
+		"twice":        {[]emit.Connected{files, files}, "files"}, // refused as two entries for one target
+		"two":          {[]emit.Connected{files, more}, ""},
+	} {
+		attrs := map[string]any{"name": "site"}
+		if got := BucketOf(New().WithConnections(attrs, tt.to)); got != tt.want || len(attrs) != 1 {
+			t.Errorf("%s: %q, and the attributes are %v", name, got, attrs)
+		}
+	}
+}
+
+func TestMoved(t *testing.T) {
+	if got := moved(map[string]any{"name": "site", "plan": "free", "connections": map[string]any{}}); got != nil {
 		t.Errorf("%+v", got)
+	}
+	for name, tt := range map[string]struct {
+		value any
+		hint  string
+	}{
+		"a bucket":      {"files", "  connections:\n    files:\n      - {}"},
+		"a wrong value": {3, "  connections:\n    <bucket>:\n      - {}"}, // it was wrong before, too
+	} {
+		got := moved(map[string]any{"bucket": tt.value})
+		if len(got) != 1 || got[0].Code != diag.CodeFieldMoved || got[0].Field != "bucket" || !strings.HasSuffix(got[0].Hint, ":\n"+tt.hint) {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }
 
@@ -99,7 +135,7 @@ func TestTheRateIsOneThatTheFirewallTakes(t *testing.T) {
 
 func TestCatalogueItem(t *testing.T) {
 	for paths, want := range map[string]string{"not-found": "404", "start-page": "index.html"} {
-		got := New().CatalogueItem(map[string]any{"bucket": "files", "unknown_paths": paths})
+		got := New().CatalogueItem(served(map[string]any{"unknown_paths": paths}))
 		if len(got) != 2 || got[0].Value != "files" || !strings.Contains(got[1].Value, want) {
 			t.Errorf("%s: %+v", paths, got)
 		}
@@ -140,11 +176,11 @@ func TestACDNTakesOneDomainName(t *testing.T) {
 			t.Errorf("%s: want an error", name)
 		}
 	}
-	main, other := emit.Connected{Target: "main"}, emit.Connected{Target: "other"}
-	if fe := New().CheckLinks([]emit.Connected{main}); fe != nil {
+	main, other, files := emit.Connected{Target: "main", Kind: "dns-zone"}, emit.Connected{Target: "other", Kind: "dns-zone"}, emit.Connected{Target: "files", Kind: "s3-bucket"}
+	if fe := New().CheckLinks([]emit.Connected{files, main}); fe != nil {
 		t.Errorf("one name: %+v", fe)
 	}
-	if fe := New().CheckLinks([]emit.Connected{main, other}); fe == nil || fe.Code != diag.CodeConnectionMultiple || fe.Field != "connections.other" || !strings.Contains(fe.Summary, `in "main" and in "other"`) {
+	if fe := New().CheckLinks([]emit.Connected{files, main, other}); fe == nil || fe.Code != diag.CodeConnectionMultiple || fe.Field != "connections.other" || !strings.Contains(fe.Summary, `in "main" and in "other"`) {
 		t.Errorf("two names: %+v", fe)
 	}
 	if use := New().DomainUse(); use != (offer.DomainUse{What: "a site's name", MaxLength: 64, Partition: "aws", Site: true}) {
