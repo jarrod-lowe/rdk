@@ -30,6 +30,10 @@ locals {
       { graph = "queue_set_aside", stat = "Maximum", title = "Queue messages that were set aside" },
     ],
     [
+      { graph = "schedule_starts", stat = "Sum", title = "Tries to start what is scheduled" },
+      { graph = "schedule_failures", stat = "Sum", title = "Tries to start that failed" },
+    ],
+    [
       { graph = "table_used", stat = "Sum", title = "Table capacity used by reads and writes" },
       { graph = "table_refused", stat = "Sum", title = "Table reads and writes refused, for lack of capacity" },
     ],

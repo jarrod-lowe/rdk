@@ -23,6 +23,8 @@ rdk makes these by itself, in every environment:
   (` + "`alarm.errors`" + ` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (` + "`alarm.errors`" + ` is how many in 5 minutes).
+- A schedule has one for starts that AWS could not make (` + "`alarm.errors`" + ` is how many in 5 minutes). What a
+  function or a queue then does with the run has the alarm of that.
 - A table that sends events has four: for events that no bus took (` + "`alarm.unsent`" + `), for those that wait
   (` + "`alarm.waiting_minutes`" + `), for a relay that is behind (` + "`alarm.behind_minutes`" + `) and for one that crashes
   (` + "`alarm.relay_errors`" + `).

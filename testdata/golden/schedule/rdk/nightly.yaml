@@ -1,0 +1,3 @@
+kind: lambda
+name: nightly
+description: Does what is no harm to miss once

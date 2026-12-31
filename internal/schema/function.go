@@ -43,6 +43,8 @@ type FunctionUse struct {
 	LimitsFrom []string
 	// Anyone says that nobody is checked who calls the function, so it cannot have limits.
 	Anyone bool
+	// NoCaller says that nobody calls the function: it runs by itself, at a time. So it cannot have limits.
+	NoCaller bool
 	// PathVariables are the variables in the paths of the calls that the function answers, each
 	// once, sorted. One that takes the rest of a path ends in a +, as in the path.
 	PathVariables []string

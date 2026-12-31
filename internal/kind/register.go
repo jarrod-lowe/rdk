@@ -22,6 +22,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/schedule"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 )
@@ -42,6 +43,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	dynamodbtable.New(),
 	queue.New(),
 	eventbus.New(),
+	schedule.New(),
 	liveupdates.New(),
 	cdn.New(),
 	rawterraform.New(),
