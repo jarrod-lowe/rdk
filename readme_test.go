@@ -10,7 +10,9 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
 )
 
 // theClassificationsWork applies what the README has of data classifications, with the one definition that it only names.
@@ -50,6 +52,10 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	files["rdk-fetched/mailer/openapi.json"] = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256"}}},
 "paths": {"/v1/letters/{type}": {"post": {"operationId": "sendLetter", "security": [{"aws": []}], "parameters": [{"name": "type", "in": "path", "required": true, "schema": {"type": "string"}}],
 "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "d"}}}}}}`
+	// And of the shared policies.
+	shared := []byte("kind: policy/lambda\nname: functions\ndescription: d\ndefaults:\n  timeout_seconds: { prod: 20 }\n")
+	files["rdk-fetched/house-rules/functions.yaml"] = string(shared)
+	files["rdk-fetched/house-rules/record.json"] = string(sharedpolicies.NewRecord(externalpolicies.Source{URL: "https://github.com/acme/rdk-policies", Version: "v1.2.0"}, "c", map[string][]byte{"functions.yaml": shared}).Bytes())
 	for _, f := range []string{"mail", "old", "my-mail", "indexer", "review", "prices"} { // the functions of the README's API, queues and schedule, which it only describes
 		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\n"
 	}
@@ -146,8 +152,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 91 {
-		t.Fatalf("found %d files, want 91: the README's examples are not where this test looks", len(files))
+	if len(files) != 94 {
+		t.Fatalf("found %d files, want 94: the README's examples are not where this test looks", len(files))
 	}
 	theClassificationsWork(t, string(b), classified)
 	// The calls of ingest, which the README gives in words.

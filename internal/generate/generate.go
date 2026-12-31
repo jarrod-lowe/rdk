@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -95,7 +96,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes)+alarmsSection(defs, envs, given)+eventsSection(defs)+gotEventsSection(defs)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes)+alarmsSection(defs, envs, given)+eventsSection(defs)+gotEventsSection(defs)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -168,7 +169,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs)
-	pipe.Fetched, pipe.TestLoginPools, pipe.TypeScript = namesOf[kind.Fetcher](defs), testLoginPools(defs), typeScriptApps(defs)
+	pipe.Fetched, pipe.TestLoginPools, pipe.TypeScript = fetched(defs), testLoginPools(defs), typeScriptApps(defs)
 	pipe.Secrets = secretNames(defs)
 	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
 	if err := pipeline.Add(set, pipe); err != nil {
@@ -404,6 +405,18 @@ func namesOf[Can any](defs []parse.Definition) []string {
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		if _, ok := k.(Can); ok {
+			out = append(out, d.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// fetched is the names of the definitions that rdk fetch gets something for, sorted.
+func fetched(defs []parse.Definition) []string {
+	out := namesOf[kind.Fetcher](defs)
+	for _, d := range defs {
+		if d.Kind == externalpolicies.Name {
 			out = append(out, d.Name)
 		}
 	}

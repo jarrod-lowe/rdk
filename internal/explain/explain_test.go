@@ -13,11 +13,13 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/settings"
+	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
 )
 
 const (
@@ -566,5 +568,50 @@ not_classified is ignore for key: Only made-up data`},
 		if _, _, err := resource(t, ask, "", map[string]string{"api.yaml": function + "data_classification: what\n", "our-data.yaml": ourData}); err == nil {
 			t.Errorf("%s: no error", ask)
 		}
+	}
+}
+
+// What is from a shared policy says from which source and version, and the table also says which shared
+// values something here is in place of.
+func TestSharedPolicies(t *testing.T) {
+	const at = "rdk-fetched/house-rules/shared.yaml"
+	shared := strings.Replace(house, "name: house", "name: shared", 1) + "sizes:\n  large: { memory_mb: { default: 384 } }\n"
+	files := map[string]string{"api.yaml": function + "size_policy: large\n", "dev.yaml": dev, "prod.yaml": prod,
+		"own.yaml":         "kind: policy/lambda\nname: own\ndescription: d\ndefaults: { log_retention_days: { dev: 3 } }\n",
+		"house-rules.yaml": "kind: external-policies\nname: house-rules\ndescription: d\nrepository: https://github.com/acme/rules\nversion: v1.2.0\n",
+	}
+	m := repofs.NewMem()
+	m.Files()["rdk/config.yaml"] = []byte(config)
+	for p, text := range files {
+		m.Files()["rdk/"+p] = []byte(text)
+	}
+	if _, _, err := Resource(m, "rdk", "api", ""); err == nil || !strings.Contains(err.Error(), "there is no rdk-fetched/house-rules/record.json") {
+		t.Errorf("without copies: %v", err)
+	}
+	m.Files()[at] = []byte(shared)
+	m.Files()["rdk-fetched/house-rules/record.json"] = sharedpolicies.NewRecord(externalpolicies.Source{URL: "https://github.com/acme/rules", Version: "v1.2.0"}, "c", map[string][]byte{"shared.yaml": []byte(shared)}).Bytes()
+	got, _, err := Resource(m, "rdk", "api", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `
+                    dev      prod-eu
+memory_mb           384      384      size "large" in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml
+timeout_seconds     10       10       rdk's own default
+log_retention_days  3        365      dev: a default in rdk/own.yaml
+                                      prod-eu: a default in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml
+alarm.errors        1        1        rdk's own default
+alarm.send          true     true     rdk's own default
+
+log_retention_days is in place of 7 in dev: a default in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml`
+	if diff := cmp.Diff(strings.TrimPrefix(want, "\n"), got.Text.Summary); diff != "" {
+		t.Error(diff)
+	}
+	last := []diag.Attr{diag.Str("resource", "api"), diag.Str("setting", "log_retention_days"), diag.Str("environment", "dev"), diag.Str("type", "dev"),
+		diag.Int("value", 3), diag.Str("source", "rdk/own.yaml"), diag.Str("key", "dev"), diag.List("in_place_of", [][]diag.Attr{
+			{diag.Int("value", 7), diag.Str("source", at), diag.Str("policy", "house-rules/shared"), diag.Str("version", "v1.2.0"), diag.Str("key", "default")},
+			{diag.Int("value", 30)}})}
+	if attrs := got.Records[4].Attrs; !reflect.DeepEqual(attrs, last) {
+		t.Errorf("got %+v, want %+v", attrs, last)
 	}
 }

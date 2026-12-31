@@ -5,7 +5,8 @@
 //
 // For each setting, in each environment, the first of these that says something holds: the
 // definition (its own number, or an entry of a policy that it names, such as a size), a
-// policy's defaults, rdk's own default.
+// policy's defaults, those of a policy that is shared by several repositories (DD-79), rdk's own
+// default.
 //
 // An entry is what a policy says under a name: a size, or one of the kind's own
 // (schema.Field.Entry), such as a bucket's retention. A definition asks for it by name.
@@ -39,7 +40,7 @@ const sizesBlock = "sizes"
 
 // Source is where a value was written. It is empty for rdk's own default.
 type Source struct {
-	File string // the policy's, or the definition's own
+	File string // the policy's, or the definition's own; for a shared policy the copy's, from the root of the repository
 	Key  string // the type of environment, or policy.Default; empty for a definition's own value
 	// Field and Entry are the policy's own names for the entry with the value: size and
 	// large, which a definition asks for with `size_policy: large`. They are empty for a value that is not in an entry.
@@ -47,9 +48,46 @@ type Source struct {
 	// Chosen is the policy with the default that names the entry. It is empty if the
 	// definition does.
 	Chosen string
+	// Shared says which shared policy File is, and ChosenShared which Chosen is. They are empty for
+	// this repository's own.
+	Shared, ChosenShared Shared
 	// Unused is why a setting does not count (schema.Field.When), such as "capacity.mode is
 	// on-demand". It then has no value, and nothing is wrong. The rest is empty.
 	Unused string
+}
+
+// Shared is a policy of another repository, that rdk fetch keeps a copy of (DD-79).
+type Shared struct {
+	Policy  string // the source and the policy, such as house-rules/functions
+	Version string // of the source
+}
+
+func sharedOf(d parse.Definition) Shared {
+	if d.From == (parse.Source{}) {
+		return Shared{}
+	}
+	return Shared{Policy: d.From.Name + "/" + d.Name, Version: d.From.Version}
+}
+
+// Path is the file from the root of the repository. dir is where the definitions are.
+func (s Source) Path(dir string) string { return s.Shared.path(dir, s.File) }
+
+// ChosenPath is Path for Chosen.
+func (s Source) ChosenPath(dir string) string { return s.ChosenShared.path(dir, s.Chosen) }
+
+func (s Shared) path(dir, file string) string {
+	if s == (Shared{}) && dir != "" {
+		return dir + "/" + file
+	}
+	return file
+}
+
+// says is a file in words, with the policy that it is a copy of.
+func (s Shared) says(dir, file string) string {
+	if s == (Shared{}) {
+		return s.path(dir, file)
+	}
+	return s.Policy + " " + s.Version + " at " + file
 }
 
 // Says is where the value came from, in words. dir is where the definitions are.
@@ -60,9 +98,9 @@ func (s Source) Says(dir string) string {
 	case s.Unused != "":
 		return "not used while " + s.Unused
 	case s.Entry != "":
-		return fmt.Sprintf("%s %q in %s/%s", s.Field, s.Entry, dir, s.File)
+		return fmt.Sprintf("%s %q in %s", s.Field, s.Entry, s.Shared.says(dir, s.File))
 	case s.Key != "":
-		return fmt.Sprintf("a default in %s/%s", dir, s.File)
+		return "a default in " + s.Shared.says(dir, s.File)
 	}
 	return "from " + dir + "/" + s.File
 }
@@ -76,7 +114,7 @@ func (s Source) ByDefault(dir string) string {
 	case s.File:
 		return ", by a default"
 	}
-	return ", by a default in " + dir + "/" + s.Chosen
+	return ", by a default in " + s.ChosenShared.says(dir, s.Chosen)
 }
 
 // Value is one setting's value in one environment.
@@ -325,15 +363,21 @@ func (b byType) in(typ string) (Value, bool) {
 
 // entry is what one policy says under one name, by setting.
 type entry struct {
-	file     string
+	policy   parse.Definition
 	settings map[string]byType
 }
+
+// defaultValues are what policies say for what definitions leave out, by the kind of policy and the setting.
+type defaultValues map[string]map[string]byType
 
 // rules are what all policies say, by the kind of policy: the entries by their
 // block and by name, and the defaults by setting.
 type rules struct {
-	entries  map[string]map[string]map[string]entry
-	defaults map[string]map[string]byType
+	entries map[string]map[string]map[string]entry
+	// defaults are those of the repository's own policies, and shared those of each source of
+	// shared ones, by the source's name.
+	defaults defaultValues
+	shared   []defaultValues
 }
 
 // accepted is the kinds of policy that definitions of a kind accept.
@@ -365,14 +409,51 @@ func (r rules) names(kindName, field string) []string {
 	return out
 }
 
-// defaultOf is the default for one setting of a definition of the kind.
-func (r rules) defaultOf(kindName, setting string) byType {
-	for _, p := range accepted(kindName) {
-		if b := r.defaults[p][setting]; len(b) > 0 {
-			return b
+// defaultsOf is the defaults for one setting, in environments of one type, of the kinds of policy
+// that say it: the repository's own first, and then the shared ones. The first holds, for each type by
+// itself: a shared default for prod gives way to one of the repository's own for every type.
+func (r rules) defaultsOf(policies []string, setting, typ string) []Value {
+	var out []Value
+	for _, from := range append([]defaultValues{r.defaults}, r.shared...) {
+		for _, p := range policies {
+			if b := from[p][setting]; len(b) > 0 {
+				if v, ok := b.in(typ); ok {
+					out = append(out, v)
+				}
+				break
+			}
 		}
 	}
-	return nil
+	return out
+}
+
+// Replaced is a default of a shared policy that does not hold in environments of one type, as the
+// repository's own policy says another value.
+type Replaced struct {
+	Policy, Setting string // such as policy/lambda and log_retention_days
+	Type            string
+	Shared, Own     Value
+}
+
+// Replaced is every one of them, by the kind of policy, the setting, the source and the type,
+// whether or not there is such an environment. The README lists them, and it is the one place to ask for
+// what a repository does not follow of what it shares (DD-79).
+func (t Table) Replaced() []Replaced {
+	var out []Replaced
+	for _, p := range slices.Sorted(maps.Keys(t.rules.defaults)) {
+		for _, setting := range slices.Sorted(maps.Keys(t.rules.defaults[p])) {
+			for _, from := range t.rules.shared {
+				for _, typ := range Types {
+					own, ok := t.rules.defaults[p][setting].in(typ)
+					shared, both := from[p][setting].in(typ)
+					if ok && both && !reflect.DeepEqual(own.Value, shared.Value) {
+						out = append(out, Replaced{Policy: p, Setting: setting, Type: typ, Shared: shared, Own: own})
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 // says is everything that gives d a value for one setting in environments of one type.
@@ -384,11 +465,7 @@ func (r rules) says(d parse.Definition, i item, typ string) []Value {
 	}
 	f := i.field
 	if i.from != "" {
-		var out []Value
-		if v, ok := r.defaults[i.from][f.Name].in(typ); ok {
-			out = append(out, v)
-		}
-		return append(out, Value{Value: f.RdkDefault})
+		return append(r.defaultsOf([]string{i.from}, f.Name, typ), Value{Value: f.RdkDefault})
 	}
 	var out []Value
 	if v, ok := d.Attrs[f.Name]; ok {
@@ -398,15 +475,13 @@ func (r rules) says(d parse.Definition, i item, typ string) []Value {
 		return append(out, Value{Value: f.OwnDefault})
 	}
 	if name, asked := d.Attrs[sizeField].(string); asked && f.Sized {
-		v, _ := r.fromEntry(d.Kind, size, name, f, typ, "")
+		v, _ := r.fromEntry(d.Kind, size, name, f, typ, Source{})
 		if v.Value == nil {
 			return []Value{v}
 		}
 		out = append(out, v)
 	}
-	if v, ok := r.defaultOf(d.Kind, f.Name).in(typ); ok {
-		out = append(out, v)
-	}
+	out = append(out, r.defaultsOf(accepted(d.Kind), f.Name, typ)...)
 	if own, ok := f.RdkDefaultIn[typ]; ok {
 		return append(out, Value{Value: own})
 	}
@@ -414,15 +489,16 @@ func (r rules) says(d parse.Definition, i item, typ string) []Value {
 }
 
 // fromEntry is what an entry says of a setting for one type, and whether it says anything.
-// With no value for the type, it is a Value with only its Source.
-func (r rules) fromEntry(kindName, field, name string, f schema.Field, typ, chosen string) (Value, bool) {
+// With no value for the type, it is a Value with only its Source. chosen is the source of the default that
+// names the entry, if one does.
+func (r rules) fromEntry(kindName, field, name string, f schema.Field, typ string, chosen Source) (Value, bool) {
 	e, _ := r.entry(kindName, field, name)
 	values, ok := e.settings[f.Name]
 	v, _ := values.in(typ)
 	if v.Value == nil {
-		v.Source = Source{File: e.file, Field: field, Entry: name}
+		v.Source = Source{File: e.policy.File, Shared: sharedOf(e.policy), Field: field, Entry: name}
 	}
-	v.Source.Chosen = chosen
+	v.Source.Chosen, v.Source.ChosenShared = chosen.File, chosen.Shared
 	return v, ok
 }
 
@@ -438,7 +514,7 @@ func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 	}
 	var out []Value
 	ended := false // rdk's own value holds here, so nothing after it could
-	add := func(name, chosen string, whole bool) {
+	add := func(name string, chosen Source, whole bool) {
 		v, ok := r.fromEntry(i.kind(d), i.entry, name, i.field, typ, chosen)
 		if whole = whole && !ended; !ok && whole {
 			if i.field.RdkDefault != nil { // else the entry has to say it, and v names it
@@ -457,16 +533,16 @@ func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 		slices.Reverse(folders) // the innermost first
 		for _, folder := range folders {
 			if folder == i.folder || strings.HasPrefix(i.folder, folder+"/") {
-				add(namedIn(d, field, folder, i.entry), "", false)
+				add(namedIn(d, field, folder, i.entry), Source{}, false)
 			}
 		}
 	}
 	if name := i.named(d); name != "" {
-		add(name, "", true)
+		add(name, Source{}, true)
 	}
-	if v, ok := r.defaultOf(i.kind(d), i.entry).in(typ); ok {
+	for _, v := range r.defaultsOf(accepted(i.kind(d)), i.entry, typ) {
 		name, _ := v.Value.(string)
-		add(name, v.Source.File, true)
+		add(name, v.Source, true)
 	}
 	if !ended && (i.field.RdkDefault != nil || len(out) == 0) {
 		out = append(out, Value{Value: i.field.RdkDefault})
@@ -509,11 +585,7 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 	defs = slices.Clone(defs)
 	slices.SortStableFunc(defs, func(a, b parse.Definition) int { return cmp.Compare(a.File, b.File) })
 	envs := environmentsOf(defs)
-	entries, ds := readEntries(defs, envs)
-	defaults, more := readDefaults(defs, envs)
-	ds = append(ds, more...)
-	r := rules{entries, defaults}
-	ds = append(ds, r.checkDefaults(defs)...)
+	r, ds := readRules(defs, envs)
 	variables, more := readVariables(defs, envs)
 	ds = append(ds, more...)
 	table := Table{byResource: map[string][]Setting{}, rules: r, variables: variables}
@@ -536,6 +608,96 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 		}
 	}
 	return table, ds
+}
+
+// readRules collects what every policy says, and checks it: the repository's own, and those that its
+// definitions bring from elsewhere.
+func readRules(defs []parse.Definition, envs []naming.Environment) (rules, []diag.Diagnostic) {
+	var r rules
+	var ds, more []diag.Diagnostic
+	var policies []parse.Definition // the shared ones first, so that a name of the repository's own is the one to change
+	sources := slices.Clone(defs)
+	slices.SortStableFunc(sources, func(a, b parse.Definition) int { return cmp.Compare(a.Name, b.Name) })
+	for _, d := range sources {
+		if len(d.Shared) == 0 {
+			continue
+		}
+		policies = append(policies, d.Shared...)
+		var shared defaultValues
+		shared, more = readDefaults(d.Shared, envs)
+		r.shared, ds = append(r.shared, shared), append(ds, more...)
+	}
+	policies = append(policies, defs...)
+	r.entries, more = readEntries(policies, envs)
+	ds = append(ds, more...)
+	r.defaults, more = readDefaults(defs, envs)
+	ds = append(ds, more...)
+	ds = append(ds, r.checkDefaults(policies)...)
+	return r, append(ds, r.checkSources()...)
+}
+
+// CheckShared checks the policies of one source by themselves, as nobody knows which environments a
+// repository that takes them has, or what its own policies say.
+func CheckShared(policies []parse.Definition) []diag.Diagnostic {
+	var r rules
+	var ds, more []diag.Diagnostic
+	r.entries, ds = readEntries(policies, nil)
+	_, more = readDefaults(policies, nil)
+	return append(append(ds, more...), r.checkDefaults(policies)...)
+}
+
+// checkSources checks that no two sources give a default for the same setting and type, unless the
+// repository's own policy does: there is no saying which of the two should hold.
+func (r rules) checkSources() []diag.Diagnostic {
+	about := map[string]map[string]bool{} // the settings, by the kind of policy
+	for _, from := range r.shared {
+		for p, bySetting := range from {
+			if about[p] == nil {
+				about[p] = map[string]bool{}
+			}
+			for setting := range bySetting {
+				about[p][setting] = true
+			}
+		}
+	}
+	var ds []diag.Diagnostic
+	for _, p := range slices.Sorted(maps.Keys(about)) {
+		for _, setting := range slices.Sorted(maps.Keys(about[p])) {
+			var said []string // which sources, in words
+			types := map[string][]string{}
+			files := map[string]string{}
+			for _, typ := range Types {
+				if _, own := r.defaults[p][setting].in(typ); own {
+					continue
+				}
+				values := r.defaultsOf([]string{p}, setting, typ)
+				if len(values) < 2 {
+					continue
+				}
+				var each []string
+				for _, v := range values {
+					each = append(each, v.Source.Shared.says("", v.Source.File))
+				}
+				says := And(each)
+				if types[says] == nil {
+					said = append(said, says)
+				}
+				types[says], files[says] = append(types[says], typ), values[1].Source.File
+			}
+			for _, says := range said {
+				field := "defaults." + setting
+				if p == policy.Alarms {
+					field = setting
+				}
+				ds = append(ds, diag.Diagnostic{
+					Code: diag.CodeDefaultDuplicate, File: files[says], Field: field,
+					Summary: fmt.Sprintf("the default of %s in %s, for the type %s, is given by more than one source: %s", setting, p, And(types[says]), says),
+					Hint:    "say in a policy of this repository's own what holds for " + And(types[says]) + ", or take only one of the sources",
+				})
+			}
+		}
+	}
+	return ds
 }
 
 // checkAsked checks that a policy has each entry that d asks for, and that d does not also
@@ -718,10 +880,47 @@ func And(words []string) string {
 }
 
 func whichHave(envs []string) string {
+	if envs[0] == "" { // see typesFor
+		return "any repository that takes this policy can have"
+	}
 	if len(envs) == 1 {
 		return "the environment " + envs[0] + " has"
 	}
 	return "the environments " + And(envs) + " have"
+}
+
+// typesFor is the environments that an entry of the policy d needs a value for: all there are, or one of
+// each type, with no name, for a shared policy, whose users can have any.
+func typesFor(d parse.Definition, envs []naming.Environment) []naming.Environment {
+	if d.From == (parse.Source{}) {
+		return envs
+	}
+	return everyType()
+}
+
+func everyType() []naming.Environment {
+	var out []naming.Environment
+	for _, typ := range Types {
+		out = append(out, naming.Environment{Type: typ})
+	}
+	return out
+}
+
+// twice is the error for an entry of d that another policy has too.
+func twice(d parse.Definition, at, field, name string, first parse.Definition) diag.Diagnostic {
+	out := diag.Diagnostic{Code: codesOf(field).duplicate, File: d.File, Field: at,
+		Summary: fmt.Sprintf("the %s %q is also defined in %s", field, name, sharedOf(first).path("", first.File)),
+		Hint:    "keep one of the two"}
+	switch {
+	case first.From == d.From:
+	case d.From == (parse.Source{}):
+		out.Summary = fmt.Sprintf("the %s %q is also defined in %s", field, name, sharedOf(first).says("", first.File))
+		out.Hint = "give this one another name: it cannot take the place of a shared one"
+	default:
+		out.Summary = fmt.Sprintf("the %s %q is defined in %s, and also in %s", field, name, sharedOf(d).says("", d.File), sharedOf(first).says("", first.File))
+		out.Hint = "take only one of the two sources, or ask the owner of one to give it another name"
+	}
+	return out
 }
 
 // readEntries collects the entries of every policy, by its kind, the block that has
@@ -730,7 +929,7 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 	out := map[string]map[string]map[string]entry{}
 	var ds []diag.Diagnostic
 	for _, d := range defs {
-		if !policy.Is(d.Kind) || d.Kind == policy.DataClassification { // that one is about no kind: internal/classification reads it
+		if !policy.Is(d.Kind) {
 			continue
 		}
 		if out[d.Kind] == nil {
@@ -741,11 +940,14 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 			if block.Type != schema.MapType || block.Item.Type != schema.ObjectType {
 				continue // name, description, the defaults, and what holds for the whole project
 			}
-			field := entryName(d.Kind, block.Name)
+			field, ok := entryName(d.Kind, block.Name)
+			if !ok {
+				continue // it is not by type of environment, so nothing here is about it
+			}
 			if out[d.Kind][field] == nil {
 				out[d.Kind][field] = map[string]entry{}
 			}
-			more := readBlock(d, block.Name, field, entryFields(d.Kind, field), out[d.Kind][field], envs)
+			more := readBlock(d, block.Name, field, entryFields(d.Kind, field), out[d.Kind][field], typesFor(d, envs))
 			ds = append(ds, more...)
 		}
 	}
@@ -753,19 +955,30 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 }
 
 // entryName is what definitions ask for with an entry of a policy's block: size for sizes,
-// and retention for retention.
-func entryName(policyKind, block string) string {
-	if block == sizesBlock {
-		return size
-	}
+// and retention for retention. It is false for a block whose values are not by type of environment, which
+// is any that the kind that the policy is about does not give it (see policy.New).
+func entryName(policyKind, block string) (string, bool) {
 	if about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
+		if block == sizesBlock {
+			return size, true
+		}
 		for _, f := range about.Schema().EntryFields() {
 			if f.EntriesBlock() == block {
-				return f.EntryBlock()
+				return f.EntryBlock(), true
 			}
 		}
 	}
-	return block
+	return "", false
+}
+
+// defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
+// A policy that is not about a kind of resource has none: what is in it is for its own kind to say.
+func defaultsIn(d parse.Definition) map[string]any {
+	if _, ok := kind.Lookup(strings.TrimPrefix(d.Kind, policy.Prefix)); !ok {
+		return nil
+	}
+	out, _ := d.Attrs["defaults"].(map[string]any)
+	return out
 }
 
 // entryFields is the settings of an entry, as the kind that the policy is about has them.
@@ -790,15 +1003,11 @@ func readBlock(d parse.Definition, block, field string, fields []schema.Field, t
 	byName, _ := d.Attrs[block].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		at := block + "." + name
-		if first, twice := to[name]; twice {
-			ds = append(ds, diag.Diagnostic{
-				Code: codesOf(field).duplicate, File: d.File, Field: at,
-				Summary: fmt.Sprintf("the %s %q is also defined in %s", field, name, first.file),
-				Hint:    "keep one of the two",
-			})
+		if first, ok := to[name]; ok {
+			ds = append(ds, twice(d, at, field, name, first.policy))
 			continue
 		}
-		e := entry{file: d.File, settings: map[string]byType{}}
+		e := entry{policy: d, settings: map[string]byType{}}
 		bySetting, _ := byName[name].(map[string]any)
 		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
 			values, _ := bySetting[setting].(map[string]any)
@@ -808,7 +1017,7 @@ func readBlock(d parse.Definition, block, field string, fields []schema.Field, t
 			}
 			e.settings[setting] = byType{}
 			for key, v := range values {
-				e.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Key: key, Field: field, Entry: name}}
+				e.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Shared: sharedOf(d), Key: key, Field: field, Entry: name}}
 			}
 		}
 		ds = append(ds, checkWhen(d.File, at, fields, e, bySetting, envs)...)
@@ -823,9 +1032,7 @@ func readBlock(d parse.Definition, block, field string, fields []schema.Field, t
 func checkWhen(file, at string, fields []schema.Field, e entry, given map[string]any, envs []naming.Environment) []diag.Diagnostic {
 	in := envs
 	if len(envs) == 0 {
-		for _, typ := range Types {
-			in = append(in, naming.Environment{Type: typ})
-		}
+		in = everyType()
 	}
 	var ds []diag.Diagnostic
 	for _, f := range fields {
@@ -884,7 +1091,7 @@ func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
 		if !policy.Is(d.Kind) {
 			continue
 		}
-		bySetting, _ := d.Attrs["defaults"].(map[string]any)
+		bySetting := defaultsIn(d)
 		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
 			byName, isEntry := r.entries[d.Kind][setting]
 			if !isEntry {
@@ -903,6 +1110,9 @@ func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
 					under = entriesField(k.Schema(), setting).Name
 				}
 				hint := "define it under " + under + ", in this policy or in another"
+				if d.From != (parse.Source{}) {
+					hint += " of the same source"
+				}
 				if len(byName) > 0 {
 					hint = theKnown(about, setting, slices.Sorted(maps.Keys(byName))) + ". Or " + hint
 				}
@@ -920,14 +1130,14 @@ func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
 // readDefaults collects the defaults of every policy, by its kind and the setting. Several
 // policies can each say something of one setting, but not for the same key. What policy.Alarms
 // says of every alarm is here too, though it has no block of defaults.
-func readDefaults(defs []parse.Definition, envs []naming.Environment) (map[string]map[string]byType, []diag.Diagnostic) {
-	out := map[string]map[string]byType{}
+func readDefaults(defs []parse.Definition, envs []naming.Environment) (defaultValues, []diag.Diagnostic) {
+	out := defaultValues{}
 	var ds []diag.Diagnostic
 	for _, d := range defs {
 		if !policy.Is(d.Kind) {
 			continue
 		}
-		bySetting, _ := d.Attrs["defaults"].(map[string]any)
+		bySetting := defaultsIn(d)
 		in := "defaults."
 		if d.Kind == policy.Alarms {
 			send := policy.SendField().Name
@@ -952,7 +1162,7 @@ func readDefaults(defs []parse.Definition, envs []naming.Environment) (map[strin
 					})
 					continue
 				}
-				out[d.Kind][setting][key] = Value{Value: values[key], Source: Source{File: d.File, Key: key}}
+				out[d.Kind][setting][key] = Value{Value: values[key], Source: Source{File: d.File, Shared: sharedOf(d), Key: key}}
 			}
 		}
 	}

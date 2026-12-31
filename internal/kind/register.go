@@ -14,6 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalapi"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaluserpool"
 	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
@@ -57,6 +58,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	externaladdresses.New(),
 	externalapi.New(),
 	externaluserpool.New(),
+	externalpolicies.New(),
 	userpool.New(),
 	deploytests.New(),
 	browsertests.New(),

@@ -92,10 +92,9 @@ mandate — and every resolved value carries provenance: `rdk explain` answers
 "why is this lambda 512 MB here?" exactly (DD-7).
 
 Shared **policy sets** can live outside the repo (corporate standards),
-consumed Go-modules style: explicit semver git tags, vendored by
-`rdk policy update`, hash-locked, verified by apply, never fetched at
-generate time. Corporate sets the floors and ceilings (mandates beat local);
-local fills the middle (defaults lose to local) (DD-16).
+consumed Go-modules style: explicit semver git tags, copied by
+`rdk fetch`, hashed, verified by apply, never fetched at
+generate time. Shared defaults lose to local ones (DD-79).
 
 ### Escape hatches
 
@@ -159,8 +158,7 @@ escape hatches, docs output. Built as a sequence of independently valuable
 PRs — spine first (deterministic generation, managed-dir lifecycle), then
 first resource, connections, pipeline, breadth, hardening. Deferred past v1:
 OpenAPI/GraphQL definition formats, other languages for handlers, other
-clouds/CI, feature flags/selectors, improved-defaults pins, external policy
-sets.
+clouds/CI, feature flags/selectors, improved-defaults pins.
 
 ## Hard lines
 

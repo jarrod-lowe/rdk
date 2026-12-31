@@ -11,22 +11,24 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
+	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
 )
 
 // readFetched reads the copies that rdk fetch keeps of files that are somewhere else, and puts
-// what is in each with its definition, as readDocuments does (DD-48). An apply never gets one, and
+// what is in each with its definition, as readDocuments does (DD-48), and the policies of another
+// repository with the definition that takes them (DD-79). An apply never gets one, and
 // never writes one or deletes one. defs is not modified.
 func readFetched(store repofs.Store, defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) {
 	if ds := settings.CheckOnlyForRdk(defs); len(ds) > 0 {
 		return defs, ds
 	}
-	out := slices.Clone(defs)
-	var ds []diag.Diagnostic
+	out, ds := sharedpolicies.Read(store, defs)
 	for i, d := range out {
 		k, _ := kind.Lookup(d.Kind)
 		f, ok := k.(kind.Fetcher)
@@ -90,10 +92,16 @@ func withUses(defs []parse.Definition) []parse.Definition {
 }
 
 // Unwanted lists the copies that no definition wants, sorted. Each copy is a file in a directory of
-// rdk-fetched/ with the name of a definition: anything else there is the user's.
-func Unwanted(store repofs.Store, defs []parse.Definition) ([]string, error) {
+// rdk-fetched/ with the name of a definition: anything else there is the user's. shared is the files
+// that each definition of external-policies has, by its name.
+func Unwanted(store repofs.Store, defs []parse.Definition, shared func(name string) []string) ([]string, error) {
 	wanted := map[string]bool{}
 	for _, d := range defs {
+		if d.Kind == externalpolicies.Name {
+			for _, file := range shared(d.Name) {
+				wanted[schema.FetchedPath(d.Name, file)] = true
+			}
+		}
 		k, _ := kind.Lookup(d.Kind)
 		if f, ok := k.(kind.Fetcher); ok {
 			for _, want := range f.Fetches(d.Attrs) {
@@ -129,7 +137,7 @@ func Unwanted(store repofs.Store, defs []parse.Definition) ([]string, error) {
 }
 
 func unwantedWarnings(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
-	files, err := Unwanted(store, defs)
+	files, err := Unwanted(store, defs, func(name string) []string { return sharedpolicies.Names(store, name) })
 	if err != nil {
 		return []diag.Diagnostic{{Code: diag.CodeFetchedUnwanted, File: schema.FetchedDir,
 			Summary: fmt.Sprintf("could not look for copies that no definition wants: %v", err),
