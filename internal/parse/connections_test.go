@@ -384,9 +384,9 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		}
 		for _, e := range f.Entry {
 			if w := e.When; w != nil && !slices.ContainsFunc(f.Entry, func(o schema.Field) bool {
-				return o.Name == w.Setting && slices.Contains(o.Choices, w.Is) && o.RdkDefault != nil && o.When == nil
+				return o.Name == w.Setting && slices.Contains(o.Choices, w.Is+w.Not) && (w.Is == "") != (w.Not == "") && o.RdkDefault != nil && o.When == nil
 			}) {
-				bad("its entry's %s counts only for a %s that cannot be %s", e.Name, w.Setting, w.Is)
+				bad("its entry's %s counts only where %s, which cannot be", e.Name, w)
 			}
 			if e.Required && (e.When == nil || e.RdkDefault != nil) {
 				bad("its entry's %s is Required, which is only for a setting with When and no RdkDefault", e.Name)

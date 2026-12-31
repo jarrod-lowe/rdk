@@ -63,7 +63,7 @@ func (Kind) Schema() schema.Kind {
 				Example: "false"},
 			{Name: versionsField, Type: schema.BoolType, OwnDefault: defaultVersions,
 				Description: "Whether the bucket keeps the old version of a file that is replaced or deleted. Default true. " +
-					"Set to false on a bucket that had versions, it only pauses them, as S3 has no way back: those already kept are still removed on time.",
+					"Set to false on a bucket that had versions, it only pauses them, as S3 has no way back: those already kept are still removed on time. S3 refuses it for a bucket that has or had a lock.",
 				Example: "false"},
 			{Name: retentionField, Type: schema.IdentifierType, Entry: retention,
 				Description: "How long files are kept, by a name that a policy of yours defines. The default is a policy's. Without one, files are never removed, and old versions are after 30 days.",
@@ -71,6 +71,10 @@ func (Kind) Schema() schema.Kind {
 			{Name: storageField, Type: schema.IdentifierType, Entry: storage,
 				Description: "Where files are stored, by a name that a policy of yours defines. The default is a policy's, or Intelligent-Tiering. It is for the whole bucket.",
 				Example:     "archive"},
+			{Name: lockField, Type: schema.IdentifierType, Entry: lock,
+				Description: "For how many days a new file cannot be deleted for good, by a name that a policy of yours defines. The default is a policy's, or no lock. " +
+					"It is for the whole bucket, and not for files that are there already. Once a bucket has had a lock, S3 never lets it turn off versions again.",
+				Example: "keep-safe"},
 			{Name: foldersField, Type: schema.MapType,
 				Description: "Folders whose files are removed sooner than the rest of the bucket's. Each is the start of the files' names, without the last slash: mail is for mail/ and not for mailbox/.",
 				Example:     "{ purges: { retention_policy: ninety-days } }",
@@ -135,7 +139,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
 		switch k {
-		case "name", retentionField, storageField, foldersField:
+		case "name", retentionField, storageField, lockField, foldersField:
 		case ServedByField:
 			inputs["cdn_arn"] = fmt.Sprintf("${module.%s.arn}", v)
 		case cors.Field:

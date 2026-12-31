@@ -257,3 +257,15 @@ func TestOneOfSeveralCopiesIsEnoughForReshape(t *testing.T) {
 		t.Errorf("a new row gives %s without %v", event, missing)
 	}
 }
+
+func TestTheSmallestAndLargestNumbersOfDynamoDB(t *testing.T) {
+	const good = "\nreshape: { a: 1 }"
+	for number, ok := range map[string]bool{
+		"1.0e-130": true, "-1.0e-130": true, "9.9e-131": false, "9.9e+125": true, "-9.9e+125": true, "1.0e+126": false,
+	} {
+		_, err := parse(t, "event: e\nrefine: { new: { a: [{ above: "+number+" }] } }"+good)
+		if (err == nil) != ok {
+			t.Errorf("%s: got %v, want accepted = %v", number, err, ok)
+		}
+	}
+}

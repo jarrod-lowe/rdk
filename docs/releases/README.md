@@ -8,6 +8,11 @@ For maintainers (DD-25).
 2. Run it again without the tick. This publishes the tag and the release, and then installs
    the version and tries it.
 
+You can merge pull requests while it runs. It releases the commit that `main` was at when you
+started it, which is the one that it tests, and the rest is for the next release. Only a merge that
+changes `.github/workflows` stops it, as GitHub does not let a workflow release a commit whose workflows
+are not those of `main`. Then nothing is published: start it again.
+
 ## The version
 
 You do not choose it. It is `v<series>.<number>`, such as `v0.2.4`:

@@ -115,7 +115,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true}
+	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true, "aws_apigatewayv2_domain_name": true, "aws_apigatewayv2_api_mapping": true}
 	var want []string
 	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "eventbus", "lambda", "liveupdates", "publishedaddresses", "queue", "s3bucket", "schedule", "secret", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
@@ -742,5 +742,71 @@ func TestPlanSummaryHidesASensitiveRoute(t *testing.T) {
 		}
 		mustContain(t, "summary", out, "made again: `module.news.aws_apigatewayv2_route.old`.")
 		mustNotContain(t, "summary", out, "hunter2")
+	}
+}
+
+// A lock cannot be undone, and with one in compliance mode a wrong number of days cannot be put
+// right. A lock that goes, or gets weaker, leaves new files with less than there was.
+func TestPlanSummaryWarnsOfLocks(t *testing.T) {
+	const (
+		resource  = "module.photos.aws_s3_bucket_object_lock_configuration.this[0]"
+		permanent = "**Warning:** this locks the new files of a bucket, and that is permanent"
+		strict    = "**Warning:** nobody can delete a new file of this bucket for good before its days are over"
+		weaker    = "**Warning:** this locks the new files of a bucket for a shorter time than now, or less strictly, or no longer, or may do so."
+		deleted   = `, {"address": "module.photos.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["delete", "create"], "before": {"bucket": "b"}, "after": {"bucket": "b2"}}}`
+	)
+	lock := func(mode string, days int) string {
+		return fmt.Sprintf(`{"bucket": "b", "rule": [{"default_retention": [{"mode": %q, "days": %d, "years": null, "default_event_hold": []}]}]}`, mode, days)
+	}
+	change := func(action, before, after string) string {
+		return `"actions": ` + action + `, "before": ` + before + `, "after": ` + after
+	}
+	const create, update, gone = `["create"]`, `["update"]`, `["delete"]`
+	for name, c := range map[string]struct {
+		change, more string
+		want         map[string]string // the warnings, with what each ends in
+	}{
+		"new":             {change(create, "null", lock("GOVERNANCE", 1)), "", map[string]string{permanent: " (1 day, governance)."}},
+		"new, and strict": {change(create, "null", lock("COMPLIANCE", 3650)), "", map[string]string{permanent: " (3650 days, compliance).", strict: " (3650 days)."}},
+		"in years":        {change(create, "null", `{"rule": [{"default_retention": [{"mode": "GOVERNANCE", "days": null, "years": 2}]}]}`), "", map[string]string{permanent: " (730 days, governance)."}},
+		// The provider's state has zero days for a lock in years, and not null.
+		"in years, gone":  {change(gone, `{"rule": [{"default_retention": [{"mode": "GOVERNANCE", "days": 0, "years": 2}]}]}`, "null"), "", map[string]string{weaker: " (no lock)."}},
+		"longer":          {change(update, lock("GOVERNANCE", 1), lock("GOVERNANCE", 30)), "", nil},
+		"shorter":         {change(update, lock("GOVERNANCE", 30), lock("GOVERNANCE", 1)), "", map[string]string{weaker: " (from 30 days to 1 day)."}},
+		"now strict":      {change(update, lock("GOVERNANCE", 30), lock("COMPLIANCE", 30)), "", map[string]string{strict: " (30 days)."}},
+		"longer, strict":  {change(update, lock("COMPLIANCE", 30), lock("COMPLIANCE", 300)), "", map[string]string{strict: " (300 days)."}},
+		"shorter, strict": {change(update, lock("COMPLIANCE", 30), lock("COMPLIANCE", 3)), "", map[string]string{weaker: " (from 30 days to 3 days)."}},
+		"less strict": {change(update, lock("COMPLIANCE", 30), lock("GOVERNANCE", 60)), "",
+			map[string]string{weaker: " (from 30 days to 60 days, and from compliance to governance)."}},
+		"removed":         {change(gone, lock("GOVERNANCE", 30), "null"), "", map[string]string{weaker: " (no lock)."}},
+		"rule removed":    {change(update, lock("GOVERNANCE", 30), `{"bucket": "b", "rule": []}`), "", map[string]string{weaker: " (no lock)."}},
+		"with its bucket": {change(gone, lock("GOVERNANCE", 30), "null"), deleted, nil},
+		"on a new bucket": {change(`["delete", "create"]`, lock("GOVERNANCE", 30), lock("GOVERNANCE", 30)), deleted, nil},
+		"forgotten":       {change(`["forget"]`, lock("GOVERNANCE", 30), "null"), "", nil},
+		"not known, new":  {change(create, "null", `{"rule": [{"default_retention": [{"mode": "GOVERNANCE"}]}]}`) + `, "after_unknown": {"rule": [{"default_retention": [{"days": true}]}]}`, "", map[string]string{permanent: " (the plan does not know for how long)."}},
+		"not known":       {change(update, lock("GOVERNANCE", 30), `{"rule": [{"default_retention": [{"mode": "GOVERNANCE"}]}]}`) + `, "after_unknown": {"rule": [{"default_retention": [{"days": true}]}]}`, "", map[string]string{weaker: " (from 30 days, and the plan does not know the new lock)."}},
+		"sensitive":       {change(update, lock("GOVERNANCE", 30), lock("GOVERNANCE", 1)) + `, "before_sensitive": {"rule": true}`, "", map[string]string{weaker: "`" + resource + "`."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSandbox(t, sample())
+			code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+				`{"resource_changes": [{"address": "`+resource+`", "type": "aws_s3_bucket_object_lock_configuration", "change": {`+c.change+`}}`+c.more+`]}`))
+			if code != 0 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+			for _, w := range []string{permanent, strict, weaker} {
+				var line string
+				for _, l := range strings.Split(out, "\n") {
+					if strings.HasPrefix(l, w) {
+						line = l
+					}
+				}
+				ends, want := c.want[w]
+				if (line != "") != want || !strings.HasSuffix(line, ends) || want && !strings.Contains(line, "`"+resource+"`") {
+					t.Errorf("%q\nwant it: %v, with %q", line, want, ends)
+				}
+			}
+			mustNotContain(t, "summary", out, dataWarning)
+		})
 	}
 }

@@ -163,6 +163,8 @@ const (
 	CodePolicyEntryDuplicate        = "policy-entry-duplicate"
 	CodeFolderKeepsLonger           = "folder-keeps-longer"
 	CodeGlacierRemovedEarly         = "glacier-removed-early"
+	CodeLockWithoutVersions         = "lock-without-versions"
+	CodeLockOutlastsRetention       = "lock-outlasts-retention"
 	CodeTableAttributeTwice         = "table-attribute-twice"
 	CodePoolAddress                 = "pool-address"
 	CodePoolScopeUnknown            = "pool-scope-unknown"
@@ -363,7 +365,7 @@ var all = []string{
 	CodeOutsideFileCollision, CodeOutsideFileEdited, CodeOutsideFileStaleEdited, CodeOutsideFileFailed,
 	CodeOutsideFileWritten, CodeOutsideFileRemoved, CodePipelineRemoved, CodeManifestUnreadable, CodeManagedDirChanged, CodeOlderRdk, CodeRdkVersionChanged,
 	CodeProjectRenamed, CodeEnvironmentMoved, CodeMovesUnchecked,
-	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryUnused, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodePoolAddress, CodePoolScopeUnknown, CodePoolTestLoginsPolicy, CodePoolLoginOwnProject, CodePoolLoginUnpublished, CodeTableAttributeTwice, CodeTableNoCeiling, CodeTableProvisioned, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
+	CodeSizeUnknown, CodeSizeWithSetting, CodeSizeIncomplete, CodeSizeDuplicate, CodeDefaultDuplicate, CodePolicyTypeUnknown, CodePolicyEntryUnknown, CodePolicyEntryIncomplete, CodePolicyEntryUnused, CodePolicyEntryDuplicate, CodeFolderKeepsLonger, CodeGlacierRemovedEarly, CodeLockWithoutVersions, CodeLockOutlastsRetention, CodePoolAddress, CodePoolScopeUnknown, CodePoolTestLoginsPolicy, CodePoolLoginOwnProject, CodePoolLoginUnpublished, CodeTableAttributeTwice, CodeTableNoCeiling, CodeTableProvisioned, CodeEnvironmentTypeUnknown, CodeEnvironmentValueMissing, CodeResourceUnknown, CodeEnvironmentUnknown, CodeExplained,
 	CodeDeploymentPathBad, CodeDeploymentPathCase, CodeDeploymentHostUnsupported,
 	CodeDeploymentRegionUnsupported, CodeDeploymentAccountMissing, CodeDeploymentAccountUnused, CodeDeploymentAccountShared,
 	CodeDeploymentEnvironmentMissing, CodeDeploymentEnvironmentUnknown, CodeDeploymentAlarmTopicRegion, CodeDeploymentAlarmTopicMissing,
@@ -404,7 +406,7 @@ var warnings = map[string]bool{
 	CodeDeploymentZoneNone:         true,
 	CodeOrphanedModule:             true, CodeModulesUnreadable: true, CodeModuleOutputsUnchecked: true,
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
-	CodeGlacierRemovedEarly: true, CodeTableProvisioned: true,
+	CodeGlacierRemovedEarly: true, CodeLockOutlastsRetention: true, CodeTableProvisioned: true,
 	CodeFetchedUnwanted: true, CodeFetchOutdated: true, CodeFetchUnchecked: true,
 	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true,
 }

@@ -100,7 +100,7 @@ func byType(settings []schema.Field, required bool, wanted func(schema.Field) bo
 		out = append(out, schema.Field{Name: f.Name, Type: schema.MapType, Required: required, Item: &item,
 			Description: "The value for each type of environment (dev, stage or prod), and " + Default + " for each type that is not listed.",
 			Example:     example})
-		if f.When == nil || !f.Required { // else the example would be of what does nothing
+		if f.When == nil || !f.Required || slices.ContainsFunc(settings, func(o schema.Field) bool { return o.Name == f.When.Setting && f.When.Counts(o.Example) }) { // else the example would be of what does nothing
 			examples = append(examples, f.Name+": "+example)
 		}
 	}

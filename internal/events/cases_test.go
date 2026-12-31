@@ -58,6 +58,7 @@ var cases = []struct {
 	{"ends_with", `PK: [{ ends_with: "001" }]`, true, false},
 	{"ends_with another", `PK: [{ ends_with: "002" }]`, false, false},
 	{"starts_with or a value", `status: [{ starts_with: x }, sent]`, true, false},
+	{"starts_with, and a text that looks like the test when it is printed", `status: ["map[prefix:se]", { starts_with: se }]`, true, false},
 
 	{"not", `status: [{ not: draft }]`, true, false},
 	{"not, and it is", `status: [{ not: sent }]`, false, false},

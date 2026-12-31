@@ -1,0 +1,4 @@
+kind: s3-bucket
+name: mail
+description: Raw email
+lock_policy: strict

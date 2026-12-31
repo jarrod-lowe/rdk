@@ -118,7 +118,7 @@ func checkNumbers(at string, fields map[string]rows.Field) *schema.FieldError {
 				}
 			}
 			for _, n := range numbers {
-				if size, _ := strconv.ParseFloat(n, 64); size > maxWhole || size < -maxWhole || size == maxWhole && n != strconv.Itoa(maxWhole) {
+				if size, _ := strconv.ParseFloat(strings.TrimPrefix(n, "-"), 64); size > maxWhole || size == maxWhole && strings.TrimPrefix(n, "-") != strconv.Itoa(maxWhole) {
 					return testWrong(item, fmt.Sprintf("has a number that is more than %d, and AWS compares none like that", maxWhole), "send it as a text, or test it in the refine of the table's event")
 				}
 			}

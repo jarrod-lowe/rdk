@@ -290,10 +290,11 @@ func valueOf(v any) (value rows.Value, problem string) {
 	case uint64:
 		return number(strconv.FormatUint(v, 10))
 	case float64:
+		// https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Constraints.html
 		switch size := math.Abs(v); {
 		case v == 0:
 			return number("0")
-		case math.IsNaN(v) || size >= 1e125 || size < 1e-129:
+		case math.IsNaN(v) || size >= 1e126 || size < 1e-130:
 			return value, "is a number that DynamoDB can't have"
 		}
 		// The shortest text that is this number, which is what DynamoDB has too: no zeros at the end.

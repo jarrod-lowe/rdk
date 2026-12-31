@@ -1715,8 +1715,10 @@ take messages.
 - **A workflow that is started by hand publishes a release** (`.github/workflows/release.yml`; *amended:* there was to be
   none). It checks that the version is new, runs CI's tests on the commit, and publishes the tag and the release in one
   call, so that neither is there without the other. It then installs the version from Go's proxy and upgrades projects of
-  the last release to it. Before it publishes, it does the same with the commit, as nothing can be corrected afterwards. It releases only the commit that `main`
-  is at, and only if that is not the last release already. The last release is read from the tags, so nothing has to be
+  the last release to it. Before it publishes, it does the same with the commit, as nothing can be corrected afterwards. It releases the commit that `main`
+  was at when it was started, and only if the last release does not have that already. *Amended (2026-12-31):* it stopped if
+  anything was merged while it ran. Now that is left for the next release. It still stops if `.github/workflows` has
+  changed on `main` since, as GitHub refuses a workflow's token such a release, whatever its permissions. The last release is read from the tags, so nothing has to be
   raised by hand in between. The upgrade test in CI may start from an older one, and then the workflow warns.
 - **v0.x promises no more than that.** A version may need a bootstrap or an edit of the definitions.
 - **Pinned defaults (DD-7) are not built, and that is accepted for v0.x.** So an upgrade can change what is deployed. The
@@ -2060,7 +2062,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, and 38 since DD-70). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, and 38 since DD-70). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -2138,7 +2140,7 @@ or both. The design is `docs/superpowers/specs/2026-12-29-bucket-retention-desig
 - **The plan in a pull request warns** when files or old versions would be removed sooner, for any bucket, and when versions would
   be paused. It compares the shortest time of all the rules for each folder. `rdk apply` warns when files leave Glacier Instant
   Retrieval before the 90 days that AWS charges for.
-- **No profile can remove an old version for good.** That is a later step, as are locked files.
+- **No profile can remove an old version for good.** That is a later step, as were locked files (DD-74).
 
 ---
 
@@ -3014,7 +3016,7 @@ pay-as-you-go, which costs US$6 or more a month. Logs of visitors.
 ## DD-55 — Domain names
 
 **Decision (the user's, 2026-12-30).** `kind: dns-zone` holds a domain for each environment, and what uses it asks it for a name. The design is
-`docs/superpowers/specs/2026-12-30-domain-names-design.md`. A user pool is the first that can ask.
+`docs/superpowers/specs/2026-12-30-domain-names-design.md`. A user pool is the first that can ask, and an API the second (DD-69).
 
 - **A name is a connection, and a domain is a value of the deployment.** The definition says `login`. The deployment file says what the zone is, in
   `dns_zones`, as a domain belongs to one copy of the project (DD-19).
@@ -3768,6 +3770,41 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 
 ---
 
+## DD-74 — A bucket can lock its new files
+
+**Decision (the user's, 2026-12-31).** A policy can lock every new file of a bucket for a number of days, with S3 Object Lock. By default no bucket has a lock. The design is
+`docs/superpowers/specs/2026-12-31-locked-files-design.md`.
+
+**Why.** Versions bring back a file that was replaced or deleted, but whoever may delete a version can delete all of them. The deploy role could, and so could a script that was wrong.
+
+- **`lock` in a `policy/s3-bucket` has a `mode` and `days`**, by type of environment, and a bucket picks an entry with `lock_policy`, as for retention (DD-36).
+- **"Disabled" is a mode, and the default policy** (the user's). So `rdk explain` says it, a bucket can opt out of a project's default, and one type of environment can go without.
+- **`days` without a mode that locks is an error**, as is a mode that locks without `days`. Someone who forgot the mode would think that their files are locked. In the schema, `When` can now say `Not` as well as `Is`.
+- **The modes are S3's own, and nothing says who may bypass one.** Names for that were tried and dropped (the user's). S3 only sees a permission, and knows no administrators. The bucket's policy could refuse
+  the bypass to everyone, but whoever has every permission can change that policy.
+- **The deploy role never gets `s3:BypassGovernanceRetention`**, whatever a definition asks for. It had it, with the rest of `s3:*` on the project's buckets. So `RolesVersion` went up.
+- **A function cannot bypass a lock either.** The permissions boundary allows it neither that nor to delete a version.
+- **The lock is for the whole bucket**, as S3 has no default for a folder. Files that are there already get none.
+- **A bucket with a lock and no versions is refused.** S3 cannot do it.
+- **rdk warns, and does not refuse, where old versions should go before the lock ends.** S3 keeps them until then. Nothing is lost, but the retention does not say how long they really stay.
+- **The plan in a pull request warns** of a new lock, which is permanent, of compliance mode with its days, and of a lock that goes or gets weaker.
+- **A bucket in use gets the lock in place**, and what uses the bucket waits for it.
+
+**Not chosen.** A lock in the retention's entries: a folder has those too, and cannot have a lock. Event holds and legal holds, or a lock for one file: nobody has asked for one.
+
+**Residual risk / still open.**
+
+- **The S3 console asks for the bypass by itself.** So in governance mode, someone with every permission can delete locked files there as if there were no lock. Compliance mode stops that.
+- **A wrong number of days in compliance mode cannot be put right** for a file that has it.
+- **`versions: false` after a lock was removed** is not caught by `rdk apply`, which does not know what was deployed. S3 refuses it, and the deployment fails.
+- **Letting one function delete locked files** is a later step. It cannot work in compliance mode.
+- **An upload without a checksum is refused** once a bucket has a lock (seen in AWS, with signed links, for a whole file and for a part). So a link that was signed without one stops
+  working. rdk signs no links, so all it can do is say so, in the plan and in the README.
+- **Tested in AWS on 31 December 2026,** with a lock of one day: adding it to a bucket in use, both modes, the refusals, upload links, and turning it off again. Not tested: a lock of more than two days, a
+  file after its lock has ended, and the S3 console.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |
@@ -3800,7 +3837,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — An unprotected main (new) | DD-26: a ruleset made by `github.sh`, with one required check that sums up the pipeline |
 | — Everything left behind by a new name (new) | DD-27: `rdk apply` refuses a new project name, account, region or state prefix without `--allow-renames` |
 | — Names of the types (new) | DD-28: `dev`, `stage` and `prod`; the pipeline stops at any other |
-| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain`; DD-36: a kind of policy for each kind, and named retention and storage for buckets |
+| — A value that differs between environments (new) | DD-29: named sizes in a `kind: policy/lambda`, by type of environment; DD-30: defaults for what a definition leaves out; DD-31: `rdk explain`; DD-36: a kind of policy for each kind, and named retention and storage for buckets; DD-74: and named locks |
 | — A function's own values by environment (new) | DD-38: in the definition, by type of environment, and for a function's `variables` only |
 | — Injected file handling (new) | DD-18: all FS access via `internal/repofs` (os.Root-rooted, injected, faked); centralizes security/determinism/atomicity |
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; DD-51: or of what its path names; residual: a role that names another account, code that means to get round it, and direct invocation |
@@ -3822,6 +3859,41 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — An API that does not say what it takes and gives (new) | DD-50 and DD-53: the check of its document asks for it, with a limit for each part of a request; residual: vacuum's rules skip calls of any method |
 | — A secret with copies in the repository and the state (new) | DD-61: rdk makes it empty, a person sets it, and only connected functions read it; residual: what the code does with it |
 | All faults #1–#12 now have a decision | #12 traceability solved; broader AI-friendly output remains cross-cutting |
+
+---
+
+## DD-69 — Names for APIs
+
+**Decision (the user's, 2026-12-30).** An `http-api` can ask a `dns-zone` (DD-55) for one name, such as `api.example.com`. The design is
+`docs/superpowers/specs/2026-12-30-api-names-design.md`.
+
+- **AWS's own address stays open** beside the name, and there is no setting for it. Both have the same checks, limits and log, so closing it would protect
+  little. It would break functions, other projects until they are deployed again, and pages that have the old address.
+- **A function gets AWS's address, and the tests and other projects get the name.** A function that answers an API and also calls it cannot wait for the
+  API's name, as Terraform would have a cycle. Tests use the name so that a deployment shows that it works.
+- **One name for each API, and the whole host.** With a path before the calls, the document would no longer say where they are.
+- **Changing or removing a name warns, and does not stop.** Nothing is lost for good, unlike a login name, which takes people's passkeys with it.
+- **`bootstrap.sh` makes the role that API Gateway needs in the account**, `AWSServiceRoleForAPIGateway`, if it is missing and an API has a name there. It shows the
+  role and asks. So the pipeline may not make service-linked roles. Nothing deletes it, as every project of the account shares it.
+- **The apply role is held to the tags of a name**, as for an API, and not to a list of names. AWS's request that makes one has no name in its ARN.
+  For that request AWS shows only the tags in it, and not as the new name's own (measured), so it has a statement of its own (`CreateApiNames`).
+- **Nothing needs an A record above the name.** Only Cognito asks for that.
+- **The tests after a deployment wait for a new name**, for up to two minutes: while DNS has none, or a server of API Gateway still shows its own certificate (measured). Only then was
+  nothing sent, so no other error is tried again.
+- **The log says which host was called** (`domainName`), to show who still uses the other address.
+
+**Not chosen.** An API mapping with a path. Routing rules, which send requests to REST APIs only. A TLS policy with post-quantum keys, which AWS has for REST
+APIs only. The name in functions' variables.
+
+**Residual risk / still open.**
+
+- **The live test in AWS passed** on 2026-12-31, in both types of zone, with the roles as they are here. It found three faults. Two are corrected: the leave to make a name, and the tests' client, whose
+  second try was tested here and not in AWS. The third is the next point. The design has the numbers.
+- **IPv4 only**, until the zone's module makes AAAA records.
+- **A deployment that is cancelled while AWS makes a mapping can leave one that Terraform does not know.** The next then fails with `ApiMapping key already exists for this domain name`
+  (measured). Taking the name out of the definition and deploying, and then putting it back, puts that right with the pipeline's own role (measured). `docs/errors.md` has it.
+- **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.
+- **AWS makes, changes or deletes one name every 30 seconds in an account.** Several in one deployment rely on the provider's retries.
 
 ---
 
