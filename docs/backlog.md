@@ -566,7 +566,7 @@ For a queue in custom Terraform, or a change to the kind:
 
 - **What the live test left out:** a pipeline in GitHub, a login with a passkey, `dns-roles.sh` a second time after a name has gone, and CloudTrail in the
   zone's account.
-- **`managed` zones (part 2)**, which `bootstrap.sh` makes.
+- **More for the zones that `bootstrap.sh` makes** (`managed`, DD-77). A person sets the NS record above one, and deletes one that nothing uses. An existing zone can't become rdk's own.
 - **More for the names of APIs.** They have [a list of their own](#b28-names-for-apis-what-is-left) below.
 - **Taking a name off a CDN without a failed deployment.** AWS holds the certificate for longer than the 20 minutes that Terraform's provider waits, so this waits for
   [the provider](https://github.com/hashicorp/terraform-provider-aws/issues/5307).

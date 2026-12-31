@@ -5,7 +5,8 @@ const zonesReadme = `
 ## Domain names
 
 The deployment file says, for each environment, in which zone its names are (` + "`dns_zones`" + `). Its JSON has
-the full names. No role of the pipeline makes, changes or deletes a zone, and neither does a script here.
+the full names. No role of the pipeline makes, changes or deletes a zone. ` + "`bootstrap.sh`" + ` makes those of the
+type ` + "`managed`" + `, and never deletes one.
 
 **Before a name for login pages can be deployed,** the name above it needs an A record: ` + "`example.com`" + `, for
 ` + "`login.example.com`" + `. Cognito refuses the name without one. If a CDN of the same project has the name above, from the
@@ -46,6 +47,23 @@ Then give these two parameters, with a comma between several:
 - ` + "`DnsZoneIds`" + `: ` + "`<the definition's name>=<id>`" + `. The pipeline reads the id there.
 
 Or put ` + "`zone_id`" + ` in the deployment file: then the JSON has both.
+
+### A zone that rdk makes (` + "`managed`" + `)
+
+` + "`bootstrap.sh`" + ` makes the zone in this account, with a stack of its own, ` + "`<project>-zone-<domain>-<8 characters>`" + `. It asks first. Then it
+prints the name servers that whoever has the zone above it has to put in an NS record there, and it prints them on each run
+until that is done. A deployment that would make a certificate stops until then.
+
+- The stack is in the Region of the first environment that needed the zone. All environments of this account with that domain share it.
+- The zone stays if the stack is deleted. Don't delete the stack: only that says for certain that the zone is this project's, and without
+  it ` + "`bootstrap.sh`" + ` stops.
+- If a public zone of that name is there already and rdk didn't make it, the script stops. Find out whose it is.
+- The script needs to read, make and tag zones, and ` + "`ec2:DescribeVpcs`" + `, which AWS lists for making one.
+
+If you deploy in another way, make the zone yourself, and use the type ` + "`route53`" + `.
+
+**When you remove this repository,** its zones stay, at US$0.50 a month each. Find out what else uses them, such as email. Take away
+the NS record above a zone before you delete it, or somebody else may be able to take over the name.
 
 ### A zone that is reached through roles (` + "`by-role`" + `)
 

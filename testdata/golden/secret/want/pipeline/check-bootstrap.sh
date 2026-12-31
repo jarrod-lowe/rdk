@@ -224,7 +224,7 @@ names=$(printf '%s' "$stack_json" | jq -r --arg e "$name" --slurpfile d "$deploy
   ([.Stacks[0].Parameters[]? | {(.ParameterKey): .ParameterValue}] | add // {}) as $have
   | ($d[0].environments[$e].dns_zones // {} | to_entries) as $all
   | [$all[] | select(.value.type != "none") | .value] as $zones
-  | [$zones[] | select(.type == "route53") | .names[]] as $own
+  | [$zones[] | select(.type | IN("route53", "managed")) | .names[]] as $own
   | [$zones[] | select(.type == "by-role")] as $far
   # How the pattern of the record that proves a name begins. bootstrap.sh has the same.
   | ("_" + "?" * 32 + ".") as $proof

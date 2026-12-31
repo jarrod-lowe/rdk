@@ -34,13 +34,15 @@ def dns_role: type == "string" and test("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-
 # What is wrong with one zone, or nothing.
 def zone_problem:
   if type != "object" or ([.domain, .zone_id, .read_role, .write_role] | any(type != "string")) or (.names | type != "object") or (.need_address_above | type != "array") then "is not well formed"
-  elif (.type | IN("route53", "by-role", "none") | not) then "has a type that this rdk does not know"
+  elif (.type | IN("route53", "managed", "by-role", "none") | not) then "has a type that this rdk does not know"
   elif (.zone_id | test("^(Z[A-Z0-9]{1,31})?\\z") | not) then "has a malformed zone_id"
   elif .type == "none" then (if .names != {} then "has names, and is of the type none" else empty end)
   elif (.domain | dns_name | not) then "has a malformed domain"
   elif .type == "by-role" and ([.read_role, .write_role] | all(dns_role) | not) then "has a missing or malformed role"
   elif .type == "by-role" and .read_role == .write_role then "has the same role for reading and writing"
   elif ([.names[], .need_address_above[]] | all(dns_name) | not) then "has a malformed name"
+  elif .type == "managed" and .zone_id != "" then "has a zone_id, and is of the type managed"
+  elif .type == "managed" and (.domain as $in | .names | any(. != $in and (endswith("." + $in) | not))) then "has a name that is not in its domain"
   else empty end;
 # Where the record is that proves a name to AWS: 32 characters of its choice, and the name.
 def proof_name: "` + ProofPrefix + `" + .;
@@ -50,7 +52,7 @@ def zone_parameters:
   (.region | if startswith("us-gov-") then "aws-us-gov" elif startswith("cn-") then "aws-cn" else "aws" end) as $partition
   | ("arn:" + $partition + ":iam::000000000000:role/none") as $nobody
   | [zones[] | .value | select(.type != "none")] as $zones
-  | [$zones[] | select(.type == "route53") | .names[]] as $own
+  | [$zones[] | select(.type | IN("route53", "managed")) | .names[]] as $own
   | {
       CertificateNames: ([$zones[] | .names[]] | listed("none.invalid")),
       DnsNames: ($own | listed("none.invalid")),
@@ -79,30 +81,60 @@ ask_dns() {
   DNS_ANSWER=$(printf '%s\n' "$out" | awk -v type="$2" '!/^;/ && $4 == type { sub(/\.$/, "", $5); print tolower($5) }' | LC_ALL=C sort -u)
 }
 
+# zones_called REGION NAME: sets ZONE_IDS to the public Route 53 zones of this account with exactly that
+# name, with a space between two.
+zones_called() {
+  local out
+  out=$(aws route53 list-hosted-zones-by-name --region "$1" --dns-name "$2" --no-paginate --output json) ||
+    die "cannot look for the Route 53 zone $2"
+  ZONE_IDS=$(printf '%s' "$out" | jq -er --arg n "$2." '[.HostedZones[] | select(.Name == $n and (.Config.PrivateZone | not)) | .Id | sub("^/hostedzone/"; "")] | join(" ")') ||
+    die "unexpected output from the AWS CLI when it looked for the Route 53 zone $2"
+}
+
+# NEW_ZONES is the zones that bootstrap.sh is about to make, as a line each with the name and what stands
+# for the id.
+NEW_ZONES=
+
+# new_zone NAME ID: sets ZONE_ID and ZONE_NAME if one of NEW_ZONES has that name or that id (- is none),
+# and is false if not.
+new_zone() {
+  local name id
+  while read -r name id; do
+    [ -n "$name" ] || continue
+    if [ "$name" = "$1" ] || [ "$id" = "$2" ]; then
+      ZONE_NAME=$name
+      ZONE_ID=$id
+      ZONE_SERVERS=
+      return 0
+    fi
+  done <<<"$NEW_ZONES"
+  return 1
+}
+
 # find_zone REGION DOMAIN ID WHERE: sets ZONE_ID, ZONE_NAME and ZONE_SERVERS (one a line) to
 # the public Route 53 zone of this account that the domain is in. That is the zone with the ID,
 # or for - the one with the longest name that the domain equals or is under. WHERE is what to
-# correct if there is none.
+# correct if there is none. One of NEW_ZONES counts too, and has no servers yet.
 find_zone() {
-  local region=$1 domain=$2 id=$3 where=$4 name out ids
+  local region=$1 domain=$2 id=$3 where=$4 name out
   if [ "$id" = - ]; then
     name=$domain
     while :; do
       case $name in
         *.*) ;;
-        *) die "this account has no public Route 53 zone for $domain. If the zone is in another account, its type is by-role. If it has yet to be made, make it first, and point its parent at it. Otherwise correct $where" ;;
+        *) die "this account has no public Route 53 zone for $domain. If the zone is in another account, its type is by-role. If it has yet to be made, the type managed makes it. Otherwise correct $where" ;;
       esac
-      out=$(aws route53 list-hosted-zones-by-name --region "$region" --dns-name "$name" --no-paginate --output json) ||
-        die "cannot look for the Route 53 zone $name"
-      ids=$(printf '%s' "$out" | jq -er --arg n "$name." '[.HostedZones[] | select(.Name == $n and (.Config.PrivateZone | not)) | .Id | sub("^/hostedzone/"; "")] | join(" ")') ||
-        die "unexpected output from the AWS CLI when it looked for the Route 53 zone $name"
-      case $ids in
+      ! new_zone "$name" - || return 0
+      zones_called "$region" "$name"
+      case $ZONE_IDS in
         "") name=${name#*.} ;;
-        *" "*) die "this account has more than one public Route 53 zone called $name: $ids. Find out which one the internet uses, and put its id in zone_id in $where" ;;
+        *" "*) die "this account has more than one public Route 53 zone called $name: $ZONE_IDS. Find out which one the internet uses, and put its id in zone_id in $where" ;;
         *) break ;;
       esac
     done
-    id=$ids
+    id=$ZONE_IDS
+  elif new_zone - "$id"; then
+    return 0
   fi
   out=$(aws route53 get-hosted-zone --region "$region" --id "$id" --output json) || die "cannot read the Route 53 zone $id"
   out=$(printf '%s' "$out" | jq -er '[(.HostedZone.Name | rtrimstr(".")), (.HostedZone.Config.PrivateZone | tostring), ((.DelegationSet.NameServers // [])[] | rtrimstr(".") | ascii_downcase)] | join("\n")') ||
@@ -260,14 +292,26 @@ check_names() {
     if [ "$names" = - ]; then
       names=
     fi
-    if [ "$type" = route53 ]; then
+    if [ "$type" != by-role ]; then
       if [ -z "$names" ]; then
         log "  $zone: nothing has a name in $domain, so nothing is allowed there"
         continue
       fi
+      if [ "$type" = managed ]; then
+        managed_zone "$domain"
+        id=$ZONE_ID
+      fi
       find_zone "$region" "$domain" "$id" "dns_zones.$zone of environment $env in rdk/deployments/$DEPLOYMENT.yaml"
-      log "  $zone: the Route 53 zone $ZONE_NAME ($ZONE_ID) of this account"
-      check_internet_uses_zone
+      if new_zone - "$ZONE_ID"; then
+        log "  $zone: the Route 53 zone $ZONE_NAME, which this run makes"
+      else
+        log "  $zone: the Route 53 zone $ZONE_NAME ($ZONE_ID) of this account"
+        # Of its own zones, the script says at the end what is missing: they can wait for that.
+        case " ${MANAGED[*]-} " in
+          *" $ZONE_ID "*) ;;
+          *) check_internet_uses_zone ;;
+        esac
+      fi
       arns="${arns:+$arns,}arn:$partition:route53:::hostedzone/$ZONE_ID"
       ids="${ids:+$ids,}$zone=$ZONE_ID"
     else
@@ -281,7 +325,7 @@ check_names() {
     for name in $names; do
       log "    name: $name"
       check_parent "$name" "$needy"
-      if [ "$type" = route53 ] && ! printf '%s' "$have" | jq -e --arg n "$name" 'any(.[]; .ParameterKey == "DnsNames" and (.ParameterValue | split(",") | index([$n])))' >/dev/null; then
+      if [ "$type" != by-role ] && ! new_zone - "$ZONE_ID" && ! printf '%s' "$have" | jq -e --arg n "$name" 'any(.[]; .ParameterKey == "DnsNames" and (.ParameterValue | split(",") | index([$n])))' >/dev/null; then
         warn_of_record "$region" "$name"
       fi
     done
@@ -322,6 +366,9 @@ check_names() {
   changes=$(jq -cn --argjson have "$have" --slurpfile want "$file" "$NAMES_CHANGE") || die "cannot compare the domain names of environment $env"
   new=$(printf '%s' "$changes" | jq -r '.new[] | "  + " + .')
   gone=$(printf '%s' "$changes" | jq -r '.gone[] | "  - " + .')
+  while read -r name id; do
+    [ -z "$name" ] || new=${new//arn:$partition:route53:::hostedzone\/$id/the new zone $name}
+  done <<<"$NEW_ZONES"
   if [ -z "$new" ] && [ -z "$gone" ]; then
     [ -z "$rows" ] || log "  These are as deployed."
     return 0

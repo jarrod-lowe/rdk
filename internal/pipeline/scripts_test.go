@@ -30,6 +30,9 @@ case "$*" in
 *"sts assume-role"*)
   if [ -n "${FAKE_ASSUME:-}" ]; then echo 'An error occurred (AccessDenied) when calling the AssumeRole operation: not authorized to perform: sts:AssumeRole' >&2; exit 254; fi
   for a in "$@"; do case $a in arn:*) echo "{\"AccessKeyId\": \"id\", \"SecretAccessKey\": \"hunter2\", \"SessionToken\": \"$a\"}" ;; esac; done ;;
+*"route53 get-hosted-zone "*)
+  if [ -z "${FAKE_ZONE:-}" ]; then echo 'An error occurred (AccessDenied) when calling the GetHostedZone operation: no' >&2; exit 254; fi
+  printf '{"HostedZone": {"Name": "%s."}, "DelegationSet": {"NameServers": ["ns-1.example.org", "NS-2.example.org."]}}\n' "$FAKE_ZONE" ;;
 *list-resource-record-sets*)
   if [ -n "${FAKE_RECORDS_ERR:-}" ]; then echo 'An error occurred (AccessDenied) when calling the ListResourceRecordSets operation: no' >&2; exit 254; fi
   cat "$FAKE_RECORDS" ;;
@@ -74,15 +77,20 @@ case "$*" in
 esac
 `
 
-// fakeDig knows the A records in FAKE_DNS, as "<name> <address>" on each line, and without that
-// nobody answers.
+// fakeDig knows the A records in FAKE_DNS, as "<name> <address>" on each line, and the name servers
+// in FAKE_NS, as "<name> <server>". Without the file, nobody answers. A question to a server, which
+// the scripts ask of the zone above, is answered as such a server does: under the authority.
 const fakeDig = `#!/bin/sh
 echo "dig $*" >> "$CALLS"
-if [ -z "${FAKE_DNS:-}" ]; then echo ";; no servers could be reached"; exit 9; fi
-name=${6%.}
-found=$(sed -n "s/^$name //p" "$FAKE_DNS")
+for type in "$@"; do name=${last:-}; last=$type; done
+name=${name%.}
+file=${FAKE_DNS:-}
+[ "$type" = A ] || file=${FAKE_NS:-}
+if [ -z "$file" ]; then echo ";; no servers could be reached"; exit 9; fi
+found=$(sed -n "s/^$name //p" "$file")
 if [ -n "$found" ]; then
-  printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\n%s.\t60\tIN\tA\t%s\n' "$name" "$found"
+  echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1'
+  for value in $found; do printf '%s.\t60\tIN\t%s\t%s\n' "$name" "$type" "$value"; done
 else
   echo ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 1'
 fi

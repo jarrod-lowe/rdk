@@ -657,7 +657,7 @@ write_deployment_vars() {
     if [ "$id" = - ]; then
       id=
       case $type in
-        route53) zone_id_from_roles_stack "$1" "$zone" "$names" ;;
+        route53 | managed) zone_id_from_roles_stack "$1" "$zone" "$names" ;;
         by-role)
           read_dns_roles_stack "$1" "$zone" "$read_role" "$role"
           zone_id_found=$(printf '%s' "$dns_stack_json" | jq -r '[.Stacks[0].Parameters[]? | select(.ParameterKey == "ZoneId") | .ParameterValue][0] // ""')
@@ -818,7 +818,7 @@ deployment_shape_bad() {
         | "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_/-]+\\z" as $role
         | type != "object" or (.names | type) != "object" or bad(.zone_id; "^(Z[A-Z0-9]{1,31})?\\z")
           or (if .type == "none" then .names != {}
-              elif .type == "route53" or .type == "by-role" then
+              elif .type | IN("route53", "managed", "by-role") then
                 bad(.domain; $name) or any(.names[]; bad(.; $name))
                 or (.type == "by-role" and (bad(.read_role; $role) or bad(.write_role; $role) or .read_role == .write_role))
               else true end);
