@@ -137,13 +137,15 @@ func providerMirror(t *testing.T, tf string) string {
 // in the part that has the slow tests of other packages. Go runs four tests of a package at once
 // in CI, and starts them in no order: with its two halves and two more, none of them waits.
 var slowTests = map[int][]string{
-	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson", "TestADashboardThroughItsProjectsChanges", "TestASecretThroughItsChanges", "TestANameForACDNComesAndGoes", "TestANameAndThePlanOfACDNChangeTogether"},
-	2: {"TestAStoppedQueueStaysStopped", "TestAFunctionGetsItsVariablesInOneApply", "TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline", "TestALoginNameComesAndGoes", "TestANameForAnAPIComesAndGoes", "TestALoginNameLeavesAnotherAccountsZone", "TestOpenCallsComeAndGo"},
-	3: {"TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAValueThatMovesToAPolicyHasNothingToChange", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestACDNThroughItsChanges", "TestWebPagesComeAndGo", "TestLiveUpdatesEndToEnd", "TestASiteAndItsLoginNameStartTogether"},
+	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson", "TestADashboardThroughItsProjectsChanges", "TestASecretThroughItsChanges", "TestANameForACDNComesAndGoes"},
+	2: {"TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline", "TestALoginNameComesAndGoes", "TestANameForAnAPIComesAndGoes"},
+	3: {"TestAStoppedQueueStaysStopped", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestWebPagesComeAndGo", "TestLiveUpdatesEndToEnd"},
 	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
+	5: {"TestAFunctionGetsItsVariablesInOneApply", "TestALoginNameLeavesAnotherAccountsZone", "TestANameAndThePlanOfACDNChangeTogether"},
+	6: {"TestAValueThatMovesToAPolicyHasNothingToChange", "TestASiteAndItsLoginNameStartTogether", "TestACDNThroughItsChanges", "TestOpenCallsComeAndGo"},
 }
 
-var otherTests = []int{1, 2, 3}
+var otherTests = []int{1, 2, 3, 5, 6}
 
 func TestMain(m *testing.M) {
 	code := testkit.Main(m, otherTests, slowTests)

@@ -7,4 +7,4 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/testkit"
 )
 
-func TestMain(m *testing.M) { os.Exit(testkit.Main(m, []int{4}, nil)) }
+func TestMain(m *testing.M) { os.Exit(testkit.Main(m, []int{6}, nil)) }

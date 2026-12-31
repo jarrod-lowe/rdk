@@ -192,6 +192,25 @@ func TestTextOfTheDocumentIsQuoted(t *testing.T) {
 	}
 }
 
+// Nothing in the text ends the quotes around it, also where the text is cut.
+func TestTextStaysInItsQuotes(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{``, `""`},
+		{`a"b\c`, `"a\"b\\c"`},
+		{strings.Repeat("y", 80), `"` + strings.Repeat("y", 80) + `"`},
+		{strings.Repeat("y", 81), `"` + strings.Repeat("y", 80) + `..."`},
+		{strings.Repeat("y", 79) + `"z`, `"` + strings.Repeat("y", 79) + `..."`},
+		{strings.Repeat(`"`, 50), `"` + strings.Repeat(`\"`, 40) + `..."`},
+	} {
+		if got := quote(c.in); got != c.want {
+			t.Errorf("quote(%q) = %s, want %s", c.in, got, c.want)
+		}
+		if got := short(c.in); got != c.want[1:len(c.want)-1] {
+			t.Errorf("short(%q) = %s", c.in, got)
+		}
+	}
+}
+
 // Schemas that use each other twice make a tree far larger than the document.
 func TestALargeTreeTakesNoTime(t *testing.T) {
 	doc := func(loop int) []byte {

@@ -3975,6 +3975,8 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 - **The tests after a deployment wait for a new name**, for up to two minutes: while DNS has none, or a server of API Gateway still shows its own certificate (measured). Only then was
   nothing sent, so no other error is tried again.
 - **The log says which host was called** (`domainName`), to show who still uses the other address.
+- **A name answers over IPv4 and IPv6** (2026-12-31): it is `dualstack`, with an AAAA record beside the A one. A live name changes in place. AWS's own address stays with IPv4, as AWS lets the
+  two differ and nobody asked for more there. A login name has only an A record: AWS documents no IPv6 for Cognito's domains.
 
 **Not chosen.** An API mapping with a path. Routing rules, which send requests to REST APIs only. A TLS policy with post-quantum keys, which AWS has for REST
 APIs only. The name in functions' variables.
@@ -3983,7 +3985,6 @@ APIs only. The name in functions' variables.
 
 - **The live test in AWS passed** on 2026-12-31, in both types of zone, with the roles as they are here. It found three faults. Two are corrected: the leave to make a name, and the tests' client, whose
   second try was tested here and not in AWS. The third is the next point. The design has the numbers.
-- **IPv4 only**, until the zone's module makes AAAA records for APIs too. It does for CDNs (DD-66).
 - **A deployment that is cancelled while AWS makes a mapping can leave one that Terraform does not know.** The next then fails with `ApiMapping key already exists for this domain name`
   (measured). Taking the name out of the definition and deploying, and then putting it back, puts that right with the pipeline's own role (measured). `docs/errors.md` has it.
 - **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.
@@ -4061,6 +4062,30 @@ schedule, which cost more to look after and go back only to the moments when the
 
 - **IAM cannot tell turning backups on from turning them off.** So merged Terraform can turn them off, and only the warning and the review stand before that.
 - **AWS keeps the last state of a deleted table for 35 days, even if the policy says fewer.** Only a table whose backups are off when it is deleted leaves nothing. The README says so, for projects that promise to erase data sooner.
-- **A project cannot move to the restored table yet.** Terraform knows only the old one.
+- **A project can go on with a restored table only under the old name** (DD-76).
 - **The backups are in the same account and Region as the table,** and go with the account.
 - **A live test passed on 31 December 2026**, with the real deploy roles: the README's steps brought back rows, and a deleted table. Not tried: a provisioned table, a large one, and a deployment through GitHub.
+
+## DD-76 — A restored table takes the old one's name
+
+**Decision (the user's, 2026-12-31).** There is no setting for which copy of a table is in use. If a whole table has to be put back, an administrator replaces it with the good copy under the same name, by steps in the README, and the next
+deployment does the rest.
+
+**Why.** Restoring "isn't a function of definition of infrastructure or code" (the user). The definition says that the project has a table, and that is as true after a restore as before it. Terraform knows a table by its name, so it
+takes the restored one for the old one, puts its settings back, and connects its events again.
+
+- **Both tables are backed up first,** as AWS cannot rename a table, so the damaged one has to go before the good one can have its name. Its backup is the way back, and stays until somebody deletes it.
+- **The administrator turns on two things,** the tags and deletion protection. The apply role goes by the tags, and AWS refuses deletion protection and a stream in one change, which is what Terraform would ask for.
+- **Functions are stopped with a limit of 0 on how many run at once.** rdk sets no such limit, so the next deployment takes it away.
+
+**Not chosen.** A setting in the deployment file, with the table in use and those to keep. It worked against a stand-in for DynamoDB, and would keep the old table and avoid the gap. But it puts an operation in the definitions, and every
+project would carry it for something that few ever do.
+
+**Residual risk / still open.**
+
+- **The table is gone while AWS restores it,** which is minutes for a few rows and can be hours for a large one.
+- **A deployment halfway makes an empty table with the name.** Only the README says to wait. The restore then fails, as the name is taken, and the backups are still there.
+- **The table's history starts again.** Before that there are only the backups.
+- **Tried in AWS on 31 December 2026,** with the README's commands, on a table of 21 rows that sends events to a bus: to the good copy, and back to the damaged one. The table was gone for some 3.5 minutes each time. The
+  deployment changed it in place, connected its events again and started the stopped function, and the next plan was empty. An event sent just after it took more than 40 seconds to arrive. The deployment ran from a computer as an
+  administrator. Not tried: rdk's own roles, the pipeline, a large or a provisioned table, and a queue's trigger.
