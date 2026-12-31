@@ -3551,9 +3551,10 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **The plan role reads the settings** of the same buses and subscribers. No setting shows an event.
 - **The boundary lets a role read the streams of the environment's tables, and send to its buses.** Only a policy of the role's own gives it either, and
   only the relay's has one.
-- **The boundary has 5,395 of 6,144 characters** at the longest names, where it had 5,011, so a repository's own `access` has 749 left. To save room, the actions that
-  have no resource to name share a statement, and so do queues and buses. That allows the same. `roles.yaml` has 50,712 bytes, where it had 46,709, and CloudFormation
-  takes 1 MB (DD-68).
+- **The boundary has 4,632 of 6,144 characters** at the longest names, where it had 5,011, so a repository's own `access` has 1,512 left, where it had 1,133. With events it would have been 5,395, which
+  left too little. So what asks for the environment's own tags and nothing else is one statement now, `UseOwnTagged`: tables, queues, buses, functions, models and login tests. The actions that have no resource
+  to name share one too. That allows the same, as an action of one service matches no ARN of another. A test holds it to one kind of ARN for each service, and compares it with a statement for each.
+- **`roles.yaml` has 49,847 bytes,** where it had 46,709, and CloudFormation takes 1 MB (DD-68).
 - **The relay is one Go module in `rdk-managed/`,** the same in every project, with each table's settings beside it as data. So a project without Go code needs
   no `go.mod`, and one with some gets no new requirement. The build program makes one zip for each table.
 - **The relay does every test again.** Several filters of one trigger are joined by "or", and AWS does not say which of them let a row in. So AWS's filter

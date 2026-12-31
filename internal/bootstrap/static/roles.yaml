@@ -1597,12 +1597,26 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # What connections to tables grant. Never dynamodb:Scan, nor PartiQL, one of
-          # whose statements can scan. A table's tags count from the start, so this asks
-          # for them, and another project's table whose name overlaps is refused.
-          - Sid: UseOwnTables
+          # What has the environment's own tags. These count from the start for each of them, so this asks
+          # for them, and what another project has under a name that overlaps is refused. It is one
+          # statement for its room: an action of one service matches no ARN of another, so together
+          # they allow what a statement for each would. That holds as long as each service has one kind of ARN here.
+          # A test checks both.
+          - Sid: UseOwnTagged
             Effect: Allow
             Action:
+              # What connections to models grant, in any region. A profile's ARN has no name in it, so
+              # its tags alone say whose it is.
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+              # What tests of a deployment need to log in with a test login (DD-49): a secret for a
+              # moment. AWS cannot hold this to one app. The apps that people log in to have no
+              # secret, and Cognito gives none to an app that was made without.
+              - cognito-idp:AddUserPoolClientSecret
+              - cognito-idp:DeleteUserPoolClientSecret
+              - cognito-idp:ListUserPoolClientSecrets
+              # What connections to tables grant. Never dynamodb:Scan, nor PartiQL, one of whose
+              # statements can scan.
               - dynamodb:BatchGetItem
               - dynamodb:BatchWriteItem
               - dynamodb:ConditionCheckItem
@@ -1611,7 +1625,26 @@ Resources:
               - dynamodb:PutItem
               - dynamodb:Query
               - dynamodb:UpdateItem
-            Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+              # To send an event to a bus (DD-64). PutEvents is for buses of the older kind (measured).
+              # What delivers an event to a queue has a role of its own.
+              - events:PutRawEvents
+              # AppSync asks a function if someone may listen, with a role that rdk's module makes. That
+              # role has this boundary, and a policy that names the one function.
+              - lambda:InvokeFunction
+              # What a function that handles a queue needs, and what connections to queues grant
+              # (DD-44). Lambda receives and deletes messages with the function's own role.
+              - sqs:ChangeMessageVisibility
+              - sqs:DeleteMessage
+              - sqs:GetQueueAttributes
+              - sqs:ReceiveMessage
+              - sqs:SendMessage
+            Resource:
+              - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+              - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+              - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1637,27 +1670,6 @@ Resources:
               StringEquals:
                 s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
                 s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
-          # What a function that handles a queue needs, and what connections to queues grant
-          # (DD-44). Lambda receives and deletes messages with the function's own role.
-          # A queue's tags count from the start. And to send an event to a bus (DD-64), which is
-          # here for its room. PutEvents is for buses of the older kind (measured). What delivers
-          # an event to a queue has a role of its own.
-          - Sid: UseOwnQueues
-            Effect: Allow
-            Action:
-              - sqs:ChangeMessageVisibility
-              - sqs:DeleteMessage
-              - sqs:GetQueueAttributes
-              - sqs:ReceiveMessage
-              - sqs:SendMessage
-              - events:PutRawEvents
-            Resource:
-              - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What connections to secrets grant (DD-61): the value in use and the one before it, and
           # no older one. A call that names neither label is refused. A secret's tags count from the
           # start.
@@ -1671,7 +1683,7 @@ Resources:
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
                 secretsmanager:VersionStage: [AWSCURRENT, AWSPREVIOUS]
           # What a table's connection to an event bus needs (DD-64): a function of rdk's that reads the
-          # changes in the table's stream. (UseOwnQueues has what sends to the bus.) The ARN of a
+          # changes in the table's stream. (UseOwnTagged has what sends to the bus.) The ARN of a
           # stream has the name of its table. It does not have the table's tags, so the name alone
           # holds it.
           - Sid: ReadOwnStreams
@@ -1681,21 +1693,9 @@ Resources:
               - dynamodb:GetRecords
               - dynamodb:GetShardIterator
             Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*/stream/*
-          # What connections to models grant, in any region. A profile's ARN has no name
-          # in it, so its tags alone say whose it is, and they are there from the start.
-          - Sid: UseOwnModels
-            Effect: Allow
-            Action:
-              - bedrock:InvokeModel
-              - bedrock:InvokeModelWithResponseStream
-            Resource: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # AWS asks for the model behind the profile as well. Not without a profile: that
-          # is what tells the project's costs apart. Whose profile it is, the statement
-          # above has checked.
+          # is what tells the project's costs apart. Whose profile it is, UseOwnTagged
+          # has checked.
           - Sid: ModelsBehindProfiles
             Effect: Allow
             Action:
@@ -1720,32 +1720,7 @@ Resources:
             Effect: Allow
             Action: appsync:EventPublish
             Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
-          # AppSync asks a function if someone may listen, with a role that rdk's module makes. That
-          # role has this boundary, and a policy that names the one function.
-          - Sid: AskOwnFunctions
-            Effect: Allow
-            Action: lambda:InvokeFunction
-            Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # What tests of a deployment need to log in with a test login (DD-49): a secret for a
-          # moment. AWS cannot hold this to one app. The apps that people log in to have no
-          # secret, and Cognito gives none to an app that was made without. A pool's tags
-          # count from the start.
-          - Sid: LogInTests
-            Effect: Allow
-            Action:
-              - cognito-idp:AddUserPoolClientSecret
-              - cognito-idp:DeleteUserPoolClientSecret
-              - cognito-idp:ListUserPoolClientSecrets
-            Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-            Condition:
-              StringEquals:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # The same in another project's pool, for tests in a browser (DD-63), if that project
+          # To log in with a test login in another project's pool, for tests in a browser (DD-63), if that project
           # says so: rdk:test-logins-for has the names of the projects that it lets in, each
           # with a / on both sides, so none matches a part of another. Only the pool's own apply
           # role can set the tag (ChangeOwnPools), and only on its own pools. A * in a tag is
