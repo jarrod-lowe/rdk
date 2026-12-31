@@ -1,6 +1,6 @@
 # Backups of tables
 
-**Status:** approved on 31 December 2026 and built (DD-75). The live test below has not run yet. It adds to the table kind
+**Status:** approved on 31 December 2026, built (DD-75) and [tried in AWS](#the-live-test). It adds to the table kind
 (`2026-12-29-dynamodb-table-design.md`).
 
 Every table can be restored to any second of its last 35 days, unless a policy says another number of days, or none.
@@ -73,11 +73,19 @@ A command of rdk's own was not chosen: rdk never touches the cloud (philosophy, 
 
 ## The live test
 
-1. A project with a table from before gets backups at the next deployment, and the next plan is empty.
-2. From 35 days to 7, to `none`, and back, with the rows in place. The plans warn where they should.
-3. The roles from before are refused, and the new ones are refused another project's table.
-4. The steps in the README, copied as they are, bring a deleted row back.
-5. A deleted table comes back from its last backup.
+It passed on 31 December 2026, in two environments, with the real deploy roles. Terraform ran from a computer, and not in GitHub. It showed:
+
+1. Tables from before stay as they are, with their rows, and get backups at the next deployment. The next plan is empty, also for `none`.
+2. The roles from before are refused. The new ones are refused another project's table and another environment's, and may not restore, copy or export
+   their own.
+3. From 35 days to 7, and to `none`, are changes in place. The plan's summary warns of each, with the right days. Backups that are turned on again start
+   from nothing.
+4. The steps in the README, taken from it as they are, bring back a row that was changed and one that was deleted. The moment could be restored 5 minutes
+   after it, and the restore of a few rows took 3.5 minutes.
+5. A deleted table comes back from its last backup, which AWS lists within seconds and keeps for 35 days. A table whose backups were off leaves none.
+
+A restore copies the keys, the billing mode and the ceilings of an on-demand table. It does not copy tags, deletion protection, backups or expiry, and AWS takes all of those
+as soon as the new table is `ACTIVE`. Not tried: a provisioned table, a large one, and a deployment through GitHub.
 
 ## Left for later
 

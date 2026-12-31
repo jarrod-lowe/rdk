@@ -3785,4 +3785,4 @@ schedule, which cost more to look after and go back only to the moments when the
 - **AWS keeps the last state of a deleted table for 35 days, even if the policy says fewer.** Only a table whose backups are off when it is deleted leaves nothing. The README says so, for projects that promise to erase data sooner.
 - **A project cannot move to the restored table yet.** Terraform knows only the old one.
 - **The backups are in the same account and Region as the table,** and go with the account.
-- **Not tested in AWS yet.** A test with the real AWS provider and a stand-in for DynamoDB shows that each change is made in place and leaves nothing to change.
+- **A live test passed on 31 December 2026**, with the real deploy roles: the README's steps brought back rows, and a deleted table. Not tried: a provisioned table, a large one, and a deployment through GitHub.
