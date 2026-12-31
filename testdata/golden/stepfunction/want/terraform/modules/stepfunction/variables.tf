@@ -1,0 +1,93 @@
+variable "name" {
+  type        = string
+  description = "Name of the step function, as chosen by the naming policy. Changing it replaces the step function, and ends its jobs."
+}
+
+variable "description" {
+  type        = string
+  description = "What this step function is for."
+}
+
+variable "type" {
+  type        = string
+  default     = "standard"
+  description = "standard, whose jobs can take a year, or express, whose jobs can take 5 minutes. Changing it replaces the step function."
+}
+
+variable "definition" {
+  type        = any
+  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there."
+}
+
+variable "function_arns" {
+  type        = map(string)
+  default     = {}
+  description = "The functions that the steps call, by their names in the project."
+}
+
+variable "retries" {
+  type = map(object({
+    first_wait_seconds   = optional(number)
+    times_longer         = optional(number)
+    longest_wait_seconds = optional(number)
+    more_tries           = optional(number)
+  }))
+  default     = {}
+  nullable    = false
+  description = "How a step tries again after an error, for each function. What is left out is rdk's, which is not the same for the two types."
+}
+
+variable "deletion_protection" {
+  type        = bool
+  default     = true
+  nullable    = false
+  description = "Whether a deployment that would delete the step function is refused."
+}
+
+variable "role_name" {
+  type        = string
+  description = "Name of the role that the steps have, as chosen by the naming policy."
+}
+
+variable "role_path" {
+  type        = string
+  description = "IAM path of the role, as chosen by the naming policy."
+}
+
+variable "role_boundary_name" {
+  type        = string
+  description = "Name of the permissions boundary of the role: the most that it may do."
+}
+
+variable "log_group_name" {
+  type        = string
+  description = "Name of the log group for the errors of express jobs, as chosen by the naming policy. A standard step function has none."
+}
+
+variable "log_retention_days" {
+  type        = number
+  default     = 30
+  nullable    = false
+  description = "How many days those errors are kept."
+}
+
+variable "failed_alarm_name" {
+  type        = string
+  description = "Name of the alarm for jobs that failed or ran out of time, as chosen by the naming policy."
+}
+
+variable "alarm" {
+  type = object({
+    failed = optional(number, 1)
+    send   = optional(bool, true)
+  })
+  default     = {}
+  nullable    = false
+  description = "From how many jobs in 5 minutes that failed or ran out of time there is an alarm, and whether it sends messages."
+}
+
+variable "alarm_topic" {
+  type        = string
+  default     = ""
+  description = "ARN of the SNS topic that gets a message when the alarm goes off, and when it is over. Empty if there is none, and then the alarm tells nobody."
+}

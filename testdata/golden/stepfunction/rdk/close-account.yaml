@@ -1,0 +1,8 @@
+kind: stepfunction
+name: close-account
+description: Erases an account after a week's grace
+steps: workflows/close-account.yaml
+alarm_policy: relaxed
+connections:
+  ask-owner: [{}]
+  erase-files: [{ retry_policy: patient }]

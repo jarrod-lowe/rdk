@@ -1,0 +1,3 @@
+kind: lambda
+name: ask-owner
+description: Asks whether the account may go

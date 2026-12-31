@@ -854,6 +854,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
     only with those tags and this environment's names. It can neither send an event nor read one;
   - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
     names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
+  - create step functions, only with those tags and this environment's names. It can neither start a job
+    nor stop one, and neither it nor the plan role can see what a job was given or what came of it;
   - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
@@ -863,8 +865,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
     the environment's IAM path and with its permissions boundary:
     - `prod`: path `/rdk/demo/prod/`, boundary `demo-prod-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag
-    `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
+    boundary. A queue, a secret, an event bus, a step function or a distribution can be deleted only if it also has the
+    tag `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
     can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
     vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.
     It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;
@@ -967,6 +969,10 @@ apply job runs can use everything it may do, on purpose, and these remain:
 - AWS gives a schedule no tags, only its group. So the apply role can change or delete the schedules in
   another project's group whose name begins with this environment's. It cannot change or delete that group, and a
   schedule that it changes can use only a role of this environment.
+- If a definition is allowed `states:DeleteStateMachine` on this environment's names, the apply role can
+  delete every step function of it, with or without the tag `rdk:deletable`.
+- AWS cannot limit which waiting steps a function may answer. One that may answer steps of a step function
+  could answer any waiting step in the account and region, but only with its token, which nobody can guess.
 - The apply role can make a subscriber that puts the events of a bus in a queue of this environment, older
   ones too. Merged code could so read events, as it can read any data of this environment.
 - An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged
