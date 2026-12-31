@@ -3487,6 +3487,36 @@ belongs to its source (DD-6). `kind: queue` with both forms, as then there are t
 
 ---
 
+## DD-72 — A queue can delay its messages
+
+**Decision (the user's, 2026-12-31).** A queue can make each new message wait before its function gets it, for up to 15 minutes. The queue names the delay, and a
+policy says how long it is in each type of environment. The design is `docs/superpowers/specs/2026-12-31-queue-delay-design.md`.
+
+```yaml
+kind: queue
+name: summarise
+description: Threads that need a new summary
+delay_policy: settle
+connections:
+  enrich:
+    - message: { type: SummaryJob }
+```
+
+- **The delay is the queue's, and not a connection's** (the user's). SQS has one for all of a queue's messages, whoever sends them. On a connection it would look as if two
+  of them could have two. For two delays, make two queues, which can connect to the same function.
+- **It can differ by type of environment** (the user's), so it is in a policy (DD-29): `delays` in `policy/queue`, with `delay_seconds` from 0 to 900.
+- **The default policy's delay is 0,** so nothing that is deployed changes.
+- **The check of `oldest_minutes` counts the delay** (DD-47), as SQS is taken to count a message's age from when it was sent. AWS's documentation does not say so for a delay.
+- **The dashboard has a line for delayed messages** (DD-62), only for a queue with a delay. SQS leaves them out of the number of those that wait.
+- **It needs no bootstrap.** The apply role may change a queue's settings already. The change is made in place, and the messages stay.
+
+**Not chosen.** A plain number in the definition, the same in every environment. A delay for each sender, which only a sender's own code can ask SQS for.
+
+**Residual risk / still open.** A changed delay does not count for messages that are in the queue already. A sender's code can give one message a delay of its own, which
+SQS then uses in place of the queue's.
+
+---
+
 ### Fault scorecard (see `alternatives.md`)
 
 | Fault | Status |

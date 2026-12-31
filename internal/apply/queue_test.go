@@ -99,6 +99,7 @@ func TestAnAlarmThatIsTooSoon(t *testing.T) {
 	envs := map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "dev"), "rdk/prod.yaml": envYAML("prod", "prod", "prod")}
 	timeout := func(seconds string) string { return behindAnAPI("mail") + "timeout_seconds: " + seconds + "\n" }
 	queues := func(text string) string { return "kind: policy/queue\nname: queues\ndescription: d\n" + text }
+	settle := "delays:\n  settle: { delay_seconds: { default: 0, prod: 120 } }\ndefaults:\n  delay: { default: settle }\n"
 	for name, tt := range map[string]struct {
 		files      map[string]string
 		says, hint []string // none: it is right
@@ -113,6 +114,9 @@ func TestAnAlarmThatIsTooSoon(t *testing.T) {
 		"a policy that is longer": {map[string]string{"rdk/mail.yaml": timeout("180"), "rdk/queues.yaml": queues("alarms:\n  relaxed: { oldest_minutes: { default: 16 } }\ndefaults:\n  alarm: { default: relaxed }\n")}, nil, nil},
 		"a policy that is shorter, in one type": {map[string]string{"rdk/queues.yaml": queues("alarms:\n  strict: { oldest_minutes: { default: 15, prod: 5 } }\n"), "rdk/jobs.yaml": queueWith("jobs", "mail", "message: { type: Job }", "alarm_policy: strict")},
 			[]string{`5 minutes (alarm "strict" in rdk/queues.yaml)`, "390 seconds", "type prod"}, []string{"to 7 or more"}},
+		"just in time after a delay": {map[string]string{"rdk/mail.yaml": timeout("139"), "rdk/queues.yaml": queues(settle)}, nil, nil},
+		"one second too slow after a delay": {map[string]string{"rdk/mail.yaml": timeout("140"), "rdk/queues.yaml": queues(settle)},
+			[]string{"900 seconds: a delay of 120 seconds (delay \"settle\" in rdk/queues.yaml, by a default), and waits of 60 and 300 seconds", "type prod"}, []string{"to 16 or more", "or lower the delay_seconds, the waits_seconds, or the function's timeout_seconds"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := queueFiles(envs)
@@ -144,6 +148,37 @@ func TestAnAlarmThatIsTooSoon(t *testing.T) {
 	files := queueFiles(map[string]string{"rdk/mail.yaml": timeout("180")})
 	_, err := Run(repoOf(t, files), "v")
 	wantCodes(t, err, diag.CodeAlarmTooSoon)
+}
+
+// A delay is the queue's own, so a queue without a function can have one (DD-72).
+func TestAQueueWithADelay(t *testing.T) {
+	policy := func(seconds string) string {
+		return "kind: policy/queue\nname: queues\ndescription: d\ndelays:\n  settle: { delay_seconds: { default: " + seconds + " } }\n"
+	}
+	alone := "kind: queue\nname: alone\ndescription: d\ndelay_policy: settle\n"
+	m := repoOf(t, queueFiles(map[string]string{"rdk/alone.yaml": alone, "rdk/queues.yaml": policy("900")}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(moduleInputs(t, m.ReadFile, "alone")["delay"]); got != "map[delay_seconds:900]" {
+		t.Error(got)
+	}
+	if got := moduleInputs(t, m.ReadFile, "jobs")["delay"]; got != nil {
+		t.Errorf("a queue that asks for no delay has %v", got)
+	}
+	for name, tt := range map[string]struct {
+		files       map[string]string
+		code, field string
+	}{
+		"no such delay":     {map[string]string{"rdk/alone.yaml": alone}, diag.CodePolicyEntryUnknown, "delay_policy"},
+		"over 15 minutes":   {map[string]string{"rdk/queues.yaml": policy("901")}, diag.CodeIntOutOfRange, "delays.settle.delay_seconds.default"},
+		"less than nothing": {map[string]string{"rdk/queues.yaml": policy("-1")}, diag.CodeIntOutOfRange, "delays.settle.delay_seconds.default"},
+	} {
+		_, err := Run(repoOf(t, queueFiles(tt.files)), "v")
+		if ds := diagsOf(err); len(ds) != 1 || ds[0].Code != tt.code || ds[0].Field != tt.field {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
 }
 
 // One mistake in a connection is one message: the function's definition is right as it is, and must

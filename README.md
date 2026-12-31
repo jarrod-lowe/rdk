@@ -1115,6 +1115,7 @@ senders:
 - **`max_concurrent`, in the connection, is the most copies of the function that the queue runs at once,** 5 if you say nothing.
 - **`messages_per_call`, there too, is 1.** With more, a crash or a timeout repeats all the messages of that call.
 - **Without a connection to a function** a queue only holds messages.
+- **A queue can make each new message wait first,** as [below](#make-messages-wait-first) says.
 
 ### Write what handles a message
 
@@ -1185,6 +1186,23 @@ aws sqs start-message-move-task --source-arn <the set-aside queue's ARN>
 ```
 
 SQS sees them as new messages. Each has a new ID and all its tries, and its 14 days start again.
+
+### Make messages wait first
+
+With a delay, each new message waits before the function gets it. That gives a thing time to settle, for example, or a person time to cancel. The queue
+names a delay with `delay_policy: settle`, beside its `description`, and `rdk/queues.yaml` says how long it is in each type of environment:
+
+```yaml
+delays:
+  settle:
+    delay_seconds: { default: 5, prod: 120 }
+```
+
+- **It is for the whole queue,** whoever sends. At most 900 seconds, which is 15 minutes. For two delays, make two queues. Both can connect to the same function.
+- **It comes once, before the first try.** The waits after a failed try are the `retry_policy`'s, and nothing is added to them.
+- **A changed delay is only for messages that are sent after the change.** Those in the queue keep the old one.
+- **`m.SentAt` is when the message was sent,** and so before the delay.
+- **The default policy has no delay.** `defaults: { delay: { default: settle } }` in the policy is for every queue that names none.
 
 ### Delete a queue
 
@@ -2093,7 +2111,7 @@ connection asks for it. `defaults: { alarm: { default: relaxed } }` in the polic
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
 default waits, that is so for the default 15 minutes until a function's `timeout_seconds` is 180. From there, give the queue a higher
-`oldest_minutes`.
+`oldest_minutes`. A queue's [delay](#make-messages-wait-first) counts too: with one of 120 seconds, it is so until 140.
 
 To make the alarms of some environments silent, use `rdk/quiet.yaml`. They still show in AWS:
 
@@ -2163,7 +2181,7 @@ its definition:
 | --- | --- |
 | APIs | Calls, answers in the 500s, the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
-| Queues | Messages that wait, the age of the oldest, messages that were set aside |
+| Queues | Messages that wait, and those that are delayed, the age of the oldest, messages that were set aside |
 | Tables | Reads and writes, and those refused for lack of capacity. For one that sends events, its relay is with the functions, and its unsent events with the queues |
 
 - **There is nothing to keep up to date.** What you add to the project is on the page after the same deployment.

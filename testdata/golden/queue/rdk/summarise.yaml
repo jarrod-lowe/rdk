@@ -1,6 +1,7 @@
 kind: queue
 name: summarise
 description: Emails that wait for a summary
+delay_policy: settle
 connections:
   worker:
     - message: { type: SummaryJob }

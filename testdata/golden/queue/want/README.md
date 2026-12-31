@@ -252,12 +252,16 @@ A policy in `rdk/` says what a size, or another name that a definition asks for,
 means in each type of environment, and what holds where a definition says nothing. A
 value in a definition comes before a default.
 
+- `archive`: `delay.delay_seconds` is 0 in every environment (rdk's default)
 - `index-mail`: `retry.waits_seconds` is [10, 10] in `dev`, [10, 60, 60, 60] in `prod` (retry `quick`, from `rdk/queues.yaml`)
 - `index-mail`: `max_concurrent` is 2 in `dev`, 5 in `prod` (a default, from `rdk/queues.yaml`)
+- `index-mail`: `delay.delay_seconds` is 0 in every environment (rdk's default)
 - `outbox`: `retry.waits_seconds` is [60, 300, 900, 3600] in every environment (retry `patient`, from `rdk/queues.yaml`, by a default)
 - `outbox`: `max_concurrent` is 2 in `dev`, 5 in `prod` (a default, from `rdk/queues.yaml`)
+- `outbox`: `delay.delay_seconds` is 0 in every environment (rdk's default)
 - `summarise`: `retry.waits_seconds` is [60, 300, 900, 3600] in every environment (retry `patient`, from `rdk/queues.yaml`, by a default)
 - `summarise`: `max_concurrent` is 2 in `dev`, 5 in `prod` (a default, from `rdk/queues.yaml`)
+- `summarise`: `delay.delay_seconds` is 5 in `dev`, 120 in `prod` (delay `settle`, from `rdk/queues.yaml`)
 
 ## Variables that differ between environments
 
@@ -728,6 +732,9 @@ method returns an error, the message waits, and is tried again. The waits, and s
 the policy's (`retry.waits_seconds`). After the last try the message goes to a second queue, whose name
 ends in `-set-aside`. The function's log says why, and never what is in the message. SQS deletes a
 message 14 days after it was sent, from either queue.
+
+A queue can have a delay (`delay.delay_seconds`), which each new message waits before its first try. A
+changed delay is only for messages that are sent after the change.
 
 To send set-aside messages back, once their cause is fixed, an administrator can:
 

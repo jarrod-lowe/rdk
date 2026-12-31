@@ -462,6 +462,7 @@ max_concurrent        5                     5                     rdk's own defa
 messages_per_call     1                     1                     rdk's own default
 alarm.set_aside       1                     1                     rdk's own default
 alarm.oldest_minutes  15                    15                    rdk's own default
+delay.delay_seconds   0                     0                     rdk's own default
 deletion_protection   true                  true                  rdk's own default
 alarm.send            true                  true                  rdk's own default
 senders[0].rule       test-rule             live                  from rdk/jobs.yaml`: {}, `
@@ -471,6 +472,7 @@ max_concurrent        5          5          rdk's own default
 messages_per_call     1          1          rdk's own default
 alarm.set_aside       1          1          rdk's own default
 alarm.oldest_minutes  60         30         alarm "relaxed" in rdk/queues.yaml, by a default
+delay.delay_seconds   0          0          rdk's own default
 deletion_protection   true       true       rdk's own default
 alarm.send            false      true       dev: a default in rdk/quiet.yaml
                                             prod-eu: rdk's own default

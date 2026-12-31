@@ -23,7 +23,7 @@ import (
 const countedTries = 3
 
 // checkAlarms reports each queue whose alarm for a message that waits would go off for one that
-// is only tried again: a message that fails twice, and is handled the third time.
+// is only delayed and tried again: a message that fails twice, and is handled the third time.
 func checkAlarms(defs []parse.Definition, given settings.Table, envs []naming.Environment) []diag.Diagnostic {
 	types := typesOf(envs)
 	var ds []diag.Diagnostic
@@ -138,15 +138,17 @@ func tooSoon(q, f parse.Definition, given settings.Table, typ string) (diag.Diag
 	oldest, oldestFrom := value(q, "alarm.oldest_minutes")
 	waits, waitsFrom := value(q, "retry.waits_seconds")
 	timeout, timeoutFrom := value(f, "timeout_seconds")
+	wait, delayFrom := value(q, "delay.delay_seconds")
 	minutes, ok1 := oldest.(int)
 	all, ok2 := waits.([]int)
 	seconds, ok3 := timeout.(int)
-	if !ok1 || !ok2 || !ok3 {
+	delay, ok4 := wait.(int)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return diag.Diagnostic{}, false // a policy has no value for the type, which internal/settings says
 	}
 	counted := all[:min(len(all), countedTries-1)]
 	tries := len(counted) + 1
-	takes := tries * seconds
+	takes := delay + tries*seconds
 	for _, w := range counted {
 		takes += w
 	}
@@ -154,6 +156,11 @@ func tooSoon(q, f parse.Definition, given settings.Table, typ string) (diag.Diag
 		return diag.Diagnostic{}, false
 	}
 	var parts []string
+	lower := "the waits_seconds, or"
+	if delay > 0 {
+		parts = append(parts, fmt.Sprintf("a delay of %d seconds (%s)", delay, delayFrom))
+		lower = "the delay_seconds, the waits_seconds, or"
+	}
 	switch len(counted) {
 	case 0:
 	case 1:
@@ -168,6 +175,6 @@ func tooSoon(q, f parse.Definition, given settings.Table, typ string) (diag.Diag
 	parts = append(parts, fmt.Sprintf("%s (the timeout_seconds of %q, %s)", run, f.Name, timeoutFrom))
 	return diag.Diagnostic{Code: diag.CodeAlarmTooSoon, File: q.File, Field: lambda.SettingField(f.Name, schema.PolicyField(kind.InputAlarm)),
 		Summary: fmt.Sprintf("%q has an alarm for a message that has waited %d minutes (%s), and one that is only tried again can take %d seconds: %s", q.Name, minutes, oldestFrom, takes, strings.Join(parts, ", and ")),
-		Hint: fmt.Sprintf("set oldest_minutes to %d or more, under alarms in a policy/queue, and name that entry with alarm_policy in the queue's connection to the function, or as a default of the policy; or lower the waits_seconds, or the function's timeout_seconds",
-			takes/60+1)}, true
+		Hint: fmt.Sprintf("set oldest_minutes to %d or more, under alarms in a policy/queue, and name that entry with alarm_policy in the queue's connection to the function, or as a default of the policy; or lower %s the function's timeout_seconds",
+			takes/60+1, lower)}, true
 }
