@@ -22,6 +22,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // Graph is the resolved set of connections. It holds a Node for every
@@ -292,6 +293,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 	ds = append(ds, checkReaders(consumers, lookup, pn.project)...)
 	ds = append(ds, checkSharedLogins(consumers, lookup, pn.project)...)
 	ds = append(ds, checkEventNames(consumers, lookup)...)
+	ds = append(ds, checkListeners(consumers, lookup)...)
 
 	g := Graph{}
 	for _, n := range nodes {
@@ -654,7 +656,7 @@ func resolveEntry(c parse.Definition, cn parse.Connection, t offered, cons kind.
 	if err != nil {
 		var de *diag.Error
 		if errors.As(err, &de) {
-			return fail(de.Diagnostic)
+			return fail(forAnotherKind(de.Diagnostic, entry, c, t, lookup))
 		}
 		return fail(internal(entry, "validating settings: %v", err))
 	}
@@ -756,6 +758,35 @@ func resolveEntry(c parse.Definition, cn parse.Connection, t offered, cons kind.
 		}
 	}
 	return l, diag.Diagnostic{}, false
+}
+
+// forAnotherKind says more of an unknown setting that is right in a connection from c to a target of another kind. A
+// queue has its function and its buses in one list, so it is easy to write a setting in the wrong one.
+func forAnotherKind(d diag.Diagnostic, entry string, c parse.Definition, t offered, lookup func(string) (kind.Kind, bool)) diag.Diagnostic {
+	ck, _ := lookup(c.Kind)
+	only, limited := ck.(kind.Connector)
+	if d.Code != diag.CodeUnknownField || !limited {
+		return d
+	}
+	setting := strings.TrimPrefix(d.Field, entry+".")
+	for _, name := range only.TargetKinds() {
+		k, known := lookup(name)
+		if name == t.Kind || !known {
+			continue
+		}
+		_, o, _ := kind.OfferTo(ck, k, nil)
+		if !slices.ContainsFunc(o.Settings, func(f schema.Field) bool { return f.Name == setting }) {
+			continue
+		}
+		var takes []string
+		for _, f := range t.Settings {
+			takes = append(takes, f.Name)
+		}
+		d.Summary = fmt.Sprintf("%q is a setting of a connection to the kind %s, and %q is of the kind %s", d.Field, name, t.Definition.Name, t.Kind)
+		d.Hint = fmt.Sprintf("move it to such a connection, or remove it; a connection to the kind %s takes %s", t.Kind, strings.Join(takes, ", "))
+		return d
+	}
+	return d
 }
 
 // PermissionModule is the root's name for the call that creates the permission of

@@ -88,3 +88,77 @@ func TestOnlyATableSendsToABusAndOnlyToThat(t *testing.T) {
 		t.Error(ds)
 	}
 }
+
+func listening(name string, conns ...parse.Connection) parse.Definition {
+	d := def("queue", name, name+".yaml", conns...)
+	d.Attrs["description"] = "d"
+	return d
+}
+
+func eventsFrom(bus string, entry int, filter map[string]any, names ...string) parse.Connection {
+	var asked []any
+	for _, n := range names {
+		asked = append(asked, n)
+	}
+	settings := map[string]any{"events": asked}
+	if filter != nil {
+		settings["filter"] = filter
+	}
+	return parse.Connection{Target: bus, Entry: entry, Settings: settings}
+}
+
+// What a queue asks for is held against what the tables send.
+func TestWhatAQueueAsksOfABus(t *testing.T) {
+	is := func(v any) []any { return []any{v} }
+	bad := eventTo("events", 2, "wrong")
+	bad.Settings["on"] = []any{"never"}
+	tables := []parse.Definition{bus("events"), bus("other"), bus("quiet"),
+		sending("orders", eventTo("events", 0, "placed"), eventTo("events", 1, "gone"), bad), sending("people", eventTo("other", 0, "joined"))}
+	fields := func(name string, tests []any) map[string]any { return map[string]any{name: tests} }
+	for name, c := range map[string]struct {
+		queue                   parse.Definition
+		code, field, says, hint string
+	}{
+		"all is well":                 {queue: listening("jobs", eventsFrom("events", 0, map[string]any{"source": is("shop"), "who": fields("name", is("x"))}, "placed", "gone"), eventsFrom("other", 0, nil, "joined"))},
+		"one name on two buses":       {queue: listening("jobs", eventsFrom("events", 0, nil, "placed"), eventsFrom("other", 0, nil, "joined"))},
+		"nothing sends it":            {listening("jobs", eventsFrom("events", 0, nil, "gone", "place")), diag.CodeEventUnknown, "connections.events[0].events[1]", `"place"`, `did you mean "placed"?`},
+		"it is on another bus":        {listening("jobs", eventsFrom("events", 0, nil, "joined")), diag.CodeEventUnknown, "connections.events[0].events[0]", `"events"`, "gone, placed"},
+		"a bus that nothing sends to": {listening("jobs", eventsFrom("quiet", 0, nil, "placed")), diag.CodeEventUnknown, "connections.quiet[0].events[0]", `"quiet"`, "no table sends anything to quiet"},
+		"twice":                       {listening("jobs", eventsFrom("events", 0, nil, "placed"), eventsFrom("events", 1, fields("source", is("shop")), "gone", "placed")), diag.CodeEventTwice, "connections.events[1].events[1]", `"connections.events[0].events"`, "one of them"},
+		"a field that it does not have": {listening("jobs", eventsFrom("events", 0, map[string]any{"who": fields("age", is(1))}, "placed")),
+			diag.CodeEventFieldUnknown, "connections.events[0].filter.who.age", `"orders" in orders.yaml`, "it has name there"},
+		"a test that never passes": {listening("jobs", eventsFrom("events", 0, fields("source", is(map[string]any{"above": 1})), "placed")),
+			diag.CodeEventTestInvalid, "connections.events[0].filter.source[0]", "can never pass", ""},
+		"a test that AWS does not have": {listening("jobs", eventsFrom("events", 0, fields("source", is(map[string]any{"matches": "a*"})), "placed")),
+			diag.CodeEventTestInvalid, "connections.events[0].filter.source[0]", "matches", ""},
+	} {
+		_, ds := resolve(WithConnections(append(slices.Clone(tables), c.queue), kind.Lookup), kind.Lookup)
+		ds = slices.DeleteFunc(ds, func(d diag.Diagnostic) bool { return d.File == "orders.yaml" }) // the wrong one's own
+		if c.code == "" {
+			if len(ds) > 0 {
+				t.Errorf("%s: %+v", name, ds)
+			}
+			continue
+		}
+		if len(ds) != 1 || ds[0].Code != c.code || ds[0].File != "jobs.yaml" || ds[0].Field != c.field || !strings.Contains(ds[0].Summary, c.says) || !strings.Contains(ds[0].Hint, c.hint) {
+			t.Errorf("%s: %+v", name, ds)
+		}
+	}
+	// An entry that is wrong has an error of its own, which is enough.
+	_, ds := resolve(WithConnections(append(slices.Clone(tables), listening("jobs", eventsFrom("events", 0, nil, "wrong"))), kind.Lookup), kind.Lookup)
+	if slices.ContainsFunc(ds, func(d diag.Diagnostic) bool { return d.File != "orders.yaml" }) || len(ds) == 0 {
+		t.Errorf("%+v", ds)
+	}
+}
+
+func TestAQueueConnectsOnlyToABus(t *testing.T) {
+	_, ds := resolve(WithConnections([]parse.Definition{listening("a"), listening("b", conn("a", nil))}, kind.Lookup), kind.Lookup)
+	if len(ds) != 1 || ds[0].File != "b.yaml" || ds[0].Code == diag.CodeInternal {
+		t.Errorf("%+v", ds)
+	}
+	// The two ends of a bus have settings of their own.
+	_, ds = resolve(WithConnections([]parse.Definition{bus("events"), sending("orders", eventTo("events", 0, "placed")), listening("jobs", eventsFrom("events", 0, nil, "placed"))}, kind.Lookup), kind.Lookup)
+	if len(ds) > 0 {
+		t.Errorf("%+v", ds)
+	}
+}

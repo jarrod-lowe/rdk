@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
@@ -96,4 +97,70 @@ func checkEventNames(defs []parse.Definition, lookup func(string) (kind.Kind, bo
 		}
 	}
 	return ds
+}
+
+// checkListeners checks what each queue asks of a bus against what is sent there: that something sends each event,
+// that the event has the fields that the filter tests, and that no event comes to the queue by two entries.
+func checkListeners(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) []diag.Diagnostic {
+	var ds []diag.Diagnostic
+	on := EventsOn(defs, lookup)
+	for _, d := range defs {
+		k, _ := lookup(d.Kind)
+		l, ok := k.(kind.EventListener)
+		if !ok {
+			continue
+		}
+		heard := map[string]events.Heard{} // by bus and event
+		for _, h := range l.HeardEvents(d.Attrs) {
+			for i, name := range h.Events {
+				at := fmt.Sprintf("%s[%d]", h.At(events.EventsField), i)
+				bad := func(code, field, summary, hint string) {
+					ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: field, Summary: fmt.Sprintf("%q %s", field, summary), Hint: hint})
+				}
+				if first, twice := heard[h.Bus+"/"+name]; twice {
+					bad(diag.CodeEventTwice, at, fmt.Sprintf("asks for the event %q, and so does %q, so the queue could get it twice", name, first.At(events.EventsField)),
+						"ask for it in one of them. One field's list can have several tests, where one is enough")
+					continue
+				}
+				heard[h.Bus+"/"+name] = h
+				sent := slices.IndexFunc(on[h.Bus], func(e SentEvent) bool { return e.Name == name })
+				if sent < 0 {
+					if !triesToSend(defs, lookup, h.Bus, name) { // else its own error says what is wrong
+						bad(diag.CodeEventUnknown, at, fmt.Sprintf("asks for the event %q, and nothing sends that to the bus %q", name, h.Bus), hintEvents(name, h.Bus, on[h.Bus]))
+					}
+					continue
+				}
+				e := on[h.Bus][sent]
+				if fe := h.CheckShape(name, e.Shape); fe != nil {
+					bad(fe.Code, h.At(fe.Field), fe.Summary+fmt.Sprintf(". %q in %s sends it", e.Sender, e.File), fe.Hint)
+				}
+			}
+		}
+	}
+	return ds
+}
+
+// triesToSend reports whether a definition has a connection that would send the event, if it were right.
+func triesToSend(defs []parse.Definition, lookup func(string) (kind.Kind, bool), bus, name string) bool {
+	return slices.ContainsFunc(defs, func(d parse.Definition) bool {
+		k, _ := lookup(d.Kind)
+		_, sends := k.(kind.EventSender)
+		return sends && slices.ContainsFunc(d.Connections, func(c parse.Connection) bool { return c.Target == bus && c.Settings["event"] == name })
+	})
+}
+
+func hintEvents(name, bus string, sent []SentEvent) string {
+	if len(sent) == 0 {
+		return fmt.Sprintf("no table sends anything to %s. Under the connections of a dynamodb-table, add an entry for %s with event: %s", bus, bus, name)
+	}
+	var names []string
+	for _, e := range sent {
+		names = append(names, e.Name)
+	}
+	names = slices.Compact(names)
+	hint := "the events there are " + strings.Join(names, ", ")
+	if best, near := parse.Nearest(name, names); near {
+		hint = fmt.Sprintf("did you mean %q? %s", best, hint)
+	}
+	return hint
 }

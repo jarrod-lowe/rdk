@@ -1,7 +1,7 @@
 # Events from a table: the event-bus kind, and what sends to it and listens to it
 
-**Status:** approved on 31 December 2026 (DD-64). Parts 1 and 2 are built: the bus, its policy and all the permissions, and the table's
-connection. Part 3 is not. A trial in AWS passed. The live test has not been run yet. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
+**Status:** approved on 31 December 2026 (DD-64). All three parts are built: the bus, its policy and all the permissions, the table's
+connection, and the queue's. A trial in AWS passed. The live test has not been run yet. It builds on tables (`2026-12-29-dynamodb-table-design.md`), queues
 (`2026-12-29-queue-design.md`) and alarms (`2026-12-29-alarm-design.md`, with DD-58). It covers R17 to R20 of jmail-core's requirements. What
 building changed is at the end.
 
@@ -45,17 +45,17 @@ connections:
 kind: queue
 name: reviews
 description: Orders that a person should look at
-function: review
-message: { type: OrderToReview }
 connections:
   events:
     - events: [order-needs-review]
       filter:                    # which events this queue gets
         total:
           now: [{ above: 200 }]
+  review:                        # the function (DD-71)
+    - message: { type: OrderToReview }
 ```
 
-Since DD-71 the queue names its function under `connections` too, beside `events`: `review: [{ message: { type: OrderToReview } }]`.
+This is the form since DD-71. As first approved, `function` and `message` were fields of the queue itself.
 
 The table and the queue both connect to the bus. The bus doesn't list who sends or listens. A bus can have many of each, and one table or queue can have several entries for the same bus.
 
@@ -384,7 +384,7 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 - **After a redrive an event has all its time again,** as SQS gives it a new time of sending. The command names both queues, as the relay itself put the message in the second.
 - **A project with no Go code of its own needs no `go.mod`.** The pipeline runs the build program by its files, and gets Go by the relay's `go.mod`.
 
-### What part 3 can use
+### What part 3 was given
 
 - `connect.EventsOn` gives the events on each bus: the name, who sends it, and the shape, which has the fields that a queue's filter may test.
 - A name that two entries send to one bus is refused already.
@@ -408,6 +408,73 @@ It ran on 31 December 2026, in Sydney, with roles of its own that had one permis
 - With the bus refused, that events wait, that the alarms go off, that they arrive once it is allowed again, and that the redrive works.
 - That one apply makes everything and one destroy deletes it, with the real apply role, and that the next plan shows no change.
 - How long the relay takes to start, how many rows it gets in a call, and what it costs.
+
+## What building part 3 changed
+
+### Choices that the design left open
+
+- **One subscriber for each entry** of a queue's connection, as each has its own filter. In the usual case that is one for each queue. Its name is `<queue>-<bus>-<entry>`, counted from 0. So a new entry
+  goes at the end: if one before others is taken out, the others change in place, and the last subscriber goes.
+- **An event may be in only one entry of a queue for a bus.** Two that both let it through would put it in the queue twice.
+- **A queue has at most 10 entries,** as one alarm looks at all of its subscribers, and AWS lets an alarm take 10 metrics.
+- **One filter is held against every event that the entry names.** Each has to have all the fields, and each test has to be able to pass for each of them. What a reference to the row
+  gives has no known type, so only fixed values are held to it.
+- **The filter never needs `$or`.** AWS takes `exists: false` in one list with values, so the limit of 1,000 combinations cannot be reached. AWS counts the 4,096 bytes over both filters: of
+  the names and of the data.
+- **The subscriber picks events by name in the metadata,** and does the rest on the data.
+- **AWS's own meaning of a test holds.** `not` passes a value of another type, a plain value looks at each item of a list, and `exists` does not see an empty list or a field with others in it. rdk refuses numbers over 2 to the power of 53, as AWS does.
+- **`alarm_policy` is a setting of this connection too.** Its limits are `undelivered` and `unrecorded`, beside those for tables. All the entries of one queue have to name the same one.
+- **The alarm for events without a record** is on `OnFailureDestinationFailed` in the namespace `AWS/EventsV2`, which AWS documents. Its dimensions are `EventBus` and `Subscriber`,
+  each as a name and an id.
+- **A queue without a function can connect,** and holds the events.
+- **The four values are empty unless all four are there,** so that an attribute of another sender's is never taken for one.
+- **The role trusts one more name,** `<queue>-replay`, for the subscriber with which an administrator sends events again. rdk makes no such subscriber.
+- **The `-undelivered` queue always has the tag `rdk:deletable`,** as the two queues of a table have.
+
+### One at a time
+
+AWS makes and deletes one subscriber of a bus at a time, and refuses the others meanwhile. A test runs the real Terraform against a stand-in that does the same.
+
+| What changes | What keeps the order |
+| --- | --- |
+| Subscribers are made | Each depends on the one before it on its bus, by the queue's name and the entry |
+| All are deleted, or some and nothing else of the bus | The same chain, backwards |
+| Filters or retries change | None is needed: AWS has this limit for making and deleting only. This is from its documentation |
+| A bus changes, and subscribers are made or changed | Each depends on its bus |
+| Some are deleted, and others are made or changed, or a bus is | Terraform has no order for that. `apply.sh` reads it in the plan, and applies with `-parallelism=1` |
+
+What is left: somebody who runs Terraform by hand has to add that, or run it again. So does somebody whose own Terraform makes subscribers on the bus.
+
+### No loops
+
+A table's relay waits for the last subscriber on each bus that it sends to. A subscriber needs the bus, the two queues, and the role. None of those needs a function: the queue takes
+only the function's timeout, which is a fixed number. So a queue's function may use the table that sends the events. The golden project `queue-events` does.
+
+### A repair of part 2
+
+The pipeline of a project with Go code of its own asks `go mod tidy` about every module, and it refused the relay's `go.sum`: that lacked what the tests of `aws-lambda-go` need. rdk writes
+those lines now, and a test holds the whole file to `go mod tidy`.
+
+### Sizes, against the limits
+
+| What | Size | Limit |
+| --- | --- | --- |
+| The filters of the example, together | 73 bytes | 4,096 |
+| `roles.yaml`, and the boundary | As after part 1 | Nothing was missing, so `RolesVersion` stays 33 |
+
+### What the live test of part 3 has to show
+
+- That AWS takes the subscriber that rdk writes, made with the real apply role, and that the next plan shows no change.
+- That a subscriber can be made in the same apply as its role. If AWS looks at the role at once, it may not know it yet.
+- That EventBridge delivers with a role in the environment's path, with the boundary, and with a trust that has several subscribers' names.
+- That the worked example goes all the way: the order changes, the function gets it, and the four values are right. And that a message that a function sends to the same queue has none.
+- That the filter by name and by data lets through only what it should, and that a queue with two entries gets each event once.
+- With a new bus, table and queue in one deployment: that the first event arrives.
+- That several subscribers on one bus are made, changed and deleted at the first try: all at once, a changed set (which needs `-parallelism=1`), and with the bus changed in the same apply.
+- That a queue that refuses events gives a record without data and the alarm, that the commands in `rdk-managed/README.md` bring the event back, and that the role takes the name
+  `<queue>-replay`.
+- That with the `-undelivered` queue closed too, `OnFailureDestinationFailed` has a number with those dimensions, and the second alarm goes off.
+- That the plan role can read the subscribers, and that one that is gone gives "not found".
 
 **Known gaps.** A filter that is changed takes a minute or so to hold in AWS, and until then the old one can leave out a row that the new one wants. If AWS cannot call the relay at all, the alarm for
 one that is behind may have no numbers. The relay is not in the look for vulnerabilities, and has no traces.

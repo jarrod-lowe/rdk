@@ -7,6 +7,7 @@ package kind
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 
 	"github.com/jarrod-lowe/rdk/internal/codecheck"
@@ -512,6 +513,22 @@ type ConnectionChecker interface {
 	CheckConnection(target string, targetAttrs, settings map[string]any, consumer []offer.Capability) *schema.FieldError
 }
 
+// ManyOffers is an Offerer that offers different things to different consumers, such as to those that
+// send events and to those that get them. A consumer takes the first one of which it has every
+// capability that is required.
+type ManyOffers interface {
+	Offerer
+	Offers() []offer.Offer // the first is Offer's
+}
+
+// OffersOf is all that a kind offers, to any consumer.
+func OffersOf(k Offerer) []offer.Offer {
+	if m, ok := k.(ManyOffers); ok {
+		return m.Offers()
+	}
+	return []offer.Offer{k.Offer()}
+}
+
 // OfferOf is what a definition of kind k with these attributes offers. ok is false
 // if it offers nothing.
 func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
@@ -526,12 +543,25 @@ func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
 }
 
 // OfferTo is what a definition of the kind target, with these attributes, offers to one of the kind consumer. It
-// is OfferOf, but for a function and what calls it, where the caller's kind says what there is to set.
+// is OfferOf, with two exceptions. For a function and what calls it, the caller's kind says what there is to set
+// (DD-71). Of a target with several offers it is the first one for which the consumer has all that is required, or
+// the first of all if none is for it.
 func OfferTo(consumer, target Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
 	if c, calls := consumer.(FunctionConnector); calls {
 		if f, is := target.(lambda.Kind); is {
 			called := lambda.Called{Kind: f, By: c.Schema(), Means: c.CallEdge()}
 			return called, called.Offer(), true
+		}
+	}
+	if m, several := target.(ManyOffers); several {
+		var has []offer.Capability
+		if c, ok := consumer.(Consumer); ok {
+			has = c.Capabilities()
+		}
+		for _, o := range m.Offers() {
+			if !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(has, need) }) {
+				return m, o, true
+			}
 		}
 	}
 	return OfferOf(target, attrs)
@@ -605,6 +635,35 @@ type EventSender interface {
 	// WithConnections.
 	SentEvents(attrs map[string]any) []events.Sent
 }
+
+// EventListener is an optional capability of a ConnectionReader that is a Resource: its definitions get
+// events from event buses. The root module calls SubscriberModule once for each entry, one after another for
+// one bus, as AWS makes and deletes one subscriber of a bus at a time.
+type EventListener interface {
+	ConnectionReader
+	Resource
+	// HeardEvents is each entry of the definition's connections to buses, sorted by the bus and then in the
+	// definition's own order. attrs have been through WithConnections.
+	HeardEvents(attrs map[string]any) []events.Heard
+}
+
+// The inputs and outputs with which the root module joins an EventListener, its subscribers and those
+// that send to its buses.
+const (
+	// SubscriberModule is a directory in the EventListener's module. It has the inputs InputSubscription, which is
+	// one entry of OutputSubscriptions, and InputAfter, the ARN of the bus's subscriber before it, or
+	// null. Its output OutputSubscriber is its own ARN.
+	SubscriberModule    = "subscriber"
+	OutputSubscriptions = "subscriptions"
+	InputSubscription   = "subscription"
+	InputAfter          = "after"
+	OutputSubscriber    = "arn"
+	// InputSubscribers is an EventListener's: the ARN of each of its subscribers, by events.Heard.Key.
+	InputSubscribers = "subscribers"
+	// InputListeners is an EventSender's: the ARN of the last subscriber of each bus that it sends to. It
+	// begins to send only once they are there.
+	InputListeners = "listeners"
+)
 
 // EntryUser is an optional capability of a Module: its definitions ask for entries of the policies about
 // what they connect to. attrs have been through WithConnections.

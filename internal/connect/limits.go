@@ -413,7 +413,7 @@ func (r *limitResolver) entry(field string, cn parse.Connection, values []offer.
 	}
 	t := r.byName[cn.Target]
 	tk, _ := r.lookup(t.Kind)
-	target, off, _ := kind.OfferOf(tk, t.Attrs) // it is connected, so it has an offer
+	target, off, _ := kind.OfferTo(r.limiter, tk, t.Attrs) // it is connected, so it has an offer
 	if !slices.ContainsFunc(off.Settings, func(f schema.Field) bool { return f.InLimit }) {
 		r.fail(diag.CodeLimitTargetCannotNarrow, at,
 			fmt.Sprintf("%q cannot be in a limit: no setting of a connection to it (kind %q) can hold a value of the caller", cn.Target, t.Kind),

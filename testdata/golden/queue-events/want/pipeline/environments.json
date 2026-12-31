@@ -1,0 +1,65 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "dev",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "0bd515c57e31a7ec10ca559a8ec887b0cd60e03c328186da171095298a41a17b",
+      "roles_version": 33,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary",
+      "parameter_path": "/demo/dev/",
+      "published_path": "/published/dev/",
+      "project_published_path": "/published/dev/demo/"
+    },
+    {
+      "name": "prod",
+      "type": "prod",
+      "account_name": "workloads-prod",
+      "state_key": "demo/prod/terraform.tfstate",
+      "stack": "demo-prod-rdk-bootstrap",
+      "roles_template_sha256": "0bd515c57e31a7ec10ca559a8ec887b0cd60e03c328186da171095298a41a17b",
+      "roles_version": 33,
+      "plan_role": "demo-prod-rdk-plan",
+      "apply_role": "demo-prod-rdk-apply",
+      "role_path": "/rdk/demo/prod/",
+      "role_boundary": "demo-prod-rdk-boundary",
+      "parameter_path": "/demo/prod/",
+      "published_path": "/published/prod/",
+      "project_published_path": "/published/prod/demo/"
+    },
+    {
+      "name": "stage",
+      "type": "stage",
+      "account_name": "workloads-dev",
+      "state_key": "demo/stage/terraform.tfstate",
+      "stack": "demo-stage-rdk-bootstrap",
+      "roles_template_sha256": "0bd515c57e31a7ec10ca559a8ec887b0cd60e03c328186da171095298a41a17b",
+      "roles_version": 33,
+      "plan_role": "demo-stage-rdk-plan",
+      "apply_role": "demo-stage-rdk-apply",
+      "role_path": "/rdk/demo/stage/",
+      "role_boundary": "demo-stage-rdk-boundary",
+      "parameter_path": "/demo/stage/",
+      "published_path": "/published/stage/",
+      "project_published_path": "/published/stage/demo/"
+    }
+  ],
+  "all": [
+    "dev",
+    "prod",
+    "stage"
+  ],
+  "first_wave": [
+    "dev",
+    "stage"
+  ],
+  "production": [
+    "prod"
+  ]
+}
