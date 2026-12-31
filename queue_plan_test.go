@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -211,6 +212,9 @@ func (f *fakeQueues) lambda(r *http.Request, body []byte) (int, jsonMap) {
 	_ = json.Unmarshal(body, &in)
 	maps.Copy(mapping, in)
 	mapping["FunctionArn"] = in["FunctionName"]
+	if on, ok := in["Enabled"].(bool); ok {
+		mapping["State"] = map[bool]string{true: "Enabled", false: "Disabled"}[on]
+	}
 	return http.StatusAccepted, mapping
 }
 
@@ -226,12 +230,12 @@ func TestAQueueThroughItsChanges(t *testing.T) {
 	}
 	tf := terraformBinary(t)
 	const function = `, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60`
-	gets := []string{`\"maxReceiveCount\":5`, `CreateEventSourceMapping`, `"VisibilityTimeout":"360"`, `rdk:deletable`, `AlarmName:demo-dev-jobs-set-aside`, `AlarmName:demo-dev-jobs-waiting`}
+	gets := []string{`\"maxReceiveCount\":5`, `CreateEventSourceMapping`, `"VisibilityTimeout":"360"`, `rdk:deletable`, `AlarmName:demo-dev-jobs-set-aside`, `AlarmName:demo-dev-jobs-waiting`, `AlarmName:demo-dev-jobs-stopped`}
 	t.Run("gets a function", func(t *testing.T) {
 		t.Parallel()
 		changeQueue(t, tf, []queueStep{
 			{"alone, with a sender", `, "senders": {"0": {"rule": "arrived"}}`, []string{`"SqsManagedSseEnabled":"true"`, `rule/arrived`}, "2 added, 0 changed, 0 destroyed"},
-			{"a function", function + `, "deletion_protection": false`, gets, "7 added, 1 changed, 1 destroyed"},
+			{"a function", function + `, "deletion_protection": false`, gets, "8 added, 1 changed, 1 destroyed"},
 		})
 	})
 	// SQS changes a delay in place, so the messages stay.
@@ -249,8 +253,8 @@ func TestAQueueThroughItsChanges(t *testing.T) {
 	t.Run("loses it", func(t *testing.T) {
 		t.Parallel()
 		fake := changeQueue(t, tf, []queueStep{
-			{"new, with a function", function + `, "deletion_protection": false`, append(gets, `"SqsManagedSseEnabled":"true"`), "8 added, 0 changed, 0 destroyed"},
-			{"no function again", `, "deletion_protection": false`, []string{`"RedrivePolicy":""`, `DeleteEventSourceMapping`, `DeleteQueue`, `DeleteAlarms`}, "0 added, 1 changed, 7 destroyed"},
+			{"new, with a function", function + `, "deletion_protection": false`, append(gets, `"SqsManagedSseEnabled":"true"`), "9 added, 0 changed, 0 destroyed"},
+			{"no function again", `, "deletion_protection": false`, []string{`"RedrivePolicy":""`, `DeleteEventSourceMapping`, `DeleteQueue`, `DeleteAlarms`}, "0 added, 1 changed, 8 destroyed"},
 		})
 		if left := fake.queues["demo-dev-jobs"]; len(fake.queues) != 1 || left["RedrivePolicy"] != nil {
 			t.Errorf("without a function there is still %v", fake.queues)
@@ -280,7 +284,7 @@ func changeQueue(t *testing.T, tf string, steps []queueStep) *fakeQueues {
 	for i, s := range steps {
 		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
-"module":{"jobs":{"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "set_aside_alarm_name": "demo-dev-jobs-set-aside", "waiting_alarm_name": "demo-dev-jobs-waiting", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call", "description": "Jobs"%s}}}`, s.inputs)})
+"module":{"jobs":{"source": "./queue", "name": "demo-dev-jobs", "set_aside_name": "demo-dev-jobs-set-aside", "set_aside_alarm_name": "demo-dev-jobs-set-aside", "waiting_alarm_name": "demo-dev-jobs-waiting", "stopped_alarm_name": "demo-dev-jobs-stopped", "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call", "description": "Jobs"%s}}}`, s.inputs)})
 		if i == 0 {
 			initTerraform(t, tf, dir)
 		}
@@ -303,4 +307,127 @@ func changeQueue(t *testing.T, tf string, steps []queueStep) *fakeQueues {
 	}
 	t.Logf("the actions that it takes: %v", slices.Sorted(maps.Keys(fake.used)))
 	return fake
+}
+
+// An administrator switches the trigger off in AWS. No deployment switches it on again, also not one that
+// changes something else about the trigger, and the comment on a pull request says that the queue
+// is stopped. Only a new trigger is switched on. The comment is made here from what Terraform
+// really says, which internal/pipeline's tests of the script cannot show.
+func TestAStoppedQueueStaysStopped(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("the provider waits for SQS to settle")
+	}
+	tf, root := terraformBinary(t), t.TempDir()
+	fake := &fakeQueues{queues: map[string]jsonMap{}, tags: map[string]jsonMap{}, policies: map[string]string{}, mappings: map[string]jsonMap{}, alarms: fakeAlarms{}, used: map[string]bool{}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	dir := filepath.Join(root, "terraform")
+	if err := os.CopyFS(filepath.Join(dir, "modules", "queue"), queue.New().ModuleFS()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(filepath.Join(root, "pipeline"), os.DirFS("internal/pipeline/static/scripts")); err != nil {
+		t.Fatal(err)
+	}
+	const handled = `, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60`
+	write := func(definition, name, inputs string) {
+		t.Helper()
+		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
+"provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
+"module":{%q:{"source": "./modules/queue", "name": %q, "set_aside_name": "demo-dev-jobs-set-aside", "set_aside_alarm_name": "demo-dev-jobs-set-aside", "waiting_alarm_name": "demo-dev-jobs-waiting", "stopped_alarm_name": "demo-dev-jobs-stopped", "description": "Jobs", "deletion_protection": false%s}}}`, definition, name, inputs)})
+	}
+	terraform := func(args ...string) (string, []string) {
+		t.Helper()
+		out, err := terraformAt(server.URL, tf, dir, args...)
+		calls, other := fake.seen()
+		if err != nil || len(other) > 0 {
+			t.Fatalf("%v: %v\n%s\n%v\nnot known here: %v", args, err, out, calls, other)
+		}
+		return out, calls
+	}
+	comment := func(name string, want ...string) {
+		t.Helper()
+		terraform("plan", "-input=false", "-no-color", "-out=plan")
+		plan, _ := terraform("show", "-json", "plan")
+		writeFiles(t, dir, map[string]string{"plan.json": plan})
+		out, err := exec.Command("bash", filepath.Join(root, "pipeline", "plan-summary.sh"), "dev", "false", filepath.Join(dir, "plan.json")).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		t.Logf("%s:\n%s", name, out)
+		for _, w := range want {
+			if !strings.Contains(string(out), w) {
+				t.Errorf("%s: want %q in\n%s", name, w, out)
+			}
+		}
+		if len(want) == 0 && strings.Contains(string(out), "is stopped") {
+			t.Errorf("%s: no queue is stopped:\n%s", name, out)
+		}
+	}
+	state := func() any {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		for _, m := range fake.mappings {
+			return m["State"]
+		}
+		return nil
+	}
+
+	write("jobs", "demo-dev-jobs", handled)
+	initTerraform(t, tf, dir)
+	terraform("apply", "-input=false", "-no-color", "-auto-approve")
+	if got := state(); got != "Enabled" {
+		t.Fatalf("a new trigger is %v", got)
+	}
+	comment("on", "No changes.")
+
+	fake.mu.Lock()
+	for _, m := range fake.mappings {
+		m["State"] = "Disabled"
+	}
+	fake.mu.Unlock()
+	const stopped = "he queue `jobs` is stopped: its trigger is switched off in AWS. "
+	comment("off", "No changes.", stopped+"This deployment leaves it so.")
+
+	write("jobs", "demo-dev-jobs", handled+`, "max_concurrent": 9`)
+	comment("off, and another change", "1 to change", stopped+"This deployment leaves it so.")
+	_, calls := terraform("apply", "-input=false", "-no-color", "-auto-approve")
+	if got := strings.Join(calls, "\n"); !strings.Contains(got, `"MaximumConcurrency":9`) || strings.Contains(got, `"Enabled"`) || state() != "Disabled" {
+		t.Errorf("the trigger is %v after %s", state(), got)
+	}
+
+	write("jobs", "demo-dev-new", handled+`, "max_concurrent": 9`)
+	comment("replaced", "**Warning:** t"+stopped+"This deployment makes a new trigger, which is switched on, so the queue starts again.")
+	if b, err := os.ReadFile(filepath.Join(dir, "plan.json")); err != nil || !triggerWouldBeOn(t, b) {
+		t.Errorf("the new trigger is not switched on: %v", err)
+	}
+	write("jobs", "demo-dev-jobs", "")
+	comment("the connection is gone", "**Warning:** t"+stopped+"This deployment deletes that trigger.")
+	write("work", "demo-dev-work", handled)
+	terraform("get", "-no-color")
+	comment("another definition", "**Warning:** t"+stopped+"This deployment deletes that trigger.")
+}
+
+// triggerWouldBeOn says whether every trigger is switched on after the plan.
+func triggerWouldBeOn(t *testing.T, plan []byte) bool {
+	t.Helper()
+	var p struct {
+		Changes []struct {
+			Type   string
+			Change struct{ After struct{ Enabled bool } }
+		} `json:"resource_changes"`
+	}
+	if err := json.Unmarshal(plan, &p); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range p.Changes {
+		if c.Type == "aws_lambda_event_source_mapping" {
+			if !c.Change.After.Enabled {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
 }

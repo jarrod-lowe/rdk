@@ -17,7 +17,7 @@ import (
 )
 
 // Parts is how many parts CI runs the slow packages' tests in, each in a job of its own.
-const Parts = 4
+const Parts = 6
 
 // PartVariable names the part that a run is, from 1 to Parts. Without it, all tests run.
 const PartVariable = "RDK_TEST_PART"

@@ -90,6 +90,11 @@ variable "waiting_alarm_name" {
   description = "Name of the alarm for a message that has waited too long. It is only made if there is a function."
 }
 
+variable "stopped_alarm_name" {
+  type        = string
+  description = "Name of the alarm for a queue that is stopped. It is only made if there is a function."
+}
+
 variable "alarm" {
   type = object({
     set_aside      = optional(number, 1)

@@ -3751,6 +3751,34 @@ SQS then uses in place of the queue's.
 
 ---
 
+## DD-73 — A queue that is stopped by hand
+
+**Decision (the user's, 2026-12-31).** An administrator stops a queue with AWS's own switch on the function's trigger, and starts it again in the same way. A
+deployment leaves the switch as it is. An alarm and each plan say that the queue is stopped. The design is
+`docs/superpowers/specs/2026-12-31-stopped-queue-design.md`.
+
+- **The module makes the trigger switched on, and ignores that setting afterwards** (`ignore_changes`). Its other settings still change.
+- **A third default alarm goes off when nothing asks for the queue's messages.** A trigger that works asks in every minute, also of an empty queue. It takes 10 minutes
+  in a row, or 5 more than the function's timeout if that is longer, as Lambda may not ask while every copy of the function is busy.
+- **It has no limit in a policy,** as rdk works the time out. `policy/alarms` can stop its messages, as for the others.
+- **With no numbers from SQS it stays as it is.** A new queue has none yet, and must not set it off.
+- **The comment on a pull request names each stopped queue,** also when nothing changes. It warns if the trigger is deleted, or replaced: a new one is switched on.
+- **`RolesVersion` stays as it is.** The deploy roles hold alarms by the start of their names.
+
+**Not chosen.** A field in the definition: to stop a queue in a hurry would take a pull request and a deployment. A script of rdk's: the
+switch is one step in AWS. A second alarm before SQS deletes the messages that wait: the user's choice was that one is enough.
+
+**Residual risk / still open.**
+
+- **SQS deletes each message 14 days after it was sent,** also from a stopped queue, and nothing warns again.
+- **A new trigger starts the queue.** That comes with a new name for the queue, with its connection taken away and put back, or with a trigger that somebody deleted.
+- **Someone else who reads the queue hides that it is stopped,** as the alarm counts whoever asks. To poll for messages in the SQS console is enough, while it lasts.
+- **A queue that gets a function later may set the alarm off once, for a few minutes.** If it was in use without one, SQS may have reported 0 for the minutes before.
+- **Only queues.** The next deployment switches on the triggers of a table's relay.
+- **Tested in AWS** on 31 December 2026; the design has the results. Not tested: a queue that gets a function later, and a queue so quiet for hours that SQS stops reporting.
+
+---
+
 ## DD-67 — Vector buckets
 
 **Decision (the user's, 2026-12-30).** `kind: vector-bucket` makes an S3 Vectors bucket, for searches by meaning. Terraform makes the bucket, and the project's functions make,
@@ -3907,6 +3935,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — One caller reaching another's data (new) | DD-37: credentials for one call, which AWS narrows to what a function's `limits` say of its caller; DD-51: or of what its path names; residual: a role that names another account, code that means to get round it, and direct invocation |
 | — Projects that find each other (new) | DD-43: addresses in SSM Parameter Store, where the naming policy says; missing is a warning; residual: a false address, and what a module's output holds |
 | — Work that is lost, or tried for ever (new) | DD-44: each message succeeds or fails alone, and is set aside after its last try; residual: SQS deletes everything after 14 days |
+| — A queue that is stopped and forgotten (new) | DD-73: an alarm, and a line in each plan; residual: SQS deletes what has waited for 14 days |
 | — An alarm that nobody gets (new) | DD-58: `rdk apply` refuses an environment whose alarms send and that names no topic; DD-47: the pipeline warns while the topic has no confirmed subscriber; residual: nothing looks between two runs; DD-65: a CDN's alarm also tells if the function behind it does not answer |
 | — A call that is open by accident (new) | DD-39: `rdk apply`, the generator and the module each refuse one; a connection names the calls it may make; DD-46: a login token always needs one scope; DD-48: one route is open on purpose, for the API's document, and the deploy role may open others; DD-56: the document can open one call by name, with a reason and a limit; residual: Terraform of a project's own can open a route, and the boundary cannot tell one API from another |
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |

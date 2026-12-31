@@ -235,8 +235,8 @@ func TestEveryRoleInAModuleHasThePathAndTheBoundary(t *testing.T) {
 
 // Every alarm in every kind's module sends to the topic that the spine gives, both when it goes off
 // and when it is over, unless policy/alarms says that alarms do not send. And no numbers is no
-// alarm, as AWS gives none for what is not used. But for set-aside messages it changes nothing: they
-// are still there when SQS gives no numbers.
+// alarm, as AWS gives none for what is not used. But for set-aside messages and a stopped queue it
+// changes nothing: they are still there, and it is still stopped, when SQS gives no numbers.
 func TestEveryAlarmInAModuleSends(t *testing.T) {
 	resource := regexp.MustCompile(`(?ms)^resource "aws_cloudwatch_metric_alarm" "([^"]*)" \{\n(.*?)^\}`)
 	found := 0
@@ -268,7 +268,7 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 			found++
 			body := strings.Join(strings.Fields(m[2]), " ")
 			missing := "notBreaching"
-			if m[1] == "set_aside" || m[1] == "unsent" || m[1] == "undelivered" {
+			if m[1] == "set_aside" || m[1] == "unsent" || m[1] == "undelivered" || m[1] == "stopped" {
 				missing = "ignore"
 			}
 			// An environment has no topic if its alarms send nothing (DD-58).

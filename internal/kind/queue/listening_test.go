@@ -40,7 +40,7 @@ func TestAQueueThatGetsNoEventsIsAsBefore(t *testing.T) {
 		if err != nil || len(inputs) != 1 || k.MakesAlarms(in) || k.MakesRole(in) || k.EntryNames(in) != nil || k.EntryUses(in) != nil || k.CheckReceived(in, nil, nil) != nil {
 			t.Errorf("%s: %v, %v", name, inputs, err)
 		}
-		if needs, err := k.NameNeeds(in, naming.Environment{Account: "1", Region: "r"}); err != nil || len(needs) != 4 {
+		if needs, err := k.NameNeeds(in, naming.Environment{Account: "1", Region: "r"}); err != nil || len(needs) != 5 {
 			t.Errorf("%s: %v, %v", name, needs, err)
 		}
 	}
