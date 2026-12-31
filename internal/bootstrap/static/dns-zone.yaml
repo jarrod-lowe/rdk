@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  The Route 53 zone of a domain, which the environments of one rdk project share. Made by the
+  project's bootstrap.sh; do not edit.
+
+Parameters:
+  Domain:
+    Type: String
+  Project:
+    Type: String
+  RepositoryId:
+    Type: String
+    Description: GitHub's number of the repository that the zone belongs to.
+
+Resources:
+  # It stays if this stack goes, and only goes itself if making it failed.
+  Zone:
+    Type: AWS::Route53::HostedZone
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Ref Domain
+      HostedZoneConfig:
+        Comment: !Sub Made by rdk for the project ${Project}, whose environments can share it
+      # No rdk:environment, as that would name one of several.
+      HostedZoneTags:
+        - Key: rdk:project
+          Value: !Ref Project
+        - Key: rdk:zone-stack
+          Value: !Ref AWS::StackId
+
+Outputs:
+  ZoneId:
+    Value: !Ref Zone
+  RepositoryId:
+    Value: !Ref RepositoryId
+  ZoneVersion:
+    Value: "1"

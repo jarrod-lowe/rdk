@@ -378,7 +378,7 @@ func TestScriptRefusesMalformedZones(t *testing.T) {
 	}
 	for want, spoil := range map[string]func(map[string]any){
 		"malformed dns_zones":                                      func(d map[string]any) { sub(d, "environments", "dev")["dns_zones"] = "x" },
-		"a type that this rdk does not know":                       func(d map[string]any) { zone(d, "main")["type"] = "managed" },
+		"a type that this rdk does not know":                       func(d map[string]any) { zone(d, "main")["type"] = "by-hand" },
 		"main for the environment dev that is not well formed":     func(d map[string]any) { delete(zone(d, "main"), "zone_id") },
 		"a malformed zone_id":                                      func(d map[string]any) { zone(d, "main")["zone_id"] = "Z1/../x" },
 		"a malformed domain":                                       func(d map[string]any) { zone(d, "main")["domain"] = "*.example.com" },
