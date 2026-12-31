@@ -3,6 +3,7 @@ package generate
 import (
 	"encoding/json"
 	"io/fs"
+	"path"
 	"strings"
 	"testing"
 
@@ -281,6 +282,9 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 			}
 			if k.Name() == "user-pool" { // whose tests may log in too, which the permissions boundary asks
 				text = strings.ReplaceAll(text, `"rdk:test-logins-for" = "/${join("/", local.for_projects)}/"`, "")
+			}
+			if path.Base(p) == "classification.tf" { // which has no part in what the roles may do
+				text = strings.ReplaceAll(text, "rdk:classification", "")
 			}
 			if strings.Contains(text, "rdk:") {
 				t.Errorf("%s: %s names an rdk: tag; the provider's default_tags sets them", k.Name(), p)

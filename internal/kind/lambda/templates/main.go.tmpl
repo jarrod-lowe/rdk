@@ -15,7 +15,7 @@ type handler = lambdaruntime.Handler[
 	{{.In.Qualified}}, {{.Out.Qualified}}]
 
 func main() {
-	lambdaruntime.Start(func(ctx context.Context) (handler, error) {
+	lambdaruntime.Start({{with .Classification}}lambdaruntime.Classified({{printf "%q" .}}, {{end}}func(ctx context.Context) (handler, error) {
 		return userhandler.New(ctx)
-	})
+	}){{if .Classification}}){{end}}
 }

@@ -3,13 +3,16 @@ package generate
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
+	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -195,13 +198,13 @@ func (m moduleCall) MarshalJSON() ([]byte, error) {
 // the stack-level provider pin. Non-resource
 // kinds (e.g. config) contribute no module block. Serialized to deterministic
 // JSON by repofs (DD-1); this function does not encode.
-func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (tfRoot, error) {
+func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, classes classification.Table) (tfRoot, error) {
 	modules := map[string]moduleCall{}
 	published := map[string]any{}
 	var data map[string]any
 	outputs, tested, opened := map[string]any{}, map[string]string{}, map[string]string{}
 	inPolicies := outputsInPolicies(graph)
-	listening, err := listenersOf(defs)
+	listening, err := listenersOf(defs, classes)
 	if err != nil {
 		return tfRoot{}, err
 	}
@@ -227,7 +230,9 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 			if err := publish(published, d, node); err != nil {
 				return tfRoot{}, err
 			}
-			if modules[publishedModule], err = newModuleCall(moduleSource(d), map[string]any{kind.InputPublished: published}); err != nil {
+			shared := map[string]any{kind.InputPublished: published}
+			maps.Copy(shared, classificationInput(classes, moduleFS(r), policy.Unclassified)) // an address is no data
+			if modules[publishedModule], err = newModuleCall(moduleSource(d), shared); err != nil {
 				return tfRoot{}, err
 			}
 			continue
@@ -290,6 +295,9 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 				return tfRoot{}, err
 			}
 		}
+		if inputs, err = mergeInputs(d.File, d.Name, inputs, classificationInput(classes, moduleFS(r), classes.Of(d.Name))); err != nil {
+			return tfRoot{}, err
+		}
 		if _, usesProject := r.(kind.ProjectUser); usesProject {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputProject: projectOf(defs)}); err != nil {
 				return tfRoot{}, err
@@ -342,6 +350,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 		for _, in := range helper.NameInputs() {
 			inputs[in] = nameExpression(h.Call(), in)
 		}
+		maps.Copy(inputs, classificationInput(classes, h.Module, policy.Unclassified)) // it is every definition's
 		call, err := newModuleCall(moduleDir(h.Name), inputs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("the helper %q: %w", h.Name, err)
@@ -369,6 +378,23 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table) (
 		Data:     data,
 		Output:   outputs,
 	}, nil
+}
+
+// moduleFS is the module of a kind, or nil for one that the user writes: its author tags what it makes.
+func moduleFS(m kind.Module) fs.FS {
+	if r, ok := m.(kind.Resource); ok {
+		return r.ModuleFS()
+	}
+	return nil
+}
+
+// classificationInput is the input of a call of a module with the classification for its tags. It is
+// empty in a project with no classifications, and for a module that has nothing to tag.
+func classificationInput(classes classification.Table, module fs.FS, class string) map[string]any {
+	if !classes.Any() || module == nil || !kind.IsClassified(module) {
+		return nil
+	}
+	return map[string]any{kind.InputClassification: class}
 }
 
 // withSettings puts what policies give to d in place of its kind's own values. One that

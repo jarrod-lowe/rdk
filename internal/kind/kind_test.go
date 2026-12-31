@@ -396,7 +396,7 @@ func TestTheHelpersThatKindsNeed(t *testing.T) {
 		if !slices.Equal(needed, helper.NameInputs()) {
 			t.Errorf("%v and %v", needed, helper.NameInputs())
 		}
-		given = append(needed, InputRolePath, InputRoleBoundaryName)
+		given = append(needed, InputRolePath, InputRoleBoundaryName, InputClassification)
 		slices.Sort(given)
 		var variables []string
 		ready := false

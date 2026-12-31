@@ -1,0 +1,87 @@
+package generate
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jarrod-lowe/rdk/internal/classification"
+	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
+)
+
+const classificationText = `
+## Data classifications
+
+**The goal is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
+rdk believes what the definitions say. It does not look at the data, or at what code does with it.
+
+`
+
+const classificationTagText = `
+Everything that rdk makes from the definitions, and that AWS can tag, has the tag ` + "`" + kind.TagClassification + "`" + `:
+
+- What belongs to a definition has the tag of that definition, such as its log group and its role.
+- What handles no data has ` + "`" + policy.Unclassified + "`" + `, such as an alarm or a certificate. So does what has no classification.
+- A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it.
+- A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
+  ` + "`annotation.rdk_classification = \"" + policy.Unclassified + "\"`" + `, or with another name.
+`
+
+// classificationSection says what the project's data classifications are, what has which, and where the project
+// is less strict than rdk. It is empty for a project that has none.
+func classificationSection(classes classification.Table) string {
+	if !classes.Any() {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(classificationText)
+	for _, c := range classes.Classes() {
+		fmt.Fprintf(&b, "- %s: %s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)))
+	}
+	b.WriteString(classificationTagText)
+	var has, none strings.Builder
+	for _, r := range classes.Resources() {
+		what := fmt.Sprintf("- %s (%s)", codeSpan(r.Name), r.Kind)
+		if r.Class != "" {
+			fmt.Fprintf(&has, "%s: %s\n", what, codeSpan(r.Class))
+		} else {
+			fmt.Fprintln(&none, what)
+		}
+	}
+	list(&b, "What each definition says that it is prepared to handle:", has.String())
+	list(&b, "These handle data too, and have no classification:", none.String())
+
+	var levels, exceptions strings.Builder
+	for _, l := range classes.Levels() {
+		what := codeSpan(l.Finding.Name) + " " + levelText(l.Level)
+		switch {
+		case l.Resource != "":
+			fmt.Fprintf(&exceptions, "- %s, %s. Reason: %s\n", codeSpan(l.Resource), what, escapeNewlines(escapeMarkdown(l.Reason)))
+		case !l.Loosened():
+		case l.Kind != "":
+			fmt.Fprintf(&levels, "- For %s, %s\n", l.Kind, what)
+		default:
+			fmt.Fprintf(&levels, "- In the whole project, %s\n", what)
+		}
+	}
+	list(&b, "This project is less strict here than rdk is by itself:", levels.String())
+	list(&b, "Exceptions, each for one definition:", exceptions.String())
+	return b.String()
+}
+
+func levelText(level string) string {
+	switch level {
+	case policy.LevelIgnore:
+		return "is ignored"
+	case policy.LevelWarning:
+		return "is only a warning"
+	}
+	return "is an error"
+}
+
+// list adds a list under its title, if there is anything in it.
+func list(b *strings.Builder, title, items string) {
+	if items != "" {
+		b.WriteString("\n" + title + "\n\n" + items)
+	}
+}
