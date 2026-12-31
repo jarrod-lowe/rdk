@@ -148,6 +148,18 @@ func (s *releaseSandbox) pushed() string {
 	return "GITHUB_SHA=" + s.sha
 }
 
+// mergedMeanwhile changes a file on GitHub's main after the run started. The run's own
+// clone does not have that commit.
+func (s *releaseSandbox) mergedMeanwhile(p string) {
+	s.t.Helper()
+	other := *s
+	other.repo = filepath.Join(s.t.TempDir(), "other")
+	s.git("clone", "-q", s.origin, other.repo)
+	other.write(p, "x")
+	other.commit()
+	other.git("push", "-q", "origin", "main")
+}
+
 // run runs a step and returns whether it passed, what it printed and what it called.
 func (s *releaseSandbox) run(step string, env ...string) (bool, string, string) {
 	s.t.Helper()
@@ -210,10 +222,15 @@ func TestReleaseChecks(t *testing.T) {
 		"no release before it": {change: func(s *releaseSandbox) { s.git("push", "-q", "origin", ":refs/tags/v0.1.0") }, want: "no tag of a release before v0.2.7"},
 		"another branch":       {env: "GITHUB_REF=refs/heads/other", want: "from main only, and this was started on refs/heads/other"},
 		"a tag":                {env: "GITHUB_REF=refs/tags/main", want: "from main only"},
-		"main has moved": {change: func(s *releaseSandbox) {
-			s.commit()
-			s.git("push", "-q", "origin", "main")
-		}, want: "main has moved from"},
+		"main has moved, and has other workflows": {change: func(s *releaseSandbox) { s.mergedMeanwhile(".github/workflows/ci.yml") },
+			want: "GitHub does not let a workflow release a commit whose workflows are not those of main: start it again"},
+		"main does not have the commit any more": {change: func(s *releaseSandbox) { s.git("push", "-q", "-f", "origin", "main~1:refs/heads/main") },
+			want: "which main does not have now"},
+		"a later commit has been released": {change: func(s *releaseSandbox) {
+			s.mergedMeanwhile("x")
+			s.git("fetch", "-q", "origin")
+			s.git("push", "-q", "origin", "origin/main:refs/tags/v0.2.6")
+		}, want: "there is nothing new to release: v0.2.6 was published from"},
 		"GitHub is away": {change: func(s *releaseSandbox) { s.git("remote", "set-url", "origin", "/nowhere") }, want: "from GitHub: run the job again"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -456,6 +473,32 @@ func TestReleasePublish(t *testing.T) {
 				t.Error("the tag is not at the commit")
 			}
 		})
+	}
+}
+
+// What is merged while a release runs is for the next one: the tag is at the commit that
+// was tested, and the notes are those of that commit.
+func TestReleaseGoesOnWhenMainMoves(t *testing.T) {
+	t.Parallel()
+	s := newReleaseSandbox(t)
+	if ok, out, _ := s.run("check"); !ok {
+		t.Fatalf("the check fails before main moves:\n%s", out)
+	}
+	s.mergedMeanwhile("docs/releases/v0.2/too-late.md")
+	for _, step := range []string{"check", "rehearse", "publish"} {
+		ok, out, log := s.run(step)
+		if !ok || strings.Contains(out+log, "too-late") {
+			t.Errorf("%s: passed: %v, called\n%s\n%s", step, ok, log, out)
+		}
+		if step == "publish" && !strings.Contains(log, " --target "+s.sha+" ") {
+			t.Errorf("it published another commit than %s: %s", s.sha, log)
+		}
+	}
+	if tags := s.git("ls-remote", "--tags", "origin"); !strings.Contains(tags, s.sha+"\trefs/tags/v0.2.7") {
+		t.Errorf("the tag is not at %s:\n%s", s.sha, tags)
+	}
+	if main := s.git("ls-remote", "origin", "refs/heads/main"); strings.Contains(main, s.sha) {
+		t.Error("main did not move, so this tried nothing")
 	}
 }
 

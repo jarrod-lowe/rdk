@@ -81,10 +81,18 @@ check() {
   fi
 
   main=$(remote_ref refs/heads/main) || die "cannot read main from GitHub: run the job again"
-  # GitHub also refuses a token such as this one's a tag on a commit that changed a
-  # workflow, unless the commit is still the end of a branch.
-  [ "$main" = "$commit" ] ||
-    die "main has moved from $commit, where this was started, to ${main:-nothing}: start it again, to release what main has now"
+  # What was merged since is for the next release: every job uses the commit that this was
+  # started on. But GitHub refuses this job's token a release of a commit whose workflows
+  # differ from those of main, and no permission changes that. So say it before the tests.
+  if [ "$main" != "$commit" ]; then
+    git fetch -q origin refs/heads/main || die "cannot read main from GitHub: run the job again"
+    main=$(git rev-parse FETCH_HEAD)
+    git merge-base --is-ancestor "$commit" "$main" ||
+      die "this was started on $commit, which main does not have now: start it again, to release what main has"
+    git diff --quiet "$commit" "$main" -- .github/workflows ||
+      die "main has moved from $commit, where this was started, to $main, and .github/workflows has changed. GitHub does not let a workflow release a commit whose workflows are not those of main: start it again, to release what main has now"
+    echo "main has moved to $main since this was started. This releases $commit, and the rest is for the next release"
+  fi
 
   read_tags
   # The version has no tag yet, unless at another commit. A prerelease counts as its
@@ -99,6 +107,10 @@ check() {
   need_last
   last_commit=$(remote_ref "refs/tags/$last") || die "cannot read the tags from GitHub: run the job again"
   [ "$last_commit" != "$commit" ] || die "there is nothing new to release: $last was published from the same commit, $commit"
+  # By hand, or main has moved. A tag that is newer than this checkout is not in it.
+  if git merge-base --is-ancestor "$commit" "$last_commit" 2>/dev/null; then
+    die "there is nothing new to release: $last was published from $last_commit, which has all of $commit"
+  fi
 
   echo "$version can be published from $commit; the last release is $last"
 }
