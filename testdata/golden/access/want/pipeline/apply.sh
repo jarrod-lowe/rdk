@@ -66,8 +66,10 @@ stopped=0
 "$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
 [ "$stopped" -eq 0 ] || exit 1
 settings_changes "$plan_json"
-# AWS makes and deletes one subscriber of an event bus at a time, and refuses the others. Where it only makes some, or only
-# deletes all, Terraform does them in an order. Not where it deletes some beside another change, so then it does one thing at a time.
+# AWS makes and deletes one subscriber of an event bus at a time, and refuses the others. Where it only makes some, Terraform
+# does them in an order. Not where it deletes some beside another change, so then it does one thing at a time. That is also so
+# where subscribers and their bus all go. Terraform should have an order for that too, but nobody has tried it in AWS, and one at
+# a time is safe. It is slow: 47 things took 9 minutes to go.
 at_a_time=()
 if jq -e '[.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | (.type == "aws_cloudcontrolapi_resource" and (.change.before // .change.after // {}).type_name == "AWS::EventsV2::Subscriber") as $subscriber

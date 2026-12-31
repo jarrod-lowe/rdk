@@ -3565,7 +3565,7 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
   the queue and to its `-undelivered` queue. Cloud Control makes the subscribers, as the Terraform provider cannot.
 - **The queue gets the event itself as the message.** What is beside it (its name, the change, the ID and the time) comes as attributes of the message.
 - **Subscribers of one bus are a chain in the root module,** as AWS makes and deletes one at a time (measured). A chain cannot order what is deleted beside what is made or changed,
-  so then `apply.sh` has Terraform do one thing at a time.
+  so then `apply.sh` has Terraform do one thing at a time. It does so too when several only go, which is safe and slow.
 - **A table's relay is made, and changed, after the subscribers of its buses,** so that a queue gets the first event. This makes no loop, as a subscriber needs neither a function nor a table.
 - **`rdk apply` holds a queue's filter against the `reshape` of each event that it names.** It refuses what can never pass, and an event in two entries of one queue.
 

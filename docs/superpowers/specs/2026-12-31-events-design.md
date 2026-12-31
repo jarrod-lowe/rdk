@@ -435,7 +435,8 @@ AWS makes and deletes one subscriber of a bus at a time, and refuses the others 
 | What changes | What keeps the order |
 | --- | --- |
 | Subscribers are made | Each depends on the one before it on its bus, by the queue's name and the entry |
-| All are deleted, or some and nothing else of the bus | The same chain, backwards |
+| One is deleted, and nothing else of the bus changes | None is needed |
+| Several are deleted, or all with their bus | The same chain, backwards, should do. But that was not tried in AWS without `-parallelism=1`, which `apply.sh` adds here too. That is safe, and slow: 537 seconds for 47 things |
 | Filters or retries change | None is needed: AWS has this limit for making and deleting only. This is from its documentation |
 | A bus changes, and subscribers are made or changed | Each depends on its bus |
 | Some are deleted, and others are made or changed, or a bus is | Terraform has no order for that. `apply.sh` reads it in the plan, and applies with `-parallelism=1` |
