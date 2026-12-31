@@ -399,7 +399,7 @@ It showed all of these, but for taking the tag `rdk:deletable` off a bus again.
 
 ### What the live test had to show of part 2
 
-It showed all of these.
+It showed all of these, with two of the four alarms: for events that wait, and for unsent ones.
 
 - That Lambda takes the filters that rdk writes, with `$or` inside one row and at the top, for more than 5 events too, and that the relay gets no more than it should.
 - That the trigger can read the stream with the relay's role and the boundary, which know the table by its name only.
