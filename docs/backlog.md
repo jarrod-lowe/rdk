@@ -382,6 +382,36 @@ to undo. An alarm has to say that the change is bad, which in-prod testing needs
 - What the repository says after going back. `main` then has code that is not what runs, and the next deployment
   must not bring the fault back unseen.
 
+## A firewall (AWS WAF) for whatever is on the internet
+
+**Why.** AWS WAF looks at each request before it reaches the project, and can refuse it by its address, its country, how many came before it, or because it
+looks like a known attack. rdk uses it in one place only: a CDN on CloudFront's Free plan has a firewall, with one rule that
+blocks an address that asks too often (`requests_per_address`, DD-54). APIs have throttles, which count all callers together, so one busy address can use up an API for
+everyone. Login pages, live updates and pay-as-you-go CDNs have no firewall of the project's.
+
+**What it does.** A policy says, by type of environment, what has a firewall and which rules it has: a limit for each address, AWS's ready-made lists of known
+attacks and bad addresses, or countries.
+
+**What it touches.** AWS differs by kind (its documents, read 2026-12-31):
+
+- **CDNs:** the Free plan allows five rules, and rdk uses one. Some of AWS's ready-made rules need a paid plan, which the deploy role may not choose.
+- **HTTP APIs:** a firewall cannot be put on one, only on the older REST APIs. It takes a CDN in front, which `kind: cdn` cannot do yet
+  ([CDNs](#cdns-what-is-left)), and the API must then refuse whoever goes around the CDN. The other way is to make REST APIs instead.
+- **User pools:** one firewall for each pool. It covers the login pages and the calls that need no AWS login. It does not see what people type in the login pages.
+- **Live updates:** AppSync takes a firewall, which checks a page as it connects and not each message after that.
+- **Permissions:** the deploy role may make firewalls for CDNs only (`WebPolicy`), in `us-east-1`. The others are in the project's Region.
+- **Cost:** from 1 February 2027, US$7.30 a month for each thing protected, in each environment, and US$0.60 for a million requests. The Free plan
+  includes its own.
+
+**Open questions.**
+
+- Whether it is on by default anywhere, as it costs money when idle.
+- What comes first. User pools look simplest, and APIs matter most but need the most work.
+- How new rules are tried. AWS can count what a rule would refuse without refusing it. Ready-made rules can take a real request for an attack, such as a message
+  that contains code.
+- What is logged. A log of refused requests helps to find such mistakes, but holds visitors' addresses, so rdk keeps none for CDNs.
+- Whether an alarm goes off when much is refused.
+
 ## IAM unit tests
 
 **Why.** rdk writes the permissions, and raw Terraform can add its own. Nothing checks in
