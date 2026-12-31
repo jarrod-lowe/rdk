@@ -12,20 +12,7 @@ import (
 func mailLike() (definitions map[string]string, files map[string]string) {
 	const ids = "data_classification: internal, classification_lowered_from: protected, classification_reason: Only the IDs of threads"
 	const stores = "main: [ { profile: read-write } ], files: [ { profile: read-write } ]"
-	return map[string]string{
-		"main":         as("dynamodb-table", "protected"),
-		"files":        as("s3-bucket", "protected"),
-		"people":       strings.Replace(testedPool, "kind: user-pool\nname: people\ndescription: Everyone\n", "user-pool\ndata_classification: protected\n", 1),
-		"live":         as("live-updates", "internal", "user_pool: people\nscope: api\nfunction: may-listen\nchannels: { changes: { description: d, values: [account], message: { type: Changes } } }\n"),
-		"core":         as("http-api", "protected", "openapi: api/openapi.yaml\n"),
-		"mailbox":      as("lambda", "protected", "connections: { "+stores+", live: [ { profile: send, "+ids+" } ] }\n"),
-		"ingest":       as("lambda", "protected", "connections: { "+stores+", live: [ { profile: send, "+ids+" } ] }\n"),
-		"made-up-rows": as("lambda", "protected", "connections: { "+stores+" }\n"),
-		"may-listen":   as("lambda", "protected", "connections: { main: [ { profile: read-only } ] }\n"),
-		"clients":      as("lambda", "internal", "connections: { people: [ { apps: [web] } ], live: [ { profile: address } ] }\n"),
-		"smoke": as("deploy-tests", "internal", "connections: { core: [ { calls: [listThreads, makeRows], data_classification: internal, classification_lowered_from: protected, classification_reason: Only rows that the test made up } ],"+
-			" people: [ { test_login: tester } ] }\n"),
-	}, map[string]string{"api/openapi.yaml": `openapi: 3.1.0
+	const document = `openapi: 3.1.0
 info: { title: t, version: "1" }
 x-rdk-function: mailbox
 security: [{ login: [api] }]
@@ -51,7 +38,22 @@ paths:
       security: [{ anyone: [] }]
       parameters: [ { name: name, in: path, required: true, schema: { type: string } } ]
       responses: { "200": { description: d } }
-`}
+`
+	defs := map[string]string{
+		"main":         as("dynamodb-table", "protected"),
+		"files":        as("s3-bucket", "protected"),
+		"people":       strings.Replace(testedPool, "kind: user-pool\nname: people\ndescription: Everyone\n", "user-pool\ndata_classification: protected\n", 1),
+		"live":         as("live-updates", "internal", "user_pool: people\nscope: api\nfunction: may-listen\nchannels: { changes: { description: d, values: [account], message: { type: Changes } } }\n"),
+		"core":         as("http-api", "protected", "openapi: api/openapi.yaml\n"),
+		"mailbox":      as("lambda", "protected", "connections: { "+stores+", live: [ { profile: send, "+ids+" } ] }\n"),
+		"ingest":       as("lambda", "protected", "connections: { "+stores+", live: [ { profile: send, "+ids+" } ] }\n"),
+		"made-up-rows": as("lambda", "protected", "connections: { "+stores+" }\n"),
+		"may-listen":   as("lambda", "protected", "connections: { main: [ { profile: read-only } ] }\n"),
+		"clients":      as("lambda", "internal", "connections: { people: [ { apps: [web] } ], live: [ { profile: address } ] }\n"),
+		"smoke": as("deploy-tests", "internal", "connections: { core: [ { calls: [listThreads, makeRows], data_classification: internal, classification_lowered_from: protected, classification_reason: Only rows that the test made up } ],"+
+			" people: [ { test_login: tester } ] }\n"),
+	}
+	return defs, map[string]string{"api/openapi.yaml": document}
 }
 
 // The design worked this example out by hand: 11 classifications and 4 statements are enough, and all are needed.
