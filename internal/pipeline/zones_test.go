@@ -431,6 +431,7 @@ func TestCheckRecords(t *testing.T) {
 		"our own, replaced":           {[]string{change(recordAt, rr, has("Z0123", "A"), has("Z0123", "A"), "delete", "create")}, recordsDoc(alias), nil, false, nil, []string{"::"}},
 		"our own, unchanged":          {[]string{change(recordAt, rr, has("Z0123", "A"), has("Z0123", "A"), "no-op")}, recordsDoc(alias), nil, false, nil, []string{"::"}},
 		"AAAA beside our own A":       {[]string{change(recordAt, rr, has("Z0123", "A"), has("Z0123", "A"), "no-op"), change("module.main.aws_route53_record.six", rr, nil, has("Z0123", "AAAA"), "create")}, recordsDoc(alias), nil, false, nil, []string{"::"}},
+		"another's AAAA beside our A": {[]string{change(recordAt, rr, has("Z0123", "A"), has("Z0123", "A"), "no-op"), change("module.main.aws_route53_record.address_ipv6[\"api\"]", rr, nil, has("Z0123", "AAAA"), "create")}, recordsDoc(alias, record(signIn, "AAAA", "2001:db8::1")), nil, true, []string{taken, signIn + " AAAA 2001:db8::1", "never takes over"}, []string{"an alias for"}},
 		"another's zone":              {[]string{change("module.raw.aws_route53_record.x", rr, nil, has("Z9", "A"), "create")}, "", nil, false, nil, []string{"::"}},
 		"a name that is not known":    {[]string{change(recordAt, rr, nil, map[string]any{"zone_id": "Z0123", "type": "CNAME"}, "create")}, "", nil, false, nil, []string{"::"}},
 		"a proof there":               {[]string{certificate}, recordsDoc(proof), nil, false, []string{"::warning::", "_0f." + signIn, "Find out who made this one"}, []string{"::error::"}},

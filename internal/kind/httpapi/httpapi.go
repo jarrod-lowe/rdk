@@ -431,7 +431,7 @@ const maxName = 64
 // DomainUse is what the name has to be. Its certificate is in the API's own Region, so it can be in
 // any partition.
 func (Kind) DomainUse() offer.DomainUse {
-	return offer.DomainUse{What: "a name for an API", MaxLength: maxName}
+	return offer.DomainUse{What: "a name for an API", MaxLength: maxName, IPv6: true}
 }
 
 // CheckLinks refuses a second name: an API has one of its own.

@@ -804,7 +804,7 @@ func TestAnAPITakesOneDomainName(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 	// Any partition has a certificate for it, as it is in the API's own Region.
-	if got := New().DomainUse(); got != (offer.DomainUse{What: "a name for an API", MaxLength: 64}) {
+	if got := New().DomainUse(); got != (offer.DomainUse{What: "a name for an API", MaxLength: 64, IPv6: true}) {
 		t.Errorf("%+v", got)
 	}
 	render := func(target string) offer.Rendered {

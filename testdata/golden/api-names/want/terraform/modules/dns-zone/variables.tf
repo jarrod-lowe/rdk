@@ -30,6 +30,12 @@ variable "addresses" {
   description = "By the name asked for, the host name of AWS's that it leads to, and that host's own zone, or null where there is no domain."
 }
 
+variable "ipv6_names" {
+  type        = list(string)
+  default     = []
+  description = "The names in addresses that get a record for IPv6 too, the same in every environment."
+}
+
 variable "site_addresses" {
   type = map(object({
     target  = string

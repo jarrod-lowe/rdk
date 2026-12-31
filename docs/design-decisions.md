@@ -3866,6 +3866,8 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 - **The tests after a deployment wait for a new name**, for up to two minutes: while DNS has none, or a server of API Gateway still shows its own certificate (measured). Only then was
   nothing sent, so no other error is tried again.
 - **The log says which host was called** (`domainName`), to show who still uses the other address.
+- **A name answers over IPv4 and IPv6** (2026-12-31): it is `dualstack`, with an AAAA record beside the A one. A live name changes in place. AWS's own address stays with IPv4, as AWS lets the
+  two differ and nobody asked for more there. A login name has only an A record: AWS documents no IPv6 for Cognito's domains.
 
 **Not chosen.** An API mapping with a path. Routing rules, which send requests to REST APIs only. A TLS policy with post-quantum keys, which AWS has for REST
 APIs only. The name in functions' variables.
@@ -3874,7 +3876,6 @@ APIs only. The name in functions' variables.
 
 - **The live test in AWS passed** on 2026-12-31, in both types of zone, with the roles as they are here. It found three faults. Two are corrected: the leave to make a name, and the tests' client, whose
   second try was tested here and not in AWS. The third is the next point. The design has the numbers.
-- **IPv4 only**, until the zone's module makes AAAA records for APIs too. It does for CDNs (DD-66).
 - **A deployment that is cancelled while AWS makes a mapping can leave one that Terraform does not know.** The next then fails with `ApiMapping key already exists for this domain name`
   (measured). Taking the name out of the definition and deploying, and then putting it back, puts that right with the pipeline's own role (measured). `docs/errors.md` has it.
 - **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.

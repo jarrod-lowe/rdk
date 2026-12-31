@@ -71,6 +71,9 @@
         "api",
         "login"
       ],
+      "ipv6_names": [
+        "api"
+      ],
       "proofs": {
         "api": "${module.core.domain_proof}",
         "login": "${module.people.domain_proof}"
