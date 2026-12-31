@@ -271,4 +271,4 @@ The permissions boundary lets a role add, list and delete the secrets of apps in
 
 ## Left for later
 
-See the [backlog](../../backlog.md#tests-in-a-browser-what-is-left).
+See the [backlog](../../backlog.md#b40-tests-in-a-browser-what-is-left).

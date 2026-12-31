@@ -3346,7 +3346,7 @@ worker and links need names that stay. Tags or metadata for the marks, as above.
 - **A Terraform module of a project's own** that gets the bucket's name as an input, and not by a connection, can write there. rdk cannot see that.
 - **A host without a scheme is not seen as an address in the settings,** such as `evil.example`, unless the sample has an address there: then it is refused. It can be filled in for a mark, and an app can put an address together from it.
 - **If Terraform is applied and the publishing then fails,** the next plan shows no change of the settings, although the bucket has the former ones. The next deployment publishes them.
-- The rest is in the [backlog](backlog.md#web-apps-in-typescript-what-is-left).
+- The rest is in the [backlog](backlog.md#b41-web-apps-in-typescript-what-is-left).
 
 ---
 
@@ -3357,7 +3357,7 @@ listen, with a login token. A Go function in the project decides who may listen 
 `docs/superpowers/specs/2026-12-30-live-updates-design.md`.
 
 - **The check is Go, in an ordinary function** (the user's), and not JavaScript that AppSync runs. So `limits` and everything else of a function work
-  there. It costs a start of the function now and then. The other way is in the [backlog](backlog.md#typescript-for-appsync).
+  there. It costs a start of the function now and then. The other way is in the [backlog](backlog.md#b46-typescript-for-appsync).
 - **It fails closed.** The module makes no namespace without the check. Only an explicit `live.Allow` with no error lets someone in, and a crash, a
   timeout or a function that cannot be called refuses. The first version of each method refuses everyone.
 - **rdk's code checks what AWS does not:** that it is an access token, with the scope, of this pool, and that the channel is one of the definition,
@@ -3387,7 +3387,7 @@ listen, with a login token. A Go function in the project decides who may listen 
 - **A project's own Terraform can add a namespace or a data source to another project's API,** if it knows its ID (measured). AWS does not check that API's tags then.
 - **A project's own Terraform can make a namespace without the check.** Review guards that.
 - **A wrong value in the code tells the wrong page.** That is one more reason to send only IDs.
-- The rest is in the [backlog](backlog.md#live-updates-what-is-left).
+- The rest is in the [backlog](backlog.md#b44-live-updates-what-is-left).
 
 ---
 
@@ -3433,7 +3433,7 @@ APIs, functions, queues and tables. The design is `docs/superpowers/specs/2026-1
 - **Everyone who may see CloudWatch in the account sees the page**, with the names of the project's parts.
 - **The page changes only with a deployment.** What a person changes there stays until then.
 - **A graph can have 500 metrics and expressions**, and a count takes two. So 250 functions or 125 tables fit, which rdk does not count.
-- A CDN is on the page since DD-65. The rest is in the [backlog](backlog.md#the-dashboard-what-is-left).
+- A CDN is on the page since DD-65. The rest is in the [backlog](backlog.md#b30-the-dashboard-what-is-left).
 
 ---
 
@@ -3462,7 +3462,7 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 
 **Residual risk / still open.**
 
-- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#in-prod-testing-tests-that-run-all-the-time).
+- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#b16-in-prod-testing-tests-that-run-all-the-time).
 - **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
 - **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
 - **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
@@ -3568,7 +3568,7 @@ Playwright tests, in TypeScript. If they fail in development or stage, productio
 - **Any role of the named project could be given that leave** by its own Terraform, and not only the role of its tests. The review of its pull requests is the check.
 - **Any project in the account can read the pool's ID and the app's ID** of a shared login. Neither lets anyone in.
 - **One account only,** as with all that is published.
-- The rest is in the [backlog](backlog.md#tests-in-a-browser-what-is-left).
+- The rest is in the [backlog](backlog.md#b40-tests-in-a-browser-what-is-left).
 
 ---
 
@@ -3629,7 +3629,7 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **rdk does not compare the type in the function's code with the event.** If they do not agree, the message fails, and is set aside.
 - **Whoever runs Terraform by hand** has to add `-parallelism=1` for a change that takes subscribers away beside others, or run it again.
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
-- The rest is in the [backlog](backlog.md#events-what-is-left).
+- The rest is in the [backlog](backlog.md#b45-events-what-is-left).
 
 ## DD-70 — Schedules
 
@@ -3678,7 +3678,7 @@ it, as each consumer could then set half of what is there.
 - **A schedule has no tags,** only its group. AWS shows the group's tags to the policy (measured), so its name and those tags hold the apply role. New tags take some seconds to count, and until then the name alone does.
 - **AWS's copy of the time zones may be another than rdk's,** for some weeks after a country changes its rules. An rdk release brings the newer one.
 - **Nothing tells of a schedule that AWS never tried to run.**
-- The rest is in the [backlog](backlog.md#schedules-what-is-left).
+- The rest is in the [backlog](backlog.md#b24-schedules-what-is-left).
 
 ## DD-71 — A queue connects to its function
 
@@ -3819,7 +3819,7 @@ protection by a tag, as for a queue: AWS refuses to delete a bucket with an inde
 - **AWS has no backups of vectors.** A function with `delete-indexes` or `fill` can lose them. The README says to keep what they were made from.
 - **An empty bucket goes with its definition,** without a second step.
 - **Nobody is told of an index that is no longer used.** It costs its storage until a function or a person deletes it.
-- No alarms, no graphs on the dashboard, and no connection from `deploy-tests`. What else is left is in the [backlog](backlog.md#vector-buckets-what-is-left).
+- No alarms, no graphs on the dashboard, and no connection from `deploy-tests`. What else is left is in the [backlog](backlog.md#b25-vector-buckets-what-is-left).
 
 ---
 
@@ -4042,7 +4042,7 @@ sandbox): neither is meant to hold code that wants out. A container for the pipe
 - **The editor and the hooks** can run a package's code outside the box.
 - **A fault in Docker or Linux** can let code out of a container.
 - **oxfmt is not at version 1**, so an upgrade of rdk may format files differently.
-- The rest is in the [backlog](backlog.md#web-apps-in-typescript-what-is-left).
+- The rest is in the [backlog](backlog.md#b41-web-apps-in-typescript-what-is-left).
 
 ---
 
@@ -4119,7 +4119,7 @@ project would carry it for something that few ever do.
 **Residual risk / still open.**
 
 - **The live test passed on 2027-01-01**, with the roles as they are here. The design has the results. Not tried: a zone shared by environments in two Regions, and the pipeline on GitHub.
-- **A person sets the NS record above.** rdk doing that, and DNSSEC, are in the [backlog](backlog.md#domain-names-what-is-left).
+- **A person sets the NS record above.** rdk doing that, and DNSSEC, are in the [backlog](backlog.md#b27-domain-names-what-is-left).
 - **If the tags are gone and the stack's Region is no longer one of the project's,** the script can't find the stack, and stops. A person puts `rdk:zone-stack` back.
 - **An answer of some of the zone's servers is enough** to count as connected.
 

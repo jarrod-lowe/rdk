@@ -4,7 +4,10 @@ Future features that have been agreed in principle but not designed. Each
 entry says why it matters and what it touches; design happens when it is
 picked up.
 
-## Requiring account-local buckets by policy
+Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B47**.
+
+## B1: Requiring account-local buckets by policy
 
 **Why.** Buckets are account-local by default (DD-20), but any definition can opt
 out. An organisation can enforce the namespace in AWS with the
@@ -14,7 +17,7 @@ apply with `AccessDenied`. A policy (DD-7) could refuse it in `rdk apply`.
 **What it touches.** Policies (DD-29, DD-36) exist. What is missing is the rules that no definition may
 break: DD-7's mandates. Section 3 of `docs/superpowers/specs/2026-12-27-policies-design.md` has what is decided.
 
-## ISO-partition regions
+## B2: ISO-partition regions
 
 **Why.** The environment `region` pattern (`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
 rejects the ISO partitions' codes (`us-iso-east-1`, `us-isob-east-1`,
@@ -27,7 +30,7 @@ together if and when ISO support is wanted. A code longer than 14 characters
 also needs `naming.MaxRegionLength` raised, which shortens every account-local
 bucket's room for a name.
 
-## Narrow the GitHub deploy roles to what each repo uses
+## B3: Narrow the GitHub deploy roles to what each repo uses
 
 **Why.** The apply role is held to its own tagged resources (DD-21, DD-22), but has
 every Lambda, CloudWatch Logs and S3 action on them, the same for every
@@ -58,7 +61,7 @@ rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for th
 one template every repository shares). Until then a hook in the apply job can
 change nothing outside rdk's kinds.
 
-## Managed policies for the apply role: what is left
+## B4: Managed policies for the apply role: what is left
 
 The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
 names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,762,
@@ -68,7 +71,7 @@ and `EventsPolicy` what event buses (DD-64), the backups of tables (DD-75) and s
 `ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
 `KeepRdk`, as these three have.
 
-## Resource name prefixes from the naming policy
+## B5: Resource name prefixes from the naming policy
 
 **Why.** The naming policy decides every name, and the IAM path of roles, but the
 permissions in the roles stack are written for the default policy's prefixes:
@@ -82,7 +85,7 @@ something, and not overlapping another environment's);
 `bootstrap.NamePrefix`; the roles stack (parameters in place of the text, and
 `RolesVersion`); the bootstrap check, which must stop an apply when they differ.
 
-## A destroyed Lambda's log group can come back
+## B6: A destroyed Lambda's log group can come back
 
 **Why.** After `terraform destroy` of a recently used Lambda, its log group
 reappeared, once, with no retention, so it was kept, and paid for, for ever.
@@ -94,7 +97,7 @@ than 30 minutes, which fits but proves nothing, as it was only ever seen once.
 **What is left.** Nothing to build. Remove this entry if no log group has come
 back after some months of use; if one does, the cause is something else.
 
-## Deployment data: what is left
+## B7: Deployment data: what is left
 
 Separating per-deployment data from the shared definitions is done (DD-19; spec:
 `docs/superpowers/specs/2026-12-24-deployment-data-design.md`). Deferred from it:
@@ -111,7 +114,7 @@ Separating per-deployment data from the shared definitions is done (DD-19; spec:
   `gh` needs the host; `rdk apply` refuses such a file with
   `deployment-host-unsupported`.
 
-## OpenTofu as an option
+## B8: OpenTofu as an option
 
 **Why.** The generated Terraform is valid for OpenTofu too (rdk's CI validates it
 with `tofu`), but a repo can only be deployed with Terraform. Someone who prefers
@@ -137,7 +140,7 @@ OpenTofu 1.13.13) fails with "Provider dependency changes detected". So it is
 likely one choice of tool for the repo, in its definitions, which decides the
 lock file, the pipeline and the README together.
 
-## Automatic documentation, with connection diagrams
+## B9: Automatic documentation, with connection diagrams
 
 **Why.** The definitions already say what each resource is for and how they connect.
 rdk should turn that into documentation and diagrams that cannot go out of date. DD-11
@@ -168,7 +171,7 @@ profiles. The `config` file has none.
 - How to say a condition in words. `StringEquals aws:RequestedRegion = ap-southeast-2` can be shown
   as it is; a sentence for the common ones would read better.
 
-## `rdk skill`: what an agent needs to know of a kind
+## B10: `rdk skill`: what an agent needs to know of a kind
 
 **Why.** An AI agent that writes a definition guesses at the fields, or reads rdk's source to find them. It learns of a
 mistake only when `rdk apply` refuses the file. "AI friendly" is one of rdk's goals, and DD-13 decided on this command, but
@@ -196,7 +199,7 @@ kinds, a JSON Schema for editors, and a check that generates nothing.
 - Whether a guide says only what the fields mean, or also how to choose, such as when to use a queue. The schema does not
   have that, so someone would have to write it for each kind and keep it right.
 
-## `rdk cost`: what a project will cost
+## B11: `rdk cost`: what a project will cost
 
 **Why.** A policy can choose something that is paid for every hour, used or not, and nothing in the definitions says so.
 An example policy for the planned DynamoDB table gave `prod` provisioned capacity, at about US$38 a month, and that was found
@@ -221,7 +224,7 @@ setting, as is planned for a provisioned table, is separate.
 - Whether to count what a deployment itself costs, such as AWS Config's recorded changes, and the free tier.
 - Whether a pull request should show the change in cost.
 
-## A schema for traces, across a repository
+## B12: A schema for traces, across a repository
 
 **Why.** Every function sends OpenTelemetry traces, but nothing says what a function's own code may put in them. One
 function can write `user_id` and another `userId`, and a search over both then misses half. A field that is needed to find a
@@ -245,7 +248,7 @@ permitted without being listed.
 - Whether to build on OpenTelemetry's semantic conventions, and its tools for checking a schema, instead of a format of rdk's own.
 - Whether the same fields should hold for logs, which already have the trace id.
 
-## A place for a project's own libraries
+## B13: A place for a project's own libraries
 
 **Why.** rdk says where a function's code goes (`handlers/`), and tests of what was deployed (`deploy-tests/`), but not
 where to put code that several of them share. So each project makes up a place, or several, and shared code ends up all over
@@ -271,7 +274,7 @@ project's module, so a library works today wherever it is. What is missing is th
 - Whether `rdk apply` or a check warns of code elsewhere. Some has a good reason to be, such as a command in `cmd/`, and
   projects that exist already have their own layout.
 
-## External policies: what is left
+## B14: External policies: what is left
 
 Policies that several repositories share are built (DD-79). What is left:
 
@@ -280,7 +283,7 @@ Policies that several repositories share are built (DD-79). What is left:
   (`docs/superpowers/specs/2027-01-01-external-policies-design.md`).
 - Sources on other git hosts.
 
-## Where alarms go, as a matter of policy
+## B15: Where alarms go, as a matter of policy
 
 **Why.** An organisation usually has one place that alarms should go to. If each repository says where for itself, a new one can
 get it wrong or leave it out, and a change of place means a change in all of them.
@@ -296,7 +299,7 @@ without one. A place from a policy would do instead. Several repositories can sh
 - How a policy names the place. It can differ by account and by type of environment, and its address holds an account's number, which
   policies do not have today.
 
-## In-prod testing: tests that run all the time
+## B16: In-prod testing: tests that run all the time
 
 **Why.** The tests after a deployment (DD-45) run once, when something changed. Much breaks when nothing
 was deployed: a login or a certificate expires, a quota fills, or a service that the project calls changes or goes down. With
@@ -326,7 +329,7 @@ CDN may not read its bucket, that is a 403. So one of these tests should visit t
 - What notices that the tests have stopped running. No result must not look like a good one.
 - What it costs, as it is paid for in every environment, used or not (`rdk cost`).
 
-## Canary deployments
+## B17: Canary deployments
 
 **Why.** A deployment changes everything for every caller at once. A fault that the tests did not find then reaches everyone,
 and the way back is another commit and another deployment.
@@ -370,7 +373,7 @@ to undo. An alarm has to say that the change is bad, which in-prod testing needs
 - What the repository says after going back. `main` then has code that is not what runs, and the next deployment
   must not bring the fault back unseen.
 
-## A firewall (AWS WAF) for whatever is on the internet
+## B18: A firewall (AWS WAF) for whatever is on the internet
 
 **Why.** AWS WAF looks at each request before it reaches the project, and can refuse it by its address, its country, how many came before it, or because it
 looks like a known attack. rdk uses it in one place only: a CDN on CloudFront's Free plan has a firewall, with one rule that
@@ -384,7 +387,7 @@ attacks and bad addresses, or countries.
 
 - **CDNs:** the Free plan allows five rules, and rdk uses one. Some of AWS's ready-made rules need a paid plan, which the deploy role may not choose.
 - **HTTP APIs:** a firewall cannot be put on one, only on the older REST APIs. It takes a CDN in front, which `kind: cdn` cannot do yet
-  ([CDNs](#cdns-what-is-left)), and the API must then refuse whoever goes around the CDN. The other way is to make REST APIs instead.
+  ([CDNs](#b26-cdns-what-is-left)), and the API must then refuse whoever goes around the CDN. The other way is to make REST APIs instead.
 - **User pools:** one firewall for each pool. It covers the login pages and the calls that need no AWS login. It does not see what people type in the login pages.
 - **Live updates:** AppSync takes a firewall, which checks a page as it connects and not each message after that.
 - **Permissions:** the deploy role may make firewalls for CDNs only (`WebPolicy`), in `us-east-1`. The others are in the project's Region.
@@ -400,7 +403,7 @@ attacks and bad addresses, or countries.
 - What is logged. A log of refused requests helps to find such mistakes, but holds visitors' addresses, so rdk keeps none for CDNs.
 - Whether an alarm goes off when much is refused.
 
-## IAM unit tests
+## B19: IAM unit tests
 
 **Why.** rdk writes the permissions, and raw Terraform can add its own. Nothing checks in
 a user's repository that the result allows what was meant and refuses the rest.
@@ -437,7 +440,7 @@ would need them all.
 - Whether rdk's evaluator should become part of the product, and be checked against
   AWS's answers.
 
-## Raw Terraform's permissions: what is left
+## B20: Raw Terraform's permissions: what is left
 
 `permissions` (DD-23) leaves these out. None is needed for queues, schedules or HTTP APIs. ECS, VPCs, layers and the
 rest are not planned here: an author may ask for anything with a reason, and support for a service
@@ -468,7 +471,7 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 - **`access` refuses `apigateway:PUT` on `/tags/*`**, and says that rdk adds it. That is so for the deploy role only. A function that
   makes a tagged stage of a REST API needs it, and has to ask for `Resource: "*"` with a reason.
 
-## Published addresses: what is left
+## B21: Published addresses: what is left
 
 A project publishes the addresses of its APIs, queues, user pools and own modules, and others read them (DD-43). Not done:
 
@@ -479,7 +482,7 @@ A project publishes the addresses of its APIs, queues, user pools and own module
 - **The pull request's comment does not show the warning** for a missing address. It is in the log of the plan and of the deployment. The plan's JSON has
   the results of its checks, so the comment could list them.
 
-## Roles that someone outside the account may use
+## B22: Roles that someone outside the account may use
 
 **Why.** A raw module can make an IAM role, and the apply role can hold it only to the path, the names and the
 boundary. IAM has no condition on who may use a role that is being made. So a merged module can let another AWS account
@@ -490,14 +493,14 @@ review of the pull request is what guards this.
 already reads the plan as JSON for its comment. It would print the role's address and nothing of the policy, and say so if
 the trust is not known yet. It finds mistakes, and does not stop anyone: a branch can change the pipeline too.
 
-## Queues: what is left
+## B23: Queues: what is left
 
 `kind: queue` (DD-44) does most of what this section had learned: the visibility timeout, failures one by one, and a second queue for
 what keeps failing. Not done:
 
 - **Stop the plan that deletes a protected queue**, as the pipeline does for a user pool (`check-deletions.sh`). Today AWS refuses the
   deletion, but the function is disconnected first (measured).
-- **A delay for each sender,** or one of more than 15 minutes, for which AWS suggests EventBridge Scheduler (DD-72). (Pausing, R25, came with DD-73: an administrator uses the switch of AWS.) For events from a table (R20), see [Events](#events-what-is-left).
+- **A delay for each sender,** or one of more than 15 minutes, for which AWS suggests EventBridge Scheduler (DD-72). (Pausing, R25, came with DD-73: an administrator uses the switch of AWS.) For events from a table (R20), see [Events](#b45-events-what-is-left).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
 - **A KMS key of one's own:** a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
   `kms:Decrypt`. SQS's default encryption needs neither.
@@ -511,17 +514,17 @@ For a queue in custom Terraform, or a change to the kind:
 - **Access taken away too early** fails in silence: receiving stopped after about four minutes, and the mapping still said
   `Enabled` (measured).
 
-## Schedules: what is left
+## B24: Schedules: what is left
 
 `kind: schedule` (DD-70) starts functions and sends messages to queues. Not done:
 
 - **Event buses as targets** (DD-64).
 - **Cron expressions, days 29 to 31, particular months, and times that come once.**
 - **Pausing by hand** that a deployment does not undo. `enabled: false` in the definition is the lasting way.
-- **An alarm for a schedule that AWS never tried to run.** That belongs with the [tests in production](#in-prod-testing-tests-that-run-all-the-time), which would see that the work was not done.
+- **An alarm for a schedule that AWS never tried to run.** That belongs with the [tests in production](#b16-in-prod-testing-tests-that-run-all-the-time), which would see that the work was not done.
 - **Newer time zones without a new rdk.** rdk's copy is in `internal/kind/schedule/zoneinfo/`, and someone has to renew it when IANA has a release. Nothing reminds them yet.
 
-## Vector buckets: what is left
+## B25: Vector buckets: what is left
 
 `kind: vector-bucket` (DD-67) makes the bucket, and functions make the indexes. Not done:
 
@@ -532,25 +535,25 @@ For a queue in custom Terraform, or a change to the kind:
   to use it.
 - **Access logs**, which say who searched and changed what.
 
-## CDNs: what is left
+## B26: CDNs: what is left
 
 `kind: cdn` (DD-54) serves the files of one bucket. Not done:
 
 - **A second name that redirects (DD-66),** such as `www.example.com` to `example.com`.
 - **An HTTPS record in DNS,** which lets a browser use HTTP/3 from its first visit to a site with a name of its own.
 - **Filling in a site's address** where an API, a bucket or a login client has to allow it. Today it is written by hand, and a new name has to be added there first.
-- **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#in-prod-testing-tests-that-run-all-the-time).
+- **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#b16-in-prod-testing-tests-that-run-all-the-time).
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 
-## Domain names: what is left
+## B27: Domain names: what is left
 
 `kind: dns-zone` (DD-55, DD-66) gives a user pool, a CDN or an API a name of its own. Not done:
 
 - **A live test in AWS.** It has to show whether a pool takes the name for its passkeys before the custom domain exists, whether the certificate in
   `us-east-1` gets the project's tags, and how long Cognito holds an old certificate.
 - **More for the zones that `bootstrap.sh` makes** (`managed`, DD-77). A person sets the NS record above one, and deletes one that nothing uses. An existing zone can't become rdk's own.
-- **More for the names of APIs.** They have [a list of their own](#names-for-apis-what-is-left) below.
+- **More for the names of APIs.** They have [a list of their own](#b28-names-for-apis-what-is-left) below.
 - **Taking a name off a CDN without a failed deployment.** AWS holds the certificate for longer than the 20 minutes that Terraform's provider waits, so this waits for
   [the provider](https://github.com/hashicorp/terraform-provider-aws/issues/5307).
 - **A name out of one environment only.** A zone with records can't become `none`, and to remove a connection removes the name everywhere.
@@ -560,14 +563,14 @@ For a queue in custom Terraform, or a change to the kind:
 - **`by-hand`**, where rdk lists the records and waits; a script of the project's; NS and DNSSEC records in a parent zone; and moving a name to another zone.
 - **Names in `rdk explain`**, with where each full name came from.
 
-## Names for APIs: what is left
+## B28: Names for APIs: what is left
 
 An `http-api` can have a name (DD-69). Not done:
 
 - **A setting that closes AWS's own address**, if somebody needs it. Functions would need the name then.
 - **Several APIs behind one name, by path.**
 
-## Alarms: what is left
+## B29: Alarms: what is left
 
 Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs, CDNs and schedules, and for what functions log. Not done:
 
@@ -576,7 +579,7 @@ Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs, CDNs and schedules
 - **Default alarms for later kinds**: tests in production, and canary deployments.
 - **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
 
-## The dashboard: what is left
+## B30: The dashboard: what is left
 
 `kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues, schedules and tables of one project. Not done:
 
@@ -587,7 +590,7 @@ Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs, CDNs and schedules
 - **Graphs of the project's own**, such as what AI models cost. `kind: alarms` has such a number already, but for its limit only.
 - **One page for several projects**, such as an app and the API behind it. Each project's deployment knows only its own parts.
 
-## The check job's module check: what is left
+## B31: The check job's module check: what is left
 
 `check.sh` looks for each module in `terraform/` that the generated Terraform calls. What it
 does not do well, all found in review and none urgent:
@@ -601,14 +604,14 @@ does not do well, all found in review and none urgent:
   commit. If a module is missing too, the conflict must be resolved first, as `rdk apply`
   says.
 
-## The tests that start Terraform: what is left
+## B32: The tests that start Terraform: what is left
 
 - **One provider download for each program serves them all**, and is not tried again, so one network failure
   fails every one of those tests. It should retry.
 - **The test that replaces a permission fails slowly.** If the ids clash again, the
   provider retries for five minutes before the test says so.
 
-## Protecting main on GitHub: what is left
+## B33: Protecting main on GitHub: what is left
 
 DD-26 has what is built. Not built:
 
@@ -617,7 +620,7 @@ DD-26 has what is built. Not built:
 - **Merge queues.** The pipeline would have to run for `merge_group` too, and decide what a plan means there.
 - **The number of approvals in a definition.** It is set on GitHub, and `protect.sh` keeps it.
 
-## A pull request does not say that production will be refused
+## B34: A pull request does not say that production will be refused
 
 **Why.** The pipeline refuses to deploy to production if its reviewers are not set up in GitHub. One finds out only
 after the merge, once `dev` has deployed. The pull request could have said so.
@@ -625,7 +628,7 @@ after the merge, once `dev` has deployed. The pull request could have said so.
 **What it touches.** The plan job or its comment, and the check in `check-reviewers.sh`. To find out: whether the token of
 a pull request's run may read the protection rules of an environment. If it cannot tell, it must not say that all is well.
 
-## Upgrades: what is left
+## B35: Upgrades: what is left
 
 **Why.** DD-25 has what a first release needs. These are left out of it.
 
@@ -636,7 +639,7 @@ a pull request's run may read the protection rules of an environment. If it cann
 - **An apply that was killed between its two renames** leaves the manifest in `.rdk/old`, so the next one does not know the
   version that made the files.
 
-## The code checks: what is left
+## B36: The code checks: what is left
 
 - **Two runs of `code-checks.sh` at the same time on one computer**, as in two projects, can collide if the provider is not in
   the cache yet. Terraform's cache is not safe for two inits that fill it at once. `terraform.sh` could take a lock.
@@ -651,7 +654,7 @@ a pull request's run may read the protection rules of an environment. If it cann
     now does too.
   - Until then, `scripts/update-versions.sh` holds it at version 1 (`stays_at`), and offers newer ones of that.
 
-## Commands that empty the state bucket
+## B37: Commands that empty the state bucket
 
 **Why.** The steps to remove a repository show what is in the state bucket, and then use the S3 console to empty it. A
 command has to delete every version and delete marker, 1,000 at a time, and only those of the project. That is too long to
@@ -660,7 +663,7 @@ type from a README, and a mistake deletes another project's state.
 **What it touches.** A generated script, such as `remove.sh`, that looks, asks and then deletes. It could do the other steps
 of the removal too.
 
-## Secrets in Terraform's state
+## B38: Secrets in Terraform's state
 
 **Why.** Terraform writes what it manages into its state as plain text, secrets included: marking a value as sensitive
 only hides it on the screen. Any branch can read the state of its environments, as the plan of a pull request does.
@@ -690,7 +693,7 @@ hold the same values.
   OpenTofu can encrypt state itself, and Terraform cannot.
 - What to do once a secret has been in state: replace it first, as the old versions still hold it, and perhaps delete those.
 
-## Tests of what was deployed: what is left
+## B39: Tests of what was deployed: what is left
 
 **Why.** `kind: deploy-tests` (DD-45) can call an `http-api` with a role. Some things that a project wants to test need more.
 
@@ -702,7 +705,7 @@ hold the same values.
   package, which has more than a test should import.
 - **Other targets,** such as a function without an API, or a bucket.
 
-## Tests in a browser: what is left
+## B40: Tests in a browser: what is left
 
 **Why.** `kind: browser-tests` (DD-63) opens a deployed site in Chromium. All three parts of its design are built.
 
@@ -720,7 +723,7 @@ hold the same values.
 - **An address with a path.** `settings_allowed_addresses` can have one, and the relay sees only the host and the port. So a test can reach all of that host.
 - **Hosts that Chromium asks for by itself.** None was seen in the tests of the design. If one is refused one day, the log names it, though no test asked.
 
-## Web apps in TypeScript: what is left
+## B41: Web apps in TypeScript: what is left
 
 **Why.** `kind: typescript` (DD-52) checks, tests, builds and publishes (DD-59) an app. These are left out of its first version.
 
@@ -744,7 +747,7 @@ hold the same values.
   them.
 - **`innerHTML =`** is reported by no linter that was tried.
 
-## Calls to an API of another project: what is left
+## B42: Calls to an API of another project: what is left
 
 **Why.** A project can call an API of another project (DD-48), with requests that its own code signs.
 
@@ -765,7 +768,7 @@ hold the same values.
 - **Who may open a route.** The deploy role may open any route of its environment's APIs, as AWS shows IAM no path. If that ever changes, hold
   it to `GET /openapi.json` and the calls that the API's document opens (DD-56).
 
-## Warn when a secret is old
+## B43: Warn when a secret is old
 
 **Why.** A `kind: secret` keeps its value until a person sets another (DD-61). Nothing says that one was set years ago, or that a value that was replaced
 was never ended, so functions still accept it.
@@ -774,7 +777,7 @@ was never ended, so functions still accept it.
 a secret is old, whether that is a policy by type of environment, and who is told. A deployment can be months away, so the daily run is a better place, but it
 has no login to AWS today.
 
-## Live updates: what is left
+## B44: Live updates: what is left
 
 **Why.** `kind: live-updates` (DD-60) tells open pages that something happened. These are left out of its first version.
 
@@ -786,7 +789,7 @@ has no login to AWS today.
 - **Code for the page:** to connect, listen, connect again and catch up. It could be a package for `kind: typescript`.
 - **A warning in the plan** when an address goes for good, as for a CDN. Until then the list of changes is what shows it.
 
-## Events: what is left
+## B45: Events: what is left
 
 **Why.** Events from a table (DD-64) were built in three parts: the bus with the permissions, the table's connection, and the queue's. The design is
 `docs/superpowers/specs/2026-12-31-events-design.md`.
@@ -824,7 +827,7 @@ And these are left out of all three:
 - **Events in strict order.**
 - **A command that sends undelivered events again.** Until then it takes a few commands by hand, which `rdk-managed/README.md` has.
 
-## TypeScript for AppSync
+## B46: TypeScript for AppSync
 
 **Why.** The user asked for it (2026-12-30), with the design of live updates (W15, DD-60). There, a Go function decides who may listen to
 what. AppSync can run such a check itself, as a small program in JavaScript that reads a table directly. That needs no function, so nothing
