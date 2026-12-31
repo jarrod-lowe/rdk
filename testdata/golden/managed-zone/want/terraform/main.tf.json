@@ -1,0 +1,71 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "main": {
+      "addresses": {
+        "login": "${module.people.domain_address}"
+      },
+      "asked": [
+        "login"
+      ],
+      "ipv6_names": [],
+      "proofs": {
+        "login": "${module.people.domain_proof}"
+      },
+      "providers": {
+        "aws": "aws.dns_main"
+      },
+      "site_addresses": {},
+      "source": "./modules/dns-zone",
+      "zone": "${var.deployment.dns_zones[\"main\"]}"
+    },
+    "people": {
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://example.com/"
+          ],
+          "return_to": [
+            "https://example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Everyone who can use the notes",
+      "domain_after": "${module.main.sites}",
+      "domain_name": "${module.main.names[\"login\"]}",
+      "domain_proved": "${module.main.proved[\"login\"]}",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "api": "Read and change your own notes"
+      },
+      "source": "./modules/user-pool"
+    }
+  }
+}

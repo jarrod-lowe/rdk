@@ -1,6 +1,7 @@
 # The stepfunction kind
 
-**Status:** approved on 1 January 2027 (DD-80). **Part 1 is built**, and has not been in AWS yet. Parts 2 and 3 are not built: what this document says of them is marked. It
+**Status:** approved on 1 January 2027 (DD-80). **Part 1 is built**, and has not been in AWS yet. Parts 2 and 3 are not built, and are
+B53 and B54 in the [backlog](../../backlog.md): what this document says of them is marked. It
 builds on how a queue and an API call their functions (DD-71), policies (`2026-12-27-policies-design.md`), alarms (DD-47) and schedules (`2026-12-31-schedule-design.md`).
 
 `kind: stepfunction` runs a job in steps with AWS Step Functions. The author writes the steps in a file, in AWS's own language, and the definition says what they may use. rdk fills in the
@@ -181,6 +182,9 @@ AWS checks the finished steps again when Terraform plans. Neither can check ever
 - **A step that calls a function has to be in JSONata.** In a file in JSONPath, such a step says `QueryLanguage: JSONata`.
 - **A `Map` that runs each item as a job of its own is refused,** as its role would have to read and stop jobs. So is `Credentials`, a step with a role of its own.
 - **A `retry_policy` is for one function's steps,** as it is in the connection. A step that needs others has a `Retry`.
+- **Waits that cannot fit are refused** (`steps-retry`): those of a policy whose longest is less than its first, or that come to 300 seconds or more in an express step function. So is a `Wait` of that length there.
+- **Two steps whose method, or whose file, would be the same in one function are refused** (`steps-function`), such as `Erase-Files` and `EraseFiles`. That holds across step functions too, so one of them needs another name or a function of its own.
+- **A failure that is sent as the answer is tried again like any other error,** and the answer's Go type is in `handlers/<step function>/`. The design said neither.
 - **A function that does steps has no `limits`,** and one for an express step function may run for 5 minutes at most.
 
 ## Cost
@@ -189,15 +193,19 @@ US$0.025 for 1,000 steps of the type standard in Sydney, and the first 4,000 in 
 
 ## What a live test has to show
 
-1. The real deploy roles can make, change and delete both types, and are refused another environment's. A plan role reads, and changes nothing. In particular, whether the tag conditions hold when one is made, and whether the deploying role needs permissions of its own for an express log.
+1. The real deploy roles can make, change and delete both types, and are refused another environment's. A plan role reads, and changes nothing. AWS's documentation leaves three things open:
+   - whether the tag conditions hold when a step function is made, for `CreateStateMachine` and `TagResource`
+   - whether the deploying role needs log delivery permissions of its own for an express log, or only the step function's role does
+   - whether a function that starts a job needs `DescribeExecution` as well as `StartExecution`. No role gets it now
 2. AWS checks the steps in the first plan, and refuses wrong ones there.
-3. The role's trust, with `aws:SourceArn`, works for both types, on the first deployment too.
+3. The role's trust, with `aws:SourceArn`, works for both types, on the first deployment too, and for the delivery of an express log.
 4. A function starts a job, `StartOnce` starts no second one, and `Run` gives the result of an express one. A schedule's `message` is the first step's input.
 5. A step waits, is answered, fails, and runs out of time without another try. Other errors are tried again after the waits of the policy.
-6. The alarm goes off for a job that failed and for one that ran out of time, and ends.
-7. A job from before a deployment still finds the method of a step that is gone.
-8. Deletion is refused with `deletion_protection`, and works without it. So does a change of the type, which makes a new one with the old one's name.
-9. A failed job goes on after a redrive.
+6. The alarm goes off for a job that failed and for one that ran out of time, though AWS has only one of the two numbers then, and ends.
+7. A job waits in one step while a deployment takes away a later step, whose method stays in the code. The job then still gets that method, and ends well. With the method gone too, the step fails with an error that names it.
+8. Deletion is refused with `deletion_protection`, and works without it. It is tried with a job that still runs: how long AWS takes to end it, and whether the deployment waits or gives up. A change of the type makes a new step function with the old one's name, so it is also tried
+   while AWS still deletes the old one.
+9. A job that failed in a step goes on from there after a redrive, by an administrator in the console, with the steps as they were when it started and the newest code of the function. If it then ends well, there is no new alarm.
 
 For parts 2 and 3, AWS's documentation does not settle whether an event that starts a job arrives as itself or in a list, whether a step can send to AWS's newer kind of event bus in
 Sydney, whether a step takes rdk's kind of address of an AI model, and whether a step can write a file only if there is none yet. If one of the last three fails, that step is refused, and a function does the work.

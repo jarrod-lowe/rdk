@@ -44,6 +44,7 @@ func script(spec Spec, acct account) string {
 	names, _ := json.Marshal(kinds) // it cannot fail, since it holds only strings
 	b.WriteString(fmt.Sprintf("# The kind of what asks each dns-zone for each name.\nNAME_KINDS=%s\n", shellQuote(string(names))))
 	b.WriteString(scriptFunctions)
+	b.WriteString(scriptManaged())
 	b.WriteString(scriptMain)
 	return b.String()
 }
@@ -1421,6 +1422,7 @@ main() {
   say_trust
   check_caller "${REGION_LIST[0]}"
   write_parameters
+  check_managed_zones
 
   # Every stack is checked, and every question asked, before any is changed: a "no" or
   # a problem at the last one must not leave the first ones changed.
@@ -1443,6 +1445,7 @@ main() {
   check_unchanged
   check_access_again
   [ "$API_ROLE_STEP" != create ] || make_api_role "${REGION_LIST[0]}"
+  make_managed_zones
   for step in "${steps[@]}"; do
     read -r region params old <<<"$step"
     log ""
@@ -1458,6 +1461,8 @@ main() {
 
   log ""
   log "Bootstrap for account $ACCOUNT_NAME ($ACCOUNT) is complete."
+  say_connections
+  list_unused_zones
   exit 0
 }
 

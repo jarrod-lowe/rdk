@@ -295,7 +295,7 @@ func TestLoadZones(t *testing.T) {
 	}
 	for bad, code := range map[string]string{
 		"{ domain: example.com }":                                 diag.CodeMissingField,
-		"{ type: managed, domain: example.com }":                  diag.CodeFieldNotInChoices,
+		"{ type: by-hand, domain: example.com }":                  diag.CodeFieldNotInChoices,
 		"{ type: route53, domain: Example.com }":                  diag.CodeFieldBadFormat,
 		"{ type: route53, domain: example.com. }":                 diag.CodeFieldBadFormat,
 		"{ type: route53, domain: com }":                          diag.CodeFieldBadFormat,

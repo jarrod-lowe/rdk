@@ -4,7 +4,7 @@ variable "zone" {
     zone_id = string
     names   = map(string)
   })
-  description = "What the zone is in this environment: route53, by-role or none, its ID in Route 53, and the full name of each name that is asked for."
+  description = "What the zone is in this environment: route53, managed, by-role or none, its ID in Route 53, and the full name of each name that is asked for."
 }
 
 variable "asked" {

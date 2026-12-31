@@ -154,4 +154,4 @@ setup -> build-typescript ->
 - **Not in AWS,** as nothing of this is deployed.
 - **On a Mac:** `scripts/try-typescript.sh` runs the same tests there. It had not been run on one when this was written.
 
-The rest is in the [backlog](../../backlog.md#web-apps-in-typescript-what-is-left).
+The rest is in the [backlog](../../backlog.md#b41-web-apps-in-typescript-what-is-left).
