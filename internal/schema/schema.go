@@ -296,6 +296,12 @@ type Kind struct {
 	// definition of the kind itself cannot have them.
 	ConnectionFields []Field
 
+	// CallFields are the settings of the connection from a definition of this kind to the function that
+	// it calls (kind.FunctionConnector). They are about the caller, so a policy about this kind can have
+	// defaults for them, and entries that they name. None has the name of one of Fields. They can
+	// be empty: a connection may have nothing to say but which function.
+	CallFields []Field
+
 	// Validate is an optional hook for rules that span fields or depend on the
 	// parsed values (see FieldError). Parse calls it once per definition,
 	// after every field has passed its own validation.
@@ -384,11 +390,13 @@ const PolicySuffix = "_policy"
 // PolicyField is the field with which a definition asks for what a policy has under block.
 func PolicyField(block string) string { return block + PolicySuffix }
 
-// EntryUse is an entry of the policy about another kind that a definition can ask for, because it
-// connects to one: how long to try to reach a bus, for each event that a table sends there.
+// EntryUse is an entry of a policy that a definition can ask for in one of its connections. The policy is
+// about what it connects to: how long to try to reach a bus, for each event that a table sends there.
+// Or it is about the definition's own kind, if the connection is to the function that it calls: how
+// often a queue tries again.
 type EntryUse struct {
 	About string // that kind
-	Field Field  // the field that names the entry, one of the kind's ConnectionFields
+	Field Field  // the field that names the entry, one of the kind's ConnectionFields, or of its CallFields
 	Name  string // the entry, or empty if the definition names none
 	At    string // where the definition names it, such as connections.events[0].retry_policy
 	// To is where the module's input has the settings of the entry.
@@ -407,10 +415,15 @@ func (f Field) EntriesBlock() string {
 	return f.EntryBlock()
 }
 
-// EntryFields are the fields that name an entry of the policy about the kind: its own, and those
-// of the connections to it.
+// PolicyFields are the fields that a policy about the kind can speak of: its own, those of its connection
+// to a function, and those of the connections to it.
+func (k Kind) PolicyFields() []Field {
+	return slices.Concat(k.CallFields, k.Fields, k.ConnectionFields)
+}
+
+// EntryFields are those that name an entry of the policy.
 func (k Kind) EntryFields() []Field {
-	return slices.DeleteFunc(slices.Concat(k.Fields, k.ConnectionFields), func(f Field) bool { return len(f.Entry) == 0 })
+	return slices.DeleteFunc(k.PolicyFields(), func(f Field) bool { return len(f.Entry) == 0 })
 }
 
 // ValueText is a parsed value in words, as an author would write it: a list is

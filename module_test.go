@@ -1641,6 +1641,25 @@ var queueModuleTests = map[string]string{
     error_message = "the function is not told the waits"
   }
 `),
+	// Each has all of its own beside the other.
+	"function_and_events.tftest.hcl": queueTest(aFunction+someEvents, `
+  assert {
+    condition     = length(aws_lambda_event_source_mapping.this) == 1 && length(aws_sqs_queue.set_aside) == 1 && length(aws_sqs_queue.undelivered) == 1 && length(output.subscriptions) == 2 && aws_sqs_queue.this.visibility_timeout_seconds == 360
+    error_message = "the queue lacks something of its function's, or of its events'"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.delivery[0].statement).resources == toset([aws_sqs_queue.this.arn, aws_sqs_queue.undelivered[0].arn]) && one(data.aws_iam_policy_document.handle[0].statement).resources == toset([aws_sqs_queue.this.arn])
+    error_message = "EventBridge can send to the set-aside queue, or the function can read the records"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.set_aside[0].threshold == 1 && aws_cloudwatch_metric_alarm.waiting[0].threshold == 900 && aws_cloudwatch_metric_alarm.undelivered[0].threshold == 3 && aws_cloudwatch_metric_alarm.unrecorded[0].threshold == 1 && length(output.dashboard.alarms) == 4
+    error_message = "the four alarms do not have their own limits"
+  }
+  assert {
+    condition     = output.for_function.waits_seconds == tolist([60, 300, 900, 3600]) && output.subscriptions["events/0"].keep_trying_minutes == 60
+    error_message = "the tries of the function and those of EventBridge are mixed up"
+  }
+`),
 	"notopic.tftest.hcl": queueTest(aFunction+`
     alarm_topic              = ""
     alarm                    = { send = false }`, `

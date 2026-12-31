@@ -11,13 +11,13 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/naming"
-	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// What a queue does as a consumer: it connects to event buses, and gets their events (DD-64).
+// What a queue does with its connections to event buses: it gets their events (DD-64). connects.go has what it does as a
+// consumer of any kind.
 
-// heardAttr is where WithConnections puts what the queue gets in its attributes. No field can have a name
+// heardAttr is where withHeard puts what the queue gets in its attributes. No field can have a name
 // with a space.
 const heardAttr = "events heard"
 
@@ -26,9 +26,9 @@ const heardAttr = "events heard"
 // https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/cloudwatch_limits.html
 const maxHeard = 10
 
-// WithConnections adds what the queue's connections say. One with something wrong is left out, as the
+// withHeard adds what the queue's connections to buses say. One with something wrong is left out, as the
 // resolver reports it.
-func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[string]any {
+func withHeard(attrs map[string]any, to []emit.Connected) map[string]any {
 	var heard []events.Heard
 	for _, c := range to {
 		if c.Kind != eventbus.Name {
@@ -64,23 +64,8 @@ func (Kind) HeardEvents(attrs map[string]any) []events.Heard {
 
 func (k Kind) listens(attrs map[string]any) bool { return len(k.HeardEvents(attrs)) > 0 }
 
-// Capabilities lists what a queue can take from a connection.
-func (Kind) Capabilities() []offer.Capability { return []offer.Capability{offer.GetsEvents} }
-
-// TargetKinds is what a queue can connect to.
-func (Kind) TargetKinds() []string { return []string{eventbus.Name} }
-
-// DeliveredKey is never asked for: a bus gives no values.
-func (Kind) DeliveredKey(_, key string) string { return key }
-
-// CheckKey refuses every value, as a queue has no place for one.
-func (Kind) CheckKey(key string) error {
-	return fmt.Errorf("a queue takes no values, and got %q", key)
-}
-
-// CheckReceived checks the entries together.
-func (k Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming.Environment) []schema.FieldError {
-	heard := k.HeardEvents(attrs)
+// checkHeard checks the entries together.
+func checkHeard(heard []events.Heard) []schema.FieldError {
 	var out []schema.FieldError
 	if len(heard) > maxHeard {
 		out = append(out, schema.FieldError{Code: diag.CodeEventEntriesTooMany, Field: "connections",
@@ -102,17 +87,8 @@ func (k Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming
 	return out
 }
 
-// ConnectionInputs gives nothing, as ModuleCall has it all.
-func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
-	if len(effects) > 0 {
-		return nil, fmt.Errorf("queue: internal error: %q gives something that a queue has no use for", effects[0].Source())
-	}
-	return nil, nil
-}
-
-// EntryUses says which entries of the bus's policy the queue asks for. It implements kind.EntryUser.
-func (k Kind) EntryUses(attrs map[string]any) []schema.EntryUse {
-	heard := k.HeardEvents(attrs)
+// heardUses says which entries of the bus's policy the queue asks for.
+func heardUses(heard []events.Heard) []schema.EntryUse {
 	if len(heard) == 0 {
 		return nil
 	}

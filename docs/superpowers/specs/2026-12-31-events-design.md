@@ -45,15 +45,17 @@ connections:
 kind: queue
 name: reviews
 description: Orders that a person should look at
-function: review
-message: { type: OrderToReview }
 connections:
   events:
     - events: [order-needs-review]
       filter:                    # which events this queue gets
         total:
           now: [{ above: 200 }]
+  review:                        # the function (DD-71)
+    - message: { type: OrderToReview }
 ```
+
+This is the form since DD-71. As first approved, `function` and `message` were fields of the queue itself.
 
 The table and the queue both connect to the bus. The bus doesn't list who sends or listens. A bus can have many of each, and one table or queue can have several entries for the same bus.
 

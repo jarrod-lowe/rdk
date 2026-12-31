@@ -10,6 +10,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -37,7 +38,7 @@ func checkAlarms(defs []parse.Definition, given settings.Table, envs []naming.En
 		}
 		f, ok := byName(defs, uses[0].Function)
 		if !ok {
-			continue // checkCalledFunctions says so
+			continue // the resolver says so
 		}
 		// The numbers can be the same for some types, which then have one message.
 		said := map[string][]string{}
@@ -169,8 +170,8 @@ func tooSoon(q, f parse.Definition, given settings.Table, typ string) (diag.Diag
 		run = fmt.Sprintf("one try of %d seconds", seconds)
 	}
 	parts = append(parts, fmt.Sprintf("%s (the timeout_seconds of %q, %s)", run, f.Name, timeoutFrom))
-	return diag.Diagnostic{Code: diag.CodeAlarmTooSoon, File: q.File, Field: schema.PolicyField(kind.InputAlarm),
+	return diag.Diagnostic{Code: diag.CodeAlarmTooSoon, File: q.File, Field: lambda.SettingField(f.Name, schema.PolicyField(kind.InputAlarm)),
 		Summary: fmt.Sprintf("%q has an alarm for a message that has waited %d minutes (%s), and one that is only tried again can take %d seconds: %s", q.Name, minutes, oldestFrom, takes, strings.Join(parts, ", and ")),
-		Hint: fmt.Sprintf("set oldest_minutes to %d or more, under alarms in a policy/queue, and name that entry in the queue with alarm_policy, or as a default of the policy; or lower the waits_seconds, or the function's timeout_seconds",
+		Hint: fmt.Sprintf("set oldest_minutes to %d or more, under alarms in a policy/queue, and name that entry with alarm_policy in the queue's connection to the function, or as a default of the policy; or lower the waits_seconds, or the function's timeout_seconds",
 			takes/60+1)}, true
 }

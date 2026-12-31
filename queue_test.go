@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,9 +21,9 @@ var queueProject = map[string]string{
 	"go.mod":           "module example.com/limited\n\ngo 1.26\n",
 	"rdk/config.yaml":  "kind: config\nname: demo\n",
 	"rdk/uploads.yaml": "kind: s3-bucket\nname: uploads\ndescription: d\n",
-	"rdk/index.yaml":   "kind: queue\nname: index-mail\ndescription: d\nfunction: worker\nmessage: { type: IndexJob }\n",
-	"rdk/outbox.yaml":  "kind: queue\nname: outbox\ndescription: d\nfunction: worker\nmessage: { type: Email }\n",
-	"rdk/files.yaml":   "kind: queue\nname: files\ndescription: d\nfunction: filer\nmessage: { type: FileJob }\n",
+	"rdk/index.yaml":   "kind: queue\nname: index-mail\ndescription: d\nconnections: { worker: [{ message: { type: IndexJob } }] }\n",
+	"rdk/outbox.yaml":  "kind: queue\nname: outbox\ndescription: d\nconnections: { worker: [{ message: { type: Email } }] }\n",
+	"rdk/files.yaml":   "kind: queue\nname: files\ndescription: d\nconnections: { filer: [{ message: { type: FileJob } }] }\n",
 	"rdk/worker.yaml":  "kind: lambda\nname: worker\ndescription: d\nconnections: { outbox: [{}] }\n",
 	"rdk/filer.yaml": `kind: lambda
 name: filer
@@ -52,6 +53,41 @@ func queueEvent(t *testing.T, queue string, try int, bodies ...string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// The function worker sends to the queue outbox, which calls it. Terraform must find an order for that,
+// and would not if the queue itself waited for the function.
+func TestAFunctionThatSendsToItsOwnQueueIsNoCycle(t *testing.T) {
+	t.Parallel()
+	tf := terraformBinary(t)
+	work := t.TempDir()
+	writeFiles(t, work, queueProject)
+	store, err := repofs.New(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply.Run(store, "golden"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(work, apply.ManagedDir, "terraform")
+	initTerraform(t, tf, dir, "-backend=false")
+	runTerraform(t, tf, dir, "validate", "-no-color")
+
+	main := filepath.Join(dir, "main.tf.json")
+	b, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := strings.ReplaceAll(string(b), "${module.worker.timeout_seconds}", "${length(module.worker.function_arn)}")
+	if waits == string(b) {
+		t.Fatal("no queue has the timeout of its function")
+	}
+	if err := os.WriteFile(main, []byte(waits), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := terraformOutput(terraformCommand(tf, dir, "validate", "-no-color")); err == nil || !strings.Contains(out, "Cycle: ") {
+		t.Errorf("a real loop is not found, so this test shows nothing: %v\n%s", err, out)
+	}
 }
 
 // A whole project with queues, from its definitions to functions that Lambda has started and

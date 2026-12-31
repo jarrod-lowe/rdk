@@ -10,6 +10,8 @@ type FunctionUse struct {
 	File  string
 	Line  int
 	Field string
+	// MessageField is the place that names Message.
+	MessageField string
 	// Shared says that other definitions of the kind may call the function too.
 	Shared bool
 	// Unknown and Stated are the codes of the errors that there is no such function, and that

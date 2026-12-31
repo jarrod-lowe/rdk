@@ -871,6 +871,13 @@ Values used by:
 
 - sign-ins (alarms): `log_group_name`, to watch the log for refused
 
+### jobs (queue)
+
+Connects to:
+
+- worker (lambda)
+  - Settings: `message: { type: SummaryJob }`
+
 ### sign-ins (alarms)
 
 Uses values of:
@@ -896,3 +903,10 @@ Uses values of:
 Values used by:
 
 - site (cdn): `name`, to serve its files
+
+### worker (lambda)
+
+Connected from:
+
+- jobs (queue)
+  - Settings: `message: { type: SummaryJob }`

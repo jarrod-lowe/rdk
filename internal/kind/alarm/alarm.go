@@ -22,9 +22,9 @@ const (
 func intp(n int) *int { return &n }
 
 // PolicyField is alarm_policy, the field with which a definition asks for other limits. what
-// is the kind in words, and rdks is what the default policy says. needs is as in schema.Field.
-func PolicyField(what, rdks, needs string, limits ...schema.Field) schema.Field {
-	return schema.Field{Name: schema.PolicyField("alarm"), Type: schema.IdentifierType, Needs: needs, EntriesIn: EntriesIn, Entry: limits,
+// is the kind in words, and rdks is what the default policy says.
+func PolicyField(what, rdks string, limits ...schema.Field) schema.Field {
+	return schema.Field{Name: schema.PolicyField("alarm"), Type: schema.IdentifierType, EntriesIn: EntriesIn, Entry: limits,
 		Description: fmt.Sprintf("When the alarms that rdk makes for %s go off, by a name that a policy of yours defines. The default is a policy's. The default policy has an alarm for %s.", what, rdks),
 		Example:     "relaxed"}
 }

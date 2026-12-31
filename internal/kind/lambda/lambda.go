@@ -55,7 +55,7 @@ func New() Kind {
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
-func (Kind) Name() string { return "lambda" }
+func (Kind) Name() string { return Name }
 
 // CodeChecks lists the checks for the Go code that a function brings.
 func (Kind) CodeChecks() []codecheck.Name {
@@ -71,7 +71,7 @@ func intp(n int) *int { return &n }
 func (Kind) Schema() schema.Kind {
 	choices := AWSTypeNames()
 	return schema.Kind{
-		Name:        "lambda",
+		Name:        Name,
 		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing. It may declare `connections:` to other resources (a map of target name to a list of settings, each as that target offers); the target decides what access the Lambda gets and which names it receives as environment variables. It may also declare `limits:`, which give its code credentials that can do only what one invocation may, by who the caller is or by what the path of a role's call names, such as reach one folder of a bucket; it then has no others.",
 		Validate:    validate,
 		Fields: []schema.Field{
@@ -99,7 +99,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
 				Description: fmt.Sprintf("How many days the function's logs are kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
-			alarm.PolicyField("the function", fmt.Sprintf("%d run that crashes, runs out of time or returns an error to AWS, in 5 minutes", defaultErrors), "",
+			alarm.PolicyField("the function", fmt.Sprintf("%d run that crashes, runs out of time or returns an error to AWS, in 5 minutes", defaultErrors),
 				alarm.Count("errors", defaultErrors, "failed runs in 5 minutes")),
 			{Name: "variables", Type: schema.MapType,
 				Description: "Environment variables of the function's own, by the names that it reads them by. Each is one value for every environment, or a mapping by type of environment: dev, stage, prod, or default for each type that is not listed. Not for secrets: the values are in this repository and in Terraform's state, and whoever can view the function in AWS sees them.",

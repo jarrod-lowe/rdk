@@ -954,9 +954,16 @@ Connects to:
   - Settings: `profile: read-write`
   - Receives: `ORDERS_TABLE_ARN`, `ORDERS_TABLE_NAME`
 
+Connected from:
+
+- reviews (queue)
+  - Settings: `message: { type: OrderToReview }`
+
 ### reviews (queue)
 
 Connects to:
 
 - events (event-bus)
   - Settings: `events: ["order-needs-review"]`, `filter: {"total":{"now":[{"above":200}]}}`
+- review (lambda)
+  - Settings: `message: { type: OrderToReview }`

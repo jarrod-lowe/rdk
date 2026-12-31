@@ -34,7 +34,7 @@ func WithConnections(defs []parse.Definition, lookup func(string) (kind.Kind, bo
 		for _, c := range d.Connections {
 			t := byName[c.Target]
 			tk, _ := lookup(t.Kind)
-			_, o, offers := kind.OfferTo(tk, t.Attrs, r.Capabilities())
+			_, o, offers := kind.OfferTo(k, tk, t.Attrs)
 			if !offers {
 				continue
 			}

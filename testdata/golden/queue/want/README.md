@@ -801,12 +801,22 @@ Publishes for other projects:
 
 ### index-mail (queue)
 
+Connects to:
+
+- worker (lambda)
+  - Settings: `message: { type: IndexJob }`, `retry_policy: quick`
+
 Published for other projects:
 
 - `index-mail/arn`, by entry-points
 - `index-mail/url`, by entry-points
 
 ### outbox (queue)
+
+Connects to:
+
+- sender (lambda)
+  - Settings: `message: { type: Email }`
 
 Connected from:
 
@@ -822,6 +832,18 @@ Connects to:
 - outbox (queue)
   - Settings: `profile: send`
   - Receives: `OUTBOX_QUEUE_URL`
+
+Connected from:
+
+- outbox (queue)
+  - Settings: `message: { type: Email }`
+
+### summarise (queue)
+
+Connects to:
+
+- worker (lambda)
+  - Settings: `message: { type: SummaryJob }`, `messages_per_call: 5`
 
 ### worker (lambda)
 
@@ -840,3 +862,10 @@ invocation, and never those of its role, which can do all of the above:
 - one-account: The account that the message is about
   - Allows, on core-table: `profile: read-write`, `rows: ["A#${account}#*"]`
   - `${account}` is the field `account` of the function's input, as its caller sends it
+
+Connected from:
+
+- index-mail (queue)
+  - Settings: `message: { type: IndexJob }`, `retry_policy: quick`
+- summarise (queue)
+  - Settings: `message: { type: SummaryJob }`, `messages_per_call: 5`

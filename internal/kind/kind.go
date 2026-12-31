@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -450,7 +451,8 @@ type Fetcher interface {
 }
 
 // FunctionCaller is an optional capability of a Module: what its definitions create calls
-// functions of the project, which each names in a field, or in a file (DocumentReader).
+// functions of the project, which each names in a field, in a connection (FunctionConnector), or in a
+// file (DocumentReader).
 //
 // This is the one place where a kind says so, and everything follows from it: the function's
 // definition has no input and output, rdk apply checks its timeout and its limits, and its
@@ -466,6 +468,20 @@ type FunctionCaller interface {
 	// CallGoRequires is the modules that this code imports directly. A project with no
 	// function that the kind calls is not asked for them.
 	CallGoRequires() []emit.GoRequire
+}
+
+// FunctionConnector is an optional capability of a FunctionCaller: each of its definitions names the function
+// among its connections (DD-71). The settings of such a connection are the calling kind's own, in its
+// schema's CallFields, and not something that a function offers: how often to try again is a matter of the
+// queue. Package lambda has what such a kind needs for the other methods (WithFunction, CheckOneFunction). Its
+// TargetKinds can have other kinds too, whose offers it takes as any consumer does.
+type FunctionConnector interface {
+	FunctionCaller
+	Connector
+	ConnectionReader
+	LinksChecker
+	// CallEdge is what a connection to the function means.
+	CallEdge() offer.Edge
 }
 
 // TokenIssuer is an optional capability of a Module: people get login tokens from what its
@@ -578,18 +594,6 @@ func OffersOf(k Offerer) []offer.Offer {
 	return []offer.Offer{k.Offer()}
 }
 
-// OfferTo is OfferOf for one that has these capabilities. If none of several offers is for it, it is the first.
-func OfferTo(k Kind, attrs map[string]any, consumer []offer.Capability) (t Target, o offer.Offer, ok bool) {
-	if m, several := k.(ManyOffers); several {
-		for _, o := range m.Offers() {
-			if !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(consumer, need) }) {
-				return m, o, true
-			}
-		}
-	}
-	return OfferOf(k, attrs)
-}
-
 // LimitEntryChecker is an optional capability of a Target: it refuses settings that are right for a
 // connection, and wrong in a limit (DD-37), as no value of the caller could narrow them. The
 // resolver calls it before Effects. The error's Field is within the entry, and its Code must be
@@ -622,6 +626,31 @@ func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
 		return k, o, ok
 	}
 	return nil, offer.Offer{}, false
+}
+
+// OfferTo is what a definition of the kind target, with these attributes, offers to one of the kind consumer. It
+// is OfferOf, with two exceptions. For a function and what calls it, the caller's kind says what there is to set
+// (DD-71). Of a target with several offers it is the first one for which the consumer has all that is required, or
+// the first of all if none is for it.
+func OfferTo(consumer, target Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {
+	if c, calls := consumer.(FunctionConnector); calls {
+		if f, is := target.(lambda.Kind); is {
+			called := lambda.Called{Kind: f, By: c.Schema(), Means: c.CallEdge()}
+			return called, called.Offer(), true
+		}
+	}
+	if m, several := target.(ManyOffers); several {
+		var has []offer.Capability
+		if c, ok := consumer.(Consumer); ok {
+			has = c.Capabilities()
+		}
+		for _, o := range m.Offers() {
+			if !slices.ContainsFunc(o.Requires, func(need offer.Capability) bool { return !offer.Has(has, need) }) {
+				return m, o, true
+			}
+		}
+	}
+	return OfferOf(target, attrs)
 }
 
 // Consumer is an optional capability of a kind: it declares connections to

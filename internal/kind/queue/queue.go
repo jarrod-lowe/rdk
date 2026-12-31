@@ -1,7 +1,7 @@
 // Package queue is the queue resource kind: an SQS queue that gives its messages to a
 // function one at a time, tries again after waits that a policy chooses, and sets aside a
-// message that keeps failing (DD-44). Without a function it only holds messages. It can get events from
-// event buses (DD-64).
+// message that keeps failing (DD-44). It connects to that function (DD-71), and without one it only
+// holds messages. It can connect to event buses too, and gets their events (DD-64).
 package queue
 
 import (
@@ -22,7 +22,6 @@ import (
 var moduleFS embed.FS
 
 const (
-	functionField   = "function"
 	messageField    = "message"
 	retryField      = "retry_policy"
 	concurrentField = "max_concurrent"
@@ -76,23 +75,15 @@ func intp(n int) *int { return &n }
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: "queue",
-		Description: "An SQS queue. It gives its messages to a function one at a time, tries a failed one again after longer and longer waits, " +
-			"and sets aside a message that keeps failing, alone. Without a function it only holds messages. It can connect to an event-bus, to get events that tables send.",
+		Description: "An SQS queue. It connects to a function and gives it the messages one at a time, tries a failed one again after longer and longer waits, " +
+			"and sets aside a message that keeps failing, alone. Without a function it only holds messages. It can also connect to an event-bus, with a function or without, to get events that tables send.",
 		Validate: validate,
-		Fields: []schema.Field{
-			{Name: "name", Type: schema.IdentifierType, Required: true,
-				Description: "Resource name; the naming policy builds the queue's name in AWS from it. The function's method for a message has it too: IndexMail for index-mail.",
-				Example:     "index"},
-			{Name: "description", Type: schema.StringType, Required: true,
-				Description: "What this queue is for. It is also the queue's Purpose tag, where a character that SQS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
-				Example:     "Emails that wait to be indexed"},
-			{Name: functionField, Type: schema.IdentifierType,
-				Description: "The function that handles the messages. Its own definition has no input or output. It may handle other queues too, but not an http-api. Without a function, the queue only holds messages.",
-				Example:     "worker"},
-			{Name: messageField, Type: schema.TypeRefType, Needs: functionField,
-				Description: "The Go type of a message, which is yours to write: { type: <Name> }. A message is JSON. rdk makes the type's file once. A queue with a function has to have it.",
+		Moved:    moved,
+		CallFields: []schema.Field{
+			{Name: messageField, Type: schema.TypeRefType, Required: true,
+				Description: "The Go type of a message, which is yours to write: { type: <Name> }. A message is JSON. rdk makes the type's file once.",
 				Example:     "{ type: IndexJob }"},
-			{Name: retryField, Type: schema.IdentifierType, Needs: functionField, EntriesIn: "retries",
+			{Name: retryField, Type: schema.IdentifierType, EntriesIn: "retries",
 				Description: "How often a failed message is tried again, and after how long, by a name that a policy of yours defines. The default is a policy's. " +
 					"The default policy waits for 1, 5, 15 and 60 minutes, which makes five tries.",
 				Example: "patient",
@@ -104,15 +95,23 @@ func (Kind) Schema() schema.Kind {
 							"With no waits, [], it gets one.", maxWaits),
 						Example: "[60, 300, 900, 3600]"},
 				}},
-			{Name: concurrentField, Type: schema.IntType, Min: intp(2), Max: intp(1000), Needs: functionField, RdkDefault: defaultMaxConcurrent,
+			{Name: concurrentField, Type: schema.IntType, Min: intp(2), Max: intp(1000), RdkDefault: defaultMaxConcurrent,
 				Description: fmt.Sprintf("The most copies of the function that this queue runs at once. The default is a policy's, or %d.", defaultMaxConcurrent),
 				Example:     "5"},
-			{Name: perCallField, Type: schema.IntType, Min: intp(1), Max: intp(10), Needs: functionField, RdkDefault: defaultMessagesPerCall,
+			{Name: perCallField, Type: schema.IntType, Min: intp(1), Max: intp(10), RdkDefault: defaultMessagesPerCall,
 				Description: fmt.Sprintf("How many messages AWS may give the function in one call. The function's timeout is for all of them together, and if it crashes, all of them are tried again. The default is a policy's, or %d.", defaultMessagesPerCall),
 				Example:     "1"},
-			alarm.PolicyField("the queue", fmt.Sprintf("%d set-aside message, and for one that has waited %d minutes", defaultSetAside, defaultOldestMinutes), functionField,
+			alarm.PolicyField("the queue", fmt.Sprintf("%d set-aside message, and for one that has waited %d minutes", defaultSetAside, defaultOldestMinutes),
 				alarm.Count("set_aside", defaultSetAside, "set-aside messages"),
 				alarm.Minutes("oldest_minutes", defaultOldestMinutes, "a message that is not handled")),
+		},
+		Fields: []schema.Field{
+			{Name: "name", Type: schema.IdentifierType, Required: true,
+				Description: "Resource name; the naming policy builds the queue's name in AWS from it. The function's method for a message has it too: IndexMail for index-mail.",
+				Example:     "index"},
+			{Name: "description", Type: schema.StringType, Required: true,
+				Description: "What this queue is for. It is also the queue's Purpose tag, where a character that SQS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
+				Example:     "Emails that wait to be indexed"},
 			{Name: sendersField, Type: schema.ListType, NotEmpty: true, MaxItems: 20,
 				Description: "What outside this project may send to the queue: rules of EventBridge, and IAM roles, in the same account and Region. A function of this project needs a connection instead.",
 				Example:     "[{ rule: mail-arrived }]",
@@ -135,17 +134,6 @@ func (Kind) Schema() schema.Kind {
 }
 
 func validate(attrs map[string]any) *schema.FieldError {
-	if _, has := attrs[functionField]; has {
-		message, given := attrs[messageField].(schema.TypeRef)
-		if !given {
-			return &schema.FieldError{Code: diag.CodeMissingField, Field: messageField,
-				Summary: fmt.Sprintf("a queue with a %q needs %q: the Go type of a message", functionField, messageField),
-				Hint:    "example: { type: IndexJob }"}
-		}
-		if fe := lambda.CheckOwnType(messageField, message.Type); fe != nil {
-			return fe
-		}
-	}
 	senders, _ := attrs[sendersField].([]map[string]any)
 	for i, s := range senders {
 		at := fmt.Sprintf("%s[%d]", sendersField, i)
@@ -170,12 +158,6 @@ func validate(attrs map[string]any) *schema.FieldError {
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
 func (k Kind) ModuleFS() fs.FS { return k.module }
 
-// functionOf is the function that handles the messages, or "".
-func functionOf(attrs map[string]any) string {
-	name, _ := attrs[functionField].(string)
-	return name
-}
-
 // ModuleCall maps definition attrs to module inputs. What a policy gives comes from
 // internal/settings, and the module has rdk's own values for what nobody says. The function's
 // three values are inputs of their own, and not one object, as the queue itself needs only
@@ -187,7 +169,7 @@ func (k Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 			inputs[name] = v
 		}
 	}
-	if f := functionOf(attrs); f != "" {
+	if f := lambda.FunctionOf(attrs); f != "" {
 		inputs["function_arn"] = "${module." + f + ".function_arn}"
 		inputs["function_role_name"] = "${module." + f + ".role_name}"
 		inputs["function_timeout_seconds"] = "${module." + f + ".timeout_seconds}"
@@ -213,7 +195,7 @@ func (Kind) NameInputs() []string {
 // MakesAlarms reports whether there is a function, or there are events to get: what another queue holds may
 // wait.
 func (k Kind) MakesAlarms(attrs map[string]any) bool {
-	return functionOf(attrs) != "" || k.listens(attrs)
+	return lambda.FunctionOf(attrs) != "" || k.listens(attrs)
 }
 
 // ShownOnDashboard marks the module as one that says what the dashboard shows of a queue.
@@ -233,7 +215,7 @@ func (k Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.
 	}
 	shape := naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: maxQueueName}
 	later := ""
-	if functionOf(attrs) == "" {
+	if lambda.FunctionOf(attrs) == "" {
 		later = " (only made once there is a function)"
 	}
 	asideAlarm, err := alarm.Need(env, "set_aside_alarm_name", "alarm for set-aside messages"+later, "set-aside")
@@ -323,15 +305,15 @@ func urlLength(names []string) offer.Length {
 
 // CallsFunctions is the function that handles the messages, if there is one.
 func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
-	f := functionOf(attrs)
+	f := lambda.FunctionOf(attrs)
 	if f == "" {
 		return nil
 	}
 	name, _ := attrs["name"].(string)
 	message, _ := attrs[messageField].(schema.TypeRef)
 	return []schema.FunctionUse{{
-		Function: f, Field: functionField, Shared: true,
-		Unknown: diag.CodeQueueFunctionUnknown, Stated: diag.CodeQueueFunctionTypes,
+		Function: f, Field: lambda.ConnectionField(f), MessageField: lambda.SettingField(f, messageField), Shared: true,
+		Unknown: diag.CodeConnectionTargetUnknown, Stated: diag.CodeQueueFunctionTypes,
 		Input: "SQSEvent", Output: "SQSEventResponse", Package: packageOf(f),
 		Message: message.Type, Method: schema.GoName(name),
 		Tells: outputForFunction, TellsBytes: len(`{"":{"name":"","waits_seconds":[]}}`) + 2*len(name),
@@ -353,7 +335,7 @@ func (k Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 }
 
 func functionFacts(attrs map[string]any) []schema.Fact {
-	f := functionOf(attrs)
+	f := lambda.FunctionOf(attrs)
 	if f == "" {
 		return []schema.Fact{{Name: "Function", Value: "none, so it only holds messages"}}
 	}

@@ -93,7 +93,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "Whether a deployment that would delete the CDN is stopped. Default true. To delete a CDN, set this to false and deploy, and then remove the definition and deploy again. Its address is then gone for good. " +
 					"A deployment that would change or remove the domain name of the CDN is stopped too, until this is false.",
 				Example: "false"},
-			alarm.PolicyField("the CDN", fmt.Sprintf("%d answers in the 500s within 5 minutes", defaultErrors), "",
+			alarm.PolicyField("the CDN", fmt.Sprintf("%d answers in the 500s within 5 minutes", defaultErrors),
 				alarm.Count("errors", defaultErrors, "answers in the 500s within 5 minutes")),
 		},
 	}

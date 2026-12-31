@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue/queueruntime"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -17,11 +18,28 @@ import (
 )
 
 func handled(more map[string]any) map[string]any {
-	attrs := map[string]any{"name": "index-mail", "description": "d", "function": "worker", "message": schema.TypeRef{Type: "IndexJob"}}
+	settings := map[string]any{"message": schema.TypeRef{Type: "IndexJob"}}
+	attrs := map[string]any{"name": "index-mail", "description": "d"}
 	for k, v := range more {
-		attrs[k] = v
+		if _, own := New().Schema().Field(k); own {
+			attrs[k] = v
+		} else {
+			settings[k] = v
+		}
 	}
-	return attrs
+	return New().WithConnections(attrs, []emit.Connected{{Target: "worker", Kind: "lambda", Settings: settings}})
+}
+
+// callField is a setting of the connection to the function.
+func callField(t *testing.T, name string) schema.Field {
+	t.Helper()
+	for _, f := range New().Schema().CallFields {
+		if f.Name == name {
+			return f
+		}
+	}
+	t.Fatalf("no %s", name)
+	return schema.Field{}
 }
 
 func TestValidate(t *testing.T) {
@@ -38,8 +56,6 @@ func TestValidate(t *testing.T) {
 		attrs             map[string]any
 		code, field, hint string
 	}{
-		"no message":       {map[string]any{"function": "worker"}, diag.CodeMissingField, "message", "{ type: IndexJob }"},
-		"a type of rdk's":  {handled(map[string]any{"message": schema.TypeRef{Type: "Handler"}}), diag.CodeBadTypeRef, "message", ""},
 		"a rule and role":  {senders(map[string]any{"rule": "r"}, map[string]any{"rule": "r", "role": "r"}), diag.CodeQueueSender, "senders[1]", "two senders"},
 		"only a bus":       {senders(map[string]any{"bus": "b"}), diag.CodeQueueSender, "senders[0]", "the rule's name"},
 		"a bus and a role": {senders(map[string]any{"bus": "b", "role": "r"}), diag.CodeQueueSender, "senders[0]", "the rule's name"},
@@ -111,12 +127,15 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 		rest, _, _ = strings.Cut(rest, "\n}")
 		return rest
 	}
-	f, _ := New().Schema().Field(retryField)
+	f := callField(t, retryField)
 	if want := "optional(list(number), " + schema.ValueText(f.Entry[0].RdkDefault) + ")"; len(f.Entry) != 1 || !strings.Contains(block("retry"), want) {
 		t.Errorf("the module does not have %s", want)
 	}
 	for _, name := range []string{concurrentField, perCallField, protectionField} {
-		f, _ := New().Schema().Field(name)
+		f, own := New().Schema().Field(name)
+		if !own {
+			f = callField(t, name)
+		}
 		if !regexp.MustCompile(`default +=\s` + fmt.Sprint(f.RdkDefault) + "\n").MatchString(block(name)) {
 			t.Errorf("%s is not %v in the module", name, f.RdkDefault)
 		}
@@ -212,7 +231,7 @@ func TestCallsFunctions(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("%+v", got)
 	}
-	if u := got[0]; u.Function != "worker" || !u.Shared || u.Message != "IndexJob" || u.Method != "IndexMail" || u.Tells != "for_function" || u.MaxTimeoutSeconds != 0 {
+	if u := got[0]; u.Function != "worker" || !u.Shared || u.Message != "IndexJob" || u.Method != "IndexMail" || u.Field != "connections.worker" || u.MessageField != "connections.worker[0].message" || u.Tells != "for_function" || u.MaxTimeoutSeconds != 0 {
 		t.Errorf("%+v", u)
 	}
 }

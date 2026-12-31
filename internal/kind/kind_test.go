@@ -304,6 +304,11 @@ func TestTheDefaultPolicyForAlarmsIsTheModules(t *testing.T) {
 	}
 	for _, k := range All() {
 		f, has := k.Schema().Field("alarm_policy")
+		for _, c := range k.Schema().CallFields {
+			if c.Name == "alarm_policy" {
+				f, has = c, true
+			}
+		}
 		if has != (want[k.Name()] != nil) {
 			t.Errorf("%s has alarm_policy: %v", k.Name(), has)
 		}

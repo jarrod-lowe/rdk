@@ -73,17 +73,17 @@ func queuesDefault() string {
 // AlarmPolicy is the setting of a connection for when the alarms of the one that connects go off. One name in a
 // policy has the limits for tables and for queues.
 func AlarmPolicy() schema.Field {
-	return alarm.PolicyField(sendersAlarms+", or for "+queuesAlarms, sendersDefault()+". For a queue, it is for "+queuesDefault(), "", append(senderLimits(), listenerLimits()...)...)
+	return alarm.PolicyField(sendersAlarms+", or for "+queuesAlarms, sendersDefault()+". For a queue, it is for "+queuesDefault(), append(senderLimits(), listenerLimits()...)...)
 }
 
 // SenderAlarms is AlarmPolicy with what is for a table only, and ListenerAlarms for a queue.
 func SenderAlarms() schema.Field {
-	return alarm.PolicyField(sendersAlarms, sendersDefault(), "", senderLimits()...)
+	return alarm.PolicyField(sendersAlarms, sendersDefault(), senderLimits()...)
 }
 
 // ListenerAlarms is that for a queue.
 func ListenerAlarms() schema.Field {
-	return alarm.PolicyField(queuesAlarms, queuesDefault(), "", listenerLimits()...)
+	return alarm.PolicyField(queuesAlarms, queuesDefault(), listenerLimits()...)
 }
 
 // SendActions is what sending to a bus takes. Only this one sends to a bus of this sort.

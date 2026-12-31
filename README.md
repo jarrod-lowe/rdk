@@ -1410,22 +1410,25 @@ A queue holds messages, and gives them to a function one at a time. `rdk/index-m
 kind: queue
 name: index-mail
 description: Emails that wait to be indexed
-function: indexer
-message: { type: IndexJob }
-retry_policy: patient
+connections:
+  indexer:
+    - message: { type: IndexJob }
+      retry_policy: patient
 senders:
   - rule: { default: mail-arrived-test, prod: mail-arrived }
 ```
 
-- **A function can have several queues,** but not a queue and an API. Its own definition has no `input` or `output`.
+- **The queue connects to its function,** `indexer` here. `message` is the Go type of a message, and the other settings of the connection say how
+  the function gets them. You can leave those out.
+- **A function can have several queues,** but not a queue and an API. A queue has one function. The function's own definition has no `input` or `output`.
 - **`senders` names what may send from outside the project:** a rule of EventBridge's (`rule`, and `bus` if it is not the default
   one) or an IAM role (`role`, with its path), in the same account and Region. A name can differ by type of environment. A rule
   that is not named is refused. The role has to exist before you deploy.
 - **A function in the project sends** with `index-mail: [{ profile: send }]` under `connections`. It gets the address in
   `INDEX_MAIL_QUEUE_URL`, and cannot read or delete messages.
-- **`max_concurrent` is the most copies of the function that the queue runs at once,** 5 if you say nothing.
-- **`messages_per_call` is 1.** With more, a crash or a timeout repeats all the messages of that call.
-- **Without a `function`** a queue only holds messages.
+- **`max_concurrent`, in the connection, is the most copies of the function that the queue runs at once,** 5 if you say nothing.
+- **`messages_per_call`, there too, is 1.** With more, a crash or a timeout repeats all the messages of that call.
+- **Without a connection to a function** a queue only holds messages. It can also connect to event buses, and [get events](#get-events-in-a-queue).
 
 ### Write what handles a message
 
@@ -1505,8 +1508,8 @@ The deploy role can delete a queue only when its definition allows it:
 2. Remove the definition, and deploy again. All messages go with it.
 
 Without the first step the deployment fails, and both queues stay with their messages. The function may be disconnected by then: put the
-definition back and deploy, and it goes on. A new name for a queue takes the same two steps, and so does removing its `function`, as that deletes
-the set-aside queue. The plan in the pull request warns of each.
+definition back and deploy, and it goes on. A new name for a queue takes the same two steps, and so does removing its connection to the
+function, as that deletes the set-aside queue. The plan in the pull request warns of each.
 
 ## Tell open pages what changed
 
@@ -1760,28 +1763,34 @@ for the relay.
 
 ### Get events in a queue
 
-A queue connects to the same bus, and names the events that it wants. This is `rdk/reviews.yaml`:
+A queue connects to the same bus, and names the events that it wants. Its connection to its [function](#give-a-function-work-that-can-wait) is beside that one, as it is without events.
+This is `rdk/reviews.yaml`:
 
 ```yaml
 kind: queue
 name: reviews
 description: Orders that a person should look at
-function: review
-message: { type: OrderToReview }
 connections:
-  events:
+  events: # where the messages come from
     - events: [order-needs-review]
       filter: # which events this queue gets
         total:
           now: [{ above: 200 }]
+  review: # the function that handles them
+    - message: { type: OrderToReview }
 ```
+
+The connection to a bus has these settings:
 
 | Setting | Default | What it is |
 | --- | --- | --- |
 | `events` | Required | The names of the events that it wants. A table has to send each of them to the bus |
 | `filter` | All of them | Tests on the fields of the event, as `reshape` wrote it, so without `new` or `old`. AWS does them |
 | `retry_policy` | The default policy's | How long AWS keeps trying to put an event in the queue |
-| `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All the entries of a queue share one |
+| `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All of a queue's entries for buses share one |
+
+**The connection to the function has a `retry_policy` and an `alarm_policy` too,** and they are others: how often a message that failed is tried again, and when too many fail.
+Those are entries of a `policy/queue`, and the ones here are of a `policy/event-bus`. `rdk apply` refuses a setting that is in the wrong connection.
 
 The tests are a plain value, `starts_with`, `ends_with`, `not`, `exists`, `has_item`, `above`, `at_least`, `below` and `at_most`. As for a table, every field must
 pass, and any one item in a field's list is enough. A field inside another is written the same way, as `total` is above.
@@ -2709,7 +2718,7 @@ alarms:
     oldest_minutes: { default: 60, prod: 30 }
 ```
 
-A queue asks for it with `alarm_policy: relaxed`. In a `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
+A queue asks for it with `alarm_policy: relaxed` in its connection to the function. In a `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
 minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
 a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
@@ -13,7 +15,8 @@ func TestTheReadmeSaysWhenAlarmsGoOff(t *testing.T) {
 	defs := []parse.Definition{
 		envDef("dev", "dev"), envDef("prod", "prod"),
 		{Kind: "queue", Name: "store", File: "store.yaml", Attrs: map[string]any{"name": "store"}},
-		{Kind: "queue", Name: "jobs", File: "jobs.yaml", Attrs: map[string]any{"name": "jobs", "function": "api", "alarm_policy": "slow"}},
+		{Kind: "queue", Name: "jobs", File: "jobs.yaml", Attrs: lambda.WithFunction(map[string]any{"name": "jobs"},
+			[]emit.Connected{{Target: "api", Kind: lambda.Name, Settings: map[string]any{"alarm_policy": "slow"}}})},
 		{Kind: "policy/queue", Name: "q", File: "q.yaml", Attrs: map[string]any{"alarms": map[string]any{"slow": map[string]any{"oldest_minutes": map[string]any{"default": 60, "prod": 30}}}}},
 		{Kind: "policy/alarms", Name: "quiet", File: "quiet.yaml", Attrs: map[string]any{"send": map[string]any{"dev": false}}},
 	}
