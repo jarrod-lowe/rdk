@@ -71,7 +71,7 @@ func TestAWrongDivisionIsAnError(t *testing.T) {
 		"no number":                       {"x", []int{1}, nil, "not a number from 1 to"},
 		"a fraction":                      {"1/4", []int{1}, nil, "not a number from 1 to"},
 		"no part for the rest":            {"1", nil, nil, "no part"},
-		"the rest where CI runs none":     {"1", []int{1, Parts + 1}, nil, "there is no part 5"},
+		"the rest where CI runs none":     {"1", []int{1, Parts + 1}, nil, fmt.Sprintf("there is no part %d", Parts+1)},
 		"a list where CI runs none":       {"1", []int{1}, map[int][]string{0: {"TestA"}}, "there is no part 0"},
 		"the rest twice in one part":      {"1", []int{1, 1}, nil, "twice"},
 		"a test in two lists":             {"1", []int{1}, map[int][]string{2: {"TestA"}, 3: {"TestA"}}, "TestA is listed twice"},
