@@ -17,7 +17,7 @@ import (
 // Variable is one value that a definition may give by type of environment
 // (schema.Field.ByType): one of a function's variables (DD-38), a list of addresses of a
 // pool's client (DD-42), a list of its own, such as the web pages of a bucket or an API (DD-57), a name in one item of a list, such as a sender of a queue
-// (DD-44), or the limit of an alarm (DD-47). No policy has a say in it. All but a list are
+// (DD-44), the limit of an alarm (DD-47), or whether a schedule runs (DD-70). No policy has a say in it. All but a list are
 // text, as that is how they reach the module: 50 and "50" are the same. A list is a []string.
 type Variable struct {
 	Setting // its Path is such as variables, PAGE_SIZE, or clients, web, return_to, or senders, 0, rule
@@ -111,13 +111,13 @@ type given struct {
 	onlyForRdk bool
 }
 
-// givenByType is each of them that a definition has: a text or a list of its own, the items of a map, the
+// givenByType is each of them that a definition has: a text, a list, or true or false of its own, the items of a map, the
 // lists in the objects of a map, or the texts and plain values in the objects of a list or a map. A test over the registry checks
 // that there are no others.
 func givenByType(fields []schema.Field, attrs map[string]any) []given {
 	var out []given
 	for _, f := range fields {
-		if value, ok := attrs[f.Name]; ok && f.ByType && (f.Type == schema.StringType || f.Type == schema.ListType) {
+		if value, ok := attrs[f.Name]; ok && f.ByType && (f.Type == schema.StringType || f.Type == schema.ListType || f.Type == schema.BoolType) {
 			out = append(out, given{[]string{f.Name}, f.Name, value, f.Type == schema.StringType || f.OnlyForRdk})
 			continue
 		}

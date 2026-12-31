@@ -106,6 +106,8 @@ func readCalls() []policyCase {
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
 		{"event bus", "events:DescribeEventBus events:ListTagsForResource", busARN + "acme-dev-events/a1", busARN + "payroll/a1"},
 		{"subscriber of a bus", "events:DescribeSubscriber events:ListTagsForResource", subscriberARN + "acme-dev-reviews-events/b2", subscriberARN + "payroll/b2"},
+		{"group of schedules", "scheduler:GetScheduleGroup scheduler:ListTagsForResource", scheduleGroupARN + "acme-dev-sweep", scheduleGroupARN + "payroll"},
+		{"schedule", "scheduler:GetSchedule", scheduleARN + "acme-dev-sweep/acme-dev-sweep-jobs", scheduleARN + "default/acme-dev-sweep-jobs"},
 		{"secret", "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", secretARN + "payroll-AbCdEf"},
 		{"function of a CDN", "cloudfront:DescribeFunction cloudfront:GetFunction cloudfront:ListTagsForResource", edgeARN + "acme-dev-site", edgeARN + "payroll"},
 		{"firewall", "wafv2:GetWebACL wafv2:ListTagsForResource", wallARN + "acme-dev-site/0f", wallARN + "payroll/0f"},
@@ -160,6 +162,7 @@ func readCalls() []policyCase {
 		policyCase{"how a CDN is paid for", true, "pricingplanmanager:GetSubscription", noARN, nil},
 		policyCase{"what else CloudFront and its firewalls have", false, "cloudfront:ListDistributions cloudfront:GetPublicKey cloudfront:GetRealtimeLogConfig wafv2:ListWebACLs wafv2:GetIPSet wafv2:GetSampledRequests pricingplanmanager:ListSubscriptions", "*", nil},
 		policyCase{"what else EventBridge has", false, "events:ListEventBuses events:ListSubscribers events:ListEventSources events:GetResourcePolicy events:DescribeEventSource events:ListRules events:DescribeReplay", busARN + "acme-dev-events/a1", ownTags},
+		policyCase{"what else there is of schedules", false, "scheduler:ListSchedules scheduler:ListScheduleGroups", "*", nil},
 		// A zone (DD-55). AWS cannot limit reading one to some of its names.
 		policyCase{"its zone", true, "route53:GetHostedZone route53:ListResourceRecordSets", zoneID, nil},
 		policyCase{"another zone", false, "route53:GetHostedZone route53:ListResourceRecordSets", "arn:aws:route53:::hostedzone/ZOTHER", nil},

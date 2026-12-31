@@ -64,7 +64,7 @@ is empty, make one, with a `README.md` for example, and push it.
 
    [Write a function](#write-a-function) adds one that uses the bucket.
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
-   region of `dev`. A function, an API, a queue or a CDN also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
+   region of `dev`. A function, an API, a queue, a schedule or a CDN also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
    needed too. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, commit everything, and push the branch.
 5. **Before you open the pull request**, an administrator of each AWS account prepares it,
@@ -1511,6 +1511,88 @@ Without the first step the deployment fails, and both queues stay with their mes
 definition back and deploy, and it goes on. A new name for a queue takes the same two steps, and so does removing its connection to the
 function, as that deletes the set-aside queue. The plan in the pull request warns of each.
 
+## Run something at set times
+
+A schedule starts something at the times that you say. `rdk/daily-sweep.yaml` sends a message to a queue each night:
+
+```yaml
+kind: schedule
+name: daily-sweep
+description: Finds anything that was missed
+time: "03:30"
+time_zone: Pacific/Auckland
+connections:
+  index-mail:
+    - message: { email: all, due: "${due_at}" }
+```
+
+The queue is the one [above](#give-a-function-work-that-can-wait), and its function gets the message as any other.
+
+- **It connects to queues and to functions,** one or more. Each is started separately.
+- **`message` is what the queue gets,** as JSON. rdk cannot check that it fits the Go type of the queue's messages. One that does not fit is
+  set aside with an alarm, and is not lost. `${due_at}` becomes the time at which the run was due, in UTC, such as `2027-01-01T14:30:00Z`.
+- **A start can be up to a minute late.** In rare cases one comes twice, or while the last run still goes on, so your code has to bear that.
+
+### Say when
+
+| Field | What it is |
+| --- | --- |
+| `time` | A time of the day, as `HH:MM` |
+| `time_zone` | Where it is that time, such as `Pacific/Auckland`, or `UTC`. Needed with `time` |
+| `days` | Days of the week, such as `[monday, thursday]`. Every day if you say nothing |
+| `days_of_month` | Numbers from 1 to 28, such as `[1, 15]`, or `[last]`. Not with `days` |
+| `every` | In place of all these: `15 minutes`, `6 hours`. It has to divide an hour or a day, and counts from midnight UTC |
+| `enabled` | `false` to start nothing. It can differ: `{ default: true, dev: false }` |
+
+**When summer time starts, the clocks skip an hour, and AWS does not run what is due in it.** So `rdk apply` refuses such a time, and names the
+nearest that work. In Auckland that is anything from 02:00 to 02:59 that can fall on such a Sunday. A time that comes twice when summer time ends runs once.
+
+To stop a schedule at once, disable it in the EventBridge Scheduler console. The next deployment switches it on again, so set `enabled: false` as well.
+
+### Start a function directly
+
+`rdk/refresh-prices.yaml` starts the function `prices` four times an hour:
+
+```yaml
+kind: schedule
+name: refresh-prices
+description: Gets the latest prices
+every: 15 minutes
+connections:
+  prices: [{}]
+```
+
+That function has no `input` or `output`. Each schedule has a method, in a file that rdk makes once, and that is then yours. This is
+`refresh_prices_schedule.go`:
+
+```go
+package prices
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/acme/notes/rdk-managed/schedule"
+)
+
+func (h *Handler) RefreshPrices(ctx context.Context, run schedule.Run) error {
+	slog.InfoContext(ctx, "refreshing the prices", "due", run.DueAt)
+	return nil // get them here
+}
+```
+
+- **After an error AWS tries twice more,** one and then two minutes later. Then that run is lost, and the function's alarm goes off. `rdk apply` warns
+  of this. If each run counts, connect the schedule to a queue, and the queue to the function.
+- **A function can have several schedules,** each with its own method, but not a schedule and a queue, an API or live updates. If the function has a
+  queue already, send to that.
+- **It has no `limits`,** as nobody calls it whose things they could be about.
+
+### When AWS cannot start it
+
+The schedule's alarm goes off at the first failure. If the reason can pass, such as a limit, AWS keeps trying for 24 hours. If the schedule's role may not
+start it, as after a change by hand, AWS loses that run at once. The next deployment gives the role its permission again. The alarm costs US$0.10 a month in each environment. AWS charges nothing for
+the first 14 million starts in a month. **Nothing tells you of a schedule that AWS never tried to run.**
+
 ## Tell open pages what changed
 
 An open web page can hear at once that something happened, without asking again and again. `rdk/live.yaml` makes an address of AWS
@@ -1541,7 +1623,7 @@ description: Decides who may hear of whose notes
 - **A listener needs a login token** of a [`user-pool`](#let-people-log-in) in the same project, with the one `scope` that you name.
 - **`values` says whose updates a channel has,** in one to three names. Here each person has a channel of their own.
 - **One definition makes one address,** so a page needs one connection for all its channels.
-- **The function has no `input` or `output`,** and nothing else can call it: no API, no queue and no other `live-updates`.
+- **The function has no `input` or `output`,** and nothing else can call it: no API, no queue, no schedule and no other `live-updates`.
 - **The name in AWS,** `<project>-<environment>-<name>`, can have 50 characters, and `rdk apply` refuses a longer one.
 
 ### Decide who may listen
@@ -2643,7 +2725,7 @@ Then run the deployment again.
 
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API, queue, CDN, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue, schedule, CDN, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -2651,6 +2733,7 @@ of each has names and numbers only.
 | A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
 | An API | It gives one answer in the 500s in 5 minutes |
 | A queue with a function | A message is set aside, or one has waited 15 minutes and is not handled |
+| A schedule | AWS cannot start something once in 5 minutes |
 | A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 | A table that sends events | An event was not sent, events have waited 15 minutes for the bus, the relay is 15 minutes behind, or it crashes |
@@ -2718,7 +2801,8 @@ alarms:
     oldest_minutes: { default: 60, prod: 30 }
 ```
 
-A queue asks for it with `alarm_policy: relaxed` in its connection to the function. In a `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
+A queue asks for it with `alarm_policy: relaxed` in its connection to the function. A schedule asks for one of a `policy/schedule`
+with an `alarm_policy` of its own. In a `policy/schedule`, `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
 minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
 a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
@@ -2795,6 +2879,7 @@ its definition:
 | CDNs | Visits, answers in the 500s and in the 400s, both in percent |
 | APIs | Calls, answers in the 500s, the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
+| Schedules | Starts that AWS tried, and those that failed |
 | Queues | Messages that wait, the age of the oldest, messages that were set aside |
 | Tables | Reads and writes, and those refused for lack of capacity. For one that sends events, its relay is with the functions, and its unsent events with the queues |
 

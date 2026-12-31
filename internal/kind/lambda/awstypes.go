@@ -34,6 +34,8 @@ var callerTypes = map[string]AWSTypeInfo{
 	"SQSEventResponse": {eventsImport, "events.SQSEventResponse"},
 	ListenRequest:      {ManagedImport + "live", "live.Request"},
 	ListenResponse:     {ManagedImport + "live", "live.Response"},
+	ScheduleStart:      {ManagedImport + "schedule", "schedule.Start"},
+	ScheduleDone:       {ManagedImport + "schedule", "schedule.Done"},
 }
 
 // ListenRequest and ListenResponse are what AWS AppSync sends to a function that decides who may
@@ -42,6 +44,13 @@ var callerTypes = map[string]AWSTypeInfo{
 const (
 	ListenRequest  = "LiveUpdatesRequest"
 	ListenResponse = "LiveUpdatesResponse"
+)
+
+// ScheduleStart and ScheduleDone are what a schedule gives a function that it starts, and what that answers, which is
+// nothing (DD-70). They are in the runtime that the kind schedule ships.
+const (
+	ScheduleStart = "ScheduleStart"
+	ScheduleDone  = "ScheduleDone"
 )
 
 // ManagedImport starts the ImportPath of a type in rdk's own code in the project, in place of the

@@ -2062,7 +2062,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, and 38 since DD-75). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, and 39 since DD-70). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3626,6 +3626,55 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 - **Whoever runs Terraform by hand** has to add `-parallelism=1` for a change that takes subscribers away beside others, or run it again.
 - **AWS allows 5 buses in an account and Region,** and rdk does not count them. The sixth fails in the deployment. AWS raises the limit on request.
 - The rest is in the [backlog](backlog.md#events-what-is-left).
+
+## DD-70 — Schedules
+
+**Decision (the user's, 2026-12-31).** `kind: schedule` starts something at set times, with Amazon EventBridge Scheduler. It connects to queues, which get a
+message, and to functions, which get a run. The design is `docs/superpowers/specs/2026-12-31-schedule-design.md`.
+
+```yaml
+kind: schedule
+name: daily-sweep
+description: Finds anything that was missed
+time: "03:30"
+time_zone: Pacific/Auckland
+connections:
+  jobs:
+    - message: { task: daily-sweep, due: "${due_at}" }
+```
+
+- **What starts is under `connections`,** as for a queue's function (DD-71). A schedule can have several, and each is a schedule of its own in AWS, so that
+  one which fails does not hold up the others.
+- **A schedule may start a function directly, and `rdk apply` warns of it.** A run that fails three times is then lost. rdk puts no queue in between by itself:
+  whoever wants one adds it.
+- **The queue makes the offer, and it depends on who connects** (`kind.ManyOffers`, as for an event bus). To a function it offers `profile: send` and values. To a schedule, which can only send
+  one message (`offer.SendsMessage`), it offers `message`. So a function cannot set a `message`, and a schedule cannot choose a profile.
+- **No cron in a definition.** `time` with days, or `every`. `every` has to divide an hour or a day, and becomes a cron expression in UTC and not a rate. A
+  rate counts from when the schedule was made, which is another time in each environment.
+- **A time that the clocks skip is refused.** AWS would not run it on that day, and says so nowhere. rdk looks at each day of the schedule in the ten years from 2027. The years are written in the
+  code, so that the same definition gets the same answer tomorrow (DD-1).
+- **rdk has its own copy of the time zones** (IANA's 2026c, 408 KB). Go's `time.LoadLocation` takes the computer's copy first, and even `time/tzdata` is only its last resort. Two computers could
+  then disagree. So rdk reads the file itself.
+- **A time zone is the name of a place, or `UTC`.** An offset and a name such as `EST` have no summer time.
+- **`${due_at}` is all that a message can have filled in.** A text that looks like one of AWS's own keywords is refused, as AWS would replace it.
+- **AWS keeps trying for 24 hours if the reason can pass. It drops a run at once if the role may not start it** (measured). One alarm for each definition counts what it could not start (`policy/schedule`, DD-47). Only a group of schedules has numbers and tags, so each definition
+  has one group.
+- **One role for each definition.** It can start those functions and send to those queues, and nothing else. Only the definition's own group can use it.
+- **An error or a panic goes to Lambda as an error,** and rdk's code does not catch it as it does for a queue. Else AWS would not try again, and the function's alarm would not go off.
+- **`EventsPolicy` has the permissions** (DD-64), and `RolesVersion` is 39. The policy has 3,238 of 6,144 characters at the longest names,
+  where it had 2,252. The apply role's own policies have 9,568 of 10,240, where they had 9,542, and the plan role's 4,683, where they had 4,408. `roles.yaml` has 52,458 bytes without a
+  repository's own statements, where it had 50,883, and CloudFormation takes 1 MB (DD-68). The boundary did not change: it allowed a role to start functions and send to queues already.
+
+**Not chosen.** EventBridge's older scheduled rules, which know no time zones. A queue that rdk makes by itself between a schedule and a function. `profile: send` with a `message` beside
+it, as each consumer could then set half of what is there.
+
+**Residual risk / still open.**
+
+- **It has not been in AWS yet.** The design lists what its live test has to show.
+- **A schedule has no tags,** only its group. AWS shows the group's tags to the policy (measured), so its name and those tags hold the apply role. New tags take some seconds to count, and until then the name alone does.
+- **AWS's copy of the time zones may be another than rdk's,** for some weeks after a country changes its rules. An rdk release brings the newer one.
+- **Nothing tells of a schedule that AWS never tried to run.**
+- The rest is in the [backlog](backlog.md#schedules-what-is-left).
 
 ## DD-71 — A queue connects to its function
 
