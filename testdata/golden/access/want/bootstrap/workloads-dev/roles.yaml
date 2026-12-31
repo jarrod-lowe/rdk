@@ -858,7 +858,6 @@ Resources:
         - sqs:UntagQueue
         Resource:
         - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
-        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
         - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
         - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
@@ -874,6 +873,14 @@ Resources:
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - Sid: CreateApiNames
+        Effect: Allow
+        Action: apigateway:POST
+        Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
+        Condition:
+         StringEquals:
+          aws:RequestTag/rdk:project: !Sub ${Project}
+          aws:RequestTag/rdk:environment: !Sub ${Environment}
       - Sid: ChangeOwnApis
         Effect: Allow
         Action:
@@ -1295,7 +1302,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "961d4c5e037c54f7dbd78f138501bb33f9b73cf42fc5226aee073fa95d19c29c"
+  Value: "c79ff1aa86fca5f509323a451a8a22e78efeaa7fa52f86535d94dfb1c18a0f2a"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1303,6 +1310,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "3df1f3e6e07f3249033da48216d5e4e31fbc891fbf215318f86130b6862a7bb8"
+  Value: "f94ba3723f20f31d66d123532814cd7aa4c6132765a2437f3be4742d2081100b"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

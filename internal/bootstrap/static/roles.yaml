@@ -1103,7 +1103,6 @@ Resources:
                   - sqs:UntagQueue
                 Resource:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
-                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
                   - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
                   - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
@@ -1120,6 +1119,16 @@ Resources:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              # A name of an API's own (DD-69). For this one AWS does not count the tags in the
+              # request as the new name's (measured), so it asks for them in the request.
+              - Sid: CreateApiNames
+                Effect: Allow
+                Action: apigateway:POST
+                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/rdk:project: !Sub ${Project}
+                    aws:RequestTag/rdk:environment: !Sub ${Environment}
               # An HTTP API, and its calls and integrations, which AWS judges by the API's
               # tags (measured), and its stage too, as that has no tags (measured).
               # But AWS judges a stage that is made with tags by its own
@@ -1142,8 +1151,8 @@ Resources:
               # is no denial. AWS shows IAM nothing of a token's scope or issuer either, which
               # rdk's module checks for its own routes.
               #
-              # An API's own name (DD-69) has tags too, and what it leads to is taken to be judged by
-              # those (not measured).
+              # An API's own name (DD-69) has tags too, and what it leads to is judged by those
+              # (measured).
               - Sid: ChangeOwnApis
                 Effect: Allow
                 Action:

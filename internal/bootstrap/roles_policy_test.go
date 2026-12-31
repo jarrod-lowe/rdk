@@ -430,8 +430,8 @@ func (c policyCase) requests() []request {
 // what exists already has only the resource's own.
 func atCreation(r request) request {
 	// Any other part of an API has the API's tags. A stage that is made with tags has its own
-	// (measured), whoever's the API is. A name of an API's own is taken to be as an API (not measured).
-	api := r.action == "apigateway:POST" && (r.resource == apisARN || r.resource == apiNamesARN || strings.HasSuffix(r.resource, "/stages"))
+	// (measured), whoever's the API is. But a new name of an API has only the request's (measured, for DD-69).
+	api := r.action == "apigateway:POST" && (r.resource == apisARN || strings.HasSuffix(r.resource, "/stages"))
 	if !api && !slices.Contains([]string{"lambda:CreateFunction", "logs:CreateLogGroup", "iam:CreateRole", "bedrock:CreateInferenceProfile", "dynamodb:CreateTable", "ssm:PutParameter", "secretsmanager:CreateSecret"}, r.action) {
 		return r
 	}
@@ -1480,8 +1480,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Domain names (DD-55) took it to 8,200: three denials, of every role but those of zones, and of
 	// others' CDNs, as Cognito needs a permission that has no resource to name. Secrets (DD-61) took it to
 	// 8,801: DeployPolicy had no room for DeleteOwnSecrets, so that is here. Names for APIs (DD-69) took
-	// it to 8,909, with two ARNs.)
-	if total > 9000 {
+	// it to 9,116: an ARN, and a statement to make one, as AWS shows only the request's tags for that.)
+	if total > 9200 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
@@ -1508,10 +1508,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
-	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three. Names for APIs (DD-69) took it to 45,760.
+	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three. Names for APIs (DD-69) took it to 46,008.
 	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
-		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 45,800: is that meant?", n)
+		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 46,000: is that meant?", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
 	}
@@ -1523,7 +1523,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 36, "3df1f3e6e07f3249033da48216d5e4e31fbc891fbf215318f86130b6862a7bb8"
+	const version, hash = 36, "f94ba3723f20f31d66d123532814cd7aa4c6132765a2437f3be4742d2081100b"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

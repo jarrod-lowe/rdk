@@ -3640,6 +3640,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 - **`bootstrap.sh` makes the role that API Gateway needs in the account**, `AWSServiceRoleForAPIGateway`, if it is missing and an API has a name there. It shows the
   role and asks. So the pipeline may not make service-linked roles. Nothing deletes it, as every project of the account shares it.
 - **The apply role is held to the tags of a name**, as for an API, and not to a list of names. AWS's request that makes one has no name in its ARN.
+  For that request AWS shows only the tags in it, and not as the new name's own (measured), so it has a statement of its own (`CreateApiNames`).
 - **Nothing needs an A record above the name.** Only Cognito asks for that.
 - **The log says which host was called** (`domainName`), to show who still uses the other address.
 
@@ -3648,7 +3649,7 @@ APIs only. The name in functions' variables.
 
 **Residual risk / still open.**
 
-- **Nothing of this was tried in AWS yet.** The design says what a live test has to show, and what changes if AWS does not judge a mapping by the tags of its name.
+- **The live test in AWS is not finished.** The first name works: the roles can make it and lead it to its API, and nobody's calls failed meanwhile. The design marks what is still to be shown.
 - **IPv4 only**, until the zone's module makes AAAA records.
 - **The old name stops at the start of a deployment that changes it**, and the new one works some minutes later, once its certificate is proved.
 - **AWS makes, changes or deletes one name every 30 seconds in an account.** Several in one deployment rely on the provider's retries.

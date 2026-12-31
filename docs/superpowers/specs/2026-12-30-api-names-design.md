@@ -1,7 +1,7 @@
 # W10: names for HTTP APIs (DD-69)
 
 **Status:** approved on 30 December 2026, with all six recommendations, and built that day. It is part 3 of [W7](2026-12-30-domain-names-design.md) (DD-55).
-Nothing was tried in AWS yet. **[M]** marks what the [live test](#live-test-about-us035) must measure. [What the build showed](#what-the-build-showed) is at the end.
+The live test began on 2026-12-31, and what it showed so far says "measured". **[M]** marks what the [live test](#live-test-about-us035) has yet to show. [What the build showed](#what-the-build-showed) is at the end.
 
 ## What you write
 
@@ -52,7 +52,8 @@ The zone's module makes the proof and the alias, from the same two outputs that 
 
 ## A live API
 
-- **Adding** a name changes nothing at the old address, so no downtime. Expect some minutes **[M]**.
+- **Adding** a name changes nothing at the old address, so no downtime. In the live test Terraform took 40 seconds for it, AWS's address answered each of 135 calls
+  meanwhile, and the deploy tests passed 11 seconds after Terraform had ended (measured).
 - **Changing** it stops the old name at the start of the deployment, as its record and its mapping go first. The new one works once its certificate is proved, some
   minutes later. Pages and other projects that have the old name fail until they change.
 - **Removing** it is the same, and `url` goes back to AWS's.
@@ -71,20 +72,20 @@ AWS warns against [two certificates for one name in a Region][regional], such as
 
 | Where | Change | Characters |
 | --- | --- | --- |
-| Apply, inline `ChangeOwn` | `/domainnames`: create, if tagged | about 50 |
+| Apply, inline `CreateApiNames` | `/domainnames`: create, if the request has both tags | about 260 |
 | Apply, inline `ChangeOwnApis` | `/domainnames/*`: change, map, delete, by tags | about 55 |
 | Plan, inline `websites`, and `WebPolicy`: `ReadWebsites` | `apigateway:GET` on `/domainnames/*`, by tags | 71 in each |
 | `ReadPolicy` (5,245), `DeployPolicy` (5,824) | Nothing | 0 |
 
-- `roles.yaml` grows by 370 bytes, to 50,947 in the largest golden project. It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so this is no limit. At their longest, the apply role's inline policies went from 8,801 to
-  8,909 characters and the plan role's from 3,723 to 3,794, both of 10,240. `WebPolicy` went from 4,691 to 4,762, of 6,144.
+- `roles.yaml` grows by 618 bytes, to 51,195 in the largest golden project. It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so this is no limit. At their longest, the apply role's inline policies went from 8,801 to
+  9,116 characters and the plan role's from 3,723 to 3,794, both of 10,240. `WebPolicy` went from 4,691 to 4,762, of 6,144.
 - **Reading a name is not in `ReadPolicy`**, as this design first had it. The definitions' own permissions need the room there. With secrets (DD-61) and 59
   characters more, the golden project `parameters` no longer fitted, and nor would a user's project like it.
-- The reference also lists `AddCertificateToDomain` for creation, though it describes it as for mutual TLS **[M]**. If needed, about 90 characters more in `ChangeOwn`.
-- **The build takes it that tags hold for a mapping too [M]**, as they do for the parts of an API. If they don't, `ChangeOwnApis` no longer gives leave for
-  mappings. Then `WebPolicy` gets a statement for `/domainnames/<name>/apimappings*` that lists the names, from a new parameter of the roles stack: about 250 characters, and
-  60 to 110 for each name. `CheckZones` has to count that, `RolesVersion` goes up again, and nothing else changes.
-- **The tags in the request that makes a name** are taken to be the name's own at once **[M]**, as for an API. If not, `/domainnames` needs a statement of its own, of about 300 characters.
+- The reference also lists `AddCertificateToDomain` for creation, though it describes it as for mutual TLS. It is not needed (measured).
+- **AWS judges a mapping by the tags of its name** (measured, with a name of the project's own), as it does the parts of an API. So `ChangeOwnApis` is enough for both. That it refuses
+  a mapping for another project's name is still to be shown **[M]**.
+- **The tags in the request that makes a name** do not count as the name's own (measured 2026-12-31), as they do for an API. With them in `ChangeOwn`, AWS refused `apigateway:POST` on `/domainnames`. So
+  `CreateApiNames` asks for them in the request (`aws:RequestTag`), as `CreateLiveUpdates` does.
 - **AWS checks a change of an API's tags as a change of the API too** (measured), which is why `ApiTags` can be for all of them. For a name that is taken to be so **[M]**. If not,
   `ApiTags` would let the apply role take another project's name, and has to be held to `/tags/` of APIs.
 - **A role of AWS's own:** the first name in an account needs [`AWSServiceRoleForAPIGateway`][slr]. The pipeline may not make it. `bootstrap.sh` makes it if it is missing.

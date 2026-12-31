@@ -872,7 +872,6 @@ Resources:
         - sqs:UntagQueue
         Resource:
         - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
-        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
         - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
         - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
@@ -888,6 +887,14 @@ Resources:
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - Sid: CreateApiNames
+        Effect: Allow
+        Action: apigateway:POST
+        Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
+        Condition:
+         StringEquals:
+          aws:RequestTag/rdk:project: !Sub ${Project}
+          aws:RequestTag/rdk:environment: !Sub ${Environment}
       - Sid: ChangeOwnApis
         Effect: Allow
         Action:
@@ -1292,13 +1299,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "24256a3ab8588754fed48d7723fcee807dbec64d37f771cb4be388aad4a6b535"
+  Value: "bcc5fca7f1143b39d53e619aadeb08e784ac896128717db676a783b315427ffc"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "3df1f3e6e07f3249033da48216d5e4e31fbc891fbf215318f86130b6862a7bb8"
+  Value: "f94ba3723f20f31d66d123532814cd7aa4c6132765a2437f3be4742d2081100b"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a
