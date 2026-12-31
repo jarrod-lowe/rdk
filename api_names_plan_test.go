@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"io/fs"
@@ -45,6 +47,9 @@ func newFakeNames() *fakeNames {
 
 func (f *fakeNames) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rest, isName := strings.CutPrefix(r.URL.Path, "/v2/domainnames")
+	if r.Method == http.MethodPost && strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/rrset") {
+		f.checkIPv6(r)
+	}
 	switch {
 	case isName:
 		f.name(w, r, strings.Split(strings.Trim(rest, "/"), "/"))
@@ -52,6 +57,29 @@ func (f *fakeNames) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.apis.ServeHTTP(w, r)
 	default:
 		f.fakeDomains.ServeHTTP(w, r)
+	}
+}
+
+// checkIPv6 finds a record for IPv6 that is made while the name does not answer there.
+func (f *fakeNames) checkIPv6(r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	var change struct {
+		Changes []struct {
+			Action            string
+			ResourceRecordSet fakeEntry
+		} `xml:"ChangeBatch>Changes>Change"`
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := xml.Unmarshal(raw, &change); err != nil {
+		f.problems = append(f.problems, err.Error())
+	}
+	for _, c := range change.Changes {
+		name := strings.TrimSuffix(c.ResourceRecordSet.Name, ".")
+		if c.Action != "DELETE" && c.ResourceRecordSet.Type == "AAAA" && (f.names[name] == nil || f.names[name]["ip"] != "dualstack") {
+			f.problems = append(f.problems, name+" has a record for IPv6 before it answers there")
+		}
 	}
 }
 
@@ -79,7 +107,7 @@ func (f *fakeNames) name(w http.ResponseWriter, r *http.Request, path []string) 
 		}
 		one, _ := all[0].(jsonMap)
 		arn := text(one["certificateArn"])
-		f.calls = append(f.calls, fmt.Sprintf("name %s %s %s", name, one["endpointType"], one["securityPolicy"]))
+		f.calls = append(f.calls, strings.TrimSuffix(fmt.Sprintf("name %s %s %s %s", name, one["endpointType"], one["securityPolicy"], text(one["ipAddressType"])), " "))
 		if !f.proved(arn) || f.certificates[arn] != name {
 			f.problems = append(f.problems, "a name before its certificate is proved")
 		}
@@ -87,7 +115,10 @@ func (f *fakeNames) name(w http.ResponseWriter, r *http.Request, path []string) 
 			f.problems = append(f.problems, fmt.Sprintf("the name has the tags %v", tags))
 		}
 		maps.Copy(one, jsonMap{"apiGatewayDomainName": "d-" + strings.ReplaceAll(name, ".", "-") + ".execute-api.ap-southeast-2.amazonaws.com", "hostedZoneId": "Z2RPCDW04V8134", "domainNameStatus": "AVAILABLE"})
-		f.names[name] = jsonMap{"certificateArn": arn, "answer": jsonMap{"domainName": name, "apiMappingSelectionExpression": "$request.basepath", "domainNameConfigurations": all, "tags": in["tags"]}}
+		if one["ipAddressType"] == nil {
+			one["ipAddressType"] = "ipv4"
+		}
+		f.names[name] = jsonMap{"certificateArn": arn, "ip": one["ipAddressType"], "answer": jsonMap{"domainName": name, "apiMappingSelectionExpression": "$request.basepath", "domainNameConfigurations": all, "tags": in["tags"]}}
 		f.mappings[name] = map[string]jsonMap{}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(f.names[name]["answer"])
@@ -95,10 +126,26 @@ func (f *fakeNames) name(w http.ResponseWriter, r *http.Request, path []string) 
 		refuse(http.StatusNotFound, "NotFoundException", "Invalid domain name identifier specified")
 	case len(path) == 1 && r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(f.names[name]["answer"])
+	case len(path) == 1 && r.Method == http.MethodPatch:
+		all, _ := in["domainNameConfigurations"].([]any)
+		if len(all) != 1 {
+			refuse(http.StatusBadRequest, "BadRequestException", "Invalid domain name configuration")
+			return
+		}
+		one, _ := all[0].(jsonMap)
+		f.calls = append(f.calls, fmt.Sprintf("%s becomes %s", name, one["ipAddressType"]))
+		if one["certificateArn"] != f.names[name]["certificateArn"] {
+			f.problems = append(f.problems, "the name gets another certificate")
+		}
+		f.names[name]["ip"] = one["ipAddressType"]
+		maps.Copy(f.names[name]["answer"].(jsonMap)["domainNameConfigurations"].([]any)[0].(jsonMap), one)
+		_ = json.NewEncoder(w).Encode(f.names[name]["answer"])
 	case len(path) == 1 && r.Method == http.MethodDelete:
 		f.calls = append(f.calls, "no name "+name)
-		if _, there := f.records[name+" A"]; there {
-			f.problems = append(f.problems, name+" goes while the zone leads there, so someone else could take it")
+		for _, typ := range []string{" A", " AAAA"} {
+			if _, there := f.records[name+typ]; there {
+				f.problems = append(f.problems, name+" goes while the zone leads there, so someone else could take it")
+			}
 		}
 		delete(f.names, name)
 		w.WriteHeader(http.StatusNoContent)
@@ -155,7 +202,7 @@ func apiWithName(t *testing.T) map[string]string {
 	return files
 }
 
-// A live API gets a name, then another, and then none. Its own address and all that answers there
+// A live API gets a name for IPv4 alone, then the same over IPv6 too, then another, and then none. Its own address and all that answers there
 // stay as they are throughout, and each new name is there before the old one goes.
 func TestANameForAnAPIComesAndGoes(t *testing.T) {
 	t.Parallel()
@@ -163,7 +210,7 @@ func TestANameForAnAPIComesAndGoes(t *testing.T) {
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	tf, dir := terraformBinary(t), t.TempDir()
-	writeFiles(t, filepath.Join(dir, "api"), apiWithName(t))
+	api := apiWithName(t)
 	zone := map[string]string{}
 	for _, name := range []string{"main.tf", "variables.tf", "outputs.tf"} {
 		b, err := fs.ReadFile(dnszone.New().ModuleFS(), name)
@@ -172,10 +219,15 @@ func TestANameForAnAPIComesAndGoes(t *testing.T) {
 		}
 		zone[name] = string(b)
 	}
-	writeFiles(t, filepath.Join(dir, "zone"), zone)
+	// The first name is made as rdk did before, for IPv4 alone, and is live when the rest comes.
+	const both = "    ip_address_type = \"dualstack\"\n"
+	old := maps.Clone(api)
+	if old["main.tf"] = strings.Replace(api["main.tf"], both, "", 1); old["main.tf"] == api["main.tf"] {
+		t.Fatal("the module does not say that a name answers over IPv6")
+	}
 
 	// root is as rdk writes it: see testdata/golden/api-names.
-	root := func(name string) string {
+	root := func(name string, ipv6 ...string) string {
 		var doc jsonMap
 		text := apiRoot(t, jsonMap{"functions": jsonMap{"a": "arn:aws:lambda:ap-southeast-2:123456789012:function:a"}, "document_function": "a", "description": "Everyone",
 			"routes":      jsonMap{"GET /a": jsonMap{"function": "a", "authorization": "AWS_IAM"}},
@@ -189,7 +241,7 @@ func TestANameForAnAPIComesAndGoes(t *testing.T) {
 		if name != "" {
 			is = jsonMap{"type": "route53", "zone_id": domainZoneID, "names": jsonMap{"api": name}}
 		}
-		doc["module"].(jsonMap)["main"] = jsonMap{"source": "./zone", "zone": is, "asked": []string{"api"}, "proofs": jsonMap{"api": "${module.api.domain_proof}"}, "addresses": jsonMap{"api": "${module.api.domain_address}"}}
+		doc["module"].(jsonMap)["main"] = jsonMap{"source": "./zone", "zone": is, "asked": []string{"api"}, "proofs": jsonMap{"api": "${module.api.domain_proof}"}, "addresses": jsonMap{"api": "${module.api.domain_address}"}, "ipv6_names": append([]string{}, ipv6...)}
 		doc["output"] = jsonMap{"url": jsonMap{"value": "${module.api.url}"}, "aws_url": jsonMap{"value": "${module.api.aws_url}"}}
 		b, err := json.Marshal(doc)
 		if err != nil {
@@ -205,17 +257,24 @@ func TestANameForAnAPIComesAndGoes(t *testing.T) {
 		want                  []string
 	}{
 		{"no domain", "", "0 changed, 0 destroyed", nil},
-		{"a name", "api.example.com", "6 added, 0 changed, 0 destroyed", []string{
+		{"a name for IPv4 alone", "api.example.com", "6 added, 0 changed, 0 destroyed", []string{
 			"RequestCertificate api.example.com", "CREATE _0123456789abcdef0123456789abcdef.api.example.com CNAME", "name api.example.com REGIONAL TLS_1_2",
 			"CREATE api.example.com A", "api.example.com leads to the stage $default"}},
-		{"another name", "notes.example.com", "6 added, 0 changed, 6 destroyed", []string{
-			"DELETE api.example.com A", "DELETE _0123456789abcdef0123456789abcdef.api.example.com CNAME", "RequestCertificate notes.example.com", "CREATE _0123456789abcdef0123456789abcdef.notes.example.com CNAME",
-			"name notes.example.com REGIONAL TLS_1_2", "CREATE notes.example.com A", "api.example.com leads nowhere", "notes.example.com leads to the stage $default",
+		{"the same name, over IPv6 too", "api.example.com", "1 added, 1 changed, 0 destroyed", []string{"api.example.com becomes dualstack", "CREATE api.example.com AAAA"}},
+		{"another name", "notes.example.com", "7 added, 0 changed, 7 destroyed", []string{
+			"DELETE api.example.com A", "DELETE api.example.com AAAA", "DELETE _0123456789abcdef0123456789abcdef.api.example.com CNAME", "RequestCertificate notes.example.com", "CREATE _0123456789abcdef0123456789abcdef.notes.example.com CNAME",
+			"name notes.example.com REGIONAL TLS_1_2 dualstack", "CREATE notes.example.com A", "CREATE notes.example.com AAAA", "api.example.com leads nowhere", "notes.example.com leads to the stage $default",
 			"no name api.example.com", "DeleteCertificate api.example.com"}},
-		{"no name any more", "", "0 added, 0 changed, 6 destroyed", []string{
-			"DELETE notes.example.com A", "notes.example.com leads nowhere", "no name notes.example.com", "DELETE _0123456789abcdef0123456789abcdef.notes.example.com CNAME", "DeleteCertificate notes.example.com"}},
+		{"no name any more", "", "0 added, 0 changed, 7 destroyed", []string{
+			"DELETE notes.example.com A", "DELETE notes.example.com AAAA", "notes.example.com leads nowhere", "no name notes.example.com", "DELETE _0123456789abcdef0123456789abcdef.notes.example.com CNAME", "DeleteCertificate notes.example.com"}},
 	} {
-		writeFiles(t, dir, map[string]string{"main.tf.json": root(s.domain)})
+		module, ipv6 := api, []string{"api"}
+		if i < 2 {
+			module, ipv6 = old, nil
+		}
+		writeFiles(t, filepath.Join(dir, "api"), module)
+		writeFiles(t, filepath.Join(dir, "zone"), zone)
+		writeFiles(t, dir, map[string]string{"main.tf.json": root(s.domain, ipv6...)})
 		if i == 0 {
 			initTerraform(t, tf, dir)
 		}
@@ -241,7 +300,8 @@ func TestANameForAnAPIComesAndGoes(t *testing.T) {
 				t.Errorf("%s: %q comes after %q", s.name, first, then)
 			}
 		}
-		before("name notes.example.com REGIONAL TLS_1_2", "no name api.example.com")
+		before("api.example.com becomes dualstack", "CREATE api.example.com AAAA")
+		before("name notes.example.com REGIONAL TLS_1_2 dualstack", "no name api.example.com")
 		before("api.example.com leads nowhere", "no name api.example.com")
 		var got struct {
 			URL  struct{ Value string } `json:"url"`

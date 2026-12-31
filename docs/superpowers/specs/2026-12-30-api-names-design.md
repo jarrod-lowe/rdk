@@ -20,10 +20,10 @@ The deployment file doesn't change: `none` leaves AWS's address, and `names` can
 In the API's module, in the API's Region:
 
 1. A certificate, with both tags, replaced before the old one goes. [AWS wants it in the API's Region][regional].
-2. `aws_apigatewayv2_domain_name`: `REGIONAL`, `TLS_1_2`, tagged. It is IPv4 for now: see [IPv6](#ipv6).
+2. `aws_apigatewayv2_domain_name`: `REGIONAL`, `TLS_1_2`, `dualstack`, tagged: see [IPv6](#ipv6).
 3. An API mapping with an empty path, to `$default`. It waits for the stage.
 
-The zone's module makes the proof and the alias, from the same two outputs that a pool has.
+The zone's module makes the proof and the two aliases, for IPv4 and IPv6, from the same two outputs that a pool has.
 
 - **TLS limit:** [AWS's newer policies, with post-quantum TLS, are for REST APIs only][tls]. An HTTP API can't be mapped to a name that uses one.
 - **Routing rules** [send requests only to REST APIs][rules], so we use a mapping.
@@ -112,15 +112,23 @@ In the Sandbox, with one `route53` and one `by-role` zone. Mostly AWS Config's r
 
 1. Try the two permission questions and the service role with a small role.
 2. Deploy an API, then add a name while calling it every second.
-3. At the name: signed, token, open and CORS calls, and IPv6.
+3. At the name: signed, token, open and CORS calls. (IPv6 came after it.)
 4. Give two APIs names in one deployment.
 5. Change the name, remove it, and use it again at once.
 6. Stop a deployment halfway, and repeat it.
 
 ## IPv6
 
-The name can be `dualstack`, with an AAAA record beside the A one. The zone's module makes that record for CDNs (W8). Once that is in `main`, this takes one more setting in the
-API's module, `ip_address_type`, and a word to the zone that the user wants an AAAA record. A live name changes in place.
+Built on 31 December 2026, after the live test above, and tried in AWS the same evening **[M]**: a live name changed in place, in 38 seconds of Terraform (30 of them for the new record), and
+answered every call meanwhile, one each second. It kept its certificate, its A record and all its tags. Six of Route 53's health checkers then got a 200 at its IPv6 address.
+
+- **The name is `dualstack`** (`ip_address_type`). [AWS changes that in place][ipname], and so does Terraform's provider, which waits until the name is ready again.
+- **AWS's own address stays with IPv4.** [A name need not have the same type as its API][ipname], so the name answers over IPv6 without a change there.
+- **An AAAA record, `address_ipv6`, is beside the A one, `address`.** The zone's module is told which names get it (`ipv6_names`), as a login name gets none. The A record keeps its place in
+  Terraform's state, so nothing is made again for a live name. The AAAA record waits for the change of the name, and goes before the name does.
+- **No permission changes.** The apply role may already change its names, and both the roles and the session's policy allow AAAA for the exact names, also with the first version of `dns-roles.sh`.
+- **`check-records.sh` stops for an AAAA record that somebody else made**, also beside our own A record.
+- **The address in the log can be an IPv6 one.** Nothing of rdk's reads the caller's address.
 
 ## What the build showed
 
@@ -143,7 +151,7 @@ All are the user's, of 30 December 2026.
 3. One name for each API, with no paths.
 4. Changing or removing a live name warns, and does not stop, as nothing is lost for good.
 5. `bootstrap.sh` makes AWS's service role, so the pipeline needs no such permission.
-6. IPv6 comes once the zone's module has AAAA records.
+6. IPv6 comes once the zone's module has AAAA records. It has had them since DD-66, and names of APIs use them.
 
 [acm]: https://docs.aws.amazon.com/cli/latest/reference/acm/request-certificate.html
 [regional]: https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-regional-api-custom-domain-create.html
@@ -153,6 +161,7 @@ All are the user's, of 30 December 2026.
 [limits]: https://docs.aws.amazon.com/apigateway/latest/developerguide/limits.html
 [arn]: https://docs.aws.amazon.com/apigateway/latest/developerguide/arn-format-reference.html
 [disable]: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-disable-default-endpoint.html
+[ipname]: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-custom-domain-names-ip-address-type.html
 [closed]: https://repost.aws/knowledge-center/api-gateway-disable-endpoint
 [proof]: https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html
 [iam]: https://docs.aws.amazon.com/service-authorization/latest/reference/list_apigateway.html

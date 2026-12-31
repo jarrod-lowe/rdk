@@ -100,8 +100,8 @@ func TestANameForASite(t *testing.T) {
 	}
 }
 
-// A site, an API and a login name of one zone. An API is no site: it has an address for IPv4 alone, no
-// login name waits for it, and AWS asks for nothing above its name.
+// A site, an API and a login name of one zone. An API is no site, though it has an
+// address for IPv6 too: no login name waits for it, and AWS asks for nothing above its name.
 func TestASiteAnAPIAndALoginNameInOneZone(t *testing.T) {
 	site := aSite("{ name: app }")
 	delete(site, "rdk/quiet.yaml") // anAPI has the same
@@ -121,6 +121,9 @@ func TestASiteAnAPIAndALoginNameInOneZone(t *testing.T) {
 		if !reflect.DeepEqual(main[input], want) {
 			t.Errorf("the zone's %s are %v, want %v", input, main[input], want)
 		}
+	}
+	if got := main["ipv6_names"]; !reflect.DeepEqual(got, []any{"api"}) {
+		t.Errorf("the names with an address for IPv6, beside the sites, are %v", got)
 	}
 	text, err := m.ReadFile("rdk-managed/deployments/github.com/acme/app.json")
 	if got := strings.Join(strings.Fields(string(text)), ""); err != nil || !strings.Contains(got, `"need_address_above":["login.example.com"]`) || strings.Contains(got, `"need_address_above":["v1`) {

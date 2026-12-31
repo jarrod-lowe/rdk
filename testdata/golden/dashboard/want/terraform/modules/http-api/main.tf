@@ -316,6 +316,7 @@ resource "aws_acm_certificate_validation" "name" {
 }
 
 # Another name is made before the old one goes. AWS's newer TLS policies are for REST APIs only.
+# It answers over IPv4 and IPv6, whatever AWS's own address does, which stays with IPv4.
 resource "aws_apigatewayv2_domain_name" "this" {
   count = length(local.domain)
 
@@ -328,6 +329,7 @@ resource "aws_apigatewayv2_domain_name" "this" {
   domain_name_configuration {
     certificate_arn = aws_acm_certificate_validation.name[0].certificate_arn
     endpoint_type   = "REGIONAL"
+    ip_address_type = "dualstack"
     security_policy = "TLS_1_2"
   }
 

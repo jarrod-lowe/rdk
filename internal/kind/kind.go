@@ -354,9 +354,11 @@ const (
 	// InputProofs and InputAddresses are, by the name asked for, the DomainUser's two outputs.
 	// InputSiteAddresses has the addresses of sites (offer.DomainUse.Site) in place of the second. It is
 	// apart because a login name waits for the records of the sites, and its own comes after that.
+	// InputIPv6Names is the names in the second that get an address for IPv6 too (offer.DomainUse.IPv6), as a list.
 	InputProofs        = "proofs"
 	InputAddresses     = "addresses"
 	InputSiteAddresses = "site_addresses"
+	InputIPv6Names     = "ipv6_names"
 	// OutputDomainProof is the record that proves the certificate, as an object with a name, a
 	// type and a value, and OutputDomainAddress what the name leads to, with a target and its
 	// zone_id. Both are null without a domain.

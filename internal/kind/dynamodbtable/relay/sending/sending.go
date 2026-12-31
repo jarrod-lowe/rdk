@@ -127,7 +127,7 @@ func (r *Relay) Handle(ctx context.Context, raw json.RawMessage) (Response, erro
 	_ = json.Unmarshal(call.Records[0], &first)
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		deadline = r.Now().Add(time.Minute)
+		deadline = time.Now().Add(time.Minute) // and not r.Now, as a context goes by the real clock
 	}
 	// What a bus does not take in its time still has to reach a queue.
 	toBus, done := context.WithDeadline(ctx, deadline.Add(-forQueues))
