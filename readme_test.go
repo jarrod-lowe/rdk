@@ -110,8 +110,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 86 {
-		t.Fatalf("found %d files, want 86: the README's examples are not where this test looks", len(files))
+	if len(files) != 87 {
+		t.Fatalf("found %d files, want 87: the README's examples are not where this test looks", len(files))
 	}
 	// The calls of ingest, which the README gives in words.
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `

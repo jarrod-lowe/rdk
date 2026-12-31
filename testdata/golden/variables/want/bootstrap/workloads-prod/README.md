@@ -581,7 +581,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
     boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag
     `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
     can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
-    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one;
+    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.
+    It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;
   - pass such roles to Lambda, AppSync and EventBridge, and to nothing else.
 
   Every other service is refused. Whatever else it is given, it cannot change

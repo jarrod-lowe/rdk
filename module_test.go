@@ -435,13 +435,18 @@ var tableModuleTests = map[string]string{
     error_message = "rows do not expire"
   }
   assert {
+    condition     = one(aws_dynamodb_table.this.point_in_time_recovery).enabled && one(aws_dynamodb_table.this.point_in_time_recovery).recovery_period_in_days == 35
+    error_message = "there are no backups for 35 days"
+  }
+  assert {
     condition     = aws_dynamodb_table.this.tags.Purpose == "Accounts threads"
     error_message = "the tag is ${aws_dynamodb_table.this.tags.Purpose}"
   }`),
 	"provisioned.tftest.hcl": tableTest(`
     description         = "Sessions: a/b +1=2 é_.-"
     deletion_protection = false
-    capacity            = { mode = "provisioned", read_units = 20, write_units = 10, max_read_units = null }`, `
+    capacity            = { mode = "provisioned", read_units = 20, write_units = 10, max_read_units = null }
+    backup              = { days = "none" }`, `
   assert {
     condition     = aws_dynamodb_table.this.billing_mode == "PROVISIONED" && aws_dynamodb_table.this.read_capacity == 20 && aws_dynamodb_table.this.write_capacity == 10
     error_message = "the levels are not what the policy says"
@@ -453,6 +458,10 @@ var tableModuleTests = map[string]string{
   assert {
     condition     = !aws_dynamodb_table.this.deletion_protection_enabled
     error_message = "the table is still protected"
+  }
+  assert {
+    condition     = !one(aws_dynamodb_table.this.point_in_time_recovery).enabled
+    error_message = "there are backups, and the policy says none"
   }
   assert {
     condition     = aws_dynamodb_table.this.tags.Purpose == var.description
@@ -535,10 +544,15 @@ var tableModuleTests = map[string]string{
   }`), `filters = ["{\"a\":1}", "{\"b\":2}"]`, "filters = []", 1)),
 	"unlimited.tftest.hcl": tableTest(`
     description = "@,!"
-    capacity    = { max_read_units = "unlimited", max_write_units = "500" }`, `
+    capacity    = { max_read_units = "unlimited", max_write_units = "500" }
+    backup      = { days = 7 }`, `
   assert {
     condition     = one(aws_dynamodb_table.this.on_demand_throughput).max_read_request_units == -1 && one(aws_dynamodb_table.this.on_demand_throughput).max_write_request_units == 500
     error_message = "unlimited is not -1"
+  }
+  assert {
+    condition     = one(aws_dynamodb_table.this.point_in_time_recovery).enabled && one(aws_dynamodb_table.this.point_in_time_recovery).recovery_period_in_days == 7
+    error_message = "the backups are not for 7 days"
   }
   assert {
     condition     = aws_dynamodb_table.this.tags.Purpose == "demo-dev-main"

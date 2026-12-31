@@ -1,0 +1,10 @@
+kind: policy/dynamodb-table
+name: backups
+description: How far back tables can be restored
+backup:
+  personal-data:
+    days: { default: 7, dev: none }
+  brief:
+    days: { default: 1 }
+defaults:
+  backup: { default: personal-data }

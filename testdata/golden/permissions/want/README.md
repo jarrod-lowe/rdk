@@ -591,7 +591,7 @@ project and environment, and tagged for them. Without `permissions` that is only
 - CloudWatch log groups
 - S3 buckets, with their settings, such as notifications
 - S3 vector buckets, but not the indexes in them
-- DynamoDB tables, with their expiry, but not their backups
+- DynamoDB tables, with their expiry and point-in-time backups, but no way to copy or restore one
 - SQS queues, and the event source mappings that give their messages to this environment's
   functions. A queue can be deleted only while it has the tag `rdk:deletable`, with the value `true`
 - CloudFront distributions, by their tags alone, with their functions, firewalls (AWS WAF) and origin

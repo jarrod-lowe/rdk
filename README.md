@@ -674,7 +674,9 @@ description: Accounts, threads and messages
 - **Choose these names before the first deployment.** Another key needs a new table, and AWS refuses to delete the old
   one, so the deployment fails and the table stays. For another `expiry`, somebody first has to turn off Time to Live on the
   table by hand, and wait for up to an hour.
-- **It has no indexes or backups yet.** It has a stream only while it [sends events](#send-events-from-a-table).
+- **An administrator can get rows back**, from any second of the [last 35 days](#what-a-tables-backups-keep), unless a policy says
+  otherwise.
+- **It has no indexes yet.** It has a stream only while it [sends events](#send-events-from-a-table).
 
 ### Who may use which rows
 
@@ -823,6 +825,138 @@ A choice can make a table provisioned, here in `prod` alone: `mode: { default: o
 `read_units: { prod: 20 }` and `write_units: { prod: 10 }`. **AWS charges for those all the time, whether the table is used or
 not**, so `rdk apply` warns. It refuses levels that no environment uses, so add them when there is a `prod`.
 
+### What a table's backups keep
+
+With the default policy, AWS keeps the last 35 days of every table, in every environment. An administrator can
+[get back](#get-rows-back-from-a-backup) the rows of any second in that time, up to about 5 minutes ago. AWS calls this
+point-in-time recovery. A policy can say another number of days, 1 to 35, or `none` for no backups, by type of environment,
+as in `rdk/backups.yaml`:
+
+```yaml
+kind: policy/dynamodb-table
+name: backups
+description: How far back tables can be restored
+backup:
+  personal-data:
+    days: { default: 7, dev: none }
+defaults:
+  backup: { default: personal-data }
+```
+
+With `defaults`, every table gets `personal-data`. A table asks for another one by its name, as `backup_policy: long`.
+
+- **The price is by size, and the same for any number of days**: US$0.228 a month for each GB of the table, on top of US$0.285 for
+  storing it. A restore costs US$0.171 for each GB (Sydney, December 2026). Only `none` saves money.
+- **Fewer days, or `none`, drops the older history at once.** It cannot be got back, and backups that are turned on again
+  start from nothing. The rows in the table stay. The plan in the pull request warns of both, for tables in Terraform of your
+  own too.
+- **A row that you delete can be restored for as many days.** If your project promises to erase data sooner, choose fewer.
+  A [deleted table](#a-table-that-was-deleted) is kept for longer than that.
+
+### Get rows back from a backup
+
+An administrator does this with the AWS CLI. rdk's own roles cannot, as they may not read or write rows. AWS restores to a new
+table beside the old one, which stays as it is and in use. **To move the project to the restored table is not supported yet**, so what
+you need is copied back.
+
+1. Say which table, and see how far back it goes. The table's name is in the DynamoDB console:
+
+   ```sh
+   export AWS_REGION=ap-southeast-2
+   table=notes-prod-main
+   aws dynamodb describe-continuous-backups --table-name "$table" \
+     --query 'ContinuousBackupsDescription.PointInTimeRecoveryDescription'
+   ```
+
+   Choose a time from `EarliestRestorableDateTime` to `LatestRestorableDateTime`, just before the rows were lost.
+
+2. Restore to a new table. Its name has to start with the project and the environment, as the old one's does, so add to
+   that. The time has its offset from UTC at the end, or `Z`:
+
+   ```sh
+   restored="$table-2026-12-31"
+   aws dynamodb restore-table-to-point-in-time --source-table-name "$table" --target-table-name "$restored" \
+     --restore-date-time 2026-12-31T09:30:00+13:00
+   aws dynamodb wait table-exists --table-name "$restored"
+   ```
+
+   This can take from minutes to hours. The last command gives up after some 8 minutes: run it again until it ends without
+   an error. The table is then `ACTIVE`.
+
+3. Turn on what AWS does not copy: deletion protection, backups, for the days that your policy says, and the tags:
+
+   ```sh
+   days=35
+   aws dynamodb update-table --table-name "$restored" --deletion-protection-enabled
+   aws dynamodb update-continuous-backups --table-name "$restored" \
+     --point-in-time-recovery-specification "PointInTimeRecoveryEnabled=true,RecoveryPeriodInDays=$days"
+   arn=$(aws dynamodb describe-table --table-name "$table" --query Table.TableArn --output text)
+   tags=$(aws dynamodb list-tags-of-resource --resource-arn "$arn" --query Tags --output json)
+   aws dynamodb tag-resource --resource-arn "${arn%/*}/$restored" --tags "$tags"
+   ```
+
+   Leave out the second command if the policy says `none`. Alarms and streams are not copied either, and the project's
+   dashboard does not show this table.
+
+4. Look at the rows, and copy back what you need. This is for one row, by its keys:
+
+   ```sh
+   key='{"PK": {"S": "A#1"}, "SK": {"S": "THREAD#1"}}'
+   row=$(aws dynamodb get-item --table-name "$restored" --key "$key" --query Item --output json)
+   echo "$row"
+   aws dynamodb put-item --table-name "$table" --item file:///dev/stdin <<<"$row"
+   ```
+
+   **The last command replaces the whole row in the table that is in use**, with whatever was changed in it since. If the table
+   [sends events](#send-events-from-a-table), this can send one, as for any other change.
+
+5. If you keep the restored table, turn on expiry. **DynamoDB then deletes the rows in it that have expired**, so copy those
+   that you need first. `ttl` is the name in the table's `expiry`:
+
+   ```sh
+   aws dynamodb update-time-to-live --table-name "$restored" \
+     --time-to-live-specification Enabled=true,AttributeName=ttl
+   ```
+
+   Otherwise delete it, as it costs the same as any table, and no deployment touches it:
+
+   ```sh
+   aws dynamodb update-table --table-name "$restored" --no-deletion-protection-enabled
+   aws dynamodb delete-table --table-name "$restored"
+   ```
+
+#### A table that was deleted
+
+If a table has backups when it is deleted, AWS keeps one more, of its last moment, for 35 days, **even if the policy says
+fewer**. It is free, and is called `<table>$DeletedTableBackup`. If your project promises to erase data sooner than that,
+deploy `days: none` for the table before you delete it: AWS then keeps nothing.
+
+To find it and restore from it, set `AWS_REGION`, `table` and `restored` as above, and then:
+
+```sh
+aws dynamodb list-backups --table-name "$table" --backup-type SYSTEM \
+  --query 'BackupSummaries[].[BackupCreationDateTime, BackupExpiryDateTime, BackupArn]' --output text
+```
+
+Copy the ARN, the last thing in the line. If there are more lines, the table was deleted more than once:
+
+```sh
+backup='<the ARN>'
+aws dynamodb restore-table-from-backup --target-table-name "$restored" --backup-arn "$backup"
+aws dynamodb wait table-exists --table-name "$restored"
+```
+
+Then go on with step 3, but without its last three commands, as the old table is gone and so are its tags. Give the new one
+the two that rdk's roles go by, with your project's name and the environment's:
+
+```sh
+arn=$(aws dynamodb describe-table --table-name "$restored" --query Table.TableArn --output text)
+aws dynamodb tag-resource --resource-arn "$arn" --tags Key=rdk:project,Value=notes Key=rdk:environment,Value=prod
+```
+
+If the project should have the table again, put its definition back and deploy. That makes an empty table with the old name, to which you
+can copy rows.
+
 ### Delete a table
 
 AWS refuses to delete a table that has deletion protection, which every table has. If you remove or rename a
@@ -834,6 +968,8 @@ definition, the deployment fails, and the table stays with its rows. To delete o
 The plan in the pull request warns of both. AWS changes deletion protection only by itself: if one deployment also changes
 the table's capacity or ceilings, it fails and changes neither, so deploy one first. A policy's `defaults` can turn protection off by type of environment, as
 `deletion_protection: { dev: false }`.
+
+AWS keeps a [last backup](#a-table-that-was-deleted) of a deleted table for 35 days, unless its backups were off.
 
 ### If a table cannot be made
 
