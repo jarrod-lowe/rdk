@@ -18,6 +18,8 @@ own with `kind: alarms`.
 | API | It gives answers in the 500s | 1 in 5 minutes |
 | Function | It crashes, runs out of time or returns an error to AWS | 1 in 5 minutes |
 
+*(Since DD-73 a queue with a function has a third, for a queue that is stopped: `2026-12-31-stopped-queue-design.md`.)*
+
 - **A failure behind an API or a queue isn't an error of the function to AWS**, because rdk's code catches it. The API's alarm and the set-aside
   alarm report those.
 - **A message that fails, and works on a later try, sends nothing.** A crash does.
