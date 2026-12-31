@@ -4136,6 +4136,9 @@ where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-class
   one field, and a message can name both files.
 - **A classification lists what it `can_become`.** A strict ladder can't say that health and payment data are both sensitive, and neither above the other.
 - **A classification changes only on a connection** (the user's), with a reason and what it is lowered from. What a function returns is a connection too, `$output`.
+- **There is no exception for a connection:** `not_allowed`, `upgraded` and `open_to_everyone` are accepted where the data goes, with a
+  statement that names what it lowers from. A statement that is no longer needed is an error.
+- **Between two ends, the narrowest level counts, and the strictest of two that are as narrow,** so that nobody makes a rule for one kind laxer by one for another.
 - **A CDN's bucket becomes a connection** (the user's), as nothing would compare the two otherwise.
 - **Everything that rdk creates is tagged with its classification** (the user's), and with `none` if it handles no data.
 - **Projects without classifications see no difference,** apart from the CDN's bucket.
@@ -4149,8 +4152,11 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README.
-- **Only the first part is built:** the policy, the field, the tags and `not_classified`. rdk compares nothing yet, and says so in its README. A
-  classification has no rules until rdk checks them, so that nobody trusts one that does nothing.
+- **The first two parts are built:** the policy, the field, the tags and `not_classified`, and then what goes from one thing to another. Regions,
+  encryption, TLS and logs are not. A classification has no such rules until rdk checks them, so that nobody trusts one that does nothing.
+- **What a kind or a statement says of its connections is believed.** Each kind says in its code which connections carry data, and rdk's tests fail if one
+  doesn't. A value that custom Terraform takes with `ref` counts as an address, and a test login as reading, though a page can send, too.
+- **Another project's APIs that take this project's logins** aren't seen. They matter only for what `browser-tests` show.
 - **Not tried in AWS yet.**
 
 ---
