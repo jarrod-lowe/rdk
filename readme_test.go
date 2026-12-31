@@ -29,7 +29,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	files["rdk-fetched/mailer/openapi.json"] = `{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256"}}},
 "paths": {"/v1/letters/{type}": {"post": {"operationId": "sendLetter", "security": [{"aws": []}], "parameters": [{"name": "type", "in": "path", "required": true, "schema": {"type": "string"}}],
 "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "d"}}}}}}`
-	for _, f := range []string{"mail", "old", "my-mail", "indexer", "review", "prices"} { // the functions of the README's API, queues and schedule, which it only describes
+	for _, f := range []string{"mail", "old", "my-mail", "indexer", "review", "prices", "ask-owner", "erase-files"} { // the functions of the README's API, queues, schedule and step function, which it only describes
 		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\n"
 	}
 	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
@@ -93,11 +93,13 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		if strings.HasPrefix(text, "openapi:") {
 			file = "api/openapi.yaml"
+		} else if strings.HasPrefix(text, "StartAt:") {
+			file = "workflows/close-account.yaml"
 		} else if m[2] == "yaml" {
 			file = "rdk/" + name.FindStringSubmatch(text)[1] + ".yaml"
 		} else {
-			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer", "review": "review", "prices": "prices", "maylisten": "may-listen", "live": "live", "smoke_test": "smoke", "invite": "invite", "notify": "notify"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
-			of := declares.FindStringSubmatch(text) // the file of a call, a queue or a schedule has only a method
+			dir := map[string]string{"savenote": "save-note", "mynotes": "my-notes", "showaccount": "show-account", "mail": "mail", "indexer": "indexer", "review": "review", "prices": "prices", "maylisten": "may-listen", "live": "live", "smoke_test": "smoke", "invite": "invite", "notify": "notify", "erasefiles": "erase-files", "takeanswer": "take-answer", "closeaccount": "close-account"}[regexp.MustCompile(`(?m)^package (\w+)$`).FindStringSubmatch(text)[1]]
+			of := declares.FindStringSubmatch(text) // the file of a call, a queue, a schedule or a step has only a method
 			if of == nil {
 				of = []string{"", "a method of " + dir}
 			}
@@ -105,7 +107,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			if dir == "smoke" {
 				top, of = "deploy-tests/", []string{"", "a test"}
 			}
-			file = top + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "OrderToReview": "order_to_review_type.go", "a method of review": "reviews_queue.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go", "a method of prices": "refresh_prices_schedule.go", "NotesChanged": "notes_changed_type.go", "a method of notify": "signature.go", "a method of may-listen": "notes_channel.go", "a test": "core_get_thread_call_test.go"}[of[1]]
+			file = top + dir + "/" + map[string]string{"Note": "note_type.go", "Saved": "saved_type.go", "Handler": "handler.go", "IndexJob": "index_job_type.go", "OrderToReview": "order_to_review_type.go", "a method of review": "reviews_queue.go", "a method of mail": "get_thread_call.go", "a method of indexer": "index_mail_queue.go", "a method of prices": "refresh_prices_schedule.go", "NotesChanged": "notes_changed_type.go", "a method of notify": "signature.go", "a method of erase-files": "erase_files_step.go", "EraseJob": "erase_job_type.go", "Answer": "answer_type.go", "a method of may-listen": "notes_channel.go", "a test": "core_get_thread_call_test.go"}[of[1]]
 		}
 		if _, twice := files[file]; twice {
 			t.Errorf("the README has two examples of %s", file)
@@ -115,10 +117,12 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 91 {
-		t.Fatalf("found %d files, want 91: the README's examples are not where this test looks", len(files))
+	if len(files) != 101 {
+		t.Fatalf("found %d files, want 101: the README's examples are not where this test looks", len(files))
 	}
-	// The calls of ingest, which the README gives in words.
+	// Two types and the calls of ingest, which the README gives in words.
+	files["handlers/take-answer/reply_type.go"] = "package takeanswer\n\ntype Reply struct {\n\tToken string `json:\"token\"`\n\tYes   bool   `json:\"yes\"`\n}\n"
+	files["handlers/take-answer/taken_type.go"] = "package takeanswer\n\ntype Taken struct {\n\tTooLate bool `json:\"too_late\"`\n}\n"
 	files["api/openapi.yaml"] = strings.Replace(files["api/openapi.yaml"], "\npaths:\n", `
 paths:
   /types/{type}/accounts/{acct}/messages:prepare:

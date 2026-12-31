@@ -1,0 +1,211 @@
+# The stepfunction kind
+
+**Status:** approved on 1 January 2027 (DD-80). **Part 1 is built**, and has not been in AWS yet. Parts 2 and 3 are not built: what this document says of them is marked. It
+builds on how a queue and an API call their functions (DD-71), policies (`2026-12-27-policies-design.md`), alarms (DD-47) and schedules (`2026-12-31-schedule-design.md`).
+
+`kind: stepfunction` runs a job in steps with AWS Step Functions. The author writes the steps in a file, in AWS's own language, and the definition says what they may use. rdk fills in the
+real names, writes the permissions, and adds retries and alarms.
+
+| Part | What it has |
+| --- | --- |
+| 1, built | The kind, functions as steps, retries, waiting for answers, alarms, and starting from functions and schedules. All the new permissions of the deploy roles |
+| 2 | Direct steps for the other connections, and `extra_permissions` |
+| 3 | Event buses, in both directions, and `starters` |
+
+## The definition and the steps file
+
+```yaml
+kind: stepfunction
+name: close-account
+description: Erases an account after a week's grace
+steps: workflows/close-account.yaml
+connections:
+  ask-owner: [{}]
+  erase-files: [{ retry_policy: patient }]
+```
+
+```yaml
+StartAt: Grace
+States:
+  Grace:
+    Type: Wait
+    Seconds: 604800
+    Next: AskOwner
+  AskOwner:
+    Type: Task
+    Resource: arn:aws:states:::lambda:invoke.waitForTaskToken
+    x-rdk-function: ask-owner
+    x-rdk-input: Question
+    x-rdk-output: Answer
+    TimeoutSeconds: 1209600        # two weeks to answer
+    Next: EraseFiles
+  EraseFiles:
+    Type: Task
+    x-rdk-function: erase-files
+    x-rdk-input: EraseJob
+    x-rdk-output: Erased
+    End: true
+```
+
+| Field | Default | What it is |
+| --- | --- | --- |
+| `steps` | Needed | The steps file, by its path in the repository |
+| `type` | `standard` | `standard` runs for up to a year, `express` for up to 5 minutes. A change replaces the step function |
+| `connections` | None | What the steps may use. In part 1 that is functions, each with a `retry_policy` if it wants one |
+| `alarm_policy` | The default policy's | When the alarm goes off |
+| `deletion_protection` | `true` | Whether a deployment that would delete it is refused |
+| `starters` | None | Part 3: roles and rules outside the project that may start a job |
+| `extra_permissions` | None | Part 2: IAM statements for things that rdk does not manage |
+
+- **The file is the author's.** rdk reads it, and never changes it. What AWS gets is written in the Terraform, without the `x-rdk-*` words.
+- **It can use all of AWS's language,** with its choices, loops, parallel steps and waits. JSONata is the default. What rdk refuses is under [Checks](#what-rdk-apply-checks).
+- **`x-rdk-function` makes a step call a function.** `Resource` can be left out, unless the step waits for an answer.
+- **`x-rdk-connection` makes a step use anything else** (part 2). In part 1 it gets the error `steps-not-yet`.
+
+## The function's code
+
+```go
+func (h *Handler) EraseFiles(ctx context.Context, input EraseJob) (Erased, error)
+```
+
+Each step has a method, named after the step. rdk makes its file once. One function can serve several steps, and several step functions, but not also a queue, a schedule or an API.
+
+- rdk sends the function the step function's name, the step's, the method's, the input, and the token if the step waits.
+- `rdk-managed/steps/<function>/` has the interface that the handler must fit, and hands each step to its method. What a function returns is the step's result.
+- **An error or a panic goes to Lambda as an error,** so Step Functions tries again, and the function's own alarm sees it too.
+- **A job keeps the steps that it started with.** If a deployment takes a step away, the function still finds that step's method by the name in the call, for as long as the method is there. `rdk apply` warns that no step uses it now (`handler-outdated`).
+
+## Starting a job
+
+| What starts it | How |
+| --- | --- |
+| A function | `close-account: [{ profile: start }]` in its connections. The address is in `CLOSE_ACCOUNT_STATE_MACHINE_ARN` |
+| A schedule | A connection with a `message`, which becomes the job's input |
+| An `http-api` or a queue | Through a function. A direct route of an API would check nothing, and its reply would show the account's number |
+| An event bus | Part 3 |
+| Another step function | Part 2 |
+| Something outside rdk | Part 3, `starters` |
+
+**A job can start twice,** as schedules and events come at least once. A function can prevent it with a name for the job (`StartOnce`): AWS starts no second standard job of that name until
+90 days after the first ended. Express has no such check. `Start` gives each job a random name, so that the SDK's own second try cannot start two.
+
+## Retries
+
+Without a retry, AWS ends the job at a step's first error. So each step gets those of a policy, unless it has a `Retry` of its own.
+
+| Default policy | Standard | Express |
+| --- | --- | --- |
+| AWS was briefly unavailable | 6 more tries, from 2 seconds | 3 more tries, from 1 second |
+| Any other error | 4 more tries, after 1, 4, 16 and 60 minutes | 3 more tries, from 1 second |
+| Nobody answered in time | No more tries | Cannot wait for answers |
+
+```yaml
+kind: policy/stepfunction
+name: jobs
+description: How jobs try again
+retries:
+  patient:
+    first_wait_seconds: { default: 300 }
+    times_longer: { default: 2 }
+    longest_wait_seconds: { default: 3600 }
+    more_tries: { default: 8 }
+```
+
+AWS takes a first wait and a multiplier, so this cannot list each wait as a queue's policy does. The policy is for the row "any other error". After the last try the job fails, unless the step has a `Catch`.
+An administrator can carry on a failed standard job from that step for 14 days (AWS's "redrive").
+
+## Waiting for an answer
+
+A step whose `Resource` ends in `.waitForTaskToken` pauses the job, for free, until someone answers.
+
+- **It needs `TimeoutSeconds`.**
+- **Its function gets a token,** `AskOwner(ctx, question, token) error`, and passes it on. What it returns is not the step's result.
+- **Another function answers,** with `profile: answer`. rdk makes `rdk-managed/step-functions/<name>/`, with one Go function for each step that waits, one for a failure, and one for a sign that the work goes on.
+- **The answer's Go type is in `handlers/<step function>/`,** as it belongs to no one function.
+- **A failure that is sent as the answer is tried again like any other,** and the step asks again with a new token. A no is an answer, and not a failure.
+- **AWS cannot limit the permission to one step function.** A function with it can answer any waiting step in the account whose token it has.
+
+## Alarms
+
+One failed or timed-out job in 5 minutes sets off the alarm. `policy/stepfunction` changes the number (`failed`). Jobs that someone stops do not count. The dashboard shows jobs started, failed and out of time, and how long they took.
+
+## Permissions and privacy
+
+Each step function has a role, which may do what its connections allow and no more. Only that step function can use it (`aws:SourceArn`).
+
+- **A standard job's history has every input and output,** for 90 days after it ends. AWS also sends the job's input and output to the account's default event bus. rdk cannot turn either off, so the README and the comments in new files say to pass IDs, and not content.
+- **rdk's deploy roles cannot read any of it.**
+- **Standard jobs write no log,** as the history has more. Express jobs log errors, without inputs and outputs.
+
+Every environment needs a new bootstrap (`RolesVersion` 40), which has what all three parts need.
+
+| Role | Gets | Never |
+| --- | --- | --- |
+| Plan role | Reads the step functions and tags with the environment's names, and lets AWS check steps | Changes them, or reads a job |
+| Apply role | Also makes, changes and tags them, and gives a role of this environment to Step Functions. It deletes one only with the tag `rdk:deletable` | Starts, stops or reads a job |
+| Boundary | Start jobs of step functions with the environment's tags, answer steps, and deliver an express step function's log | Reads a job |
+
+At the longest names that rdk allows:
+
+| Policy | Characters | Before | AWS's limit |
+| --- | --- | --- | --- |
+| Events | 3,852 | 3,238 | 6,144 |
+| Read | 5,285 | 5,245 | 6,144 |
+| The apply role's inline policies | 9,591 | 9,568 | 10,240 |
+| The plan role's inline policies | 4,868 | 4,683 | 10,240 |
+| The boundary | 5,062 | 4,632 | 6,144 |
+
+`roles.yaml` has 54,064 bytes without a repository's own statements, where it had 52,458.
+
+## Deploying and deleting
+
+- **Deleting takes two steps, as for a queue:** set `deletion_protection: false` and deploy, then remove the definition and deploy.
+- **Deleting ends the running jobs.** AWS is done only when all have ended. One in a long wait could hold up the deployment, so stop those first.
+- **The steps have each function's ARN made of its name.** Nothing in them is then unknown in the plan, so AWS checks them there, on the first deployment too. It also keeps Terraform from finding a loop when a function both does a step and starts a job.
+
+## What `rdk apply` checks
+
+There is no official checker that works without AWS, so rdk has its own (`internal/asl`). Each error has the file and the line. It refuses:
+
+- a step that leads nowhere, or that nothing leads to, also inside `Map` and `Parallel`
+- a type or field that AWS does not have
+- a function that is not in the definition's connections, and a connection that no step uses
+- a step that waits for an answer without a time limit, or in an express step function
+- waits of a policy that do not fit the job
+
+AWS checks the finished steps again when Terraform plans. Neither can check everything inside an expression, so a wrong one fails when the job runs.
+
+## Where part 1 differs from the approved design
+
+- **The boundary leaves 1,082 characters for `access`,** and not about 1,290: an express step function's log delivery needs eight actions on everything.
+- **A step that calls a function has to be in JSONata.** In a file in JSONPath, such a step says `QueryLanguage: JSONata`.
+- **A `Map` that runs each item as a job of its own is refused,** as its role would have to read and stop jobs. So is `Credentials`, a step with a role of its own.
+- **A `retry_policy` is for one function's steps,** as it is in the connection. A step that needs others has a `Retry`.
+- **A function that does steps has no `limits`,** and one for an express step function may run for 5 minutes at most.
+
+## Cost
+
+US$0.025 for 1,000 steps of the type standard in Sydney, and the first 4,000 in a month are free. A try counts as a step. Waiting is free. The alarm is US$0.20 a month for each step function in each environment.
+
+## What a live test has to show
+
+1. The real deploy roles can make, change and delete both types, and are refused another environment's. A plan role reads, and changes nothing. In particular, whether the tag conditions hold when one is made, and whether the deploying role needs permissions of its own for an express log.
+2. AWS checks the steps in the first plan, and refuses wrong ones there.
+3. The role's trust, with `aws:SourceArn`, works for both types, on the first deployment too.
+4. A function starts a job, `StartOnce` starts no second one, and `Run` gives the result of an express one. A schedule's `message` is the first step's input.
+5. A step waits, is answered, fails, and runs out of time without another try. Other errors are tried again after the waits of the policy.
+6. The alarm goes off for a job that failed and for one that ran out of time, and ends.
+7. A job from before a deployment still finds the method of a step that is gone.
+8. Deletion is refused with `deletion_protection`, and works without it. So does a change of the type, which makes a new one with the old one's name.
+9. A failed job goes on after a redrive.
+
+For parts 2 and 3, AWS's documentation does not settle whether an event that starts a job arrives as itself or in a list, whether a step can send to AWS's newer kind of event bus in
+Sydney, whether a step takes rdk's kind of address of an AI model, and whether a step can write a file only if there is none yet. If one of the last three fails, that step is refused, and a function does the work.
+
+## Sources
+
+- [Quotas](https://docs.aws.amazon.com/step-functions/latest/dg/service-quotas.html) and [prices](https://aws.amazon.com/step-functions/pricing/)
+- [Errors and retries](https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html) and [redrive](https://docs.aws.amazon.com/step-functions/latest/dg/redrive-executions.html)
+- [Waiting for an answer](https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html)
+- [Status events](https://docs.aws.amazon.com/step-functions/latest/dg/eventbridge-integration.html) and [logs](https://docs.aws.amazon.com/step-functions/latest/dg/cw-logs.html)
+- [Access to step functions](https://docs.aws.amazon.com/step-functions/latest/dg/security_iam_service-with-iam.html)

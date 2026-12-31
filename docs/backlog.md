@@ -533,6 +533,30 @@ For a queue in custom Terraform, or a change to the kind:
 - **An alarm for a schedule that AWS never tried to run.** That belongs with the [tests in production](#in-prod-testing-tests-that-run-all-the-time), which would see that the work was not done.
 - **Newer time zones without a new rdk.** rdk's copy is in `internal/kind/schedule/zoneinfo/`, and someone has to renew it when IANA has a release. Nothing reminds them yet.
 
+## Step functions: what is left
+
+`kind: stepfunction` (DD-80) calls functions, and functions and schedules start its jobs. The design is `docs/superpowers/specs/2027-01-01-stepfunction-design.md`, and
+the deploy roles have the permissions for all of it.
+
+**Part 2: steps that use other things directly.**
+
+- **`x-rdk-connection` in a step,** for a table, a bucket, a queue, a vector bucket, an AI model, an API, another step function and a project's own Terraform.
+- **`extra_permissions`,** for things that rdk does not manage, with `without_tags: <reason>` for those without the project's tags. An administrator approves them with `bootstrap.sh`.
+- The live test has to show whether a step takes rdk's kind of address of an AI model, and whether it can write a file only if there is none.
+
+**Part 3: events, and others who start a job.**
+
+- **Event buses,** in both directions: an event starts a job, and a step sends one.
+- **`starters`:** an EventBridge rule or a role outside the project that may start a job, each through a role that rdk makes.
+- The live test has to show whether an event arrives as itself or in a list, and whether a step can send to a bus of AWS's newer kind.
+
+**Not planned.**
+
+- **A `Map` that runs each item as a job of its own,** for thousands of items. Its role has to read and stop jobs.
+- **Functions in steps that are in JSONPath.** rdk hands over the input in JSONata.
+- **Stopping the plan that deletes a protected step function,** as the pipeline does for a user pool. The deploy role may not delete it, so the deployment fails.
+- **Versions and aliases,** and moving to new steps bit by bit.
+
 ## Vector buckets: what is left
 
 `kind: vector-bucket` (DD-67) makes the bucket, and functions make the indexes. Not done:

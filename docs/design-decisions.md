@@ -2062,7 +2062,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, and 39 since DD-70). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, and 40 since DD-80). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -4089,3 +4089,35 @@ project would carry it for something that few ever do.
 - **Tried in AWS on 31 December 2026,** with the README's commands, on a table of 21 rows that sends events to a bus: to the good copy, and back to the damaged one. The table was gone for some 3.5 minutes each time. The
   deployment changed it in place, connected its events again and started the stopped function, and the next plan was empty. An event sent just after it took more than 40 seconds to arrive. The deployment ran from a computer as an
   administrator. Not tried: rdk's own roles, the pipeline, a large or a provisioned table, and a queue's trigger.
+
+## DD-80 — Step functions
+
+**Decision (the user's, 2027-01-01).** `kind: stepfunction` runs a job in steps, with AWS Step Functions. The steps are in a file of the project's, in AWS's own language, as an API's calls are in an OpenAPI document. The design is
+`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job.
+
+- **`x-rdk-function`, `x-rdk-input` and `x-rdk-output` in a step** say which function it calls and with which Go types, as in an API's document. rdk takes them out, and adds the function's ARN, what is sent and the retries.
+- **A steps file has the whole language,** but for what needs more permissions than a role has yet. rdk names that, and does not let it through.
+- **rdk reads the steps itself, without AWS** (philosophy 2), and names the file and the line. AWS's own check runs in the plan. It runs only if the steps have nothing that is still to be made, so they have each function's ARN made of its name. That
+  also lets a function start the jobs whose steps call it, which would else be a loop in Terraform.
+- **Each step has a method,** and a step that waits gets a `step.Token` as well. The answer comes from a function with the profile `answer`, through a generated package with one Go function for each such step.
+- **The method's name goes to the function with each call.** A job keeps the steps that it started with, and a deployment can take a step's route away while old jobs still need it. rdk's code then finds the method by its name, for as long as it is there.
+- **Every step is tried again unless it says otherwise.** Without that, AWS ends the job at the first error. The waits of a queue are the model: 1, 4, 16 and 60 minutes. A wait for an answer that ran out is not tried again, as that would double the time that the author gave.
+- **A step that waits for an answer needs a time limit.** Without one AWS waits for a year.
+- **One alarm for each step function,** for jobs that failed or ran out of time. A job that someone stops is in neither number.
+- **An express step function logs its errors, without what a step got or gave,** as AWS keeps no history of its jobs. A standard one has no log.
+- **It can be deleted only with the tag `rdk:deletable`,** as AWS has no protection of its own.
+- **`EventsPolicy` has the permissions,** and `RolesVersion` is 40. It has 3,852 of 6,144 characters at the longest names, where it had 3,238. The apply role's own policies have 9,591 of 10,240, where they had 9,568, and the plan role's 4,868, where
+  they had 4,683. They cover all three parts, so that nobody has to bootstrap for the next two. No role can read a job, its history or what it was given.
+- **The boundary has 5,062 of 6,144 characters,** where it had 4,632. So 1,082 are left for a repository's own statements (`access`).
+
+**Not chosen.** Steps in the definition, in words of rdk's own: a second language to learn, that would always lack something. Steps in Go, which would be a program that rdk has to run to know the graph. An `http-api` that starts a job directly, as nothing would
+check the request, and the reply would have the account's number.
+
+**Residual risk / still open.**
+
+- **It has not been in AWS yet.** The design lists what its live test has to show.
+- **AWS keeps what each step got and gave for 90 days,** and sends what a job got and gave to the account's default event bus. rdk cannot turn that off, and only says so.
+- **AWS cannot limit an answer to one step function.** A function that may answer can answer any step in the account whose token it has. The token is the protection.
+- **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.
+- **Deleting a step function ends its jobs,** and one that waits can hold up the deployment.
+- The rest is in the [backlog](backlog.md#step-functions-what-is-left).
