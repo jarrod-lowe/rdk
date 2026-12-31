@@ -730,7 +730,7 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 	out := map[string]map[string]map[string]entry{}
 	var ds []diag.Diagnostic
 	for _, d := range defs {
-		if !policy.Is(d.Kind) {
+		if !policy.Is(d.Kind) || d.Kind == policy.DataClassification { // that one is about no kind: internal/classification reads it
 			continue
 		}
 		if out[d.Kind] == nil {

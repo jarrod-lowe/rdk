@@ -73,6 +73,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "Tells open pages at once that something happened, with AWS AppSync Events. Functions that connect to it send, " +
 			"people with a login token listen, and a function of the project decides who may listen to what.",
 		Validate: validate,
+		Data:     schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the names in AWS from it, and each channel starts with that. With the project and the environment it can have 50 characters. It is also the Go package with which functions send.",
@@ -80,6 +81,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What these updates are for. It is also the Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Tells open pages which threads changed"},
+			schema.DataClassificationField(),
 			{Name: poolField, Type: schema.IdentifierType, Required: true,
 				Description: "The user pool of this project whose login tokens let people connect.",
 				Example:     "people"},

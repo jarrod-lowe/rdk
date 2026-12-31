@@ -512,3 +512,59 @@ func TestAnOwnListByType(t *testing.T) {
 		t.Errorf("got\n%s", got.Text.Summary)
 	}
 }
+
+const ourData = "kind: policy/data-classification\nname: our-data\ndescription: d\nclassifications:\n  internal: { description: IDs. }\n  protected: { description: Mail }\n"
+
+func TestAClassificationIsExplained(t *testing.T) {
+	bucket := "kind: secret\nname: key\ndescription: d\n"
+	for name, tt := range map[string]struct {
+		ask   string
+		files map[string]string
+		want  string // the end of the text
+	}{
+		"in the table": {"api", map[string]string{"api.yaml": function + "data_classification: protected\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
+alarm.send           true       rdk's own default
+data_classification  protected  from rdk/api.yaml`},
+		"the only row": {"key", map[string]string{"key.yaml": bucket + "data_classification: internal\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
+data_classification  internal  from rdk/key.yaml`},
+		"none, and refused": {"api", map[string]string{"api.yaml": function, "dev.yaml": dev, "our-data.yaml": ourData}, `
+
+it handles data and has no data_classification, so rdk apply will refuse it`},
+		"none, and accepted": {"key", map[string]string{"key.yaml": bucket, "dev.yaml": dev, "our-data.yaml": ourData + "findings: { not_classified: ignore }\n"}, `
+
+it handles data and has no data_classification, which a policy accepts`},
+		"the policy itself": {"our-data", map[string]string{"api.yaml": function + "data_classification: protected\n", "key.yaml": bucket, "x.yaml": strings.Replace(bucket, "key", "x", 1) + "data_classification: protected\n",
+			"our-data.yaml": ourData + "findings_by_kind: { cdn: { not_classified: warning } }\nexceptions: [{ resource: key, finding: not_classified, level: ignore, reason: Only made-up data }]\n"},
+			`
+internal: IDs. Used by nothing
+protected: Mail. Used by api and x
+not_classified is warning for the kind cdn
+not_classified is ignore for key: Only made-up data`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _, err := resource(t, tt.ask, "", tt.files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix("\n"+got.Text.Summary, tt.want) {
+				t.Errorf("got\n%s\nwant at the end%s", got.Text.Summary, tt.want)
+			}
+			for _, r := range got.Records {
+				if r.Code != diag.CodeExplained || r.Summary == "" {
+					t.Errorf("%+v", r)
+				}
+			}
+		})
+	}
+	// Without a classification in the project there is nothing to say of it.
+	got, _, err := resource(t, "api", "", map[string]string{"api.yaml": function, "dev.yaml": dev})
+	if err != nil || strings.Contains(got.Text.Summary, "classif") {
+		t.Errorf("%v\n%s", err, got.Text.Summary)
+	}
+	// What rdk apply refuses makes the answer uncertain.
+	for _, ask := range []string{"api", "our-data"} {
+		if _, _, err := resource(t, ask, "", map[string]string{"api.yaml": function + "data_classification: what\n", "our-data.yaml": ourData}); err == nil {
+			t.Errorf("%s: no error", ask)
+		}
+	}
+}

@@ -11,10 +11,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
@@ -38,6 +40,20 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		return Explanation{}, warnings, err
 	}
 	defs = connect.WithConnections(defs, kind.Lookup)
+	classes, found := classification.Resolve(defs)
+	found = classification.Mistakes(found) // rdk apply says what has no classification, and so does the table
+	for _, d := range defs {
+		if d.Kind != policy.DataClassification || d.Name != name {
+			continue
+		}
+		if _, _, err := columns(defs, dir, env); err != nil {
+			return Explanation{}, warnings, err
+		}
+		if err := connect.Error(found); err != nil {
+			return Explanation{}, warnings, err
+		}
+		return classifications(d, classes), warnings, nil
+	}
 	d, err := find(defs, dir, name)
 	if err != nil {
 		return Explanation{}, warnings, err
@@ -48,7 +64,7 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	}
 	// With anything in a policy that rdk apply refuses, no value is certain.
 	resolved, wrong := settings.Resolve(defs)
-	if err := connect.Error(wrong); err != nil {
+	if err := connect.Error(append(wrong, found...)); err != nil {
 		return Explanation{}, warnings, err
 	}
 	for _, s := range resolved.All(d.Name) {
@@ -65,20 +81,98 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		}
 		t.rows = append(t.rows, r)
 	}
+	unclassified := ""
+	for _, r := range classes.Resources() {
+		if !classes.Any() || r.Name != d.Name {
+			continue
+		}
+		if r.Class == "" {
+			unclassified = notClassified[r.Level]
+			continue
+		}
+		row := row{setting: schema.DataClassification}
+		for range t.columns {
+			row.cells = append(row.cells, []settings.Value{{Value: r.Class, Source: settings.Source{File: d.File}}})
+		}
+		t.rows = append(t.rows, row)
+	}
 	if len(t.rows) == 0 {
 		says := diag.Diagnostic{Code: diag.CodeExplained,
 			Summary: fmt.Sprintf("no policy can give a value to a resource of this kind: each setting is as %s/%s says, or is rdk's own default", dir, d.File),
 			Attrs:   []diag.Attr{diag.Str("resource", d.Name), diag.Str("kind", d.Kind)}}
+		if unclassified != "" {
+			says.Summary += "\n\n" + unclassified
+		}
 		return Explanation{says, []diag.Diagnostic{says}}, warnings, nil
 	}
 	text, records := t.text(), t.records()
-	k, _ := kind.Lookup(d.Kind)
-	if n, ok := k.(kind.Noter); ok {
-		text += "\n\n" + n.ExplainNote()
-		records = append(records, diag.Diagnostic{Code: diag.CodeExplained, Summary: n.ExplainNote(),
+	note := func(says string) {
+		text += "\n\n" + says
+		records = append(records, diag.Diagnostic{Code: diag.CodeExplained, Summary: says,
 			Attrs: []diag.Attr{diag.Str("resource", d.Name), diag.Str("kind", d.Kind)}})
 	}
+	if unclassified != "" {
+		note(unclassified)
+	}
+	k, _ := kind.Lookup(d.Kind)
+	if n, ok := k.(kind.Noter); ok {
+		note(n.ExplainNote())
+	}
 	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: text}, records}, warnings, nil
+}
+
+// notClassified is what to say of a resource that handles data and has no classification, by the level
+// that the project gives that.
+var notClassified = map[string]string{
+	policy.LevelError:   "it handles data and has no " + schema.DataClassification + ", so rdk apply will refuse it",
+	policy.LevelWarning: "it handles data and has no " + schema.DataClassification + ", of which rdk apply warns",
+	policy.LevelIgnore:  "it handles data and has no " + schema.DataClassification + ", which a policy accepts",
+}
+
+// classifications is what a policy/data-classification says: each of its classifications, with the
+// resources that have it, and each level that it sets.
+func classifications(d parse.Definition, classes classification.Table) Explanation {
+	var lines []string
+	var records []diag.Diagnostic
+	say := func(line string, attrs ...diag.Attr) {
+		lines = append(lines, line)
+		records = append(records, diag.Diagnostic{Code: diag.CodeExplained, Summary: line, Attrs: append([]diag.Attr{diag.Str("policy", d.Name)}, attrs...)})
+	}
+	for _, c := range classes.Classes() {
+		if c.File != d.File {
+			continue
+		}
+		var users []string
+		for _, r := range classes.Resources() {
+			if r.Class == c.Name {
+				users = append(users, r.Name)
+			}
+		}
+		by := "nothing"
+		if len(users) > 0 {
+			by = settings.And(users)
+		}
+		say(fmt.Sprintf("%s: %s. Used by %s", c.Name, strings.TrimSuffix(cell(settings.Value{Value: c.Description}), "."), by),
+			diag.Str("classification", c.Name), diag.Str("description", c.Description), diag.Str("resources", strings.Join(users, " ")))
+	}
+	for _, l := range classes.Levels() {
+		if l.File != d.File {
+			continue
+		}
+		about, attrs := "the whole project", []diag.Attr{diag.Str("finding", l.Finding.Name), diag.Str("level", l.Level)}
+		switch {
+		case l.Resource != "":
+			about, attrs = l.Resource, append(attrs, diag.Str("resource", l.Resource), diag.Str("reason", l.Reason))
+		case l.Kind != "":
+			about, attrs = "the kind "+l.Kind, append(attrs, diag.Str("kind", l.Kind))
+		}
+		line := fmt.Sprintf("%s is %s for %s", l.Finding.Name, l.Level, about)
+		if l.Reason != "" {
+			line += ": " + l.Reason
+		}
+		say(line, attrs...)
+	}
+	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: strings.Join(lines, "\n")}, records}
 }
 
 // find is the definition of a resource, or an error that lists all there are.

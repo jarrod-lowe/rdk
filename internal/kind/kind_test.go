@@ -355,7 +355,8 @@ func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 			}
 		}
 	}
-	accepted[policy.Alarms] = true // about the alarms of every kind
+	accepted[policy.Alarms] = true             // about the alarms of every kind
+	accepted[policy.DataClassification] = true // about the data of every kind
 	for _, k := range All() {
 		if policy.Is(k.Name()) != accepted[k.Name()] {
 			t.Errorf("%s is a policy, or is accepted, and not both", k.Name())
@@ -416,6 +417,66 @@ func TestTheHelpersThatKindsNeed(t *testing.T) {
 		}
 		if _, err := h.NameNeeds(naming.Environment{Name: "x"}); err == nil {
 			t.Errorf("%s has names without an account", h.Name)
+		}
+	}
+}
+
+// Every kind says whether it handles data, and one that does has the field for its classification. A kind
+// that forgets would otherwise keep data that nobody has to classify.
+func TestEveryKindSaysWhetherItHandlesData(t *testing.T) {
+	for _, k := range All() {
+		for _, problem := range dataProblems(k.Schema()) {
+			t.Error(problem)
+		}
+	}
+	// What the design's table says.
+	want := []string{"ai-model", "browser-tests", "cdn", "deploy-tests", "dynamodb-table", "event-bus", "external-api", "http-api",
+		"lambda", "live-updates", "queue", "s3-bucket", "secret", "terraform", "user-pool", "vector-bucket"}
+	var got []string
+	for _, k := range All() {
+		if k.Schema().Data == schema.HandlesData {
+			got = append(got, k.Name())
+			if _, ok := k.(Module); !ok {
+				t.Errorf("%s handles data, and is no resource that could be named in an exception", k.Name())
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the kinds that handle data are %v, want %v", got, want)
+	}
+}
+
+func dataProblems(k schema.Kind) []string {
+	var out []string
+	f, has := k.Field(schema.DataClassification)
+	if k.Data == schema.DataNotSaid {
+		out = append(out, k.Name+" does not say whether it handles data: set Data in its schema (DD-78)")
+	}
+	if has != (k.Data == schema.HandlesData) {
+		out = append(out, fmt.Sprintf("%s has the field %s: %v, and handles data: %v", k.Name, schema.DataClassification, has, !has))
+	}
+	if has && !reflect.DeepEqual(f, schema.DataClassificationField()) {
+		out = append(out, k.Name+" has a field of its own in the place of schema.DataClassificationField")
+	}
+	return out
+}
+
+func TestAKindThatDoesNotSayIsFound(t *testing.T) {
+	field := []schema.Field{schema.DataClassificationField()}
+	for _, tc := range []struct {
+		kind schema.Kind
+		want int
+	}{
+		{schema.Kind{}, 1},
+		{schema.Kind{Fields: field}, 2},
+		{schema.Kind{Data: schema.HandlesData}, 1},
+		{schema.Kind{Data: schema.HandlesNoData, Fields: field}, 1},
+		{schema.Kind{Data: schema.HandlesData, Fields: []schema.Field{{Name: schema.DataClassification}}}, 1},
+		{schema.Kind{Data: schema.HandlesData, Fields: field}, 0},
+		{schema.Kind{Data: schema.HandlesNoData}, 0},
+	} {
+		if got := dataProblems(tc.kind); len(got) != tc.want {
+			t.Errorf("%+v: %v, want %d", tc.kind, got, tc.want)
 		}
 	}
 }

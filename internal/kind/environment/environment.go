@@ -46,6 +46,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        "environment",
 		Description: "A deployment target: the name of an AWS account, and the kind of use it is for. The same resources are deployed to every environment. Which AWS account the name is, and the region, are each deployment's own, in its deployment file.",
+		Data:        schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true, MaxLen: MaxNameLen,
 				Description: "Environment name, a resource name of at most 8 characters: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. It becomes part of every physical name, and cannot be shared with a resource or be `default`, Terraform's own workspace.",

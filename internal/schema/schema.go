@@ -294,6 +294,10 @@ type Kind struct {
 	Description string
 	Fields      []Field
 
+	// Data is whether what a definition of the kind makes handles data (DD-78). Every kind says it. One
+	// that does has DataClassificationField among its Fields. A test over the registry checks.
+	Data DataHandling
+
 	// ConnectionFields are settings that a connection to this kind can have, and that name an
 	// entry of the policy about it (Field.Entry): how long to try to reach an event bus is for
 	// each table or queue to choose, and the policy of the bus says what the names mean. A
@@ -321,6 +325,29 @@ type Kind struct {
 	// stops at the first file.) Each FieldError's Code must be a
 	// registered code. Parse turns them into diagnostics verbatim.
 	Moved func(doc map[string]any) []FieldError
+}
+
+// DataHandling is whether a kind handles data: keeps it, works with it or passes it on.
+type DataHandling int
+
+// DataNotSaid is the zero value, so that a kind that forgets to say is found.
+const (
+	DataNotSaid DataHandling = iota
+	HandlesData
+	HandlesNoData // it has only code, settings, addresses or numbers about how things run
+)
+
+// DataClassification is the name of the field with which a definition says what data it is prepared to
+// handle. It names an entry of a policy, and is the one such field that does not end in PolicySuffix.
+const DataClassification = "data_classification"
+
+// DataClassificationField is that field, for each kind that handles data. That there is one, and
+// that it names one of the project's, is for internal/classification, which sees every definition.
+func DataClassificationField() Field {
+	return Field{Name: DataClassification, Type: IdentifierType,
+		Description: "Which of the project's data classifications this is prepared to handle. The names are the project's own, in a policy/data-classification. " +
+			"In a project that has some, each definition of this kind needs one, and what it makes in AWS has it as the tag rdk:classification.",
+		Example: "protected"}
 }
 
 // FieldError is a kind's report from Kind.Validate. Parse turns it into a

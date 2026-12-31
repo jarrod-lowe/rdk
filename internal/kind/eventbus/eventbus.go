@@ -63,6 +63,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        Name,
 		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. A dynamodb-table connects to it to send events about its rows, and a queue to get them.",
+		Data:        schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the name of the bus in AWS from it.",
@@ -70,6 +71,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this bus is for. It is also the description of the bus in AWS, where a line break is a space and the end is cut at 512 characters.",
 				Example:     "What happens in the shop"},
+			schema.DataClassificationField(),
 			{Name: retentionField, Type: schema.IdentifierType,
 				Description: fmt.Sprintf("How long the bus keeps each event, by a name that a policy of yours defines. The default is a policy's, or %d days.", defaultDays),
 				Example:     "two-weeks",

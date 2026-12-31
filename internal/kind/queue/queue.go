@@ -111,6 +111,7 @@ func (Kind) Schema() schema.Kind {
 				alarm.Count("set_aside", defaultSetAside, "set-aside messages"),
 				alarm.Minutes("oldest_minutes", defaultOldestMinutes, "a message that is not handled")),
 		},
+		Data: schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the queue's name in AWS from it. The function's method for a message has it too: IndexMail for index-mail.",
@@ -118,6 +119,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this queue is for. It is also the queue's Purpose tag, where a character that SQS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Emails that wait to be indexed"},
+			schema.DataClassificationField(),
 			{Name: delayField, Type: schema.IdentifierType, EntriesIn: "delays",
 				Description: "How long each new message waits before its first try, whoever sent it, by a name that a policy of yours defines. The default is a policy's. " +
 					"The default policy has no delay.",
