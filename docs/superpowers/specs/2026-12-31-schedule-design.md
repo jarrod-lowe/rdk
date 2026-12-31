@@ -124,10 +124,10 @@ AWS limits how long the policies may be. At the longest names that rdk allows:
 | Policy | Characters | Before | AWS's limit |
 | --- | --- | --- | --- |
 | Events | 2,924 | 1,938 | 6,144 |
-| The apply role's inline policies | 9,222 | 9,196 | 10,240 |
-| The plan role's inline policies | 4,612 | 4,337 | 10,240 |
+| The apply role's inline policies | 9,568 | 9,542 | 10,240 |
+| The plan role's inline policies | 4,683 | 4,408 | 10,240 |
 
-The other policies did not change. `roles.yaml` has 51,422 bytes without a repository's own statements, where it had 49,847. It goes through the state bucket, where
+The other policies did not change. `roles.yaml` has 52,079 bytes without a repository's own statements, where it had 50,504. It goes through the state bucket, where
 CloudFormation takes 1 MB (DD-68).
 
 ## Cost

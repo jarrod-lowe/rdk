@@ -3628,7 +3628,7 @@ connections:
 - **One role for each definition.** It can start those functions and send to those queues, and nothing else. Only the definition's own group can use it.
 - **An error or a panic goes to Lambda as an error,** and rdk's code does not catch it as it does for a queue. Else AWS would not try again, and the function's alarm would not go off.
 - **`EventsPolicy` has the permissions** (DD-64), and `RolesVersion` is 38. The numbers between are for other changes. The policy has 2,924 of 6,144 characters at the longest names,
-  where it had 1,938. The apply role's own policies have 9,222 of 10,240, where they had 9,196, and the plan role's 4,612, where they had 4,337. `roles.yaml` has 51,422 bytes without a
+  where it had 1,938. The apply role's own policies have 9,568 of 10,240, where they had 9,542, and the plan role's 4,683, where they had 4,408. `roles.yaml` has 52,079 bytes without a
   repository's own statements, where it had 49,847, and CloudFormation takes 1 MB (DD-68). The boundary did not change: it allowed a role to start functions and send to queues already.
 
 **Not chosen.** EventBridge's older scheduled rules, which know no time zones. A queue that rdk makes by itself between a schedule and a function. `profile: send` with a `message` beside
