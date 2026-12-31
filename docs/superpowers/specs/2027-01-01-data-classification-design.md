@@ -1,7 +1,7 @@
 # Data classifications
 
-**Status:** proposed on 1 January 2027 (DD-78), and not approved yet. Nothing is built, and nothing here was tried in AWS. It covers what jmail-core
-calls R32. The numbers that start with B are entries of `docs/backlog.md`, some of which are still in open pull requests.
+**Status:** approved on 1 January 2027 (DD-78), and being built. Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
+that start with B are entries of `docs/backlog.md`, some of which are still in open pull requests.
 
 A project names its data classifications, and gives one to everything that handles data. `rdk apply` then reports data that would go to a
 classification it can't become, or to a place where it may not be. Everything rdk creates is tagged with its classification.
@@ -289,13 +289,13 @@ alone and each a draft until it is tested:
 - Reading another project's classifications. `external-api` states them here instead.
 - Keeping functions off the open internet, which needs a private network and costs money.
 
-## Decided on 1 January 2027, and what is new here
+## Decided on 1 January 2027
 
 The user decided the scope, the four things that a classification controls, and `may_be_public` as a fifth, one field for every kind, a classification
 on each connection, what a statement lowers from, `$output`, the tags, an error for what isn't classified, a warning only where data is kept, and that
 it is a policy.
 
-Approving this design also approves these, which haven't been agreed before:
+These came with the approval of the design, as they had not been agreed before:
 
 1. `can_become`, as the form of the list of upgrades.
 2. For logs, the classification sets the longest time they are kept.
