@@ -25,7 +25,7 @@
           "error_message": "Each of the deployment's dns_zones must have a type, an ID if it has names, a role if its type is by-role, and full names in small letters, and none if its type is none: pass the variables file written from the deployment's JSON (see the README)."
         },
         {
-          "condition": "${alltrue([for zone in values(var.deployment.dns_zones) : zone.type != \"by-role\" || 1210 + sum(concat([0], [for name in concat(values(zone.names), zone.leaving) : 9 + 2 * length(name)])) \u003c= 2048])}",
+          "condition": "${alltrue([for zone in values(var.deployment.dns_zones) : zone.type != \"by-role\" || 1210 + sum(concat([0], [for name in concat(values(zone.names), zone.leaving) : 40 + 2 * length(name)])) \u003c= 2048])}",
           "error_message": "A zone of the type by-role has too many names in one deployment: those in use, and the old ones whose records are to be deleted, do not fit in the 2048 characters that AWS takes for a session's policy. Change or remove fewer names at a time: give some of them their old names back, deploy, and then change the rest."
         }
       ]

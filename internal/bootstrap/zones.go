@@ -40,6 +40,15 @@ const (
 	noZoneIDs   = "none"
 )
 
+// ProofPrefix and a full name are the pattern, in IAM's own signs, of the record that proves the
+// name to AWS: ACM calls it _<32 characters of 0-9 and a-f>.<name>. With * for the characters, the
+// permission for example.com would reach the proofs of login.example.com too (DD-66).
+//
+// It isn't a perfect wall. A ? matches a dot as well, so a made-up _<28 characters>.dev.example.com
+// fits the pattern of example.com. A real proof of dev.example.com has 32 characters before its first
+// dot, and doesn't fit.
+const ProofPrefix = "_????????????????????????????????."
+
 func noZoneARN(partition string) string { return zoneARN(partition, "NONE") }
 func noRole(partition string) string {
 	return "arn:" + partition + ":iam::000000000000:role/none"
@@ -75,7 +84,7 @@ func zoneParameters(e Environment) []parameter {
 			}
 			names = append(names, z.Names...)
 			for _, n := range z.Names {
-				proofs = append(proofs, "_*."+n)
+				proofs = append(proofs, ProofPrefix+n)
 			}
 			if z.ID != "" {
 				arns = append(arns, zoneARN(part, z.ID))

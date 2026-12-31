@@ -717,7 +717,7 @@ cd -
 
 ## Domains
 
-Each gives names to what asks for one, with a certificate. The deployment file says what it is in each
+Each gives names to what asks for one, a user pool, a CDN or an API, with a certificate. The deployment file says what it is in each
 environment, under `dns_zones`: a zone in the environment's account, a zone reached by two roles, or no domain.
 rdk makes the records of its names, and never makes, changes or deletes a zone.
 

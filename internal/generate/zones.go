@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jarrod-lowe/rdk/internal/bootstrap"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -48,7 +49,7 @@ func zoneProvider(zone string) string { return "dns_" + zone }
 // zoneInputs are the inputs of a zone's module: what the zone is, from the deployment, and the
 // records of each definition that asks it for a name.
 func zoneInputs(d parse.Definition, zone kind.ZoneKeeper, node connect.Node) (map[string]any, error) {
-	asked, proofs, addresses := []string{}, map[string]string{}, map[string]string{}
+	asked, proofs, addresses, sites := []string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for _, in := range node.In {
 		name := zone.AskedName(in.Settings)
 		if name == "" || proofs[name] != "" { // rdk apply has refused two of the same
@@ -56,14 +57,25 @@ func zoneInputs(d parse.Definition, zone kind.ZoneKeeper, node connect.Node) (ma
 		}
 		asked = append(asked, name)
 		proofs[name] = "${module." + in.Consumer + "." + kind.OutputDomainProof + "}"
-		addresses[name] = "${module." + in.Consumer + "." + kind.OutputDomainAddress + "}"
+		by, _ := kind.Lookup(in.ConsumerKind)
+		user, ok := by.(kind.DomainUser)
+		if !ok {
+			return nil, fmt.Errorf("%s: internal error: %q asks %q for a name, and the kind %q cannot have one", d.File, in.Consumer, d.Name, in.ConsumerKind)
+		}
+		address := "${module." + in.Consumer + "." + kind.OutputDomainAddress + "}"
+		if user.DomainUse().Site {
+			sites[name] = address
+		} else {
+			addresses[name] = address
+		}
 	}
 	slices.Sort(asked)
 	return map[string]any{
-		kind.InputZone:      fmt.Sprintf("${var.deployment.dns_zones[%q]}", d.Name),
-		kind.InputAsked:     asked,
-		kind.InputProofs:    proofs,
-		kind.InputAddresses: addresses,
+		kind.InputZone:          fmt.Sprintf("${var.deployment.dns_zones[%q]}", d.Name),
+		kind.InputAsked:         asked,
+		kind.InputProofs:        proofs,
+		kind.InputAddresses:     addresses,
+		kind.InputSiteAddresses: sites,
 	}, nil
 }
 
@@ -133,7 +145,7 @@ func zoneLocals(project string, zones []string) map[string]any {
 			map[string]any{"Effect": "Allow", "Action": []string{"route53:GetHostedZone", "route53:ListResourceRecordSets"}, "Resource": arn + "hostedzone/${coalesce(" + zone + ".zone_id, \"*\")}"},
 			map[string]any{"Effect": "Allow", "Action": "route53:GetChange", "Resource": arn + "change/*"},
 			change(map[string]any{"ForAllValues:StringEquals": map[string]any{names: "${" + allowed + "}", types: []string{"A", "AAAA"}}}),
-			change(map[string]any{"ForAllValues:StringLike": map[string]any{names: "${[for name in " + allowed + " : \"_*.${name}\"]}"},
+			change(map[string]any{"ForAllValues:StringLike": map[string]any{names: "${[for name in " + allowed + " : \"" + bootstrap.ProofPrefix + "${name}\"]}"},
 				"ForAllValues:StringEquals": map[string]any{types: []string{"CNAME"}}}),
 		}}
 	}

@@ -1,5 +1,6 @@
 kind: published-addresses
 name: entry-points
-description: Where other projects log people in
+description: Where the web app is, and where other projects log people in
 addresses:
   login: { target: people }
+  site: { target: site }

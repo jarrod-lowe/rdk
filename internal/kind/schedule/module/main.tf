@@ -105,7 +105,8 @@ resource "aws_scheduler_schedule" "this" {
     role_arn = aws_iam_role.this.arn
     input    = var.inputs[each.key]
 
-    # The most that AWS has: it keeps trying for 24 hours.
+    # The most that AWS has: it keeps trying for 24 hours, if it takes the failure for one that can pass. It
+    # drops a run at once if the role may not start the target (measured).
     retry_policy {
       maximum_event_age_in_seconds = 86400
       maximum_retry_attempts       = 185
@@ -115,13 +116,13 @@ resource "aws_scheduler_schedule" "this" {
   depends_on = [aws_iam_role_policy.start]
 }
 
-# AWS counts each try that fails, and tries again for 24 hours. What the function or the queue then does with it
+# AWS counts each try that fails. What the function or the queue then does with it
 # has alarms of its own.
 resource "aws_cloudwatch_metric_alarm" "errors" {
   alarm_name = var.errors_alarm_name
   alarm_description = join(" ", [
     "Within 5 minutes, AWS failed ${var.alarm.errors == 1 ? "" : "${var.alarm.errors} times or more "}to start what the schedule ${var.name} starts.",
-    "It keeps trying for 24 hours, and then that run is lost.",
+    "If the reason can pass, such as a limit, AWS keeps trying for 24 hours. If the role may not start it, that run is lost.",
     "See whether each function or queue that the schedule connects to is there, and whether the role ${var.role_name} may use it. A deployment puts both right.",
   ])
 

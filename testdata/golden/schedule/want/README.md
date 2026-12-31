@@ -767,8 +767,8 @@ starts while the last one still goes on, so what it starts must bear that.
 - **A function** gets a run, with the time that it was due. After an error AWS tries twice more, one and then two
   minutes later. Then the run is lost, and the function's alarm goes off.
 
-If AWS cannot start something at all, it keeps trying for 24 hours, and the schedule's alarm goes off. No alarm
-tells you of a schedule that is switched off, or that AWS never tried to run.
+If AWS cannot start something at all, the schedule's alarm goes off. AWS keeps trying for 24 hours if the reason can
+pass, such as a limit. If the role may not start it, that run is lost at once. No alarm tells you of a schedule that is switched off, or that AWS never tried to run.
 
 To stop a schedule at once, disable its schedules in the EventBridge Scheduler console. The next deployment
 switches them on again, so set `enabled: false` as well.

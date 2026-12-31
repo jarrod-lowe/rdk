@@ -554,7 +554,7 @@ link that still works.
 
 ## Show a bucket's files as a website
 
-A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`. `rdk/site.yaml` makes one:
+A CDN serves the files of one bucket to everyone, over HTTPS, from an address that ends in `cloudfront.net`, or from [a name of your own](#give-the-site-a-name-of-your-own). `rdk/site.yaml` makes one:
 
 ```yaml
 kind: cdn
@@ -583,6 +583,38 @@ served_by: site
 - **To put a web app in the bucket,** [name the bucket in the app](#publish-it). The generated README says how to find the address. Another project can [find it](#let-another-project-find-an-address)
   too, as `url`.
 - A bucket whose storage is `glacier-instant` cannot have a CDN, as each read costs much more there.
+
+### Give the site a name of your own
+
+A site can be at `app.example.com`, or at `example.com` itself. A `dns-zone` holds the domain, and the deployment file says what it is in each
+environment, both [as for a login page](#log-in-at-a-name-of-your-own). The CDN asks the zone for one name, in `rdk/site.yaml`:
+
+```yaml
+connections:
+  public: [{ name: app }]
+```
+
+- **The full name** is the name, a dot and the domain. For the domain itself, add `names: { app: example.com }` to the zone's entry in the deployment file.
+  It can have 64 characters at most.
+- **rdk makes the certificate, the record that proves it, and the address records,** for IPv4 and IPv6. Browsers need TLS 1.2 or newer.
+- **The `cloudfront.net` address stays, and redirects to the name,** with the same path and query. The CDN's `url`, which other projects and the
+  browser tests get, is the name.
+- **Logins can be right inside the site's name,** such as `login.example.com` for a site at `example.com`. If both ask the same `dns-zone`, one deployment makes
+  them in the right order.
+- **An administrator runs `bootstrap.sh` first,** and `dns-roles.sh` too for `by-role`, as for every new name.
+
+**To add a name to a site that people use,** first let the new address in wherever the old one is written down: the `cors_origins` of an API or a bucket, and
+the `return_to` and `log_out_to` of a login client. Deploy that, and then add the name. For about 5 minutes the old address already redirects, and the new one does
+not work yet. It can take longer for somebody who tried the name before it was there. The plan warns of this.
+
+**To change or remove a name takes two deployments,** as installed apps, and what they keep on a device, belong to the address:
+
+1. Set `deletion_protection: false` in the CDN's definition, and deploy.
+2. Change the name, or remove the connection, and deploy again.
+
+The pipeline stops if you start with the second step. If you remove the name, the deployment will probably fail at its end, after 20 minutes or more, as AWS
+holds on to the certificate for up to about an hour. The site is fine: run the job again later, and it deletes the certificate. Nobody can use the site while a name changes, which takes some minutes. A zone can become `none` only after
+the connection is gone and that is deployed.
 
 ### What a website costs
 
@@ -642,7 +674,9 @@ description: Accounts, threads and messages
 - **Choose these names before the first deployment.** Another key needs a new table, and AWS refuses to delete the old
   one, so the deployment fails and the table stays. For another `expiry`, somebody first has to turn off Time to Live on the
   table by hand, and wait for up to an hour.
-- **It has no indexes or backups yet.** It has a stream only while it [sends events](#send-events-from-a-table).
+- **An administrator can get rows back**, from any second of the [last 35 days](#what-a-tables-backups-keep), unless a policy says
+  otherwise.
+- **It has no indexes yet.** It has a stream only while it [sends events](#send-events-from-a-table).
 
 ### Who may use which rows
 
@@ -791,6 +825,138 @@ A choice can make a table provisioned, here in `prod` alone: `mode: { default: o
 `read_units: { prod: 20 }` and `write_units: { prod: 10 }`. **AWS charges for those all the time, whether the table is used or
 not**, so `rdk apply` warns. It refuses levels that no environment uses, so add them when there is a `prod`.
 
+### What a table's backups keep
+
+With the default policy, AWS keeps the last 35 days of every table, in every environment. An administrator can
+[get back](#get-rows-back-from-a-backup) the rows of any second in that time, up to about 5 minutes ago. AWS calls this
+point-in-time recovery. A policy can say another number of days, 1 to 35, or `none` for no backups, by type of environment,
+as in `rdk/backups.yaml`:
+
+```yaml
+kind: policy/dynamodb-table
+name: backups
+description: How far back tables can be restored
+backup:
+  personal-data:
+    days: { default: 7, dev: none }
+defaults:
+  backup: { default: personal-data }
+```
+
+With `defaults`, every table gets `personal-data`. A table asks for another one by its name, as `backup_policy: long`.
+
+- **The price is by size, and the same for any number of days**: US$0.228 a month for each GB of the table, on top of US$0.285 for
+  storing it. A restore costs US$0.171 for each GB (Sydney, December 2026). Only `none` saves money.
+- **Fewer days, or `none`, drops the older history at once.** It cannot be got back, and backups that are turned on again
+  start from nothing. The rows in the table stay. The plan in the pull request warns of both, for tables in Terraform of your
+  own too.
+- **A row that you delete can be restored for as many days.** If your project promises to erase data sooner, choose fewer.
+  A [deleted table](#a-table-that-was-deleted) is kept for longer than that.
+
+### Get rows back from a backup
+
+An administrator does this with the AWS CLI. rdk's own roles cannot, as they may not read or write rows. AWS restores to a new
+table beside the old one, which stays as it is and in use. **To move the project to the restored table is not supported yet**, so what
+you need is copied back.
+
+1. Say which table, and see how far back it goes. The table's name is in the DynamoDB console:
+
+   ```sh
+   export AWS_REGION=ap-southeast-2
+   table=notes-prod-main
+   aws dynamodb describe-continuous-backups --table-name "$table" \
+     --query 'ContinuousBackupsDescription.PointInTimeRecoveryDescription'
+   ```
+
+   Choose a time from `EarliestRestorableDateTime` to `LatestRestorableDateTime`, just before the rows were lost.
+
+2. Restore to a new table. Its name has to start with the project and the environment, as the old one's does, so add to
+   that. The time has its offset from UTC at the end, or `Z`:
+
+   ```sh
+   restored="$table-2026-12-31"
+   aws dynamodb restore-table-to-point-in-time --source-table-name "$table" --target-table-name "$restored" \
+     --restore-date-time 2026-12-31T09:30:00+13:00
+   aws dynamodb wait table-exists --table-name "$restored"
+   ```
+
+   This can take from minutes to hours. The last command gives up after some 8 minutes: run it again until it ends without
+   an error. The table is then `ACTIVE`.
+
+3. Turn on what AWS does not copy: deletion protection, backups, for the days that your policy says, and the tags:
+
+   ```sh
+   days=35
+   aws dynamodb update-table --table-name "$restored" --deletion-protection-enabled
+   aws dynamodb update-continuous-backups --table-name "$restored" \
+     --point-in-time-recovery-specification "PointInTimeRecoveryEnabled=true,RecoveryPeriodInDays=$days"
+   arn=$(aws dynamodb describe-table --table-name "$table" --query Table.TableArn --output text)
+   tags=$(aws dynamodb list-tags-of-resource --resource-arn "$arn" --query Tags --output json)
+   aws dynamodb tag-resource --resource-arn "${arn%/*}/$restored" --tags "$tags"
+   ```
+
+   Leave out the second command if the policy says `none`. Alarms and streams are not copied either, and the project's
+   dashboard does not show this table.
+
+4. Look at the rows, and copy back what you need. This is for one row, by its keys:
+
+   ```sh
+   key='{"PK": {"S": "A#1"}, "SK": {"S": "THREAD#1"}}'
+   row=$(aws dynamodb get-item --table-name "$restored" --key "$key" --query Item --output json)
+   echo "$row"
+   aws dynamodb put-item --table-name "$table" --item file:///dev/stdin <<<"$row"
+   ```
+
+   **The last command replaces the whole row in the table that is in use**, with whatever was changed in it since. If the table
+   [sends events](#send-events-from-a-table), this can send one, as for any other change.
+
+5. If you keep the restored table, turn on expiry. **DynamoDB then deletes the rows in it that have expired**, so copy those
+   that you need first. `ttl` is the name in the table's `expiry`:
+
+   ```sh
+   aws dynamodb update-time-to-live --table-name "$restored" \
+     --time-to-live-specification Enabled=true,AttributeName=ttl
+   ```
+
+   Otherwise delete it, as it costs the same as any table, and no deployment touches it:
+
+   ```sh
+   aws dynamodb update-table --table-name "$restored" --no-deletion-protection-enabled
+   aws dynamodb delete-table --table-name "$restored"
+   ```
+
+#### A table that was deleted
+
+If a table has backups when it is deleted, AWS keeps one more, of its last moment, for 35 days, **even if the policy says
+fewer**. It is free, and is called `<table>$DeletedTableBackup`. If your project promises to erase data sooner than that,
+deploy `days: none` for the table before you delete it: AWS then keeps nothing.
+
+To find it and restore from it, set `AWS_REGION`, `table` and `restored` as above, and then:
+
+```sh
+aws dynamodb list-backups --table-name "$table" --backup-type SYSTEM \
+  --query 'BackupSummaries[].[BackupCreationDateTime, BackupExpiryDateTime, BackupArn]' --output text
+```
+
+Copy the ARN, the last thing in the line. If there are more lines, the table was deleted more than once:
+
+```sh
+backup='<the ARN>'
+aws dynamodb restore-table-from-backup --target-table-name "$restored" --backup-arn "$backup"
+aws dynamodb wait table-exists --table-name "$restored"
+```
+
+Then go on with step 3, but without its last three commands, as the old table is gone and so are its tags. Give the new one
+the two that rdk's roles go by, with your project's name and the environment's:
+
+```sh
+arn=$(aws dynamodb describe-table --table-name "$restored" --query Table.TableArn --output text)
+aws dynamodb tag-resource --resource-arn "$arn" --tags Key=rdk:project,Value=notes Key=rdk:environment,Value=prod
+```
+
+If the project should have the table again, put its definition back and deploy. That makes an empty table with the old name, to which you
+can copy rows.
+
 ### Delete a table
 
 AWS refuses to delete a table that has deletion protection, which every table has. If you remove or rename a
@@ -802,6 +968,8 @@ definition, the deployment fails, and the table stays with its rows. To delete o
 The plan in the pull request warns of both. AWS changes deletion protection only by itself: if one deployment also changes
 the table's capacity or ceilings, it fails and changes neither, so deploy one first. A policy's `defaults` can turn protection off by type of environment, as
 `deletion_protection: { dev: false }`.
+
+AWS keeps a [last backup](#a-table-that-was-deleted) of a deleted table for 35 days, unless its backups were off.
 
 ### If a table cannot be made
 
@@ -1421,7 +1589,8 @@ func (h *Handler) RefreshPrices(ctx context.Context, run schedule.Run) error {
 
 ### When AWS cannot start it
 
-AWS keeps trying for 24 hours, and the schedule's alarm goes off at the first failure. That alarm costs US$0.10 a month in each environment. AWS charges nothing for
+The schedule's alarm goes off at the first failure. If the reason can pass, such as a limit, AWS keeps trying for 24 hours. If the schedule's role may not
+start it, as after a change by hand, AWS loses that run at once. The next deployment gives the role its permission again. The alarm costs US$0.10 a month in each environment. AWS charges nothing for
 the first 14 million starts in a month. **Nothing tells you of a schedule that AWS never tried to run.**
 
 ## Tell open pages what changed
@@ -1875,20 +2044,21 @@ environments:
 - **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
   does not fit, add `names: { login: signin.example.com }` to the zone's entry.
 - **rdk makes the certificate, the record that proves it, and the address record.** It never makes, changes or deletes the zone.
-- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. Add
-  one yourself.
+- **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. If
+  [a site of the project](#give-the-site-a-name-of-your-own) has that name, from the same `dns-zone`, the deployment makes its record first. Otherwise add one yourself.
 - **Choose the name before people have passkeys.** A passkey made at one address does not work at another. Cognito's address goes
   on working beside the new name, for passwords.
 - **A record that exists already is never taken over.** The deployment stops. Find out whose it is, as another project may use it, and
   choose another name if so.
 - **The plan uses the `read_role`, and a deployment the `write_role`,** so they cannot be the same role. Terraform asks for a session with
   the write role that can change only this environment's names.
-- **A name can be used once,** and none can be inside another, such as `a.login.example.com` beside `login.example.com`.
+- **A name can be used once,** in all environments together. One name can be inside another: production can have `example.com`, and development
+  `dev.example.com`, in one zone or in two.
 - **To change or remove a name,** change the files and run `rdk apply`. An administrator then runs `bootstrap.sh`, and `dns-roles.sh` too for
   `by-role`, which let the pipeline use the new name, and the old one while it has a record. Deploy, and run them
   again to drop the old name. While the pool has deletion protection the pipeline stops such a change, as people's passkeys go with the name.
 - **To remove a zone,** first remove the connections to it, and deploy. Then remove its definition, and its entries in the deployment
-  file. The other order fails, as Terraform needs the zone to delete the records in it.
+  file. The other order fails, as Terraform needs the zone to delete the records in it. The type can become `none` only after the connections are gone too.
 
 ### What each app has to do
 

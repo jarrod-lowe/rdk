@@ -808,7 +808,7 @@ func TestAnAPITakesOneDomainName(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	render := func(target string) offer.Rendered {
-		r, err := offer.DomainEffect(offer.Domain{Name: offer.RefTo("names", ""), Proof: offer.RefTo("proved", "")}).Render(func(output, _ string) string { return target + "." + output })
+		r, err := offer.DomainEffect(offer.Domain{Name: offer.RefTo("names", ""), Proof: offer.RefTo("proved", ""), Sites: offer.RefTo("sites", "")}).Render(func(output, _ string) string { return target + "." + output })
 		if err != nil {
 			t.Fatal(err)
 		}

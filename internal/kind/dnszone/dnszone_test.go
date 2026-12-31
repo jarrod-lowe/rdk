@@ -19,7 +19,7 @@ func TestAConnectionGivesTheNameThatItAsksFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := r.Domain(); d.Name != `names["login"]` || d.Proof != `proved["login"]` {
+	if d, _ := r.Domain(); d.Name != `names["login"]` || d.Proof != `proved["login"]` || d.Sites != "sites" {
 		t.Errorf("%+v", d)
 	}
 	if inputs, err := k.ModuleCall(map[string]any{"name": "main", "description": "d"}); err != nil || len(inputs) != 0 {

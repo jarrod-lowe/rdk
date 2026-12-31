@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ import (
 // raise DNSRolesVersion, here and in dns-roles.yaml. The comments do not count.
 func TestDNSRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 1, "1a36750e19bcf1e038044027a77faa92e28d8bb91f214e5a9f607f8849c959b1"
+	const version, hash = 2, "1e1ddd470e37a27e8553df5b8bb69e11142f60c88006692b0bc74991747d2fc7"
 	if got := hashOf(withoutComments(dnsRolesTemplate)); DNSRolesVersion != version || got != hash {
 		t.Errorf("version %d with the hash %s, want %d with %s", DNSRolesVersion, got, version, hash)
 	}
@@ -77,7 +78,7 @@ func TestDNSRolesLint(t *testing.T) {
 func fillDNS(v any) any {
 	lists := map[string][]any{
 		"Names":      {"login.example.com", "login.test.example.com"},
-		"ProofNames": {"_*.login.example.com", "_*.login.test.example.com"},
+		"ProofNames": {anyProof + "login.example.com", anyProof + "login.test.example.com"},
 		"Accounts":   {"111111111111", "222222222222"},
 		"PlanRoles":  {"arn:aws:iam::111111111111:role/acme-dev-rdk-plan", "arn:aws:iam::222222222222:role/acme-prod-rdk-plan"},
 		"ApplyRoles": {"arn:aws:iam::111111111111:role/acme-dev-rdk-apply", "arn:aws:iam::222222222222:role/acme-prod-rdk-apply"},
@@ -132,14 +133,16 @@ func TestWhatTheDNSRolesMayDo(t *testing.T) {
 		{"change its stack", false, false, policyCase{actions: "cloudformation:UpdateStack cloudformation:DeleteStack", on: "arn:aws:cloudformation:us-east-1:333333333333:stack/rdk-dns-dns-read/x"}},
 		{"make an address record", false, true, policyCase{actions: rrset, on: zone, keys: change("A", "login.example.com")}},
 		{"make an IPv6 one", false, true, policyCase{actions: rrset, on: zone, keys: change("AAAA", "login.test.example.com")}},
-		{"prove a name", false, true, policyCase{actions: rrset, on: zone, keys: change("CNAME", "_0f.login.example.com")}},
+		{"prove a name", false, true, policyCase{actions: rrset, on: zone, keys: change("CNAME", aProof+"login.example.com")}},
 		{"point a name elsewhere", false, false, policyCase{actions: rrset, on: zone, keys: change("CNAME", "login.example.com")}},
 		{"take another name", false, false, policyCase{actions: rrset, on: zone, keys: change("A", "www.example.com")}},
 		{"take another name beside its own", false, false, policyCase{actions: rrset, on: zone, keys: change("A", "login.example.com", "www.example.com")}},
 		{"take the domain", false, false, policyCase{actions: rrset, on: zone, keys: change("A", "example.com")}},
-		{"prove another name", false, false, policyCase{actions: rrset, on: zone, keys: change("CNAME", "_0f.www.example.com")}},
+		{"prove another name", false, false, policyCase{actions: rrset, on: zone, keys: change("CNAME", aProof+"www.example.com")}},
+		{"prove a name inside its own", false, false, policyCase{actions: rrset, on: zone, keys: change("CNAME", aProof+"dev.login.example.com")}},
+		{"a proof with fewer characters than AWS's", false, false, policyCase{actions: rrset, on: zone, keys: change("CNAME", "_0f.login.example.com")}},
 		{"change email", false, false, policyCase{actions: rrset, on: zone, keys: change("MX", "login.example.com")}},
-		{"write text", false, false, policyCase{actions: rrset, on: zone, keys: change("TXT", "_0f.login.example.com")}},
+		{"write text", false, false, policyCase{actions: rrset, on: zone, keys: change("TXT", aProof+"login.example.com")}},
 		{"hand a name to other servers", false, false, policyCase{actions: rrset, on: zone, keys: change("NS", "login.example.com")}},
 		{"change another zone", false, false, policyCase{actions: rrset, on: other, keys: change("A", "login.example.com")}},
 		{"change without saying what", false, false, policyCase{actions: rrset, on: zone}},
@@ -184,7 +187,7 @@ func runDNSRoles(t *testing.T, mutate func(map[string]any), dns map[string]strin
 	root, bin := t.TempDir(), t.TempDir()
 	doc := docFor(sample())
 	zone := func(domain, name string) map[string]any {
-		return map[string]any{"main": map[string]any{"type": ZoneByRole, "domain": domain, "zone_id": "", "read_role": dnsRead, "write_role": dnsWrite, "names": map[string]any{"login": name}}}
+		return map[string]any{"main": map[string]any{"type": ZoneByRole, "domain": domain, "zone_id": "", "read_role": dnsRead, "write_role": dnsWrite, "names": map[string]any{"login": name}, "need_address_above": []string{name}}}
 	}
 	sub(doc, "environments", "dev")["dns_zones"] = zone("test.example.com", "login.test.example.com")
 	sub(doc, "environments", "prod")["dns_zones"] = zone("example.com", "login.example.com")
@@ -235,12 +238,12 @@ func dnsDeployed(t *testing.T, change map[string]string) rule {
 	t.Helper()
 	params := map[string]string{
 		"ReadRoleName": "dns-read", "ReadRolePath": "/", "WriteRoleName": "dns-write", "WriteRolePath": "/dns/", "ZoneId": "Z0123",
-		"Names": "login.example.com,login.test.example.com", "ProofNames": "_*.login.example.com,_*.login.test.example.com",
+		"Names": "login.example.com,login.test.example.com", "ProofNames": anyProof + "login.example.com," + anyProof + "login.test.example.com",
 		"Accounts": "111111111111,222222222222", "RepositoryId": "1508062318",
 		"PlanRoles":  "arn:aws:iam::111111111111:role/acme-dev-rdk-plan,arn:aws:iam::222222222222:role/acme-prod-rdk-plan",
 		"ApplyRoles": "arn:aws:iam::111111111111:role/acme-dev-rdk-apply,arn:aws:iam::222222222222:role/acme-prod-rdk-apply",
 	}
-	version := "1"
+	version := "2"
 	var list []map[string]string
 	for k, v := range change {
 		if k == "version" {
@@ -256,6 +259,47 @@ func dnsDeployed(t *testing.T, change map[string]string) rule {
 	return rule{match: "describe-stacks --region us-east-1 --stack-name " + dnsStack, out: string(b)}
 }
 
+// A site needs nothing above it, and a login name right under a site of the same zone gets it from that.
+func TestDNSRolesLookAboveLoginNames(t *testing.T) {
+	t.Parallel()
+	r := runDNSRoles(t, func(d map[string]any) {
+		sub(d, "environments", "prod", "dns_zones", "main")["need_address_above"] = []string{}
+	}, map[string]string{"example.com NS": servers}, []string{"--allow-new"})
+	all := r.stdout + r.stderr
+	if r.code != 0 || strings.Count(all, "has no A record") != 1 || !strings.Contains(all, "warning: test.example.com has no A record") {
+		t.Errorf("exit %d:\n%s", r.code, all)
+	}
+}
+
+// Prod's name is around dev's, and one pair of roles is for both. An old name is kept beside them.
+func TestDNSRolesTakeNamesInsideEachOther(t *testing.T) {
+	t.Parallel()
+	r := runDNSRoles(t, func(d map[string]any) {
+		sub(d, "environments", "prod", "dns_zones", "main")["names"] = map[string]any{"site": "example.com"}
+		sub(d, "environments", "dev", "dns_zones", "main")["names"] = map[string]any{"site": "dev.example.com"}
+	}, map[string]string{"example.com NS": servers}, []string{"--allow-new"},
+		dnsDeployed(t, map[string]string{"Names": "dev.example.com,login.dev.example.com"}),
+		rule{match: "--start-record-name login.dev.example.com ", out: `{"ResourceRecordSets":[{"Name":"login.dev.example.com.","Type":"A","ResourceRecords":[{"Value":"192.0.2.1"}]}]}`})
+	if r.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	got := parameterValues(t, r.params["all"])
+	if got["Names"] != "dev.example.com,example.com,login.dev.example.com" || got["ProofNames"] != anyProof+"dev.example.com,"+anyProof+"example.com,"+anyProof+"login.dev.example.com" {
+		t.Errorf("Names is %q, and ProofNames %q", got["Names"], got["ProofNames"])
+	}
+	re := regexp.MustCompile(at(t, parseYAML(t, string(dnsRolesTemplate)), "Parameters.ProofNames.AllowedPattern").(string))
+	for _, v := range append(strings.Split(got["ProofNames"], ","), noProofName) {
+		if !re.MatchString(v) {
+			t.Errorf("the template does not take %q", v)
+		}
+	}
+	for _, v := range []string{"_*.example.com", anyProof + "com", anyProof + "*.example.com", "_?" + anyProof[1:] + "example.com", ""} {
+		if re.MatchString(v) {
+			t.Errorf("the template takes %q", v)
+		}
+	}
+}
+
 func TestDNSRolesScript(t *testing.T) {
 	t.Parallel()
 	good := map[string]string{"example.com NS": servers, "example.com A": "198.51.100.1", "test.example.com A": "198.51.100.1"}
@@ -264,7 +308,10 @@ func TestDNSRolesScript(t *testing.T) {
 	zone := func(d map[string]any, env string) map[string]any {
 		return sub(d, "environments", env, "dns_zones", "main")
 	}
-	oldToo := map[string]string{"Names": "login.example.com,login.test.example.com,old.example.com", "ProofNames": "_*.login.example.com,_*.login.test.example.com,_*.old.example.com"}
+	proofOf := func(name string) rule {
+		return rule{match: "--start-record-name", out: `{"ResourceRecordSets":[{"Name":"_0f.` + name + `.","Type":"CNAME","ResourceRecords":[{"Value":"_1a.acm-validations.aws."}]}]}`}
+	}
+	oldToo := map[string]string{"Names": "login.example.com,login.test.example.com,old.example.com", "ProofNames": anyProof + "login.example.com," + anyProof + "login.test.example.com," + anyProof + "old.example.com"}
 	for n, tc := range map[string]struct {
 		mutate func(map[string]any)
 		dns    map[string]string
@@ -287,9 +334,16 @@ func TestDNSRolesScript(t *testing.T) {
 			[]string{"old.example.com: kept until its records are gone (A in the zone Z0123)", "These are as deployed"}, []string{"- ", "+ "}},
 		"a name less, with a proof": {nil, good, nil, []rule{dnsDeployed(t, oldToo), {match: "--start-record-name _.old.example.com ", out: `{"ResourceRecordSets":[{"Name":"_0f.old.example.com.","Type":"CNAME","ResourceRecords":[{"Value":"_1a.acm-validations.aws."}]}]}`}}, 0,
 			[]string{"old.example.com: kept until its records are gone (CNAME in"}, []string{"- "}},
+		"the outer name goes, and the proof of one inside it stays": {nil, good, nil, []rule{dnsDeployed(t, map[string]string{"Names": "example.com,login.example.com,login.test.example.com"}), proofOf("login.example.com")}, 1,
+			[]string{"- the name example.com"}, []string{"kept until"}},
+		"the outer name goes, with its own proof": {nil, good, nil, []rule{dnsDeployed(t, map[string]string{"Names": "example.com,login.example.com,login.test.example.com"}), proofOf("example.com")}, 0,
+			[]string{"  example.com: kept until its records are gone (CNAME in"}, []string{"- the"}},
+		"the inner name goes, and the proof of the one around it stays": {nil, good, nil, []rule{dnsDeployed(t, map[string]string{"Names": "login.example.com,login.test.example.com,old.login.example.com"}), proofOf("login.example.com")}, 1,
+			[]string{"- the name old.login.example.com"}, []string{"kept until"}},
 		"another repository's":      {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"RepositoryId": "9"})}, 1, []string{"another repository or another pair"}, nil},
 		"another pair's":            {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"WriteRoleName": "x"})}, 1, []string{"another repository or another pair"}, nil},
-		"a newer one":               {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"version": "2"})}, 1, []string{"newer than this repository's 1"}, nil},
+		"a newer one":               {nil, good, allow, []rule{dnsDeployed(t, map[string]string{"version": "3"})}, 1, []string{"newer than this repository's 2"}, nil},
+		"an older one":              {nil, good, nil, []rule{dnsDeployed(t, map[string]string{"version": "1"})}, 0, []string{"These are as deployed", "deploying the roles"}, nil},
 		"an unreadable stack":       {nil, good, allow, []rule{{match: "describe-stacks", err: deny, rc: 254}}, 1, []string{"cannot look up stack", "AccessDenied"}, nil},
 		"a role that exists":        {nil, good, allow, []rule{{match: "get-role --region us-east-1 --role-name dns-write", out: dnsWrite}}, 1, []string{"the role dns-write exists", "Find out whose it is", "zone_id (Z0123)"}, nil},
 		"roles that cannot be read": {nil, good, allow, []rule{{match: "get-role", err: deny, rc: 254}}, 1, []string{"cannot look up the role dns-read"}, nil},

@@ -100,7 +100,7 @@ For each definition in each environment:
 - **One role**, which can start those functions and send to those queues, and nothing else. It trusts `scheduler.amazonaws.com` for this account (`aws:SourceAccount`) and this group (`aws:SourceArn`).
 - **One alarm**, on `TargetErrorCount` of the group: one in 5 minutes, or what a `policy/schedule` says.
 
-**If AWS cannot start something**, it keeps trying for 24 hours, up to 185 times. Those are its own defaults, and the Terraform states them. The alarm goes off at the first failure. What the function then
+**If AWS cannot start something**, it keeps trying for 24 hours, up to 185 times, when the reason can pass. Those are its own defaults, and the Terraform states them. **If the role may not start it, AWS drops the run at once, without another try** (measured: `InvocationDroppedCount` was the same as `TargetErrorCount` in each minute). rdk's own deployments give the role what it needs, so this takes a change by hand. The alarm goes off at the first failure. What the function then
 does is not counted there, as AWS only hands it the run.
 
 The [dashboard](2026-12-30-dashboard-design.md) shows the starts that AWS tried, and those that failed.
@@ -109,7 +109,7 @@ The [dashboard](2026-12-30-dashboard-design.md) shows the starts that AWS tried,
 
 ## Permissions
 
-Every environment needs a new bootstrap (`RolesVersion` 38).
+Every environment needs a new bootstrap (`RolesVersion` 39).
 
 | Role | Gets | Never |
 | --- | --- | --- |
@@ -123,11 +123,11 @@ AWS limits how long the policies may be. At the longest names that rdk allows:
 
 | Policy | Characters | Before | AWS's limit |
 | --- | --- | --- | --- |
-| Events | 2,924 | 1,938 | 6,144 |
+| Events | 3,238 | 2,252 | 6,144 |
 | The apply role's inline policies | 9,568 | 9,542 | 10,240 |
 | The plan role's inline policies | 4,683 | 4,408 | 10,240 |
 
-The other policies did not change. `roles.yaml` has 52,079 bytes without a repository's own statements, where it had 50,504. It goes through the state bucket, where
+The other policies did not change. `roles.yaml` has 52,458 bytes without a repository's own statements, where it had 50,883. It goes through the state bucket, where
 CloudFormation takes 1 MB (DD-68).
 
 ## Cost

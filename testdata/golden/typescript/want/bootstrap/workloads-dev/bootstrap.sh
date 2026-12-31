@@ -162,15 +162,17 @@ def dns_name: type == "string" and test("^[a-z0-9-]+(\\.[a-z0-9-]+)+\\z");
 def dns_role: type == "string" and test("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_/-]+\\z");
 # What is wrong with one zone, or nothing.
 def zone_problem:
-  if type != "object" or ([.domain, .zone_id, .read_role, .write_role] | any(type != "string")) or (.names | type != "object") then "is not well formed"
+  if type != "object" or ([.domain, .zone_id, .read_role, .write_role] | any(type != "string")) or (.names | type != "object") or (.need_address_above | type != "array") then "is not well formed"
   elif (.type | IN("route53", "by-role", "none") | not) then "has a type that this rdk does not know"
   elif (.zone_id | test("^(Z[A-Z0-9]{1,31})?\\z") | not) then "has a malformed zone_id"
   elif .type == "none" then (if .names != {} then "has names, and is of the type none" else empty end)
   elif (.domain | dns_name | not) then "has a malformed domain"
   elif .type == "by-role" and ([.read_role, .write_role] | all(dns_role) | not) then "has a missing or malformed role"
   elif .type == "by-role" and .read_role == .write_role then "has the same role for reading and writing"
-  elif ([.names[]] | all(dns_name) | not) then "has a malformed name"
+  elif ([.names[], .need_address_above[]] | all(dns_name) | not) then "has a malformed name"
   else empty end;
+# Where the record is that proves a name to AWS: 32 characters of its choice, and the name.
+def proof_name: "_????????????????????????????????." + .;
 def zones: (.dns_zones // {}) | to_entries;
 def listed($none): unique | if . == [] then $none else join(",") end;
 def zone_parameters:
@@ -181,7 +183,7 @@ def zone_parameters:
   | {
       CertificateNames: ([$zones[] | .names[]] | listed("none.invalid")),
       DnsNames: ($own | listed("none.invalid")),
-      DnsProofNames: ([$own[] | "_*." + .] | listed("_none.none.invalid")),
+      DnsProofNames: ([$own[] | proof_name] | listed("_none.none.invalid")),
       DnsReadRoles: ([$zones[] | select(.type == "by-role") | .read_role] | listed($nobody)),
       DnsWriteRoles: ([$zones[] | select(.type == "by-role") | .write_role] | listed($nobody))
     };
@@ -1150,10 +1152,15 @@ check_internet_uses_zone() {
   fi
 }
 
-# check_parent NAME: Cognito refuses a name for login pages until the name above it has an A
-# record. No other name needs one.
+# check_parent NAME NAMES: Cognito refuses a name for login pages until the name above it has an A
+# record. NAMES, with a space between two, are those of which that is so. One that is right under a
+# site of the same dns-zone is not in it, as the deployment makes the site's record first.
 check_parent() {
   local parent=${1#*.}
+  case " $2 " in
+    *" $1 "*) ;;
+    *) return 0 ;;
+  esac
   ask_dns "$parent" A
   if [ "$DNS_ASKED" = no ]; then
     log "  warning: cannot ask the internet whether $parent has an A record. Cognito refuses $1 without one."
@@ -1222,7 +1229,7 @@ def split_list: split(",") | map(select(. != ""));
 ($kept | split_list) as $kept
 | ($arns | split_list) as $arns
 | ($ids | split_list) as $ids
-| {DnsZoneArns: $arns, DnsZoneIds: $ids, DnsNames: $kept, DnsProofNames: ($kept | map("_*." + .)), CertificateNames: ($kept + ($far | split_list))} as $more
+| {DnsZoneArns: $arns, DnsZoneIds: $ids, DnsNames: $kept, DnsProofNames: ($kept | map("_????????????????????????????????." + .)), CertificateNames: ($kept + ($far | split_list))} as $more
 | map(.ParameterKey as $k | if ($more[$k] // []) == [] then . else
     .ParameterValue |= (split(",") | map(select(IN("none", "none.invalid", "_none.none.invalid") or endswith(":hostedzone/NONE") | not)) + $more[$k] | unique | join(",")) end)'
 
@@ -1245,23 +1252,22 @@ names_of() {
 # their ids in the stack's parameters, shows what the roles may do with them, and asks if that is
 # not what the stack has. It changes nothing.
 check_names() {
-  local region=$1 env=$2 stack=$3 rows zone type domain id read_role write_role names name have='[]' changes new gone arns='' ids='' kept='' far='' leaving deployed_zones partition logins file=$PARAMS_DIR/roles-$2.json
+  local region=$1 env=$2 stack=$3 rows zone type domain id read_role write_role names needy name have='[]' changes new gone arns='' ids='' kept='' far='' leaving deployed_zones partition file=$PARAMS_DIR/roles-$2.json
   if [ "$STACK_STATE" = present ]; then
     have=$(aws cloudformation describe-stacks --region "$region" --stack-name "$stack" --query 'Stacks[0].Parameters' --output json) ||
       die "cannot read the parameters of stack $stack in $region"
     printf '%s' "$have" | jq -e 'type == "array" or . == null' >/dev/null 2>&1 || die "unexpected output from the AWS CLI for the parameters of stack $stack"
     [ "$have" != null ] || have='[]'
   fi
-  rows=$(jq -r --arg e "$env" '.environments[$e].dns_zones // {} | to_entries[] | select(.value.type != "none") | [.key, .value.type, .value.domain, .value.zone_id, .value.read_role, .value.write_role, ([.value.names[]] | sort | join(" "))] | map(if . == "" then "-" else . end) | @tsv' "$DEPLOYMENT_JSON") ||
+  rows=$(jq -r --arg e "$env" '.environments[$e].dns_zones // {} | to_entries[] | select(.value.type != "none") | [.key, .value.type, .value.domain, .value.zone_id, .value.read_role, .value.write_role, ([.value.names[]] | sort | join(" ")), (.value.need_address_above | join(" "))] | map(if . == "" then "-" else . end) | @tsv' "$DEPLOYMENT_JSON") ||
     die "cannot read the domain names of environment $env"
   case $region in
     us-gov-*) partition=aws-us-gov ;;
     cn-*) partition=aws-cn ;;
     *) partition=aws ;;
   esac
-  logins=$(names_of user-pool "$env")
   [ -z "$rows" ] || log "$stack: the domain names of environment $env"
-  while IFS=$'\t' read -r zone type domain id read_role write_role names <&3; do
+  while IFS=$'\t' read -r zone type domain id read_role write_role names needy <&3; do
     [ -n "$zone" ] || continue
     if [ "$names" = - ]; then
       names=
@@ -1286,10 +1292,7 @@ check_names() {
     fi
     for name in $names; do
       log "    name: $name"
-      case " $logins " in
-        *" $name "*) check_parent "$name" ;;
-        *) ;;
-      esac
+      check_parent "$name" "$needy"
       if [ "$type" = route53 ] && ! printf '%s' "$have" | jq -e --arg n "$name" 'any(.[]; .ParameterKey == "DnsNames" and (.ParameterValue | split(",") | index([$n])))' >/dev/null; then
         warn_of_record "$region" "$name"
       fi

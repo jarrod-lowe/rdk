@@ -47,7 +47,7 @@ func TestTheNamesOfAttributes(t *testing.T) {
 }
 
 func TestModuleCall(t *testing.T) {
-	in := map[string]any{"name": "main", "description": "d", "partition_key": "PK", "sort_key": "SK", "expiry": "ttl", "capacity_policy": "small", "deletion_protection": false}
+	in := map[string]any{"name": "main", "description": "d", "partition_key": "PK", "sort_key": "SK", "expiry": "ttl", "capacity_policy": "small", "backup_policy": "personal", "deletion_protection": false}
 	got, err := New().ModuleCall(in)
 	if want := map[string]any{"description": "d", "partition_key": "PK", "sort_key": "SK", "expiry": "ttl", "deletion_protection": false}; err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
@@ -65,22 +65,24 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, block, _ := strings.Cut(string(b), `variable "capacity" {`)
-	block, _, _ = strings.Cut(block, "\n}")
-	f, _ := New().Schema().Field(capacityField)
-	if n := strings.Count(block, "optional("); n != len(f.Entry) {
-		t.Errorf("the module takes %d settings, and an entry has %d", n, len(f.Entry))
-	}
-	for _, e := range f.Entry {
-		want := e.Name + ` *= optional\(string, "` + fmt.Sprint(e.RdkDefault) + `"\)`
-		if e.RdkDefault == nil {
-			want = e.Name + ` *= optional\(number\)`
+	for _, field := range []string{capacityField, backupField} {
+		f, _ := New().Schema().Field(field)
+		_, block, _ := strings.Cut(string(b), `variable "`+f.EntryBlock()+`" {`)
+		block, _, _ = strings.Cut(block, "\n}")
+		if n := strings.Count(block, "optional("); n == 0 || n != len(f.Entry) {
+			t.Errorf("the module takes %d settings for %s, and an entry has %d", n, field, len(f.Entry))
 		}
-		if !regexp.MustCompile(want).MatchString(block) {
-			t.Errorf("%s is not %v in the module", e.Name, e.RdkDefault)
+		for _, e := range f.Entry {
+			want := e.Name + ` *= optional\(string, "` + fmt.Sprint(e.RdkDefault) + `"\)`
+			if e.RdkDefault == nil {
+				want = e.Name + ` *= optional\(number\)`
+			}
+			if !regexp.MustCompile(want).MatchString(block) {
+				t.Errorf("%s is not %v in the module", e.Name, e.RdkDefault)
+			}
 		}
 	}
-	_, block, _ = strings.Cut(string(b), `variable "deletion_protection" {`)
+	_, block, _ := strings.Cut(string(b), `variable "deletion_protection" {`)
 	if block, _, _ = strings.Cut(block, "\n}"); !regexp.MustCompile(`default +=\s` + fmt.Sprint(defaultProtection)).MatchString(block) {
 		t.Errorf("deletion_protection is not %v in the module", defaultProtection)
 	}
