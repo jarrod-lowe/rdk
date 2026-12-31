@@ -79,6 +79,8 @@ connections:
     - name: app
 ```
 
+The bucket has been a connection since later on 31 December 2026, `site-files: [{}]`, and `bucket` is refused. See `2026-12-30-cdn-design.md`.
+
 Nothing is new in the deployment file. For the bare domain, the zone's entry there gives the full name:
 
 ```yaml

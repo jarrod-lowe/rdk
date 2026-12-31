@@ -56,8 +56,12 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			files["rdk/index-mail.yaml"] += "delay_policy: settle\n"
 			continue
 		}
-		if text == "connections:\n  public: [{ name: app }]\n" { // the site's name
-			files["rdk/site.yaml"] += text
+		if strings.HasPrefix(text, "connections:\n  site-files:") { // the site's bucket, and its name
+			const bucket = "connections:\n  site-files:\n    - {}\n"
+			if !strings.Contains(files["rdk/site.yaml"], bucket) || !strings.Contains(text, "[{ name: app }]") {
+				t.Fatal("the example of a site's name does not fit that of the site")
+			}
+			files["rdk/site.yaml"] = strings.Replace(files["rdk/site.yaml"], bucket, text, 1)
 			continue
 		}
 		if strings.HasPrefix(text, "lock:\n") {
