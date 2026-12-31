@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B52**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B53**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -1020,3 +1020,31 @@ in R32 waits for it. The user agreed to make it an item of its own (2027-01-01).
 - What happens to a store that exists already. Old files in a bucket keep the key that they were written with.
 - Whether logs, and the bucket for Terraform's state ([secrets in Terraform's state](#b38-secrets-in-terraforms-state)), are included.
 - How another project that reads a store, or sends to a queue, gets to use the key.
+
+## B52: Settings for logs and traces
+
+**Why.** rdk makes logs and traces by itself, and no definition stands for them. So there is no place for anything that a project wants to say about them. The one setting
+that exists is how long logs are kept (`log_retention_days`), and only for functions and APIs. The numbers of a CDN and the relay of a table's events keep their logs for
+30 days, whatever anyone wants. A function's traces are always on, with no setting. The user found this gap (2027-01-01) while data classification was being discussed (R32 of jmail-core's requirements): logs and
+traces hold data too, and nothing can say of which class.
+
+**What it does.** Logs and traces get a place of their own for settings, with a default from a policy as everything else has. What would go there:
+
+- **What they may hold:** their data classification, and the statement that somebody checked it.
+- **How long they are kept,** for every kind that has logs.
+- **How much is recorded:** the least level of a log line, and which share of the calls is traced.
+- **Hiding personal data** as logs arrive, which CloudWatch can do.
+- **An encryption key** of the project's own ([B51](#b51-encryption-keys-of-the-projects-own)).
+- **Where they go,** if a project wants them somewhere other than CloudWatch and X-Ray.
+
+**What it touches.** Every kind that makes a log group or sends traces, and `rdk explain`, the README and the connection graph, which do not show them as places where
+data goes. The code that rdk makes for a function, for levels and sampling. The deploy roles, for each new setting in AWS.
+
+**Open questions.**
+
+- What the place is: a block in each definition, such as `logs:` on a function, a kind of its own, or only a policy.
+- Whether one setting holds for a whole project, with exceptions for single resources.
+- Whether `log_retention_days` moves there. That would change definitions and policies that exist.
+- Whether R32 needs all of this first, or only the place for a classification.
+- Whether [the schema for traces](#b12-a-schema-for-traces-across-a-repository) belongs to the same place. It says which fields there may be, and this says how they are kept.
+- What to do for logs that rdk cannot set, such as those of raw Terraform.
