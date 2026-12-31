@@ -91,7 +91,8 @@ export const standIn = (address, token, { now = Date.now, say = console.log } = 
   const tokensFor = (login) => {
     const refresh = `rdk-refresh-${randomBytes(24).toString("base64url")}`;
     sessions.set(refresh, { login, until: Infinity });
-    // Without a signature, as only Cognito has the key. A test login has no such token.
+    // A test login has no such token, so this is made up, in the form of Cognito's: libraries for logins
+    // refuse another. Only Cognito has the key, so an app that checks the signature refuses it still.
     const id = {
       iss: real.iss,
       sub: real.sub,
@@ -104,7 +105,7 @@ export const standIn = (address, token, { now = Date.now, say = console.log } = 
       ...(login.nonce && { nonce: login.nonce }),
     };
     return {
-      ...(login.openid && { id_token: `${part({ alg: "none", typ: "JWT" })}.${part(id)}.` }),
+      ...(login.openid && { id_token: `${part({ kid: "made-up-by-rdk", alg: "RS256" })}.${part(id)}.${randomBytes(256).toString("base64url")}` }),
       access_token: token,
       refresh_token: refresh,
       token_type: "Bearer",

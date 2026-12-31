@@ -1925,7 +1925,7 @@ test("my threads are there", async ({ page, login }) => {
 - **The app has to log in with a code and PKCE** (S256), as Cognito asks of an app without a secret. rdk checks what Cognito would. If it refuses something, the log says what.
 - **The access token is that of the test login.** It has its scopes, whatever the app asks for, and belongs to an app and not to a person. The API gets the same `Login` as from
   [the other tests](#let-the-tests-log-in).
-- **The ID token has no signature,** and no name or email address. An app that checks the signature cannot be tested in this way.
+- **The ID token is made up by rdk.** It looks like Cognito's, so the usual login libraries take it, but its signature proves nothing. It has no name or email address. An app that checks the signature refuses it, and cannot be tested in this way.
 - **These are not tested:** Cognito's own pages, passkeys, and whether the app's `return_to` and `log_out_to` are right. Look at those yourself after a change.
 - **A test that asks for `login` is skipped where test logins are off,** as in production by default. The others run.
 - **The token is in the container for the tests, and good for 15 minutes.** The AWS login that gets it is not in there. rdk takes the token out of all that comes out of the container. Print it nowhere all the
