@@ -1956,12 +1956,13 @@ environments:
 | Type | What it is | What it needs |
 | --- | --- | --- |
 | `route53` | A public zone of Route 53 in the environment's own account | `domain`. `zone_id` too, if the account has several zones of that name |
+| `managed` | A public zone of Route 53 that [`bootstrap.sh` makes](#let-rdk-make-the-zone) in the environment's own account | `domain`, which is the zone's name |
 | `by-role` | A zone of Route 53 that is reached through two roles, usually in another account | `domain`, `read_role` and `write_role`. `zone_id` too, if you made the roles yourself |
 | `none` | No domain. AWS's own address stays, and `rdk apply` says so each time | Nothing |
 
 - **The full name** is the name, a dot, and the domain: here `login.test.example.com` and `login.example.com`. For one that
   does not fit, add `names: { login: signin.example.com }` to the zone's entry.
-- **rdk makes the certificate, the record that proves it, and the address record.** It never makes, changes or deletes the zone.
+- **rdk makes the certificate, the record that proves it, and the address record.** It never changes or deletes the zone, and makes one only for the type `managed`.
 - **The name above needs an address record first.** Cognito refuses `login.example.com` until `example.com` has an A record. If
   [a site of the project](#give-the-site-a-name-of-your-own) has that name, from the same `dns-zone`, the deployment makes its record first. Otherwise add one yourself.
 - **Choose the name before people have passkeys.** A passkey made at one address does not work at another. Cognito's address goes
@@ -1977,6 +1978,27 @@ environments:
   again to drop the old name. While the pool has deletion protection the pipeline stops such a change, as people's passkeys go with the name.
 - **To remove a zone,** first remove the connections to it, and deploy. Then remove its definition, and its entries in the deployment
   file. The other order fails, as Terraform needs the zone to delete the records in it. The type can become `none` only after the connections are gone too.
+
+### Let rdk make the zone
+
+If an environment's domain has no zone yet, let `bootstrap.sh` make it in that environment's account. In the environment's
+`dns_zones`, write `public: { type: managed, domain: test.example.com }`.
+
+1. **An administrator runs `bootstrap.sh`.** It shows the zone, asks, makes it, and prints four name servers.
+2. **Someone connects it.** Whoever has the zone of `example.com` adds an NS record there for `test.example.com`, with those servers. If you registered the
+   domain itself, set its name servers at the registrar. rdk can't do this step. It usually takes minutes, and can take 48 hours.
+3. **Deploy.** Until the zone is connected, a plan warns, and a deployment that would make a certificate stops before it changes anything. `bootstrap.sh` prints
+   the servers again each time.
+
+- **Look first for what is in use.** Once the zone is connected, the internet no longer finds records at or below `test.example.com` in the zone above, such as those for email.
+- **It costs US$0.50 a month,** and nothing if it is deleted within 12 hours. The whole month is charged at once.
+- **Environments share it** if they are in one account and have the same `domain`. Give the names that would be the same full names of their own, with `names`.
+- **For a domain inside it, use `route53`:** `{ type: route53, domain: dev.test.example.com }` finds the zone of `test.example.com`, and needs no other NS record.
+- **rdk never takes over a zone.** If there is one of that name that it didn't make, `bootstrap.sh` stops. Find out whose it is. To use it on purpose, also from another project, write `route53`.
+- **rdk never deletes a zone.** It stays if you take away the definition, choose another domain, or delete its CloudFormation stack. `bootstrap.sh` lists the ones that
+  this project no longer uses. Before a person deletes one, the NS record above it has to go, or somebody else may be able to take over the name.
+- **Its tags** are `rdk:project` and `rdk:zone-stack`, the stack that made it. It has no `rdk:environment`, as several can share it. `bootstrap.sh` puts these two right if somebody changed them,
+  and leaves your own tags alone.
 
 ### What each app has to do
 

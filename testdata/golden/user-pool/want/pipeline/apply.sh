@@ -61,7 +61,7 @@ terraform_advice=apply run_terraform -chdir="$tf" plan -input=false -no-color -l
 terraform -chdir="$tf" show -json "$plan" >"$plan_json"
 # All three, so that one run says all that is wrong.
 stopped=0
-"$here/check-records.sh" "$name" "$plan_json" "$deployment_vars" || stopped=1
+"$here/check-records.sh" "$name" "$plan_json" "$deployment_vars" apply || stopped=1
 "$here/check-dashboards.sh" "$name" "$plan_json" || stopped=1
 "$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
 [ "$stopped" -eq 0 ] || exit 1

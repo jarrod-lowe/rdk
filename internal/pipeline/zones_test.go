@@ -269,7 +269,7 @@ func TestLeavingNamesInsideEachOther(t *testing.T) {
 func TestMalformedZonesAreRefused(t *testing.T) {
 	t.Parallel()
 	for n, change := range map[string]func(*depZone){
-		"type": func(z *depZone) { z.Type = "managed" }, "zone id": func(z *depZone) { z.ZoneID = "Z1/x" },
+		"type": func(z *depZone) { z.Type = "by-hand" }, "zone id": func(z *depZone) { z.ZoneID = "Z1/x" },
 		"domain": func(z *depZone) { z.Domain = "*.example.net" }, "a wildcard": func(z *depZone) { z.Names = map[string]string{"n": "*.example.net"} },
 		"role": func(z *depZone) { z.ReadRole = "arn:aws:iam::333333333333:role/*" }, "no role": func(z *depZone) { z.WriteRole = "" },
 		"one role": func(z *depZone) { z.WriteRole = z.ReadRole }, "no names": func(z *depZone) { z.Names = nil },
@@ -460,6 +460,7 @@ func TestCheckRecords(t *testing.T) {
 			s.setZones(map[string]depZone{"main": zone})
 			s.setNames(nil)
 			s.set("FAKE_RECORDS="+s.write("records.json", c.records), "FAKE_PLAN_JSON="+s.write("p.json", planOf(c.plan...)))
+			s.connected("example.com", "ns-1.example.org ns-2.example.org")
 			code, out := s.run("apply.sh", "dev")
 			if (code != 0) != c.stops {
 				t.Fatalf("exit %d:\n%s", code, out)
@@ -481,10 +482,86 @@ func TestCheckRecordsLooksForAProofWhereProofsAre(t *testing.T) {
 	s.setZones(map[string]depZone{"main": ownZone("Z0123", "example.com", signIn)})
 	s.set("FAKE_RECORDS="+s.write("records.json", recordsDoc()), "FAKE_PLAN_JSON="+s.write("p.json", planOf(
 		change("module.people.aws_acm_certificate.name", "aws_acm_certificate", nil, map[string]any{"domain_name": "example.com"}, "create"))))
+	s.connected("example.com", "ns-1.example.org ns-2.example.org")
 	if code, out := s.run("plan.sh", "dev"); code != 0 || strings.Contains(out, "::") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	mustContain(t, "calls", s.log(), "--hosted-zone-id Z0123 --start-record-name _.example.com ")
+}
+
+// connected makes the fake aws have the zone, and the zone above it name these servers for it.
+func (s *sandbox) connected(zone, servers string) {
+	s.set("FAKE_ZONE="+zone, "FAKE_NS="+s.write("ns", "com ns.nic.example\n"+zone+" "+servers+"\n"))
+}
+
+// AWS proves no certificate in a zone that the internet does not use, and Terraform waits half an hour
+// for it. So a plan warns, and a deployment stops.
+func TestCheckRecordsLooksWhetherTheZoneIsConnected(t *testing.T) {
+	t.Parallel()
+	const cert, waits, isnt = "aws_acm_certificate", "aws_acm_certificate_validation", "example.com isn't connected yet"
+	named := map[string]any{"domain_name": signIn}
+	makes := []string{change("module.people."+cert+".name[0]", cert, nil, named, "create"), change("module.people."+waits+".name[0]", waits, nil, map[string]any{}, "create")}
+	managed := ownZone("Z0123", signIn)
+	managed.Type = "managed"
+	outside := ownZone("Z0123", "login.example.net") // of another definition, and not in the plan
+	for n, c := range map[string]struct {
+		zone    depZone
+		plan    []string
+		servers string // what the zone above has; - is that nobody answers
+		noZone  bool
+		stops   bool
+		want    []string
+		not     []string
+	}{
+		"connected":             {zone: managed, plan: makes, servers: "ns-1.example.org ns-2.example.org", not: []string{"::"}},
+		"one of its servers":    {zone: managed, plan: makes, servers: "ns-2.example.org ns-9.example.org", not: []string{"::"}},
+		"not connected":         {zone: managed, plan: makes, stops: true, want: []string{isnt, "add an NS record for example.com", "ns-1.example.org ns-2.example.org"}, not: []string{"other servers"}},
+		"another zone in use":   {zone: managed, plan: makes, servers: "ns-8.example.org", stops: true, want: []string{isnt, "other servers for it now: ns-8.example.org", "Find out what is in that zone"}},
+		"route53 too":           {zone: ownZone("Z0123", signIn), plan: makes, stops: true, want: []string{isnt}},
+		"by role, not looked":   {zone: farZone("Z0123", signIn), plan: makes, not: []string{isnt}},
+		"it waits since before": {zone: managed, plan: []string{change("module.people."+cert+".name[0]", cert, named, named, "no-op"), makes[1]}, stops: true, want: []string{isnt}},
+		"proved long ago":       {zone: managed, plan: []string{change("module.people."+cert+".name[0]", cert, named, named, "no-op")}, not: []string{"::"}},
+		"another module's":      {zone: managed, plan: []string{change("module.people."+cert+".name[0]", cert, named, named, "no-op"), change("module.other."+waits+".x", waits, nil, map[string]any{}, "create")}, not: []string{"::"}},
+		"a name elsewhere":      {zone: outside, plan: makes, not: []string{"::"}},
+		"nobody answers":        {zone: managed, plan: makes, servers: "-", want: []string{"::warning::nobody could say", "NS record for example.com, with: ns-1.example.org ns-2.example.org"}},
+		"the zone is not read":  {zone: managed, plan: makes, noZone: true, want: []string{"::warning::cannot read the name servers of the zone Z0123"}, not: []string{"AccessDenied"}},
+	} {
+		for _, script := range []string{"plan.sh", "apply.sh"} {
+			t.Run(n+", "+script, func(t *testing.T) {
+				t.Parallel()
+				s := newSandbox(t, sample())
+				s.setZones(map[string]depZone{"main": c.zone})
+				s.set("FAKE_RECORDS="+s.write("records.json", recordsDoc()), "FAKE_PLAN_JSON="+s.write("p.json", planOf(c.plan...)))
+				if c.servers == "" {
+					s.connected("example.com", "")
+					s.set("FAKE_NS=" + s.write("ns", "com ns.nic.example\n"))
+				} else if c.servers != "-" {
+					s.connected("example.com", c.servers)
+				} else {
+					s.set("FAKE_ZONE=example.com")
+				}
+				if c.noZone {
+					s.set("FAKE_ZONE=")
+				}
+				code, out := s.run(script, "dev")
+				if stops := c.stops && script == "apply.sh"; (code != 0) != stops {
+					t.Fatalf("exit %d:\n%s", code, out)
+				}
+				mustContain(t, "output", out, c.want...)
+				mustNotContain(t, "output", out, append(c.not, "jq:")...)
+				switch {
+				case c.stops && script == "apply.sh":
+					mustContain(t, "output", out, "::error::", "Nothing has been changed. Then run this deployment again.")
+					mustNotContain(t, "calls", s.log(), "terraform apply")
+				case c.stops:
+					mustContain(t, "output", out, "::warning::", "The deployment of dev stops until then")
+				}
+				if c.zone.Type == "managed" && len(c.plan) == 2 && c.servers != "-" && !c.noZone && c.stops {
+					mustContain(t, "calls", s.log(), "+norecurse +time=3 +tries=1 @ns.nic.example example.com. NS")
+				}
+			})
+		}
+	}
 }
 
 // A zone elsewhere is read with its role, and the plan's is the one that reads.

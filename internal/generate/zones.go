@@ -96,7 +96,7 @@ const zonesType = "dns_zones=map(object({type=string,zone_id=string,role=string,
 // missing only where no name needs it.
 func zonesValidation() map[string]any {
 	return map[string]any{
-		"condition": "${alltrue([for zone in values(var.deployment.dns_zones) : contains([\"route53\", \"by-role\", \"none\"], zone.type) && " +
+		"condition": "${alltrue([for zone in values(var.deployment.dns_zones) : contains([\"route53\", \"managed\", \"by-role\", \"none\"], zone.type) && " +
 			"(zone.type == \"by-role\" ? can(regex(\"^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=.@_/-]+$\", zone.role)) : zone.role == \"\") && " +
 			"(zone.type == \"none\" || length(zone.names) + length(zone.leaving) == 0 ? true : can(regex(\"^Z[A-Z0-9]+$\", zone.zone_id))) && " +
 			"alltrue([for name in concat(values(zone.names), zone.leaving) : zone.type != \"none\" && can(regex(\"^[a-z0-9-]+([.][a-z0-9-]+)+$\", name))])])}",

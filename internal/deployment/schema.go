@@ -19,6 +19,7 @@ const DefaultStateProfile = "standard"
 // The types of a zone (DD-55): how the pipeline reaches it.
 const (
 	ZoneRoute53 = bootstrap.ZoneRoute53
+	ZoneManaged = bootstrap.ZoneManaged
 	ZoneByRole  = bootstrap.ZoneByRole
 	ZoneNone    = bootstrap.ZoneNone
 )
@@ -141,10 +142,10 @@ func zoneField() *schema.Field {
 		Description: "One zone in this environment.",
 		Example:     "{ type: route53, domain: test.example.com }",
 		Fields: []schema.Field{
-			{Name: "type", Type: schema.StringType, Required: true, Choices: []string{ZoneRoute53, ZoneByRole, ZoneNone},
-				Description: "What the zone is. route53 is a Route 53 zone in the environment's own account, and by-role one that is reached through two roles, usually in another account. none is no domain: AWS's own addresses stay, and rdk apply says so each time.",
+			{Name: "type", Type: schema.StringType, Required: true, Choices: []string{ZoneRoute53, ZoneManaged, ZoneByRole, ZoneNone},
+				Description: "What the zone is. route53 is a Route 53 zone that is there in the environment's own account, managed one that bootstrap.sh makes there, and by-role one that is reached through two roles, usually in another account. none is no domain: AWS's own addresses stay, and rdk apply says so each time.",
 				Example:     ZoneRoute53},
-			domain("What the names end in: a name asked for as login is then login.<domain>. It is the zone's own name, or one inside it. The types route53 and by-role need it.", "test.example.com"),
+			domain("What the names end in: a name asked for as login is then login.<domain>. It is the zone's own name, or, but for managed, one inside it. The types route53, managed and by-role need it.", "test.example.com"),
 			{Name: "zone_id", Type: schema.StringType, Pattern: zoneIDPattern,
 				PatternHint: "the ID of a Route 53 hosted zone, such as Z0123456789ABCDEFGHIJ",
 				Description: "The zone's ID in Route 53. For route53 only if bootstrap.sh finds several zones. For by-role always, unless rdk's own template made the two roles.",

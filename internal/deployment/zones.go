@@ -148,6 +148,12 @@ func checkZones(f File, v View) []diag.Diagnostic {
 				if !ok || slices.ContainsFunc(zone.Uses[:i], func(o ViewName) bool { return o.Name == u.Name }) {
 					continue // rdk apply refuses two definitions that ask for one name, whatever the deployment
 				}
+				// The other types can have a domain that is inside their zone, so nothing here knows what is in that.
+				if z.Type == ZoneManaged && name != z.Domain && !strings.HasSuffix(name, "."+z.Domain) {
+					bad(diag.CodeDeploymentZoneSettings, at+".names."+u.Name, fmt.Sprintf("%s is not in %s, and a zone of the type managed has only names in its domain", name, z.Domain),
+						fmt.Sprintf("give a full name that ends in .%s, or use another dns-zone for this one", z.Domain))
+					continue
+				}
 				if u.MaxLength > 0 && len(name) > u.MaxLength {
 					bad(diag.CodeDomainNameTooLong, at, fmt.Sprintf("%s of %q would be %s, which has %d characters; the limit is %d", u.What, u.User, name, len(name), u.MaxLength),
 						fmt.Sprintf("give it a shorter one with names: { %s: <full name> }, or use a shorter domain", u.Name))
@@ -211,8 +217,8 @@ func zoneSettings(z DNSZone) []wrongSetting {
 		takes   []string // and the others that take it
 		example string
 	}{
-		{"domain", z.Domain != "", []string{ZoneRoute53, ZoneByRole}, nil, "example.com"},
-		{"names", len(z.Names) > 0, nil, []string{ZoneRoute53, ZoneByRole}, ""},
+		{"domain", z.Domain != "", []string{ZoneRoute53, ZoneManaged, ZoneByRole}, nil, "example.com"},
+		{"names", len(z.Names) > 0, nil, []string{ZoneRoute53, ZoneManaged, ZoneByRole}, ""},
 		{"read_role", z.ReadRole != "", []string{ZoneByRole}, nil, "arn:aws:iam::111122223333:role/dns-read"},
 		{"write_role", z.WriteRole != "", []string{ZoneByRole}, nil, "arn:aws:iam::111122223333:role/dns-write"},
 		{"zone_id", z.ZoneID != "", nil, []string{ZoneRoute53, ZoneByRole}, ""},
@@ -293,7 +299,7 @@ func (d Deployment) ZoneNotices(zones []ViewZone) []diag.Diagnostic {
 			}
 			out = append(out, diag.Diagnostic{Code: diag.CodeDeploymentZoneNone, File: d.File, Field: "environments." + envName + ".dns_zones." + name,
 				Summary: fmt.Sprintf("the environment %q has no domain for the zone %q (type: none): %s", envName, name, what),
-				Hint:    "nothing, if that is what you want; if not, choose the type route53 or by-role, with a domain"})
+				Hint:    "nothing, if that is what you want; if not, choose the type route53, managed or by-role, with a domain"})
 		}
 	}
 	return out

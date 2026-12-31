@@ -680,7 +680,7 @@ registry, which this lock file does not cover, so it refuses to initialise with
 `-lockfile=readonly`.
 
 This project has domains. Terraform needs the ID of each zone whose `zone_id` is empty in the
-deployment's JSON. For a zone of the type `route53` it is in the parameter `DnsZoneIds` of the roles
+deployment's JSON. For a zone of the type `route53` or `managed` it is in the parameter `DnsZoneIds` of the roles
 stack, and for `by-role` in the outputs of the stack that made its two roles. Put them in `zone_ids`,
 such as `main=Z0123456789`, with commas between them, or leave it empty. For `by-role`, your credentials
 have to be able to assume the `write_role`.

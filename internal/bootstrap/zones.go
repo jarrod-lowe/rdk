@@ -13,6 +13,9 @@ import (
 const (
 	// ZoneRoute53 is a Route 53 zone in the environment's own account, which bootstrap.sh finds.
 	ZoneRoute53 = "route53"
+	// ZoneManaged is one that bootstrap.sh makes there (DD-76). To the roles and to Terraform it is
+	// the same as ZoneRoute53.
+	ZoneManaged = "managed"
 	// ZoneByRole is one that is reached through two roles.
 	ZoneByRole = "by-role"
 	// ZoneNone is no domain: nothing is made.
@@ -69,7 +72,7 @@ func partition(region string) string {
 	return "aws"
 }
 
-// zoneParameters is the roles stack's parameters for the environment's zones. A route53 zone's
+// zoneParameters is the roles stack's parameters for the environment's zones. A zone's own
 // id is in them only if the deployment file has it: bootstrap.sh looks up the others, and
 // puts them in DnsZoneArns and DnsZoneIds. It and the pipeline work out the rest from the
 // deployment's JSON again, to compare.
@@ -78,7 +81,7 @@ func zoneParameters(e Environment) []parameter {
 	var arns, names, proofs, certificates, read, write, ids []string
 	for _, z := range e.Zones {
 		switch z.Type {
-		case ZoneRoute53:
+		case ZoneRoute53, ZoneManaged:
 			if len(z.Names) == 0 {
 				continue
 			}

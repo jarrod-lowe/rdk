@@ -226,6 +226,7 @@ printf '{"ETag": "x", "VersionId": "v%s+"}\n' "$(grep -c put-object "$AWS_CALLS"
 printf '{"Id": "%s:changeSet/%s/1", "StackId": "%s:stack/%s/1"}\n' "$at" "$stack" "$at" "$stack"`},
 		rule{match: "cloudformation describe-change-set", out: `["CREATE_COMPLETE", null]`},
 		rule{match: "cloudformation get-template", do: `jq -Rs '{TemplateBody: .}' "$AWS_SENT"`},
+		rule{match: "resourcegroupstaggingapi get-resources", out: `{"ResourceTagMappingList":[]}`},
 		// Unless a test says otherwise, no stack exists yet. Nor does the topic for alarms that
 		// older versions of rdk made.
 		rule{match: oldStack, err: missing, rc: 254},
@@ -297,7 +298,7 @@ func arms(rules []rule) string {
 // none, there is one that fails, so that a test never asks the internet.
 func writeDig(t *testing.T, bin string, dns map[string]string) {
 	t.Helper()
-	fake := "#!/bin/sh\n# dig +noall +comments +answer +time=3 +tries=2 NAME. TYPE\nname=$6 type=$7\ncase \"$name $type\" in\n"
+	fake := "#!/bin/sh\n# dig ... NAME. TYPE\nfor a in \"$@\"; do name=${type:-}; type=$a; done\ncase \"$name $type\" in\n"
 	for _, q := range slices.Sorted(maps.Keys(dns)) {
 		name, kind, _ := strings.Cut(q, " ")
 		status, lines := "NOERROR", ""

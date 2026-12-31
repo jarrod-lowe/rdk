@@ -9,7 +9,7 @@
 | Part | What |
 | --- | --- |
 | 1 | `dns-zone` with the types `route53`, `by-role` and `none`, for login pages |
-| 2 | `managed` zones, which `bootstrap.sh` makes |
+| 2 | [`managed` zones](2026-12-31-managed-zones-design.md), which `bootstrap.sh` makes (DD-76) |
 | 3 | [Names for HTTP APIs](2026-12-30-api-names-design.md) (DD-69) |
 | Later | `by-hand` (rdk lists the records and waits), a script of the project's, NS and DNSSEC records in a parent zone, moving a zone, CDNs |
 

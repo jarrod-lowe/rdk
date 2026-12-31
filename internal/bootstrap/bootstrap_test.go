@@ -613,6 +613,7 @@ func TestScriptShape(t *testing.T) {
 	}
 	// No data at all: the account's number, regions and the repository come
 	// from the deployment's JSON when the script runs.
+	text = strings.Replace(text, "local region=us-east-1 ", "", 1) // where AWS keeps the tags of Route 53
 	for _, data := range []string{"111111111111", "222222222222", "ap-southeast-2", "us-east-1", "Acme-Org", "1508062318", "41766555", "rdk-terraform-state"} {
 		if strings.Contains(text, data) {
 			t.Errorf("the script holds %q, which is deployment data", data)

@@ -847,7 +847,7 @@ func deploySection(envs []naming.Environment, testLoginPools []string, zones boo
 	zoneIDs, zonesArg, zonesField := "", "", ""
 	if zones {
 		b.WriteString("This project has domains. Terraform needs the ID of each zone whose `zone_id` is empty in the\n")
-		b.WriteString("deployment's JSON. For a zone of the type `route53` it is in the parameter `DnsZoneIds` of the roles\n")
+		b.WriteString("deployment's JSON. For a zone of the type `route53` or `managed` it is in the parameter `DnsZoneIds` of the roles\n")
 		b.WriteString("stack, and for `by-role` in the outputs of the stack that made its two roles. Put them in `zone_ids`,\n")
 		b.WriteString("such as `main=Z0123456789`, with commas between them, or leave it empty. For `by-role`, your credentials\n")
 		b.WriteString("have to be able to assume the `write_role`.\n\n")

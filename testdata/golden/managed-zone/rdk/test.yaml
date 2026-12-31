@@ -1,0 +1,5 @@
+kind: environment
+name: test
+description: Where a release is tried first
+type: stage
+account: workloads-dev
