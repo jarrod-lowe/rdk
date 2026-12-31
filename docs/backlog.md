@@ -19,13 +19,14 @@ break: DD-7's mandates. Section 3 of `docs/superpowers/specs/2026-12-27-policies
 
 ## B2: ISO-partition regions
 
-**Why.** The environment `region` pattern (`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
+**Why.** The deployment file's `region` pattern (`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
 rejects the ISO partitions' codes (`us-iso-east-1`, `us-isob-east-1`,
 `eu-isoe-west-1`). They are out of scope while rdk targets the standard and
 GovCloud partitions.
 
-**What it touches.** The pattern in the environment kind, and the partition
-prefixes in value lengths (`arn:aws-iso:s3:::` and similar). Widen both
+**What it touches.** The pattern in `internal/deployment/schema.go`, and its copy for AI models
+(`internal/kind/aimodel`); the partition prefixes in value lengths (`arn:aws-iso:s3:::` and similar), which
+several kinds have now; and the lists of partitions in the bootstrap's scripts. Widen all of them
 together if and when ISO support is wanted. A code longer than 14 characters
 also needs `naming.MaxRegionLength` raised, which shortens every account-local
 bucket's room for a name.
@@ -33,8 +34,8 @@ bucket's room for a name.
 ## B3: Narrow the GitHub deploy roles to what each repo uses
 
 **Why.** The apply role is held to its own tagged resources (DD-21, DD-22), but has
-every Lambda, CloudWatch Logs and S3 action on them, the same for every
-repository. rdk knows
+every Lambda, CloudWatch Logs and S3 action on them, and a list of actions for each other kind, the same
+for every repository. rdk knows
 which kinds a repo uses, so it could generate roles that allow only the actions
 those kinds' modules need.
 
@@ -43,14 +44,15 @@ repository uses. This is separate from raw Terraform (the user's decision, 2026-
 DD-23), which it was once tied to. A raw definition can declare extra permissions now, which had to come
 first, so that the escape hatch is never blocked by a role that cannot deploy it.
 
-**What is left to gain.** Little: a service without a kind is refused already (DD-21).
+**What is left to gain.** A service without a kind is refused already (DD-21).
 What remains is limiting `lambda:*`, `logs:*` and `s3:*` on resources that carry the
-project's names and tags. It costs policy size, a provider upgrade can need a new action
+project's names and tags, and leaving out the lists for kinds that a repository does not have. There are more of
+those with each new kind. It costs policy size, a provider upgrade can need a new action
 and break a deploy, and each first use of a kind would need another bootstrap. The part
 most worth having is a repository with no buckets losing `s3:*`.
 
 Reading is done: `ReadOnlyAccess` is gone, and what is stored in the account cannot be read (DD-34). Left there:
-the roles read the settings of all four of rdk's services, whichever kinds a repository has, which is little.
+the roles read the settings of every service that rdk has a kind for, whichever kinds a repository has. They were four, and are many more now.
 
 **What it touches.** The roles stack's template (bootstrap is CloudFormation),
 the permissions boundary in it included, which likewise allows what any kind
@@ -68,15 +70,15 @@ names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websi
 and `EventsPolicy` what event buses (DD-64), the backups of tables (DD-75) and schedules (DD-70) need, with 3,238. The inline policies have 9,568 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
-`ApiTags` and `LogsOfStages`, about 860 characters), which are still inline. A new managed policy has its ARN in
+`ApiTags`, `LogsOfStages` and `CreateApiNames`, about 1,190 characters), which are still inline. A new managed policy has its ARN in
 `KeepRdk`, as these three have.
 
 ## B5: Resource name prefixes from the naming policy
 
 **Why.** The naming policy decides every name, and the IAM path of roles, but the
 permissions in the roles stack are written for the default policy's prefixes:
-`<project>-<env>-` for functions, buckets and roles, and `/<project>/<env>/` for
-log groups. So `rdk apply` refuses a policy whose names do not begin with them
+`<project>-<env>-` for functions, buckets, roles, tables, queues, secrets, alarms and vector buckets, and
+`/<project>/<env>/` for log groups. So `rdk apply` refuses a policy whose names do not begin with them
 (`internal`), and such a policy cannot be used at all.
 
 **What it touches.** The naming policy (it would answer with a prefix, as it does
@@ -106,9 +108,6 @@ Separating per-deployment data from the shared definitions is done (DD-19; spec:
   share one AWS account. Until then `deployment-account-shared` refuses it.
 - **Option D**, deployment values that reference GitHub variables, for anyone who
   wants account numbers out of git. It would sit on top of the deployment file.
-- **A region override** in the definitions, for a kind that needs a fixed region
-  (a CloudFront certificate in `us-east-1` is the kind's own requirement, not the
-  environment's); it is not needed until such a kind exists.
 - **Hosts other than github.com.** GitHub Enterprise Server's OIDC issuer differs
   from the account stack's provider, `gitremote` recognises only github.com and
   `gh` needs the host; `rdk apply` refuses such a file with
@@ -152,9 +151,8 @@ intends to add more documentation fields, like `description`, to every kind.
 prevent") has each edge record its type, which way data goes and who holds the
 permission. The generated README, which lists connections today. Every kind's schema, for the
 new fields. They must be optional, so that existing files stay valid; an older rdk
-refuses a file that has them (`unknown-field`). `description` is required already on
-`lambda`, `s3-bucket`, `environment` and, in that design, raw definitions with their outputs and `access`
-profiles. The `config` file has none.
+refuses a file that has them (`unknown-field`). Every kind of definition has a `description` already, raw definitions with
+their outputs and `access` profiles included. The `config` file has none.
 
 **Open questions.**
 
@@ -164,7 +162,7 @@ profiles. The `config` file has none.
 - A Lambda's `description` is sent to AWS and may have 256 characters, and a bucket's
   becomes a tag. Longer text needs its own field, or a change to it is a deployment.
 - How to show the public and third parties, which have no definition. A kind that
-  creates nothing is one way.
+  creates nothing is one way, as `external-api` and `external-user-pool` are for other projects.
 - What to draw for a reference with no connection, and for a raw module's inside, which
   rdk cannot see.
 - One diagram, or several, once there are many resources.
@@ -182,7 +180,8 @@ for, its fields with their defaults and examples, what it can connect to, and wh
 kind's own schema, so it always matches the version of rdk that prints it, and needs no network. The name is provisional.
 
 **What it touches.** A new command, and every kind's schema, which has the text for each field already. That text was written for error
-messages, so it has to be read again as a guide. What a kind offers to others, and which policies it takes, are outside its schema.
+messages, so it has to be read again as a guide. The settings of its policies and connections are in the schema too. Whether all that a kind offers to
+others is there has to be checked.
 DD-13's other aids that are not built come from the same source: a commented starter file, a reference for people, a list of the
 kinds, a JSON Schema for editors, and a check that generates nothing.
 
@@ -202,7 +201,7 @@ kinds, a JSON Schema for editors, and a check that generates nothing.
 ## B11: `rdk cost`: what a project will cost
 
 **Why.** A policy can choose something that is paid for every hour, used or not, and nothing in the definitions says so.
-An example policy for the planned DynamoDB table gave `prod` provisioned capacity, at about US$38 a month, and that was found
+An example policy for a DynamoDB table gave `prod` provisioned capacity, at about US$38 a month, and that was found
 only because someone worked it out by hand. DD-9 leaves the same gap: every environment has every resource, and some cost
 money while idle. A cost should never be a surprise.
 
@@ -214,7 +213,7 @@ money while idle. A cost should never be a surprise.
 
 **What it touches.** Every kind, which would have to say what it is charged for, with its policies applied, as `rdk explain`
 shows them. A source of AWS's prices, by region. `rdk apply` stays offline and does not change; a warning there about one costly
-setting, as is planned for a provisioned table, is separate.
+setting, as there is for a provisioned table (`table-provisioned`), is separate.
 
 **Open questions.**
 
@@ -250,7 +249,7 @@ permitted without being listed.
 
 ## B13: A place for a project's own libraries
 
-**Why.** rdk says where a function's code goes (`handlers/`), and tests of what was deployed (`deploy-tests/`), but not
+**Why.** rdk says where a function's code goes (`handlers/`), and where web apps, tests, hooks and custom Terraform go, but not
 where to put code that several of them share. So each project makes up a place, or several, and shared code ends up all over
 the repository. `handlers/` is the wrong place for it: `rdk apply` takes a directory there without a definition for the code
 of a function that was removed, and warns of it (`orphaned-handler`).
@@ -302,7 +301,7 @@ get it wrong or leave it out, and a change of place means a change in all of the
 **What it does.** A policy says where alarms go. An organisation sets it once, and every repository that takes its policies follows.
 
 **What it touches.** `alarm_topic` in the deployment file (DD-58), which each repository has to set for itself: rdk makes no topic to fall back on, and `rdk apply` stops
-without one. A place from a policy would do instead. It waits for the external policies above, as a
+without one if something has alarms that send. A place from a policy would do instead. It waits for the external policies above, as a
 policy that each repository has to copy would not solve this.
 
 **Open questions.**
@@ -331,6 +330,7 @@ CDN may not read its bucket, that is a 403. So one of these tests should visit t
 **Open questions.**
 
 - Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
+  `browser-tests` (DD-63) opens a site in Chromium, also in a GitHub job, and could be the visit to a site.
 - What runs them: a function on a schedule (DD-70), or CloudWatch Synthetics, which charges for each run and calls its tests canaries.
   That is another thing from the canary deployments below.
 - Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
@@ -354,11 +354,11 @@ for functions.
 offers differs:
 
 - **Functions:** Lambda can split calls between two published versions behind an alias. Everything calls the latest code
-  today, so all that calls a function would have to call the alias: APIs, later queues and schedules, the permissions for each,
+  today, so all that calls a function would have to call the alias: APIs, queues, schedules and live updates, the permissions for each,
   and raw Terraform that is given a function's ARN.
 - **HTTP APIs:** routes, their checks of the caller and their settings change at once. API Gateway's own canary releases are
   for REST APIs only, and rdk makes HTTP APIs. It would take two APIs, or two stages, and something in front that splits the calls.
-- **Web sites,** if rdk gets a kind for them: CloudFront can send a share of the visitors to a second, staging distribution.
+- **Web sites** (`kind: cdn`): CloudFront can send a share of the visitors to a second, staging distribution.
 - **Queues, schedules and events:** nothing splits these by itself, except through the alias of the function that they call.
 - **Tables, buckets and user pools:** there is one, and it holds data. It cannot be split, so a change has to suit the old and
   the new code together.
@@ -485,9 +485,10 @@ comes as a kind. Another Terraform provider in a module (`archive`, `random`) is
 
 ## B21: Published addresses: what is left
 
-A project publishes the addresses of its APIs, queues, user pools and own modules, and others read them (DD-43). Not done:
+A project publishes the addresses of its APIs, queues, user pools, CDNs, live updates and own modules, and others read them (DD-43). Not done:
 
-- **A test in AWS**, with two projects that each have `test` and `prod`.
+- **A test in AWS of `external-addresses`**, and of the address of a queue or a module. Two projects with two environments each were tested for an API
+  (DD-48) and for a test login (DD-63).
 - **An `event-bus` as a target.** There is one since DD-64, and it publishes nothing yet. It joins by saying what it can publish (`kind.AddressSource`).
 - **Projects in different AWS accounts.** Parameter Store can share only parameters that cost money.
 - **Who reads an address** is not known, so nothing warns before one is taken away that another project uses.
@@ -498,7 +499,8 @@ A project publishes the addresses of its APIs, queues, user pools and own module
 
 **Why.** A raw module can make an IAM role, and the apply role can hold it only to the path, the names and the
 boundary. IAM has no condition on who may use a role that is being made. So a merged module can let another AWS account
-use one, and with it do whatever the boundary allows: today, read and write the objects in the project's buckets. The
+use one, and with it do whatever the boundary allows: today, read and write the objects in the project's buckets and the rows of its tables, read its
+secrets, start its functions, send to its queues, and more with each new kind. The
 review of the pull request is what guards this.
 
 **What could be done:** a warning in the plan of a role whose trust names another account, or everyone. The pipeline
@@ -562,8 +564,8 @@ For a queue in custom Terraform, or a change to the kind:
 
 `kind: dns-zone` (DD-55, DD-66) gives a user pool, a CDN or an API a name of its own. Not done:
 
-- **A live test in AWS.** It has to show whether a pool takes the name for its passkeys before the custom domain exists, whether the certificate in
-  `us-east-1` gets the project's tags, and how long Cognito holds an old certificate.
+- **What the live test left out:** a pipeline in GitHub, a login with a passkey, `dns-roles.sh` a second time after a name has gone, and CloudTrail in the
+  zone's account.
 - **`managed` zones (part 2)**, which `bootstrap.sh` makes.
 - **More for the names of APIs.** They have [a list of their own](#b28-names-for-apis-what-is-left) below.
 - **Taking a name off a CDN without a failed deployment.** AWS holds the certificate for longer than the 20 minutes that Terraform's provider waits, so this waits for
@@ -584,7 +586,7 @@ An `http-api` can have a name (DD-69). Not done:
 
 ## B29: Alarms: what is left
 
-Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs, CDNs and schedules, and for what functions log. Not done:
+Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs, CDNs, schedules, live updates and the events of tables, and for what functions log. Not done:
 
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
@@ -668,9 +670,10 @@ a pull request's run may read the protection rules of an environment. If it cann
 
 ## B37: Commands that empty the state bucket
 
-**Why.** The steps to remove a repository show what is in the state bucket, and then use the S3 console to empty it. A
-command has to delete every version and delete marker, 1,000 at a time, and only those of the project. That is too long to
-type from a README, and a mistake deletes another project's state.
+**Why.** The steps to remove a repository delete its state files, but the old versions stay for 90 days, and the delete markers stay for
+good. When no other project is left, they use the S3 console to empty the bucket. A command has to delete every version and delete
+marker, 1,000 at a time, and only those of the project. The README has such a command for a project's own buckets, where all
+of it may go. In the state bucket a mistake deletes another project's state.
 
 **What it touches.** A generated script, such as `remove.sh`, that looks, asks and then deletes. It could do the other steps
 of the removal too.
@@ -690,7 +693,7 @@ There is no rule for all kinds, and nothing looks for a secret in state.
 - **Raw Terraform.** A module can make or read any secret: a password, an API key, an encrypted parameter. `rdk apply` warns
   only when its `permissions` name `cognito-idp`.
 
-**What it touches.** A kind for a secret, which is being designed, is to keep its own value out of state, and is work of its own. This
+**What it touches.** `kind: secret` keeps its own value out of state (DD-61). This
 entry is for the rest: every other kind's module, raw Terraform, the state bucket and who may read it, and the plan, as a saved one can
 hold the same values.
 
@@ -707,12 +710,11 @@ hold the same values.
 
 ## B39: Tests of what was deployed: what is left
 
-**Why.** `kind: deploy-tests` (DD-45) can call an `http-api` with a role. Some things that a project wants to test need more.
+**Why.** `kind: deploy-tests` (DD-45) can call an `http-api` with a role or a test login (DD-49), and another project's API (DD-48). Some things that a project wants to test need more.
 
 **What it touches.**
 
 - **A login for tests whose user pool is in another repository.** In the pool's own repository they have one (DD-49).
-- **Another repository's API**, with the second part of DD-48.
 - **Types for the answers.** A test reads JSON into a type of its own. The types that rdk makes from the document are in the function's
   package, which has more than a test should import.
 - **Other targets,** such as a function without an API, or a bucket.
@@ -726,7 +728,8 @@ hold the same values.
 - **A refusal at the plan, and not in the tests, where the other project does not name this one.** The names are in a tag of the pool, which the plan role cannot tie to a name. The published value could have them too.
 - **An app that checks the signature of its ID token.** rdk gives it one without, as only Cognito has the key. rdk could make a key, and answer for the pool's list of keys too.
 - **What only Cognito's own pages can show:** the pages, passkeys, and whether the return addresses are right. rdk could compare the address that the app asks for with `return_to`, though not Cognito's own copy.
-- **`go-vuln` for the program that gets the token.** It is a Go module of its own in `rdk-managed/browser-login/`, so a project's check does not look at it. rdk's own does, at the same versions, and GitHub's alerts do.
+- **`go-vuln` for the program that gets the token.** It is a Go module of its own in `rdk-managed/browser-login/`. A project that has other Go code looks at it too. One without runs no checks of Go, so there only
+  rdk's own check, at the same versions, and GitHub's alerts look at it.
 - **Tests in a browser on every push,** against a stand-in for the API. They could use the same container.
 - **The engines of Safari and Firefox.** The image has them. Each needs its own way through the relay.
 - **Other npm packages in the tests,** such as checks for people who use a screen reader. They need a `package.json` and a lock file of the project's own, as an app has.
@@ -786,7 +789,7 @@ hold the same values.
 was never ended, so functions still accept it.
 
 **What it touches.** The pipeline looks at the settings of each secret after a deployment (`check-secrets.sh`), and those have the dates. What is to be decided: from when
-a secret is old, whether that is a policy by type of environment, and who is told. A deployment can be months away, so the daily run is a better place, but it
+a secret is old, whether that is a policy by type of environment, and who is told. A deployment can be months away, so the weekly run is a better place, but it
 has no login to AWS today.
 
 ## B44: Live updates: what is left
@@ -820,7 +823,7 @@ A trial and the live test in AWS passed on 31 December 2026. The live test did n
 Part 2 left these for later:
 
 - **A smaller alarm for the wait.** It needs two metrics of SQS, as the age of the oldest message leaves out one that was tried three times.
-- **The relay in the weekly look for vulnerabilities.** It is a Go module of its own in `rdk-managed/`, and only the project's own module is looked at.
+- **The relay in the look for vulnerabilities, in a project without Go code of its own.** There no check of Go runs. In any other, `go-vuln` looks at the relay too.
 - **Traces of the relay** in X-Ray, as a project's functions have.
 - **More events than a function's 4,096 bytes of variables have room for.** `rdk apply` refuses them. The times to try could go in the zip, once for each environment.
 - **An alarm for a relay that AWS cannot call at all**, such as after someone took its role away. AWS then gives no numbers.
