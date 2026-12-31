@@ -74,7 +74,7 @@ const (
 	// onlyToOurs, the services that rdk's kinds give a role to, goes from PassOwnRoles when there are permissions: whichever service a
 	// module gives a role to, making the thing that uses it takes a statement that an
 	// administrator approved. The role has the boundary as before.
-	onlyToOurs = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com]\n"
+	onlyToOurs = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com]\n"
 )
 
 // BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
@@ -115,13 +115,12 @@ func ReadSize(policy perm.Policy) (int, error) {
 // bootstrap.sh knows that what it shows was made with the template.
 const listHashComment = "The SHA-256 of ../permissions.json, which bootstrap.sh shows: "
 
-// narrow indents what is deep in a template by one space for each level, and not by two, and a list
-// no more than its key. That changes nothing of what it says, and takes about a tenth off its size,
-// of which CloudFormation has a limit (MaxTemplate). The first two levels stay, as bootstrap.sh finds
-// lines by them. It is for rdk's own YAML, which has no text over several lines that deep: a test
-// compares what both say.
+// narrow indents a template by one space for each level, and not by two, and a list no more than its key. That
+// changes nothing of what it says, and takes about a seventh off its size, of which CloudFormation has a limit
+// (MaxTemplate). bootstrap.sh finds the outputs by their one space. It is for rdk's own YAML, which has no text over
+// several lines: a test compares what both say.
 func narrow(template []byte) []byte {
-	const kept = 4
+	const kept = 0 // the parts of the template, such as Resources
 	// The levels that a line is in: how far each was indented, and how far it is now.
 	type level struct{ was, is int }
 	var levels []level

@@ -660,6 +660,9 @@ s3vectors:QueryVectors refused
 sagemaker:BatchDescribeModelPackage named
 sagemaker:BatchGetRecord refused
 sagemaker:GetRecord refused
+scheduler:GetSchedule settings
+scheduler:GetScheduleGroup settings
+scheduler:ListTagsForResource settings
 schemas:SearchSchemas named
 sdb:DomainMetadata named
 secretsmanager:BatchGetSecretValue refused

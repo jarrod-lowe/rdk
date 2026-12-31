@@ -81,7 +81,7 @@ func TestApproval(t *testing.T) {
 		"a statement made wider":         {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", `Action: "sqs:*"`, `Action: "*"`)}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
 		"a list that says less":          {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("../permissions.json", `"sqs:*   (tried by rdk)"`, `"sqs:GetQueueUrl"`)}, nil, 1, []string{"permissions.json is not what rdk wrote"}, nil, 0},
 		"a list and its hash":            {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", "bootstrap.sh shows: ", "bootstrap.sh shows: 0")}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, nil, 0},
-		"no hash":                        {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", "  TemplateSha256:", "  TemplateSha:")}, nil, 1, []string{"no hash of itself"}, nil, 0},
+		"no hash":                        {options{permissions: queue, args: []string{"--allow-new"}, spoil: change("roles.yaml", " TemplateSha256:", " TemplateSha:")}, nil, 1, []string{"no hash of itself"}, nil, 0},
 		"wider, and no permissions":      {options{spoil: change("roles.yaml", "Action: iam:PassRole", "Action: '*'")}, nil, 1, []string{"roles.yaml is not as rdk wrote it"}, []string{"deploying"}, 0},
 		"Windows line endings":           {options{spoil: change("roles.yaml", "\n", "\r\n")}, nil, 1, []string{"roles.yaml has Windows line endings"}, []string{"deploying"}, 0},
 		"no program for hashes": {options{spoil: func(dir string) error {

@@ -93,9 +93,10 @@ func hashOf(b []byte) string {
 // that sends one (DD-60). Version 23's can neither make a dashboard nor read one (DD-62). Those of
 // versions before 26 do not let the tests in a browser log in with another project's test login (DD-63).
 // Version 26's can neither make an event bus nor read one, and its boundary refuses a function that
-// sends events or reads a table's stream (DD-64). Nothing has the numbers from 18 to 22, nor 24, and
-// those from 27 to 32 are for changes that were made at the same time.
-const RolesVersion = 33
+// sends events or reads a table's stream (DD-64). Version 33's can neither make a schedule nor read
+// one, nor give EventBridge Scheduler a role (DD-70). Nothing has the numbers from 18 to 22, nor 24, and
+// those from 27 to 32, and from 34 to 36, are for changes that were made at the same time.
+const RolesVersion = 37
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

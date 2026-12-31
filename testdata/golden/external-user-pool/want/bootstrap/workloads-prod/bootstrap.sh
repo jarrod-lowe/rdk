@@ -593,7 +593,7 @@ as_deployed() {
   value=$(aws cloudformation describe-stacks --region "$1" --stack-name "$2" \
     --query "Stacks[0].Outputs[?OutputKey=='$3'].OutputValue | [0]" --output text 2>/dev/null) || return 0
   [[ $value =~ ^[0-9a-f]{64}$ ]] || return 0
-  [ "$(sed -n "/^  $3:\$/{n;s/^ *Value: \"\([0-9a-f]*\)\"\$/\1/p;}" roles.yaml)" = "$value" ]
+  [ "$(sed -n "/^ $3:\$/{n;s/^ *Value: \"\([0-9a-f]*\)\"\$/\1/p;}" roles.yaml)" = "$value" ]
 }
 
 # deployed_statements REGION STACK: sets DEPLOYED_POLICY to the policy that the stack
@@ -833,12 +833,12 @@ check_files() {
       die "${file##*/} has Windows line endings, which rdk did not write: set core.autocrlf to false in this repository, then $again"
     fi
   done
-  want=$(sed -n '/^  TemplateSha256:$/{n;s/^ *Value: "\([0-9a-f]*\)"$/\1/p;}' roles.yaml)
+  want=$(sed -n '/^ TemplateSha256:$/{n;s/^ *Value: "\([0-9a-f]*\)"$/\1/p;}' roles.yaml)
   [[ $want =~ ^[0-9a-f]{64}$ ]] || die "roles.yaml has no hash of itself: $again"
   got=$(LC_ALL=C sed "s/$want/@TEMPLATE_SHA256@/g" roles.yaml | sha256) || die "cannot take the SHA-256 of roles.yaml"
   [ "$got" = "$want" ] || die "roles.yaml is not as rdk wrote it: $again"
   [ -f "$PERMISSIONS" ] || return 0
-  want=$(sed -n 's/^  # The SHA-256 of .*permissions\.json, which bootstrap\.sh shows: \([0-9a-f]*\)$/\1/p' roles.yaml)
+  want=$(sed -n 's/^ # The SHA-256 of .*permissions\.json, which bootstrap\.sh shows: \([0-9a-f]*\)$/\1/p' roles.yaml)
   got=$(sha256 <"$PERMISSIONS") || die "cannot take the SHA-256 of permissions.json"
   [ "$got" = "$want" ] || die "permissions.json is not what rdk wrote with roles.yaml: $again"
 }
@@ -901,7 +901,7 @@ approve_permissions() {
   if [ "$STACK_STATE" = present ]; then
     deployed_permissions "$1" "$3"
   fi
-  template=$(sed -n '/^  Permissions[0-9][0-9]*:$/{n;s/^ *Value: //p;}' roles.yaml | tr '\n' ' ')
+  template=$(sed -n '/^ Permissions[0-9][0-9]*:$/{n;s/^ *Value: //p;}' roles.yaml | tr '\n' ' ')
   if [ -f "$PERMISSIONS" ]; then
     wanted=$(jq -er '[.grants[].id | select(test("^[A-Za-z0-9]+\\z"))] | sort | map(. + " ") | add // ""' "$PERMISSIONS") ||
       die "cannot read rdk-managed/bootstrap/permissions.json: run rdk apply and commit the result"

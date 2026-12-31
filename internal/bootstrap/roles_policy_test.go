@@ -331,6 +331,9 @@ const (
 	// The ARN of an event bus and of a subscriber has the name, and then an id.
 	busARN        = "arn:aws:events:us-east-1:111111111111:event-busv2/"
 	subscriberARN = "arn:aws:events:us-east-1:111111111111:subscriber/"
+	// The ARN of a schedule has its group's name before its own. Only a group has tags.
+	scheduleGroupARN = "arn:aws:scheduler:us-east-1:111111111111:schedule-group/"
+	scheduleARN      = "arn:aws:scheduler:us-east-1:111111111111:schedule/"
 	// onCallARN is the topic for alarms that the deployment names, here in another account.
 	onCallARN = "arn:aws:sns:us-east-1:222222222222:on-call"
 	// feedARN is an event source mapping, whose ARN has only an id.
@@ -464,6 +467,9 @@ const (
 	subscriberChanges = "events:UpdateSubscriber events:DeleteSubscriber events:UntagResource"
 )
 
+// scheduleChanges is what the apply role may do to a schedule, which has no tags.
+const scheduleChanges = "scheduler:CreateSchedule scheduler:UpdateSchedule scheduler:DeleteSchedule"
+
 // messages is every action that sends, shows, moves or deletes what is in a queue.
 const messages = "sqs:SendMessage sqs:ReceiveMessage sqs:DeleteMessage sqs:ChangeMessageVisibility sqs:PurgeQueue sqs:StartMessageMoveTask sqs:CancelMessageMoveTask"
 
@@ -550,6 +556,15 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"listen to an untagged event bus with its names", true, "events:CreateSubscriber", busARN + "acme-dev-events/a1", send},
 		{"change which events a queue gets, or end it", true, subscriberChanges, subscriberARN + "acme-dev-reviews-events/b2", own},
 		{"let EventBridge use its role", true, "iam:PassRole", ownRole + "acme-dev-reviews-delivery", keys{"iam:PassedToService": {"events.amazonaws.com"}}},
+		// What AWS shows a policy of a schedule is not measured yet: its reference has the tags for the actions,
+		// and none for the thing itself.
+		{"create a group of schedules", true, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", send},
+		{"create a group of schedules, if its tags count already", true, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", made},
+		{"change a group's tags, or delete it", true, "scheduler:TagResource scheduler:UntagResource scheduler:DeleteScheduleGroup", scheduleGroupARN + "acme-dev-sweep", own},
+		{"change what is in its groups", true, scheduleChanges, scheduleARN + "acme-dev-sweep/acme-dev-sweep-jobs", none},
+		{"do so, if AWS counts the group's tags", true, scheduleChanges, scheduleARN + "acme-dev-sweep/acme-dev-sweep-jobs", own},
+		{"delete what is in a group with the group", true, "scheduler:DeleteSchedule", scheduleARN + "acme-dev-sweep/*", none},
+		{"let EventBridge Scheduler use its role", true, "iam:PassRole", ownRole + "acme-dev-sweep", keys{"iam:PassedToService": {"scheduler.amazonaws.com"}}},
 		{"have a table's changes in a stream", true, "dynamodb:UpdateTable", tableARN + "acme-dev-main", own},
 		{"give a queue to its function", true, "lambda:CreateEventSourceMapping lambda:TagResource", feedARN, merge(made, toOurs)},
 		{"change how its function gets messages", true, "lambda:UpdateEventSourceMapping", feedARN, merge(own, toOurs)},
@@ -871,6 +886,17 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change another project's subscriber whose name overlaps", false, "events:TagResource " + subscriberChanges, subscriberARN + "acme-dev-x-reviews/b2", other},
 		{"change another environment's subscriber", false, subscriberChanges, subscriberARN + "acme-prod-reviews/b2", sibling},
 		{"change a subscriber by its tags alone", false, "events:CreateSubscriber " + subscriberChanges, subscriberARN + "payroll/b2", own},
+		{"create a group of schedules untagged", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", none},
+		{"create a group of schedules with another name", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-prod-sweep", made},
+		{"create a group of schedules for another environment", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", tags("RequestTag", "acme", "prod")},
+		{"delete an untagged group of schedules", false, "scheduler:DeleteScheduleGroup scheduler:UntagResource", scheduleGroupARN + "acme-dev-sweep", none},
+		{"delete a group of schedules with only one of the tags", false, "scheduler:DeleteScheduleGroup", scheduleGroupARN + "acme-dev-sweep", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"take or delete another project's group whose name overlaps", false, "scheduler:DeleteScheduleGroup scheduler:TagResource scheduler:UntagResource", scheduleGroupARN + "acme-dev-x-sweep", merge(other, send)},
+		{"delete another environment's group", false, "scheduler:DeleteScheduleGroup scheduler:TagResource scheduler:UntagResource", scheduleGroupARN + "acme-prod-sweep", sibling},
+		{"change a group of schedules by its tags alone", false, "scheduler:DeleteScheduleGroup scheduler:TagResource", scheduleGroupARN + "payroll", own},
+		{"change another environment's schedules", false, scheduleChanges, scheduleARN + "acme-prod-sweep/acme-prod-sweep-jobs", none},
+		{"change schedules in the account's own group, whatever their name", false, scheduleChanges, scheduleARN + "default/acme-dev-sweep-jobs", none},
+		{"change another project's schedules, if AWS counts the group's tags", false, scheduleChanges, scheduleARN + "acme-dev-x-sweep/acme-dev-x-sweep-jobs", other},
 		{"let someone into a queue, by a call that rdk does not use", false, "sqs:AddPermission sqs:RemovePermission", queueARN + "acme-dev-jobs", own},
 		{"create a queue untagged", false, "sqs:CreateQueue", queueARN + "acme-dev-jobs", none},
 		{"create a queue with another name", false, "sqs:CreateQueue sqs:TagQueue", queueARN + "acme-prod-jobs", made},
@@ -1380,7 +1406,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// took it to 7,224: some of what one service alone needs is there, and allows what it did here. Login tokens (DD-46)
 	// took it to 7,232, alarms (DD-47) to 7,399, and the open route (DD-48) to 7,406. The name of
 	// WebPolicy, in KeepRdk, took it to 7,577, and that AppSync gets a role too (DD-60) to 7,603.
-	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 7,797.)
+	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 7,797, and that its
+	// Scheduler gets one (DD-70) to 7,823.)
 	if total > 7900 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1402,19 +1429,21 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves less than the 2,500 that domain names need", web)
 	}
 	// It began at 1,938 (DD-64), all that the three parts of events need. What is new is held by the tags in the
-	// request, which is a statement of its own.
+	// request, which is a statement of its own. Schedules (DD-70) took it to 2,924: their groups are in the same
+	// statements, and the schedules themselves, which have no tags, in one more.
 	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("events policy %d", events)
-	if events > 2100 {
-		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses should need", events)
+	if events > 3000 {
+		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses and schedules should need", events)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation (narrow). Logging in to another project's pool (DD-63) took it to 42,494. Events (DD-64) took it to
-	// 45,086, with no indentation of a list in its key either. The rest of the 51,200 is for what the definitions add: their
+	// 45,086, with no indentation of a list in its key either. Schedules (DD-70) took it to 46,717, or
+	// 44,413 with one space for every level. The rest of the 51,200 is for what the definitions add: their
 	// permissions, their access, and who asks for each.
-	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45500 {
+	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > 45000 {
 		t.Errorf("roles.yaml is %d bytes of the 51,200 that CloudFormation takes inline, which leaves too little for what definitions add", n)
 	} else {
 		t.Logf("roles.yaml is %d bytes", n)
@@ -1427,7 +1456,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 33, "0bd515c57e31a7ec10ca559a8ec887b0cd60e03c328186da171095298a41a17b"
+	const version, hash = 37, "0db07acc3691f90b76941c17b7b80958a7cd689a7c84aa430076cb76c69ef5b7"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

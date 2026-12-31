@@ -470,7 +470,7 @@ Resources:
                   - P: !Join [_, !Split ["-", !Ref Project]]
                     E: !Join [_, !Split ["-", !Ref Environment]]
         # The environment's event buses, and the subscribers that take events from them to queues
-        # (DD-64). The apply role has the same, in EventsPolicy.
+        # (DD-64). And its schedules, with their groups (DD-70). The apply role has the same, in EventsPolicy.
         - PolicyName: events
           PolicyDocument:
             Version: "2012-10-17"
@@ -483,9 +483,14 @@ Resources:
                   - events:DescribeEventBus
                   - events:DescribeSubscriber
                   - events:ListTagsForResource
+                  - scheduler:GetSchedule
+                  - scheduler:GetScheduleGroup
+                  - scheduler:ListTagsForResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
                 Condition:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -867,7 +872,7 @@ Resources:
             Resource: "*"
 
   # What the apply role may do for events (DD-64): the buses, and the subscribers that take events
-  # from them to queues. It is a policy of its own as DeployPolicy has no room for it. All that is
+  # from them to queues. And for schedules (DD-70), whose service is EventBridge's too. It is a policy of its own as DeployPolicy has no room for it. All that is
   # said of that one holds for this one: only Allows, and KeepRdk stops the role from changing or
   # detaching it.
   #
@@ -889,9 +894,14 @@ Resources:
               - events:DescribeEventBus
               - events:DescribeSubscriber
               - events:ListTagsForResource
+              - scheduler:GetSchedule
+              - scheduler:GetScheduleGroup
+              - scheduler:ListTagsForResource
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -905,9 +915,12 @@ Resources:
               - events:CreateEventBus
               - events:CreateSubscriber
               - events:TagResource
+              - scheduler:CreateScheduleGroup
+              - scheduler:TagResource
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:RequestTag/rdk:project: !Sub ${Project}
@@ -927,11 +940,29 @@ Resources:
               - events:UntagResource
               - events:UpdateEventBus
               - events:UpdateSubscriber
+              - scheduler:DeleteScheduleGroup
+              - scheduler:TagResource
+              - scheduler:UntagResource
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
             Condition:
               StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # A schedule (DD-70) has no tags of its own: only its group has. So the group's name, which is in the
+          # schedule's ARN, holds these. "If exists" as AWS lists the tags for these actions, and not whose
+          # they are. To delete a group needs DeleteSchedule too.
+          - Sid: ChangeOwnSchedules
+            Effect: Allow
+            Action:
+              - scheduler:CreateSchedule
+              - scheduler:DeleteSchedule
+              - scheduler:UpdateSchedule
+            Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+            Condition:
+              StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # EventBridge has no protection from deletion, so this is it, as for a queue: a bus goes
@@ -1151,7 +1182,7 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
-                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com]
+                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com]
               # Terraform's state and its lock. Terraform lists the project's prefix to find
               # its workspaces, and before the first apply asks for a state that is not there,
               # which S3 answers with "access denied" without s3:ListBucket. That question has
@@ -1458,8 +1489,9 @@ Resources:
             Effect: Allow
             Action: appsync:EventPublish
             Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
-          # AppSync asks a function if someone may listen, with a role that rdk's module makes. That
-          # role has this boundary, and a policy that names the one function.
+          # AppSync asks a function if someone may listen, and EventBridge Scheduler starts one (DD-70), each
+          # with a role that rdk's module makes. That role has this boundary, and a policy that names the
+          # functions.
           - Sid: AskOwnFunctions
             Effect: Allow
             Action: lambda:InvokeFunction
@@ -1515,7 +1547,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "33"
+    Value: "37"
   PlanRoleArn:
     Value: !GetAtt PlanRole.Arn
   ApplyRoleArn:
