@@ -665,8 +665,10 @@ instead, with an access token of the user pool that has the scope. **Anyone can 
 as open**, up to a limit of its own, and nobody is checked. `GET /openapi.json` is open too: it
 answers with the API's document without its `x-` keys, which `rdk-managed/openapi/<API>.json` has too.
 The log says for each request when, which call, the answer's status, how long it took, the role
-and its session, or the ID of the person and of the app, and the address it came from. It has no path or
-query as sent, and no token.
+and its session, or the ID of the person and of the app, the address it came from and the host name
+that it was sent to. It has no path or query as sent, and no token.
+
+An API with a domain name answers at AWS's own address too, which its functions use.
 
 ### core API
 

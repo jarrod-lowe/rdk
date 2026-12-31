@@ -177,7 +177,7 @@ func TestAnAPI(t *testing.T) {
 	if got := fmt.Sprint(in["functions"]); got != "map[mail:${module.mail.function_arn}]" {
 		t.Error(got)
 	}
-	if got := fmt.Sprint(moduleInputs(t, m.ReadFile, "reader")); !strings.Contains(got, "CORE_URL:${module.core.url}") {
+	if got := fmt.Sprint(moduleInputs(t, m.ReadFile, "reader")); !strings.Contains(got, "CORE_URL:${module.core.aws_url}") {
 		t.Error(got)
 	}
 }

@@ -392,6 +392,7 @@ Resources:
         Action:
         - acm:DescribeCertificate
         - acm:ListTagsForCertificate
+        - apigateway:GET
         - cloudfront:DescribeFunction
         - cloudfront:GetDistribution
         - cloudfront:GetFunction
@@ -400,6 +401,7 @@ Resources:
         - wafv2:ListTagsForResource
         Resource:
         - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
+        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
         - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
         - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -697,6 +699,7 @@ Resources:
       Action:
       - acm:DescribeCertificate
       - acm:ListTagsForCertificate
+      - apigateway:GET
       - cloudfront:DescribeFunction
       - cloudfront:GetDistribution
       - cloudfront:GetFunction
@@ -705,6 +708,7 @@ Resources:
       - wafv2:ListTagsForResource
       Resource:
       - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
+      - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
       - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
       - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
@@ -982,13 +986,23 @@ Resources:
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+      - Sid: CreateApiNames
+        Effect: Allow
+        Action: apigateway:POST
+        Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
+        Condition:
+         StringEquals:
+          aws:RequestTag/rdk:project: !Sub ${Project}
+          aws:RequestTag/rdk:environment: !Sub ${Environment}
       - Sid: ChangeOwnApis
         Effect: Allow
         Action:
         - apigateway:DELETE
         - apigateway:PATCH
         - apigateway:POST
-        Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+        Resource:
+        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+        - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
         Condition:
          ForAllValues:StringEquals:
           apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
@@ -1374,7 +1388,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "35"
+  Value: "36"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1388,13 +1402,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "9ac4aaef15bf15efe4fe0acfbf516ab517067dbd275cb9ba84681679ba66f3af"
+  Value: "cf9cd1ea6daf7d5920463fefbd6e9b2784fb07e2a0aa93c61c6a998e048e9bda"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "aea7e015bdb138d421d2b6854469cd05f721b8b919dd91fb975c45967c18c56c"
+  Value: "b15e056614c80c380934472a5ce600a0bb6a7a8e69c2f79774a8edbccd38b73f"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

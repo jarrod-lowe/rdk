@@ -104,7 +104,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"deploy-tests":        {false, true},
 		"dynamodb-table":      {true, false},
 		"vector-bucket":       {true, false},
-		"http-api":            {true, false},
+		"http-api":            {true, true},
 		"s3-bucket":           {true, false},
 		"lambda":              {true, true},
 		"terraform":           {false, true},

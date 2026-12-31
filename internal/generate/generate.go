@@ -136,7 +136,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		}
 	}
 
-	spec, err := bootstrapSpec(defs, deps, envs, names)
+	spec, err := bootstrapSpec(defs, deps, graph, envs, names)
 	if err != nil {
 		return nil, err
 	}
@@ -503,12 +503,12 @@ func projectOf(defs []parse.Definition) string {
 // so a missing one is an rdk bug and not the author's. The state profile is the
 // one every deployment must use (only one exists); a deployment that names
 // another is an rdk bug too, since its schema allows only that choice.
-func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, envs []naming.Environment, names naming.Table) (bootstrap.Spec, error) {
+func bootstrapSpec(defs []parse.Definition, deps []deployment.Deployment, graph connect.Graph, envs []naming.Environment, names naming.Table) (bootstrap.Spec, error) {
 	policy, err := Permissions(defs)
 	if err != nil {
 		return bootstrap.Spec{}, err
 	}
-	spec := bootstrap.Spec{Project: projectOf(defs), Profile: deployment.DefaultStateProfile, Permissions: policy, DNSZones: len(zonesOf(defs)) > 0}
+	spec := bootstrap.Spec{Project: projectOf(defs), Profile: deployment.DefaultStateProfile, Permissions: policy, DNSZones: len(zonesOf(defs)) > 0, NameKinds: nameKinds(defs, graph)}
 	for _, dep := range deps {
 		if dep.StateProfile != "" && dep.StateProfile != spec.Profile {
 			return spec, fmt.Errorf("internal error: the deployment %s asks for the state profile %q, and only %q is generated", dep.Path, dep.StateProfile, spec.Profile)

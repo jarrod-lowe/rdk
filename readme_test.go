@@ -47,7 +47,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 			continue
 		}
 		// What a definition has as well, or in place of what it had.
-		if strings.HasPrefix(text, "cors_origins:\n") {
+		if strings.HasPrefix(text, "cors_origins:\n") || strings.HasPrefix(text, "connections:\n  public: [{ name: api }]\n") {
 			files["rdk/core.yaml"] += text
 			continue
 		}

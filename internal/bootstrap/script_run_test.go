@@ -139,9 +139,10 @@ type options struct {
 	noDeploys   bool
 	caller      string // what sts returns, default the account's number
 	permissions perm.Policy
-	answers     string                 // typed at a terminal; "" is no terminal
-	spoil       func(dir string) error // changes the files before the run
-	dns         map[string]string      // what dig answers, by "<name> <type>"; nil is no dig
+	kinds       map[string]map[string]string // what has each name; nil is a pool for all
+	answers     string                       // typed at a terminal; "" is no terminal
+	spoil       func(dir string) error       // changes the files before the run
+	dns         map[string]string            // what dig answers, by "<name> <type>"; nil is no dig
 }
 
 // runScript runs account workloads-dev's bootstrap.sh with a fake aws first on
@@ -166,7 +167,11 @@ func runWith(t *testing.T, o options, rules ...rule) result {
 		o.deployments = []fakeDeployment{theDeployment(t, nil)}
 	}
 	spec := sample()
-	spec.Permissions = o.permissions
+	spec.Permissions, spec.NameKinds = o.permissions, o.kinds
+	if o.kinds == nil {
+		pools := map[string]string{"n": "user-pool", "nn": "user-pool"} // as putZones has them
+		spec.NameKinds = map[string]map[string]string{"main": pools, "far": pools}
+	}
 	dir := writeAccountOf(t, spec, o.account, o.deployments...)
 	if o.spoil != nil {
 		if err := o.spoil(dir); err != nil {

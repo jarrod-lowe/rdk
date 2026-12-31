@@ -462,13 +462,18 @@ func TestCheckRecordsLooksAboveALoginName(t *testing.T) {
 		"not there":     {signIn, "example.org 192.0.2.1\n", "::warning::example.com has no A record"},
 		"nobody says":   {signIn, "", "::notice::nobody could say whether example.com"},
 		"Cognito's own": {"acme-dev-people", "example.org 192.0.2.1\n", ""},
+		"an API's":      {"", "example.org 192.0.2.1\n", ""},
 	} {
 		s := newSandbox(t, sample())
 		s.setZones(map[string]depZone{"main": ownZone("Z0123", signIn)})
 		if c.dns != "" {
 			s.set("FAKE_DNS=" + s.write("dns", c.dns))
 		}
-		s.set("FAKE_PLAN_JSON=" + s.write("p.json", planOf(login(c.domain))))
+		plan := login(c.domain)
+		if c.domain == "" { // API Gateway asks for nothing above a name
+			plan = change("module.core.aws_apigatewayv2_domain_name.this[0]", "aws_apigatewayv2_domain_name", nil, map[string]any{"domain_name": signIn}, "create")
+		}
+		s.set("FAKE_PLAN_JSON=" + s.write("p.json", planOf(plan)))
 		code, out := s.run("apply.sh", "dev")
 		if code != 0 || c.want == "" && strings.Contains(out, "::") || !strings.Contains(out, c.want) {
 			t.Errorf("%s: exit %d, want %q:\n%s", n, code, c.want, out)
@@ -624,6 +629,42 @@ func TestPlanSummaryOfALoginName(t *testing.T) {
 		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", planOf(c.plan...)))
 		if code != 0 || strings.Contains(out, warning) != c.want || strings.Contains(out, "resources of your own") || strings.Contains(out, signIn) {
 			t.Errorf("%s: exit %d:\n%s", n, code, out)
+		}
+	}
+}
+
+// Whoever has an API's name finds nothing there once it is changed or removed. No data goes with it, so
+// the plan says it, and nothing stops.
+func TestPlanSummaryOfAnAPIsName(t *testing.T) {
+	t.Parallel()
+	const at, dt = "module.core.aws_apigatewayv2_domain_name.this[0]", "aws_apigatewayv2_domain_name"
+	const name, warning = "api.example.com", "changes or removes the name of an API: `" + at + "`"
+	was, will := map[string]any{"domain_name": name}, map[string]any{"domain_name": "api2.example.com"}
+	mapping := func(actions ...string) string {
+		return change("module.core.aws_apigatewayv2_api_mapping.this[0]", "aws_apigatewayv2_api_mapping", was, will, actions...)
+	}
+	rest := []string{
+		change("module.core.aws_acm_certificate.name[0]", "aws_acm_certificate", was, nil, "delete"),
+		change("module.core.aws_acm_certificate_validation.name[0]", "aws_acm_certificate_validation", map[string]any{"id": "x"}, nil, "delete"),
+		mapping("delete"),
+	}
+	for n, c := range map[string]struct {
+		plan []string
+		want bool
+	}{
+		"a new one":        {[]string{change(at, dt, nil, was, "create"), mapping("create")}, false},
+		"another setting":  {[]string{change(at, dt, was, was, "update")}, false},
+		"another name":     {[]string{change(at, dt, was, will, "create", "delete"), mapping("delete", "create")}, true},
+		"no name any more": {append([]string{change(at, dt, was, nil, "delete")}, rest...), true},
+	} {
+		s := newSandbox(t, sample())
+		plan := s.write("p.json", planOf(c.plan...))
+		code, out := s.run("plan-summary.sh", "dev", "false", plan)
+		if code != 0 || strings.Contains(out, warning) != c.want || strings.Contains(out, "resources of your own") || strings.Contains(out, "example.com") {
+			t.Errorf("%s: exit %d:\n%s", n, code, out)
+		}
+		if code, out := s.run("check-deletions.sh", "dev", plan); code != 0 {
+			t.Errorf("%s: the deployment stops: exit %d:\n%s", n, code, out)
 		}
 	}
 }

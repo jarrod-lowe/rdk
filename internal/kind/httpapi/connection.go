@@ -58,9 +58,12 @@ var plainValue = regexp.MustCompile(`^[A-Za-z0-9._~-]*[A-Za-z0-9_~-][A-Za-z0-9._
 
 const (
 	// OutputARN and OutputURL are the outputs that the module of any kind of API has for the
-	// consumers of a connection.
+	// consumers of a connection. The address is the one to give to others, which is the API's own
+	// name if it has one (DD-69).
 	OutputARN = "execution_arn"
 	OutputURL = "url"
+	// outputAWSURL is AWS's own address, which only an API of this project's has.
+	outputAWSURL = "aws_url"
 )
 
 // ValueURL is the offer's name for the API's address.
@@ -393,9 +396,20 @@ func (a API) Effects(target string, settings map[string]any, consumer []offer.Ca
 		effects = append(effects, statement("Deny", may.deny))
 	}
 	if offer.Has(consumer, offer.KeyValue) {
-		effects = append(effects, offer.Pair(ValueURL, offer.RefTo(OutputURL, ""), offer.AtMost(a.MaxURL)))
+		effects = append(effects, offer.Pair(ValueURL, offer.RefTo(a.addressFor(consumer), ""), offer.AtMost(a.MaxURL)))
 	}
 	return effects, nil
+}
+
+// addressFor is the output with the address that what connects gets. A function may answer this
+// API's calls, so it cannot wait for the API's own name, and before that is there its calls would
+// fail. So it gets AWS's own address, which always works, and a custom module does too, as a function may
+// use what it makes. Tests get the name, so that a deployment shows that it works.
+func (a API) addressFor(consumer []offer.Capability) string {
+	if a.Theirs || offer.Has(consumer, offer.TestLogin) {
+		return OutputURL
+	}
+	return outputAWSURL
 }
 
 // stage is the name of the API's one stage, whose calls have no prefix in their address. An API
