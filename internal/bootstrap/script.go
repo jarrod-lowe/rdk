@@ -44,7 +44,7 @@ func script(spec Spec, acct account) string {
 
 // roleNames is the JSON object the script holds a deployment's role parameters to:
 // {"<environment>":{"plan":"<name>","apply":"<name>","path":"<path>","boundary":"<name>",
-// "read":"<name>","deploy":"<name>","parameters":"<path>","published":"<path>","project_published":"<path>"}}, in the environments' order. Marshalling cannot fail, since it holds only strings.
+// "read":"<name>","deploy":"<name>","web":"<name>","events":"<name>","parameters":"<path>","published":"<path>","project_published":"<path>"}}, in the environments' order. Marshalling cannot fail, since it holds only strings.
 func roleNames(acct account) string {
 	parts := make([]string, 0, len(acct.envs))
 	for _, e := range acct.envs {
@@ -57,11 +57,12 @@ func roleNames(acct account) string {
 			Read     string `json:"read"`
 			Deploy   string `json:"deploy"`
 			Web      string `json:"web"`
+			Events   string `json:"events"`
 			// These are paths, as Path is.
 			Parameters       string `json:"parameters"`
 			Published        string `json:"published"`
 			ProjectPublished string `json:"project_published"`
-		}{e.PlanRole, e.ApplyRole, e.RolePath, e.Boundary, e.ReadPolicy, e.DeployPolicy, e.WebPolicy, e.ParameterPath, e.PublishedPath, e.ProjectPublishedPath})
+		}{e.PlanRole, e.ApplyRole, e.RolePath, e.Boundary, e.ReadPolicy, e.DeployPolicy, e.WebPolicy, e.EventsPolicy, e.ParameterPath, e.PublishedPath, e.ProjectPublishedPath})
 		parts = append(parts, string(env)+":"+string(names))
 	}
 	return "{" + strings.Join(parts, ",") + "}"
@@ -218,7 +219,7 @@ read -r -d '' VALIDATE <<'JQ' || true` + zonesJQ + `
 def bad($v; $re): ($v | type != "string" or (test($re) | not));
 def strs: type == "object" and all(.[]; type == "string");
 . as $d
-| ["AlarmTopic", "ApplyRoleName", "BoundaryPolicyName", "CertificateNames", "DeployPolicyName", "DnsNames", "DnsProofNames", "DnsReadRoles", "DnsWriteRoles", "DnsZoneArns", "DnsZoneIds", "Environment", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket", "WebPolicyName"] as $roles_keys
+| ["AlarmTopic", "ApplyRoleName", "BoundaryPolicyName", "CertificateNames", "DeployPolicyName", "DnsNames", "DnsProofNames", "DnsReadRoles", "DnsWriteRoles", "DnsZoneArns", "DnsZoneIds", "Environment", "EventsPolicyName", "ParameterPath", "PlanRoleName", "Project", "ProjectPublishedPath", "PublishedPath", "ReadPolicyName", "RepositoryId", "RepositoryName", "RepositoryOwner", "RepositoryOwnerId", "RolePath", "StateBucket", "WebPolicyName"] as $roles_keys
 | ["CreateOIDCProvider", "StatePrefix"] as $account_keys
 | ($d.accounts[$a]) as $num
 | ($envs | split(" ")) as $names
@@ -242,6 +243,7 @@ def strs: type == "object" and all(.[]; type == "string");
       | ($roles[$e].read) as $read
       | ($roles[$e].deploy) as $deploy
       | ($roles[$e].web) as $web
+      | ($roles[$e].events) as $events
       | ($roles[$e].parameters) as $parameters
       | ($roles[$e].published) as $published
       | ($roles[$e].project_published) as $project_published
@@ -267,6 +269,7 @@ def strs: type == "object" and all(.[]; type == "string");
         (select($x.stack_parameters.ReadPolicyName != $read) | "has ReadPolicyName for the environment " + $e + " that is not " + $read),
         (select($x.stack_parameters.DeployPolicyName != $deploy) | "has DeployPolicyName for the environment " + $e + " that is not " + $deploy),
         (select($x.stack_parameters.WebPolicyName != $web) | "has WebPolicyName for the environment " + $e + " that is not " + $web),
+        (select($x.stack_parameters.EventsPolicyName != $events) | "has EventsPolicyName for the environment " + $e + " that is not " + $events),
         (select($x.stack_parameters.ParameterPath != $parameters) | "has ParameterPath for the environment " + $e + " that is not " + $parameters),
         (select($x.stack_parameters.PublishedPath != $published) | "has PublishedPath for the environment " + $e + " that is not " + $published),
         (select($x.stack_parameters.ProjectPublishedPath != $project_published) | "has ProjectPublishedPath for the environment " + $e + " that is not " + $project_published),

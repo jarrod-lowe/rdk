@@ -1400,6 +1400,58 @@ change or read what is there.
 AWS charges for use, with nothing fixed. A million operations cost US$1, and a million minutes of connection US$0.08. An operation is a
 connection, a request to listen, a check, or a message in or out. A page that is open all month costs less than US$0.01.
 
+## Keep events on a bus
+
+An event bus takes events from whatever sends them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
+Bus of Amazon EventBridge:
+
+```yaml
+kind: event-bus
+name: events
+description: What happens in the shop
+```
+
+**This is only the first part.** The bus is made and protected, and nothing in rdk sends to it or listens to it yet. Tables that send events and queues that get
+them come in later versions. They need no other bootstrap, as the roles have the permissions already.
+
+- **It keeps each event for 14 days,** if no policy says otherwise.
+- **The name in AWS** is `<project>-<environment>-<name>`. A new name makes a new bus, without the events of the old one.
+- **AWS allows 5 buses in an account and Region.** Each environment uses one for each `event-bus`, and a sixth fails in the deployment. AWS raises the
+  limit on request.
+- **An idle bus costs nothing.**
+- **A Terraform module of your own can take its `arn` and `name`**, as `{ ref: events.arn }` under `inputs`.
+
+A policy can change how long, by type of environment, as in `rdk/buses.yaml`:
+
+```yaml
+kind: policy/event-bus
+name: buses
+description: How long events are kept, and how long rdk tries
+retention:
+  two-weeks:
+    days: { default: 14 }
+  short:
+    days: { default: 1 }
+retries:
+  patient:
+    keep_trying_minutes: { default: 1440 }
+defaults:
+  retention: { default: two-weeks, dev: short }
+  retry: { default: patient }
+```
+
+- **`days`** is 1 to 365. A bus can ask for its own with `retention_policy: short`. With fewer days, AWS deletes the events that are older.
+- **`keep_trying_minutes`** is 1 to 1,440, which is a day. It is for the tables and queues that will connect to a bus, and does nothing yet.
+
+### Delete an event bus
+
+The deploy role can delete a bus only when its definition allows it:
+
+1. Set `deletion_protection: false` in the definition, and deploy.
+2. Remove the definition, and deploy again. All the events that it keeps go with it.
+
+Without the first step the deployment fails, and the bus stays. A new name for a bus takes the same two steps. The plan in the pull request warns of each.
+
 ## Let people log in
 
 `rdk/people.yaml` makes a user pool of Amazon Cognito's, with the apps that people log in to:
