@@ -414,7 +414,7 @@ func (r rules) fromEntry(kindName, field, name string, f schema.Field, typ, chos
 func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 	if when := i.field.When; when != nil {
 		other := i.other(when.Setting)
-		if is := r.entrySays(d, other, typ)[0].Value; is != nil && is != when.Is {
+		if is := r.entrySays(d, other, typ)[0].Value; is != nil && !when.Counts(is) {
 			return []Value{{Source: Source{Unused: fmt.Sprintf("%s is %v", other.name(), is)}}}
 		}
 	}
@@ -824,7 +824,7 @@ func checkWhen(file, at string, fields []schema.Field, e entry, given map[string
 				is = v.Value
 			}
 			known = known && is != nil // else there is an error for the other one already
-			if is == f.When.Is {
+			if is != nil && f.When.Counts(is) {
 				counts = append(counts, env)
 			}
 		}
@@ -834,8 +834,8 @@ func checkWhen(file, at string, fields []schema.Field, e entry, given map[string
 			if set && known {
 				ds = append(ds, diag.Diagnostic{
 					Code: diag.CodePolicyEntryUnused, File: file, Field: field,
-					Summary: fmt.Sprintf("%q does nothing: it is only for where %s is %s, and that is in no environment", field, f.When.Setting, f.When.Is),
-					Hint:    fmt.Sprintf("remove it, or set %s to %s", f.When.Setting, f.When.Is),
+					Summary: fmt.Sprintf("%q does nothing: it is only for where %s, and that is in no environment", field, f.When),
+					Hint:    fmt.Sprintf("remove it, or set %s to %s", f.When.Setting, strings.Join(valuesOf(fields, *f.When), " or ")),
 				})
 			}
 			continue
@@ -847,11 +847,16 @@ func checkWhen(file, at string, fields []schema.Field, e entry, given map[string
 			counts = nil
 		}
 		for _, d := range checkComplete(diag.CodePolicyEntryIncomplete, file, field, values, counts) {
-			d.Summary += fmt.Sprintf(". It needs one where %s is %s", f.When.Setting, f.When.Is)
+			d.Summary += fmt.Sprintf(". It needs one where %s", f.When)
 			ds = append(ds, d)
 		}
 	}
 	return ds
+}
+
+// valuesOf is the values of the other setting with which one counts.
+func valuesOf(fields []schema.Field, w schema.When) []string {
+	return slices.DeleteFunc(slices.Clone(fieldIn(fields, w.Setting).Choices), func(c string) bool { return !w.Counts(c) })
 }
 
 // checkDefaults checks that a policy has each entry that a default names.

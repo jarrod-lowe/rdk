@@ -42,6 +42,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"event-bus":          "the kinds `event-bus` and `policy/event-bus` are new",
 	"external-user-pool": "the kinds `cdn`, `browser-tests` and `external-user-pool` are new",
 	"live-updates":       "the kinds `live-updates` and `policy/live-updates` are new",
+	"locks":              "`lock` of a `policy/s3-bucket` is new, and so is a bucket's `lock_policy`",
 	"open-call":          "a call that is open to anyone is new",
 	"pool-details":       "a connection's `apps` is new",
 	"queue-events":       "the kinds `event-bus` and `policy/event-bus` are new, and so is a connection of a table or of a queue to a bus",

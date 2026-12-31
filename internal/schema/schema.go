@@ -324,7 +324,27 @@ type FieldError struct {
 }
 
 // When is the setting, and the value of it, for which another setting counts.
-type When struct{ Setting, Is string }
+type When struct {
+	Setting, Is string
+	// Not is in place of Is, for a setting that counts wherever the other one has any value but this.
+	Not string
+}
+
+// Counts reports whether the setting counts beside this value of the other one.
+func (w When) Counts(v any) bool {
+	if w.Not != "" {
+		return v != w.Not
+	}
+	return v == w.Is
+}
+
+// String is when the setting counts, in words.
+func (w When) String() string {
+	if w.Not != "" {
+		return w.Setting + " is not " + w.Not
+	}
+	return w.Setting + " is " + w.Is
+}
 
 // Fact is one thing that the README says of a definition: see kind.Catalogued.
 type Fact struct {

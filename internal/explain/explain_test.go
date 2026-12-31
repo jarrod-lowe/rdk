@@ -169,13 +169,17 @@ func TestABucket(t *testing.T) {
 versions                                  false                from rdk/api.yaml
 retention.remove_after_days               never                rdk's own default
 retention.remove_old_versions_after_days  30                   rdk's own default
-storage.class                             intelligent-tiering  rdk's own default`},
+storage.class                             intelligent-tiering  rdk's own default
+lock.mode                                 disabled             rdk's own default
+lock.days                                 -                    not used while lock.mode is disabled`},
 		"its own, and a folder's": {"", map[string]string{"api.yaml": bucket + "retention_policy: keep\nfolders:\n  purges: { retention_policy: ninety-days }\n", "files.yaml": files, "dev.yaml": dev, "prod.yaml": prod}, `
                                                dev                  prod-eu
 versions                                       true                 true                 rdk's own default
 retention.remove_after_days                    never                never                rdk's own default
 retention.remove_old_versions_after_days       7                    30                   retention "keep" in rdk/files.yaml
 storage.class                                  intelligent-tiering  intelligent-tiering  rdk's own default
+lock.mode                                      disabled             disabled             rdk's own default
+lock.days                                      -                    -                    not used while lock.mode is disabled
 folders.purges.remove_after_days               90                   90                   retention "ninety-days" in rdk/files.yaml
 folders.purges.remove_old_versions_after_days  7                    30                   retention "keep" in rdk/files.yaml`},
 		"by defaults": {"prod-eu", map[string]string{"api.yaml": bucket, "files.yaml": files + "defaults: { retention: { prod: keep } }\n", "prod.yaml": prod,
@@ -184,7 +188,9 @@ folders.purges.remove_old_versions_after_days  7                    30          
 versions                                  true             rdk's own default
 retention.remove_after_days               never            rdk's own default
 retention.remove_old_versions_after_days  30               retention "keep" in rdk/files.yaml, under prod, by a default
-storage.class                             glacier-instant  storage "archive" in rdk/more.yaml, under default, by a default in rdk/zz.yaml`},
+storage.class                             glacier-instant  storage "archive" in rdk/more.yaml, under default, by a default in rdk/zz.yaml
+lock.mode                                 disabled         rdk's own default
+lock.days                                 -                not used while lock.mode is disabled`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, _, err := resource(t, "api", tt.env, tt.files)
