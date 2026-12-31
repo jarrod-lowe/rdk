@@ -1909,7 +1909,7 @@ retries:
     more_tries: { default: 8, dev: 1 }
 ```
 
-- **A step's own `Retry` in the file replaces all of this,** and a `Catch` says which step comes next after the last try.
+- **A step's own `Retry` in the file replaces all of this,** and a `Catch` says which step comes next after the last try. If every step that calls a function has its own, a `retry_policy` for it does nothing, and rdk warns of that (`steps-retry-unused`).
 - **To carry on a failed job** from the step that failed, an administrator chooses **Redrive** in the Step Functions console, within 14 days. The job uses the steps as they were when
   it started. This is for the type `standard` only.
 - **An express job has no history.** Its log group has the errors, without what the step got or gave.

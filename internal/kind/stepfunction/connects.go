@@ -53,12 +53,13 @@ func (Kind) CallEdge() offer.Edge {
 func (Kind) CheckLinks([]emit.Connected) *schema.FieldError { return nil }
 
 // CheckReceived reports a step whose function the definition does not connect to, and a connection that no step
-// uses.
+// uses. It warns of a policy that no step uses, as each has a Retry of its own.
 func (Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming.Environment) []schema.FieldError {
 	var out []schema.FieldError
-	used, called := usedOf(attrs), map[string]bool{}
+	used, called, waits := usedOf(attrs), map[string]bool{}, map[string]bool{}
 	for _, c := range callsOf(attrs) {
 		called[c.Function] = true
+		waits[c.Function] = waits[c.Function] || !c.OwnRetry
 		if _, ok := used[c.Function]; !ok {
 			out = append(out, schema.FieldError{Code: diag.CodeStepsFunction, File: textOf(attrs, stepsField), At: c.Line, Connection: c.Function,
 				Summary: fmt.Sprintf("%s: the step %q calls the function %q, which the definition does not connect to", c.Field, c.Step, c.Function),
@@ -70,6 +71,10 @@ func (Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming.E
 			out = append(out, schema.FieldError{Code: diag.CodeStepsFunction, Field: lambda.ConnectionField(f),
 				Summary: fmt.Sprintf("no step in %s calls the function %q", textOf(attrs, stepsField), f),
 				Hint:    "remove the connection, or write x-rdk-function: " + f + " in a step"})
+		} else if policy, _ := used[f][retryField].(string); policy != "" && !waits[f] {
+			out = append(out, schema.FieldError{Code: diag.CodeStepsRetryUnused, Field: lambda.SettingField(f, retryField),
+				Summary: fmt.Sprintf("nothing uses the policy %q: each step in %s that calls the function %q has a Retry of its own", policy, textOf(attrs, stepsField), f),
+				Hint:    "remove " + retryField + ", or remove the Retry of the steps that should use the policy"})
 		}
 	}
 	return out

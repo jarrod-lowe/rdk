@@ -220,6 +220,36 @@ func TestWaitsThatNoStepUses(t *testing.T) {
 	}
 }
 
+func TestAWarningForAPolicyThatNoStepUses(t *testing.T) {
+	own := strings.Replace(closeText, "x-rdk-output: Erased\n    Arguments", "x-rdk-output: Erased\n    Retry: []\n    Arguments", 1)
+	for name, tt := range map[string]struct {
+		files map[string]string
+		warns bool
+	}{
+		"one step of two uses it":  {nil, false},
+		"no step uses it":          {map[string]string{"workflows/close.yaml": own}, true},
+		"nobody named a policy":    {map[string]string{"workflows/close.yaml": own, "rdk/close.yaml": strings.Replace(closeYAML, "{ retry_policy: patient }", "{}", 1)}, false},
+		"and its waits do not fit": {map[string]string{"workflows/close.yaml": own, "rdk/policies.yaml": strings.Replace(patientYAML, "{ default: 3600 }", "{ default: 60 }", 1)}, true},
+	} {
+		res, err := Run(repoOf(t, jobFiles(tt.files)), "v")
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var got []diag.Diagnostic
+		for _, w := range res.Warnings {
+			if w.Code == diag.CodeStepsRetryUnused {
+				got = append(got, w)
+			}
+		}
+		if tt.warns != (len(got) == 1) || len(got) > 1 {
+			t.Errorf("%s: %+v", name, got)
+		} else if tt.warns && (got[0].File != "close.yaml" || got[0].Field != "connections.erase[0].retry_policy" || !strings.Contains(got[0].Summary, "workflows/close.yaml")) {
+			t.Errorf("%s: %+v", name, got[0])
+		}
+	}
+}
+
 // What becomes of the user's files when steps come, go and get other names. A job that started before still calls
 // the old method.
 func TestHandlersOfSteps(t *testing.T) {

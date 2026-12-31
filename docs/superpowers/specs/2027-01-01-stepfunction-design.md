@@ -181,7 +181,7 @@ AWS checks the finished steps again when Terraform plans. Neither can check ever
 - **The boundary leaves 1,082 characters for `access`,** and not about 1,290: an express step function's log delivery needs eight actions on everything.
 - **A step that calls a function has to be in JSONata.** In a file in JSONPath, such a step says `QueryLanguage: JSONata`, also inside a `Map` or `Parallel` that says so: AWS gives a step without the word the language of the whole file.
 - **A `Map` that runs each item as a job of its own is refused,** as its role would have to read and stop jobs. So is `Credentials`, a step with a role of its own.
-- **A `retry_policy` is for one function's steps,** as it is in the connection. A step that needs others has a `Retry`.
+- **A `retry_policy` is for one function's steps,** as it is in the connection. A step that needs others has a `Retry`. If each has one, rdk warns that the policy does nothing (`steps-retry-unused`).
 - **Waits that cannot fit are refused** (`steps-retry`): those of a policy whose longest is less than its first, or that come to 300 seconds or more in an express step function. So is a `Wait` of that length there.
 - **Two steps whose method, or whose file, would be the same in one function are refused** (`steps-function`), such as `Erase-Files` and `EraseFiles`. That holds across step functions too, so one of them needs another name or a function of its own.
 - **A failure that is sent as the answer is tried again like any other error,** and the answer's Go type is in `handlers/<step function>/`. The design said neither.
