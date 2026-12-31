@@ -1337,7 +1337,7 @@ var queueModuleTests = map[string]string{
 	"delay.tftest.hcl": queueTest(aFunction+`
     delay = { delay_seconds = 120 }`, `
   assert {
-    condition     = aws_sqs_queue.this.delay_seconds == 120 && aws_sqs_queue.set_aside[0].delay_seconds == 0
+    condition     = aws_sqs_queue.this.delay_seconds == 120 && coalesce(aws_sqs_queue.set_aside[0].delay_seconds, 0) == 0
     error_message = "the queue does not have the delay, or the set-aside queue has one"
   }
   assert {
