@@ -1266,9 +1266,14 @@ Resources:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
-    - Sid: UseOwnTables
+    - Sid: UseOwnTagged
       Effect: Allow
       Action:
+      - bedrock:InvokeModel
+      - bedrock:InvokeModelWithResponseStream
+      - cognito-idp:AddUserPoolClientSecret
+      - cognito-idp:DeleteUserPoolClientSecret
+      - cognito-idp:ListUserPoolClientSecrets
       - dynamodb:BatchGetItem
       - dynamodb:BatchWriteItem
       - dynamodb:ConditionCheckItem
@@ -1277,7 +1282,20 @@ Resources:
       - dynamodb:PutItem
       - dynamodb:Query
       - dynamodb:UpdateItem
-      Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+      - events:PutRawEvents
+      - lambda:InvokeFunction
+      - sqs:ChangeMessageVisibility
+      - sqs:DeleteMessage
+      - sqs:GetQueueAttributes
+      - sqs:ReceiveMessage
+      - sqs:SendMessage
+      Resource:
+      - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
+      - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+      - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1300,22 +1318,6 @@ Resources:
        StringEquals:
         s3vectors:VectorBucketTag/rdk:project: !Sub ${Project}
         s3vectors:VectorBucketTag/rdk:environment: !Sub ${Environment}
-    - Sid: UseOwnQueues
-      Effect: Allow
-      Action:
-      - sqs:ChangeMessageVisibility
-      - sqs:DeleteMessage
-      - sqs:GetQueueAttributes
-      - sqs:ReceiveMessage
-      - sqs:SendMessage
-      - events:PutRawEvents
-      Resource:
-      - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
-      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: ReadOwnSecrets
       Effect: Allow
       Action: secretsmanager:GetSecretValue
@@ -1332,16 +1334,6 @@ Resources:
       - dynamodb:GetRecords
       - dynamodb:GetShardIterator
       Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*/stream/*
-    - Sid: UseOwnModels
-      Effect: Allow
-      Action:
-      - bedrock:InvokeModel
-      - bedrock:InvokeModelWithResponseStream
-      Resource: !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: ModelsBehindProfiles
       Effect: Allow
       Action:
@@ -1359,25 +1351,6 @@ Resources:
       Effect: Allow
       Action: appsync:EventPublish
       Resource: !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/channelNamespace/${Project}-${Environment}-*
-    - Sid: AskOwnFunctions
-      Effect: Allow
-      Action: lambda:InvokeFunction
-      Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
-    - Sid: LogInTests
-      Effect: Allow
-      Action:
-      - cognito-idp:AddUserPoolClientSecret
-      - cognito-idp:DeleteUserPoolClientSecret
-      - cognito-idp:ListUserPoolClientSecrets
-      Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: LogInTestsElsewhere
       Effect: Allow
       Action:
@@ -1414,13 +1387,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "a07599292129133c17975bd6d58323f4e382a48baf3cca452184432707bf83e4"
+  Value: "ecae60453c99121344900b022bd6d2a32e467024043064b955b35f3b11e16147"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "3f466f267f9d2d19f315f650e4be3ef58890ab95e254707ceb4dfcffa923b5b4"
+  Value: "02d9be21c25faeb4c2efad6f4f1626de7f8a2d6e4cc6c777fe9d55f3c4d37d6c"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

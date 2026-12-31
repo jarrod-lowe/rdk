@@ -1595,7 +1595,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// to 39,803, with WebPolicy, and an environment's own topic for alarms (DD-58) to 40,694. Live updates (DD-60) took it to 44,740, and the
 	// dashboard (DD-62) to 45,523, or 41,969 with less indentation. Logging in to another project's pool (DD-63) took it to 42,494. Domain names (DD-55) would have taken that to 47,552: seven
 	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three. Vector
-	// buckets (DD-67) took it to 46,709, and events (DD-64) to 50,712.
+	// buckets (DD-67) took it to 46,709, and events (DD-64) to 49,847.
 	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
 		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 50,000: is that meant?", n)
@@ -1610,7 +1610,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 34, "3f466f267f9d2d19f315f650e4be3ef58890ab95e254707ceb4dfcffa923b5b4"
+	const version, hash = 34, "02d9be21c25faeb4c2efad6f4f1626de7f8a2d6e4cc6c777fe9d55f3c4d37d6c"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1819,6 +1819,87 @@ func TestBoundaryLimitsTheExecutionRoles(t *testing.T) {
 	})
 }
 
+// eachWithEach calls f with every action that the statements or the cases of the boundary have, on every
+// resource of its service and with every tag that a case has. AWS never asks about an action on another
+// service's ARN: its list of actions has the kinds of ARN of each.
+func eachWithEach(statements []map[string]any, f func(request)) {
+	actions := map[string]bool{}
+	type on struct {
+		resource string
+		keys     keys
+	}
+	var places []on
+	for _, s := range statements {
+		for _, a := range list(s["Action"]) {
+			actions[a] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, c := range boundaryCases() {
+		for _, r := range c.requests() {
+			actions[r.action] = true
+			if id := fmt.Sprint(r.resource, r.keys); !seen[id] {
+				seen[id] = true
+				places = append(places, on{r.resource, r.keys})
+			}
+		}
+	}
+	for a := range actions {
+		service, _, _ := strings.Cut(a, ":")
+		for _, p := range places {
+			if arn := strings.Split(p.resource, ":"); len(arn) < 3 || arn[2] == service {
+				f(request{a, p.resource, p.keys})
+			}
+		}
+	}
+}
+
+// UseOwnTagged is one statement for the sake of its length. IAM allows each of its actions on each of
+// its resources. So it may have one resource for each service, and then it allows what a statement
+// for each service would.
+func TestOneStatementAllowsWhatOneForEachServiceWould(t *testing.T) {
+	t.Parallel()
+	together := boundaryStatements(t, byDefault(t, "acme", "dev"))
+	i := slices.IndexFunc(together, func(s map[string]any) bool { return s["Sid"] == "UseOwnTagged" })
+	if i < 0 {
+		t.Fatal("the boundary has no UseOwnTagged")
+	}
+	actions, resources := map[string][]any{}, map[string]string{}
+	for _, a := range list(together[i]["Action"]) {
+		service, _, _ := strings.Cut(a, ":")
+		actions[service] = append(actions[service], a)
+	}
+	for _, r := range list(together[i]["Resource"]) {
+		service := strings.Split(r, ":")[2]
+		if resources[service] != "" || actions[service] == nil {
+			t.Errorf("%s: want one resource for each service that has an action", r)
+		}
+		resources[service] = r
+	}
+	apart := slices.Delete(slices.Clone(together), i, i+1)
+	for service, a := range actions {
+		if resources[service] == "" {
+			t.Errorf("%v has no resource", a)
+		}
+		apart = append(apart, map[string]any{"Effect": "Allow", "Action": a, "Resource": resources[service], "Condition": together[i]["Condition"]})
+	}
+	n, allowed := 0, 0
+	eachWithEach(together, func(r request) {
+		a, d := verdict(t, together, r)
+		a2, d2 := verdict(t, apart, r)
+		if a != a2 || d != d2 {
+			t.Errorf("%s on %s with %v: allowed %v and denied %v, and apart %v and %v", r.action, r.resource, r.keys, a, d, a2, d2)
+		}
+		n++
+		if a && !d {
+			allowed++
+		}
+	})
+	if t.Logf("%d of %d requests are allowed", allowed, n); allowed < 100 {
+		t.Error("that is too few to say anything")
+	}
+}
+
 // The state's bucket can have a name that fits a project's, as its prefix is the
 // deployment's choice. No function may read it: state holds secrets.
 func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
@@ -2004,7 +2085,8 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 
 // IAM takes no more than 6,144 characters, without whitespace, in a managed policy. Vector buckets
 // (DD-67) took it from 4,364 to 4,924, with ten actions written out, so that none tags an index or
-// changes a bucket. Events (DD-64) took it to 5,298.
+// changes a bucket. Events (DD-64) would have taken it to 5,298, and so what has the same condition is
+// one statement since, UseOwnTagged. That took it to 4,535.
 func TestBoundaryFits(t *testing.T) {
 	t.Parallel()
 	b, err := json.Marshal(boundaryStatements(t, longest()))
@@ -2012,7 +2094,7 @@ func TestBoundaryFits(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
-	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5400 {
+	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5000 {
 		t.Errorf("the boundary is %d characters, close to IAM's 6,144", n)
 	}
 }
