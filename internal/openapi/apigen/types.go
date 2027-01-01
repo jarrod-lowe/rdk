@@ -34,6 +34,8 @@ type generator struct {
 	// shared is for the package with the types of schemas that have files of their own: see Schemas. optional says that it
 	// needs the type Optional.
 	shared, optional bool
+	// importsShared says that the code for an API uses a type of that package.
+	importsShared bool
 }
 
 func newGenerator(doc *openapi.Document) *generator {
@@ -188,12 +190,21 @@ func (g *generator) plainType(s *openapi.Schema, name string) string {
 // named is the Go type of a schema that has a name in the document.
 func (g *generator) named(ref string) string {
 	name := openapi.GoName(ref)
+	file, hasFile := g.doc.Shared[ref]
+	if hasFile {
+		name = SharedPackage + "." + openapi.GoName(file)
+		g.importsShared = true
+	}
 	if g.types[ref] {
 		return name
 	}
 	s := g.doc.Schemas[ref]
 	g.types[ref] = true // before what is in it, as it can contain itself
 	g.defs[schemaDef+ref] = jsonSchema(s)
+	if hasFile {
+		g.sharedType(s)
+		return name
+	}
 	if name == "" {
 		g.problem(s.At, fmt.Sprintf("no name in Go can be made of the schema %q", ref), "use the letters a to z, and digits")
 		name = "Schema"
@@ -221,6 +232,35 @@ func (g *generator) named(ref string) string {
 		}
 	}
 	return name
+}
+
+// sharedType looks at a schema whose type is in the package of Schemas, for what an API needs besides that type: the schemas
+// that it uses itself, and that each default can be filled in.
+//
+// The type serves an API as it is. It has a pointer for a field with a default, where the API's own types have none, as
+// nothing fills one in for a message. Here package httpapi does, in the JSON, so the pointer of a request is never nil.
+func (g *generator) sharedType(s *openapi.Schema) {
+	g.checkDefault(s)
+	if s.Ref != "" {
+		g.named(s.Ref)
+		return
+	}
+	if s.Items != nil {
+		g.sharedType(s.Items)
+	}
+	for _, p := range s.Properties {
+		g.sharedType(p.Schema)
+		g.checkCount(s, p)
+	}
+}
+
+// checkCount refuses a default that could be one field too many, as it is filled in after the check.
+func (g *generator) checkCount(s *openapi.Schema, p openapi.Property) bool {
+	if p.Required || g.defaultOf(p.Schema) == "" || s.Keywords["maxProperties"] == nil {
+		return true
+	}
+	g.problem(p.Schema.At, "a field with a default cannot be in an object with maxProperties", "remove the default, or maxProperties")
+	return false
 }
 
 // about is the comment of a type.
@@ -253,15 +293,14 @@ func (g *generator) structType(s *openapi.Schema, name string) {
 			continue
 		}
 		t := g.fieldType(p.Schema, p.Required, name+field)
-		if g.base(p.Schema).Type == openapi.TypeObject && !strings.HasPrefix(t, "*") && !strings.Contains(t, "[") {
+		if g.base(p.Schema).Type == openapi.TypeObject && !strings.Contains(t, ".") && !strings.HasPrefix(t, "*") && !strings.Contains(t, "[") {
 			g.holds[name] = append(g.holds[name], t)
 		}
 		options := ""
 		if !p.Required && !g.fillsIn(p.Schema) {
 			options = ",omitzero"
-		} else if !p.Required && s.Keywords["maxProperties"] != nil {
-			// The default is filled in after the check, and could be one field too many.
-			g.problem(at, "a field with a default cannot be in an object with maxProperties", "remove the default, or maxProperties")
+		} else {
+			g.checkCount(s, p)
 		}
 		fields.add(at, field, fmt.Sprintf("%s %s `json:\"%s%s\"`", field, t, p.Name, options), p.Schema.Description)
 	}
