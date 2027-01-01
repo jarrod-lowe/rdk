@@ -854,8 +854,7 @@ func theKnown(kindName, field string, known []string) string {
 // entriesField is the block of a policy's schema with the entries that definitions ask for
 // under a name, such as retries for retry.
 func entriesField(k schema.Kind, name string) schema.Field {
-	about, _ := kind.Lookup(strings.TrimPrefix(k.Name, policy.Prefix))
-	for _, f := range about.Schema().EntryFields() {
+	for _, f := range entriesOf(k.Name) {
 		if f.EntryBlock() == name {
 			block, _ := k.Field(f.EntriesBlock())
 			return block
@@ -980,17 +979,28 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 // and retention for retention. It is false for a block whose values are not by type of environment, which
 // is any that the kind that the policy is about does not give it (see policy.New).
 func entryName(policyKind, block string) (string, bool) {
-	if about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
-		if block == sizesBlock {
-			return size, true
-		}
-		for _, f := range about.Schema().EntryFields() {
-			if f.EntriesBlock() == block {
-				return f.EntryBlock(), true
-			}
+	if _, about := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); about && block == sizesBlock {
+		return size, true
+	}
+	for _, f := range entriesOf(policyKind) {
+		if f.EntriesBlock() == block {
+			return f.EntryBlock(), true
 		}
 	}
 	return "", false
+}
+
+// entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, and for
+// policy.Alarms the one that it has itself.
+func entriesOf(policyKind string) []schema.Field {
+	if policyKind == policy.Alarms {
+		return []schema.Field{policy.PlaceField()}
+	}
+	about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
+	if !ok {
+		return nil
+	}
+	return about.Schema().EntryFields()
 }
 
 // defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
@@ -1020,11 +1030,7 @@ func forAllIn(policyKind string) []string {
 // entryFields is the settings of an entry, as the kind that the policy is about has them.
 // There are none for a size.
 func entryFields(policyKind, field string) []schema.Field {
-	k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
-	if !ok {
-		return nil
-	}
-	for _, f := range k.Schema().EntryFields() {
+	for _, f := range entriesOf(policyKind) {
 		if f.EntryBlock() == field {
 			return f.Entry
 		}

@@ -127,7 +127,7 @@ func TestAlarmsNeedATopic(t *testing.T) {
 		for _, d := range diagsOf(err) {
 			env := strings.TrimSuffix(strings.TrimPrefix(d.Field, "environments."), ".alarm_topic")
 			got = append(got, env)
-			if d.Code != diag.CodeDeploymentAlarmTopicMissing || d.File != oneDep || !strings.Contains(d.Hint, "add alarm_topic") || !strings.Contains(d.Hint, "send: { default: true, "+env+": false }") {
+			if d.Code != diag.CodeDeploymentAlarmTopicMissing || d.File != oneDep || !strings.Contains(d.Hint, "add alarm_topic") || !strings.Contains(d.Hint, "defaults: { place: { default: on-call } }") || !strings.Contains(d.Hint, "send: { default: true, "+env+": false }") {
 				t.Errorf("%s: %+v", name, d)
 			}
 		}
@@ -151,4 +151,119 @@ func diagsOf(err error) []diag.Diagnostic {
 		return []diag.Diagnostic{d.Diagnostic}
 	}
 	return nil
+}
+
+// placeYAML is a policy with one place, which is where alarms go.
+func placeYAML(policy, place, settings string) string {
+	return "kind: policy/alarms\nname: " + policy + "\ndescription: d\nplaces:\n  " + place + ": " + settings + "\ndefaults: { place: { default: " + place + " } }\n"
+}
+
+const (
+	houseCopy   = "rdk-fetched/house-rules/alarms.yaml"
+	houseRecord = "rdk-fetched/house-rules/record.json"
+)
+
+// sharing is the files of a source of shared policies, with this text as its policy for alarms.
+func sharing(text string) map[string]string {
+	files := map[string]string{"rdk/house-rules.yaml": rulesYAML, houseCopy: text}
+	files[houseRecord] = recordOf(files, "house-rules", "https://github.com/acme/rdk-policies", "v1.2.0")
+	return files
+}
+
+// An environment's topic is the deployment file's, or else that of the repository's own policy, or else a shared
+// one's (DD-85). All that reads it gets a whole ARN, in the environment's region and partition.
+func TestWhereAlarmsGo(t *testing.T) {
+	const central = `{ topic: { default: on-call, dev: dev-alarms }, account: { default: "555555555555" } }`
+	with := func(all ...map[string]string) map[string]string {
+		out := map[string]string{}
+		for _, files := range all {
+			maps.Copy(out, files)
+		}
+		return out
+	}
+	shared := sharing(placeYAML("alarms", "on-call", central))
+	own := map[string]string{"rdk/ours.yaml": placeYAML("ours", "team", "{ topic: { default: team } }")}
+	quiet := map[string]string{"rdk/quiet.yaml": "kind: policy/alarms\nname: quiet\ndescription: d\nsend: { default: true, dev: false }\n"}
+	onlyProd := map[string]string{"rdk/ours.yaml": strings.Replace(own["rdk/ours.yaml"], "place: { default:", "place: { prod:", 1)}
+	const named = `region: ap-southeast-2, alarm_topic: "arn:aws:sns:ap-southeast-2:333333333333:mine"`
+	for name, c := range map[string]struct {
+		files             map[string]string
+		dev, prod         string // the deployment file's
+		wantDev, wantProd string
+	}{
+		"a shared place":                          {shared, sydney, sydney, "arn:aws:sns:ap-southeast-2:555555555555:dev-alarms", "arn:aws:sns:ap-southeast-2:555555555555:on-call"},
+		"the environment's own account":           {own, sydney, sydney, "arn:aws:sns:ap-southeast-2:111111111111:team", "arn:aws:sns:ap-southeast-2:222222222222:team"},
+		"its region":                              {shared, "region: us-gov-west-1", "region: eu-west-1", "arn:aws-us-gov:sns:us-gov-west-1:555555555555:dev-alarms", "arn:aws:sns:eu-west-1:555555555555:on-call"},
+		"own before shared, with its own account": {with(shared, own), sydney, sydney, "arn:aws:sns:ap-southeast-2:111111111111:team", "arn:aws:sns:ap-southeast-2:222222222222:team"},
+		"own for one type":                        {with(shared, onlyProd), sydney, sydney, "arn:aws:sns:ap-southeast-2:555555555555:dev-alarms", "arn:aws:sns:ap-southeast-2:222222222222:team"},
+		"the deployment file before both":         {with(shared, own), named, sydney, "arn:aws:sns:ap-southeast-2:333333333333:mine", "arn:aws:sns:ap-southeast-2:222222222222:team"},
+		"one that sends nothing":                  {with(shared, quiet), sydney, sydney, "", "arn:aws:sns:ap-southeast-2:555555555555:on-call"},
+		"nothing that has alarms yet": {with(own, map[string]string{"rdk/spending.yaml": "kind: s3-bucket\nname: spending\ndescription: d\n", "rdk/enrich.yaml": "kind: s3-bucket\nname: enrich\ndescription: d\n"}),
+			sydney, sydney, "arn:aws:sns:ap-southeast-2:111111111111:team", "arn:aws:sns:ap-southeast-2:222222222222:team"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := alarmFiles(c.files)
+			files[oneDep] = depFile(map[string]string{"dev": "111111111111", "prod": "222222222222"}, map[string]string{"dev": c.dev, "prod": c.prod}, "")
+			m := repoOf(t, files)
+			if _, err := Run(m, "v"); err != nil {
+				t.Fatal(err)
+			}
+			b, err := m.ReadFile(strings.Replace(strings.Replace(oneDep, "rdk/", "rdk-managed/", 1), ".yaml", ".json", 1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out struct {
+				Environments map[string]struct {
+					AlarmTopic      string            `json:"alarm_topic"`
+					StackParameters map[string]string `json:"stack_parameters"`
+				}
+			}
+			if err := json.Unmarshal(b, &out); err != nil {
+				t.Fatal(err)
+			}
+			for env, want := range map[string]string{"dev": c.wantDev, "prod": c.wantProd} {
+				if got := out.Environments[env]; got.AlarmTopic != want || got.StackParameters["AlarmTopic"] != want {
+					t.Errorf("%s: %+v, want %q", env, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestPlacesThatAreWrong(t *testing.T) {
+	const ours = "rdk/ours.yaml"
+	place := func(settings string) map[string]string {
+		return map[string]string{ours: placeYAML("ours", "on-call", settings)}
+	}
+	clash := sharing(placeYAML("alarms", "on-call", "{ topic: { default: on-call } }"))
+	clash[ours] = placeYAML("ours", "on-call", "{ topic: { default: mine } }")
+	twoSources := sharing(placeYAML("alarms", "on-call", "{ topic: { default: on-call } }"))
+	twoSources["rdk/more-rules.yaml"] = strings.Replace(rulesYAML, "house-rules", "more-rules", 1)
+	twoSources["rdk-fetched/more-rules/a.yaml"] = placeYAML("a", "other", "{ topic: { default: other } }")
+	twoSources["rdk-fetched/more-rules/record.json"] = recordOf(twoSources, "more-rules", "https://github.com/acme/rdk-policies", "v1.2.0")
+	for name, c := range map[string]struct {
+		files             map[string]string
+		code, field, says string
+	}{
+		"a place that no policy has": {map[string]string{ours: strings.Replace(placeYAML("ours", "on-call", "{ topic: { default: on-call } }"), "place: { default: on-call", "place: { default: onn-call", 1)},
+			diag.CodePolicyEntryUnknown, "defaults.place.default", "the only choice for place is on-call. Or define it under places"},
+		"and there are none": {map[string]string{ours: "kind: policy/alarms\nname: ours\ndescription: d\ndefaults: { place: { default: on-call } }\n"},
+			diag.CodePolicyEntryUnknown, "defaults.place.default", "define it under places"},
+		"a topic for some types":      {place("{ topic: { prod: on-call } }"), diag.CodePolicyEntryIncomplete, "places.on-call.topic", "add dev"},
+		"an account for some types":   {place(`{ topic: { default: on-call }, account: { prod: "555555555555" } }`), diag.CodePolicyEntryIncomplete, "places.on-call.account", "add dev"},
+		"no topic":                    {place(`{ account: { default: "555555555555" } }`), diag.CodeMissingField, "places.on-call.topic", "topic"},
+		"an ARN":                      {place(`{ topic: { default: "arn:aws:sns:ap-southeast-2:555555555555:on-call" } }`), diag.CodeFieldBadFormat, "places.on-call.topic.default", "and not its ARN"},
+		"a FIFO topic":                {place("{ topic: { default: on-call.fifo } }"), diag.CodeFieldBadFormat, "places.on-call.topic.default", "FIFO"},
+		"an account without quotes":   {place("{ topic: { default: on-call }, account: { default: 555555555555 } }"), diag.CodeFieldNotString, "places.on-call.account.default", `"111111111111"`},
+		"a name that a source has":    {clash, diag.CodePolicyEntryDuplicate, "places.on-call", "cannot take the place of a shared one"},
+		"two sources, and no own one": {twoSources, diag.CodeDefaultDuplicate, "defaults.place", "say in a policy of this repository's own"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Run(repoOf(t, alarmFiles(c.files)), "v")
+			ds := diagsOf(err)
+			if len(ds) != 1 || ds[0].Code != c.code || ds[0].Field != c.field || !strings.Contains(ds[0].Summary+" "+ds[0].Hint, c.says) {
+				t.Errorf("%+v", ds)
+			}
+		})
+	}
 }

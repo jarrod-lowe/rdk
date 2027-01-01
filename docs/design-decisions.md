@@ -3204,6 +3204,8 @@ The same pages called the API, through an exact call and a catch-all, with the s
 
 ## DD-58 — Each environment names its own topic for alarms
 
+**Changed by DD-85:** a policy can name the topic too, for the environments whose deployment file does not.
+
 **Decision (the user's, 2026-12-30).** rdk no longer makes the topic `rdk-alarms`. An environment whose alarms send messages has to name an SNS topic, as `alarm_topic` in the
 deployment file, and rdk removes the old topic where nothing uses it. This supersedes what DD-47 says of the topic. The alarms stay as they are.
 
@@ -4311,3 +4313,38 @@ automatically, which belongs to canary deployments (B17).
 - **The live test in AWS passed on 2027-01-01,** and the design has what it showed. AWS judges a function's versions and `live` by the function's own tags, so the roles hold as they are. Not tried: live updates, and the pipeline on GitHub.
 - **AWS can take some seconds to act on a new permission,** so an API may refuse some requests during the first upgrade. None of 654 were refused in the live test, which was one upgrade of one API.
 - **If the first upgrade itself stops before a function's first version,** the next deployment may point `live` at `$LATEST`. The one after it puts that right.
+
+---
+
+## DD-85 — A policy can say where alarms go
+
+**Decision (the user's, 2027-01-01).** A `policy/alarms` can have `places`, each an SNS topic by its name, and a default that says which one the alarms go to. Several repositories that share
+the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/superpowers/specs/2027-01-01-alarm-places-design.md`.
+
+**Why.** An organisation usually has one place for alarms. When each repository had to name it, a new one could get it wrong or leave it out, and a move was a change in all of them.
+
+- **The first of these holds, for each environment:** `alarm_topic` in the deployment file, a default of the repository's own policies, a shared default. So a repository can choose another place. It
+  could always remove the shared source, so rdk cannot hold it to one.
+- **A place is a topic's name and, if it is not in the environment's own account, an account number.** The Region and the partition are the environment's, as CloudWatch can send only
+  to a topic in the alarm's Region. So one policy is right in every Region.
+- **The topic and the account are one entry with a name,** as a size is, and not two defaults. A repository that replaced only the topic would otherwise get its own topic's name in the organisation's account.
+- **Both need a value for every type of environment that there is,** as in every entry. An `account` for `prod` only is an error, and does not mean the environment's own account elsewhere.
+- **`rdk apply` makes the ARN, once,** before anything is generated (`giveAlarmTopics`). The deployment's JSON, the roles stack, the pipeline and Terraform have it as they had `alarm_topic`, so nothing in them changed.
+- **An environment gets its topic by policy before the project has any alarm,** so that the first alarm changes nothing in the bootstrap. Where alarms do not send, it gets none.
+- **`rdk explain` reads the deployment files too, for this only.** It shows the place that holds, and a shared one that it is in place of. The generated README has what policies say, and not what
+  a deployment file says instead, as it is the same for every deployment.
+- **`send` is no longer required** in a `policy/alarms`. One that says nothing is still refused.
+- **The roles and `RolesVersion` stay.** They may read the topic that was named at the last bootstrap. After a change, the pipeline says that it could not check for subscribers, and warns that the roles stack is out of date, until an administrator bootstraps again. The alarms go to the new topic all the same (measured).
+- **Another policy that names a place,** as an audit report needs (B48 in the backlog), can have `places` and a default of its own in the same way. Nothing general was built for it.
+
+**Not chosen.**
+
+- An ARN in the policy: it has a Region in it, so it would fail in a repository that deploys to another.
+- The name of an account, with its number in each deployment file: each new repository would have something to fill in again. The number is no more public in a policy than in `alarm_topic`.
+- An error when a repository names another place than the shared one: it would also stop a team that has a good reason.
+
+**Residual risk / still open.**
+
+- **The copies of a shared policy are committed,** with the account number if there is one.
+- **rdk does not check that the topic is there.** The pipeline warns if it is not, where it may look.
+- **A topic in a central account has to let CloudWatch in every account send to it.** A new account is something for its owner to add.
