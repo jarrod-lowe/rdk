@@ -611,12 +611,14 @@ A CDN serves the files of one bucket to everyone, over HTTPS, from an address th
 kind: cdn
 name: site
 description: The web app
-bucket: site-files
+connections:
+  site-files:
+    - {}
 unknown_paths: start-page
 ```
 
-The bucket has to name the CDN too, in `rdk/site-files.yaml`. Without that `rdk apply` stops, so one wrong name cannot show everyone the files
-of another bucket:
+The CDN connects to one bucket, and there is nothing to set in that connection. The bucket has to name the CDN too, in `rdk/site-files.yaml`.
+Without that `rdk apply` stops, so one wrong name cannot show everyone the files of another bucket:
 
 ```yaml
 kind: s3-bucket
@@ -638,10 +640,11 @@ served_by: site
 ### Give the site a name of your own
 
 A site can be at `app.example.com`, or at `example.com` itself. A `dns-zone` holds the domain, and the deployment file says what it is in each
-environment, both [as for a login page](#log-in-at-a-name-of-your-own). The CDN asks the zone for one name, in `rdk/site.yaml`:
+environment, both [as for a login page](#log-in-at-a-name-of-your-own). The CDN asks the zone for one name, beside the connection to its bucket in `rdk/site.yaml`:
 
 ```yaml
 connections:
+  site-files: [{}]
   public: [{ name: app }]
 ```
 
@@ -661,11 +664,11 @@ not work yet. It can take longer for somebody who tried the name before it was t
 **To change or remove a name takes two deployments,** as installed apps, and what they keep on a device, belong to the address:
 
 1. Set `deletion_protection: false` in the CDN's definition, and deploy.
-2. Change the name, or remove the connection, and deploy again.
+2. Change the name, or remove the connection to the zone, and deploy again.
 
 The pipeline stops if you start with the second step. If you remove the name, the deployment will probably fail at its end, after 20 minutes or more, as AWS
 holds on to the certificate for up to about an hour. The site is fine: run the job again later, and it deletes the certificate. Nobody can use the site while a name changes, which takes some minutes. A zone can become `none` only after
-the connection is gone and that is deployed.
+the connection to it is gone and that is deployed.
 
 ### What a website costs
 

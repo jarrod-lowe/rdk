@@ -21,7 +21,7 @@ const (
 // aSite is a CDN with its bucket, and alarms that go to nobody. The CDN asks the zone main for the names in
 // the list.
 func aSite(names string) map[string]string {
-	return map[string]string{"rdk/site.yaml": "kind: cdn\nname: site\ndescription: d\nbucket: files\nconnections: { main: [" + names + "] }\n",
+	return map[string]string{"rdk/site.yaml": "kind: cdn\nname: site\ndescription: d\nconnections: { files: [{}], main: [" + names + "] }\n",
 		"rdk/files.yaml": "kind: s3-bucket\nname: files\ndescription: d\nserved_by: site\n",
 		"rdk/quiet.yaml": "kind: policy/alarms\nname: quiet\ndescription: d\nsend: { default: false }\n"}
 }

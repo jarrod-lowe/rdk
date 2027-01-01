@@ -4,6 +4,20 @@
 (`2026-12-27-policies-design.md`), a bucket's own settings (DD-36) and published addresses (DD-43). It covers W4 and W5 of jmail-web's
 requirements.
 
+**Changed on 31 December 2026:** the CDN names its bucket under `connections`, as every other use of another resource is named, and no longer in the
+field `bucket`. The old field is refused, with the connection to write. The connection has nothing to set, and there is exactly one to a bucket. The
+bucket's `served_by`, the checks and what is deployed did not change. The rest of this page has the first form. The first definition below is now:
+
+```yaml
+kind: cdn
+name: site
+description: The web app
+connections:
+  site-files:
+    - {}
+unknown_paths: start-page
+```
+
 A kind, `cdn`, serves the files of one `s3-bucket` to everyone over HTTPS, on CloudFront's Free plan.
 
 ## The definition
@@ -28,7 +42,7 @@ served_by: site
 
 | Field of `cdn` | Default | What it is |
 | --- | --- | --- |
-| `bucket` | Required | The bucket whose files are served |
+| `bucket` | Required | The bucket whose files are served. *Superseded:* it is a connection now |
 | `unknown_paths` | `not-found` | What a path that isn't a file gets: `not-found` or `start-page` |
 | `plan` | The policy's: `free` | How it is paid for: `free` or `pay-as-you-go` |
 | `requests_per_address` | The policy's: 2,000 | The most requests that one address may make in 5 minutes, 10 to 2,000,000,000. Free plan only |

@@ -1,7 +1,9 @@
 kind: cdn
 name: docs
 description: The manual
-bucket: docs-files
+connections:
+  docs-files:
+    - {}
 plan: free
 deletion_protection: false
 alarm_policy: patient

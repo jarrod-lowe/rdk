@@ -15,6 +15,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/settings"
@@ -72,8 +73,8 @@ type writer struct{ name, profile string }
 func writers(bucket connect.Node) []writer {
 	var out []writer
 	for _, in := range bucket.In {
-		profile, _ := in.Settings[s3bucket.ProfileSetting].(string)
-		if profile != s3bucket.ProfileReadOnly && !slices.ContainsFunc(out, func(w writer) bool { return w.name == in.Consumer }) {
+		profile, _ := in.Settings[s3bucket.ProfileSetting].(string) // a CDN's connection has none
+		if in.Edge.Data != offer.DataToConsumer && !slices.ContainsFunc(out, func(w writer) bool { return w.name == in.Consumer }) {
 			out = append(out, writer{in.Consumer, profile})
 		}
 	}

@@ -1,0 +1,310 @@
+# Data classifications
+
+**Status:** approved on 1 January 2027 (DD-78), and being built. Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
+that start with B are entries of `docs/backlog.md`, some of which are still in open pull requests.
+
+A project names its data classifications, and gives one to everything that handles data. `rdk apply` then reports data that would go to a
+classification it can't become, or to a place where it may not be. Everything rdk creates is tagged with its classification.
+
+## Scope
+
+**The goal is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.** rdk's README says so where it
+introduces classifications, and so does the generated README of each project that uses them.
+
+rdk believes what the definitions say. It doesn't look at the data or at what code does with it. A project with no classifications works as before,
+with no new tags or messages.
+
+## The classifications
+
+```yaml
+kind: policy/data-classification
+name: our-data
+description: The data that this project handles
+classifications:
+  public:
+    description: Anyone may see it
+    regions: anywhere
+    may_be_public: true
+    can_become: [internal]
+  internal:
+    description: IDs, counts and settings that identify nobody
+    regions: anywhere
+    can_become: [protected]
+  protected:
+    description: Mail, addresses and logins
+    regions: [ap-southeast-2]
+    encryption: aws-key
+    minimum_tls: "1.2"
+    maximum_log_retention_days: 30
+```
+
+| Field | Needed | What it says |
+| --- | --- | --- |
+| `description` | Yes | What data this is |
+| `regions` | Yes | `anywhere`, or the AWS Regions where it may be stored, processed and sent |
+| `may_be_public` | No | Whether everyone may get it, with no login. The default is `false` |
+| `can_become` | No | The classifications that its data may be upgraded to |
+| `encryption` | No | The least encryption at rest. Only `aws-key` works at first, which every rdk store has. `own-key` is refused as not supported yet, until B51 |
+| `minimum_tls` | No | `"1.2"` or `"1.3"`, for data in flight |
+| `maximum_log_retention_days` | No | The longest that logs of this classification are kept |
+
+- **Upgrades follow on.** Public can become protected through internal. A circle is an error.
+- **An upgrade may not loosen a rule.** The target may not allow more Regions, weaker encryption, older TLS or longer logs than the source, or be
+  public where the source may not.
+- **Two sensitive classifications can be unrelated,** such as health and payment. To mix them, a project makes a third that both can become.
+- **`none` can't be a name,** as the tag uses it.
+- **Several files add up.** The same classification in two files is an error.
+
+### Shared between repositories
+
+This is a policy, so an external policy source (B14) can carry it with no extension. In a shared file, `can_become` may name only classifications of
+the same source. A project's own file may name shared ones.
+
+## Giving things a classification
+
+Every kind that handles data has the field `data_classification`. It says what the resource is prepared to handle.
+
+```yaml
+kind: s3-bucket
+name: files
+data_classification: protected
+```
+
+| Kinds | Field |
+| --- | --- |
+| `s3-bucket`, `dynamodb-table`, `vector-bucket`, `secret`, `queue`, `event-bus` | Yes |
+| `lambda`, `ai-model`, `http-api`, `live-updates`, `cdn`, `user-pool` | Yes |
+| `external-api` | Yes. It says what this project takes the other one to be prepared for |
+| `deploy-tests`, `browser-tests` | Yes. They run on GitHub's machines |
+| `terraform` | Yes, as its author says. rdk can't check inside it |
+| `schedule` | No. Its messages are fixed text in the repository |
+| `typescript`, `dns-zone`, `alarms`, `dashboard`, `config`, `environment`, policies | No |
+| `published-addresses`, `external-addresses`, `external-user-pool` | No. They carry addresses only |
+
+A new kind has to say which it is, or rdk's own tests fail. The state machine kind (R30) will need the field.
+
+## Connections
+
+A connection carries data of the sender's classification, unless it states another. For a read, the sender is what is read.
+
+```yaml
+kind: lambda
+name: api
+data_classification: protected
+connections:
+  live:
+    - profile: send
+      data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Only the IDs of threads that changed
+```
+
+| The data's classification | Result |
+| --- | --- |
+| Is the receiver's | Fine |
+| Can become the receiver's, and a bucket, table or vector bucket keeps it | Warning, `upgraded` |
+| Can become the receiver's, and nothing keeps it | Fine |
+| Can't become the receiver's | Error, `not_allowed` |
+| One end has no classification, and `not_classified` was lowered to allow that | Error, `not_allowed`, unless the connection states one |
+
+- **A statement that lowers needs a reason, and what it lowers from.** It lowers when the sender's classification can't become the stated one. If the
+  sender is given another classification later, `classification_lowered_from` no longer matches, and that is an error until somebody looks again. It
+  is a list if data goes both ways and both ends are lowered.
+- **It covers all that the connection carries,** in both directions if it reads and writes.
+- **Folders, rows and single events need no field of their own.** A connection already names them, so it states their classification.
+- **Some connections carry no data:** a user pool's app settings, a live-updates address, names in a zone, and a test login of `deploy-tests`, whose
+  calls are connections of their own. Each kind says this in its code.
+- **A test login of `browser-tests` does carry data,** as the page then shows what the API answers, on GitHub's machine. It counts as a read of every
+  `http-api` that takes that pool's logins. For an `external-user-pool` rdk can't see those, so the connection always needs a statement.
+- **A CDN's bucket becomes a connection.** Today it is a field, `bucket`, so nothing would compare the two. It moves under the CDN's `connections`,
+  and the bucket keeps `served_by`. A protected bucket behind a public CDN is then `not_allowed`.
+- **Other fields that link two resources** have to say in their kind's code whether they carry data. A `typescript` app's `bucket` carries only code.
+  A live-updates `function` gets the caller's login and channel, which count as the live-updates' classification. Its answer is yes or no, and no data.
+
+### What a function returns
+
+The returned result is a connection with a name of rdk's own. Only one is permitted.
+
+```yaml
+kind: lambda
+name: redact
+data_classification: protected
+connections:
+  $output:
+    - data_classification: public
+      classification_lowered_from: protected
+      classification_reason: Names and addresses are removed first
+```
+
+It covers only the result, so anything else that the function sends to still needs a statement. It is an error on a function whose result goes
+nowhere, such as one that only a schedule starts. The yes or no of a live-updates function is no data.
+
+### The calls of an API
+
+An `http-api` connects to its functions in its OpenAPI document, so a call states its classification there. It covers the request and the answer.
+
+```yaml
+/v1/clients/{name}:
+  get:
+    x-rdk-function: clients
+    x-rdk-data-classification: public
+    x-rdk-classification-lowered-from: [protected, internal]
+    x-rdk-classification-reason: Only the names of apps, before anyone logs in
+```
+
+OpenAPI's registry has an extension called [x-data-classification](https://spec.openapis.org/registry/extension/x-data-classification.html), which
+isn't used here. It describes one field of a schema and not a call, it needs a masking rule, and its four levels have fixed names. It suits
+classifications of single fields, which come with schemas (B50).
+
+### People
+
+People who log in to call an API or listen to live updates are not a connection. A person who reads their own data abroad is not a transfer.
+
+Where nobody has to log in, everyone is the receiver. A `cdn` serves everyone, and so does a call with `x-rdk-auth: open`. The classification of the
+CDN, or of what the call carries, then has to have `may_be_public: true`. Otherwise it is an error, `open_to_everyone`.
+
+## Findings and their levels
+
+| Finding | Default | When |
+| --- | --- | --- |
+| `not_classified` | Error | Something that handles data has no classification, and the project has some |
+| `not_allowed` | Error | Data goes to a classification that it can't become |
+| `upgraded` | Warning | Data is kept under a higher classification |
+| `open_to_everyone` | Error | Something that may not be public is served with no login |
+| `outside_regions` | Error | Data is stored, processed or sent outside its Regions |
+| `tls_too_old` | Error | A way in or out accepts older TLS than the least |
+| `logs_kept_too_long` | Error | A log is kept longer than the classification allows |
+
+A project chooses `error`, `warning` or `ignore` for each, for a kind, or for one resource. The narrowest wins.
+
+```yaml
+kind: policy/data-classification
+name: our-levels
+description: How strict this project is
+findings:
+  upgraded: ignore
+findings_by_kind:
+  cdn: { tls_too_old: warning }
+exceptions:
+  - resource: reranker
+    finding: outside_regions
+    level: ignore
+    accepted_regions: [us-west-2]
+    reason: No model of this sort runs in Australia
+```
+
+- **An exception needs a reason,** and names a resource, so a shared source can't have one.
+- **An exception covers no more than was meant.** One for `outside_regions` lists the Regions, and any other is still a finding. There is none for
+  `not_allowed`, `upgraded` or `open_to_everyone`, as it would cover later connections too: a statement on the connection or call is the way. One that
+  matches nothing is an error.
+- **Lowering `not_classified` hides only that message.** The README lists what has no classification.
+- **The project's own level wins over a shared one.** The generated README lists each level that was loosened, and the audit report (B48) can use the
+  same list.
+- **Mistakes in the classifications themselves are always errors,** such as an unknown name, a circle or a missing reason.
+
+## Regions, TLS and logs
+
+| Way out | What rdk checks |
+| --- | --- |
+| Every resource | Its environment's Region |
+| `ai-model` | Its own Region. For a model that runs in several, the Regions that AWS lists, when Terraform runs. A `global.` one is always outside a list |
+| `cdn` | Always outside a list of Regions, as copies are kept worldwide. At AWS's own address it accepts TLS 1.0 ([AWS](https://repost.aws/knowledge-center/cloudfront-security-protocols-ciphers)) |
+| `deploy-tests`, `browser-tests` | Always outside a list, as they run on GitHub's machines |
+| `http-api` | TLS 1.2 is the least, and AWS has no setting to raise it ([AWS](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-ciphers.html)). So `"1.3"` is a finding |
+| `live-updates` | AWS documents 1.2 and 1.3 only for names of one's own ([AWS](https://docs.aws.amazon.com/appsync/latest/eventapi/event-api-custom-domains.html)). `"1.3"` is a finding |
+| `lambda`, `http-api` logs | How long they are kept. rdk's other logs are kept 30 days |
+
+**Functions get a limit in AWS too.** If a function's classification lists Regions, its own role is denied calls to AWS in any other. This also
+catches a mistake in code. Models are left out, as their connection already limits them. It doesn't stop calls to the open internet.
+
+The README lists these, as rdk can't check them or offers no choice:
+
+- A user pool's login pages go through CloudFront. AWS sets the TLS of those at its own address, and doesn't state the least
+  ([AWS](https://docs.aws.amazon.com/cognito/latest/developerguide/data-protection.html)).
+- A user pool's email. A pool in Melbourne sends it through Sydney and Singapore.
+- What a function sends to the internet.
+- Custom Terraform and hooks.
+
+## Tags
+
+Everything rdk creates and AWS can tag gets `rdk:classification`, in a project with classifications.
+
+- **What belongs to a resource is tagged like it:** its log group, its role and its queue of failed messages.
+- **What handles no data gets `none`,** such as an alarm or a certificate.
+- **Traces can't have tags,** so rdk's code in each function adds `rdk_classification` to each trace as an annotation. X-Ray can search those.
+- **Not tagged:** a single schedule and an API's stage, as today; what `bootstrap.sh` makes; and custom Terraform, which its author tags.
+- **Logs and traces always have their resource's classification,** until they have settings of their own (B52).
+
+Each module gets the tag as an input. A second AWS provider for each classification would be less code, but Terraform then fails when a classification
+and its last resource are removed together.
+
+## The generated README
+
+It gets a section with the scope, each resource with its classification and Regions, each statement and exception with its reason, and what rdk can't
+check. `rdk explain` shows the new fields and kind.
+
+## jmail-core as an example
+
+This was worked through by hand from its definitions on 1 January 2027. It needs 11 classifications and 4 statements.
+
+| Connection | Result |
+| --- | --- |
+| `api`, `ingest`, `made-up-rows` and `may-listen` with `main` and `files` | Fine, all are protected |
+| `api` and `ingest` send to `live` | One statement each: only the IDs of threads |
+| `core` calls `clients` for `getClient` | One statement: only the names of apps. It has to be public, as the call is open to everyone |
+| `smoke` calls `core` from GitHub's machines | One statement: made-up data |
+| `live` asks `may-listen` | Fine. The answer is yes or no |
+| `clients` uses `people` and `live` | Fine. It gets addresses only |
+| Later: a reranker in `us-west-2` | Error, unless an exception gives a reason |
+
+`live`, `clients` and `smoke` are internal, and the other eight are protected.
+
+## How it is built
+
+A CDN's bucket moves under `connections` first, in a pull request of its own. It changes a kind that is released: a project with a CDN has to edit its
+definition, as jmail-web does. What is made in AWS stays the same, which a plan with no changes has to show. Then three pull requests, each useful
+alone and each a draft until it is tested:
+
+1. **The policy, the field and the tags,** with `not_classified` and the README section. It needs a live test.
+2. **The connections:** `upgraded`, `not_allowed`, `open_to_everyone`, `$output` and the calls of an API. Nothing in AWS changes, so it needs no live
+   test.
+3. **Regions, TLS, logs and the limit on functions.** It needs a live test. This completes R32.
+
+- **In the code:** each kind says whether it handles data, and each connection whether it carries any. A missing answer is a failure in rdk's tests,
+  as it already is for which way data goes. The same holds for each field that links two resources. A message's level is fixed by its code today, so
+  messages need a level of their own.
+- **Deploy roles:** no change is expected. They check only the project and environment tags, and an extra one passes. The live test has to show this,
+  also for a project that adds classifications later.
+- **Tests first:** each finding at each level, each row of the connection table in both directions, shared and own files together, a project with no
+  classifications whose output doesn't change, and a check that every resource AWS can tag has the tag.
+- **Live tests:** deploy with the real roles, add classifications to a project that exists, read the tags back, and delete as the apply role. The
+  third also shows that a function is refused in another Region. Each needs the user's approval first, with a price.
+- **Existing projects:** nothing changes until they add classifications. Adding them changes the tags of every resource once.
+
+## Left out
+
+- Classifications of single fields. Schemas (B50) could give them.
+- Looking at data in flight (B49).
+- Keys of the project's own (B51), and settings for logs and traces (B52).
+- Reading another project's classifications. `external-api` states them here instead.
+- Keeping functions off the open internet, which needs a private network and costs money.
+
+## Decided on 1 January 2027
+
+The user decided the scope, the four things that a classification controls, and `may_be_public` as a fifth, one field for every kind, a classification
+on each connection, what a statement lowers from, `$output`, the tags, an error for what isn't classified, a warning only where data is kept, and that
+it is a policy.
+
+These came with the approval of the design, as they had not been agreed before:
+
+1. `can_become`, as the form of the list of upgrades.
+2. For logs, the classification sets the longest time they are kept.
+3. A call in an OpenAPI document can state its classification.
+4. Folders and rows get theirs on the connection, not on the bucket or table.
+5. `data_classification` names a policy's entry but doesn't end in `_policy`, as an exception to that rule.
+6. A function whose classification lists Regions is denied calls to AWS in others.
+7. A CDN's bucket moves under `connections`, which changes the definitions of projects that have a CDN.
+8. Login pages and email of a user pool are listed in the README, and are not findings.
+
+One more differs from the earlier idea of a central file, where anything below error needed a reason: here only an exception for one resource needs
+one. A level for the whole project or for a kind doesn't.
