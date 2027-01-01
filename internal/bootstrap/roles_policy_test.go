@@ -158,8 +158,8 @@ func applies(t *testing.T, s map[string]any, r request) bool {
 
 // fill is the parameters that a test fills the roles template in with.
 type fill struct {
-	project, env, path, boundary, read, deploy, web, events, stack, parameters, published, projectPublished, topic string
-	dns                                                                                                            names
+	project, env, path, boundary, read, deploy, web, events, settings, services, stack, parameters, published, projectPublished, topic string
+	dns                                                                                                                                names
 }
 
 // names is the parameters for domain names. The zero value is an environment without any.
@@ -192,7 +192,7 @@ func byDefault(t *testing.T, project, env string) fill {
 		t.Fatal(err)
 	}
 	own := project + "-" + env + "-rdk-"
-	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "events", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN, withNames()}
+	return fill{project, env, p, own + "boundary", own + "read", own + "deploy", own + "web", own + "events", own + "settings", own + "services", own + "bootstrap", "/" + project + "/" + env + "/", "/published/" + env + "/", "/published/" + env + "/" + project + "/", onCallARN, withNames()}
 }
 
 // filled decodes part of the roles template into out, with the parameters
@@ -207,7 +207,7 @@ func filled(t *testing.T, doc map[string]any, part string, f fill, out any) {
 	text := strings.NewReplacer(
 		"${Project}", project, "${Environment}", env,
 		"${AWS::Partition}", "aws", "${AWS::Region}", "us-east-1", "${AWS::AccountId}", "111111111111",
-		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${DeployPolicyName}", f.deploy, "${WebPolicyName}", f.web, "${EventsPolicyName}", f.events, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
+		"${RolePath}", f.path, "${BoundaryPolicyName}", f.boundary, "${ReadPolicyName}", f.read, "${DeployPolicyName}", f.deploy, "${WebPolicyName}", f.web, "${EventsPolicyName}", f.events, "${SettingsPolicyName}", f.settings, "${ServicesPolicyName}", f.services, "${AWS::StackName}", f.stack, "${ParameterPath}", f.parameters,
 		"${PublishedPath}", f.published, "${ProjectPublishedPath}", f.projectPublished,
 		"${StateBucket}", "state-111111111111-us-east-1-an",
 		"${PlanRoleName}", project+"-"+env+"-rdk-plan", "${ApplyRoleName}", project+"-"+env+"-rdk-apply",
@@ -249,7 +249,7 @@ func applyStatements(t *testing.T, f fill) []map[string]any {
 }
 
 // roleStatements is every statement of one deploy role: of its inline policies, of the
-// three managed ones that only the apply role has, and of the policy that both have.
+// four managed ones that only the apply role has, and of the two that both have.
 func roleStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
 	t.Helper()
 	out := append(inlineStatements(t, template, role, f), readStatements(t, template, f)...)
@@ -257,6 +257,7 @@ func roleStatements(t *testing.T, template map[string]any, role string, f fill) 
 		out = append(out, deployStatements(t, template, f)...)
 		out = append(out, webStatements(t, template, f)...)
 		out = append(out, eventsStatements(t, template, f)...)
+		out = append(out, servicesStatements(t, template, f)...)
 	}
 	if resources := template["Resources"].(map[string]any); role == "ApplyRole" && resources[perm.PolicyName] != nil {
 		var doc struct{ Statement []map[string]any }
@@ -266,13 +267,13 @@ func roleStatements(t *testing.T, template map[string]any, role string, f fill) 
 	return out
 }
 
-// readStatements is every statement that both deploy roles have: of ReadPolicy, and of the
-// inline policy for what projects publish, which a test holds to be the same in both.
+// readStatements is every statement that both deploy roles have: of ReadPolicy, and of
+// SettingsPolicy. TestRolesTrust holds both roles to have them.
 func readStatements(t *testing.T, template map[string]any, f fill) []map[string]any {
 	t.Helper()
 	var doc struct{ Statement []map[string]any }
 	filled(t, template, "Resources.ReadPolicy.Properties.PolicyDocument", f, &doc)
-	return append(doc.Statement, publishedStatements(t, template, "PlanRole", f)...)
+	return append(doc.Statement, settingsStatements(t, template, f)...)
 }
 
 // webStatements is every statement of WebPolicy, which only the apply role has too.
@@ -299,10 +300,20 @@ func deployStatements(t *testing.T, template map[string]any, f fill) []map[strin
 	return doc.Statement
 }
 
-// publishedStatements is a role's inline policy for what projects publish for each other.
-func publishedStatements(t *testing.T, template map[string]any, role string, f fill) []map[string]any {
+// settingsStatements is every statement of SettingsPolicy, which both deploy roles have.
+func settingsStatements(t *testing.T, template map[string]any, f fill) []map[string]any {
 	t.Helper()
-	return inlinePolicy(t, template, role, "published-addresses", f)
+	var doc struct{ Statement []map[string]any }
+	filled(t, template, "Resources.SettingsPolicy.Properties.PolicyDocument", f, &doc)
+	return doc.Statement
+}
+
+// servicesStatements is every statement of ServicesPolicy, which only the apply role has.
+func servicesStatements(t *testing.T, template map[string]any, f fill) []map[string]any {
+	t.Helper()
+	var doc struct{ Statement []map[string]any }
+	filled(t, template, "Resources.ServicesPolicy.Properties.PolicyDocument", f, &doc)
+	return doc.Statement
 }
 
 // inlinePolicy is one inline policy of a deploy role.
@@ -1292,6 +1303,11 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"taking that one from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-web"}})},
 		{"the policy for events", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-events", merge(own, send)},
 		{"taking the one for events from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-events"}})},
+		{"the policy with the rest of what both roles read", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-settings", merge(own, send)},
+		{"taking the one with the rest of what both read from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-settings"}})},
+		{"taking that one from the plan role", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-plan", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-settings"}})},
+		{"the policy for single services", false, "iam:CreatePolicy iam:CreatePolicyVersion iam:SetDefaultPolicyVersion iam:DeletePolicyVersion iam:DeletePolicy iam:TagPolicy iam:UntagPolicy", policyARN + "acme-dev-rdk-services", merge(own, send)},
+		{"taking the one for single services from itself", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-apply", merge(own, keys{"iam:PolicyARN": {policyARN + "acme-dev-rdk-services"}})},
 		{"reading that policy", true, "iam:GetPolicy iam:GetPolicyVersion", policyARN + "acme-dev-rdk-deploy", none},
 		{"taking what it may read from either role", false, "iam:DetachRolePolicy", roleARN + "acme-dev-rdk-plan", own},
 		{"reading a queue", true, "sqs:GetQueueAttributes sqs:GetQueueUrl sqs:ListQueues sqs:ListQueueTags", "*", own},
@@ -1364,10 +1380,8 @@ func TestEveryActionIsTested(t *testing.T) {
 	own = append(own, deployStatements(t, rolesDoc(t), f)...)
 	own = append(own, webStatements(t, rolesDoc(t), f)...)
 	own = append(own, eventsStatements(t, rolesDoc(t), f)...)
-	own = slices.DeleteFunc(own, func(s map[string]any) bool {
-		sid, _ := s["Sid"].(string)
-		return slices.Contains([]string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadZones", "ReadLiveUpdates", "ReadEvents"}, sid)
-	})
+	own = append(own, servicesStatements(t, rolesDoc(t), f)...)
+	own = slices.DeleteFunc(own, func(s map[string]any) bool { return s["Sid"] == "ReadZones" })
 	statements := append(slices.Clone(own), readStatements(t, rolesDoc(t), f)...) // the same maps
 	cases, guarded := applyCases()
 	everyActionMatters(t, own, func() bool {
@@ -1532,6 +1546,8 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 
 		"ReadUntaggedParts":   "AWS has no tags for an origin access control or a pricing plan",
 		"ChangeUntaggedParts": "the same, and TestThePlansThatCostMoneyAreNobodys has what is not allowed",
+		"ReadPublished":       "any project of the environment may have published it, and it is for all of them",
+		"ReadPublishedTags":   "the project's own path, in which only its apply role writes",
 
 		"ReadZones":            "AWS has no conditions on a zone's tags; the zones are the deployment's own",
 		"ChangeOwnNames":       "records have no tags; the exact names hold these",
@@ -1541,9 +1557,17 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	var managed []map[string]any
-	for _, policy := range []string{"DeployPolicy", "WebPolicy", "EventsPolicy"} {
+	for _, policy := range []string{"DeployPolicy", "WebPolicy", "EventsPolicy", "ServicesPolicy"} {
 		for _, s := range at(t, rolesDoc(t), "Resources."+policy+".Properties.PolicyDocument.Statement").([]any) {
 			managed = append(managed, s.(map[string]any))
+		}
+	}
+	// Both roles have this one, so its one denial is there and not in guard-rdk.
+	for _, v := range at(t, rolesDoc(t), "Resources.SettingsPolicy.Properties.PolicyDocument.Statement").([]any) {
+		if s := v.(map[string]any); s["Sid"] != "NeverReadUnpublished" {
+			managed = append(managed, s)
+		} else if s["Effect"] != "Deny" {
+			t.Errorf("NeverReadUnpublished is a %v", s["Effect"])
 		}
 	}
 	for _, s := range append(managed, statements(t, rolesDoc(t), "ApplyRole", "deploy-rdk")...) {
@@ -1606,7 +1630,7 @@ func TestDenialsTestOneTagEach(t *testing.T) {
 // longest is every parameter at its longest: a policy other than the default may
 // use all that IAM allows of a path and a policy's name.
 func longest() fill {
-	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("v", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256), names{}}
+	return fill{strings.Repeat("p", 20), strings.Repeat("e", 8), "/" + strings.Repeat("r", naming.MaxRolePathLength-2) + "/", strings.Repeat("b", 128), strings.Repeat("d", 128), strings.Repeat("a", 128), strings.Repeat("w", 128), strings.Repeat("v", 128), strings.Repeat("g", 128), strings.Repeat("c", 128), strings.Repeat("s", 128), perm.Longest.ParameterPath, perm.Longest.PublishedPath, perm.Longest.PublishedPath, "arn:aws:sns:" + perm.Longest.Region + ":222222222222:" + strings.Repeat("t", 256), names{}}
 }
 
 // size is the length of statements as IAM counts it, without whitespace. The bucket's
@@ -1626,7 +1650,12 @@ func size(t *testing.T, statements []map[string]any) int {
 func TestApplyRolePoliciesFit(t *testing.T) {
 	t.Parallel()
 	total := size(t, inlineStatements(t, rolesDoc(t), "ApplyRole", longest()))
-	t.Logf("apply role %d, plan role %d, read policy %d", total, size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest())), ReadOwn)
+	plan := size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest()))
+	t.Logf("apply role %d, plan role %d, read policy %d", total, plan, ReadOwn)
+	// It was 4,868 before SettingsPolicy. What is left is its state, and the zones of domain names.
+	if plan > 1100 {
+		t.Errorf("the plan role's inline policies are %d characters, of IAM's 10,240: what it reads of a kind goes in SettingsPolicy", plan)
+	}
 	// This is far below the limit so that growth is noticed: a kind should cost an
 	// action and an ARN in ChangeOwn, about 110 characters at the longest. If it did,
 	// raise this. (It was raised for the state that init asks for, NoState. ai-model took
@@ -1649,29 +1678,33 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 9,196,
 	// and that no locked file is deleted (DD-74) to 9,227.
 	// Names for APIs (DD-69) took it to 9,542: an ARN, and a statement to make one, as AWS shows only the request's tags for that.
-	// That EventBridge Scheduler gets a role (DD-70) took it to 9,568, and Step Functions (DD-80) to 9,591.)
-	if total > 9600 {
+	// That EventBridge Scheduler gets a role (DD-70) took it to 9,568, and Step Functions (DD-80) to 9,591.
+	// SettingsPolicy and ServicesPolicy (DD-81) took it to 7,655: the statements of APIs, of published addresses and
+	// DeleteOwnSecrets are in managed policies now, and KeepRdk names two more.)
+	if total > 7700 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
 	// It began at 2,611. What a new kind needs beside its lines in ChangeOwn goes there. Alarms took
-	// it to 3,431: to make one is a statement, and to read them, which is here and not in the read
+	// it to 3,431: to make one is a statement, and to read them, which was here and not in the read
 	// policy, to leave that one's room to what definitions add. Then the topic became the deployment's own (DD-58),
 	// whose name can have 256 characters: 3,801. Live updates (DD-60) took it to 5,368: AWS holds an API, a
 	// namespace and a data source in three ways, and WebPolicy's room is for domain names.
 	// The dashboard (DD-62) took it to 5,824, with a statement of its own, as its ARN has no Region and it has no tags.
-	// DeleteOwnSecrets (DD-61) would take it over the limit, so that is inline.
-	// Vector buckets (DD-67) took it to 5,975: reading them is here, in a statement that was there, as ReadPolicy's room is for what definitions add.
+	// DeleteOwnSecrets (DD-61) would have taken it over the limit, so that was inline until DD-81.
+	// Vector buckets (DD-67) took it to 5,975: reading them was here, in a statement that was there, as ReadPolicy's room is for what definitions add.
+	// SettingsPolicy (DD-81) took it to 5,117, with DeleteOwnSecrets. A new kind's own statements go in ServicesPolicy.
 	managed := size(t, deployStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("deploy policy %d", managed)
-	if managed > 6000 {
+	if managed > 5200 {
 		t.Errorf("the deploy policy is %d characters, of IAM's 6,144: more than a kind or two should add", managed)
 	}
 	// It began at 2,567. Domain names (DD-55) took it to 4,691, and reading the names of APIs (DD-69) to 4,762, without a name: records and
 	// certificates have no name in their ARN, so each needs its conditions. The rest is for the
 	// names themselves, about four times the length of each, and 40 characters more for its proof (DD-66): CheckZones counts them.
+	// SettingsPolicy (DD-81) took it to 3,834, as what reads CDNs is there.
 	web := size(t, webStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("web policy %d", web)
-	if web > 4800 {
+	if web > 3900 {
 		t.Errorf("the web policy is %d characters, of IAM's 6,144, which leaves too little for domain names", web)
 	}
 	// It began at 1,938 (DD-64), all that the three parts of events need. What is new is held by the tags in the
@@ -1680,10 +1713,24 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Schedules (DD-70) took it to 3,238: their groups are in the same statements, and the schedules themselves,
 	// which have no tags, in one more. Step functions (DD-80) took it to 3,852, all in statements that were there: what reads
 	// them, makes them, changes them and deletes them is held by the same tags. That is for all three parts of the kind.
+	// SettingsPolicy (DD-81) took it to 2,929, as what reads all of them is there.
 	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("events policy %d", events)
-	if events > 3900 {
+	if events > 3000 {
 		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses, the backups of tables, schedules and step functions should need", events)
+	}
+	// What both roles read beside ReadPolicy, once for both (DD-81). It began at 3,837, of which the longest topic for
+	// alarms is some 300. What both roles read of a new kind goes there.
+	settings := size(t, settingsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
+	t.Logf("settings policy %d", settings)
+	if settings > 3900 {
+		t.Errorf("the settings policy is %d characters, of IAM's 6,144: more than a kind or two should add", settings)
+	}
+	// It began at 1,226 (DD-81), with the statements of APIs, which were inline. A new kind's own statements go there.
+	services := size(t, servicesStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
+	t.Logf("services policy %d", services)
+	if services > 1300 {
+		t.Errorf("the services policy is %d characters, of IAM's 6,144: more than a kind or two should add", services)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
@@ -1693,7 +1740,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// buckets (DD-67) took it to 46,709, and events (DD-64) to 49,847.
 	// Locked files (DD-74) took it to 49,886, and names for APIs (DD-69) to 50,504.
 	// The CDN's names (DD-66) and the backups of tables (DD-75) took it to 50,883, and schedules (DD-70) to 52,458.
-	// Step functions (DD-80) took it to 54,064.
+	// Step functions (DD-80) took it to 54,064. SettingsPolicy (DD-81) took it to 50,289, as what both roles have is there once.
 	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
 		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 50,000: is that meant?", n)
@@ -1708,7 +1755,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 40, "a6c0627534a32d2716663b270085d8f6389bb6b77d7212eb6ac758fcafd9f13c"
+	const version, hash = 40, "4723f1700e62f7a5061a83c71aa22c6ce64e40d2b8c3afc02c43b3880ad4fcb4"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -2222,6 +2269,7 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
 	f.path, f.boundary, f.deploy, f.web = "/teams/blue/dev/of.acme/", "limits-of-dev", "deploys-dev", "sites-dev"
+	f.settings, f.services = "settings-dev", "services-dev"
 	statements := applyStatements(t, f)
 	k := keys{
 		"aws:RequestTag/rdk:project": {"acme"}, "aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:project", "rdk:environment"},
@@ -2242,7 +2290,7 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"limits-of-dev", "deploys-dev", "sites-dev"} {
+	for _, name := range []string{"limits-of-dev", "deploys-dev", "sites-dev", "settings-dev", "services-dev"} {
 		if _, deny := verdict(t, statements, request{action: "iam:CreatePolicyVersion", resource: policyARN + name}); !deny {
 			t.Errorf("a new version of the policy %s is not denied", name)
 		}
@@ -2253,11 +2301,11 @@ func TestThePermissionsFollowThePathAndTheBoundary(t *testing.T) {
 // rdk's own roles and policy are not in the path.
 func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	t.Parallel()
-	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") || strings.Contains(string(rolesTemplate), "-rdk-deploy") || strings.Contains(string(rolesTemplate), "-rdk-web") || strings.Contains(string(rolesTemplate), "-rdk-events") {
+	if strings.Contains(string(rolesTemplate), "role/rdk/") || strings.Contains(string(rolesTemplate), "-rdk-boundary") || strings.Contains(string(rolesTemplate), "-rdk-read") || strings.Contains(string(rolesTemplate), "-rdk-deploy") || strings.Contains(string(rolesTemplate), "-rdk-web") || strings.Contains(string(rolesTemplate), "-rdk-events") || strings.Contains(string(rolesTemplate), "-rdk-settings") || strings.Contains(string(rolesTemplate), "-rdk-services") {
 		t.Error("roles.yaml builds the default policy's path or a policy's name")
 	}
 	doc := rolesDoc(t)
-	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy", "DeployPolicy", "WebPolicy", "EventsPolicy"} {
+	for _, res := range []string{"PlanRole", "ApplyRole", "Boundary", "ReadPolicy", "DeployPolicy", "WebPolicy", "EventsPolicy", "SettingsPolicy", "ServicesPolicy"} {
 		if p, ok := at(t, doc, "Resources."+res+".Properties").(map[string]any)["Path"]; ok {
 			t.Errorf("%s has the path %v; without one it cannot be inside any RolePath", res, p)
 		}
@@ -2276,6 +2324,12 @@ func TestTheTemplateTakesThePathAndNeverBuildsIt(t *testing.T) {
 	}
 	if got := at(t, doc, "Resources.EventsPolicy.Properties.ManagedPolicyName"); got != "EventsPolicyName" {
 		t.Errorf("the events policy's name is %v, want the parameter", got)
+	}
+	if got := at(t, doc, "Resources.SettingsPolicy.Properties.ManagedPolicyName"); got != "SettingsPolicyName" {
+		t.Errorf("the settings policy's name is %v, want the parameter", got)
+	}
+	if got := at(t, doc, "Resources.ServicesPolicy.Properties.ManagedPolicyName"); got != "ServicesPolicyName" {
+		t.Errorf("the services policy's name is %v, want the parameter", got)
 	}
 }
 
@@ -2311,11 +2365,13 @@ func TestThePathPatternMatchesTheCheck(t *testing.T) {
 func TestThePoliciesDescriptionsNeverChange(t *testing.T) {
 	t.Parallel()
 	for resource, deployed := range map[string]string{
-		"Boundary":     "The most that any role rdk deploys in this environment may do.",
-		"ReadPolicy":   "What the plan and apply roles of this environment may read, and what they never may.",
-		"DeployPolicy": "The rest of what the apply role of this environment may do, beside its inline policies.",
-		"WebPolicy":    "What the apply role of this environment may do for websites, beside its other policies.",
-		"EventsPolicy": "What the apply role of this environment may do for events.",
+		"Boundary":       "The most that any role rdk deploys in this environment may do.",
+		"ReadPolicy":     "What the plan and apply roles of this environment may read, and what they never may.",
+		"DeployPolicy":   "The rest of what the apply role of this environment may do, beside its inline policies.",
+		"WebPolicy":      "What the apply role of this environment may do for websites, beside its other policies.",
+		"EventsPolicy":   "What the apply role of this environment may do for events.",
+		"SettingsPolicy": "The rest of what the plan and apply roles of this environment may read, and what they may not.",
+		"ServicesPolicy": "What the apply role of this environment may do with single services, beside its other policies.",
 	} {
 		if got := at(t, rolesDoc(t), "Resources."+resource+".Properties.Description"); got != deployed {
 			t.Errorf("%s's Description is %q; it can never be anything but %q", resource, got, deployed)
@@ -2354,11 +2410,11 @@ func TestTheBoundaryIsDeletedBeforeTheRoles(t *testing.T) {
 	}
 }
 
-// The role attaches DeployPolicy, WebPolicy and EventsPolicy (TestRolesTrust), so CloudFormation makes them first and
-// deletes them last. If one named the role too, or waited for it, each would wait for the other.
+// The roles attach SettingsPolicy, and the apply role DeployPolicy, WebPolicy, EventsPolicy and ServicesPolicy too
+// (TestRolesTrust), so CloudFormation makes them first and deletes them last. If one named the role too, or waited for it, each would wait for the other.
 func TestTheManagedPoliciesDoNotWaitForTheRole(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"DeployPolicy", "WebPolicy", "EventsPolicy"} {
+	for _, name := range []string{"SettingsPolicy", "DeployPolicy", "WebPolicy", "EventsPolicy", "ServicesPolicy"} {
 		policy := at(t, rolesDoc(t), "Resources."+name).(map[string]any)
 		for _, field := range []string{"Roles", "Users", "Groups"} {
 			if policy["Properties"].(map[string]any)[field] != nil {
