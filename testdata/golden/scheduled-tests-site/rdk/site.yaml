@@ -1,0 +1,8 @@
+kind: cdn
+name: site
+description: The web app, for everyone
+connections:
+  public:
+    - name: app
+  site-files:
+    - {}

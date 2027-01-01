@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/scheduledtests"
 	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -179,8 +180,9 @@ func largest(parts []part) (file, list string) {
 // checkInlinePolicies finds the consumers that get more by `access` than IAM takes in
 // a role's own policies. The boundary's size says nothing of it: there, the actions of a
 // statement are together, and here each has one of its own. A module of the user's may
-// give each policy to another role, so there each has to fit alone. A function whose classification lists Regions
-// has one more policy, and then all of its connections are counted, whether or not one has `access`.
+// give each policy to another role, so there each has to fit alone. A function, or tests that run
+// all the time, whose classification lists Regions has one more policy, and then all of its connections are counted, whether or not one
+// has `access`.
 func checkInlinePolicies(defs []parse.Definition, graph connect.Graph, classes classification.Table) ([]diag.Diagnostic, error) {
 	var ds []diag.Diagnostic
 	for _, d := range defs {
@@ -221,7 +223,7 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph, classes c
 				parts, total = append(parts, part{"its own " + p.Name, d.File, n}), total+n
 			}
 		}
-		if rule, ok := classes.RegionRule(d.Name); ok && (d.Kind == lambda.Name || d.Kind == stepfunction.Name) {
+		if rule, ok := classes.RegionRule(d.Name); ok && (d.Kind == lambda.Name || d.Kind == scheduledtests.Name || d.Kind == stepfunction.Name) {
 			n := lambda.RegionsPolicySize(rule)
 			parts, total = append(parts, part{"the Regions of its classification", d.File, n}), total+n
 		}

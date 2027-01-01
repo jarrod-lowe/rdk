@@ -1,5 +1,6 @@
 // Command build compiles every Lambda that rdk generated into
-// .rdk/build/<name>.zip, ready for Terraform to deploy, and the relay of each
+// .rdk/build/<name>.zip, ready for Terraform to deploy, the tests of each
+// scheduled-tests definition (tests.go), and the relay of each
 // table that sends events (rdk-managed/table-relay). rdk copies it, byte
 // for byte, to rdk-managed/build/ on every apply, so edits made there are
 // lost; it is also a real package in rdk's own module so that it is compiled
@@ -115,6 +116,11 @@ func run(args []string, stdout, stderr io.Writer, r Runner) int {
 		fmt.Fprintf(stderr, "build: finding the tables that send events: %v\n", err)
 		return 1
 	}
+	tests, err := directories(root, testsDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "build: finding the tests that run on a schedule: %v\n", err)
+		return 1
+	}
 	if len(tables) > 0 {
 		if err := buildRelays(root, tables, r); err != nil {
 			fmt.Fprintf(stderr, "build: the relay for tables' events: %v\n", err)
@@ -124,10 +130,10 @@ func run(args []string, stdout, stderr io.Writer, r Runner) int {
 			fmt.Fprintf(stdout, "built .rdk/build/%s.zip\n", name)
 		}
 	}
-	if len(names) == 0 && len(tables) > 0 {
+	if len(names)+len(tests) == 0 && len(tables) > 0 {
 		return 0
 	}
-	if len(names) == 0 {
+	if len(names)+len(tests) == 0 {
 		// Nothing to do is not a failure: rdk-managed/ exists, it just has
 		// no kind: lambda definitions, so scripts can run this
 		// unconditionally.
@@ -147,6 +153,13 @@ func run(args []string, stdout, stderr io.Writer, r Runner) int {
 	for _, name := range names {
 		if err := buildOne(root, name, r); err != nil {
 			fmt.Fprintf(stderr, "build: lambda %s: %v\n", name, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "built .rdk/build/%s.zip\n", name)
+	}
+	for _, name := range tests {
+		if err := buildTests(root, name, r); err != nil {
+			fmt.Fprintf(stderr, "build: scheduled-tests %s: %v\n", name, err)
 			return 1
 		}
 		fmt.Fprintf(stdout, "built .rdk/build/%s.zip\n", name)
@@ -174,8 +187,11 @@ func moduleRoot(r Runner) (string, error) {
 	return filepath.Dir(gomod), nil
 }
 
-func lambdaNames(root string) ([]string, error) {
-	ents, err := os.ReadDir(filepath.Join(root, "rdk-managed", "lambda"))
+func lambdaNames(root string) ([]string, error) { return directories(root, "lambda") }
+
+// directories is the names of those in a directory of rdk-managed/, which is a definition each.
+func directories(root, in string) ([]string, error) {
+	ents, err := os.ReadDir(filepath.Join(root, "rdk-managed", in))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -422,10 +438,16 @@ func buildOne(root, name string, r Runner) error {
 
 // compile builds one program for Lambda, and returns it.
 func compile(dir string, env []string, r Runner, bin, pkg string) ([]byte, error) {
-	out, err := r.Run(dir, env, "build", "-trimpath", "-buildvcs=false", "-tags", "lambda.norpc",
-		"-ldflags=-s -w -buildid=", "-o", bin, pkg)
+	return compileWith(dir, env, r, bin, pkg, "build")
+}
+
+// compileWith is compile with another command of go's that builds a program. Each gets the same flags,
+// so that the same source always gives the same program.
+func compileWith(dir string, env []string, r Runner, bin, pkg string, command ...string) ([]byte, error) {
+	out, err := r.Run(dir, env, append(command, "-trimpath", "-buildvcs=false", "-tags", "lambda.norpc",
+		"-ldflags=-s -w -buildid=", "-o", bin, pkg)...)
 	if err != nil {
-		msg := "go build failed:\n" + strings.TrimSpace(err.Error())
+		msg := "go " + command[0] + " failed:\n" + strings.TrimSpace(err.Error())
 		if o := strings.TrimSpace(string(out)); o != "" {
 			msg += "\n" + o
 		}

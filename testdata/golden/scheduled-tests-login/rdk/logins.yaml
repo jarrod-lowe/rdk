@@ -1,0 +1,7 @@
+kind: scheduled-tests
+name: logins
+description: Checks all the time that people can log in
+alarm_policy: patient
+connections:
+  core: [{ calls: [startup] }]
+  people: [{ test_login: tester }]

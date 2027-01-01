@@ -1,0 +1,3 @@
+kind: dns-zone
+name: public
+description: Where the site has its name

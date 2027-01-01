@@ -46,7 +46,7 @@ const (
 	// CarriesNoData: only an address, a name, a login or a start goes along it.
 	CarriesNoData
 	// CarriesAnswers: it is a login for tests. A consumer that opens pages with it reads what everything that takes
-	// the target's logins answers. For any other consumer it carries no data, as each of its calls is a connection.
+	// the target's logins answers. If each of its calls is a connection (kind.CallNamer), the login carries no data.
 	CarriesAnswers
 )
 

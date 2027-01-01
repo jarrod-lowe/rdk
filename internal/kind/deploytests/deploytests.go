@@ -83,14 +83,19 @@ var namePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$`)
 var notPackages = []string{"deploytest", "internal", "main", "testdata", "testing", "url", "vendor"}
 
 func validate(attrs map[string]any) *schema.FieldError {
+	return CheckName(attrs, Dir, diag.CodeBadDeployTestsName)
+}
+
+// CheckName refuses a name that a package of tests in a directory of dir cannot have.
+func CheckName(attrs map[string]any, dir, code string) *schema.FieldError {
 	name, _ := attrs["name"].(string)
 	pkg := packageOf(name)
 	if namePattern.MatchString(name) && !token.IsKeyword(pkg) && !slices.Contains(notPackages, pkg) {
 		return nil
 	}
-	return &schema.FieldError{Code: diag.CodeBadDeployTestsName, Field: "name",
+	return &schema.FieldError{Code: code, Field: "name",
 		Summary: fmt.Sprintf("the name %q must be 1 to 32 lowercase letters, digits or dashes, starting with a letter, and, without its dashes, neither a Go keyword nor one of %s", name, strings.Join(notPackages, ", ")),
-		Hint:    "the name is the role's, the Go package and the directory deploy-tests/<name>/; e.g. smoke"}
+		Hint:    "the name is the role's, the Go package and the directory " + dir + "/<name>/; e.g. smoke"}
 }
 
 // packageOf is the Go package of a definition's generated code.
@@ -126,6 +131,9 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 	}, nil
 }
 
+// SiteKind is the kind of a site, which scheduled tests can connect to, and those of a deployment cannot.
+const SiteKind = "cdn"
+
 // The kinds that tests can connect to. There is a way to ask only an API whether it works, and
 // a user pool gives a login to ask it with.
 const (
@@ -136,6 +144,9 @@ const (
 // TargetKinds is those kinds.
 func (Kind) TargetKinds() []string { return []string{externalapi.Name, apiKind, poolKind} }
 
+// NamesItsCalls marks that each call is a connection, so that a test login carries no data of its own.
+func (Kind) NamesItsCalls() {}
+
 // NeedsConnection marks a definition without one as a mistake.
 func (Kind) NeedsConnection() {}
 
@@ -145,19 +156,27 @@ func (Kind) Capabilities() []offer.Capability {
 	return []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin}
 }
 
-// CheckLinks refuses tests with no call to make, and a call that takes a login token which no
+// CheckLinks refuses a login with no call to make with it, and a call that takes a login token which no
 // test login of the definition's would have.
 func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 	var pools []emit.Connected
-	apis := 0
+	apis, sites := 0, 0
 	for _, l := range links {
-		if l.Kind == poolKind {
+		switch l.Kind {
+		case poolKind:
 			pools = append(pools, l)
-		} else {
+		case SiteKind:
+			sites++
+		default:
 			apis++
 		}
 	}
-	if apis == 0 {
+	if apis == 0 && len(pools) > 0 && sites > 0 {
+		return &schema.FieldError{Code: diag.CodeConnectionNoCalls, Field: "connections." + pools[0].Target,
+			Summary: "the connections name a login and no call to make with it, and a visit to a site uses none",
+			Hint:    "remove the connection to " + pools[0].Target + ", or connect to an " + apiKind + " too, with the calls to test"}
+	}
+	if apis == 0 && sites == 0 {
 		return &schema.FieldError{Code: diag.CodeConnectionNoCalls, Field: "connections",
 			Summary: "the connections name a login and no call to make with it, so there is nothing to test",
 			Hint:    "connect to an " + apiKind + " too, with the calls to test"}
@@ -201,6 +220,12 @@ func (Kind) DeliveredKey(target, key string) string {
 	return "RDK_API_" + strings.ToUpper(strings.ReplaceAll(target, "-", "_")+"_"+key)
 }
 
+// SiteVariable is the environment variable that tests get a site's address in. Nothing else gives a name
+// that starts so.
+func SiteVariable(target string) string {
+	return "RDK_SITE_" + strings.ToUpper(strings.ReplaceAll(target, "-", "_")) + "_URL"
+}
+
 // CheckKey takes every key, as each has its prefix and is made from the name of a resource.
 func (Kind) CheckKey(string) error { return nil }
 
@@ -218,7 +243,7 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 		} else if kv, ok := r.Pair(); ok {
 			values[kv.Key] = kv.Value
 		} else {
-			return nil, fmt.Errorf("deploy-tests: %q gives something that tests cannot have", r.Source())
+			return nil, fmt.Errorf("%q gives something that tests cannot have", r.Source())
 		}
 	}
 	return map[string]any{"policy_statements": statements, "values": values}, nil

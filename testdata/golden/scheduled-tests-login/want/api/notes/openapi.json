@@ -1,0 +1,177 @@
+{
+  "components": {
+    "responses": {
+      "Forbidden": {
+        "description": "You may not make this call"
+      },
+      "NoLogin": {
+        "description": "There is no login token or it is too old"
+      },
+      "TooMany": {
+        "content": {
+          "application/json": {
+            "example": {
+              "message": "Too Many Requests"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/Message"
+            }
+          }
+        },
+        "description": "Too many calls at once. Try again later"
+      }
+    },
+    "schemas": {
+      "Message": {
+        "description": "What AWS answers by itself",
+        "example": {
+          "message": "Too Many Requests"
+        },
+        "properties": {
+          "message": {
+            "example": "Too Many Requests",
+            "pattern": "^.*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "aws": {
+        "description": "Signed by a role of AWS",
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      },
+      "login": {
+        "description": "The login of a person",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Acme",
+      "url": "https://acme.test/help"
+    },
+    "description": "Notes of the people who log in",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    },
+    "title": "Notes",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/notes": {
+      "post": {
+        "operationId": "addNote",
+        "responses": {
+          "204": {
+            "description": "Added"
+          },
+          "401": {
+            "$ref": "#/components/responses/NoLogin"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "Add one of your own",
+        "tags": [
+          "notes"
+        ]
+      }
+    },
+    "/v1/notes/count": {
+      "get": {
+        "operationId": "countNotes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {},
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The number"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "security": [
+          {
+            "aws": []
+          }
+        ],
+        "summary": "How many notes there are",
+        "tags": [
+          "notes"
+        ]
+      }
+    },
+    "/v1/startup": {
+      "get": {
+        "operationId": "startup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {},
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Done"
+          },
+          "401": {
+            "$ref": "#/components/responses/NoLogin"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooMany"
+          }
+        },
+        "summary": "What the app needs when it starts",
+        "tags": [
+          "notes"
+        ]
+      }
+    }
+  },
+  "security": [
+    {
+      "login": [
+        "api"
+      ]
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://notes.acme.test"
+    }
+  ],
+  "tags": [
+    {
+      "description": "What people wrote",
+      "name": "notes"
+    }
+  ]
+}

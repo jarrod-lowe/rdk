@@ -200,8 +200,8 @@ paths:
 		}
 		files[file] = text
 	}
-	if len(files) != 111 {
-		t.Fatalf("found %d files, want 111: the README's examples are not where this test looks", len(files))
+	if len(files) != 114 {
+		t.Fatalf("found %d files, want 114: the README's examples are not where this test looks", len(files))
 	}
 	theClassificationsWork(t, string(b), classified)
 	// Two types and the calls of ingest, which the README gives in words.

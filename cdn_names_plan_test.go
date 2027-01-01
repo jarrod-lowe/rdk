@@ -297,13 +297,18 @@ func TestASiteAndItsLoginNameStartTogether(t *testing.T) {
 	names := map[string]string{"app": "example.com", "login": "login.example.com"}
 	// A module of the project's own may take what it likes of both, and puts nothing in the way.
 	both := "kind: terraform\nname: both\ndescription: d\ninputs:\n  site: { ref: site.url }\n  cloudfront: { ref: site.domain_name }\n  login: { ref: people.login_url }\n"
-	writeFiles(t, p.work, map[string]string{"terraform/both/main.tf": "variable \"rdk\" {\n  type = any\n}\nvariable \"site\" {\n  type = string\n}\nvariable \"cloudfront\" {\n  type = string\n}\nvariable \"login\" {\n  type = string\n}\n\nresource \"terraform_data\" \"this\" {\n  input = [var.site, var.cloudfront, var.login]\n}\n"})
+	writeFiles(t, p.work, map[string]string{"terraform/both/main.tf": "variable \"rdk\" {\n  type = any\n}\nvariable \"site\" {\n  type = string\n}\nvariable \"cloudfront\" {\n  type = string\n}\nvariable \"login\" {\n  type = string\n}\n\nresource \"terraform_data\" \"this\" {\n  input = [var.site, var.cloudfront, var.login]\n}\n\nresource \"terraform_data\" \"site\" {\n  input = var.site\n}\n"})
 	p.generate(t, names, map[string]string{"site.yaml": siteYAML + siteName + open, "people.yaml": loginYAML + loginName + open, "both.yaml": both})
 	summary, check, passes := p.planned(t)
 	if !passes || strings.Contains(summary, addsAName) {
 		t.Errorf("a new site is no change of one: %s\n%s", check, summary)
 	}
-	calls, _ := p.apply(t)
+	calls, out := p.apply(t)
+	// What gets the site's address, such as tests that start at once, comes after the name has its record (DD-82).
+	record, after := strings.Index(out, `module.main.aws_route53_record.site["app"]: Creation complete`), strings.Index(out, "module.both.terraform_data.site: Creating")
+	if record < 0 || after < record {
+		t.Errorf("something gets the address of the site before its name has a record:\n%s", out)
+	}
 	for _, order := range [][]string{
 		{"RequestCertificate example.com", "CREATE " + aProof + "example.com CNAME", "CreateFunction", "CreateDistribution", "CREATE example.com A", "CreateUserPoolDomain login.example.com", "CREATE login.example.com A"},
 		{"CreateDistribution", "CREATE6 example.com"},

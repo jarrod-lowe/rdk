@@ -51,7 +51,7 @@ type Source struct {
 	// Shared says which shared policy File is, and ChosenShared which Chosen is. They are empty for
 	// this repository's own.
 	Shared, ChosenShared Shared
-	// Unused is why a setting does not count (schema.Field.When), such as "capacity.mode is
+	// Unused is why a setting does not count (schema.Field.When, Chooser), such as "capacity.mode is
 	// on-demand". It then has no value, and nothing is wrong. The rest is empty.
 	Unused string
 }
@@ -489,11 +489,15 @@ func (r rules) says(d parse.Definition, i item, typ string) []Value {
 		}
 		out = append(out, v)
 	}
-	out = append(out, r.defaultsOf(accepted(d.Kind), f.Name, typ)...)
+	return append(append(out, r.defaultsOf(accepted(d.Kind), f.Name, typ)...), Value{Value: rdks(f, typ)})
+}
+
+// rdks is rdk's own value for environments of one type.
+func rdks(f schema.Field, typ string) any {
 	if own, ok := f.RdkDefaultIn[typ]; ok {
-		return append(out, Value{Value: own})
+		return own
 	}
-	return append(out, Value{Value: f.RdkDefault})
+	return f.RdkDefault
 }
 
 // fromEntry is what an entry says of a setting for one type, and whether it says anything.
@@ -514,6 +518,9 @@ func (r rules) fromEntry(kindName, field, name string, f schema.Field, typ strin
 // means rdk's own value, but under a folder it means what the folder is in: a folder with
 // a shorter name, or else the whole definition.
 func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
+	if why := unused(d, i); why != "" {
+		return []Value{{Source: Source{Unused: why}}}
+	}
 	if when := i.field.When; when != nil {
 		other := i.other(when.Setting)
 		if is := r.entrySays(d, other, typ)[0].Value; is != nil && !when.Counts(is) {
@@ -526,7 +533,7 @@ func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 		v, ok := r.fromEntry(i.kind(d), i.entry, name, i.field, typ, chosen)
 		if whole = whole && !ended; !ok && whole {
 			if i.field.RdkDefault != nil { // else the entry has to say it, and v names it
-				v = Value{Value: i.field.RdkDefault}
+				v = Value{Value: rdks(i.field, typ)}
 			}
 			ended = true
 		}
@@ -553,7 +560,7 @@ func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 		add(name, v.Source, true)
 	}
 	if !ended && (i.field.RdkDefault != nil || len(out) == 0) {
-		out = append(out, Value{Value: i.field.RdkDefault})
+		out = append(out, Value{Value: rdks(i.field, typ)})
 	}
 	if out[0].Value == nil {
 		return out[:1]
@@ -572,6 +579,22 @@ func (t Table) ForAll(kindName, setting, typ string) Value {
 // rdk explain. The first is the one it has.
 func (t Table) Why(d parse.Definition, s Setting, typ string) []Value {
 	return t.rules.says(d, s.item, typ)
+}
+
+// Chooser is an optional capability of a kind: some of its settings can do nothing for a definition, by
+// what the definition is and not by another setting (schema.Field.When).
+type Chooser interface {
+	// UnusedSetting is why the setting with this name does nothing for a definition, to go after "not
+	// used while". It is empty for one that counts.
+	UnusedSetting(attrs map[string]any, name string) string
+}
+
+func unused(d parse.Definition, i item) string {
+	k, _ := kind.Lookup(d.Kind)
+	if c, ok := k.(Chooser); ok {
+		return c.UnusedSetting(d.Attrs, i.name())
+	}
+	return ""
 }
 
 // Checker is an optional capability of a kind: rules for what its settings come to
@@ -805,7 +828,7 @@ func (r rules) setting(d parse.Definition, i item, envs []naming.Environment) Se
 		return out
 	}
 	_, own := d.Attrs[i.field.Name]
-	out.given = slices.ContainsFunc(values, func(v Value) bool { return v.Source.Key != "" }) || len(i.field.RdkDefaultIn) > 0 && !own
+	out.given = slices.ContainsFunc(values, func(v Value) bool { return v.Source.Key != "" }) || len(i.field.RdkDefaultIn) > 0 && !own && unused(d, i) == ""
 	return out
 }
 

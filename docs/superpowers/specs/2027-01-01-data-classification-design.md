@@ -83,6 +83,7 @@ data_classification: protected
 | `lambda`, `stepfunction`, `ai-model`, `http-api`, `live-updates`, `cdn`, `user-pool` | Yes |
 | `external-api` | Yes. It says what this project takes the other one to be prepared for |
 | `deploy-tests`, `browser-tests` | Yes. They run on GitHub's machines |
+| `scheduled-tests` (DD-82) | Yes. They run in AWS, in the environment's Region |
 | `terraform` | Yes, as its author says. rdk can't check inside it |
 | `schedule` | No. Its messages are fixed text in the repository |
 | `typescript`, `dns-zone`, `alarms`, `dashboard`, `config`, `environment`, policies | No |
@@ -119,7 +120,7 @@ connections:
   is a list if data goes both ways and both ends are lowered.
 - **It covers all that the connection carries,** in both directions if it reads and writes.
 - **Folders, rows and single events need no field of their own.** A connection already names them, so it states their classification.
-- **Some connections carry no data:** a user pool's app settings, a live-updates address, names in a zone, and a test login of `deploy-tests`, whose
+- **Some connections carry no data:** a user pool's app settings, a live-updates address, names in a zone, and a test login of `deploy-tests` or `scheduled-tests`, whose
   calls are connections of their own. Each kind says this in its code.
 - **A test login of `browser-tests` does carry data,** as the page then shows what the API answers, on GitHub's machine. It counts as a read of every
   `http-api` that takes that pool's logins. For an `external-user-pool` rdk can't see those, so the connection always needs a statement.
@@ -226,7 +227,7 @@ exceptions:
 | `live-updates` | AWS documents 1.2 and 1.3 only for names of one's own ([AWS](https://docs.aws.amazon.com/appsync/latest/eventapi/event-api-custom-domains.html)). `"1.3"` is a finding |
 | `lambda`, `http-api` logs | How long they are kept. rdk's other logs are kept 30 days |
 
-**Functions get a limit in AWS too.** If a function's classification lists Regions, its own role is denied calls to AWS in any other. This also
+**Functions get a limit in AWS too.** If a function's classification lists Regions, its own role is denied calls to AWS in any other. So is that of `scheduled-tests`. This also
 catches a mistake in code. Models are left out, as their connection already limits them. It doesn't stop calls to the open internet.
 
 The README lists these, as rdk can't check them or offers no choice:
@@ -245,7 +246,7 @@ Everything rdk creates and AWS can tag gets `rdk:classification`, in a project w
 - **What handles no data gets `rdk:none`,** such as an alarm or a certificate. A name can't have a colon, so no classification can be called that.
 - **Traces can't have tags,** so rdk's code in each function adds `rdk_classification` to each trace as an annotation. X-Ray can search those.
   A step function has no trace of its own, and rdk's own functions (the relay of a table's events, and the numbers of CDNs) say nothing. A function that gets a table's
-  events is in no trace at all (B56).
+  events is in no trace at all (B56), and nor is one that runs `scheduled-tests`.
 - **Not tagged:** a single schedule and an API's stage, as today; what takes events from a bus to a queue (a subscriber), as AWS keeps its tags as a list in an
   order of its own, so that a change of this tag could go to another one. The queue has the tag. Also what `bootstrap.sh` makes; and custom Terraform, which its author tags.
 - **Logs and traces always have their resource's classification,** until they have settings of their own (B52).
@@ -331,7 +332,8 @@ Here too, each is the reading that is safer against an accident.
    profile is there by then, and nothing may use it. An accepted Region that such a model doesn't need isn't noticed.
 5. **The limit on a function follows its classification, and not the level of the finding.** The Regions that an exception accepts are added, and so is the function's own, as its log and traces
    are there. An accepted Region of a function is never called unneeded, as only its code knows.
-6. **Only functions and step functions get the limit.** The design names no other role. Those of tests, of rdk's relay and of a user's own modules don't have it.
+6. **Only functions and step functions get the limit,** and the tests of `scheduled-tests` (DD-82), which are code of the project's in a function with a role. The design names no other role. Those of tests on GitHub, of rdk's relay and of a
+   user's own modules don't have it.
 7. **Global services are let through,** as AWS takes each call to them as one to us-east-1: IAM, STS, Organizations, Route 53, CloudFront, Shield, billing and account settings. Every Region has an
    STS too, and STS's old global address counts as us-east-1, so STS is let through everywhere.
 8. **A CDN's TLS counts for each environment.** Where a zone has the type `none`, the CDN has no name of its own, and accepts TLS 1.0.

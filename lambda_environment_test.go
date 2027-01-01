@@ -112,6 +112,9 @@ func (f *fakeFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPut && what == "configuration":
 		f.change("update", name, in)
 		_ = json.NewEncoder(w).Encode(function)
+	case r.Method == http.MethodPut && what == "code":
+		f.change("code", name, map[string]any{})
+		_ = json.NewEncoder(w).Encode(function)
 	case r.Method == http.MethodDelete && what == "":
 		delete(f.functions, name)
 		w.WriteHeader(http.StatusNoContent)

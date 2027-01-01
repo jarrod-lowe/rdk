@@ -385,6 +385,40 @@ func TestANameThatIsNotReady(t *testing.T) {
 	}
 }
 
+// A run on a schedule has little time, and nothing was just deployed: what goes wrong is the answer.
+func TestNothingIsTriedAgainOnASchedule(t *testing.T) {
+	set := func(name string) func(string) string {
+		return func(asked string) string {
+			if asked == name {
+				return "yes"
+			}
+			return ""
+		}
+	}
+	if got := patienceIn(set("RDK_DEPLOY_TESTS")); got != 2*time.Minute {
+		t.Errorf("after a deployment: %s", got)
+	}
+	passed := clock(t)
+	patience.limit = patienceIn(set("RDK_SCHEDULED_TESTS"))
+	tries := 0
+	deployed(t, func(w http.ResponseWriter, _ *http.Request) {
+		tries++
+		w.Header().Set("apigw-requestid", "id")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"message":"Forbidden"}`)
+	})
+	got := run(t, func(t testing.TB) { core(t).Send(get).Answered() })
+	if tries != 1 || *passed != 0 || len(got.logged) != 0 || !strings.Contains(got.failed, "AWS refused the request") {
+		t.Errorf("refused: %d tries in %s: %+v", tries, *passed, got)
+	}
+	tries = 0
+	through(t, func(*http.Request) (*http.Response, error) { tries++; return nil, noSuchName })
+	got = run(t, func(t testing.TB) { core(t).Send(get) })
+	if tries != 1 || *passed != 0 || len(got.logged) != 0 || !strings.Contains(got.failed, "no such host") || strings.Contains(got.failed, "some minutes") {
+		t.Errorf("no such name: %d tries in %s: %+v", tries, *passed, got)
+	}
+}
+
 // The API could have got any other request that fails, and done what it asks.
 func TestARequestThatMayHaveArrivedIsNotSentAgain(t *testing.T) {
 	clock(t)

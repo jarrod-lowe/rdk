@@ -2866,7 +2866,7 @@ each run: its ID changes, and the API's check with it.
 **Residual risk / still open.**
 
 - **The live test in AWS passed** on 2026-12-30, and the design lists what it showed. Not tested: a whole run of the pipeline in GitHub.
-- **For some seconds after the first deployment** a secret that works is in Terraform's state. If somebody uses it then, it works for up to about two minutes after
+- **For some seconds after the first deployment** a secret that works is in Terraform's state, and for up to 15 minutes if tests log in just then (DD-82). If somebody uses it then, it works for up to about two minutes after
   it is replaced, as Cognito keeps what it knows of an app for that long.
 - **A run soon after another takes up to two minutes longer**, for the same reason.
 - **A test login counts as a recent login**, as its token says that the login was when it was made.
@@ -3467,7 +3467,7 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 
 **Residual risk / still open.**
 
-- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#b16-in-prod-testing-tests-that-run-all-the-time).
+- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. A `scheduled-tests` that connects to the CDN finds both (DD-82).
 - **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
 - **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
 - **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
@@ -3679,7 +3679,7 @@ it, as each consumer could then set half of what is there.
 
 **Residual risk / still open.**
 
-- **It has not been in AWS yet.** The design lists what its live test has to show.
+- **The live test in AWS passed** on 2026-12-31, and the design has its results.
 - **A schedule has no tags,** only its group. AWS shows the group's tags to the policy (measured), so its name and those tags hold the apply role. New tags take some seconds to count, and until then the name alone does.
 - **AWS's copy of the time zones may be another than rdk's,** for some weeks after a country changes its rules. An rdk release brings the newer one.
 - **Nothing tells of a schedule that AWS never tried to run.**
@@ -3950,6 +3950,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: a change of a name needs two bootstraps |
+| — Something that breaks when nothing was deployed (new) | DD-82: tests that run all the time in every environment, with an alarm when they fail or stop; residual: they run inside AWS, and a site is asked for its front page and not opened in a browser |
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — One person's search that finds another's things (new) | DD-67: `limits` hold a caller to an index of their own, and none may list the indexes; residual: only where the definition has a limit |
 | — Rows that a fault deletes (new) | DD-75: every table can be restored to any second of its last 35 days, unless a policy says fewer; residual: an administrator copies rows back by hand |
@@ -4164,7 +4165,7 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README. So is what custom Terraform and hooks do.
 - **The limit on a function is for the calls that it makes itself.** `aws:RequestedRegion` is the Region that is asked, and not where a service then sends data, such as a bucket's replication.
-  A function that may take another role by STS isn't held in that one. Only functions have the limit: the roles of tests and of rdk's own relay have none.
+  A function that may take another role by STS isn't held in that one. Only functions and step functions have the limit, and the tests of `scheduled-tests` (DD-82): the roles of tests on GitHub and of rdk's own relay have none.
 - **All three parts are built.** Encryption had only one value, so nothing could be found. DD-84 adds `own-key`, and the finding.
 - **What a kind or a statement says of its connections is believed.** Each kind says in its code which connections carry data, and rdk's tests fail if one
   doesn't. A value that custom Terraform takes with `ref` counts as an address, and a test login as reading, though a page can send, too.
@@ -4290,6 +4291,64 @@ from DD-22, which made the first three.
 
 ---
 
+## DD-82 — Tests that run all the time
+
+**Decision (the user's, 2027-01-01).** `kind: scheduled-tests` runs Go tests on a schedule in every environment, in a function of its own. It connects to what `deploy-tests` can connect to (DD-45, DD-49), and to a `cdn`. An alarm says
+when they fail or stop. The design is `docs/superpowers/specs/2027-01-01-scheduled-tests-design.md`.
+
+```yaml
+kind: scheduled-tests
+name: health
+description: Checks all the time that the API answers
+connections:
+  core:
+    - calls: [getStartup]
+```
+
+**Why.** The tests after a deployment run once, when something changed. A login or a certificate that expires, a full quota or a broken service of somebody else's breaks a project that nobody touched, and with little traffic nobody notices.
+
+- **A kind of its own, and not a setting on `deploy-tests`** (the user's). One package makes the code for both, and the tests use the same package, so what a project learnt for one holds for the other.
+- **Its function has no versions** (DD-83), as only its own schedule calls it.
+- **The pipeline does not run them, and they stop no deployment.** It still compiles, lints and checks them, as all Go code of the project.
+- **`rdk-managed/build` compiles them,** and a small program of rdk's runs them in Lambda. A run passes and fails by the rules of `deploy-tests.sh`.
+- **How often, and when it is worth a message, are in a policy** (the user's), `policy/scheduled-tests`. The default policy has every 5 minutes in `prod` and every hour elsewhere, and every hour everywhere for tests that log in, as each login costs
+  money. Two failures in a row set the alarm off.
+- **The alarm counts runs that passed, and not failures.** So a single failure between good runs is quiet, and it is over with the first good run.
+- **Fewer runs than that count as fine,** as in a new environment: `IF(runs < 2, 1, runs - failures)`. One failure never sets it off when the policy says two (the user's: "after N failures in a row").
+- **Runs that stop are reported.** The alarm then says `INSUFFICIENT_DATA`, and sends that too. To take missing numbers for a failure would send a false alarm in each new environment.
+- **Nothing is tried again:** not by Lambda, not for long by the schedule, and not by the tests when AWS refuses a request. The next run is soon.
+- **A schedule by a rate,** unlike `kind: schedule` (DD-70), so that AWS starts the first run at once. Nobody cares at which minute they run.
+- **`rdk apply` warns where tests connect to a test login that an environment does not have,** which is production in the default policy. They are skipped there, and nothing would say so.
+- **A connection to a `cdn` opens its site** (the user's), alone or beside the others: `site: [{}]`. The test asks for the front page as anybody can, and wants the status 200 and `text/html`. A redirect is a failure, as the tests have the address that
+  people use. `deploy-tests` can't have one, as `browser-tests` are for a site after a deployment (DD-63).
+- **The capability that a `cdn` asks for is `visits-site`,** which was `opens-site`, "in a browser". What a site gives is the same to both, its address, and how they open it is their own business. So there is one offer, and it claims no browser.
+- **A CDN's `url` waits for the DNS record of its own name.** The function gets that address, so the schedule and its first run come after the record. A name that is asked for too early can stay unknown for 15 minutes, by
+  [Route 53's default](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/SOA-NSrecords.html), which would fail the second run in production too. No record waits for `url`, so there is no cycle, and nothing that is deployed changes.
+- **The replacement of a test login's first secret waits for a run that logs in.** The first run is during the deployment, and an app has two secrets at most, of which Cognito never deletes the last. So `replace-secrets.sh` (DD-49)
+  deletes the first only when its own is there. A secret that stays for 6 minutes belongs to no run. All logins wait together, for 15 minutes at most.
+- **It handles data** (DD-78), so it has `data_classification`, and its function, log, roles and schedule group have the tag. What each call and the site give is compared with that. Its test login carries no data, also beside a site, as each call is a connection.
+- **No role of a deployment changes,** and `RolesVersion` stays. The function's role can only make the named calls, get the named logins and write its own log. The schedule's can only start the function.
+- **The function's role is denied other Regions** where its classification lists some, as that of a function is (DD-78). Unlike the role of tests on GitHub, it is used in the account all the time.
+- **Only Lambda can use that role, and only for this function.** AWS does not document that Lambda says for which one it asks. The live test showed that it does: `aws:SourceArn` is the function's ARN, and `aws:SourceAccount` the account.
+
+**Not chosen.** A setting on `deploy-tests`: the two differ in whether they may write, in what a failure stops and in what they cost. CloudWatch Synthetics: about US$15 a month for a run every 5 minutes in Sydney, and the tests would have to be written again.
+A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
+
+**Residual risk / still open.**
+
+- **The live test in AWS passed** on 2027-01-01, and so did a second one of the strict trust and the denial of other Regions. Together they cost US$0.76. The design has the results. Not seen: two runs that hold a secret of the same login at the same moment.
+- **That Lambda says for which function it asks is measured, and not documented.** If AWS stopped that, the tests could not run, and the alarm would go off or say `INSUFFICIENT_DATA`.
+- **Runs that stop are reported late,** as AWS looks again at older numbers for a while: 42 minutes after the last run in the live test, with runs every 5 minutes. If they were failing, a message that says OK can come first, when too few runs are left in the alarm's time.
+- **They run in AWS,** in the same account and Region. What breaks between there and a person's computer is not seen.
+- **The first runs for a new site fail until the app is published,** which the pipeline does straight after Terraform (DD-59). The first run comes as soon as its function is made, and the second 5 minutes later in production, so Terraform and
+  the publishing have about that long. A login page with a name of its own takes 3 to 4 minutes of it. If they take longer, or nobody publishes anything, there is a false alarm, until the site is there. Elsewhere there is an hour.
+- **A new name of an API has no such order.** The first runs can come before its record.
+- **A site is no browser test.** A page whose scripts fail passes. So does a page that the CDN has in its cache, for as long as it says: rdk publishes `index.html` with `no-cache`, and a file that says nothing stays for a day.
+- **A test that writes leaves things behind with each run,** unless it clears up. The first one is skipped until somebody switches it on, and its comment says so.
+- The rest is in the [backlog](backlog.md#b16-in-prod-testing-what-is-left).
+
+---
+
 ## DD-83 — Versions of functions
 
 **Decision (the user's, 2027-01-01).** Every `kind: lambda` has numbered versions in AWS, and a name, `live`, that points at the newest. All that calls a function calls `live`. No setting turns it on. The design is
@@ -4306,7 +4365,7 @@ from DD-22, which made the first three.
   functions, by type of environment.
 - **The script never deletes a version that an alias points at, and refuses anything that is not a plain number.** The same AWS command without a number deletes the whole function.
 - **The same script publishes before each plan.** If Terraform changes a function and stops before it publishes, it records the change as done, and would leave `live` on the old code for good.
-- **Alarms and dashboards count the whole function,** as before. The functions that rdk makes for itself have no versions.
+- **Alarms and dashboards count the whole function,** as before. The functions that rdk makes for itself have no versions, and nor has that of `scheduled-tests` (DD-82), which only its own schedule calls.
 - **Going back is a commit.** The README has the command that points `live` at an older version in an emergency. The next deployment undoes that.
 - **No role changes,** and `RolesVersion` stays.
 

@@ -758,7 +758,7 @@ func TestWhichAddressAConnectionGives(t *testing.T) {
 	}{
 		"a function":       {function, "aws_url"},
 		"tests":            {theTests, "url"},
-		"tests in browser": {[]offer.Capability{offer.KeyValue, offer.OpensSite, offer.Principal, offer.TestLogin}, "url"},
+		"tests in browser": {[]offer.Capability{offer.KeyValue, offer.VisitsSite, offer.Principal, offer.TestLogin}, "url"},
 		"a custom module":  {[]offer.Capability{offer.Principal, offer.KeyValue, offer.Service}, "aws_url"},
 	} {
 		effects, err := New().Effects("core", attrs, settings, nil, tt.consumer)

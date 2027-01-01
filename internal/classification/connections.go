@@ -199,7 +199,7 @@ func (c *checker) parts(consumer, target string, edge offer.Edge) []part {
 // pool's logins answers. Tests without a page make calls of their own, which are connections.
 func (c *checker) answersFor(tests, pool parse.Definition, ownPool bool) []part {
 	k, _ := kind.Lookup(tests.Kind)
-	if consumer, ok := k.(kind.Consumer); !ok || !offer.Has(consumer.Capabilities(), offer.OpensSite) {
+	if _, names := k.(kind.CallNamer); names {
 		return nil
 	}
 	if !ownPool {

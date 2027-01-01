@@ -1,0 +1,3 @@
+kind: lambda
+name: reports
+description: Answers the calls of other functions
