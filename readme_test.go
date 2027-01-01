@@ -171,6 +171,10 @@ paths:
 			files["rdk/answers.yaml"] = "kind: dynamodb-table\nname: answers\ndescription: d\n"
 			continue
 		}
+		if strings.HasPrefix(text, "starters:\n") {
+			files["rdk/close-account.yaml"] += text
+			continue
+		}
 		if strings.HasPrefix(text, "  Tell:\n") { // the only step of night-report.yaml
 			if !strings.Contains(files["rdk/night-report.yaml"], "\nsteps: workflows/night-report.yaml\n") {
 				t.Fatal("the example of a step that uses what rdk does not manage has no definition")
@@ -180,6 +184,8 @@ paths:
 		}
 		if strings.HasPrefix(text, "openapi:") {
 			file = "api/openapi.yaml"
+		} else if strings.HasPrefix(text, "StartAt: SayDone\n") {
+			file = "workflows/check-order.yaml"
 		} else if strings.HasPrefix(text, "StartAt:") {
 			file = "workflows/close-account.yaml"
 		} else if m[2] == "yaml" {
@@ -204,8 +210,8 @@ paths:
 		}
 		files[file] = text
 	}
-	if len(files) != 117 {
-		t.Fatalf("found %d files, want 117: the README's examples are not where this test looks", len(files))
+	if len(files) != 119 {
+		t.Fatalf("found %d files, want 119: the README's examples are not where this test looks", len(files))
 	}
 	theClassificationsWork(t, string(b), classified)
 	// Two types and the calls of ingest, which the README gives in words.

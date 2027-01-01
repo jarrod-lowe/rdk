@@ -108,10 +108,10 @@ func (Kind) Schema() schema.Kind {
 				Description: fmt.Sprintf("How often the tests run, by a name that a policy of yours defines. The default is a policy's. The default policy has every %s in environments of type prod, and every %s in the others. Tests that connect to a test login run every %s everywhere, as each login costs money.", defaultEveryProd, defaultEvery, defaultEveryLogin),
 				Example:     "often",
 				Entry: []schema.Field{
-					{Name: everyField, Type: schema.StringType, RdkDefault: defaultEvery, RdkDefaultIn: map[string]any{naming.TypeProd: defaultEveryProd},
+					{Name: everyField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, RdkDefault: defaultEvery, RdkDefaultIn: map[string]any{naming.TypeProd: defaultEveryProd},
 						Pattern: `^(([5-9]|[1-9][0-9]{1,3}) minutes|1 hour|([2-9]|1[0-9]|2[0-3]) hours)$`, PatternHint: "a number of minutes, from 5, or of hours, up to 23, such as 5 minutes, 1 hour or 6 hours",
 						Description: "How often tests run that connect to no test login. At least 5 minutes apart.", Example: "15 minutes"},
-					{Name: everyLoginField, Type: schema.StringType, RdkDefault: defaultEveryLogin,
+					{Name: everyLoginField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, RdkDefault: defaultEveryLogin,
 						Pattern: `^((1[5-9]|[2-9][0-9]|[1-9][0-9]{2,3}) minutes|1 hour|([2-9]|1[0-9]|2[0-3]) hours)$`, PatternHint: "a number of minutes, from 15, or of hours, up to 23, such as 30 minutes, 1 hour or 6 hours",
 						Description: "How often tests run that connect to a test login. At least 15 minutes apart, as each run logs in, which costs money and can take some minutes.", Example: "6 hours"},
 				}},

@@ -353,7 +353,7 @@ func TestRecordsOfASettingThatIsOff(t *testing.T) {
 
 	off := settings.Value{Value: false, Source: settings.Source{File: "house.yaml", Key: "prod"}}
 	made := table{dir: "rdk", def: parse.Definition{Name: "api"}, columns: []naming.Environment{{Name: "prod-eu", Type: "prod"}}, one: true,
-		rows: []row{{setting: "protected", cells: [][]settings.Value{{off, {Value: true}}}}}}
+		rows: []Row{{Name: "protected", Cells: [][]settings.Value{{off, {Value: true}}}}}}
 	if text, want := made.text(), "protected  false    a default in rdk/house.yaml, under prod"; text != want {
 		t.Errorf("got  %s\nwant %s", text, want)
 	}

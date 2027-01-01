@@ -80,25 +80,19 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	if err := connect.Error(append(wrong, found...)); err != nil {
 		return Explanation{}, warnings, err
 	}
-	for _, s := range resolved.All(d.Name) {
-		r := row{setting: schema.RecordSettingName(s.Path...)}
-		for _, e := range t.columns {
-			r.cells = append(r.cells, resolved.Why(d, s, e.Type))
-		}
-		t.rows = append(t.rows, r)
-	}
+	var files []deployment.File
 	if k, _ := kind.Lookup(d.Kind); kind.AlarmsOf(k, d.Attrs) {
-		files, more, err := deployment.Load(store, deployment.DefaultDir)
-		if err != nil {
+		var more []diag.Diagnostic
+		if files, more, err = deployment.Load(store, deployment.DefaultDir); err != nil {
 			return Explanation{}, warnings, err
 		}
 		warnings = append(warnings, more...)
-		t.rows = append(t.rows, t.alarmTopics(resolved, files)...)
 	}
+	t.rows = Rows(dir, d, resolved, files, t.columns)
 	for _, v := range resolved.Variables(d.Name) { // a definition's own, which nothing is behind
-		r := row{setting: v.Name}
+		r := Row{Name: v.Name}
 		for _, e := range t.columns {
-			r.cells = append(r.cells, []settings.Value{v.For(e.Type)})
+			r.Cells = append(r.Cells, []settings.Value{v.For(e.Type)})
 		}
 		t.rows = append(t.rows, r)
 	}
@@ -114,9 +108,9 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 			}
 			continue
 		}
-		row := row{setting: schema.DataClassification}
+		row := Row{Name: schema.DataClassification}
 		for range t.columns {
-			row.cells = append(row.cells, []settings.Value{{Value: r.Class, Source: settings.Source{File: d.File}}})
+			row.Cells = append(row.Cells, []settings.Value{{Value: r.Class, Source: settings.Source{File: d.File}}})
 		}
 		t.rows = append(t.rows, row)
 		for _, c := range classes.Classes() {
@@ -158,9 +152,42 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: text}, records}, warnings, nil
 }
 
+// Row is one setting of a definition.
+type Row struct {
+	Name string
+	// Cells is, for each environment, what gives the setting a value: the first holds.
+	Cells [][]settings.Value
+	// Setting is the one that a policy can give. It is empty for any other.
+	Setting settings.Setting
+}
+
+// Rows is each setting of d that a policy can give, and where its alarms go if it has any, in each of the
+// environments. files are the deployment files, and dir is where the definitions are.
+func Rows(dir string, d parse.Definition, resolved settings.Table, files []deployment.File, envs []naming.Environment) []Row {
+	var out []Row
+	for _, s := range resolved.All(d.Name) {
+		r := Row{Name: schema.RecordSettingName(s.Path...), Setting: s}
+		for _, e := range envs {
+			r.Cells = append(r.Cells, resolved.Why(d, s, e.Type))
+		}
+		out = append(out, r)
+	}
+	if k, _ := kind.Lookup(d.Kind); kind.AlarmsOf(k, d.Attrs) {
+		out = append(out, alarmTopics(dir, resolved, files, envs)...)
+	}
+	return out
+}
+
+// Environments is those of the project, by type, as in settings.Types, and then by name. While there are none, it is
+// one for each type, and byType is true.
+func Environments(defs []parse.Definition) (envs []naming.Environment, byType bool) {
+	envs, byType, _ = columns(defs, "", "") // an error is only for a name that was asked for
+	return envs, byType
+}
+
 // alarmTopics is where the alarms of the resource go (DD-85): a row for each deployment file, as each can name a topic of
 // its own, which comes before any policy. There is none if nothing could name a topic yet.
-func (t table) alarmTopics(resolved settings.Table, files []deployment.File) []row {
+func alarmTopics(dir string, resolved settings.Table, files []deployment.File, envs []naming.Environment) []Row {
 	name := func(deployment.File) string { return "alarm.topic" }
 	if len(files) > 1 {
 		name = func(f deployment.File) string { return "alarm.topic (" + f.Path.Repository() + ")" }
@@ -176,13 +203,13 @@ func (t table) alarmTopics(resolved settings.Table, files []deployment.File) []r
 		}
 		return topic + " in " + account
 	}
-	var out []row
+	var out []Row
 	for _, f := range files {
-		r := row{setting: name(f)}
-		file := strings.TrimPrefix(f.File, t.dir+"/") // as the files of definitions are, in settings.Source
-		for _, e := range t.columns {
+		r := Row{Name: name(f)}
+		file := strings.TrimPrefix(f.File, dir+"/") // as the files of definitions are, in settings.Source
+		for _, e := range envs {
 			if !resolved.AlarmsSend(e.Type) {
-				r.cells = append(r.cells, []settings.Value{{Source: settings.Source{Unused: "alarm.send is false"}}})
+				r.Cells = append(r.Cells, []settings.Value{{Source: settings.Source{Unused: "alarm.send is false"}}})
 				continue
 			}
 			var c []settings.Value
@@ -196,7 +223,7 @@ func (t table) alarmTopics(resolved settings.Table, files []deployment.File) []r
 			if len(c) == 0 {
 				c = append(c, settings.Value{Source: settings.Source{File: file}})
 			}
-			r.cells = append(r.cells, c)
+			r.Cells = append(r.Cells, c)
 		}
 		out = append(out, r)
 	}
@@ -435,12 +462,7 @@ type table struct {
 	columns []naming.Environment
 	byType  bool // the columns are the types of environment, as there are no environments
 	one     bool // one environment was asked for
-	rows    []row
-}
-
-type row struct {
-	setting string
-	cells   [][]settings.Value // for each column, what gives a value: the first holds
+	rows    []Row
 }
 
 const (
@@ -454,8 +476,8 @@ const (
 func (t table) text() string {
 	first, width := 0, 0
 	for _, r := range t.rows {
-		first = max(first, len(r.setting))
-		for _, c := range r.cells {
+		first = max(first, len(r.Name))
+		for _, c := range r.Cells {
 			width = max(width, utf8.RuneCountInString(cell(c[0])))
 		}
 	}
@@ -475,11 +497,11 @@ func (t table) text() string {
 		lines = append(lines, line)
 	}
 	for _, r := range t.rows {
-		line := pad(r.setting, first)
+		line := pad(r.Name, first)
 		var sources []string
 		from := map[string][]string{} // source -> the names of its columns
 		var missing []string
-		for i, c := range r.cells {
+		for i, c := range r.Cells {
 			line += pad(cell(c[0]), width)
 			source := t.source(c[0].Source, t.one)
 			if from[source] == nil {
@@ -501,7 +523,7 @@ func (t table) text() string {
 			lines = append(lines, line+says)
 		}
 		if len(missing) > 0 {
-			notes = append(notes, fmt.Sprintf("%s has no value for %s: rdk apply will refuse such an environment", r.setting, settings.And(missing)))
+			notes = append(notes, fmt.Sprintf("%s has no value for %s: rdk apply will refuse such an environment", r.Name, settings.And(missing)))
 		}
 		notes = append(notes, t.replaced(r)...)
 	}
@@ -519,10 +541,10 @@ func (t table) text() string {
 
 // replaced is a line for each shared policy whose value something here is in place of, as the table has only
 // the values that hold.
-func (t table) replaced(r row) []string {
+func (t table) replaced(r Row) []string {
 	var sources []string
 	values := map[string][]string{} // source -> its values, and where
-	for i, c := range r.cells {
+	for i, c := range r.Cells {
 		for _, v := range c[1:] {
 			if v.Source.Shared == (settings.Shared{}) && v.Source.ChosenShared == (settings.Shared{}) {
 				continue
@@ -536,7 +558,7 @@ func (t table) replaced(r row) []string {
 	}
 	var out []string
 	for _, source := range sources {
-		out = append(out, fmt.Sprintf("%s is in place of %s: %s", r.setting, settings.And(values[source]), source))
+		out = append(out, fmt.Sprintf("%s is in place of %s: %s", r.Name, settings.And(values[source]), source))
 	}
 	return out
 }
@@ -580,9 +602,9 @@ func (t table) source(s settings.Source, key bool) string {
 func (t table) records() []diag.Diagnostic {
 	var out []diag.Diagnostic
 	for _, r := range t.rows {
-		for i, c := range r.cells {
+		for i, c := range r.Cells {
 			e := t.columns[i]
-			attrs := []diag.Attr{diag.Str("resource", t.def.Name), diag.Str("setting", r.setting)}
+			attrs := []diag.Attr{diag.Str("resource", t.def.Name), diag.Str("setting", r.Name)}
 			if !t.byType {
 				attrs = append(attrs, diag.Str("environment", e.Name))
 			}
@@ -593,12 +615,12 @@ func (t table) records() []diag.Diagnostic {
 				lost = append(lost, fmt.Sprintf("%s (%s)", plain(v.Value), t.source(v.Source, true)))
 				items = append(items, t.attrs(v))
 			}
-			text := fmt.Sprintf("%s is %s in %s: %s", r.setting, cell(c[0]), e.Name, t.source(c[0].Source, true))
+			text := fmt.Sprintf("%s is %s in %s: %s", r.Name, cell(c[0]), e.Name, t.source(c[0].Source, true))
 			switch {
 			case c[0].Source.Unused != "":
-				text = fmt.Sprintf("%s in %s: %s", r.setting, e.Name, t.source(c[0].Source, true))
+				text = fmt.Sprintf("%s in %s: %s", r.Name, e.Name, t.source(c[0].Source, true))
 			case c[0].Value == nil:
-				text = fmt.Sprintf("%s has no value in %s: %s gives none, so rdk apply will refuse such an environment", r.setting, e.Name, strings.TrimPrefix(t.source(c[0].Source, true), "from "))
+				text = fmt.Sprintf("%s has no value in %s: %s gives none, so rdk apply will refuse such an environment", r.Name, e.Name, strings.TrimPrefix(t.source(c[0].Source, true), "from "))
 			}
 			if len(lost) > 0 {
 				text += ", in place of " + settings.And(lost)

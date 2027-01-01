@@ -166,6 +166,11 @@ type Field struct {
 	// StringType setting without Choices may have it, or a ListType of such texts.
 	InLimit bool
 
+	// Placeholders are names that a StringType field may have as ${name}, which rdk fills in for each environment. All
+	// else that Terraform would evaluate is still an error (DD-12). The kind has to keep Terraform from reading
+	// them, as the text is otherwise written as it is.
+	Placeholders []string
+
 	// Planned marks a field that is designed and not built: giving it is a
 	// not-supported-yet error, whatever its value, and no message lists it. The
 	// author who read of it learns that they are early and not mistaken.
@@ -288,6 +293,10 @@ type Field struct {
 	// Link says of an IdentifierType field, but for those that name an entry of a policy, whether it names another
 	// definition, and whether data goes between the two (DD-78). A test over the registry finds one that says nothing.
 	Link Link
+
+	// LessSafe says which values are less safe than rdk's own default, or that none are (DD-88). A test over the
+	// registry finds a field that says nothing.
+	LessSafe LessSafe
 
 	// MaxItems bounds a ListType field's length; 0 means unbounded.
 	MaxItems int
@@ -428,14 +437,17 @@ type Place struct {
 	Field string
 }
 
+// ClassificationLowered is what the audit report calls data that is said to be less than what it comes from (DD-88).
+const ClassificationLowered = "classification-lowered"
+
 // DataStatementFields are the fields of a statement on a connection. The last one can be one name, too.
 func DataStatementFields() []Field {
 	return []Field{
 		{Name: DataClassification, Type: IdentifierType, Required: true, Link: LinkNone,
 			Description: "Which data this connection carries, if that is not what the sender is prepared to handle.", Example: "internal"},
-		{Name: ClassificationReason, Type: StringType,
+		{Name: ClassificationReason, Type: StringType, LessSafe: NoneLessSafe,
 			Description: "Why that is so. The generated README shows it.", Example: "Only the IDs of threads that changed"},
-		{Name: LoweredFrom, Type: ListType, Unique: true, NotEmpty: true,
+		{Name: LoweredFrom, Type: ListType, LessSafe: LessSafeIfGiven(ClassificationLowered), Unique: true, NotEmpty: true,
 			Description: "The sender's classification, if its data could not become this one.", Example: "protected",
 			Item: &Field{Type: IdentifierType, Description: "The name of a classification.", Example: "protected"}},
 	}

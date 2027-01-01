@@ -23,6 +23,9 @@ type Direct struct {
 	// Action is what it does, such as dynamodb:putItem or aws-sdk:s3:getObject: its Resource without the start that all
 	// have, and without the end that says for what AWS waits.
 	Action string
+	// Event is the name of the event that it sends, if it says one. EventAt is where.
+	Event   string
+	EventAt Spot
 	// Output is the user's type for the answer, for a step that waits for one.
 	Output string
 	// Waits says that someone gives the result later, with a token, and Syncs that AWS waits for the end of what the
@@ -34,7 +37,9 @@ type Direct struct {
 	At, Resource Spot
 	// Given says whether it has arguments, and Whole that all of them are one expression.
 	Given, Whole bool
-	arguments    place
+	// Expression says that this one expression is there, and JSONPath that the step is in the older language.
+	Expression, JSONPath bool
+	arguments            place
 }
 
 // Argument is one of a step's arguments.
@@ -98,6 +103,18 @@ func spot(p place) Spot { return Spot{p.node.Line, p.path} }
 type Arguments struct {
 	Step  string
 	Given any
+}
+
+// SendEvent is the Action with which a step sends events to an event bus.
+const SendEvent = "aws-sdk:eventbridgev2:putRawEvents"
+
+// Output is in a Definition where a step in JSONata sends an event with a connection, in place of its Output. AWS calls it
+// a success too if it refused the event, so the caller puts a test there.
+type Output struct {
+	Step string
+	// Given is what the file has, and Has whether it has any.
+	Given any
+	Has   bool
 }
 
 // DirectRetries is in a Definition where a step that calls no function has no Retry of its own.
@@ -166,6 +183,8 @@ func (r *reader) direct(p place, name, language string, out map[string]any) {
 	if d.Waits && !(d.Given && has(d.arguments.node, reference)) {
 		r.wrong(RuleWait, keyPlace(d.arguments, p, word), fmt.Sprintf("the step %q waits for an answer, and gives nobody the token to answer with", name), "send "+reference+" to whoever answers, for example in the message")
 	}
+	d.JSONPath, d.Expression = language == jsonpath, d.Whole && expression(d.arguments.node)
+	r.event(p, &d)
 	d.Output = r.types(p, d)
 	if len(r.problems) > before {
 		return
@@ -175,6 +194,10 @@ func (r *reader) direct(p place, name, language string, out map[string]any) {
 	out["Resource"] = Integration(found[1] + found[2])
 	if d.Given || d.Connection != "" {
 		out[word] = Arguments{name, out[word]}
+	}
+	if d.Action == SendEvent && d.Connection != "" && language == jsonata {
+		given, has := out["Output"]
+		out["Output"] = Output{name, given, has}
 	}
 	if !d.OwnRetry {
 		out["Retry"] = DirectRetries{d.Action, d.Waits || d.Syncs}
@@ -195,6 +218,20 @@ func (r *reader) ends(p place, d Direct, end string) {
 		r.wrong(RuleWait, at, "an express job cannot wait for the end of what it starts", "use type: standard in the definition, or a step that does not wait")
 	case end != "" && !d.Waits && !d.Syncs:
 		r.wrong(RuleAction, at, fmt.Sprintf("AWS has no Resource that ends with %s", end), "it can end with "+waits+", or with "+syncs+" where AWS has that")
+	}
+}
+
+// event reads the name of the event that a step sends.
+func (r *reader) event(p place, d *Direct) {
+	at := p.at(eventWord)
+	switch {
+	case !at.there():
+	case d.Action != SendEvent || d.Connection == "":
+		r.wrong(RuleAction, at, eventWord+" is only for a step that sends an event to an event bus of the project", "remove it, or write "+connectionWord+" with the bus, and the Resource arn:aws:states:::"+SendEvent)
+	case at.node.Kind != openapi.Text || at.node.Text == "" || strings.HasPrefix(at.node.Text, "{%"):
+		r.wrong(RuleAction, at, eventWord+" has to be the name of an event", "write it as in the definition's connection to the bus. It is the same each time, so it cannot be an expression")
+	default:
+		d.Event, d.EventAt = at.node.Text, spot(at)
 	}
 }
 

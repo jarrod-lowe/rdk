@@ -25,14 +25,17 @@ const (
 	defaultRecord      = true
 )
 
+// For the audit report (DD-88) no value of the three settings is less safe. Less is recorded with one, and more can be seen
+// by somebody with the other, and a strict classification can ask for no traces. The report says where they differ.
+
 // LogField is how $logs names an entry of a policy/logs. The RdkDefault of each setting holds where no policy says.
 func LogField() schema.Field {
 	return schema.Field{Name: schema.PolicyField("log"), Type: schema.IdentifierType, EntriesIn: "logs", Example: "brief",
 		Description: fmt.Sprintf("How long the log is kept and what is in it, by a name that a policy of yours defines. The default is a policy's. The default policy keeps logs for %d days, from %s up.", defaultKeepDays, defaultLowestLevel),
 		Entry: []schema.Field{
-			{Name: schema.KeepDays, Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultKeepDays, Example: "30",
+			{Name: schema.KeepDays, Type: schema.IntType, LessSafe: schema.NoneLessSafe, IntChoices: schema.LogRetentionDays, RdkDefault: defaultKeepDays, Example: "30",
 				Description: fmt.Sprintf("How many days a log is kept. A lower number deletes the older lines at the next deployment. The default is %d.", defaultKeepDays)},
-			{Name: schema.LowestLevel, Type: schema.StringType, Choices: []string{"debug", "info", "warn", "error"}, RdkDefault: defaultLowestLevel, Example: "info",
+			{Name: schema.LowestLevel, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{"debug", "info", "warn", "error"}, RdkDefault: defaultLowestLevel, Example: "info",
 				Description: "The lowest level of a line that is written. It is for the logs of functions, as no other log has lines with levels to choose from. The default is " + defaultLowestLevel + "."},
 		}}
 }
@@ -42,7 +45,7 @@ func TraceField() schema.Field {
 	return schema.Field{Name: schema.PolicyField("trace"), Type: schema.IdentifierType, EntriesIn: "traces", Example: "never",
 		Description: "Whether traces are recorded, by a name that a policy of yours defines. The default is a policy's. The default policy records them.",
 		Entry: []schema.Field{
-			{Name: schema.RecordField, Type: schema.BoolType, RdkDefault: defaultRecord, Example: "false",
+			{Name: schema.RecordField, Type: schema.BoolType, LessSafe: schema.NoneLessSafe, RdkDefault: defaultRecord, Example: "false",
 				Description: fmt.Sprintf("Whether traces are recorded. AWS keeps them for %d days. Without them, the function may not send any, whatever its code does. The default is true.", schema.TraceRetentionDays)},
 		}}
 }

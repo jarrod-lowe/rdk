@@ -3,6 +3,7 @@ package stepfunction
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -27,6 +28,7 @@ func usedOf(attrs map[string]any) map[string]map[string]any {
 
 // WithConnections adds the functions that the definition connects to, and the other things.
 func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[string]any {
+	attrs, to = withEvents(attrs, to)
 	used, things := map[string]map[string]any{}, map[string][]emit.Connected{}
 	for _, c := range to {
 		if c.Kind == lambda.Name {
@@ -42,7 +44,7 @@ func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[strin
 
 // Capabilities lists what a step function can take from a connection.
 func (Kind) Capabilities() []offer.Capability {
-	return []offer.Capability{offer.CallsFunctions, offer.Principal, offer.KeyValue}
+	return []offer.Capability{offer.CallsFunctions, offer.Principal, offer.KeyValue, offer.GetsEvents, offer.WritesEvents}
 }
 
 // TargetKinds is what a step function can connect to.
@@ -61,7 +63,7 @@ func (Kind) CheckLinks([]emit.Connected) *schema.FieldError { return nil }
 // CheckReceived reports a step whose function the definition does not connect to, and a connection that no step
 // uses. It warns of a policy that no step uses, as each has a Retry of its own. And it checks the steps that use
 // something else (checkDirect).
-func (Kind) CheckReceived(attrs map[string]any, received []offer.Rendered, _ []naming.Environment) []schema.FieldError {
+func (k Kind) CheckReceived(attrs map[string]any, received []offer.Rendered, _ []naming.Environment) []schema.FieldError {
 	var out []schema.FieldError
 	used, called, waits := usedOf(attrs), map[string]bool{}, map[string]bool{}
 	for _, c := range callsOf(attrs) {
@@ -91,6 +93,7 @@ func (Kind) CheckReceived(attrs map[string]any, received []offer.Rendered, _ []n
 				Hint:    "remove " + retryField + ", or remove the Retry of the steps that should use the policy"})
 		}
 	}
+	out = append(out, starts.Check(k.HeardEvents(attrs))...)
 	return append(out, checkDirect(attrs, received)...)
 }
 
@@ -101,13 +104,20 @@ func (Kind) DeliveredKey(target, key string) string { return target + "/" + key 
 func (Kind) CheckKey(string) error { return nil }
 
 // ConnectionInputs is what the role may do with what the steps use, and the values that go in their arguments.
-// ModuleCall has what the module needs of the functions.
+// ModuleCall has what the module needs of the functions. Each event that the steps send to a bus gives the same leave, which
+// the role needs once.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
-	return lambda.New().ConnectionInputs(effects)
+	var once []offer.Rendered
+	for _, e := range effects {
+		if !slices.ContainsFunc(once, func(o offer.Rendered) bool { return reflect.DeepEqual(o, e) }) {
+			once = append(once, e)
+		}
+	}
+	return lambda.New().ConnectionInputs(once)
 }
 
 // EntryUses says which retries each connection to a function asks for, and that the steps which call none have the
-// default ones. It implements kind.EntryUser.
+// default ones. Then it says how long to try with an event that starts a job. It implements kind.EntryUser.
 func (k Kind) EntryUses(attrs map[string]any) []schema.EntryUse {
 	var out []schema.EntryUse
 	used := usedOf(attrs)
@@ -118,7 +128,7 @@ func (k Kind) EntryUses(attrs map[string]any) []schema.EntryUse {
 	if retriesDirectly(attrs) {
 		out = append(out, schema.EntryUse{About: k.Name(), Field: retryPolicy(textOf(attrs, typeField)), To: []string{retriesBlock, directSteps}})
 	}
-	return out
+	return append(out, starts.Uses(k.HeardEvents(attrs))...)
 }
 
 // Functions is every function that the steps name, whether the definition connects to it or not.
@@ -175,7 +185,7 @@ func (Kind) Offer() offer.Offer {
 		Requires:    []offer.Capability{offer.Principal},
 		Several:     true,
 		Settings: []schema.Field{
-			{Name: "profile", Type: schema.StringType, Required: true, Choices: []string{profileStart, profileAnswer},
+			{Name: "profile", Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true, Choices: []string{profileStart, profileAnswer},
 				Description: "What the consumer may do: start jobs, or answer a step that waits. AWS cannot hold an answer to one step function: who has answer can answer any step of the account whose token it has. Neither can read a job.",
 				Example:     profileStart},
 		},
@@ -189,7 +199,7 @@ func (k Kind) Offers() []offer.Offer {
 		Description: "Being started, with one input.",
 		Requires:    []offer.Capability{offer.Principal, offer.SendsMessage},
 		Settings: []schema.Field{
-			{Name: offer.MessageSetting, Type: schema.FreeType, Required: true,
+			{Name: offer.MessageSetting, Type: schema.FreeType, LessSafe: schema.NoneLessSafe, Required: true,
 				Description: "The job's input, which the first step gets. rdk cannot check that it fits. In a text, ${due_at} becomes the time that the run was due, in UTC.",
 				Example:     `{ task: daily-sweep, due: "${due_at}" }`},
 		},

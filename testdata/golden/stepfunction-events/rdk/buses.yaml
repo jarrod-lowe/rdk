@@ -1,0 +1,9 @@
+kind: policy/event-bus
+name: buses
+description: How long rdk tries, and when it raises an alarm
+retries:
+  brief:
+    keep_trying_minutes: { default: 60, prod: 240 }
+alarms:
+  calm:
+    undelivered: { default: 10, prod: 1 }

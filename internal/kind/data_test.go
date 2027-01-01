@@ -40,13 +40,15 @@ func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.
 	}
 	var made []string
 	takes, traces := false, false
-	for _, b := range blocksOf(t, module) {
+	blocks := blocksOf(t, module)
+	locals := keyLocals(blocks)
+	for _, b := range blocks {
 		if b.Type == "resource" && stores(b) {
 			switch does.AtRest {
 			case schema.AtRestNothing:
 				out = append(out, fmt.Sprintf("%s says that it stores nothing, and its module makes %s.%s: set AtRest in DataHandled", name, b.Labels[0], b.Labels[1]))
 			case schema.AtRestAWSKey, schema.AtRestOwnKey:
-				if !usesKey(b) {
+				if !usesKey(b.Body, locals) {
 					out = append(out, fmt.Sprintf("%s can have a key, and %s.%s of its module does not use var.%s", name, b.Labels[0], b.Labels[1], schema.EncryptionKey))
 				}
 			}
@@ -111,16 +113,32 @@ func stores(b *hclsyntax.Block) bool {
 	return slices.Contains(keepers, b.Labels[0])
 }
 
-// usesKey reports whether a resource gets the key that the definition names, in itself or in a block of its own.
-func usesKey(b *hclsyntax.Block) bool {
+// usesKey reports whether a resource gets the key that the definition names, in itself, in a block of its own or through one of
+// the locals given.
+func usesKey(n hclsyntax.Node, locals []string) bool {
 	found := false
-	_ = hclsyntax.VisitAll(b.Body, func(n hclsyntax.Node) hcl.Diagnostics {
-		if e, ok := n.(*hclsyntax.ScopeTraversalExpr); ok && refersTo(e, "var", schema.EncryptionKey) {
-			found = true
+	_ = hclsyntax.VisitAll(n, func(n hclsyntax.Node) hcl.Diagnostics {
+		if e, ok := n.(*hclsyntax.ScopeTraversalExpr); ok {
+			found = found || refersTo(e, "var", schema.EncryptionKey) || slices.ContainsFunc(locals, func(l string) bool { return refersTo(e, "local", l) })
 		}
 		return nil
 	})
 	return found
+}
+
+// keyLocals lists the locals of a module that are the key. A file that two kinds share has it in one, as not each can have a key.
+func keyLocals(blocks hclsyntax.Blocks) []string {
+	var out []string
+	for _, b := range blocks {
+		if b.Type == "locals" {
+			for name, a := range b.Body.Attributes {
+				if usesKey(a.Expr, nil) {
+					out = append(out, name)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // A kind can take a key if it says so, has the field, and gives the key to its module and to those who connect.
@@ -183,10 +201,10 @@ func TestEveryKindThatCanHaveAKeySaysSo(t *testing.T) {
 }
 
 // What connects to a store needs the use of its key. A function and the user's own Terraform take every statement that a
-// connection gives. So does a step function (TestStepsThatUseAStoreWithAKey). The others have a policy or a key's policy of
+// connection gives. So does a step function (TestStepsThatUseAStoreWithAKey, TestStepsWithABusWithAKey). The others have a policy or a key's policy of
 // their own, which has it: each has a test. A kind that can newly connect to such a store is for a person to look at.
 func TestWhatConnectsToAStoreWithAKeyIsKnown(t *testing.T) {
-	want := []string{"cdn to s3-bucket", "dynamodb-table to event-bus", "queue to event-bus", "schedule to queue", "stepfunction to dynamodb-table", "stepfunction to queue", "stepfunction to s3-bucket"}
+	want := []string{"cdn to s3-bucket", "dynamodb-table to event-bus", "queue to event-bus", "schedule to queue", "stepfunction to dynamodb-table", "stepfunction to event-bus", "stepfunction to queue", "stepfunction to s3-bucket"}
 	var got []string
 	for _, k := range All() {
 		to, ok := k.(interface{ TargetKinds() []string })
@@ -268,6 +286,8 @@ func TestAKindThatSaysTooLittleIsFound(t *testing.T) {
 		"a store that has AWS's key":   {keeps(schema.AtRestOnlyAWSKey), fmt.Sprintf(queue, "null"), false, ""},
 		"a store that forgets its key": {keeps(schema.AtRestAWSKey), fmt.Sprintf(queue, "null"), false, "does not use var.encryption_key"},
 		"a store that uses its key":    {keeps(schema.AtRestAWSKey), fmt.Sprintf(queue, "try(var.encryption_key.arn, null)"), false, ""},
+		"a store that uses its local":  {keeps(schema.AtRestAWSKey), "locals {\n  keys = var.encryption_key[*].arn\n}\n" + fmt.Sprintf(queue, "one(local.keys)"), false, ""},
+		"a local that is no key":       {keeps(schema.AtRestAWSKey), "locals {\n  keys = []\n}\n" + fmt.Sprintf(queue, "one(local.keys)"), false, "does not use var.encryption_key"},
 		"a log that it does not say":   {fine, fmt.Sprintf(log, "30"), false, "makes some for [30]"},
 		"another time":                 {with(schema.DataLog{Name: "a", Days: 7}), fmt.Sprintf(log, "30"), false, "logs for [7]"},
 		"a log for ever":               {with(schema.DataLog{Name: "a", Days: 30}), "resource \"aws_cloudwatch_log_group\" \"x\" {}\n", false, "makes some for []"},

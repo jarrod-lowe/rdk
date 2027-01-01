@@ -12,7 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
-// listeners is what joins queues to event buses in the root module: the calls that make the subscribers, and more inputs for
+// listeners is what joins queues and step functions to event buses in the root module: the calls that make the subscribers, and more inputs for
 // some definitions, by name.
 type listeners struct {
 	calls  map[string]moduleCall
@@ -29,8 +29,10 @@ func subscriberCall(definition, bus string, entry int) string {
 // subscriber of a bus at a time, and refuses the others (measured, DD-64). Terraform follows the chain when it makes them, and
 // goes back along it when it deletes them. It has no order for what it deletes and what it makes, and apply.sh sees to that.
 //
-// What sends to a bus begins once the chain's last is there. This makes no loop: a subscriber needs its bus, the queues
-// themselves and a role, and none of those needs a function or a table.
+// What sends to a bus begins once the chain's last is there. This makes no loop: a subscriber needs its bus, a role and, if
+// it is a queue's, the queue, and none of those needs a function or a table. A step function's subscriber needs only the
+// name of the step function, as that one can send to the same bus. So the subscriber can be there a moment before the step
+// function, and AWS tries again until it is.
 func listenersOf(defs []parse.Definition, classes classification.Table) (listeners, error) {
 	out := listeners{map[string]moduleCall{}, map[string]map[string]any{}}
 	defs = slices.Clone(defs)
@@ -79,7 +81,10 @@ func listenersOf(defs []parse.Definition, classes classification.Table) (listene
 			}
 		}
 		if len(wait) > 0 {
-			out.inputs[d.Name] = map[string]any{kind.InputListeners: wait}
+			if out.inputs[d.Name] == nil { // a step function can get events too
+				out.inputs[d.Name] = map[string]any{}
+			}
+			out.inputs[d.Name][kind.InputListeners] = wait
 		}
 	}
 	return out, nil

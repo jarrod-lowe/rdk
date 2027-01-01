@@ -1,0 +1,18 @@
+kind: stepfunction
+name: close-account
+description: Erases what an account leaves behind
+steps: workflows/close-account.yaml
+connections:
+  news:
+    - events: [account-removed] # starts a job
+      filter:
+        plan: [{ not: trial }]
+      retry_policy: brief
+      alarm_policy: calm
+    - events: [files-erased]
+    - event: account-closed # the steps send these two
+    - event: erase-files
+# What starts a job from outside the project.
+starters:
+  - rule: { default: accounts/close-test, prod: accounts/close }
+  - role: "arn:${partition}:iam::${account}:role/billing"

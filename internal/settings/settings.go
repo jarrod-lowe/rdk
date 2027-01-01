@@ -140,6 +140,67 @@ type Setting struct {
 	given bool // a policy gives it, or rdk's own value depends on the type, so the module must be told
 }
 
+// Field is what a kind says of the setting.
+func (s Setting) Field() schema.Field { return s.item.field }
+
+// Default is rdk's own value in environments of one type, where nothing says another. It is nil if there is none.
+func (s Setting) Default(typ string) any {
+	return Default(s.item.field, typ)
+}
+
+// Default is rdk's own value of a field in environments of one type, where nothing says another. It is nil if there is
+// none.
+func Default(f schema.Field, typ string) any {
+	for _, v := range []any{f.Default, f.OwnDefault} {
+		if v != nil {
+			return v
+		}
+	}
+	return rdks(f, typ)
+}
+
+// Governs is the setting that a policy of one kind gives a value, by where the policy has it, such as defaults and
+// timeout_seconds, or sizes, large and memory_mb. It is false for what is not by type of environment.
+func Governs(policyKind string, path []string) (schema.Field, bool) {
+	find := func(fields []schema.Field, name string) (schema.Field, bool) {
+		n := slices.IndexFunc(fields, func(f schema.Field) bool { return f.Name == name })
+		if n < 0 {
+			return schema.Field{}, false
+		}
+		return fields[n], true
+	}
+	about, _ := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
+	switch {
+	case len(path) == 1 && slices.Contains(forAllIn(policyKind), path[0]):
+		if policyKind == policy.Alarms {
+			return policy.SendField(), true
+		}
+		return find(about.Schema().ForAll, path[0])
+	case len(path) == 2 && path[0] == "defaults":
+		for _, f := range entriesOf(policyKind) {
+			if f.EntryBlock() == path[1] {
+				return f, true
+			}
+		}
+		if about != nil {
+			return find(about.Schema().PolicyFields(), path[1])
+		}
+	case len(path) == 3:
+		name, ok := entryName(policyKind, path[0])
+		if ok && name == size {
+			return find(about.Schema().Fields, path[2])
+		}
+		if ok {
+			return find(entryFields(policyKind, name), path[2])
+		}
+	}
+	return schema.Field{}, false
+}
+
+// OfProject reports whether the setting is the same for all that have it, as only a policy gives it: whether alarms
+// send, or how many versions of a function are kept.
+func (s Setting) OfProject() bool { return s.item.from != "" }
+
 // Table is the settings of every definition.
 type Table struct {
 	byResource map[string][]Setting

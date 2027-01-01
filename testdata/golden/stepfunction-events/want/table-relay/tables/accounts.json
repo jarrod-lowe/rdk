@@ -1,0 +1,41 @@
+{
+  "partition_key": "PK",
+  "events": [
+    {
+      "event": "account-removed",
+      "bus": "news",
+      "on": [
+        "removed"
+      ],
+      "filter": {
+        "old": {
+          "kind": {
+            "any": [
+              {
+                "equals": {
+                  "S": "account"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "reshape": {
+        "fields": {
+          "accountId": {
+            "from": [
+              "old",
+              "accountId"
+            ]
+          },
+          "plan": {
+            "from": [
+              "old",
+              "plan"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

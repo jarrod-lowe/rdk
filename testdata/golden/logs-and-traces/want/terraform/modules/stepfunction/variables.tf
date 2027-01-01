@@ -79,6 +79,31 @@ variable "retries" {
   description = "How a step tries again after an error, for each function, and as direct_steps for the steps that call none. What is left out is rdk's, which is not the same for the two types."
 }
 
+variable "starters" {
+  type = map(object({
+    rule = optional(string)
+    role = optional(string)
+  }))
+  default     = {}
+  nullable    = false
+  description = "What outside the project may start jobs: an EventBridge rule, after its bus if that is not the default one, or the ARN of a role. $${account}, $${region} and $${partition} in them are this environment's. The name of the role for each key is in event_names, as starter/<key>."
+}
+
+variable "event_retries" {
+  type = map(object({
+    keep_trying_minutes = optional(number, 1440)
+  }))
+  default     = {}
+  nullable    = false
+  description = "How long AWS keeps trying to start a job with an event, for each key of events."
+}
+
+variable "listeners" {
+  type        = map(string)
+  default     = {}
+  description = "ARN of the last subscriber of each event bus that the steps send to, by the name of the bus's definition. A subscriber gets only what comes after it, so the step function is made, and changes, only once they are there."
+}
+
 variable "deletion_protection" {
   type        = bool
   default     = true
@@ -113,12 +138,14 @@ variable "failed_alarm_name" {
 
 variable "alarm" {
   type = object({
-    failed = optional(number, 1)
-    send   = optional(bool, true)
+    failed      = optional(number, 1)
+    undelivered = optional(number, 1)
+    unrecorded  = optional(number, 1)
+    send        = optional(bool, true)
   })
   default     = {}
   nullable    = false
-  description = "From how many jobs in 5 minutes that failed or ran out of time there is an alarm, and whether it sends messages."
+  description = "From how many jobs in 5 minutes that failed or ran out of time there is an alarm; from how many records of events that started no job, and from how many events in 5 minutes without a record; and whether the alarms send messages."
 }
 
 variable "alarm_topic" {

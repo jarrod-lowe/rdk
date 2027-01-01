@@ -564,14 +564,18 @@ func TestMistakesWithAStepFunction(t *testing.T) {
 		"no limit":                       {steps("    TimeoutSeconds: 1209600\n", ""), diag.CodeStepsWait, "workflows/close.yaml", 3, "", "TimeoutSeconds", ""},
 		"waiting in express":             {map[string]string{"rdk/close.yaml": express}, diag.CodeStepsWait, "workflows/close.yaml", 5, "", "express", "standard"},
 		"a table":                        {steps("x-rdk-function: erase\n    x-rdk-input: EraseJob\n    x-rdk-output: Erased", "x-rdk-connection: main\n    Resource: arn:aws:states:::dynamodb:putItem"), diag.CodeStepsConnection, "workflows/close.yaml", 13, "", "does not connect to", ""},
-		"starters":                       {definition("steps:", "starters: [{ rule: a }]\nsteps:"), diag.CodeNotSupportedYet, "close.yaml", 0, "starters", "", ""},
-		"an event bus":                   {map[string]string{"rdk/close.yaml": closeYAML + "  news: [{ events: [a] }]\n", "rdk/news.yaml": "kind: event-bus\nname: news\ndescription: d\n"}, diag.CodeConnectionTargetRefused, "close.yaml", 0, "connections.news", "", ""},
+		"a starter for many rules":       {definition("steps:", "starters: [{ rule: closed-* }]\nsteps:"), diag.CodeFieldBadFormat, "close.yaml", 0, "starters[0].rule", "with no *", ""},
+		"a starter that is a user":       {definition("steps:", "starters: [{ role: arn:aws:iam::123456789012:user/me }]\nsteps:"), diag.CodeFieldBadFormat, "close.yaml", 0, "starters[0].role", "cannot be a user", ""},
+		"a starter that is an account":   {definition("steps:", "starters: [{ role: arn:aws:iam::123456789012:root }]\nsteps:"), diag.CodeFieldBadFormat, "close.yaml", 0, "starters[0].role", "the root of an account", ""},
+		"a starter that is many roles":   {definition("steps:", "starters: [{ role: { default: arn:aws:iam::123456789012:role/* } }]\nsteps:"), diag.CodeFieldBadFormat, "close.yaml", 0, "starters[0].role.default", "with a *", ""},
+		"a starter of another sort":      {definition("steps:", "starters: [{ rule: \"a-${project}\" }]\nsteps:"), diag.CodeTemplateSyntax, "close.yaml", 0, "starters[0].rule", "", "${account}, ${region}, ${partition}"},
+		"a starter that is there twice":  {definition("steps:", "starters: [{ rule: a }, { rule: a }]\nsteps:"), diag.CodeStepsStarter, "close.yaml", 0, "starters[1].rule", "so is starters[0]", "remove one"},
 		"a function that is not there":   {map[string]string{"rdk/ask.yaml": behindAnAPI("other") + "input: { type: In }\noutput: { type: Out }\n"}, diag.CodeConnectionTargetUnknown, "close.yaml", 0, "connections.ask-owner", "", ""},
 		"a function that it lacks":       {definition("  ask-owner: [{}]\n", ""), diag.CodeStepsFunction, "workflows/close.yaml", 6, "", `"ask-owner", which the definition does not connect to`, "ask-owner: [{}]"},
 		"a function that no step calls":  {map[string]string{"rdk/close.yaml": closeYAML + "  idle: [{}]\n", "rdk/idle.yaml": behindAnAPI("idle")}, diag.CodeStepsFunction, "close.yaml", 0, "connections.idle", "no step", ""},
 		"its own input":                  {map[string]string{"rdk/erase.yaml": behindAnAPI("erase") + "input: { type: In }\n"}, diag.CodeStepsFunctionTypes, "erase.yaml", 0, "input", "", "each step has a method"},
 		"limits":                         {map[string]string{"rdk/erase.yaml": strings.Replace(limitedMail("caller.role"), "name: mail", "name: erase", 1), "rdk/photos.yaml": photosYAML}, diag.CodeLimitsNotAccepted, "erase.yaml", 0, "limits", "", "remove limits"},
-		"a queue as well":                {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "erase", "Job")}, diag.CodeFunctionCallersMixed, "jobs.yaml", 0, "connections.erase", "", "a function of its own"},
+		"a queue as well":                {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "erase", "Job")}, diag.CodeFunctionCallersMixed, "jobs.yaml", 0, "connections.erase", "", `let a step send to the queue "jobs"`},
 		"a second step of the same name": {quick("EraseRows"), diag.CodeStepsFunction, "workflows/quick.yaml", 3, "", `"EraseRows"`, "rename"},
 		"two types for one file":         {map[string]string{"rdk/quick.yaml": quickYAML, "workflows/quick.yaml": strings.Replace(quickText, "Tidied", "ERASED", 1)}, diag.CodeStepsFunction, "workflows/quick.yaml", 3, "", "erased_type.go", "rename"},
 		"a type of the client's":         {steps("x-rdk-output: Answer", "x-rdk-output: Answers"), diag.CodeStepsFunction, "workflows/close.yaml", 6, "", "Answers", "rename"},
@@ -681,5 +685,144 @@ func TestHandlersOfSteps(t *testing.T) {
 	}
 	if _, err := m.ReadFile("handlers/close-account/answer_type.go"); err == nil {
 		t.Error("the type is there twice")
+	}
+}
+
+// bothEnds is a step function that starts with one event, and sends others, which start another and go to a queue.
+func bothEnds(more map[string]string) map[string]string {
+	files := map[string]string{"go.mod": goModText, "rdk/news.yaml": "kind: event-bus\nname: news\ndescription: d\n",
+		"rdk/people.yaml":       "kind: dynamodb-table\nname: people\ndescription: d\nconnections:\n  news:\n    - { event: left, on: [removed], reshape: { id: \"${old.id}\" } }\n",
+		"rdk/leaver.yaml":       "kind: stepfunction\nname: leaver\ndescription: d\nsteps: workflows/leaver.yaml\nconnections:\n  news:\n    - { events: [left], filter: { id: [{ starts_with: a }] } }\n    - { event: closed }\n    - { event: told }\n",
+		"workflows/leaver.yaml": leaverText,
+		"rdk/after.yaml":        "kind: stepfunction\nname: after\ndescription: d\ntype: express\nsteps: workflows/after.yaml\nconnections:\n  news: [{ events: [closed] }]\n",
+		"workflows/after.yaml":  "StartAt: A\nStates: { A: { Type: Succeed } }\n",
+		"rdk/letters.yaml":      "kind: queue\nname: letters\ndescription: d\nconnections:\n  news: [{ events: [told, closed], filter: { anything: [1] } }]\n"}
+	maps.Copy(files, more)
+	return files
+}
+
+const leaverText = `StartAt: Close
+States:
+  Close:
+    Type: Task
+    x-rdk-connection: news
+    x-rdk-event: closed
+    Resource: arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents
+    Arguments:
+      account: "{% $states.input.data.id %}"
+    Next: Tell
+  Tell:
+    Type: Task
+    x-rdk-connection: news
+    x-rdk-event: told
+    Resource: arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents
+    Arguments: "{% $states.input.data %}"
+    Output: { said: true }
+    End: true
+`
+
+func TestAStepFunctionAtBothEndsOfABus(t *testing.T) {
+	m := repoOf(t, bothEnds(nil))
+	res, err := Run(m, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range res.Warnings {
+		if w.Code != diag.CodeNoEnvironments && w.Code != diag.CodeGoModIncomplete && w.Code != diag.CodeEventWithoutFilter {
+			t.Errorf("%+v", w)
+		}
+	}
+	got := moduleInputs(t, m.ReadFile, "leaver")
+	for name, want := range map[string]any{
+		"events":            map[string]any{"news/0": map[string]any{"bus": "${module.news.arn}", "names": `{"event":["left"]}`, "data": `{"id":[{"prefix":"a"}]}`}},
+		"listeners":         map[string]any{"news": "${module.rdk_subscribe_letters_news_0.arn}"},
+		"subscribers":       map[string]any{"news/0": "${module.rdk_subscribe_leaver_news_0.arn}"},
+		"connection_values": map[string]any{"news/arn": "${module.news.arn}"},
+		// One for the bus, and not one for each event.
+		"policy_statements": []any{map[string]any{"effect": "Allow", "actions": []any{"events:PutRawEvents"}, "resources": []any{"${module.news.arn}"}}},
+	} {
+		if !reflect.DeepEqual(got[name], want) {
+			t.Errorf("%s: %v", name, got[name])
+		}
+	}
+	states := got["definition"].(map[string]any)["States"].(map[string]any)
+	tell := states["Tell"].(map[string]any)
+	entry := tell["Arguments"].(map[string]any)["Entries"].([]any)[0].(map[string]any)
+	if entry["Data"] != "{% $states.input.data %}" || entry["Metadata"].(map[string]any)["event"] != "told" || !strings.Contains(fmt.Sprint(tell["Output"]), "FailedEntryCount = 0 ? (true) : $error(") {
+		t.Errorf("%v", tell)
+	}
+	if got := moduleInputs(t, m.ReadFile, "after"); got["events"] == nil || got["listeners"] != nil || got["policy_statements"] != nil {
+		t.Errorf("one that only listens has leave to send: %v", got)
+	}
+}
+
+func TestMistakesWithEventsOfStepFunctions(t *testing.T) {
+	change := func(file, old, now string) map[string]string {
+		text := bothEnds(nil)[file]
+		if !strings.Contains(text, old) {
+			t.Fatalf("%s has no %q", file, old)
+		}
+		return map[string]string{file: strings.Replace(text, old, now, 1)}
+	}
+	const definition, steps, queue = "rdk/leaver.yaml", "workflows/leaver.yaml", "rdk/letters.yaml"
+	for name, tt := range map[string]struct {
+		files             map[string]string
+		code, file        string
+		line              int
+		field, says, hint string
+	}{
+		"an event that nothing sends":    {change(definition, "events: [left]", "events: [lefd]"), diag.CodeEventUnknown, "leaver.yaml", 0, "connections.news[0].events[0]", `"lefd"`, `"left"`},
+		"a queue for a step's event":     {change(queue, "[told, closed]", "[told, close]"), diag.CodeEventUnknown, "letters.yaml", 0, "connections.news[0].events[1]", `"close"`, `"closed"`},
+		"a name that a table has":        {map[string]string{"rdk/people.yaml": bothEnds(nil)["rdk/people.yaml"] + "    - { event: closed, on: [added], filter: { new: { a: [1] } }, reshape: { id: \"${new.id}\" } }\n"}, diag.CodeEventNameTaken, "", 0, "", `"closed"`, ""},
+		"an entry for nothing":           {change(definition, "{ event: told }", "{}"), diag.CodeEventEntryUnclear, "leaver.yaml", 0, "connections.news[2].events", "neither", "event: <name>"},
+		"an entry for both":              {change(definition, "{ event: told }", "{ event: told, events: [left] }"), diag.CodeEventEntryUnclear, "leaver.yaml", 0, "connections.news[2].event", "both", "two entries"},
+		"a field that the event lacks":   {change(definition, "filter: { id:", "filter: { ids:"), diag.CodeEventFieldUnknown, "leaver.yaml", 0, "connections.news[0].filter.ids", "", ""},
+		"an event that no step sends":    {change(steps, "x-rdk-event: told", "x-rdk-event: closed"), diag.CodeStepsConnection, "leaver.yaml", 0, "connections.news[2].event", `no step in workflows/leaver.yaml sends the event "told"`, "x-rdk-event: told"},
+		"which of the two":               {change(steps, "    x-rdk-event: told\n", ""), diag.CodeStepsConnection, steps, 13, "", "does not say which event", "closed, told"},
+		"an event that it does not have": {change(steps, "x-rdk-event: told", "x-rdk-event: tell"), diag.CodeStepsConnection, steps, 14, "", `"tell"`, "add - { event: tell }"},
+		"AWS's own arguments":            {change(steps, `      account: "{% $states.input.data.id %}"`, "      Entries: []"), diag.CodeStepsArgument, steps, 9, "", "Entries", "only what is in the event"},
+		"no event in it":                 {change(steps, "    Arguments: \"{% $states.input.data %}\"\n", ""), diag.CodeStepsArgument, steps, 15, "", "does not say what is in the event", "Arguments"},
+		"an event that is a list":        {change(steps, "Arguments: \"{% $states.input.data %}\"", "Arguments: hello"), diag.CodeStepsArgument, steps, 15, "", "not a mapping", ""},
+		"another action":                 {change(steps, "eventbridgev2:putRawEvents\n    Arguments: \"", "eventbridge:putEvents\n    Arguments: \""), diag.CodeStepsAction, steps, 14, "", "", ""},
+		"a step of a listener": {map[string]string{"workflows/after.yaml": "StartAt: A\nStates: { A: { Type: Task, x-rdk-connection: news, Resource: \"arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents\", Arguments: { a: 1 }, End: true } }\n"},
+			diag.CodeStepsConnection, "workflows/after.yaml", 2, "", "only for events that start a job", "add - { event:"},
+		"JSONPath": {map[string]string{steps: "QueryLanguage: JSONPath\nStartAt: Close\nStates:\n  Close: { Type: Task, x-rdk-connection: news, x-rdk-event: closed, Resource: \"arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents\", Parameters: { a: 1 }, End: true }\n",
+			definition: strings.Replace(bothEnds(nil)[definition], "    - { event: told }\n", "", 1), queue: strings.Replace(bothEnds(nil)[queue], "told, ", "", 1)}, diag.CodeStepsNotYet, steps, 4, "", "JSONata", "QueryLanguage: JSONata"},
+	} {
+		_, err := Run(repoOf(t, bothEnds(tt.files)), "v")
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != tt.code || tt.file != "" && d.File != tt.file || tt.line != 0 && d.At != tt.line || tt.field != "" && d.Field != tt.field || !strings.Contains(d.Summary, tt.says) || !strings.Contains(d.Hint, tt.hint) {
+			t.Errorf("%s: %+v, %+v", name, err, d)
+		}
+	}
+}
+
+// Who may start a job can differ between environments, and so can the name of the role that rdk makes for it.
+func TestTheStartersOfAStepFunction(t *testing.T) {
+	files := jobFiles(map[string]string{"rdk/dev.yaml": envYAML("dev", "dev", "dev"), "rdk/prod.yaml": envYAML("prod", "prod", "prod"),
+		"rdk/close.yaml": closeYAML + "starters:\n  - rule: { default: closed-test, prod: mail/closed }\n  - role: \"arn:${partition}:iam::${account}:role/billing\"\n  - role: { default: \"arn:aws:iam::${account}:role/x\", prod: \"arn:aws:iam::210987654321:role/x\" }\n"})
+	m := repoOf(t, files)
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	got := moduleInputs(t, m.ReadFile, "close-account")
+	if want := map[string]any{"0": map[string]any{"rule": `${var.settings["close-account"]["starters[0].rule"]}`}, "1": map[string]any{"role": "arn:$${partition}:iam::$${account}:role/billing"},
+		"2": map[string]any{"role": `${var.settings["close-account"]["starters[2].role"]}`}}; !reflect.DeepEqual(got["starters"], want) {
+		t.Errorf("%v", got["starters"])
+	}
+	names := got["event_names"].(map[string]any)
+	if len(names) != 3 || names["starter/2"] == nil {
+		t.Errorf("%v", names)
+	}
+	for env, wants := range map[string][]string{
+		"dev":  {`"starters[0].rule": "closed-test"`, `"starters[2].role": "arn:aws:iam::${account}:role/x"`, `"demo-dev-close-account-starter-`},
+		"prod": {`"starters[0].rule": "mail/closed"`, `"starters[2].role": "arn:aws:iam::210987654321:role/x"`, `"demo-prod-close-account-starter-`},
+	} {
+		text := fileText(t, m, "rdk-managed/terraform/environments/"+env+".tfvars.json")
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s has no %s:\n%s", env, want, text)
+			}
+		}
 	}
 }

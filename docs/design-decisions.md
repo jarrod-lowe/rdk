@@ -3585,7 +3585,7 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 `docs/superpowers/specs/2026-12-31-events-design.md`. It is built in three parts. The first is `kind: event-bus`,
 `kind: policy/event-bus`, and the permissions for all three. The second is the table's connection, and the third the queue's.
 
-- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues connect to it.
+- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues connect to it, and since part 3 of DD-80 step functions do, at either end.
 - **A function of rdk's reads the table's stream**, the relay, and not a Pipe. It can compare the old row with the new one, and numbers. It sets aside the
   event itself, and not only its place in the stream. The design compares the two.
 - **Nobody writes code to choose or shape an event.** The definition says it, and rdk's function carries it out.
@@ -4215,7 +4215,8 @@ policy knows where it is from (DD-31).
 ## DD-80 — Step functions
 
 **Decision (the user's, 2027-01-01).** `kind: stepfunction` runs a job in steps, with AWS Step Functions. The steps are in a file of the project's, in AWS's own language, as an API's calls are in an OpenAPI document. The design is
-`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job. The second has steps that use other things without a function.
+`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job. The second has steps that use other things without a function. The third has events, in both directions, and
+what starts a job from outside the project.
 
 - **`x-rdk-function`, `x-rdk-input` and `x-rdk-output` in a step** say which function it calls and with which Go types, as in an API's document. rdk takes them out, and adds the function's ARN, what is sent and the retries.
 - **A steps file has the whole language,** but for what needs more permissions than a role has yet. rdk names that, and does not let it through.
@@ -4227,6 +4228,12 @@ policy knows where it is from (DD-31).
 - **A step never reads a secret,** as AWS keeps what each step got. So `http:invoke` is refused too, whose login is in one.
 - **A step without a function is not tried again after an error that cannot get better.** S3 is the exception: its refusal to replace a file has the same name as a busy S3, so that is tried again for a minute or two (found in the live test). Otherwise it has the default policy, and its connection takes no `retry_policy`. Its own `Retry` replaces both.
 - **Each step has a method,** and a step that waits gets a `step.Token` as well. The answer comes from a function with the profile `answer`, through a generated package with one Go function for each such step.
+- **An event starts one job, and the job's input is the event itself** with its name, change, ID and time, and not the list that AWS's own target for a step function gives. So rdk uses a universal target, which makes the call with an expression.
+  The step function shares the rest with a queue that gets events: the connection's settings, the role, the queue of undelivered records, the alarms and the chain of subscribers (DD-64).
+- **An event can start a job twice, and rdk does not prevent it.** With the event's ID as the job's name, a repeat after the job ended would be refused, tried for a day, and set off a false alarm. The ID is in the job's input, so an author can guard against it.
+- **A step sends an event in the form of a table's relay,** with the change `sent` and an ID that is the same for each try. The author writes only what is in it. One name has one sender on a bus. AWS's call is a success even if the bus refused the event, so rdk tests the answer in the step's `Output`, and the step fails.
+- **A subscriber has the step function's ARN made of its name.** What sends to a bus waits for the bus's last subscriber. With the real ARN, a step function that sends to a bus and also listens there would wait for itself (shown with Terraform).
+- **`starters` are one role each** for a rule or a role outside the project, which can start that step function only, and with a trust for that one rule or role only. **No administrator approves them** (the user's decision): the review of the definition is what there is, and the README says so.
 - **The method's name goes to the function with each call.** A job keeps the steps that it started with, and a deployment can take a step's route away while old jobs still need it. rdk's code then finds the method by its name, for as long as it is there.
 - **Every step is tried again unless it says otherwise.** Without that, AWS ends the job at the first error. The waits of a queue are the model: 1, 4, 16 and 60 minutes. A wait for an answer that ran out is not tried again, as that would double the time that the author gave.
 - **A step that waits for an answer needs a time limit.** Without one AWS waits for a year.
@@ -4244,12 +4251,14 @@ check the request, and the reply would have the account's number.
 
 **Residual risk / still open.**
 
-- **The live tests of the first two parts passed on 2027-01-01,** and the design has what they showed. The names of some of AWS's errors are still from its rules for such names, and not from a run. Each was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
+- **The live tests of all three parts passed,** and the design has what they showed. The names of some of AWS's errors are still from its rules for such names, and not from a run. Each was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
 - **AWS keeps what each step got and gave for 90 days,** and sends what a job got and gave to the account's default event bus. rdk cannot turn that off, and only says so.
 - **AWS cannot limit an answer to one step function.** A function that may answer can answer any step in the account whose token it has. The token is the protection.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.
 - **A job that waits holds up the deletion of its step function,** and the deployment gives up after 5 minutes (measured). The README says to stop such jobs first.
-- What a step cannot do without a function is [B53](backlog.md#b53-step-functions-more-steps-without-a-function) in the backlog, and part 3 is [B54](backlog.md#b54-step-functions-events-and-others-who-start-a-job).
+- What a step cannot do without a function is [B53](backlog.md#b53-step-functions-more-steps-without-a-function) in the backlog, and the rest is [B54](backlog.md#b54-step-functions-what-is-left).
+- **Some of part 3 is not tried in AWS:** a starter in another account, and an event that waits for hours. An expression in a subscriber that is wrong shows only when an event comes: the live test found one of rdk's.
+- **rdk cannot know what a starter sends,** or of which classification it is (DD-78).
 
 ---
 
@@ -4474,6 +4483,40 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 
 ---
 
+## DD-88 — An audit report says what a project is, and what in it is less safe
+
+**Decision (the user's, 2027-01-02).** rdk makes a full report of a project, and a system that a policy names can refuse a deployment by it. The design is
+`docs/superpowers/specs/2027-01-02-audit-report-design.md`. **Part 1 is built:** the report, the marks on every field, and `rdk audit`, which shows it on your own machine. **Part 2 is not:** `policy/audit`, and sending the report
+from the pipeline. So nothing is sent yet, and nothing is refused.
+
+**Why.** Each bypass was looked at once, in the review that let it in, and nothing showed all of them together.
+
+- **The report errs to having more** (the user's). Logs that are kept too long can matter as much as logs that are not kept long enough, and rdk doesn't guess what a receiver checks.
+  So every setting is in it, also where nobody wrote one, and so are the warnings of `rdk apply`.
+- **Each field of a kind says which of its values are less safe than rdk's default, or that none are** (`schema.LessSafe`). A test over all kinds finds a field that says neither. Only three sorts need not: a name, a description, and
+  what has fields of its own inside that say it.
+- **A bypass is a less safe value that rdk would not have had there by itself.** Test logins outside production are rdk's own default, and no bypass.
+- **A number is never one.** It has `differs`, in either direction. The words `never`, `none` and `unlimited` in place of a number can be one: a table without the most that it may cost is in the list, which the design had not named.
+- **`rdk audit` is an apply that writes nothing** (`apply.Examine`). So it has the same values, and refuses the same mistakes. It shares its rows with `rdk explain`, which still leaves out what no policy can set.
+- **What a policy turns off counts for each definition that gets it,** with the policy's file. Only what holds for the whole project, such as alarms that do not send, is there once.
+- **The comments that switch off a rule are a fixed list of forms** in the files that git tracks, or would. In Go they are found by Go's own scanner, so a text that looks like one isn't.
+- **Of the secret scanner's files only the file, the line and the rule are in the report.** A line that is no fingerprint has its number only. The text, the reasons too, could have a secret. An address that rdk fetches from
+  is without what is after its `?`, which can be a key.
+- **In JSONL it is one record,** with the report under `audit_report`. The report's own form has a version, `audit_format`.
+
+**Not chosen.** A list of bypasses kept by itself, apart from the kinds: a new field would be forgotten. An order of how bad they are: that is for the receiver.
+
+**Residual risk / still open.**
+
+- **A secret that someone typed into a definition is in the report.** The secret scanner is what finds those.
+- **The report is only as good as the marks.** The test sees that a field says something, and not that it is right.
+- **The deployment file's fields have no marks.** Only production without reviewers is looked for.
+- **A tool can have a form of comment that rdk doesn't know.** It is then not in the report.
+- **It says nothing of files that git ignores,** nor of what a command in the project's own workflows or hooks does. It names those in `not_seen`.
+- **The largest golden project, of 39 files in one environment, makes 65 KB.** Three environments make the settings about three times as large.
+
+---
+
 ## DD-90 — Logs and traces are connections, with policies
 
 **Decision (the user's, 2027-01-02).** Everything with a log or with traces has a connection to them, without saying so. A definition names `$logs` or `$traces` under `connections` only to change something. Two kinds of policy say what holds
@@ -4496,6 +4539,8 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **A log or traces with a stated classification are checked by that one's rules,** and the rest of the definition by its own: the Regions, `logs_kept_too_long` and `traces_kept_too_long`. An exception is for the definition with both.
 - **AWS keeps traces for 30 days, and nobody can change that.** The limit is there all the same (the user's), as somebody who promises less then finds out. Less than 30 is a rule for no traces.
 - **A statement about traces that nothing records is no error,** as that can differ by environment.
+- **The audit report (DD-88) has both among the connections,** with the entry and the classification, and a lowered one in its list of what is less safe. No value of the three settings is less safe by itself: more that is recorded is more to
+  look at after a mistake, and more for somebody to see who should not.
 - **The roles and `RolesVersion` stay.** The apply role may already manage the project's log groups and the policies of its functions' roles.
 
 **Not chosen.**

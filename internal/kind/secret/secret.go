@@ -71,7 +71,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "What the secret is for, and never its value. It is also the secret's Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Signs the notifications to phones"},
 			schema.DataClassificationField(),
-			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
+			{Name: protectionField, Type: schema.BoolType, LessSafe: schema.LessSafeIf("deletion-protection-off", false), RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the secret is refused. Default true. To delete a secret, set this to false and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which an administrator can restore it.",
 				Example:     "false"},
 		},

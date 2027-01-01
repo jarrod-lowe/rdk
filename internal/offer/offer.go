@@ -121,13 +121,16 @@ const (
 	// SendsEvents: the consumer has what sends events to a bus as a definition describes them
 	// (DD-64). A function has not, as its own code would send.
 	SendsEvents Capability = "sends-events"
+	// WritesEvents: the consumer writes each event that it sends itself, and a connection says only which events it may
+	// send, as for the steps of a step function (DD-80).
+	WritesEvents Capability = "writes-events"
 	// CallsFunctions: the consumer has what calls a function, and settings of its own for how
 	// (DD-71). What the function may be asked for is then the consumer's to say, and not the function's.
 	CallsFunctions Capability = "calls-functions"
 	// SendsMessage: the consumer has no code, and sends one message that its definition says (DD-70). So the
 	// connection has the message (MessageSetting), and a target that takes messages asks it for nothing else.
 	SendsMessage Capability = "sends-message"
-	// GetsEvents: the consumer can be what a bus puts events in, as a queue can (DD-64).
+	// GetsEvents: the consumer can be what a bus gives events to, as a queue or a step function can (DD-64).
 	GetsEvents Capability = "gets-events"
 	// ServesFiles: the consumer shows a bucket's files to everyone, as a CDN does. It has no IAM principal: the
 	// bucket's own policy lets it in.
@@ -141,7 +144,7 @@ const MessageSetting = "message"
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName, VisitsSite, Secret, SendsEvents, CallsFunctions, SendsMessage, GetsEvents, ServesFiles:
+	case Principal, KeyValue, Service, TestLogin, DomainName, VisitsSite, Secret, SendsEvents, WritesEvents, CallsFunctions, SendsMessage, GetsEvents, ServesFiles:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

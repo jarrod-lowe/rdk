@@ -6,9 +6,11 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
 
+// gotEventsText is the queues' own part. The rest holds for a step function too, but for some words (jobEventsText).
 const gotEventsText = `
 ## Events that queues get
 
@@ -16,7 +18,9 @@ A queue that connects to an event bus has a subscriber there for each entry of t
 its filter, and puts each event that passes in the queue, as the table's ` + "`reshape`" + ` wrote it. The function's code gets that
 as ` + "`m.Body`" + `, and beside it ` + "`m.Event`" + `, ` + "`m.Change`" + `, ` + "`m.EventID`" + ` and ` + "`m.HappenedAt`" + `. These four are empty in a message that was
 sent to the queue in any other way. An event can come twice, with the same ` + "`m.EventID`" + `, and events can come in any order.
+`
 
+const subscribersText = `
 A new subscriber gets the events from then on. AWS takes 24 changes of a filter in 24 hours.
 
 AWS compares numbers up to 9,007,199,254,740,992. A larger number, or one with more than about 16 digits, passes no
@@ -25,7 +29,9 @@ number test, and nothing says so. Test it in the ` + "`refine`" + ` of the table
 AWS makes and deletes one subscriber of a bus at a time. The pipeline sees to that. If you run Terraform yourself for a
 change that takes a subscriber away and makes or changes another, add ` + "`-parallelism=1`" + `. If AWS still says that the bus is being
 modified, run it again.
+`
 
+const undeliveredText = `
 ### Events that were not delivered
 
 AWS tries for as long as the ` + "`retry_policy`" + ` says. Then it puts a record in the queue whose name ends in ` + "`-undelivered`" + `, for 14
@@ -71,11 +77,20 @@ The queue of records goes with the queue's last connection to a bus, and with th
 
 // gotEventsSection says which queues get which events, and what to do about one that was not delivered.
 func gotEventsSection(defs []parse.Definition) string {
+	lines := heardLines(defs, "gets", func(d parse.Definition) bool { return d.Kind != stepfunction.Name })
+	if lines == "" {
+		return ""
+	}
+	return gotEventsText + subscribersText + undeliveredText + "\n" + lines
+}
+
+// heardLines is a line for each entry with which one of these definitions gets events.
+func heardLines(defs []parse.Definition, does string, which func(parse.Definition) bool) string {
 	var lines []string
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		listener, ok := k.(kind.EventListener)
-		if !ok {
+		if !ok || !which(d) {
 			continue
 		}
 		for _, h := range listener.HeardEvents(d.Attrs) {
@@ -83,16 +98,13 @@ func gotEventsSection(defs []parse.Definition) string {
 			for _, name := range h.Events {
 				names = append(names, codeSpan(name))
 			}
-			line := fmt.Sprintf("- %s gets %s from %s", codeSpan(d.Name), strings.Join(names, ", "), codeSpan(h.Bus))
+			line := fmt.Sprintf("- %s %s %s from %s", codeSpan(d.Name), does, strings.Join(names, ", "), codeSpan(h.Bus))
 			if _, data := h.Patterns(); data != "" {
 				line += ", if AWS's filter lets it through: " + codeSpan(data)
 			}
 			lines = append(lines, line+"\n")
 		}
 	}
-	if len(lines) == 0 {
-		return ""
-	}
 	slices.Sort(lines)
-	return gotEventsText + "\n" + strings.Join(lines, "")
+	return strings.Join(lines, "")
 }

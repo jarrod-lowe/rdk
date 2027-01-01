@@ -65,7 +65,7 @@ func intp(n int) *int { return &n }
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        Name,
-		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. A dynamodb-table connects to it to send events about its rows, and a queue to get them.",
+		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. A dynamodb-table connects to it to send events about its rows, a queue to get them, and a stepfunction to do either.",
 		Data:        schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -79,12 +79,12 @@ func (Kind) Schema() schema.Kind {
 				Description: fmt.Sprintf("How long the bus keeps each event, by a name that a policy of yours defines. The default is a policy's, or %d days.", defaultDays),
 				Example:     "two-weeks",
 				Entry: []schema.Field{
-					{Name: "days", Type: schema.IntType, Min: intp(1), Max: intp(maxDays), RdkDefault: defaultDays,
+					{Name: "days", Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(maxDays), RdkDefault: defaultDays,
 						Description: fmt.Sprintf("How many days the bus keeps each event, at most %d. An event that it still has can be sent again.", maxDays),
 						Example:     "14"},
 				}},
 			schema.EncryptionKeyField("the events that the bus keeps", "Events that are there already stay readable."),
-			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
+			{Name: protectionField, Type: schema.BoolType, LessSafe: schema.LessSafeIf("deletion-protection-off", false), RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the bus is refused. Default true. To delete a bus, set this to false and deploy, and then remove the definition and deploy again. All events that it keeps go with it.",
 				Example:     "false"},
 		},

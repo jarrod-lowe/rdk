@@ -1,0 +1,9 @@
+StartAt: Done
+States:
+  Done:
+    Type: Task
+    x-rdk-connection: news # it sends one event, so no step needs to say which
+    Resource: arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents
+    Arguments:
+      accountId: "{% $states.input.data.accountId %}"
+    End: true

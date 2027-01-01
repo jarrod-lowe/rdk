@@ -1,0 +1,12 @@
+kind: dynamodb-table
+name: accounts
+description: Accounts and their owners
+connections:
+  news:
+    - event: account-removed
+      on: [removed]
+      filter:
+        old: { kind: [account] }
+      reshape:
+        accountId: ${old.accountId}
+        plan: ${old.plan}
