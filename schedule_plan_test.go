@@ -252,7 +252,7 @@ func (f *fakeSchedules) scheduler(r *http.Request, body []byte) (int, any) {
 		target, _ := in["Target"].(jsonMap)
 		role, _ := target["RoleArn"].(string)
 		role = role[strings.LastIndexByte(role, '/')+1:]
-		if f.groups[group] == nil || f.policies[role+"/start-"+group] == "" {
+		if f.groups[group] == nil || !f.hasPolicy(role) {
 			return http.StatusBadRequest, none
 		}
 		f.schedules[group+"/"+name] = in
@@ -276,6 +276,16 @@ func (f *fakeSchedules) scheduler(r *http.Request, body []byte) (int, any) {
 	}
 	f.other = append(f.other, r.Method+" "+r.URL.Path)
 	return http.StatusBadRequest, none
+}
+
+// hasPolicy is whether a role may do anything. The fake forgets a policy that is deleted.
+func (f *fakeSchedules) hasPolicy(role string) bool {
+	for key := range f.policies {
+		if strings.HasPrefix(key, role+"/start") {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeSchedules) iam(w http.ResponseWriter, form url.Values) {

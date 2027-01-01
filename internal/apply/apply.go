@@ -20,6 +20,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
+	"github.com/jarrod-lowe/rdk/internal/kind/scheduledtests"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -214,6 +215,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, checkTokens(defs)...)
 	all = append(all, checkAlarms(defs, given, environments(defs))...)
 	all = append(all, checkAlarmTopics(defs, given, deps)...)
+	tests := checkScheduledTests(defs, graph, given, environments(defs))
+	all = append(all, tests...)
 	all = append(all, checkCDNs(defs)...)
 	all = append(all, checkDashboards(defs)...)
 	all = append(all, checkAppBuckets(defs, graph, given, environments(defs))...)
@@ -258,6 +261,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	warnings = append(warnings, moveWarnings...)
 	_, permissionWarnings := connect.Split(pds)
 	warnings = append(warnings, permissionWarnings...)
+	warnings = append(warnings, tests...)
 	_, settingWarnings := connect.Split(sds)
 	warnings = append(warnings, settingWarnings...)
 	if len(envNames) == 0 {
@@ -516,6 +520,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	warnings = append(warnings, orphanedHandlers(store, defs)...)
 	warnings = append(warnings, orphanedDeployTests(store, defs)...)
 	warnings = append(warnings, orphans(store, defs, browsertests.Dir, []string{browsertests.Name}, diag.CodeOrphanedBrowserTest, "directories of browser tests")...)
+	warnings = append(warnings, orphans(store, defs, scheduledtests.Dir, []string{scheduledtests.Name}, diag.CodeOrphanedScheduledTest, "directories of tests that run on a schedule")...)
 	warnings = append(warnings, orphanedTypeScript(store, defs)...)
 	warnings = append(warnings, orphanedModules(store, defs)...)
 	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created, VersionChanged: versionChanged}, nil

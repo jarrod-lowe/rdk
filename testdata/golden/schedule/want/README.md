@@ -262,6 +262,8 @@ rdk makes these by itself, in every environment:
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
   function or a queue then does with the run has the alarm of that.
+- Tests that run all the time have one for runs that fail (`alarm.failures_in_a_row` is how many, one after another).
+  If it says INSUFFICIENT_DATA, the tests do not run at all. That is a message too.
 - A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
   of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
@@ -307,7 +309,7 @@ When each goes off:
 ## Dashboard
 
 One page shows the project's alarms, those that are on first, and graphs of its CDNs, APIs, functions,
-queues, schedules and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
+queues, schedules, scheduled tests and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
 
 - `dev`: `demo-dev-health`
 - `prod`: `demo-prod-health`

@@ -40,7 +40,7 @@ const dashboardText = `
 ## Dashboard
 
 One page shows the project's alarms, those that are on first, and graphs of its CDNs, APIs, functions,
-queues, schedules and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
+queues, schedules, scheduled tests and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
 
 `
 

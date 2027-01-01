@@ -134,6 +134,35 @@ func TestTheCode(t *testing.T) {
 }
 
 // A call that is named later, in any API, changes no file that is there.
+// The tests of scheduled-tests are the same code, in other directories, and say who runs them.
+func TestTheCodeOfScheduledTests(t *testing.T) {
+	out := files{map[string]string{}, map[string]string{}}
+	core := api(t, "core", everySort, "getStartup", "modifyThreads")
+	their := theirs(t, "them", "https://a.example/", map[string]string{"openapi.json": "\n  /thing: {get: {operationId: getThing, responses: {\"200\": {description: d}}}}"}, "getThing")
+	if err := (Sort{Dir: "scheduled-tests", Scheduled: true}).Generate(map[string]any{"name": "health"}, emit.Context{ModulePath: "example.com/app", Connected: []emit.Connected{core, their}}, out); err != nil {
+		t.Fatal(err)
+	}
+	code := out.managed["scheduled-tests/health/calls.go"]
+	if !strings.Contains(code, "the tests in scheduled-tests/health/ may make") || !strings.Contains(code, "as every client does when a function runs") {
+		t.Errorf("the code does not say whose it is:\n%s", code)
+	}
+	if len(out.seeds) != 4 {
+		t.Errorf("seeds: %v", slices.Sorted(maps.Keys(out.seeds)))
+	}
+	for name, text := range out.seeds {
+		if !strings.HasPrefix(name, "scheduled-tests/health/") || !strings.Contains(text, "A function in AWS runs") || strings.Contains(text, "pipeline") {
+			t.Errorf("%s is not about a schedule:\n%s", name, text)
+		}
+	}
+	writes := out.seeds["scheduled-tests/health/core_modify_threads_call_test.go"]
+	for _, want := range []string{"make it clear up after itself", "deploytest.EnvironmentType(t) == deploytest.Prod", `t.Skip("fill in the request`} {
+		if !strings.Contains(writes, want) {
+			t.Errorf("a test that writes lacks %q:\n%s", want, writes)
+		}
+	}
+	compiles(t, out)
+}
+
 func TestACallThatIsAddedGetsAFileOfItsOwn(t *testing.T) {
 	before := generated(t, "smoke", api(t, "core", everySort, "getStartup"))
 	after := generated(t, "smoke", api(t, "api-two", everySort, "getStartup"), api(t, "core", everySort, "getOld", "getStartup"))

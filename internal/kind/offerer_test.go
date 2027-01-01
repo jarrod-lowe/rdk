@@ -119,6 +119,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"queue":               {true, true},
 		"event-bus":           {true, false},
 		"schedule":            {false, true},
+		"scheduled-tests":     {false, true},
 		"secret":              {true, false},
 		"live-updates":        {true, false},
 	} {

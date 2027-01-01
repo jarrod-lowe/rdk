@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -54,10 +55,11 @@ func (c Client) LoggedInAs(login Login) Client {
 	return c
 }
 
-// WithoutRetry is a client that takes AWS's first answer. The others send a request again for
-// up to two minutes while AWS itself refuses it, as leave that was just given takes a while
-// to count. Use this one for a signed request that AWS should refuse, or one with the token of
-// a login that lacks the scope.
+// WithoutRetry is a client that takes AWS's first answer. After a deployment the others send a
+// request again for up to two minutes while AWS itself refuses it, as leave that was just given
+// takes a while to count. Use this one for a signed request that AWS should refuse, or one with
+// the token of a login that lacks the scope. In a run on a schedule every client takes the first
+// answer.
 func (c Client) WithoutRetry() Client {
 	c.once = true
 	return c
@@ -122,7 +124,7 @@ func (c Client) Send(r Request) *Reply {
 		if c.unsigned && !r.Open || c.once || !reply.refused() {
 			return reply
 		}
-		if !again {
+		if !again && patience.limit > 0 {
 			c.t.Logf("%s: AWS refused the request. It can take a while for new permissions to count, so it is sent again for up to %s", r.Call, patience.limit)
 		}
 		if !patience.wait(ctx) {
@@ -183,6 +185,9 @@ func reach(request *http.Request, say func(why error)) (*http.Response, error) {
 		if err == nil || !neverSent(err) {
 			return answer, err
 		}
+		if patience.limit == 0 {
+			return nil, err
+		}
 		if first {
 			say(err)
 		}
@@ -242,8 +247,8 @@ func (r Request) body() ([]byte, error) {
 	}
 }
 
-// loadConfig finds the credentials once. In the pipeline they are those of the role that rdk
-// made for the definition, and on a laptop the person's own.
+// loadConfig finds the credentials once. In the pipeline, and in a function, they are those of the
+// role that rdk made for the definition, and on a laptop the person's own.
 var loadConfig = sync.OnceValues(func() (aws.Config, error) {
 	return config.LoadDefaultConfig(context.Background())
 })
@@ -280,7 +285,16 @@ func regionOf(host string) string {
 
 // patience is shared by all tests of a run, so that a role which never gets its permissions
 // costs two minutes, and not two for each test. So does a name that never gets ready.
-var patience = &waiter{limit: 2 * time.Minute, now: time.Now, sleep: sleep}
+var patience = &waiter{limit: patienceIn(os.Getenv), now: time.Now, sleep: sleep}
+
+// patienceIn is how long that is. A run on a schedule has none: nothing was just deployed, and the next
+// run is soon. Its time limit is short too.
+func patienceIn(getenv func(string) string) time.Duration {
+	if getenv(scheduledVariable) != "" {
+		return 0
+	}
+	return 2 * time.Minute
+}
 
 type waiter struct {
 	limit time.Duration

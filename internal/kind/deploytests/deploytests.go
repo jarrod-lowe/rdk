@@ -81,14 +81,19 @@ var namePattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$`)
 var notPackages = []string{"deploytest", "internal", "main", "testdata", "testing", "url", "vendor"}
 
 func validate(attrs map[string]any) *schema.FieldError {
+	return CheckName(attrs, Dir, diag.CodeBadDeployTestsName)
+}
+
+// CheckName refuses a name that a package of tests in a directory of dir cannot have.
+func CheckName(attrs map[string]any, dir, code string) *schema.FieldError {
 	name, _ := attrs["name"].(string)
 	pkg := packageOf(name)
 	if namePattern.MatchString(name) && !token.IsKeyword(pkg) && !slices.Contains(notPackages, pkg) {
 		return nil
 	}
-	return &schema.FieldError{Code: diag.CodeBadDeployTestsName, Field: "name",
+	return &schema.FieldError{Code: code, Field: "name",
 		Summary: fmt.Sprintf("the name %q must be 1 to 32 lowercase letters, digits or dashes, starting with a letter, and, without its dashes, neither a Go keyword nor one of %s", name, strings.Join(notPackages, ", ")),
-		Hint:    "the name is the role's, the Go package and the directory deploy-tests/<name>/; e.g. smoke"}
+		Hint:    "the name is the role's, the Go package and the directory " + dir + "/<name>/; e.g. smoke"}
 }
 
 // packageOf is the Go package of a definition's generated code.
@@ -216,7 +221,7 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 		} else if kv, ok := r.Pair(); ok {
 			values[kv.Key] = kv.Value
 		} else {
-			return nil, fmt.Errorf("deploy-tests: %q gives something that tests cannot have", r.Source())
+			return nil, fmt.Errorf("%q gives something that tests cannot have", r.Source())
 		}
 	}
 	return map[string]any{"policy_statements": statements, "values": values}, nil

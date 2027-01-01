@@ -139,7 +139,7 @@ func providerMirror(t *testing.T, tf string) string {
 var slowTests = map[int][]string{
 	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson", "TestADashboardThroughItsProjectsChanges", "TestASecretThroughItsChanges", "TestANameForACDNComesAndGoes"},
 	2: {"TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline", "TestALoginNameComesAndGoes", "TestANameForAnAPIComesAndGoes"},
-	3: {"TestAStoppedQueueStaysStopped", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestWebPagesComeAndGo", "TestLiveUpdatesEndToEnd"},
+	3: {"TestAStoppedQueueStaysStopped", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestWebPagesComeAndGo", "TestLiveUpdatesEndToEnd", "TestScheduledTestsThroughTheirChanges"},
 	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
 	5: {"TestAFunctionGetsItsVariablesInOneApply", "TestALoginNameLeavesAnotherAccountsZone", "TestANameAndThePlanOfACDNChangeTogether"},
 	6: {"TestAValueThatMovesToAPolicyHasNothingToChange", "TestASiteAndItsLoginNameStartTogether", "TestACDNThroughItsChanges", "TestOpenCallsComeAndGo"},

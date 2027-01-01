@@ -39,6 +39,10 @@ locals {
       { graph = "schedule_failures", stat = "Sum", title = "Tries to start that failed" },
     ],
     [
+      { graph = "test_runs", stat = "Sum", title = "Runs of scheduled tests" },
+      { graph = "test_failures", stat = "Sum", title = "Runs of scheduled tests that failed" },
+    ],
+    [
       { graph = "table_used", stat = "Sum", title = "Table capacity used by reads and writes" },
       { graph = "table_refused", stat = "Sum", title = "Table reads and writes refused, for lack of capacity" },
     ],

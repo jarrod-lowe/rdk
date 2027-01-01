@@ -74,8 +74,20 @@ func (Kind) GoRequires() []emit.GoRequire {
 	return out
 }
 
+// Sort is the kind that the tests are for, as two kinds have tests of calls in Go: what rdk writes
+// differs only in where it is and in who runs it.
+type Sort struct {
+	// Dir is where the user's tests are, a directory for each definition. The code that rdk makes for a
+	// definition has the same path below rdk-managed/.
+	Dir string
+	// Scheduled says that a function in AWS runs them all the time (DD-82), and not the pipeline once after
+	// a deployment.
+	Scheduled bool
+}
+
 // packageData is what the templates get for a definition.
 type packageData struct {
+	Sort
 	Name, Package string
 	Runtime, Own  string // import paths
 	Compare       string // the import path of what compares two documents
@@ -175,10 +187,22 @@ func (d *packageData) Alias() string {
 // file with tests for each. A file's name depends only on the API's name and the call's, so a
 // call that is added later gets its own file, and the others stay.
 func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error {
-	if ctx.ModulePath == "" {
-		return errors.New("deploy-tests: no Go module path to generate imports from")
+	return Sort{Dir: Dir}.Generate(attrs, ctx, out)
+}
+
+// Generate does that for a definition of either kind.
+func (s Sort) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error {
+	if err := s.generate(attrs, ctx, out); err != nil {
+		return fmt.Errorf("%s: %w", s.Dir, err)
 	}
-	d, err := describe(attrs, ctx)
+	return nil
+}
+
+func (s Sort) generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) error {
+	if ctx.ModulePath == "" {
+		return errors.New("no Go module path to generate imports from")
+	}
+	d, err := s.describe(attrs, ctx)
 	if err != nil {
 		return err
 	}
@@ -201,7 +225,7 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 			return err
 		}
 	}
-	if err := emitGo(out.Managed, path.Join(Dir, d.Name, "calls.go"), "calls.go.tmpl", d); err != nil {
+	if err := emitGo(out.Managed, path.Join(s.Dir, d.Name, "calls.go"), "calls.go.tmpl", d); err != nil {
 		return err
 	}
 	if d.Fetched() {
@@ -211,17 +235,17 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	}
 	for _, api := range d.APIs {
 		for _, doc := range api.Documents {
-			if err := out.Managed(path.Join(Dir, d.Name, doc.Path), doc.content); err != nil {
+			if err := out.Managed(path.Join(s.Dir, d.Name, doc.Path), doc.content); err != nil {
 				return err
 			}
 		}
 		if len(api.Documents) > 0 {
-			if err := emitGo(out.Seed, path.Join(Dir, d.Name, apigen.Snake(api.Func)+"_document_test.go"), "document_test.go.tmpl", api); err != nil {
+			if err := emitGo(out.Seed, path.Join(s.Dir, d.Name, apigen.Snake(api.Func)+"_document_test.go"), "document_test.go.tmpl", api); err != nil {
 				return err
 			}
 		}
 		for _, c := range api.Calls {
-			if err := emitGo(out.Seed, path.Join(Dir, d.Name, apigen.Snake(c.Base)+"_call_test.go"), "call_test.go.tmpl", c); err != nil {
+			if err := emitGo(out.Seed, path.Join(s.Dir, d.Name, apigen.Snake(c.Base)+"_call_test.go"), "call_test.go.tmpl", c); err != nil {
 				return err
 			}
 		}
@@ -232,20 +256,20 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 func emitGo(emit func(string, []byte) error, name, tmpl string, data any) error {
 	var b bytes.Buffer
 	if err := templates.ExecuteTemplate(&b, tmpl, data); err != nil {
-		return fmt.Errorf("deploy-tests: %s: %w", name, err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	src, err := format.Source(b.Bytes())
 	if err != nil {
-		return fmt.Errorf("deploy-tests: format %s: %w", name, err)
+		return fmt.Errorf("format %s: %w", name, err)
 	}
 	return emit(name, src)
 }
 
 // describe gathers what the templates need.
-func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
+func (s Sort) describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 	name, _ := attrs["name"].(string)
-	d := &packageData{Name: name, Package: packageOf(name),
-		Runtime: path.Join(ctx.ModulePath, "rdk-managed", runtimeDir), Compare: path.Join(ctx.ModulePath, "rdk-managed", compareDir), Own: path.Join(ctx.ModulePath, "rdk-managed", Dir, name)}
+	d := &packageData{Sort: s, Name: name, Package: packageOf(name),
+		Runtime: path.Join(ctx.ModulePath, "rdk-managed", runtimeDir), Compare: path.Join(ctx.ModulePath, "rdk-managed", compareDir), Own: path.Join(ctx.ModulePath, "rdk-managed", s.Dir, name)}
 	names := taken{}
 	var apis []emit.Connected
 	for _, c := range ctx.Connected {
@@ -254,7 +278,7 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 		}
 		apis = append(apis, c)
 		if slices.ContainsFunc(d.APIs, func(a *apiData) bool { return a.Target == c.Target }) {
-			return nil, fmt.Errorf("deploy-tests: %q has two connections to %q", name, c.Target)
+			return nil, fmt.Errorf("%q has two connections to %q", name, c.Target)
 		}
 		f := names.take(openapi.GoName(c.Target), "", "Client")
 		d.APIs = append(d.APIs, &apiData{Definition: d, Target: c.Target, Func: f, Client: f + "Client", Variable: Kind{}.DeliveredKey(c.Target, httpapi.ValueURL)})
@@ -262,11 +286,11 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 	for i, api := range d.APIs {
 		of, documents, err := apiOf(apis[i])
 		if err != nil {
-			return nil, fmt.Errorf("deploy-tests: %q: %w", api.Target, err)
+			return nil, fmt.Errorf("%q: %w", api.Target, err)
 		}
 		calls, err := of.Named(apis[i].Settings)
 		if err != nil {
-			return nil, fmt.Errorf("deploy-tests: %q: %w", api.Target, err)
+			return nil, fmt.Errorf("%q: %w", api.Target, err)
 		}
 		api.Documents = documents
 		// A value that is made up must be in no copy's paths.
@@ -303,7 +327,7 @@ func describe(attrs map[string]any, ctx emit.Context) (*packageData, error) {
 			}
 			i := slices.IndexFunc(d.Logins, func(l *loginData) bool { return l.may(c.Pool, c.Scope) })
 			if i < 0 {
-				return nil, fmt.Errorf("deploy-tests: %q has no test login for the call %q of %q", d.Name, c.Name, api.Target)
+				return nil, fmt.Errorf("%q has no test login for the call %q of %q", d.Name, c.Name, api.Target)
 			}
 			c.Login = d.Logins[i].Func
 		}

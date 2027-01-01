@@ -47,7 +47,7 @@ const (
 	protectionField = "deletion_protection"
 	testsField      = "test_logins"
 	projectsField   = "used_by_projects"  // of a test login
-	allowField      = "allow_test_logins" // only in a policy
+	AllowField      = "allow_test_logins" // only in a policy
 	LoginSetting    = "test_login"        // of a connection
 	appsSetting     = "apps"              // the same
 
@@ -134,7 +134,7 @@ func (Kind) Schema() schema.Kind {
 							Example:     "[api]"},
 					}}},
 			{Name: testsField, Type: schema.MapType,
-				Description: "Logins for the tests that run after a deployment, by a name for each: no person is there, so an app logs in as itself. Only a definition of the kind deploy-tests or browser-tests can use one, with a connection. " +
+				Description: "Logins for tests, by a name for each: no person is there, so an app logs in as itself. Only a definition of the kind deploy-tests, scheduled-tests or browser-tests can use one, with a connection. " +
 					"No secret that works is kept between two runs. " +
 					"In environments of the type prod there is none, unless a policy says so with allow_test_logins.",
 				Example: "{ tester: { description: The tests after a deployment, scopes: [api] } }",
@@ -152,7 +152,7 @@ func (Kind) Schema() schema.Kind {
 								"A published-addresses has to publish the pool: it then says how to log in. Their tests may make and delete secrets of the pool's apps, as AWS cannot limit that to one app. The apps that people use have none.",
 							Example: "[acme-web]"},
 					}}},
-			{Name: allowField, Type: schema.BoolType, Needs: testsField, RdkDefault: defaultAllowed, RdkDefaultIn: map[string]any{naming.TypeProd: defaultAllowedProd},
+			{Name: AllowField, Type: schema.BoolType, Needs: testsField, RdkDefault: defaultAllowed, RdkDefaultIn: map[string]any{naming.TypeProd: defaultAllowedProd},
 				Description: "Whether the pool has its test logins. Only a policy can say it, so that it is said for a type of environment: a definition's own value would hold in all of them. " +
 					"The default policy is true, and false for the type prod. Where it is false the logins are not made, and the tests that need one are skipped.",
 				Example: "true"},
@@ -224,9 +224,9 @@ func projectsTag(attrs map[string]any) string {
 }
 
 func validateTestLogins(attrs map[string]any, scopes []string) *schema.FieldError {
-	if _, given := attrs[allowField]; given {
-		return refuse(diag.CodePoolTestLoginsPolicy, allowField, fmt.Sprintf("%q is not for a definition, as it would then hold in every environment, production too", allowField),
-			"remove it, and say it in a policy/user-pool: defaults: { "+allowField+": { default: true, prod: false } }")
+	if _, given := attrs[AllowField]; given {
+		return refuse(diag.CodePoolTestLoginsPolicy, AllowField, fmt.Sprintf("%q is not for a definition, as it would then hold in every environment, production too", AllowField),
+			"remove it, and say it in a policy/user-pool: defaults: { "+AllowField+": { default: true, prod: false } }")
 	}
 	v, given := attrs[testsField]
 	if !given {
@@ -340,7 +340,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		}
 		inputs[testsField] = tests
 	}
-	for _, name := range []string{allowField, loginDaysField, protectionField} {
+	for _, name := range []string{AllowField, loginDaysField, protectionField} {
 		if v, ok := attrs[name]; ok { // left to the module if nobody says
 			inputs[name] = v
 		}
@@ -400,7 +400,7 @@ func TestLogin(settings map[string]any) string {
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
 		Description: "What an app needs to log people in: the issuer, the address of the login pages, and the ID and the scopes of each app that is named. None of it is secret, and it gives no leave to do anything. " +
-			"Or, for deploy-tests and browser-tests only, a login for tests, to make the calls of an API that need one. No secret is kept: each run of the tests makes one, gets a token with it, and deletes it.",
+			"Or, for deploy-tests, scheduled-tests and browser-tests only, a login for tests, to make the calls of an API that need one. No secret is kept: each run of the tests makes one, gets a token with it, and deletes it.",
 		Requires: []offer.Capability{offer.KeyValue},
 		Several:  true,
 		Settings: []schema.Field{
@@ -409,7 +409,7 @@ func (Kind) Offer() offer.Offer {
 				Example:     "[web, cli]",
 				Item:        &schema.Field{Type: schema.StringType, Description: "The name of one app.", Example: "web"}},
 			{Name: LoginSetting, Type: schema.StringType,
-				Description: "The login, by its name in the pool's test_logins. Needed by deploy-tests and browser-tests, and nothing else can have it.", Example: "tester"},
+				Description: "The login, by its name in the pool's test_logins. Needed by deploy-tests, scheduled-tests and browser-tests, and nothing else can have it.", Example: "tester"},
 		},
 	}
 }
@@ -461,7 +461,7 @@ func checkApps(target string, attrs, settings map[string]any) *schema.FieldError
 	clients, _ := attrs[clientsField].(map[string]any)
 	names := strings.Join(slices.Sorted(maps.Keys(clients)), ", ")
 	if _, given := settings[LoginSetting]; given {
-		return refuse(diag.CodeConnectionCapabilityMissing, LoginSetting, "is for tests, and only a definition of the kind deploy-tests or browser-tests can log in with it",
+		return refuse(diag.CodeConnectionCapabilityMissing, LoginSetting, "is for tests, and only a definition of the kind deploy-tests, scheduled-tests or browser-tests can log in with it",
 			"to get the details of the pool's apps, name them instead, as in "+appsSetting+": ["+names+"], or remove the connection")
 	}
 	apps, given := settings[appsSetting].([]string)

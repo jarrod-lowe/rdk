@@ -1,0 +1,17 @@
+kind: policy/scheduled-tests
+name: tests
+description: How often tests run, and when a failure is worth a message
+schedules:
+  usual:
+    every: { default: 2 hours, prod: 15 minutes }
+    every_with_login: { default: 6 hours, prod: 30 minutes }
+  often:
+    every: { default: 5 minutes }
+alarms:
+  usual:
+    failures_in_a_row: { default: 2 }
+  patient:
+    failures_in_a_row: { default: 3 }
+defaults:
+  schedule: { default: usual }
+  alarm: { default: usual }

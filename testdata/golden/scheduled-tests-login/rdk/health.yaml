@@ -1,0 +1,6 @@
+kind: scheduled-tests
+name: health
+description: Checks all the time that the API answers
+schedule_policy: often
+connections:
+  core: [{ calls: [countNotes] }]
