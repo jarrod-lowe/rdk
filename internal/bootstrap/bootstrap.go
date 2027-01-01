@@ -115,7 +115,8 @@ func hashOf(b []byte) string {
 // could create a role with any permissions. Refusing both roles the messages in
 // queues (DD-24) did not raise it: the older roles deploy the same Terraform, and
 // a project already deployed keeps deploying, with a warning. Nor did DeployPolicy, which
-// took part of the apply role's inline policies and allows what they did. Version 3's roles
+// took part of the apply role's inline policies and allows what they did, nor SettingsPolicy and
+// ServicesPolicy, in which there are only statements that the roles had before (DD-81). Version 3's roles
 // could read what is stored in the whole account (DD-34). Version 4's boundary refuses a
 // function its limited credentials (DD-37). Version 5's roles know nothing of Bedrock: they
 // can neither make an ai-model's profile nor let a function use one (DD-41). Version 6's can
@@ -181,6 +182,9 @@ type Environment struct {
 	WebPolicy string
 	// EventsPolicy is the managed policy of what the apply role may do for events (DD-64).
 	EventsPolicy string
+	// SettingsPolicy is the managed policy with the rest of what both roles may read, and
+	// ServicesPolicy the one of what the apply role may do with single services (DD-81).
+	SettingsPolicy, ServicesPolicy string
 	// ParameterPath is the path of SSM parameters that is the environment's own. A
 	// definition may open what is under it to both roles.
 	ParameterPath string
@@ -202,7 +206,7 @@ func (e *Environment) FillNames(names naming.Table) error {
 	for _, f := range []struct {
 		input string
 		dst   *string
-	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}, {InputDeploy, &e.DeployPolicy}, {InputWeb, &e.WebPolicy}, {InputEvents, &e.EventsPolicy}, {InputParameterPath, &e.ParameterPath},
+	}{{InputPlanRole, &e.PlanRole}, {InputApplyRole, &e.ApplyRole}, {InputStack, &e.Stack}, {InputRolePath, &e.RolePath}, {InputBoundary, &e.Boundary}, {InputRead, &e.ReadPolicy}, {InputDeploy, &e.DeployPolicy}, {InputWeb, &e.WebPolicy}, {InputEvents, &e.EventsPolicy}, {InputSettings, &e.SettingsPolicy}, {InputServices, &e.ServicesPolicy}, {InputParameterPath, &e.ParameterPath},
 		{InputPublishedPath, &e.PublishedPath}, {InputProjectPublishedPath, &e.ProjectPublishedPath}} {
 		name, ok := names.Get(e.Name, Resource, f.input)
 		if !ok {
@@ -378,6 +382,12 @@ func check(spec Spec) (profile, error) {
 		if e.EventsPolicy == "" {
 			return profile{}, fmt.Errorf("bootstrap: environment %q has no events policy name", e.Name)
 		}
+		if e.SettingsPolicy == "" {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has no settings policy name", e.Name)
+		}
+		if e.ServicesPolicy == "" {
+			return profile{}, fmt.Errorf("bootstrap: environment %q has no services policy name", e.Name)
+		}
 	}
 	return prof, nil
 }
@@ -418,6 +428,8 @@ func rolesParameters(spec Spec, e Environment) []parameter {
 		{"RepositoryOwner", owner},
 		{"RepositoryOwnerId", spec.RepositoryOwnerID},
 		{"RolePath", e.RolePath},
+		{"ServicesPolicyName", e.ServicesPolicy},
+		{"SettingsPolicyName", e.SettingsPolicy},
 		{"StateBucket", StateBucketName(spec.StatePrefix, e.Account, e.Region)},
 		{"WebPolicyName", e.WebPolicy},
 	}

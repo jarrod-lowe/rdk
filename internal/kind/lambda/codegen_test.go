@@ -48,9 +48,14 @@ func keys(m map[string]string) []string {
 
 func gen(t *testing.T, name string, in, out schema.TypeRef) *recorder {
 	t.Helper()
+	return genClassified(t, name, in, out, "")
+}
+
+func genClassified(t *testing.T, name string, in, out schema.TypeRef, classification string) *recorder {
+	t.Helper()
 	r := newRecorder()
 	attrs := map[string]any{"name": name, "description": "d", "input": in, "output": out}
-	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", GoRequires: Kind{}.GoRequires()}, r); err != nil {
+	if err := New().Generate(attrs, emit.Context{ModulePath: "example.com/m", GoRequires: Kind{}.GoRequires(), Classification: classification}, r); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	return r
@@ -75,7 +80,7 @@ func TestGenerateThumbnailerFiles(t *testing.T) {
 }
 
 func TestGenerateSharedRuntimeIsRdksOwnPackageByteForByte(t *testing.T) {
-	r := gen(t, "thumbnailer", user("A"), user("B"))
+	r := genClassified(t, "thumbnailer", user("A"), user("B"), "protected")
 	files, err := filepath.Glob("lambdaruntime/*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("glob: %v %v", files, err)
@@ -167,6 +172,27 @@ func TestGenerateMainGo(t *testing.T) {
 	}
 	if strings.Contains(main, "aws-lambda-go/events") {
 		t.Errorf("main.go imports events though no AWS type is used:\n%s", main)
+	}
+}
+
+// The annotation's code is only in projects with classifications, so that nothing changes in any other.
+func TestAFunctionsTracesSayItsClassification(t *testing.T) {
+	const file, main = "lambdaruntime/classification.go", "lambda/f/main.go"
+	with, without := genClassified(t, "f", user("A"), user("B"), "protected"), gen(t, "f", user("A"), user("B"))
+	if !strings.Contains(with.managed[main], `lambdaruntime.Start(lambdaruntime.Classified("protected", func(`) {
+		t.Errorf("main.go says no classification:\n%s", with.managed[main])
+	}
+	if _, ok := without.shared[file]; ok || strings.Contains(without.managed[main], "Classified") {
+		t.Errorf("a project with no classifications has code for them: %v\n%s", keys(without.shared), without.managed[main])
+	}
+	without.shared[file] = with.shared[file]
+	for f, text := range with.shared {
+		if without.shared[f] != text {
+			t.Errorf("%s depends on whether the project has classifications", f)
+		}
+	}
+	if with.seeds["handlers/f/handler.go"] != without.seeds["handlers/f/handler.go"] {
+		t.Error("the user's own file depends on it")
 	}
 }
 
@@ -293,7 +319,8 @@ func (f *fakeImporter) Import(path string) (*types.Package, error) {
 	case strings.HasSuffix(path, "/rdk-managed/lambdaruntime"):
 		src = "package lambdaruntime\nimport \"context\"\n" +
 			"type Handler[In, Out any] interface{ Handle(context.Context, In) (Out, error) }\n" +
-			"func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], error)) {}\n"
+			"func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], error)) {}\n" +
+			"func Classified[In, Out any](string, func(context.Context) (Handler[In, Out], error)) func(context.Context) (Handler[In, Out], error) { return nil }\n"
 	case path == f.user:
 		src = "package " + f.pname + "\nimport (\n\"context\"\n\"github.com/aws/aws-lambda-go/events\"\n)\n" +
 			"type Out struct{}\ntype Handler struct{}\n" +
@@ -315,9 +342,13 @@ func (f *fakeImporter) Import(path string) (*types.Package, error) {
 }
 
 func TestMainGoTypeChecksForAwkwardNames(t *testing.T) {
-	for _, name := range []string{"events", "context", "con-text", "handler", "han-dler", "lambdaruntime", "lambda-runtime", "resize-images"} {
+	for _, name := range []string{"events", "context", "con-text", "handler", "han-dler", "lambdaruntime", "lambda-runtime", "resize-images", "classified"} {
 		t.Run(name, func(t *testing.T) {
-			r := gen(t, name, aws("S3Event"), user("Out"))
+			classification := ""
+			if name == "classified" {
+				classification = "none"
+			}
+			r := genClassified(t, name, aws("S3Event"), user("Out"), classification)
 			src := r.managed["lambda/"+name+"/main.go"]
 			fset := token.NewFileSet()
 			file, err := parser.ParseFile(fset, "main.go", src, 0)

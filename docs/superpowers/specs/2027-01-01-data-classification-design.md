@@ -1,6 +1,6 @@
 # Data classifications
 
-**Status:** approved on 1 January 2027 (DD-78), and being built. Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
+**Status:** approved on 1 January 2027 (DD-78), and being built. The first two of the three parts (see [How it is built](#how-it-is-built)) are there. Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
 that start with B are entries of `docs/backlog.md`, some of which are still in open pull requests.
 
 A project names its data classifications, and gives one to everything that handles data. `rdk apply` then reports data that would go to a
@@ -52,13 +52,20 @@ classifications:
 - **An upgrade may not loosen a rule.** The target may not allow more Regions, weaker encryption, older TLS or longer logs than the source, or be
   public where the source may not.
 - **Two sensitive classifications can be unrelated,** such as health and payment. To mix them, a project makes a third that both can become.
-- **`none` can't be a name,** as the tag uses it.
 - **Several files add up.** The same classification in two files is an error.
 
 ### Shared between repositories
 
 This is a policy, so an external policy source (B14) can carry it with no extension. In a shared file, `can_become` may name only classifications of
 the same source. A project's own file may name shared ones.
+
+| Case | What happens |
+| --- | --- |
+| The same classification in the project and a source, or in two sources | An error that names both files, as for a size |
+| A project whose classifications are all shared | It has some, so `not_classified` applies |
+| A source with levels, and a project with no classifications at all | Nothing. The project didn't write them, so it is no error |
+| A source with only levels, checked by itself with `rdk fetch` or `rdk apply` | Accepted |
+| `exceptions` in a source | An error, in `rdk fetch` and in `rdk apply` |
 
 ## Giving things a classification
 
@@ -73,7 +80,7 @@ data_classification: protected
 | Kinds | Field |
 | --- | --- |
 | `s3-bucket`, `dynamodb-table`, `vector-bucket`, `secret`, `queue`, `event-bus` | Yes |
-| `lambda`, `ai-model`, `http-api`, `live-updates`, `cdn`, `user-pool` | Yes |
+| `lambda`, `stepfunction`, `ai-model`, `http-api`, `live-updates`, `cdn`, `user-pool` | Yes |
 | `external-api` | Yes. It says what this project takes the other one to be prepared for |
 | `deploy-tests`, `browser-tests` | Yes. They run on GitHub's machines |
 | `terraform` | Yes, as its author says. rdk can't check inside it |
@@ -81,7 +88,7 @@ data_classification: protected
 | `typescript`, `dns-zone`, `alarms`, `dashboard`, `config`, `environment`, policies | No |
 | `published-addresses`, `external-addresses`, `external-user-pool` | No. They carry addresses only |
 
-A new kind has to say which it is, or rdk's own tests fail. The state machine kind (R30) will need the field.
+A new kind has to say which it is, or rdk's own tests fail.
 
 ## Connections
 
@@ -198,8 +205,13 @@ exceptions:
   `not_allowed`, `upgraded` or `open_to_everyone`, as it would cover later connections too: a statement on the connection or call is the way. One that
   matches nothing is an error.
 - **Lowering `not_classified` hides only that message.** The README lists what has no classification.
-- **The project's own level wins over a shared one.** The generated README lists each level that was loosened, and the audit report (B48) can use the
-  same list.
+- **The project's own level wins over a shared one for the same scope:** the project, or the same kind. The narrowest scope is looked at first, and
+  only then who set it. So a shared level for `cdn` holds against the project's own for everything, until the project sets its own for `cdn`. A source
+  can then be strict about one kind, and nobody undoes that without naming it. This differs from defaults (DD-79), where `{ default: 7 }` in the project replaces a shared
+  `{ prod: 365 }`.
+- **Two sources that set a level for the same scope are an error,** unless the project's own policy sets it.
+- **The generated README lists each level that was loosened,** also by a source, and each shared one that the project replaced. The audit report (B48) can
+  use the same lists.
 - **Mistakes in the classifications themselves are always errors,** such as an unknown name, a circle or a missing reason.
 
 ## Regions, TLS and logs
@@ -230,9 +242,12 @@ The README lists these, as rdk can't check them or offers no choice:
 Everything rdk creates and AWS can tag gets `rdk:classification`, in a project with classifications.
 
 - **What belongs to a resource is tagged like it:** its log group, its role and its queue of failed messages.
-- **What handles no data gets `none`,** such as an alarm or a certificate.
+- **What handles no data gets `rdk:none`,** such as an alarm or a certificate. A name can't have a colon, so no classification can be called that.
 - **Traces can't have tags,** so rdk's code in each function adds `rdk_classification` to each trace as an annotation. X-Ray can search those.
-- **Not tagged:** a single schedule and an API's stage, as today; what `bootstrap.sh` makes; and custom Terraform, which its author tags.
+  A step function has no trace of its own, and rdk's own functions (the relay of a table's events, and the numbers of CDNs) say nothing. A function that gets a table's
+  events is in no trace at all (B56).
+- **Not tagged:** a single schedule and an API's stage, as today; what takes events from a bus to a queue (a subscriber), as AWS keeps its tags as a list in an
+  order of its own, so that a change of this tag could go to another one. The queue has the tag. Also what `bootstrap.sh` makes; and custom Terraform, which its author tags.
 - **Logs and traces always have their resource's classification,** until they have settings of their own (B52).
 
 Each module gets the tag as an input. A second AWS provider for each classification would be less code, but Terraform then fails when a classification
@@ -279,7 +294,29 @@ alone and each a draft until it is tested:
   classifications whose output doesn't change, and a check that every resource AWS can tag has the tag.
 - **Live tests:** deploy with the real roles, add classifications to a project that exists, read the tags back, and delete as the apply role. The
   third also shows that a function is refused in another Region. Each needs the user's approval first, with a price.
-- **Existing projects:** nothing changes until they add classifications. Adding them changes the tags of every resource once.
+- **Existing projects:** nothing changes until they add classifications. Adding them changes the tags of every resource once. The plan then shows the
+  policies of a few roles as known after apply, as they name something whose tags change. Their text stays.
+
+### Settled while building the second part
+
+The design didn't say these, or two parts of it disagreed. Each is the reading that is safer against an accident.
+
+1. **A statement on a connection with an unclassified end needs a reason,** though it names nothing that it lowers from, as there is nothing to compare.
+2. **The level between two ends** is the one with the narrowest scope at either end. Of two for a kind, the strictest counts.
+3. **An unneeded statement is an error,** also one where no data goes. One that names the receiver's classification is needed, as it accepts `upgraded`.
+4. **An open call with no statement** needs `may_be_public` for the classification of the API and for the function's or its `$output`. The table says "what the
+   call carries", which is both. A CDN with no classification gets `open_to_everyone`, too.
+5. **`live-updates` count for a test login of `browser-tests`,** like an `http-api`, as a page listens with the same login.
+6. **Every profile of a `vector-bucket` carries data,** also one that only makes or lists indexes, as their names can be personal.
+7. **A function that custom Terraform lets an AWS service call** sends its result back there, so `$output` counts. EventBridge, S3, SNS, the scheduler and
+   CloudWatch Logs take no answer.
+8. **A value that custom Terraform takes with `ref`** carries no data, being an address or a name. The README lists it with what rdk can't check.
+9. **An exception for `not_allowed`, `upgraded` or `open_to_everyone`** is a mistake with a message of its own, which says to use a statement.
+10. **What the live-updates' function is asked** has no place for a statement. If it isn't allowed, one of the two classifications has to change.
+11. **`classification_lowered_from` takes one name or a list,** and has to be exactly the senders' classifications that can't become the stated one.
+12. **A step function (R30) sends what a job has to the functions of its steps, and gets their results,** of which `$output` counts. So it does for a step that waits
+    for an answer, though AWS drops that function's own result. Who starts a job or answers a step sends data to it. An express job's result can go back to who
+    started it, so that counts both ways. AWS keeps what each step got for 90 days, but as with a queue's messages that is no `upgraded`.
 
 ## Left out
 

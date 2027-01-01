@@ -26,7 +26,7 @@ locals {
 
   # SQS cannot protect a queue from being deleted. The apply role does: it may delete only a
   # queue with this tag. The provider puts the project's own tags beside it.
-  tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" })
+  tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" }, local.classification_tag)
 
   # The longest that SQS keeps a message for.
   fourteen_days = 14 * 24 * 60 * 60
@@ -113,6 +113,7 @@ resource "aws_lambda_event_source_mapping" "this" {
   function_name    = var.function_arn
   batch_size       = var.messages_per_call
   enabled          = true
+  tags             = local.classification_tag
 
   # The function says which messages failed, and SQS deletes the others.
   function_response_types = ["ReportBatchItemFailures"]
@@ -194,6 +195,7 @@ resource "aws_cloudwatch_metric_alarm" "set_aside" {
     "The log of the function that handles the queue says why.",
     "Once that is fixed, send the messages back from ${var.set_aside_name}, as rdk-managed/README.md says.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/SQS"
   metric_name = "ApproximateNumberOfMessagesVisible"
@@ -223,6 +225,7 @@ resource "aws_cloudwatch_metric_alarm" "waiting" {
     "See whether the function that handles the queue runs, and whether it keeps up: its errors, its log, and max_concurrent, which is the most copies of it.",
     "The queue may also be stopped, and then another alarm says so.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/SQS"
   metric_name = "ApproximateAgeOfOldestMessage"
@@ -253,6 +256,7 @@ resource "aws_cloudwatch_metric_alarm" "stopped" {
     "Messages wait, and SQS deletes each one 14 days after it was sent.",
     "To start the queue, do as rdk-managed/README.md says.",
   ])
+  tags = local.no_data_tag
 
   metric_query {
     id          = "asked"

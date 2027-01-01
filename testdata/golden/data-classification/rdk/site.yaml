@@ -1,0 +1,7 @@
+kind: cdn
+name: site
+description: The web app
+data_classification: public
+connections:
+  main: [{ name: mail }]
+  site-files: [{}]

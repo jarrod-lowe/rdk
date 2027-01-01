@@ -21,7 +21,7 @@ locals {
 
   # AWS cannot protect a step function from being deleted. The apply role does: it may delete only one
   # with this tag. The provider puts the project's own tags beside it.
-  tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" })
+  tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" }, local.classification_tag)
 
   express = var.type == "express"
 
@@ -121,6 +121,7 @@ resource "aws_iam_role" "this" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  tags                 = local.classification_tag
 }
 
 data "aws_iam_policy_document" "steps" {
@@ -196,6 +197,7 @@ resource "aws_cloudwatch_log_group" "this" {
   count             = local.express ? 1 : 0
   name              = var.log_group_name
   retention_in_days = var.log_retention_days
+  tags              = local.classification_tag
 }
 
 resource "aws_sfn_state_machine" "this" {
@@ -262,4 +264,6 @@ resource "aws_cloudwatch_metric_alarm" "failed" {
   actions_enabled = var.alarm.send
   alarm_actions   = var.alarm_topic == "" ? [] : [var.alarm_topic]
   ok_actions      = var.alarm_topic == "" ? [] : [var.alarm_topic]
+
+  tags = local.no_data_tag
 }

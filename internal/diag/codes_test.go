@@ -81,23 +81,7 @@ func TestIsWarningMatchesTheWarningsSectionOfTheDocs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := string(body)
-	start := strings.Index(doc, "\n## Warnings\n")
-	if start < 0 {
-		t.Fatal("docs/errors.md has no ## Warnings section")
-	}
-	section := doc[start+1:]
-	if end := strings.Index(section[3:], "\n## "); end >= 0 {
-		section = section[:end+3]
-	}
-	row := regexp.MustCompile("(?m)^\\| `([a-z0-9-]+)` \\|")
-	listed := map[string]bool{}
-	for _, m := range row.FindAllStringSubmatch(section, -1) {
-		listed[m[1]] = true
-	}
-	if len(listed) == 0 {
-		t.Fatal("found no warning rows")
-	}
+	listed := listedUnder(t, string(body), "Warnings")
 	for _, c := range all {
 		if got := IsWarning(c); got != listed[c] {
 			t.Errorf("IsWarning(%q) = %v, but the Warnings section lists it: %v", c, got, listed[c])
@@ -105,5 +89,72 @@ func TestIsWarningMatchesTheWarningsSectionOfTheDocs(t *testing.T) {
 	}
 	if IsWarning("no-such-code") {
 		t.Error("an unknown code is not a warning")
+	}
+}
+
+// listedUnder is the codes in the table of one section of the page.
+func listedUnder(t *testing.T, doc, title string) map[string]bool {
+	t.Helper()
+	start := strings.Index(doc, "\n## "+title+"\n")
+	if start < 0 {
+		t.Fatalf("docs/errors.md has no ## %s section", title)
+	}
+	section := doc[start+1:]
+	if end := strings.Index(section[3:], "\n## "); end >= 0 {
+		section = section[:end+3]
+	}
+	listed := map[string]bool{}
+	for _, m := range regexp.MustCompile("(?m)^\\| `([a-z0-9-]+)` \\|").FindAllStringSubmatch(section, -1) {
+		listed[m[1]] = true
+	}
+	if len(listed) == 0 {
+		t.Fatalf("found no rows under %s", title)
+	}
+	return listed
+}
+
+// A code whose level the project chooses is in a section of its own, and in no other, as a reader who
+// finds it under Failures or Warnings would take it to be always that.
+func TestTheCodesWithALevelMatchTheFindingsSectionOfTheDocs(t *testing.T) {
+	body, err := os.ReadFile("../../docs/errors.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := listedUnder(t, string(body), "Findings")
+	for _, c := range all {
+		if HasLevel(c) != listed[c] {
+			t.Errorf("HasLevel(%q) = %v, but the Findings section lists it: %v", c, HasLevel(c), listed[c])
+		}
+		if HasLevel(c) && IsWarning(c) {
+			t.Errorf("%q is always a warning, and has a level", c)
+		}
+	}
+	for _, other := range []string{"Failures", "Warnings"} {
+		for c := range listedUnder(t, string(body), other) {
+			if listed[c] {
+				t.Errorf("%q is under Findings and under %s", c, other)
+			}
+		}
+	}
+}
+
+// Only such a code goes by the diagnostic's own level, and one that was forgotten is an error.
+func TestTheLevelOfADiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		code  string
+		level Level
+		want  bool
+	}{
+		{CodeNotClassified, LevelError, false},
+		{CodeNotClassified, LevelWarning, true},
+		{CodeUnknownKind, LevelWarning, false}, // always an error
+		{CodeSetAside, LevelError, true},       // always a warning
+	} {
+		if got := (Diagnostic{Code: tc.code, Level: tc.level}).IsWarning(); got != tc.want {
+			t.Errorf("%s at level %d is a warning: %v, want %v", tc.code, tc.level, got, tc.want)
+		}
+	}
+	if (Diagnostic{Code: CodeNotClassified}).IsWarning() {
+		t.Error("without a level, a finding does not stop the apply")
 	}
 }

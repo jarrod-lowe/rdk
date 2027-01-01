@@ -114,6 +114,7 @@ func (Kind) Schema() schema.Kind {
 		Name: Name,
 		Description: "Runs a job in steps, with AWS Step Functions. A file of yours has the steps, in AWS's own language, and x-rdk-function in a step names the function that it calls, or x-rdk-connection the table, queue or other thing that it uses without one. " +
 			"It connects to each of them. Functions and schedules start jobs, by connecting to it. AWS keeps what each step got and gave, so pass IDs, not content.",
+		Data:       schema.HandlesData,
 		Validate:   validate,
 		CallFields: []schema.Field{retryPolicy(standard)},
 		Fields: []schema.Field{
@@ -123,6 +124,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What the job is. It is also the Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Erases an account after a week"},
+			schema.DataClassificationField(),
 			{Name: stepsField, Type: schema.StringType, Required: true, Pattern: stepsPattern,
 				PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
 				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. x-rdk-connection names anything else that the definition connects to. Expressions are in JSONata unless the file says otherwise.",

@@ -2,9 +2,12 @@ package generate
 
 import (
 	"fmt"
+	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -28,7 +31,7 @@ func subscriberCall(definition, bus string, entry int) string {
 //
 // What sends to a bus begins once the chain's last is there. This makes no loop: a subscriber needs its bus, the queues
 // themselves and a role, and none of those needs a function or a table.
-func listenersOf(defs []parse.Definition) (listeners, error) {
+func listenersOf(defs []parse.Definition, classes classification.Table) (listeners, error) {
 	out := listeners{map[string]moduleCall{}, map[string]map[string]any{}}
 	defs = slices.Clone(defs)
 	slices.SortFunc(defs, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
@@ -45,6 +48,11 @@ func listenersOf(defs []parse.Definition) (listeners, error) {
 			if before, ok := last[h.Bus]; ok {
 				inputs[kind.InputAfter] = before
 			}
+			subscriber, err := fs.Sub(l.ModuleFS(), kind.SubscriberModule)
+			if err != nil {
+				return listeners{}, fmt.Errorf("%s: kind %q: %w", d.File, d.Kind, err)
+			}
+			maps.Copy(inputs, classificationInput(classes, subscriber, classes.Of(d.Name)))
 			name := subscriberCall(d.Name, h.Bus, h.Entry)
 			call, err := newModuleCall(moduleSource(d)+"/"+kind.SubscriberModule, inputs)
 			if err != nil {

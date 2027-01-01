@@ -1,0 +1,83 @@
+{
+  "account_stacks": {
+    "workloads-dev": {
+      "ap-southeast-2": {
+        "with_oidc_provider": {
+          "CreateOIDCProvider": "true",
+          "StatePrefix": "rdk-terraform-state"
+        },
+        "without_oidc_provider": {
+          "CreateOIDCProvider": "false",
+          "StatePrefix": "rdk-terraform-state"
+        }
+      }
+    }
+  },
+  "accounts": {
+    "workloads-dev": "123456789012"
+  },
+  "environments": {
+    "dev": {
+      "account": "123456789012",
+      "account_name": "workloads-dev",
+      "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call",
+      "apply_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-apply",
+      "dns_zones": {
+        "main": {
+          "domain": "dev.example.com",
+          "names": {
+            "api": "api.dev.example.com",
+            "login": "login.dev.example.com",
+            "mail": "mail.dev.example.com"
+          },
+          "need_address_above": [
+            "login.dev.example.com"
+          ],
+          "read_role": "",
+          "type": "route53",
+          "write_role": "",
+          "zone_id": ""
+        }
+      },
+      "plan_role_arn": "arn:aws:iam::123456789012:role/demo-dev-rdk-plan",
+      "region": "ap-southeast-2",
+      "reviewers": [],
+      "stack_parameters": {
+        "AlarmTopic": "arn:aws:sns:ap-southeast-2:123456789012:on-call",
+        "ApplyRoleName": "demo-dev-rdk-apply",
+        "BoundaryPolicyName": "demo-dev-rdk-boundary",
+        "CertificateNames": "api.dev.example.com,login.dev.example.com,mail.dev.example.com",
+        "DeployPolicyName": "demo-dev-rdk-deploy",
+        "DnsNames": "api.dev.example.com,login.dev.example.com,mail.dev.example.com",
+        "DnsProofNames": "_????????????????????????????????.api.dev.example.com,_????????????????????????????????.login.dev.example.com,_????????????????????????????????.mail.dev.example.com",
+        "DnsReadRoles": "arn:aws:iam::000000000000:role/none",
+        "DnsWriteRoles": "arn:aws:iam::000000000000:role/none",
+        "DnsZoneArns": "arn:aws:route53:::hostedzone/NONE",
+        "DnsZoneIds": "none",
+        "Environment": "dev",
+        "EventsPolicyName": "demo-dev-rdk-events",
+        "ParameterPath": "/demo/dev/",
+        "PlanRoleName": "demo-dev-rdk-plan",
+        "Project": "demo",
+        "ProjectPublishedPath": "/published/dev/demo/",
+        "PublishedPath": "/published/dev/",
+        "ReadPolicyName": "demo-dev-rdk-read",
+        "RepositoryId": "1508062318",
+        "RepositoryName": "data-classification",
+        "RepositoryOwner": "acme-org",
+        "RepositoryOwnerId": "41766555",
+        "RolePath": "/rdk/demo/dev/",
+        "ServicesPolicyName": "demo-dev-rdk-services",
+        "SettingsPolicyName": "demo-dev-rdk-settings",
+        "StateBucket": "rdk-terraform-state-123456789012-ap-southeast-2-an",
+        "WebPolicyName": "demo-dev-rdk-web"
+      },
+      "state_bucket": "rdk-terraform-state-123456789012-ap-southeast-2-an"
+    }
+  },
+  "owner_id": "41766555",
+  "repository": "acme-org/data-classification",
+  "repository_id": "1508062318",
+  "state_prefix": "rdk-terraform-state",
+  "state_profile": "standard@1"
+}

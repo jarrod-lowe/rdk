@@ -66,7 +66,7 @@ resource "aws_dynamodb_table" "this" {
     recovery_period_in_days = local.backups ? tonumber(var.backup.days) : null
   }
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 }

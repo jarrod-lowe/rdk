@@ -1,0 +1,7 @@
+kind: http-api
+name: core
+description: What the app asks for
+data_classification: protected
+openapi: api/openapi.yaml
+connections:
+  main: [{ name: api }]

@@ -13,6 +13,7 @@ resource "aws_ssm_parameter" "this" {
 
   name = each.value.name
   type = "String"
+  tags = local.classification_tag
 
   # Plain text on purpose, which "value" would hide in every plan.
   insecure_value = each.value.value

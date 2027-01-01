@@ -12,9 +12,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/reasons"
 )
 
 // Field is the definition's field that holds the statements.
@@ -231,20 +231,13 @@ func (c *checker) unknownKey(field, key string) {
 	c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s has %s, which rdk does not take", field, quote(key)), hint)
 }
 
-// The lengths of a reason. The longest keeps the template under
-// CloudFormation's limit; the shortest refuses "x".
-const minReason, maxReason = 10, 200
-
 func (c *checker) reason(field string, n Node) string {
 	if n.Kind != String && n.Kind != Literal {
 		c.add(diag.CodePermissionBadStatement, field, field+" must be a reason in words, got "+n.what(), "say why this cannot be held to the project's tags; the administrator who approves it reads it")
 		return ""
 	}
-	if l := utf8.RuneCountInString(strings.TrimSpace(n.Text)); l < minReason || utf8.RuneCountInString(n.Text) > maxReason {
-		c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s must be a reason of %d to %d characters", field, minReason, maxReason), "say why this cannot be held to the project's tags; the administrator who approves it reads it")
-	}
-	if t := strings.TrimSpace(n.Text); len(t) > 1 && t[0] == '<' && strings.IndexAny(t[1:], "<>") == len(t)-2 && t[len(t)-1] == '>' {
-		c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s is %s, which is a place to fill in and not a reason", field, quote(t)), "write the reason in place of <...>; the administrator who approves it reads it")
+	for _, p := range reasons.Check(n.Text) {
+		c.add(diag.CodePermissionBadStatement, field, field+" "+p.Text, cmp.Or(p.Hint, "say why this cannot be held to the project's tags")+"; the administrator who approves it reads it")
 	}
 	c.visible(field, n.Text)
 	return n.Text

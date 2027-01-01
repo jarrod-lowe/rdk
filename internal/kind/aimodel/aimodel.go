@@ -47,6 +47,7 @@ func (Kind) Schema() schema.Kind {
 		Name:        "ai-model",
 		Description: "One AI model in Amazon Bedrock, for functions to use. It is an application inference profile: a function that connects to it can use this model and no other, and AWS counts what it costs by the project's tags.",
 		Validate:    validate,
+		Data:        schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the inference profile's name from it, and it is the Terraform module label always.",
@@ -54,6 +55,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What the model is for. It is also the profile's Purpose tag, where a character that Bedrock does not take in a tag, such as a comma or a letter with an accent, is a space, and the end is cut at 256 characters.",
 				Example:     "Puts search results in order"},
+			schema.DataClassificationField(),
 			{Name: modelField, Type: schema.StringType, Required: true,
 				Pattern: modelPattern, PatternHint: modelHint,
 				Description: "The ID of a model, such as cohere.rerank-v3-5:0, or of one of AWS's cross-Region inference profiles, such as au.anthropic.claude-haiku-4-5-20251001-v1:0. " +
@@ -120,7 +122,7 @@ func (Kind) Offer() offer.Offer {
 
 // Edge says what a connection means: the consumer sends a prompt and gets the answer.
 func (Kind) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "invoke", Description: "uses the model", Data: offer.DataBothWays}
+	return offer.Edge{Type: "invoke", Description: "uses the model", Data: offer.DataBothWays, Carries: offer.CarriesData}
 }
 
 // actions are what a consumer may do. The module's policy has the same, which a test checks.

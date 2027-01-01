@@ -167,6 +167,10 @@ func TestScriptRefusesADeploymentThatIsNotWellFormed(t *testing.T) {
 			"has WebPolicyName for the environment dev that is not acme-dev-rdk-web"},
 		"the events policy is not the one rdk names": {func(d map[string]any) { param(d, "EventsPolicyName", "AdministratorAccess") },
 			"has EventsPolicyName for the environment dev that is not acme-dev-rdk-events"},
+		"the settings policy is not the one rdk names": {func(d map[string]any) { param(d, "SettingsPolicyName", "AdministratorAccess") },
+			"has SettingsPolicyName for the environment dev that is not acme-dev-rdk-settings"},
+		"the services policy is not the one rdk names": {func(d map[string]any) { param(d, "ServicesPolicyName", "AdministratorAccess") },
+			"has ServicesPolicyName for the environment dev that is not acme-dev-rdk-services"},
 		"the parameters' path is not the one rdk names": {func(d map[string]any) { param(d, "ParameterPath", "/payroll/") },
 			"has ParameterPath for the environment dev that is not /acme/dev/"},
 		"the addresses' path is not the one rdk names": {func(d map[string]any) { param(d, "PublishedPath", "/") },
@@ -233,7 +237,7 @@ func TestScriptTakesTheRoleNamesFromThePolicy(t *testing.T) {
 		e.PlanRole, e.ApplyRole = "reader-"+e.Name, "writer-"+e.Name
 	}
 	text := file(t, render(t, spec), "workloads-dev/bootstrap.sh")
-	if want := `ROLE_NAMES='{"dev":{"plan":"reader-dev","apply":"writer-dev","path":"/rdk/acme/dev/","boundary":"acme-dev-rdk-boundary","read":"acme-dev-rdk-read","deploy":"acme-dev-rdk-deploy","web":"acme-dev-rdk-web","events":"acme-dev-rdk-events","parameters":"/acme/dev/","published":"/published/dev/","project_published":"/published/dev/acme/"},"stage":{"plan":"reader-stage","apply":"writer-stage","path":"/rdk/acme/stage/","boundary":"acme-stage-rdk-boundary","read":"acme-stage-rdk-read","deploy":"acme-stage-rdk-deploy","web":"acme-stage-rdk-web","events":"acme-stage-rdk-events","parameters":"/acme/stage/","published":"/published/stage/","project_published":"/published/stage/acme/"}}'`; !strings.Contains(text, want) {
+	if want := `ROLE_NAMES='{"dev":{"plan":"reader-dev","apply":"writer-dev","path":"/rdk/acme/dev/","boundary":"acme-dev-rdk-boundary","read":"acme-dev-rdk-read","deploy":"acme-dev-rdk-deploy","web":"acme-dev-rdk-web","events":"acme-dev-rdk-events","settings":"acme-dev-rdk-settings","services":"acme-dev-rdk-services","parameters":"/acme/dev/","published":"/published/dev/","project_published":"/published/dev/acme/"},"stage":{"plan":"reader-stage","apply":"writer-stage","path":"/rdk/acme/stage/","boundary":"acme-stage-rdk-boundary","read":"acme-stage-rdk-read","deploy":"acme-stage-rdk-deploy","web":"acme-stage-rdk-web","events":"acme-stage-rdk-events","settings":"acme-stage-rdk-settings","services":"acme-stage-rdk-services","parameters":"/acme/stage/","published":"/published/stage/","project_published":"/published/stage/acme/"}}'`; !strings.Contains(text, want) {
 		t.Errorf("the script lacks %s", want)
 	}
 	for _, shape := range []string{"-rdk-plan", "-rdk-apply"} {

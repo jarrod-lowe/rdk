@@ -58,6 +58,7 @@ func (Kind) Schema() schema.Kind {
 		Name: Name,
 		Description: "A user pool of another project in the same AWS account, for this project's tests in a browser. `connections:` of a browser-tests to it name one of its test_logins, as for a user-pool. " +
 			"The other project has to name this one in the login's used_by_projects, and to publish the pool. A deployment stops if it does not publish the login.",
+		Data: schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name, which connections use. It is also the Terraform module label.",
@@ -65,7 +66,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "Who logs in there; feeds generated documentation.",
 				Example:     "Where the app's people log in"},
-			{Name: projectField, Type: schema.IdentifierType, Required: true,
+			{Name: projectField, Type: schema.IdentifierType, Link: schema.LinkNone, Required: true,
 				Description: "The other project's name, as in its rdk/config.yaml.",
 				Example:     "acme-core"},
 			{Name: addressField, Type: schema.StringType, Required: true, Pattern: naming.FlatPattern, PatternHint: "lowercase letters and digits, in words joined by single dashes",

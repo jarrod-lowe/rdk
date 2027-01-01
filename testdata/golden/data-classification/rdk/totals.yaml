@@ -1,0 +1,8 @@
+kind: stepfunction
+name: totals
+description: Adds up what each folder has
+data_classification: protected
+type: express
+steps: workflows/totals.json
+connections:
+  count: [{}]

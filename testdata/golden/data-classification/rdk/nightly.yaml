@@ -1,0 +1,7 @@
+kind: schedule
+name: nightly
+description: Tidies up
+time: "03:30"
+time_zone: Pacific/Auckland
+connections:
+  tidy: [{}]

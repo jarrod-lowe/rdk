@@ -1,0 +1,5 @@
+kind: published-addresses
+name: entry-points
+description: Where other projects find the API
+addresses:
+  api: { target: core }

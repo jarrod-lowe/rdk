@@ -43,6 +43,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        "config",
 		Description: "Global repository configuration. Exactly one config definition is required. It holds only what is shared by every deployment of the definitions; where a deployment runs (its repository, account numbers, regions, reviewers and state bucket prefix) is in its deployment file, rdk/deployments/<host>/<owner>/<repo>.yaml.",
+		Data:        schema.HandlesNoData,
 		Fields: []schema.Field{
 			// IdentifierType: the project name follows the resource-name rule
 			// (lowercase letters, digits and dashes, starting with a letter and

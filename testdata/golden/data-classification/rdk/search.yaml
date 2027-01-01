@@ -1,0 +1,4 @@
+kind: vector-bucket
+name: search
+description: Finds mail by its meaning
+data_classification: protected

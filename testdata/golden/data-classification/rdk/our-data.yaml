@@ -1,0 +1,13 @@
+kind: policy/data-classification
+name: our-data
+description: The data that this project handles
+classifications:
+  public:
+    description: Anyone may see it
+    may_be_public: true
+    can_become: [internal]
+  internal:
+    description: IDs, counts and settings that identify nobody
+    can_become: [protected]
+  protected:
+    description: Mail, addresses and logins

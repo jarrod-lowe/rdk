@@ -131,8 +131,8 @@ func TestNamesAndReferences(t *testing.T) {
 		t.Error(got)
 	}
 	want := []offer.Reference{
-		{Field: "logs.a-1.function", Resource: "enrich", Output: "log_group_name", Kind: "lambda", Purpose: "to watch the log for a-1"},
-		{Field: "logs.b.function", Resource: "api", Output: "log_group_name", Kind: "lambda", Purpose: "to watch the log for b"},
+		{Field: "logs.a-1.function", Resource: "enrich", Output: "log_group_name", Kind: "lambda", Purpose: "to watch the log for a-1", Carries: offer.CarriesNoData},
+		{Field: "logs.b.function", Resource: "api", Output: "log_group_name", Kind: "lambda", Purpose: "to watch the log for b", Carries: offer.CarriesNoData},
 	}
 	if got := New().References(attrs); !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)

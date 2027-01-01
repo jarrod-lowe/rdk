@@ -292,6 +292,24 @@ type ProjectUser interface {
 	UsesProject()
 }
 
+// InputClassification is the module input that receives the classification of a definition's data, or
+// policy.Unclassified, for the tag TagClassification (DD-78). The spine fills it, and only in a project
+// with data classifications: without it nothing gets the tag.
+const InputClassification = "classification"
+
+// TagClassification is the tag with a resource's classification.
+const TagClassification = "rdk:classification"
+
+// classificationFile is the file of a module with that input, and with the tags to put on what it makes. It
+// is the same in every module. A test over them all checks that everything that AWS can tag is tagged.
+const classificationFile = "classification.tf"
+
+// IsClassified reports whether a module, rooted at its own directory, takes InputClassification.
+func IsClassified(module fs.FS) bool {
+	_, err := fs.Stat(module, classificationFile)
+	return err == nil
+}
+
 // The module inputs that an Alarmer has. The spine fills both.
 const (
 	// InputAlarmTopic is where the alarms send: the ARN of the environment's SNS topic, from the
@@ -522,6 +540,21 @@ type TokenChecker interface {
 	// TokensOf lists the tokens, each once. attrs have been through WithDocument, if the kind
 	// has that.
 	TokensOf(attrs map[string]any) []schema.TokenUse
+}
+
+// DataLinker is an optional capability of a kind: data goes between its definitions and others that they name in a
+// field or in a document of theirs, and not in a connection, such as an API's functions (DD-78).
+type DataLinker interface {
+	Kind
+	// DataLinks lists them, in the order of the document. attrs have been through WithDocument, if the kind has that.
+	DataLinks(attrs map[string]any) []offer.DataLink
+}
+
+// OutputStater is an optional capability of a kind: what its definitions answer can have a data classification of
+// its own, under $output in their connections (DD-78).
+type OutputStater interface {
+	Kind
+	StatesOutput()
 }
 
 // Offerer is an optional capability of a kind: other definitions may connect
