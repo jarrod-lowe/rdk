@@ -38,15 +38,18 @@ func withStatements(file string, k schema.Kind, raw []byte, doc map[string]any) 
 	for _, f := range k.Fields {
 		given, present := doc[f.Name]
 		nested := accessField(f)
-		if !present || f.Type != schema.StatementsType && nested == "" {
+		if !present || f.Type != schema.StatementsType && f.Type != schema.AccessType && nested == "" {
 			continue
 		}
 		node, ok, err := perm.FromYAML(raw, f.Name)
 		if err != nil || !ok {
 			return nil, nil, nil, lost(f.Name)
 		}
-		if f.Type == schema.StatementsType {
+		if f.Type == schema.StatementsType || f.Type == schema.AccessType {
 			statements, problems := perm.Parse(node)
+			if f.Type == schema.AccessType {
+				statements, problems = perm.ParseAccess(node, f.Name)
+			}
 			found(problems)
 			out = maps.Clone(out)
 			out[f.Name] = statements
@@ -103,14 +106,14 @@ func permissionDiagnostics(file string, problems []perm.Problem) []diag.Diagnost
 	return out
 }
 
-// unquoted finds, in a file with permissions or access, what YAML does not take without
+// unquoted finds, in a file with permissions, extra_permissions or access, what YAML does not take without
 // quotes: a * that begins a text, and a ${...} in a list or mapping on one line.
-var unquoted = regexp.MustCompile(`(?ms)^(?:permissions|access):.*(?:[:\-\[,]\s*\*|[\[{,][^"'\n]*\$\{)`)
+var unquoted = regexp.MustCompile(`(?ms)^(?:permissions|extra_permissions|access):.*(?:[:\-\[,]\s*\*|[\[{,][^"'\n]*\$\{)`)
 
 // yamlHint is what is likely to be wrong with a file that is not YAML, or "".
 func yamlHint(raw []byte) string {
 	if unquoted.Match(raw) {
-		return "in permissions and access, put every text that has a * or a ${...} in quotes"
+		return "in permissions, extra_permissions and access, put every text that has a * or a ${...} in quotes"
 	}
 	return ""
 }

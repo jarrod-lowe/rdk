@@ -86,7 +86,7 @@ const (
 	StatementsType FieldType = "statements"
 
 	// AccessType is the same for the roles of functions and modules, under the rules
-	// for them. Only a setting of the objects in a kind's own MapType field may be one.
+	// for them. Only a kind's own field, or a setting of the objects in its own MapType field, may be one.
 	AccessType FieldType = "access-statements"
 )
 

@@ -15,6 +15,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -207,11 +208,24 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.D
 			}
 			parts, total = append(parts, part{target, d.File, n}), total+n
 		}
+		k, _ := kind.Lookup(d.Kind)
+		if a, ok := k.(kind.Accessor); ok && d.Kind == stepfunction.Name { // its own are for its one role
+			for _, p := range a.Access(d.Attrs) {
+				n, err := perm.InlineSize(p.Statements)
+				if err != nil {
+					return nil, err
+				}
+				parts, total = append(parts, part{"its own " + p.Name, d.File, n}), total+n
+			}
+		}
 		if len(parts) == 0 {
 			continue
 		}
 		who, all := "the function's role gets", "for all of a role's own policies together"
-		k, _ := kind.Lookup(d.Kind)
+		by := "connections"
+		if d.Kind == stepfunction.Name {
+			who, by = "the step function's role gets", "connections and extra_permissions"
+		}
 		if _, ok := k.(kind.UserModule); ok {
 			parts = slices.DeleteFunc(parts, func(p part) bool { return p.size <= perm.MaxInline })
 			who, all = "the module gets a policy_json of", "for a role's own policies"
@@ -237,7 +251,7 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.D
 			Code:    diag.CodePermissionsTooLarge,
 			File:    file,
 			Field:   "connections",
-			Summary: fmt.Sprintf("by its connections, %s about %d characters, and IAM takes %d %s; largest first: %s (an output is counted as %d, as its length is not known yet)", who, total, perm.MaxInline, all, list, perm.OutputLength),
+			Summary: fmt.Sprintf("by its %s, %s about %d characters, and IAM takes %d %s; largest first: %s (an output is counted as %d, as its length is not known yet)", by, who, total, perm.MaxInline, all, list, perm.OutputLength),
 			Hint:    "each action takes a statement of its own there, so in the access of the largest use a wildcard in the action, such as dynamodb:Get*, in place of several; or connect to fewer profiles",
 		})
 	}

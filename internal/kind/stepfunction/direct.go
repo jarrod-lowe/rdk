@@ -122,7 +122,8 @@ var directKinds = map[string]directKind{
 	},
 	modelKind: {
 		uses: map[string]use{
-			"bedrock:invokeModel":             {"bedrock:InvokeModel", nil},
+			"bedrock:invokeModel": {"bedrock:InvokeModel", nil},
+			// Not tried in AWS yet.
 			"aws-sdk:bedrockruntime:converse": {"bedrock:InvokeModel", nil},
 		},
 		fill: []fill{{argument: "ModelId", value: "profile_arn"}},
@@ -227,6 +228,9 @@ func checkDirect(attrs map[string]any, received []offer.Rendered) []schema.Field
 		}
 		checkUse(d, to, received, wrong)
 	}
+	if unused := checkOutside(attrs, wrong); unused != nil {
+		out = append(out, *unused)
+	}
 	for _, name := range slices.Sorted(maps.Keys(things)) {
 		if !used[name] {
 			out = append(out, schema.FieldError{Code: diag.CodeStepsConnection, Field: lambda.ConnectionField(name),
@@ -319,6 +323,9 @@ func actionOf(resource string) string {
 	if other, is := services[service]; is {
 		service = other
 	}
+	if service == "bedrock" && strings.HasPrefix(name, "converse") {
+		name = "invokeModel" // AWS has no action of that name
+	}
 	return service + ":" + strings.ToUpper(name[:1]) + name[1:]
 }
 
@@ -327,7 +334,7 @@ func actionOf(resource string) string {
 func checkCustom(d asl.Direct, given []offer.Rendered, wrong func(code string, at asl.Spot, summary, hint string)) {
 	service, _, _ := strings.Cut(actionOf(d.Action), ":")
 	if !slices.ContainsFunc(given, func(r offer.Rendered) bool {
-		return slices.ContainsFunc(actionsOf(r), func(a string) bool { return strings.HasPrefix(a, service+":") || a == "*" })
+		return hasService(actionsOf(r), service)
 	}) && knownService[service] {
 		wrong(diag.CodeStepsAction, d.Resource, fmt.Sprintf("the connection to %q lets the step %q do nothing with the service %s", d.Connection, d.Step, service),
 			"add "+actionOf(d.Action)+" to a profile under access in the module's definition, or use another profile")
@@ -425,6 +432,11 @@ func (w writer) arguments(a asl.Arguments) any {
 	if len(to) > 0 && to[0].Kind == customKind {
 		w.text = func(s string) string {
 			return replaceEach(outputPattern, s, func(name string) string { return valueText(d.Connection, name) })
+		}
+	}
+	if d.Connection == "" {
+		w.text = func(s string) string {
+			return replaceEach(outsidePattern, s, func(name string) string { return outsideTexts[name] })
 		}
 	}
 	given := w.part(a.Given)

@@ -194,7 +194,7 @@ func TestTheActionsAreThoseOfTheKinds(t *testing.T) {
 }
 
 func TestTheActionOfAResource(t *testing.T) {
-	for resource, want := range map[string]string{"sns:publish": "sns:Publish", "aws-sdk:bedrockruntime:converse": "bedrock:Converse", "aws-sdk:sfn:describeExecution": "states:DescribeExecution", "apigateway:invoke": "execute-api:Invoke"} {
+	for resource, want := range map[string]string{"sns:publish": "sns:Publish", "aws-sdk:bedrockruntime:converse": "bedrock:InvokeModel", "aws-sdk:sfn:describeExecution": "states:DescribeExecution", "apigateway:invoke": "execute-api:Invoke"} {
 		if got := actionOf(resource); got != want {
 			t.Errorf("%s: %s", resource, got)
 		}

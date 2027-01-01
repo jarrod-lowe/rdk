@@ -668,6 +668,7 @@
           ]
         }
       ],
+      "project": "demo",
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"intake\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
@@ -782,6 +783,7 @@
           ]
         }
       ],
+      "project": "demo",
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"publish\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",

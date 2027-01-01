@@ -52,6 +52,17 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	if len(uses) > 0 {
 		out = append(out, schema.Fact{Name: "Uses without a function", Value: strings.Join(uses, ", "), Code: true})
 	}
+	var extra []string
+	for _, s := range extraOf(attrs) {
+		for _, a := range s.Actions {
+			if !slices.Contains(extra, a) {
+				extra = append(extra, a)
+			}
+		}
+	}
+	if len(extra) > 0 {
+		out = append(out, schema.Fact{Name: "May also, outside rdk", Value: strings.Join(extra, ", "), Code: true})
+	}
 	if len(waiting) > 0 {
 		out = append(out, schema.Fact{Name: "Waits for an answer in", Value: strings.Join(waiting, ", "), Code: true})
 	}

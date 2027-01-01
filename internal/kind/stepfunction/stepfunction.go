@@ -112,8 +112,8 @@ var notSteps = regexp.MustCompile(`^(rdk|rdk-managed|\.rdk|\.git)/`)
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
-		Description: "Runs a job in steps, with AWS Step Functions. A file of yours has the steps, in AWS's own language, and x-rdk-function in a step names the function that it calls. " +
-			"It connects to those functions. Functions and schedules start jobs, by connecting to it. AWS keeps what each step got and gave, so pass IDs, not content.",
+		Description: "Runs a job in steps, with AWS Step Functions. A file of yours has the steps, in AWS's own language, and x-rdk-function in a step names the function that it calls, or x-rdk-connection the table, queue or other thing that it uses without one. " +
+			"It connects to each of them. Functions and schedules start jobs, by connecting to it. AWS keeps what each step got and gave, so pass IDs, not content.",
 		Validate:   validate,
 		CallFields: []schema.Field{retryPolicy(standard)},
 		Fields: []schema.Field{
@@ -125,15 +125,17 @@ func (Kind) Schema() schema.Kind {
 				Example:     "Erases an account after a week"},
 			{Name: stepsField, Type: schema.StringType, Required: true, Pattern: stepsPattern,
 				PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
-				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. Expressions are in JSONata unless the file says otherwise.",
+				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. x-rdk-connection names anything else that the definition connects to. Expressions are in JSONata unless the file says otherwise.",
 				Example:     "workflows/close-account.yaml"},
 			{Name: typeField, Type: schema.StringType, Choices: []string{standard, express}, Default: standard,
 				Description: "standard, whose jobs run for up to a year, or express, whose jobs run for up to 5 minutes, cannot wait for an answer, and have no history. Changing it replaces the step function, so stop its jobs first. Default standard.",
 				Example:     standard},
 			{Name: "starters", Type: schema.ListType, Item: &schema.Field{Type: schema.StringType, Description: "One starter.", Example: "a"}, Planned: true,
 				Description: "What outside this project may start jobs.", Example: "[]"},
-			{Name: "extra_permissions", Type: schema.ListType, Item: &schema.Field{Type: schema.StringType, Description: "One statement.", Example: "a"}, Planned: true,
-				Description: "What the steps may do with things that rdk does not manage.", Example: "[]"},
+			{Name: extraField, Type: schema.AccessType,
+				Description: "What the steps may do with things that rdk does not manage, as IAM policy statements: what AWS asks for the Resource of each step without an x-rdk-connection. An administrator approves them when the roles are deployed. " +
+					"rdk holds each to resources with this project's and environment's tags, unless without_tags says why it cannot. iam, and what reads secrets, is refused.",
+				Example: `[{ Effect: Allow, Action: "sns:Publish", Resource: "arn:${partition}:sns:${region}:${account}:on-call", without_tags: Another team's topic }]`},
 			alarm.PolicyField("a step function", fmt.Sprintf("%d job that failed or ran out of time", defaultFailed),
 				alarm.Count("failed", defaultFailed, "jobs that failed or ran out of time, in 5 minutes,")),
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
@@ -170,7 +172,7 @@ func validate(attrs map[string]any) *schema.FieldError {
 			Summary: fmt.Sprintf("%q is %q, and that directory is for rdk's own files", stepsField, file),
 			Hint:    "move the file, for example to workflows/close-account.yaml"}
 	}
-	return nil
+	return checkExtra(attrs)
 }
 
 // machineAttr is where WithDocument puts what it read. No definition can have the key, as it is not in the schema.
@@ -199,13 +201,6 @@ func (Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []di
 	file, name := textOf(attrs, stepsField), textOf(attrs, "name")
 	m, problems := asl.Parse(raw, file, name, isExpress(attrs))
 	problems = append(problems, checkCode(m)...)
-	for _, d := range m.Directs {
-		if d.Connection == "" {
-			problems = append(problems, asl.Problem{Rule: asl.RuleNotYet, Line: d.At.Line, Field: d.At.Field,
-				Summary: "steps cannot use something yet that the definition does not connect to",
-				Hint:    "write x-rdk-connection, or call a function with x-rdk-function"})
-		}
-	}
 	if len(problems) > 0 {
 		var out []diag.Diagnostic
 		for _, p := range problems {
@@ -317,6 +312,13 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		functions[c.Function] = "${module." + c.Function + ".function_arn}"
 	}
 	out := map[string]any{"description": attrs["description"], typeField: attrs[typeField], "definition": newWriter(attrs).part(m.Definition), "function_arns": functions}
+	if len(extraOf(attrs)) > 0 {
+		policy, err := extraPolicy(attrs)
+		if err != nil {
+			return nil, err
+		}
+		out[inputExtra] = policy
+	}
 	if v, ok := attrs[protectionField]; ok {
 		out[protectionField] = v
 	}

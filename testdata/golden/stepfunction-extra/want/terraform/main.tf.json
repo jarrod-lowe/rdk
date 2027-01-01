@@ -1,0 +1,103 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "nightly": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "Report",
+        "States": {
+          "Report": {
+            "Arguments": {
+              "Input": {
+                "for": "@rdk-project@-${var.environment.name}"
+              },
+              "StateMachineArn": "arn:@rdk-partition@:states:${var.deployment.region}:${var.deployment.account}:stateMachine:report"
+            },
+            "Next": "Tell",
+            "Resource": "arn:@rdk-partition@:states:::states:startExecution.sync:2",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "StepFunctions.ExecutionAlreadyExistsException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "ErrorEquals": [
+                  "States.HeartbeatTimeout",
+                  "States.Timeout"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "StepFunctions.InternalServerErrorException",
+                  "StepFunctions.InternalServerException",
+                  "StepFunctions.SdkClientException",
+                  "StepFunctions.ServiceUnavailableException",
+                  "StepFunctions.ThrottlingException",
+                  "StepFunctions.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "TimeoutSeconds": 3600,
+            "Type": "Task"
+          },
+          "Tell": {
+            "Arguments": {
+              "Message": "The report of @rdk-project@ is ready in ${var.environment.name}",
+              "TopicArn": "arn:@rdk-partition@:sns:${var.deployment.region}:${var.deployment.account}:reports"
+            },
+            "End": true,
+            "Resource": "arn:@rdk-partition@:states:::sns:publish",
+            "Retry": [
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          }
+        }
+      },
+      "description": "Runs the other team's report each night, and says so",
+      "extra_permissions": "${jsonencode({\"Version\"=\"2012-10-17\",\"Statement\"=[{\"Sid\"=\"AccessEvents027a9c6a\",\"Effect\"=\"Allow\",\"Action\"=\"events:PutRule\",\"Resource\"=\"arn:@rdk-partition@:events:${var.deployment.region}:${var.deployment.account}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule\"},{\"Sid\"=\"AccessEvents06a0cc5c\",\"Effect\"=\"Allow\",\"Action\"=\"events:DescribeRule\",\"Resource\"=\"arn:@rdk-partition@:events:${var.deployment.region}:${var.deployment.account}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule\"},{\"Sid\"=\"AccessEvents4e7bc779\",\"Effect\"=\"Allow\",\"Action\"=\"events:PutTargets\",\"Resource\"=\"arn:@rdk-partition@:events:${var.deployment.region}:${var.deployment.account}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule\"},{\"Sid\"=\"AccessSns448b1f3a\",\"Effect\"=\"Allow\",\"Action\"=\"sns:Publish\",\"Resource\"=\"arn:@rdk-partition@:sns:${var.deployment.region}:${var.deployment.account}:reports\"},{\"Sid\"=\"AccessStatesecde7053\",\"Effect\"=\"Allow\",\"Action\"=\"states:DescribeExecution\",\"Resource\"=\"arn:@rdk-partition@:states:${var.deployment.region}:${var.deployment.account}:execution:report:*\"},{\"Sid\"=\"AccessStatesf6782b21\",\"Effect\"=\"Allow\",\"Action\"=\"states:StartExecution\",\"Resource\"=\"arn:@rdk-partition@:states:${var.deployment.region}:${var.deployment.account}:stateMachine:report\"},{\"Sid\"=\"AccessStatesfa0434bc\",\"Effect\"=\"Allow\",\"Action\"=\"states:StopExecution\",\"Resource\"=\"arn:@rdk-partition@:states:${var.deployment.region}:${var.deployment.account}:execution:report:*\"}]})}",
+      "failed_alarm_name": "${replace(replace(var.names[\"nightly\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {},
+      "log_group_name": "${replace(replace(var.names[\"nightly\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"nightly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"nightly\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "standard"
+    }
+  }
+}

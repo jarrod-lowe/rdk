@@ -16,7 +16,7 @@ variable "type" {
 
 variable "definition" {
   type        = any
-  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there. An entry of a Retry can be @rdk-retry@direct_steps@. In a Resource, arn:@rdk-partition@: becomes an ARN of this partition. In any text, @rdk-value@<name>@ becomes what var.connection_values has under that name, and @rdk-host@<name>@ the host of the address there."
+  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there. An entry of a Retry can be @rdk-retry@direct_steps@. In any text, @rdk-partition@ becomes this partition, @rdk-project@ the project's name, @rdk-value@<name>@ becomes what var.connection_values has under that name, and @rdk-host@<name>@ the host of the address there."
 }
 
 variable "function_arns" {
@@ -46,6 +46,18 @@ variable "access_policies" {
   default     = {}
   nullable    = false
   description = "Whole IAM policies for the steps, as JSON, by whose they are: an AI model's, or a module of the user's."
+}
+
+variable "extra_permissions" {
+  type        = string
+  default     = ""
+  nullable    = false
+  description = "An IAM policy, as JSON, for what the steps do with things that rdk does not manage. In it too, @rdk-partition@ becomes this partition, and @rdk-project@ the project's name."
+}
+
+variable "project" {
+  type        = string
+  description = "Name of the project."
 }
 
 variable "connection_values" {

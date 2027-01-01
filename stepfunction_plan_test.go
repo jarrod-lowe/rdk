@@ -63,6 +63,7 @@ variables {
       Own   = { Type = "Task", Resource = "c \"quoted\" $${x} @", Retry = [{ ErrorEquals = ["States.ALL"] }], End = true }
     }
   }
+  project            = "demo"
   role_name          = "demo-dev-close"
   role_path          = "/rdk/demo/dev/"
   role_boundary_name = "demo-dev-rdk-boundary"
@@ -172,7 +173,7 @@ var stepFunctionModuleTests = map[string]string{
     function_arns = {}
     definition    = { StartAt = "Done", States = { Done = { Type = "Succeed" } } }`, `
   assert {
-    condition     = length(aws_iam_role_policy.steps) == 0 && jsondecode(aws_sfn_state_machine.this.definition) == var.definition
+    condition     = length(aws_iam_role_policy.steps) + length(aws_iam_role_policy.access) + length(aws_iam_role_policy.extra) == 0 && jsondecode(aws_sfn_state_machine.this.definition) == var.definition
     error_message = "steps that call nothing need a policy, or are others"
   }
 `),
@@ -181,13 +182,14 @@ var stepFunctionModuleTests = map[string]string{
     retries           = { direct_steps = { first_wait_seconds = 5 } }
     connection_values = { "notes/table_name" = "demo-dev-notes", "core/url" = "https://abc.execute-api.cn-north-1.amazonaws.com.cn", "news/topic" = "a \"quoted\" \\ topic" }
     policy_statements = [{ effect = "Allow", actions = ["dynamodb:PutItem"], resources = ["arn:table"], conditions = [{ test = "Null", variable = "dynamodb:LeadingKeys", values = ["false"] }] }]
+    extra_permissions = "{\"Resource\":\"arn:@rdk-partition@:sns:::@rdk-project@-dev-x\"}"
     access_policies   = { news = "{\"Statement\":[]}" }
     definition = {
       StartAt = "Put"
       States = {
         Put  = { Type = "Task", Resource = "arn:@rdk-partition@:states:::dynamodb:putItem", Arguments = { TableName = "@rdk-value@notes/table_name@", Item = { "a@b" = "x" } }, Next = "Call" }
         Call = { Type = "Task", Resource = "b", Arguments = { ApiEndpoint = "@rdk-host@core/url@" }, Retry = [{ ErrorEquals = ["x"], MaxAttempts = 0 }, "@rdk-retry@direct_steps@"], Next = "Tell" }
-        Tell = { Type = "Task", Resource = "c", Arguments = { TopicArn = "@rdk-value@news/topic@", Message = "to @rdk-value@news/topic@ and @rdk-value@notes/table_name@." }, End = true }
+        Tell = { Type = "Task", Resource = "c", Arguments = { TopicArn = "@rdk-value@news/topic@", Message = "to @rdk-value@news/topic@ and @rdk-value@notes/table_name@.", From = "@rdk-project@ in @rdk-partition@" }, End = true }
       }
     }`, `
   assert {
@@ -203,7 +205,7 @@ var stepFunctionModuleTests = map[string]string{
     error_message = "a step that calls no function does not have the policy's waits after its own entries"
   }
   assert {
-    condition     = `+states+`.Tell.Arguments == { TopicArn = "a \"quoted\" \\ topic", Message = "to a \"quoted\" \\ topic and demo-dev-notes." }
+    condition     = `+states+`.Tell.Arguments == { TopicArn = "a \"quoted\" \\ topic", Message = "to a \"quoted\" \\ topic and demo-dev-notes.", From = "demo in aws-cn" }
     error_message = "a value in a longer text, or one with signs, is not right"
   }
   assert {
@@ -213,6 +215,10 @@ var stepFunctionModuleTests = map[string]string{
   assert {
     condition     = { for k, p in aws_iam_role_policy.access : p.name => p.policy } == { access-news = "{\"Statement\":[]}" }
     error_message = "the role does not have the module's policy"
+  }
+  assert {
+    condition     = one(aws_iam_role_policy.extra).name == "extra-demo-dev-close" && one(aws_iam_role_policy.extra).policy == "{\"Resource\":\"arn:aws-cn:sns:::demo-dev-x\"}"
+    error_message = "the role does not have the extra permissions, for this partition and project"
   }
 `),
 }
@@ -391,6 +397,7 @@ module "job" {
   source             = "./stepfunction"
   name               = "demo-dev-close"
   description        = "Closes"
+  project            = "demo"
   role_name          = "demo-dev-close"
   role_path          = "/rdk/demo/dev/"
   role_boundary_name = "demo-dev-rdk-boundary"
@@ -428,7 +435,7 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	const (
-		module = `"module":{"job":{"source": "./stepfunction", "name": "demo-dev-close", "description": "Closes",
+		module = `"module":{"job":{"source": "./stepfunction", "name": "demo-dev-close", "description": "Closes", "project": "demo",
 "role_name": "demo-dev-close", "role_path": "/rdk/demo/dev/", "role_boundary_name": "demo-dev-rdk-boundary", "failed_alarm_name": "demo-dev-close-failed", "log_group_name": "/demo/dev/close",
 "function_arns": {"erase": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-erase"}`
 		steps = `, "definition": {"StartAt": "Erase", "States": {"Erase": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Comment": "$${x} & %%{y}", "Retry": "@rdk-retry@erase@", "End": true}}}`

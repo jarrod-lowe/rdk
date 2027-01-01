@@ -67,8 +67,9 @@ locals {
 
   # A step without a Retry of its own has the text "@rdk-retry@<which>@" in the place of one. After the split,
   # each part but the first starts with <which>@".
-  # What a step does with AWS has an ARN with this partition in it, for which rdk writes "arn:@rdk-partition@:".
-  parts = split("\"@rdk-retry@", replace(jsonencode(var.definition), "\"arn:@rdk-partition@:", "\"arn:${data.aws_partition.current.partition}:"))
+  # What a step does with AWS has an ARN with this partition in it, for which rdk writes "arn:@rdk-partition@:". The
+  # project's name can be in what a step sends.
+  parts = split("\"@rdk-retry@", replace(replace(jsonencode(var.definition), "@rdk-partition@", data.aws_partition.current.partition), "@rdk-project@", var.project))
   with_retries = join("", concat(
     [local.parts[0]],
     [for p in slice(local.parts, 1, length(local.parts)) : "${local.retries[regex("^[^@]*", p)]}${replace(p, "/^[^@]*@\"/", "")}"],
@@ -178,6 +179,15 @@ resource "aws_iam_role_policy" "access" {
   policy   = each.value
 }
 
+# What the definition's extra_permissions say: the steps' use of things that rdk does not manage. The boundary allows
+# it once an administrator has approved it.
+resource "aws_iam_role_policy" "extra" {
+  count  = var.extra_permissions == "" ? 0 : 1
+  name   = "extra-${var.name}"
+  role   = aws_iam_role.this.name
+  policy = replace(replace(var.extra_permissions, "@rdk-partition@", data.aws_partition.current.partition), "@rdk-project@", var.project)
+}
+
 # Only for express: AWS keeps no history of those jobs, so nothing else would say which step failed. That of
 # a standard job says more.
 resource "aws_cloudwatch_log_group" "this" {
@@ -209,7 +219,7 @@ resource "aws_sfn_state_machine" "this" {
   tags = local.tags
 
   # The policies have the ARNs of what the steps use. So that is there before the first job, and goes after the last.
-  depends_on = [aws_iam_role_policy.steps, aws_iam_role_policy.access]
+  depends_on = [aws_iam_role_policy.steps, aws_iam_role_policy.access, aws_iam_role_policy.extra]
 }
 
 # AWS counts these apart. A job that someone stops is in neither. The ARN is the one made of the name: with one that

@@ -337,6 +337,8 @@ const (
 	CodeStepsAction            = "steps-action"
 	CodeStepsArgument          = "steps-argument"
 	CodeStepsSecret            = "steps-secret"
+	CodeStepsPermission        = "steps-permission"
+	CodeStepsPermissionUnused  = "steps-permission-unused"
 	CodeStepsRetry             = "steps-retry"
 	CodeStepsRetryUnused       = "steps-retry-unused"
 	CodeStepsFunctionTypes     = "steps-function-types"
@@ -408,7 +410,7 @@ var all = []string{
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodeDashboardSecond, CodeDashboardEmpty,
 	CodeScheduleWhen, CodeScheduleEvery, CodeScheduleTimeZone, CodeScheduleTimeSkipped, CodeScheduleMessage, CodeScheduleFunctionTypes, CodeScheduleStartsFunction,
-	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsConnection, CodeStepsAction, CodeStepsArgument, CodeStepsSecret, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsFunctionTypes, CodeStepsName,
+	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsConnection, CodeStepsAction, CodeStepsArgument, CodeStepsSecret, CodeStepsPermission, CodeStepsPermissionUnused, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsFunctionTypes, CodeStepsName,
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }
@@ -427,7 +429,7 @@ var warnings = map[string]bool{
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
 	CodeGlacierRemovedEarly: true, CodeLockOutlastsRetention: true, CodeTableProvisioned: true,
 	CodeFetchedUnwanted: true, CodeFetchOutdated: true, CodeFetchUnchecked: true,
-	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true, CodeStepsRetryUnused: true,
+	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true, CodeStepsRetryUnused: true, CodeStepsPermissionUnused: true,
 }
 
 // IsWarning reports whether code is a warning rather than an error. It is the

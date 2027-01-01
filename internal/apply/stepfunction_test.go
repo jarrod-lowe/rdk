@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -277,6 +278,131 @@ func TestTheDefaultWaitsAreForEveryStep(t *testing.T) {
 	}
 }
 
+const (
+	outsideYAML = `kind: stepfunction
+name: outside
+description: Tells another team
+steps: workflows/outside.yaml
+extra_permissions:
+  - Effect: Allow
+    Action: sns:Publish
+    Resource: "arn:${partition}:sns:${region}:${account}:${prefix}-on-call"
+    without_tags: Another team's topic
+  - Effect: Allow
+    Action: [glue:StartJobRun, glue:GetJobRun]
+    Resource: "arn:aws:glue:*:*:job/${project}-${environment}"
+`
+	outsideText = `StartAt: Tell
+States:
+  Tell:
+    Type: Task
+    Resource: arn:aws:states:::sns:publish
+    Arguments:
+      TopicArn: "arn:${partition}:sns:${region}:${account}:${prefix}-on-call"
+      Message: "${project} in ${environment}: ${else} {% $x %}"
+    Next: Run
+  Run:
+    Type: Task
+    Resource: arn:aws:states:::glue:startJobRun.sync
+    Arguments: { JobName: nightly }
+    End: true
+`
+)
+
+func outsideFiles(more map[string]string) map[string]string {
+	files := map[string]string{"rdk/outside.yaml": outsideYAML, "workflows/outside.yaml": outsideText}
+	maps.Copy(files, more)
+	return files
+}
+
+// A step function can use what rdk does not manage, and then needs no function, and no Go code.
+func TestStepsThatUseWhatRdkDoesNotManage(t *testing.T) {
+	m := rawRepo(t, "", outsideFiles(nil))
+	res, err := Run(m, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range res.Warnings {
+		if strings.HasPrefix(w.Code, "steps-") {
+			t.Errorf("%+v", w)
+		}
+	}
+	got := moduleInputs(t, m.ReadFile, "outside")
+	tell := got["definition"].(map[string]any)["States"].(map[string]any)["Tell"].(map[string]any)["Arguments"]
+	if want := map[string]any{
+		"TopicArn": "arn:@rdk-partition@:sns:${var.deployment.region}:${var.deployment.account}:@rdk-project@-${var.environment.name}-on-call",
+		"Message":  "@rdk-project@ in ${var.environment.name}: $${else} {% $x %}",
+	}; !reflect.DeepEqual(tell, want) {
+		t.Errorf("%v", tell)
+	}
+	policy, _ := got["extra_permissions"].(string)
+	for _, want := range []string{`"Sid"="AccessSns`, `"arn:@rdk-partition@:sns:${var.deployment.region}:${var.deployment.account}:@rdk-project@-${var.environment.name}-on-call"`, `"glue:StartJobRun"`, `@rdk-project@-${var.environment.name}`} {
+		if !strings.Contains(policy, want) {
+			t.Errorf("the role's policy has no %s: %s", want, policy)
+		}
+	}
+	if strings.Contains(policy, "data.aws_partition") || got["project"] == "" {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestMistakesWithExtraPermissions(t *testing.T) {
+	replaced := func(file, text, old, now string) map[string]string {
+		if !strings.Contains(text, old) {
+			t.Fatalf("there is no %q", old)
+		}
+		return map[string]string{file: strings.Replace(text, old, now, 1)}
+	}
+	definition := func(old, now string) map[string]string {
+		return replaced("rdk/outside.yaml", outsideYAML, old, now)
+	}
+	steps := func(old, now string) map[string]string {
+		return replaced("workflows/outside.yaml", outsideText, old, now)
+	}
+	const field = "extra_permissions"
+	before, _, _ := strings.Cut(outsideYAML, field)
+	_, extra, _ := strings.Cut(outsideYAML, field)
+	for name, tt := range map[string]struct {
+		files             map[string]string
+		code, file        string
+		line              int
+		field, says, hint string
+	}{
+		"none": {map[string]string{"rdk/outside.yaml": before, "workflows/outside.yaml": strings.Replace(strings.Replace(outsideText, "Next: Run", "End: true", 1), outsideText[strings.Index(outsideText, "  Run:"):], "", 1)},
+			diag.CodeStepsPermission, "workflows/outside.yaml", 5, "", "nothing lets it", "extra_permissions"},
+		"nothing for the service": {steps("sns:publish", "aws-sdk:sqs:sendMessage"), diag.CodeStepsPermission, "workflows/outside.yaml", 5, "", "the service sqs", "sqs:SendMessage"},
+		"something of IAM":        {definition("sns:Publish", "iam:PassRole"), diag.CodePermissionRefused, "outside.yaml", 0, field + "[0].Action", "", ""},
+		"a secret":                {definition("sns:Publish", "secretsmanager:GetSecretValue"), diag.CodeStepsSecret, "outside.yaml", 0, field + "[0].Action", "secret", "a function"},
+		"an output":               {definition("arn:aws:glue:*:*:job/${project}-${environment}", "${outputs.topic}"), diag.CodePermissionBadPlaceholder, "outside.yaml", 0, field + "[1].Resource", "has none", "write the ARN"},
+		"a wrong statement":       {definition("Effect: Allow", "Effect: Deny"), diag.CodePermissionBadStatement, "outside.yaml", 0, field + "[0].Effect", "", ""},
+	} {
+		_, err := Run(rawRepo(t, "", outsideFiles(tt.files)), "v")
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != tt.code || d.File != tt.file || d.At != tt.line || d.Field != tt.field || !strings.Contains(d.Summary, tt.says) || !strings.Contains(d.Hint, tt.hint) {
+			t.Errorf("%s: %+v, %+v", name, err, d)
+		}
+	}
+
+	res, err := Run(repoOf(t, jobFiles(map[string]string{"rdk/close.yaml": closeYAML + field + extra})), "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(res.Warnings, func(w diag.Diagnostic) bool {
+		return w.Code == diag.CodeStepsPermissionUnused && w.File == "close.yaml" && w.Field == field
+	}) {
+		t.Errorf("nothing says that no step needs them: %+v", res.Warnings)
+	}
+
+	var many strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&many, "  - { Effect: Allow, Action: \"glue:Get%d*\", Resource: \"arn:aws:glue:*:*:job/${prefix}-%s-%d\", without_tags: Another team has them }\n", i, strings.Repeat("x", 80), i)
+	}
+	_, err = Run(rawRepo(t, "", outsideFiles(map[string]string{"rdk/outside.yaml": outsideYAML + many.String()})), "v")
+	if text := fmt.Sprint(err); !strings.Contains(text, "the step function's role gets") || !strings.Contains(text, "its own extra_permissions") {
+		t.Errorf("more than the role can have: %v", err)
+	}
+}
+
 func TestMistakesWithStepsThatUseConnections(t *testing.T) {
 	steps := func(old, now string) map[string]string {
 		if !strings.Contains(directText, old) {
@@ -367,7 +493,6 @@ func TestMistakesWithAStepFunction(t *testing.T) {
 		"waiting in express":             {map[string]string{"rdk/close.yaml": express}, diag.CodeStepsWait, "workflows/close.yaml", 5, "", "express", "standard"},
 		"a table":                        {steps("x-rdk-function: erase\n    x-rdk-input: EraseJob\n    x-rdk-output: Erased", "x-rdk-connection: main\n    Resource: arn:aws:states:::dynamodb:putItem"), diag.CodeStepsConnection, "workflows/close.yaml", 13, "", "does not connect to", ""},
 		"starters":                       {definition("steps:", "starters: [{ rule: a }]\nsteps:"), diag.CodeNotSupportedYet, "close.yaml", 0, "starters", "", ""},
-		"extra_permissions":              {definition("steps:", "extra_permissions: [{ a: b }]\nsteps:"), diag.CodeNotSupportedYet, "close.yaml", 0, "extra_permissions", "", ""},
 		"an event bus":                   {map[string]string{"rdk/close.yaml": closeYAML + "  news: [{ events: [a] }]\n", "rdk/news.yaml": "kind: event-bus\nname: news\ndescription: d\n"}, diag.CodeConnectionTargetRefused, "close.yaml", 0, "connections.news", "", ""},
 		"a function that is not there":   {map[string]string{"rdk/ask.yaml": behindAnAPI("other") + "input: { type: In }\noutput: { type: Out }\n"}, diag.CodeConnectionTargetUnknown, "close.yaml", 0, "connections.ask-owner", "", ""},
 		"a function that it lacks":       {definition("  ask-owner: [{}]\n", ""), diag.CodeStepsFunction, "workflows/close.yaml", 6, "", `"ask-owner", which the definition does not connect to`, "ask-owner: [{}]"},
