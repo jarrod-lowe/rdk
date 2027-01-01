@@ -81,7 +81,7 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		return Explanation{}, warnings, err
 	}
 	for _, s := range resolved.All(d.Name) {
-		r := row{setting: s.Name}
+		r := row{setting: schema.RecordSettingName(s.Path...)}
 		for _, e := range t.columns {
 			r.cells = append(r.cells, resolved.Why(d, s, e.Type))
 		}
@@ -206,13 +206,18 @@ func (t table) alarmTopics(resolved settings.Table, files []deployment.File) []r
 	return out
 }
 
-// stated is what the definition says of the data on its connections, and of its result.
+// stated is what the definition says of the data on its connections, of its result, and of its log and its traces.
 func stated(d parse.Definition) []string {
 	var out []string
 	for _, s := range classification.Statements([]parse.Definition{d}) {
 		says := "between it and " + s.To + " the data is " + s.Class
-		if s.Result {
+		switch {
+		case s.Result:
 			says = "its result is " + s.Class
+		case s.Record == schema.LogsName:
+			says = "what it logs is " + s.Class
+		case s.Record == schema.TracesName:
+			says = "its traces are " + s.Class
 		}
 		if len(s.LoweredFrom) > 0 {
 			says += ", lowered from " + settings.And(s.LoweredFrom)
@@ -294,6 +299,14 @@ func classifications(dir string, d parse.Definition, classes classification.Tabl
 		if c.MaximumLogDays > 0 {
 			rules += fmt.Sprintf("Logs for at most %s. ", c.LogDays())
 			attrs = append(attrs, diag.Int(policy.MaximumLogsField, c.MaximumLogDays))
+		}
+		if c.MaximumTraceDays > 0 {
+			rules += fmt.Sprintf("Traces for at most %s", c.TraceDays())
+			if c.NoTraces() {
+				rules += fmt.Sprintf(", so none, as AWS keeps them for %d", schema.TraceRetentionDays)
+			}
+			rules += ". "
+			attrs = append(attrs, diag.Int(policy.MaximumTracesField, c.MaximumTraceDays))
 		}
 		say(fmt.Sprintf("%s: %s. %sUsed by %s", c.Name, strings.TrimSuffix(cell(settings.Value{Value: c.Description}), "."), rules, by), "", c.Shared, c.File, attrs...)
 	}

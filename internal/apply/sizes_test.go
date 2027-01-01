@@ -38,20 +38,17 @@ func TestApplyRefusesASizeAndWritesNothing(t *testing.T) {
 func TestApplyRefusesLogRetentionThatCloudWatchDoesNotHave(t *testing.T) {
 	const (
 		function = "kind: lambda\nname: api\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
-		house    = "kind: policy/lambda\nname: house\ndescription: d\ndefaults:\n  log_retention_days: { default: 7, prod: %s }\n"
+		house    = "kind: policy/logs\nname: house\ndescription: d\nlogs:\n  normal: { keep_days: { default: 7, prod: %s } }\n"
 	)
-	for name, tt := range map[string]struct {
-		own, prod, field string
-	}{
-		"in a definition": {"log_retention_days: 8\n", "365", "log_retention_days"},
-		"for ever":        {"log_retention_days: 0\n", "365", "log_retention_days"},
-		"in a policy":     {"", "360", "defaults.log_retention_days.prod"},
-		"both are good":   {"log_retention_days: 14\n", "365", ""},
+	for name, tt := range map[string]struct{ prod, field string }{
+		"8 days":   {"8", "logs.normal.keep_days.prod"},
+		"for ever": {"0", "logs.normal.keep_days.prod"},
+		"a year":   {"365", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := movesRepo(t)
 			m.Files()["go.mod"] = []byte("module example.com/x\n\ngo 1.24\n")
-			m.Files()["rdk/api.yaml"] = []byte(function + tt.own)
+			m.Files()["rdk/api.yaml"] = []byte(function + "connections: { $logs: [ { log_policy: normal } ] }\n")
 			m.Files()["rdk/house.yaml"] = []byte(strings.Replace(house, "%s", tt.prod, 1))
 			_, err := applyMoves(m, false)
 			if tt.field == "" {

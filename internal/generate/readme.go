@@ -37,7 +37,7 @@ func connectionsSection(g connect.Graph) string {
 	b.WriteString("\n## Connections\n")
 	for _, n := range nodes {
 		b.WriteString(fmt.Sprintf("\n### %s (%s)\n", n.Name, n.Kind))
-		if len(n.Out) > 0 {
+		if len(n.Out)+len(n.Records) > 0 {
 			b.WriteString("\nConnects to:\n\n")
 			for _, l := range n.Out {
 				b.WriteString(fmt.Sprintf("- %s (%s)\n", l.Target, l.TargetKind))
@@ -57,6 +57,7 @@ func connectionsSection(g connect.Graph) string {
 				}
 				writeGrants(&b, l)
 			}
+			writeRecords(&b, n)
 		}
 		writeLimits(&b, n)
 		if len(n.In) > 0 {
@@ -70,6 +71,21 @@ func connectionsSection(g connect.Graph) string {
 		writePublished(&b, n)
 	}
 	return b.String()
+}
+
+// writeRecords says which policy holds for the log and the traces of a definition, which it connects to without a word.
+// What the policy comes to is in the list of settings.
+func writeRecords(b *strings.Builder, n connect.Node) {
+	for _, r := range n.Records {
+		which := "the default policy"
+		if r.Policy != "" {
+			which = "the policy " + codeSpan(r.Policy)
+		}
+		b.WriteString(fmt.Sprintf("- %s: %s\n", codeSpan(r.To), which))
+		if r.Class != "" {
+			b.WriteString(fmt.Sprintf("  - Data: %s\n", codeSpan(r.Class)))
+		}
+	}
 }
 
 // writeLimits says what one caller may do through the connections above.
@@ -641,6 +657,9 @@ func sharedPoliciesSection(defs []parse.Definition, given settings.Table) string
 	return b.String()
 }
 
+// helperInReadme is in the place of the kind of a function of rdk's own.
+const helperInReadme = "rdk's own"
+
 // settingsSection says what each setting that a policy gives comes to in each
 // environment, and who says so. It lists every definition that has such a setting, so
 // that a value from elsewhere is seen too. It is empty for a project whose policies give
@@ -654,6 +673,12 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 				continue
 			}
 			listed[about{d.Kind, s.Name}] = true
+		}
+	}
+	for _, h := range helpersOf(defs) { // the function has no definition, and its log follows the defaults
+		defs = append(slices.Clone(defs), parse.Definition{Name: h.Call(), Kind: helperInReadme})
+		for _, s := range given.Of(h.Call()) {
+			listed[about{helperInReadme, s.Name}] = true
 		}
 	}
 	if len(envs) == 0 || len(listed) == 0 {
@@ -670,7 +695,7 @@ func settingsSection(defs []parse.Definition, envs []naming.Environment, given s
 		for _, s := range given.All(d.Name) {
 			used := slices.ContainsFunc(envs, func(e naming.Environment) bool { return s.In[e.Name].Source.Unused == "" })
 			if used && listed[about{d.Kind, s.Name}] {
-				b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(s.Name), policyText(s, envs)))
+				b.WriteString(fmt.Sprintf("- %s: %s is %s\n", codeSpan(d.Name), codeSpan(schema.RecordSettingName(s.Path...)), policyText(s, envs)))
 			}
 		}
 	}
