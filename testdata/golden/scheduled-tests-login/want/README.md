@@ -898,6 +898,10 @@ own, and get in later from anywhere.
 
 ### core (http-api)
 
+Connects to:
+
+- `$logs`: the default policy
+
 Connected from:
 
 - health (scheduled-tests)
@@ -926,6 +930,13 @@ Connects to:
   - Settings: `test_login: tester`
   - Receives: `RDK_API_PEOPLE_TEST_LOGIN_TESTER`
 
+### notes (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 ### people (user-pool)
 
 Connected from:
@@ -934,6 +945,13 @@ Connected from:
   - Settings: `test_login: tester`
 - smoke (deploy-tests)
   - Settings: `test_login: tester`
+
+### reports (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### smoke (deploy-tests)
 

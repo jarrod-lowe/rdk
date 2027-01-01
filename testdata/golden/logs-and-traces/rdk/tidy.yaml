@@ -1,0 +1,15 @@
+kind: lambda
+name: tidy
+description: Throws away the notes that nobody wants
+input: { type: Folder }
+output: { type: Total }
+data_classification: protected
+connections:
+  $logs: # kept for longer, as it has less in it
+    - data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Only the IDs and sizes of notes are logged
+  $traces:
+    - data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: The traces have the times of calls only

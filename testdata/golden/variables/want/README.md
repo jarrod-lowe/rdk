@@ -665,6 +665,13 @@ deployment:
 
 ## Connections
 
+### api (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 ### photos (s3-bucket)
 
 Connected from:
@@ -679,3 +686,5 @@ Connects to:
 - photos (s3-bucket)
   - Settings: `profile: read-only`
   - Receives: `PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy

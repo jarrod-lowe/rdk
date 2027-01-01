@@ -124,3 +124,12 @@ effort without a benefit. What keeps an account safe is elsewhere: the roles'
 trust conditions (the immutable OIDC subject, pull request and environment
 scoping), the skipped plans for forks and Dependabot, and the state bucket's
 policy.
+
+## Connections
+
+### thumbnailer (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy

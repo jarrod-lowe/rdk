@@ -239,11 +239,12 @@ names to `rdk-fetched/`, and `rdk apply` works with the copies. Do not edit them
   - Version `v1.2.0` of `https://github.com/acme/rdk-policies`
   - Policy `house-rules/alarms` (`rdk-fetched/house-rules/alarms.yaml`)
   - Policy `house-rules/functions` (`rdk-fetched/house-rules/functions.yaml`)
+  - Policy `house-rules/logs` (`rdk-fetched/house-rules/logs.yaml`)
 
 These shared defaults do not hold here, as a policy in `rdk/` gives another value:
 
-- `log_retention_days` of `policy/lambda`, where the type is `dev`: `3` from `rdk/functions.yaml`, in place of `30` from `rdk-fetched/house-rules/functions.yaml`
 - `timeout_seconds` of `policy/lambda`, where the type is `prod`: `20` from `rdk/functions.yaml`, in place of `60` from `rdk-fetched/house-rules/functions.yaml`
+- `log` of `policy/logs`, where the type is `dev`: `short` from `rdk/logs.yaml`, in place of `normal` from `rdk-fetched/house-rules/logs.yaml`
 
 ## Settings from policies
 
@@ -253,11 +254,11 @@ value in a definition comes before a default.
 
 - `labeller`: `memory_mb` is 128 in every environment (rdk's default)
 - `labeller`: `timeout_seconds` is 20 in every environment (a default, from `rdk/functions.yaml`)
-- `labeller`: `log_retention_days` is 3 in `dev` (a default, from `rdk/functions.yaml`), 365 in `prod` (a default, from `rdk-fetched/house-rules/functions.yaml`), 30 in `stage` (a default, from `rdk-fetched/house-rules/functions.yaml`)
+- `labeller`: `$logs.keep_days` is 3 in `dev` (log `short`, from `rdk/logs.yaml`, by a default), 365 in `prod` (log `normal`, from `rdk-fetched/house-rules/logs.yaml`, by a default), 30 in `stage` (log `normal`, from `rdk-fetched/house-rules/logs.yaml`, by a default)
 - `photos`: `retention.remove_after_days` is 90 in `dev`, 400 in `prod`, 90 in `stage` (retention `personal`, from `rdk-fetched/data-rules/buckets.yaml`, by a default)
 - `thumbnailer`: `memory_mb` is 384 in `dev`, 512 in `prod`, 384 in `stage` (size `large`, from `rdk-fetched/house-rules/functions.yaml`)
 - `thumbnailer`: `timeout_seconds` is 20 in every environment (a default, from `rdk/functions.yaml`)
-- `thumbnailer`: `log_retention_days` is 3 in `dev` (a default, from `rdk/functions.yaml`), 365 in `prod` (a default, from `rdk-fetched/house-rules/functions.yaml`), 30 in `stage` (a default, from `rdk-fetched/house-rules/functions.yaml`)
+- `thumbnailer`: `$logs.keep_days` is 3 in `dev` (log `short`, from `rdk/logs.yaml`, by a default), 365 in `prod` (log `normal`, from `rdk-fetched/house-rules/logs.yaml`, by a default), 30 in `stage` (log `normal`, from `rdk-fetched/house-rules/logs.yaml`, by a default)
 
 ## Alarms
 
@@ -731,3 +732,19 @@ deployment:
 ```sh
 "$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh" "$env"
 ```
+
+## Connections
+
+### labeller (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### thumbnailer (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy

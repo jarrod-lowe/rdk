@@ -677,6 +677,8 @@ Connects to:
   - Receives: `NOTES_BUCKET_ARN`, `NOTES_BUCKET_NAME`
 - web-key (secret)
   - Receives: `WEB_KEY_SECRET_ARN`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Limits. The function's code gets AWS credentials only by these, for the caller of each
 invocation, and never those of its role, which can do all of the above:
@@ -700,6 +702,8 @@ Connects to:
   - Receives: `PUSH_KEY_SECRET_ARN`
 - web-key (secret)
   - Receives: `WEB_KEY_SECRET_ARN`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### push-key (secret)
 

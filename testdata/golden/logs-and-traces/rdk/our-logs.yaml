@@ -1,0 +1,12 @@
+kind: policy/logs
+name: our-logs
+description: How long logs are kept, and what is recorded
+logs:
+  normal:
+    keep_days: { default: 7, prod: 90 }
+    lowest_level: { default: debug, prod: info }
+  brief:
+    keep_days: { default: 7, prod: 30 }
+    lowest_level: { default: info, prod: warn }
+defaults:
+  log: { default: normal }

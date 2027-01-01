@@ -753,7 +753,18 @@ Connects to:
   - Settings: `calls: ["getClient"]`
   - Receives: `RDK_API_CORE_URL`
 
+### clients (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 ### core (http-api)
+
+Connects to:
+
+- `$logs`: the default policy
 
 Connected from:
 
@@ -761,6 +772,13 @@ Connected from:
   - Settings: `calls: ["getClient"]`
 - smoke (deploy-tests)
   - Settings: `calls: ["getClient","getStartup","reportError"]`
+
+### mail (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### smoke (deploy-tests)
 

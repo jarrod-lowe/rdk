@@ -914,9 +914,20 @@ the function may not get them any more. Put the definition back, and deploy.
 
 ### api (lambda)
 
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 Values used by:
 
 - sign-ins (alarms): `log_group_name`, to watch the log for refused
+
+### core (http-api)
+
+Connects to:
+
+- `$logs`: the default policy
 
 ### jobs (queue)
 
@@ -952,6 +963,11 @@ Uses values of:
 - site (cdn): `arn`, to let that CDN, and no other, read the files
 
 ### worker (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Connected from:
 

@@ -35,7 +35,6 @@
         "mail": "${module.mail.function_arn}"
       },
       "log_group_name": "${replace(replace(var.names[\"core\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
-      "log_retention_days": "${var.settings[\"core\"][\"log_retention_days\"]}",
       "name": "${replace(replace(var.names[\"core\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "providers": {
         "aws": "aws",

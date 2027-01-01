@@ -802,7 +802,18 @@ own, and get in later from anywhere.
 
 ## Connections
 
+### accounts (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 ### core (http-api)
+
+Connects to:
+
+- `$logs`: the default policy
 
 Connected from:
 
@@ -816,6 +827,8 @@ Connects to:
 - core (http-api)
   - Settings: `calls: ["countNotes"]`
   - Receives: `CORE_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### notes (lambda)
 
@@ -824,6 +837,8 @@ Connects to:
 - uploads (s3-bucket)
   - Settings: `profile: read-write`
   - Receives: `UPLOADS_BUCKET_ARN`, `UPLOADS_BUCKET_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Limits. The function's code gets AWS credentials only by these, for the caller of each
 invocation, and never those of its role, which can do all of the above:
@@ -831,6 +846,13 @@ invocation, and never those of its role, which can do all of the above:
 - own-files: The files of the person who is logged in
   - Allows, on uploads: `folder: people/${person}`, `profile: read-write`
   - `${person}` is the claim `sub` of the login token, which the API has checked
+
+### reports (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### uploads (s3-bucket)
 

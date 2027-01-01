@@ -732,6 +732,10 @@ schedule in the EventBridge Scheduler console. The next deployment switches it o
 
 ### core (http-api)
 
+Connects to:
+
+- `$logs`: the default policy
+
 Connected from:
 
 - health (scheduled-tests)
@@ -744,3 +748,10 @@ Connects to:
 - core (http-api)
   - Settings: `calls: ["getStartup","modifyThreads"]`
   - Receives: `RDK_API_CORE_URL`
+
+### mail (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy

@@ -1,0 +1,6 @@
+kind: lambda
+name: count
+description: Counts the notes, and says nothing of its log or its traces
+input: { type: Folder }
+output: { type: Total }
+data_classification: internal

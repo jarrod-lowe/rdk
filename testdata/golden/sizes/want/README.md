@@ -724,3 +724,33 @@ deployment:
 ```sh
 "$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh" "$env"
 ```
+
+## Connections
+
+### labeller (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### reporter (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### sweeper (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### thumbnailer (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy

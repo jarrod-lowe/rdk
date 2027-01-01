@@ -30,6 +30,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// What the function's own settings say (DD-90). Lambda gives the first, from application_log_level, and rdk the second.
+const (
+	levelVariable  = "AWS_LAMBDA_LOG_LEVEL"
+	tracesVariable = "RDK_RECORD_TRACES"
+)
+
 // Handler is what the user's code implements for one Lambda. The definition's
 // input and output types become In and Out.
 type Handler[In, Out any] interface {
@@ -43,7 +49,7 @@ type Handler[In, Out any] interface {
 // non-zero status, which Lambda reports as an init error. It never panics: a
 // stack trace in the log would bury the one line that says what went wrong.
 func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], error)) {
-	slog.SetDefault(slog.New(newLogHandler(os.Stdout))) // also what the log package writes, as INFO
+	slog.SetDefault(slog.New(newLogHandler(os.Stdout, lowestLevel(os.Getenv(levelVariable))))) // also what the log package writes, as INFO
 	log.SetOutput(&libraryLog{next: log.Writer()})
 	ctx := context.Background()
 
@@ -54,6 +60,11 @@ func Start[In, Out any](newHandler func(context.Context) (Handler[In, Out], erro
 
 // serve returns only an error: lambda.Start does not come back.
 func serve[In, Out any](ctx context.Context, newHandler func(context.Context) (Handler[In, Out], error)) error {
+	if os.Getenv(tracesVariable) == "false" {
+		if err := recordNothing(); err != nil {
+			return fmt.Errorf("turn traces off: %w", err)
+		}
+	}
 	tp, err := xrayconfig.NewTracerProvider(ctx)
 	if err != nil {
 		return fmt.Errorf("create tracer provider: %w", err)
@@ -67,6 +78,21 @@ func serve[In, Out any](ctx context.Context, newHandler func(context.Context) (H
 	}
 	lambda.Start(otellambda.InstrumentHandler(invoke, xrayconfig.WithRecommendedOptions(tp)...))
 	return errors.New("lambda runtime returned unexpectedly")
+}
+
+// recordNothing makes every tracer provider that is made after it record nothing, so that it has nothing to send. Each
+// invocation still gets a trace id, so its lines in the log can be found with it. The variable is the OpenTelemetry
+// SDK's own, and what the function's definition has for it gives way.
+func recordNothing() error { return os.Setenv("OTEL_TRACES_SAMPLER", "always_off") }
+
+// lowestLevel is the level from its name in Lambda's setting, such as DEBUG. Without one that slog knows it is
+// INFO, as it is for slog itself.
+func lowestLevel(name string) slog.Level {
+	level := slog.LevelInfo
+	if err := level.UnmarshalText([]byte(name)); err != nil {
+		return slog.LevelInfo
+	}
+	return level
 }
 
 // prepare runs newHandler, once, and returns the function that serves each
@@ -164,8 +190,9 @@ func (l *libraryLog) Write(line []byte) (int, error) {
 // handler is installed as the process-wide default before any request exists.
 // Callers must use the *Context logging functions (slog.InfoContext) for the
 // ids to appear; the plain ones pass a background context.
-func newLogHandler(w io.Writer) slog.Handler {
-	return contextHandler{slog.NewJSONHandler(w, nil)}
+// It leaves out what is below the lowest level.
+func newLogHandler(w io.Writer, lowest slog.Level) slog.Handler {
+	return contextHandler{slog.NewJSONHandler(w, &slog.HandlerOptions{Level: lowest})}
 }
 
 type contextHandler struct{ slog.Handler }

@@ -23,13 +23,18 @@ locals {
     "arn:aws:lambda:${data.aws_region.current.region}:901920570463:layer:aws-otel-collector-arm64-ver-0-156-0:4",
   )
 
+  # The lowest level of a line in the log. Lambda drops what is lower, if it is JSON with a level, and tells the
+  # function with AWS_LAMBDA_LOG_LEVEL, which rdk's logger goes by. Lambda's own lines, such as START and REPORT, have
+  # another setting.
+  lowest_level = upper(var.logs.lowest_level)
+
   callers = length(var.callers) > 0 ? { RDK_CALLERS = jsonencode(var.callers) } : {}
 }
 
 resource "aws_cloudwatch_log_group" "this" {
   name              = var.log_group_name
-  retention_in_days = var.log_retention_days
-  tags              = local.classification_tag
+  retention_in_days = var.logs.keep_days
+  tags              = var.logs.classification == null ? local.classification_tag : { "rdk:classification" = var.logs.classification }
 }
 
 # A policy document rather than an encoded literal: the data source checks the
@@ -67,6 +72,23 @@ resource "aws_iam_role_policy_attachment" "basic_execution" {
 resource "aws_iam_role_policy_attachment" "xray" {
   role       = aws_iam_role.this.name
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"
+}
+
+# Without traces this denies what the policy above allows, and anything that another policy of the role does, as code
+# can send a trace when Lambda's own are off. With them it allows nothing new. It is there in every environment,
+# so that only its content differs (DD-9).
+data "aws_iam_policy_document" "traces" {
+  statement {
+    effect    = var.traces.record ? "Allow" : "Deny"
+    actions   = var.traces.record ? ["xray:PutTelemetryRecords", "xray:PutTraceSegments"] : ["xray:Put*"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "traces" {
+  name   = "traces"
+  role   = aws_iam_role.this.name
+  policy = data.aws_iam_policy_document.traces.json
 }
 
 # Access granted by connections to other resources. Built with a policy
@@ -134,24 +156,28 @@ resource "aws_lambda_function" "this" {
     log_group = aws_cloudwatch_log_group.this.name
     # Required alongside log_group. JSON because the bootstrap logs with slog's
     # JSON handler, so Lambda passes those lines through as structured logs.
-    log_format = "JSON"
+    log_format            = "JSON"
+    application_log_level = local.lowest_level
+    system_log_level      = "INFO"
   }
 
+  # With PassThrough, Lambda starts no trace. If a caller's trace is recorded, Lambda may still send its own part, which
+  # it does as the function's role. The policy above refuses that.
   tracing_config {
-    mode = "Active"
+    mode = var.traces.record ? "Active" : "PassThrough"
   }
 
   # Each change makes a numbered version, which never changes again (DD-83). Terraform never deletes one while the
   # function is there: the pipeline does (versions.sh). When the function goes, all its versions go with it.
   publish = true
 
-  # Never empty, and never left out, as rdk's own two are always there. The provider hides
+  # Never empty, and never left out, as rdk's own three are always there. The provider hides
   # a change from no variables to some if any of them is not known until the apply, as when
   # what a connection leads to is new. The first variables were then not set, though the
   # apply succeeded, or it failed if anything else about the function changed. From one
   # variable to others there is no such trouble. No name is in two of these: rdk refuses that.
   environment {
-    variables = merge(var.variables, var.connection_values, { RDK_ENVIRONMENT = var.environment.name, RDK_ENVIRONMENT_TYPE = var.environment.type }, local.callers)
+    variables = merge(var.variables, var.connection_values, { RDK_ENVIRONMENT = var.environment.name, RDK_ENVIRONMENT_TYPE = var.environment.type, RDK_RECORD_TRACES = tostring(var.traces.record) }, local.callers)
   }
 
   # The log group must exist first, or Lambda creates its own unmanaged one
@@ -160,6 +186,7 @@ resource "aws_lambda_function" "this" {
     aws_cloudwatch_log_group.this,
     aws_iam_role_policy_attachment.basic_execution,
     aws_iam_role_policy_attachment.xray,
+    aws_iam_role_policy.traces,
     # So the first invocation already has the access its connections grant.
     aws_iam_role_policy.connections,
     aws_iam_role_policy.access,

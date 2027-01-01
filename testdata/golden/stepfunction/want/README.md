@@ -807,6 +807,11 @@ again, so what it does must be safe to do twice. After the last try the job fail
 
 ### ask-owner (lambda)
 
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 Connected from:
 
 - close-account (stepfunction)
@@ -830,6 +835,11 @@ Connected from:
 
 ### erase-files (lambda)
 
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 Connected from:
 
 - close-account (stepfunction)
@@ -848,6 +858,8 @@ Connects to:
 - totals (stepfunction)
   - Settings: `profile: start`
   - Receives: `TOTALS_STATE_MACHINE_ARN`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### monthly (schedule)
 
@@ -861,6 +873,7 @@ Connects to:
 Connects to:
 
 - erase-files (lambda)
+- `$logs`: the default policy
 
 Connected from:
 

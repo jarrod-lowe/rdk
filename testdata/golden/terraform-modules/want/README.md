@@ -789,6 +789,11 @@ Values used by:
 
 ### thumbnailer (lambda)
 
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 Connected from:
 
 - on-upload (terraform)

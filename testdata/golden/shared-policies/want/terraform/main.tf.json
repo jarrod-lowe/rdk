@@ -30,7 +30,9 @@
       "environment": "${var.environment}",
       "errors_alarm_name": "${replace(replace(var.names[\"labeller\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"labeller\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
-      "log_retention_days": "${var.settings[\"labeller\"][\"log_retention_days\"]}",
+      "logs": {
+        "keep_days": "${var.settings[\"labeller\"][\"logs.keep_days\"]}"
+      },
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"labeller\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_boundary_name": "${var.roles.boundary}",
@@ -55,7 +57,9 @@
       "environment": "${var.environment}",
       "errors_alarm_name": "${replace(replace(var.names[\"thumbnailer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"thumbnailer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
-      "log_retention_days": "${var.settings[\"thumbnailer\"][\"log_retention_days\"]}",
+      "logs": {
+        "keep_days": "${var.settings[\"thumbnailer\"][\"logs.keep_days\"]}"
+      },
       "memory_mb": "${var.settings[\"thumbnailer\"][\"memory_mb\"]}",
       "name": "${replace(replace(var.names[\"thumbnailer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_boundary_name": "${var.roles.boundary}",

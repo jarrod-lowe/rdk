@@ -126,3 +126,13 @@ variable "alarm_topic" {
   default     = ""
   description = "ARN of the SNS topic that gets a message when the alarm goes off, and when it is over. Empty if there is none, and then the alarm tells nobody."
 }
+
+variable "logs" {
+  type = object({
+    keep_days      = optional(number, 30)
+    classification = optional(string)
+  })
+  default     = {}
+  nullable    = false
+  description = "How many days the log of errors is kept, which only an express step function has. And the classification of what is in it, for its tag, if that is not the definition's."
+}

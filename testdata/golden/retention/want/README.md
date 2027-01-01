@@ -828,6 +828,8 @@ Connects to:
 - photos (s3-bucket)
   - Settings: `profile: read-only`
   - Receives: `PHOTOS_BUCKET_ARN`, `PHOTOS_BUCKET_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### mail (s3-bucket)
 

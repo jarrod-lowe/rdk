@@ -673,6 +673,8 @@ Connects to:
   - Receives: `NOTES_BUCKET_ARN`, `NOTES_BUCKET_NAME`
 - rerank (ai-model)
   - Receives: `RERANK_PROFILE_ARN`, `RERANK_REGION`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Limits. The function's code gets AWS credentials only by these, for the caller of each
 invocation, and never those of its role, which can do all of the above:
@@ -712,6 +714,8 @@ Connects to:
   - Receives: `HAIKU_PROFILE_ARN`, `HAIKU_REGION`
 - rerank (ai-model)
   - Receives: `RERANK_PROFILE_ARN`, `RERANK_REGION`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### summarise (lambda)
 
@@ -719,3 +723,5 @@ Connects to:
 
 - haiku (ai-model)
   - Receives: `HAIKU_PROFILE_ARN`, `HAIKU_REGION`
+- `$logs`: the default policy
+- `$traces`: the default policy
