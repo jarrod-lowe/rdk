@@ -79,6 +79,28 @@ $defs:
 	}
 }
 
+// A file may say its version whatever else is at its top.
+func TestSchemaFilesSayTheirVersion(t *testing.T) {
+	for name, rest := range map[string]string{
+		"or null":   "anyOf: [{ type: string }, { type: 'null' }]",
+		"choice":    "oneOf: [{ const: a }, { const: b }]",
+		"one part":  "allOf: [{ $ref: address.yaml }]",
+		"merged":    "allOf: [{ $ref: address.yaml }, { type: object, properties: { note: { type: string } } }]",
+		"reference": "$ref: address.yaml",
+		"values":    "enum: [a, b]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, problems := readFiles(t, map[string]string{
+				"address.yaml": addressFile,
+				"top.yaml":     "$schema: https://json-schema.org/draft/2020-12/schema\ndescription: The top\n" + rest + "\n",
+			})
+			if len(problems) > 0 {
+				t.Fatal(problems)
+			}
+		})
+	}
+}
+
 func TestSchemaFilesRefused(t *testing.T) {
 	const head = "description: An order\n"
 	for name, tc := range map[string]struct {
