@@ -48,8 +48,9 @@ func (Kind) CallGoRequires() []emit.GoRequire {
 
 // channelData is one channel for the templates.
 type channelData struct {
-	Name, Description, Method, Type string
-	Values                          []valueData
+	Name, Description, Method string
+	Type                      schema.TypeRef
+	Values                    []valueData
 	*codeData
 }
 
@@ -80,7 +81,10 @@ type codeData struct {
 	// a function without limits.
 	Runtime, Check, Messages, Limits, LimitsRuntime string
 	Channels                                        []channelData
-	Types                                           []string // each type of message once
+	// Types is each type of message of the user's, once. Schemas is the import path of the project's schemas, if a
+	// message is of one.
+	Types   []string
+	Schemas string
 }
 
 // GenerateCalls makes the package with which the function's main hands each request to listen to a
@@ -127,18 +131,22 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 	for _, c := range channelsOf(attrs) {
 		data := channelData{c.name, oneLine(c.description), schema.GoName(c.name), c.message, nil, d}
 		for _, v := range c.values {
-			data.Values = append(data.Values, valueData{v, schema.GoName(v), parameter(v)})
+			data.Values = append(data.Values, valueData{v, schema.GoName(v), c.parameter(v)})
 		}
 		d.Channels = append(d.Channels, data)
 		if err := emitGo(out.Seed, path.Join("handlers", function, strings.ReplaceAll(c.name, "-", "_")+"_channel.go"), "method.go.tmpl", data); err != nil {
 			return err
 		}
-		if seen[c.message] {
+		if c.message.Schema != "" {
+			d.Schemas = managed(schema.SchemasDir)
 			continue
 		}
-		seen[c.message] = true
-		d.Types = append(d.Types, c.message)
-		if err := emitGo(out.Seed, path.Join("handlers", name, lambda.TypeFileName(c.message)), "message.go.tmpl", data); err != nil {
+		if seen[c.message.Type] {
+			continue
+		}
+		seen[c.message.Type] = true
+		d.Types = append(d.Types, c.message.Type)
+		if err := emitGo(out.Seed, path.Join("handlers", name, lambda.TypeFileName(c.message.Type)), "message.go.tmpl", data); err != nil {
 			return err
 		}
 	}
@@ -148,11 +156,12 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 	return emitGo(out.Managed, path.Join(clientsDir, name, "client.go"), "client.go.tmpl", d)
 }
 
-// parameter is a value's name as a parameter in Go, which is none of the method's own names.
-func parameter(value string) string {
+// parameter is a value's name as a parameter in Go, which is none of the method's own names, and not that of a package
+// that the method uses.
+func (c channel) parameter(value string) string {
 	name := schema.GoName(value)
 	name = strings.ToLower(name[:1]) + name[1:]
-	if token.IsKeyword(name) || name == "ctx" || name == "message" || name == "c" || name == "string" || name == "error" {
+	if token.IsKeyword(name) || name == "ctx" || name == "message" || name == "c" || name == "string" || name == "error" || name == schema.SchemasDir && c.message.Schema != "" {
 		name += "Value"
 	}
 	return name

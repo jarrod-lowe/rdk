@@ -1,0 +1,4 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: Some parts
+type: array
+items: { $ref: part.yaml }

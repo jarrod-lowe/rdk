@@ -14,6 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/ownmod"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // stepFS and startFS hold the source of the two runtimes: that of a function that steps call, and that of one
@@ -84,6 +85,14 @@ type stepData struct {
 	*functionData
 }
 
+// Schemas is the import path of the schemas if the method has one.
+func (s stepData) Schemas() string {
+	if s.Input.Schema == "" && (s.Waits || s.Output.Schema == "") {
+		return ""
+	}
+	return s.functionData.Schemas
+}
+
 // Quoted is the step's name as text in Go.
 func (s stepData) Quoted() string { return fmt.Sprintf("%q", s.Step) }
 
@@ -96,9 +105,24 @@ type machineData struct {
 // functionData is what the templates have of the function.
 type functionData struct {
 	Function, Package string
-	// The import paths of rdk-managed/step and of the user's package.
-	Runtime, Handler string
-	Machines         []machineData
+	// The import paths of rdk-managed/step, of the user's package, and of the project's schemas if a step of the
+	// function has one of those.
+	Runtime, Handler, Schemas string
+	Machines                  []machineData
+}
+
+// Own says that a step takes or gives a type of the user's.
+func (f functionData) Own() bool {
+	return f.has(func(s stepData) bool { return s.Input.Type != "" || !s.Waits && s.Output.Type != "" })
+}
+
+// Fills says that the result of a step has a schema.
+func (f functionData) Fills() bool {
+	return f.has(func(s stepData) bool { return !s.Waits && s.Output.Schema != "" })
+}
+
+func (f functionData) has(is func(stepData) bool) bool {
+	return slices.ContainsFunc(f.Machines, func(m machineData) bool { return slices.ContainsFunc(m.Steps, is) })
 }
 
 // typeData is one of the user's types, with the step that is the first to need it.
@@ -119,10 +143,18 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 	}
 	f := &functionData{Function: function, Package: strings.ReplaceAll(function, "-", ""),
 		Runtime: path.Join(ctx.ModulePath, "rdk-managed", stepDir), Handler: path.Join(ctx.ModulePath, "handlers", function)}
+	schemas := path.Join(ctx.ModulePath, "rdk-managed", schema.SchemasDir)
+	for _, attrs := range callers {
+		for _, c := range callsOf(attrs) {
+			if c.Function == function && (c.Input.Schema != "" || !c.Waits && c.Output.Schema != "") {
+				f.Schemas = schemas
+			}
+		}
+	}
 	seeded := map[string]bool{}
 	seedType := func(dir string, t typeData) error {
 		file := path.Join("handlers", dir, lambda.TypeFileName(t.Type))
-		if seeded[file] {
+		if t.Type == "" || seeded[file] { // a schema's type is rdk's
 			return nil
 		}
 		seeded[file] = true
@@ -145,13 +177,13 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 			if err := emitGo(out.Seed, path.Join("handlers", function, lambda.SnakeCase(c.Method)+"_step.go"), "method.go.tmpl", s); err != nil {
 				return err
 			}
-			if err := seedType(function, typeData{c.Input, "what a step gives the function", f.Package, c.Step, name}); err != nil {
+			if err := seedType(function, typeData{c.Input.Type, "what a step gives the function", f.Package, c.Step, name}); err != nil {
 				return err
 			}
 			if c.Waits {
 				continue // see GenerateForAll
 			}
-			if err := seedType(function, typeData{c.Output, "the result of a step", f.Package, c.Step, name}); err != nil {
+			if err := seedType(function, typeData{c.Output.Type, "the result of a step", f.Package, c.Step, name}); err != nil {
 				return err
 			}
 		}
@@ -165,12 +197,12 @@ func (Kind) GenerateForAll(attrs map[string]any, out emit.Emitter) error {
 	name := textOf(attrs, "name")
 	var done []string
 	for _, c := range waitingOf(attrs) {
-		if slices.Contains(done, c.Output) {
+		if c.Output.Type == "" || slices.Contains(done, c.Output.Type) {
 			continue
 		}
-		done = append(done, c.Output)
-		t := typeData{c.Output, "the answer that a step waits for", packageName(name), c.Step, name}
-		if err := emitGo(out.Seed, path.Join("handlers", name, lambda.TypeFileName(c.Output)), "type.go.tmpl", t); err != nil {
+		done = append(done, c.Output.Type)
+		t := typeData{c.Output.Type, "the answer that a step waits for", packageName(name), c.Step, name}
+		if err := emitGo(out.Seed, path.Join("handlers", name, lambda.TypeFileName(c.Output.Type)), "type.go.tmpl", t); err != nil {
 			return err
 		}
 	}
@@ -188,17 +220,19 @@ func (Kind) GenerateForConsumer(_ string, targets []emit.Connected, ctx emit.Con
 	}
 	for _, t := range targets {
 		data := struct {
-			Name, Description, Package, Prefix, Runtime, Answers string
-			Express                                              bool
-			Waiting                                              []asl.Call
-			Types                                                []string
+			Name, Description, Package, Prefix, Runtime, Answers, Schemas string
+			Express                                                       bool
+			Waiting                                                       []asl.Call
+			Types                                                         []string // the user's own
 		}{Name: t.Target, Description: strings.Join(strings.Fields(textOf(t.Attrs, "description")), " "), Package: packageName(t.Target),
 			Prefix:  strings.TrimSuffix(lambda.New().DeliveredKey(t.Target, arnKey), "_"+strings.ToUpper(arnKey)),
 			Runtime: path.Join(ctx.ModulePath, "rdk-managed", startDir), Answers: path.Join(ctx.ModulePath, "handlers", t.Target), Express: isExpress(t.Attrs)}
 		for _, c := range waitingOf(t.Attrs) {
 			data.Waiting = append(data.Waiting, c)
-			if !slices.Contains(data.Types, c.Output) {
-				data.Types = append(data.Types, c.Output)
+			if c.Output.Schema != "" {
+				data.Schemas = path.Join(ctx.ModulePath, "rdk-managed", schema.SchemasDir)
+			} else if !slices.Contains(data.Types, c.Output.Type) {
+				data.Types = append(data.Types, c.Output.Type)
 			}
 		}
 		if err := emitGo(out.Shared, path.Join(clientsDir, t.Target, "client.go"), "client.go.tmpl", data); err != nil {

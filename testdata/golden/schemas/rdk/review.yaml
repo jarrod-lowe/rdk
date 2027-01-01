@@ -1,0 +1,7 @@
+kind: queue
+name: review
+description: Orders that wait for a person
+connections:
+  events: [{ events: [order-needs-review] }]
+  warehouse:
+    - schemas: [order-to-review]

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/openapi"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // check looks at the value of a field. Nil is for one that is right whatever it says, or that something else
@@ -38,7 +39,7 @@ var (
 
 var types = map[string]stateType{
 	"Task": {
-		both: with(handling, map[string]check{"HeartbeatSeconds": secondsOr, "Resource": text, "TimeoutSeconds": secondsOr, functionWord: nil, connectionWord: nil, eventWord: nil, inputWord: nil, outputWord: nil}),
+		both: with(handling, map[string]check{"HeartbeatSeconds": secondsOr, "Resource": text, "TimeoutSeconds": secondsOr, functionWord: nil, connectionWord: nil, eventWord: nil, inputWord: nil, outputWord: nil, inputWord + schemaEnd: nil, outputWord + schemaEnd: nil}),
 		data: map[string]check{"Arguments": nil},
 		path: with(resulting, map[string]check{"HeartbeatSecondsPath": path, "TimeoutSecondsPath": path}),
 	},
@@ -434,7 +435,8 @@ func processor(r *reader, at place) {
 }
 
 var (
-	goType = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]*$`)
+	goType     = regexp.MustCompile(`^[A-Z][A-Za-z0-9_]*$`)
+	schemaName = regexp.MustCompile(`^[a-z]([a-z0-9-]*[a-z0-9])?$`)
 	// resultField is a use of one field of a step's result.
 	resultField = regexp.MustCompile(`\$states\.result\.([A-Za-z_][A-Za-z0-9_]*)`)
 	// invokeFields is what AWS gives for a call of a function, in which Payload has what the function returned.
@@ -483,15 +485,13 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 	}
 	for _, t := range []struct {
 		word, about string
-		to          *string
+		to          *schema.TypeRef
 	}{{inputWord, "what the function gets", &c.Input}, {outputWord, "the step's result", &c.Output}} {
-		at := p.at(t.word)
-		switch {
-		case !at.there():
-			r.wrong(RuleFunction, place{p.node, at.path}, fmt.Sprintf("the step %q does not say the type of %s", name, t.about), "write "+t.word+": and the name of a Go type, such as EraseJob. rdk makes the type's file once, and it is yours")
-		default:
-			*t.to = r.goType(at)
+		ref, there := r.typeRef(p, t.word)
+		if !there {
+			r.wrong(RuleFunction, place{p.node, p.at(t.word).path}, fmt.Sprintf("the step %q does not say the type of %s", name, t.about), "write "+t.word+": and the name of a Go type, such as EraseJob. rdk makes the type's file once, and it is yours. Or write "+t.word+schemaEnd+": and the name of a schema")
 		}
+		*t.to = ref
 	}
 	if language == jsonpath {
 		r.wrong(RuleNotYet, function, "a step that calls a function has to be in JSONata, as rdk hands its input over in that", "write QueryLanguage: JSONata in this step; the others can stay as they are")
@@ -519,6 +519,26 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 	if !c.OwnRetry {
 		out["Retry"] = Retries{c.Function, c.Waits}
 	}
+}
+
+// typeRef is the type that a step names with a word, or the schema that it names with the other form of that. there says
+// whether it has either, right or wrong.
+func (r *reader) typeRef(p place, word string) (ref schema.TypeRef, there bool) {
+	typ, named := p.at(word), p.at(word+schemaEnd)
+	switch {
+	case typ.there() && named.there():
+		r.wrong(RuleFunction, named, "the step has both "+word+" and "+word+schemaEnd, "keep the one that is right")
+	case typ.there():
+		return schema.TypeRef{Type: r.goType(typ)}, true
+	case !named.there():
+		return schema.TypeRef{}, false
+	case named.node.Kind != openapi.Text || !schemaName.MatchString(named.node.Text):
+		r.wrong(RuleFunction, named, word+schemaEnd+" has to be the name of a schema", "write that of its file in "+schema.SchemasDir+"/, without .yaml, such as erase-job")
+	default:
+		r.schemas = append(r.schemas, schema.SchemaUse{Name: named.node.Text, Line: named.node.Line, Field: named.path})
+		return schema.TypeRef{Schema: named.node.Text}, true
+	}
+	return schema.TypeRef{}, true
 }
 
 // goType is a name of a type of the user's, or "" if it cannot be one.

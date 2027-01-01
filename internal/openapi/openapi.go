@@ -155,6 +155,8 @@ var authChecks = []string{string(AuthIAM), string(AuthToken), string(AuthOpen)}
 
 // Place is where something is in the document.
 type Place struct {
+	// File is for a schema with a file of its own, and empty for what is in the document itself.
+	File  string
 	Line  int
 	Field string
 }
@@ -315,6 +317,9 @@ type reader struct {
 	pool    *node            // the user pool of the first call that takes a login token
 	budget  int              // of schemas still to read
 	spent   bool             // the budget was used up, and that has been reported
+
+	// files are the tops of the schemas' own files, by name. They are nil for an OpenAPI document.
+	files map[string]*node
 }
 
 type finding struct {
@@ -330,13 +335,16 @@ func (r *reader) report(n *node, rule Rule, summary, hint string) {
 }
 
 func (r *reader) reportShape(n *node, summary string) {
-	r.add(n, RuleStructure, summary, "see the OpenAPI Specification for what can be here", true)
+	r.add(n, RuleStructure, summary, "see "+r.specification()+" for what can be here", true)
 }
 
 func (r *reader) add(n *node, rule Rule, summary, hint string, shape bool) {
 	p := Problem{Rule: rule, File: r.file, Field: n.path(), Summary: summary, Hint: hint}
 	if n != nil {
 		p.Line = n.line
+		if r.files != nil {
+			p.File = n.top().file
+		}
 	}
 	r.found = append(r.found, finding{p, n, shape})
 }
@@ -381,7 +389,7 @@ func (r *reader) read() *Document {
 }
 
 // place is n for the model.
-func place(n *node) Place { return Place{Line: n.line, Field: n.path()} }
+func place(n *node) Place { return Place{File: n.top().file, Line: n.line, Field: n.path()} }
 
 // text is the text of a field, or "".
 func (n *node) textOf(key string) string {

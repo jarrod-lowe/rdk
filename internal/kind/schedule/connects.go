@@ -157,9 +157,9 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 }
 
 const (
-	// placeholder is what a message can have in a text, and dueTime what AWS puts the time in the place of:
+	// Placeholder is what a message can have in a text, and dueTime what AWS puts the time in the place of:
 	// https://docs.aws.amazon.com/scheduler/latest/UserGuide/managing-schedule-context-attributes.html
-	placeholder = "${due_at}"
+	Placeholder = "${due_at}"
 	dueTime     = "<aws.scheduler.scheduled-time>"
 	// awsKeyword is how each of AWS's keywords starts.
 	awsKeyword = "<aws.scheduler."
@@ -174,7 +174,7 @@ var asText = strings.NewReplacer("${", "$${", "%{", "%%{")
 func (t target) input(schedule string) (string, error) {
 	v := t.message
 	if v == nil { // see scheduleruntime.Start
-		v = map[string]any{"schedule": schedule, "due_at": placeholder}
+		v = map[string]any{"schedule": schedule, "due_at": Placeholder}
 	}
 	// Not json.Marshal, which writes < in another way, and AWS would then not see its keyword. Terraform's
 	// jsonencode does the same, so the module gets the text.
@@ -191,7 +191,7 @@ func (t target) input(schedule string) (string, error) {
 func filled(v any) any {
 	switch v := v.(type) {
 	case string:
-		return strings.ReplaceAll(v, placeholder, dueTime)
+		return strings.ReplaceAll(v, Placeholder, dueTime)
 	case []any:
 		out := make([]any, len(v))
 		for i := range v {
@@ -244,14 +244,14 @@ func checkText(field string, v any) *schema.FieldError {
 	switch v := v.(type) {
 	case string:
 		for _, p := range anyPlaceholder.FindAllString(v, -1) {
-			if p != placeholder {
-				return wrong(fmt.Sprintf("has %q, and the only thing that a message can have filled in is %s", p, placeholder),
-					"use "+placeholder+", which is the time that the run was due, or write it without ${")
+			if p != Placeholder {
+				return wrong(fmt.Sprintf("has %q, and the only thing that a message can have filled in is %s", p, Placeholder),
+					"use "+Placeholder+", which is the time that the run was due, or write it without ${")
 			}
 		}
 		if hasKeyword(v) {
 			return wrong("has a text that starts as AWS's own keywords do, "+awsKeyword+", and AWS could put something else there",
-				"for the time that the run was due, write "+placeholder)
+				"for the time that the run was due, write "+Placeholder)
 		}
 	case []any:
 		for i, item := range v {
@@ -262,7 +262,7 @@ func checkText(field string, v any) *schema.FieldError {
 	case map[string]any:
 		for _, k := range slices.Sorted(maps.Keys(v)) {
 			if strings.Contains(k, "${") || hasKeyword(k) {
-				return wrong(fmt.Sprintf("has the name %q, and nothing is filled in in a name", k), "write the name as it is, and "+placeholder+" only in a value")
+				return wrong(fmt.Sprintf("has the name %q, and nothing is filled in in a name", k), "write the name as it is, and "+Placeholder+" only in a value")
 			}
 			if fe := checkText(field+"."+k, v[k]); fe != nil {
 				return fe

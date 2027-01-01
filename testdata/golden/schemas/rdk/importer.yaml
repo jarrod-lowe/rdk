@@ -1,0 +1,8 @@
+kind: terraform
+name: importer
+description: Another system's notes and old emails
+outputs:
+  rule_arn: { description: What calls the function }
+connections:
+  note-keeper: [{ profile: invoke, service: events.amazonaws.com, source: rule_arn }]
+  work: [{ profile: send, schemas: [remove-job] }]

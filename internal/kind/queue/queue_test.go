@@ -236,8 +236,22 @@ func TestCallsFunctions(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("%+v", got)
 	}
-	if u := got[0]; u.Function != "worker" || !u.Shared || u.Message != "IndexJob" || u.Method != "IndexMail" || u.Field != "connections.worker" || u.MessageField != "connections.worker[0].message" || u.Tells != "for_function" || u.MaxTimeoutSeconds != 0 {
+	if u := got[0]; u.Function != "worker" || !u.Shared || u.Message.Type != "IndexJob" || u.Method != "IndexMail" || u.Field != "connections.worker" || u.MessageField != "connections.worker[0].message" || u.Tells != "for_function" || u.MaxTimeoutSeconds != 0 {
 		t.Errorf("%+v", u)
+	}
+}
+
+// The function is told of a queue once, so several schemas don't make that longer.
+func TestSeveralSchemasTellTheFunctionOnce(t *testing.T) {
+	bytes := func(names ...string) int {
+		total := 0
+		for _, u := range New().CallsFunctions(handled(map[string]any{schema.SchemasField: names})) {
+			total += u.TellsBytes
+		}
+		return total
+	}
+	if one, three := bytes("a"), bytes("a", "b", "c"); one == 0 || one != three {
+		t.Errorf("one schema takes %d bytes, and three take %d", one, three)
 	}
 }
 
@@ -249,13 +263,14 @@ func TestTheOfferToASchedule(t *testing.T) {
 	if err := o.Validate(); err != nil {
 		t.Error(err)
 	}
-	if len(o.Settings) != 1 || o.Settings[0].Name != "message" || !o.Settings[0].Required || o.Settings[0].Type != schema.FreeType {
+	if len(o.Settings) != 2 || o.Settings[1].Name != "schemas" || o.Settings[1].MaxItems != 1 || o.Settings[0].Name != "message" || !o.Settings[0].Required || o.Settings[0].Type != schema.FreeType {
 		t.Errorf("%+v", o.Settings)
 	}
 	if !slices.Contains(o.Requires, offer.SendsMessage) {
 		t.Error("it is for others too")
 	}
-	if all := New().Offers(); len(all) != 2 || !reflect.DeepEqual(all[1], New().Offer()) || all[1].Settings[0].Name != "profile" {
+	if all := New().Offers(); len(all) != 3 || !reflect.DeepEqual(all[2], New().Offer()) || all[2].Settings[0].Name != "profile" || all[2].Settings[1].Name != "schemas" ||
+		len(all[1].Settings) != 1 || !slices.Contains(all[1].Requires, offer.CallsFunctions) {
 		t.Errorf("%+v", all)
 	}
 	settings := map[string]any{"message": map[string]any{"task": "sweep"}}

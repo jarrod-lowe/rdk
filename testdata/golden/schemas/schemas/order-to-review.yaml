@@ -1,0 +1,7 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: An order that a person should look at
+type: object
+required: [type, orderId]
+properties:
+  type: { const: order-needs-review }
+  orderId: { type: string }

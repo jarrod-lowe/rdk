@@ -57,8 +57,8 @@ type Call struct {
 	// Step is the step's name, and Method that of the function's method for it.
 	Step, Method string
 	Function     string
-	// Input and Output are the user's types for what the function gets, and for the step's result.
-	Input, Output string
+	// Input and Output are the user's types for what the function gets, and for the step's result, or the project's schemas.
+	Input, Output schema.TypeRef
 	// Waits says that someone else gives the result later, with a token.
 	Waits bool
 	// OwnRetry says that the step has a Retry of its own, so the connection's waits are not for it.
@@ -75,6 +75,8 @@ type Machine struct {
 	// Calls are the steps that call functions, and Directs those that use something else of AWS, in the file's order.
 	Calls   []Call
 	Directs []Direct
+	// Schemas is each place where a step names a schema, in the file's order.
+	Schemas []schema.SchemaUse
 }
 
 // FunctionARN is in a Definition where AWS wants the ARN of this function.
@@ -96,9 +98,11 @@ const (
 	jsonata  = "JSONata"
 	jsonpath = "JSONPath"
 
-	functionWord   = "x-rdk-function"
-	inputWord      = "x-rdk-input"
-	outputWord     = "x-rdk-output"
+	functionWord = "x-rdk-function"
+	inputWord    = "x-rdk-input"
+	outputWord   = "x-rdk-output"
+	// schemaEnd is how each of the two ends that names a schema in place of a type.
+	schemaEnd      = "-schema"
 	connectionWord = "x-rdk-connection"
 	eventWord      = "x-rdk-event"
 	ourWords       = "x-rdk-"
@@ -141,7 +145,7 @@ func Parse(raw []byte, file, name string, express bool) (Machine, []Problem) {
 	if _, has := definition["QueryLanguage"]; !has {
 		definition["QueryLanguage"] = jsonata
 	}
-	return Machine{definition, r.calls, r.directs}, nil
+	return Machine{definition, r.calls, r.directs, r.schemas}, nil
 }
 
 // place is a node and where it is.
@@ -170,6 +174,7 @@ type reader struct {
 	names    map[string]int // the line of each step, by its name
 	calls    []Call
 	directs  []Direct
+	schemas  []schema.SchemaUse
 	problems []Problem
 	language string // of the whole file
 }
@@ -318,7 +323,7 @@ func (r *reader) elsewhere(name string) bool { _, there := r.names[name]; return
 // unknown reports a field that AWS does not have there.
 func (r *reader) unknown(at place, key, where string, fields map[string]check) {
 	if strings.HasPrefix(key, ourWords) {
-		r.wrong(RuleFunction, at, fmt.Sprintf("%s has no meaning here", key), "rdk's words are "+functionWord+", "+connectionWord+", "+eventWord+", "+inputWord+" and "+outputWord+", and all belong to a step with Type: Task")
+		r.wrong(RuleFunction, at, fmt.Sprintf("%s has no meaning here", key), "rdk's words are "+functionWord+", "+connectionWord+", "+eventWord+", "+inputWord+" and "+outputWord+", and the last two with "+schemaEnd+"; and all belong to a step with Type: Task")
 		return
 	}
 	hint := "it can have " + strings.Join(sortedKeys(fields), ", ")
