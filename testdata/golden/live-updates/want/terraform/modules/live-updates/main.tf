@@ -87,8 +87,9 @@ resource "aws_iam_role" "this" {
 
 data "aws_iam_policy_document" "call" {
   statement {
-    actions   = ["lambda:InvokeFunction"]
-    resources = [var.function_arn]
+    actions = ["lambda:InvokeFunction"]
+    # Without live too, so that nobody is refused while a project from before functions had versions is upgraded (DD-83).
+    resources = [var.function_arn, trimsuffix(var.function_arn, ":live")]
   }
 }
 

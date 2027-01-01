@@ -63,8 +63,9 @@ data "aws_iam_policy_document" "start" {
   dynamic "statement" {
     for_each = length(var.function_arns) > 0 ? [1] : []
     content {
-      actions   = ["lambda:InvokeFunction"]
-      resources = values(var.function_arns)
+      actions = ["lambda:InvokeFunction"]
+      # Without live too, so that no run is refused while a project from before functions had versions is upgraded (DD-83).
+      resources = flatten([for arn in values(var.function_arns) : [arn, trimsuffix(arn, ":live")]])
     }
   }
 

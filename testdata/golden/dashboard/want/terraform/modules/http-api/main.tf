@@ -106,6 +106,10 @@ resource "aws_apigatewayv2_integration" "this" {
   integration_uri        = each.value
   payload_format_version = "2.0"
 
+  # So the API may already call what this leads to. And when the permission is replaced, the old one goes only after
+  # this has changed.
+  depends_on = [aws_lambda_permission.this]
+
   # AWS refuses to delete one that a route still goes to. So when a function is taken out, its
   # routes change first.
   lifecycle {
@@ -175,9 +179,12 @@ resource "aws_lambda_permission" "this" {
   # before the one that it replaces goes.
   statement_id_prefix = "rdk-api-"
   action              = "lambda:InvokeFunction"
-  function_name       = each.value
-  principal           = "apigateway.amazonaws.com"
-  source_arn          = "${aws_apigatewayv2_api.this.execution_arn}/*"
+  # Apart, as the provider reads them back so: with both in the name, each apply would replace it. A permission for the
+  # function alone is none for live.
+  function_name = trimsuffix(each.value, ":live")
+  qualifier     = "live"
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*"
 
   lifecycle {
     create_before_destroy = true

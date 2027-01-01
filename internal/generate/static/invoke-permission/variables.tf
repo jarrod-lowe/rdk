@@ -5,7 +5,7 @@ variable "consumer" {
 
 variable "function_arn" {
   type        = string
-  description = "ARN of the function that the service may call."
+  description = "ARN of the function that the service may call, with the name live at its end."
 }
 
 variable "service" {

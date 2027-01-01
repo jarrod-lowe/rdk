@@ -20,7 +20,7 @@ mock_provider "aws" {}
 
 variables {
   consumer     = "on-upload"
-  function_arn = "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-api"
+  function_arn = "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-api:live"
   service      = "s3.amazonaws.com"
   source_arn   = "arn:aws:s3:::demo-dev-photos"
 }
@@ -31,7 +31,7 @@ run "with_an_account" {
   }
   assert {
     condition = (aws_lambda_permission.this.statement_id_prefix == "rdk-on-upload-" && aws_lambda_permission.this.action == "lambda:InvokeFunction" &&
-      aws_lambda_permission.this.principal == "s3.amazonaws.com" && aws_lambda_permission.this.function_name == var.function_arn &&
+      aws_lambda_permission.this.principal == "s3.amazonaws.com" && aws_lambda_permission.this.function_name == "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-api" && aws_lambda_permission.this.qualifier == "live" &&
       aws_lambda_permission.this.source_arn == var.source_arn && aws_lambda_permission.this.source_account == "123456789012")
     error_message = "the permission is not what was asked for"
   }

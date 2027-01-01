@@ -329,7 +329,7 @@ func TestAStoppedQueueStaysStopped(t *testing.T) {
 	if err := os.CopyFS(filepath.Join(root, "pipeline"), os.DirFS("internal/pipeline/static/scripts")); err != nil {
 		t.Fatal(err)
 	}
-	const handled = `, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60`
+	handled := `, "function_arn": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-worker", "function_role_name": "demo-dev-worker", "function_timeout_seconds": 60`
 	write := func(definition, name, inputs string) {
 		t.Helper()
 		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
@@ -389,10 +389,13 @@ func TestAStoppedQueueStaysStopped(t *testing.T) {
 	const stopped = "he queue `jobs` is stopped: its trigger is switched off in AWS. "
 	comment("off", "No changes.", stopped+"This deployment leaves it so.")
 
+	// The function gets versions in the same deployment, and the trigger is changed in place, not made again.
+	before := len(fake.mappings)
+	handled = strings.Replace(handled, "demo-dev-worker\"", "demo-dev-worker:live\"", 1)
 	write("jobs", "demo-dev-jobs", handled+`, "max_concurrent": 9`)
 	comment("off, and another change", "1 to change", stopped+"This deployment leaves it so.")
 	_, calls := terraform("apply", "-input=false", "-no-color", "-auto-approve")
-	if got := strings.Join(calls, "\n"); !strings.Contains(got, `"MaximumConcurrency":9`) || strings.Contains(got, `"Enabled"`) || state() != "Disabled" {
+	if got := strings.Join(calls, "\n"); !strings.Contains(got, `"MaximumConcurrency":9`) || !strings.Contains(got, `demo-dev-worker:live"`) || strings.Contains(got, "CreateEventSourceMapping") || len(fake.mappings) != before || strings.Contains(got, `"Enabled"`) || state() != "Disabled" {
 		t.Errorf("the trigger is %v after %s", state(), got)
 	}
 

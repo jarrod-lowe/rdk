@@ -67,7 +67,7 @@ func (f *fakeLambda) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if account := in["SourceAccount"]; account != "" {
 			condition["StringEquals"] = map[string]string{"AWS:SourceAccount": account}
 		}
-		s := map[string]any{"Sid": in["StatementId"], "Effect": "Allow", "Action": in["Action"], "Resource": permissionFunction,
+		s := map[string]any{"Sid": in["StatementId"], "Effect": "Allow", "Action": in["Action"], "Resource": permissionFunction + ":" + r.URL.Query().Get("Qualifier"),
 			"Principal": map[string]string{"Service": in["Principal"]}, "Condition": condition}
 		f.statements[in["StatementId"]] = s
 		f.added++
@@ -127,7 +127,7 @@ resource "terraform_data" "source" {
 module "permission" {
   source       = "./permission"
   consumer       = "cron"
-  function_arn   = "` + permissionFunction + `"
+  function_arn   = "` + permissionFunction + `:live"
   service        = var.service
   source_account = var.account
   source_arn     = terraform_data.source.output == "null" ? null : terraform_data.source.output

@@ -233,8 +233,10 @@ func TestLiveUpdatesThroughTheirChanges(t *testing.T) {
 		summary                string
 	}{
 		{"new", "may-listen", "apply", []string{"CreateRole demo-dev-live/", "PutRolePolicy demo-dev-live/call-demo-dev-live", "POST apis/api1/datasources ", "POST apis/api1/channelNamespaces "}, "6 added, 0 changed, 0 destroyed"},
-		{"another function", "gate", "apply", []string{"PutRolePolicy demo-dev-live/", "POST apis/api1/datasources/demo_dev_live "}, "0 added, 2 changed, 0 destroyed"},
-		{"gone", "gate", "destroy", []string{"DELETE apis/api1/channelNamespaces/demo-dev-live", "DELETE apis/api1/datasources/demo_dev_live", "DeleteRolePolicy", "DeleteRole "}, "6 destroyed"},
+		// The role may call live before AppSync is told to, and the bare function for as long as it is not.
+		{"the function gets versions", "may-listen:live", "apply", []string{"PutRolePolicy demo-dev-live/", "POST apis/api1/datasources/demo_dev_live "}, "0 added, 2 changed, 0 destroyed"},
+		{"another function", "gate:live", "apply", []string{"PutRolePolicy demo-dev-live/", "POST apis/api1/datasources/demo_dev_live "}, "0 added, 2 changed, 0 destroyed"},
+		{"gone", "gate:live", "destroy", []string{"DELETE apis/api1/channelNamespaces/demo-dev-live", "DELETE apis/api1/datasources/demo_dev_live", "DeleteRolePolicy", "DeleteRole "}, "6 destroyed"},
 	} {
 		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},

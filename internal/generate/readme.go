@@ -837,7 +837,7 @@ func bootstrapSection(envs []naming.Environment, permissions bool) string {
 // deploySection says how to deploy each environment by hand. The build step
 // is described once, in the static text above. Empty when there are no
 // environments, since there is nothing to deploy to.
-func deploySection(envs []naming.Environment, testLoginPools []string, zones bool, published []schema.PublishedApp, hasDashboard bool) string {
+func deploySection(envs []naming.Environment, testLoginPools, functions []string, zones bool, published []schema.PublishedApp, hasDashboard bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -911,6 +911,9 @@ func deploySection(envs []naming.Environment, testLoginPools []string, zones boo
 		files += " \\\n  \"-var-file=$settings/app_settings.tfvars.json\""
 		first = "../pipeline/app-settings.sh \"$env\" \"$settings\" && "
 	}
+	if len(functions) > 0 {
+		first += "../pipeline/versions.sh \"$env\" --publish && "
+	}
 	if hasDashboard {
 		b.WriteString("plans=$(mktemp -d)\n")
 		b.WriteString(first + "terraform plan \"-out=$plans/plan\" " + files + " &&\n")
@@ -932,12 +935,21 @@ func deploySection(envs []naming.Environment, testLoginPools []string, zones boo
 		b.WriteString("Terraform would replace it. The plan is made for that check, and can hold sensitive values, so it is\n")
 		b.WriteString("deleted at the end. Terraform then makes another, and asks before it applies that one.\n\n")
 	}
+	if len(functions) > 0 {
+		b.WriteString("`versions.sh` makes the version of a function that an earlier deployment left out, if it stopped\n")
+		b.WriteString("halfway. It is before the plan, as Terraform has to see the version. Nothing is made otherwise.\n\n")
+	}
 	b.WriteString("When it is done, go back to where you were:\n\n```sh\ncd -\n```\n")
 	if len(testLoginPools) > 0 {
 		b.WriteString("\nThen replace the first secret of each new test login, which is in Terraform's state until you\n")
 		b.WriteString("do. The pipeline does this after every deployment. It changes nothing if there is none to\n")
 		b.WriteString("replace, so run it after an apply that failed too:\n\n")
 		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/replace-secrets.sh\" \"$env\"\n```\n")
+	}
+	if len(functions) > 0 {
+		b.WriteString("\nThen delete the old versions of your functions, as the pipeline does, or leave that to its next\n")
+		b.WriteString("deployment:\n\n")
+		b.WriteString("```sh\n\"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh\" \"$env\"\n```\n")
 	}
 	if len(published) > 0 {
 		b.WriteString("\nThen build the web apps and publish them, as the pipeline does. Leave this out if the apply\n")

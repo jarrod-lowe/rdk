@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # apply.sh <environment>: applies one environment with the S3 backend. First it gets the settings
-# of the web apps, and checks them (app-settings.sh). It saves a plan,
+# of the web apps, and checks them (app-settings.sh), and makes each version of a function that an earlier
+# apply left out (versions.sh). It saves a plan,
 # checks it (check-records.sh, check-dashboards.sh and check-deletions.sh), and applies that same plan. Then it replaces the first
-# secrets of the test logins that Terraform made (replace-secrets.sh), publishes the web
+# secrets of the test logins that Terraform made (replace-secrets.sh), deletes old versions of functions (versions.sh), publishes the web
 # apps that have a bucket, with those same settings (publish.sh), and warns about each secret
 # that nobody has given a value yet (check-secrets.sh).
 # If there are tests of the deployment (deploy-tests.sh, browser-tests.sh), it saves what they need,
@@ -37,6 +38,9 @@ trap 'rm -rf -- "$plan" "$plan_json" "$settings"' EXIT
 "$here/app-settings.sh" "$name" "$settings"
 var_files=("-var-file=environments/$name.tfvars.json" "-var-file=$deployment_vars")
 if [ -f "$settings/app_settings.tfvars.json" ]; then var_files+=("-var-file=$settings/app_settings.tfvars.json"); fi
+
+# Before the plan, which then sees the version and moves live to it.
+"$here/versions.sh" "$name" --publish
 
 # The bucket and region are the deployment's own: each is one argument, never
 # joined into a string that is split or evaluated.
@@ -86,6 +90,8 @@ run_terraform -chdir="$tf" apply -input=false -no-color -auto-approve -lock-time
 replaced=0
 "$here/replace-secrets.sh" "$name" || replaced=$?
 [ "$applied" -eq 0 ] || exit "$applied"
+# The deployment is done, whatever comes of this.
+"$here/versions.sh" "$name" || true
 # Not if Terraform failed: the new app may need what is not there yet.
 "$here/publish.sh" "$name" --settings "$settings"
 [ "$replaced" -eq 0 ] || exit "$replaced"

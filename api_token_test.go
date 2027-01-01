@@ -227,7 +227,7 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 		files[name] = string(b)
 	}
 	// The permissions, the log and the stage have no part in the order.
-	routes, _, found := strings.Cut(files["main.tf"], "# This API may call the function")
+	routes, _, found := strings.Cut(strings.Replace(files["main.tf"], "  depends_on = [aws_lambda_permission.this]\n", "", 1), "# This API may call the function")
 	if !found {
 		t.Fatal("the module's routes do not end where they did")
 	}

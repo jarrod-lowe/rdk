@@ -244,7 +244,10 @@ func changedFiles(prefix string, before, after map[string]string) []string {
 // acceptedChanges are problems, as the test prints them, that the next release has on
 // purpose, or that change nothing in AWS, each with the reason. The release notes must
 // say the first. Empty it after a release.
-var acceptedChanges = map[string]string{}
+var acceptedChanges = map[string]string{
+	`terraform/modules/http-api: aws_lambda_permission.this function_name was "each.value" and is "trimsuffix(each.value, \":live\")": Terraform may replace it`:                      "the API calls live, and the new permission comes before the old one goes",
+	`terraform/modules/invoke-permission: aws_lambda_permission.this function_name was "var.function_arn" and is "trimsuffix(var.function_arn, \":live\")": Terraform may replace it`: "what a project's own module makes calls live, and for a moment neither address may be called",
+}
 
 // replacements says what in one generated tree would make Terraform lose or replace
 // something that an earlier one deployed.

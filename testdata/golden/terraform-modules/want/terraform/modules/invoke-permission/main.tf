@@ -24,8 +24,11 @@ resource "aws_lambda_permission" "this" {
   # refuses a second statement with the same id. An id has at most 100 characters.
   statement_id_prefix = "rdk-${var.consumer}-"
   action              = "lambda:InvokeFunction"
-  function_name       = var.function_arn
-  principal           = var.service
+  # Apart, as the provider reads them back so: with both in the name, each apply would replace it. A permission for the
+  # function alone is none for live, the name that function_arn ends with.
+  function_name = trimsuffix(var.function_arn, ":live")
+  qualifier     = "live"
+  principal     = var.service
 
   # The preconditions below refuse an unsafe source. The other ARN is the source of
   # nothing, and is never applied. It is there because the provider refuses a
