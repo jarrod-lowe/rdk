@@ -4260,6 +4260,6 @@ from DD-22, which made the first three.
 
 **Residual risk / still open.**
 
-- **It has not been tried in AWS yet.** CloudFormation changes the policies that are there before it attaches the new ones to the apply role, so that role may be refused some reading for a moment during the update. The release note says to run it while no
-  deployment is running.
+- **Both roles are refused some things for a moment during the update** (measured on 2027-01-01). CloudFormation shortened the older policies first, and changed the roles up to 19 seconds later. In that time the roles were refused some
+  reading, and the apply role a change of an API. Before the update, half a minute after it began, and at the end, every answer was as it should be. So the release note says to run it while nothing deploys or plans.
 - **The descriptions of the two policies can never change,** as with the others (DD-22), so they are broad.
