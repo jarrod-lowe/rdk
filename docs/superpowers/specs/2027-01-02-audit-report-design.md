@@ -259,9 +259,9 @@ Two pull requests:
 
 ## Testing
 
-Tests cover each bypass, each answer, and the policy's order. Nothing has been tried against a real address yet.
+Tests cover each bypass, each answer, and the policy's order.
 
-The second pull request needs a live test on GitHub, as only GitHub can sign the token. A small receiver in the Sandbox account would allow, refuse and stay silent in turn. It also shows whether AWS's API Gateway accepts GitHub's token. AWS says that it takes [RSA-signed tokens with a matching issuer and audience](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html), and [requests of up to 10 MB](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html). I will ask for approval with a price before that test.
+Only GitHub can sign the token, so the second pull request had a live test there. Beforehand, AWS's documents said that API Gateway takes [RSA-signed tokens with a matching issuer and audience](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html), and [requests of up to 10 MB](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html).
 
 ### The live test
 
