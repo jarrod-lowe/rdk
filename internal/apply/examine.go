@@ -125,6 +125,7 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 	all = append(all, sds...)
 	classes, clds := classification.Resolve(defs)
 	clds = append(clds, classes.Connections(defs, graph)...)
+	clds = append(clds, classes.Schemas(defs, graph, set)...)
 	clds = append(clds, classes.Handling(defs, given, deps)...)
 	clds = append(clds, classes.Keys(defs)...)
 	all = append(all, clds...)

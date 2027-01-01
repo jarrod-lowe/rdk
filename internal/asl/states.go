@@ -535,7 +535,7 @@ func (r *reader) typeRef(p place, word string) (ref schema.TypeRef, there bool) 
 	case named.node.Kind != openapi.Text || !schemaName.MatchString(named.node.Text):
 		r.wrong(RuleFunction, named, word+schemaEnd+" has to be the name of a schema", "write that of its file in "+schema.SchemasDir+"/, without .yaml, such as erase-job")
 	default:
-		r.schemas = append(r.schemas, schema.SchemaUse{Name: named.node.Text, Line: named.node.Line, Field: named.path})
+		r.schemas = append(r.schemas, schema.SchemaUse{Name: named.node.Text, Line: named.node.Line, Field: named.path, Function: p.at(functionWord).node.Text, Back: word == outputWord})
 		return schema.TypeRef{Schema: named.node.Text}, true
 	}
 	return schema.TypeRef{}, true

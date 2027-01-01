@@ -168,6 +168,24 @@ func (s Set) GoFiles() map[string][]byte { return s.files }
 // Raw is the files of the schemas, as they are written, by their paths.
 func (s Set) Raw() map[string][]byte { return s.raw }
 
+// Classes is the data classifications that some schemas say they have, and what is in them, or those of every schema without
+// names.
+func (s Set) Classes(names ...string) openapi.Classes {
+	if len(names) == 0 {
+		names = s.Names()
+	}
+	var of []*openapi.Schema
+	for _, name := range names {
+		if s.Has(name) {
+			of = append(of, s.doc.Schemas[name])
+		}
+	}
+	if len(of) == 0 {
+		return nil
+	}
+	return s.doc.ClassesIn(of...)
+}
+
 // CanBeNull reports whether null fits the schema as a whole.
 func (s Set) CanBeNull(name string) bool {
 	if !s.Has(name) {

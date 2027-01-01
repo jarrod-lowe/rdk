@@ -24,6 +24,10 @@ type SchemaUse struct {
 	File  string
 	Line  int
 	Field string
+	// Function is what gets or gives the data here, if the definition has a connection to that. Back says that the data is what
+	// a function answers.
+	Function string
+	Back     bool
 }
 
 // Go is the type as code writes it: as it is in the package with its name, which is "" inside that, or that of a schema.

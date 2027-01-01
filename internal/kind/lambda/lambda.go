@@ -278,7 +278,7 @@ func (Kind) SchemasNamed(attrs map[string]any) []schema.SchemaUse {
 	var out []schema.SchemaUse
 	for _, field := range []string{"input", "output"} {
 		if ref, _ := attrs[field].(schema.TypeRef); ref.Schema != "" {
-			out = append(out, schema.SchemaUse{Name: ref.Schema, Field: field})
+			out = append(out, schema.SchemaUse{Name: ref.Schema, Field: field, Back: field == "output"})
 		}
 	}
 	return out
