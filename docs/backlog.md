@@ -1021,8 +1021,8 @@ data goes. The code that rdk makes for a function, for levels and sampling. The 
 ## B57: A second permissions boundary
 
 **Why.** Every role that rdk's modules make has the same permissions boundary (DD-22), and a role can have only one. So the boundary cannot be divided over several policies, as the deploy roles' permissions were (DD-81). It
-has 5,153 of IAM's 6,144 characters, so 991 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own
-(DD-84) took 91 of it.
+has 5,223 of IAM's 6,144 characters, so 921 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own
+(DD-84) took 91 of it, and the stage for new code (DD-86) 70.
 
 **What it does.** Roles that are not a function's get a boundary of their own. Those are the roles with which an AWS service does something for a project, such as EventBridge delivering to a queue, its Scheduler
 starting a function, AppSync asking one, or a step function calling its steps. Each of the two boundaries then leaves out what only the other's roles need.

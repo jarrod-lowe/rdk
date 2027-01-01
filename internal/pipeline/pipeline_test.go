@@ -643,7 +643,7 @@ func TestComposedActions(t *testing.T) {
 		t.Helper()
 		var got []string
 		for _, s := range load(name).Runs.Steps {
-			for _, w := range slices.Compact(slices.Clone(want)) {
+			for _, w := range slices.Compact(slices.Sorted(slices.Values(want))) {
 				if strings.Contains(s.Uses, w) || strings.Contains(s.Run, w) {
 					got = append(got, w)
 				}
@@ -654,7 +654,7 @@ func TestComposedActions(t *testing.T) {
 		}
 	}
 	order("plan", []string{"configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-plan", "plan.sh", "plan-comment.sh"})
-	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "upload-artifact", "upload-artifact", "post-apply"})
+	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "configure-aws-credentials", "upload-artifact", "upload-artifact", "post-apply"})
 	order("deploy-tests", []string{"setup-go", "download-artifact", "deploy-tests.sh"})
 	order("browser-tests", []string{"download-artifact", "browser-login/go.mod", "setup-go", "browser-tests.sh"})
 	order("build", []string{"pre-build", "build.sh", "post-build", "upload-artifact"})
