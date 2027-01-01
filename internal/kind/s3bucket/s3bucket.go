@@ -57,7 +57,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "What this bucket is for. It is also the bucket's Purpose tag, where a character that S3 does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Static assets for the public site"},
 			schema.DataClassificationField(),
-			{Name: accountLocalField, Type: schema.BoolType, Default: true,
+			{Name: accountLocalField, Type: schema.BoolType, LessSafe: schema.LessSafeIf("account-local-off", false), Default: true,
 				Description: "Whether the bucket's name is reserved for this AWS account and region " +
 					"(S3's account regional namespace), so that no other account can ever take it. " +
 					"The name then ends -<account>-<region>-an. Default true. Set it to false for a name " +
@@ -66,7 +66,7 @@ func (Kind) Schema() schema.Kind {
 					"bucket is deleted and a new one created. If the bucket holds any objects, old versions " +
 					"included, S3 refuses to delete it and the apply fails; objects are never moved or deleted.",
 				Example: "false"},
-			{Name: versionsField, Type: schema.BoolType, OwnDefault: defaultVersions,
+			{Name: versionsField, Type: schema.BoolType, LessSafe: schema.LessSafeIf("versions-off", false), OwnDefault: defaultVersions,
 				Description: "Whether the bucket keeps the old version of a file that is replaced or deleted. Default true. " +
 					"Set to false on a bucket that had versions, it only pauses them, as S3 has no way back: those already kept are still removed on time. S3 refuses it for a bucket that has or had a lock.",
 				Example: "false"},
@@ -248,14 +248,14 @@ func (Kind) Offer() offer.Offer {
 		Requires:    []offer.Capability{offer.Principal},
 		Several:     true,
 		Settings: []schema.Field{
-			{Name: ProfileSetting, Type: schema.StringType,
+			{Name: ProfileSetting, Type: schema.StringType, LessSafe: schema.NoneLessSafe,
 				Choices: []string{ProfileReadOnly, profileAddOnly, profileWriteOnly, profileReadWrite},
 				Default: profileReadWrite,
 				Description: "What the consumer may do: read-only (get and list objects), add-only (put new objects, and never replace or delete one: " +
 					"each upload must have the header If-None-Match: *), write-only (put, delete and abort multipart uploads) " +
 					"or read-write (read-only and write-only). Default read-write.",
 				Example: "read-only"},
-			{Name: folderSetting, Type: schema.StringType, Pattern: folderPattern, PatternHint: folderHint, MaxLen: maxFolder, InLimit: true,
+			{Name: folderSetting, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Pattern: folderPattern, PatternHint: folderHint, MaxLen: maxFolder, InLimit: true,
 				Description: "The folder that the profile is for: mail is for mail/ and not for mailbox/. Without it the profile is for the whole bucket.",
 				Example:     "mail"},
 		},

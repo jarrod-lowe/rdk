@@ -22,7 +22,7 @@ var maxBackupDays = 35
 
 // backup is what an entry under `backup` in a policy can set.
 var backup = []schema.Field{
-	{Name: "days", Type: schema.IntType, Min: &one, Max: &maxBackupDays, Words: []string{noBackups}, RdkDefault: defaultBackupDays,
+	{Name: "days", Type: schema.IntType, LessSafe: schema.LessSafeIf("backups-off", noBackups), Min: &one, Max: &maxBackupDays, Words: []string{noBackups}, RdkDefault: defaultBackupDays,
 		Description: "How many days back an administrator can restore the table to, 1 to 35, or none, for no backups. AWS charges by the size of the table, and the same for any number of days. " +
 			"Fewer days, or none, drops the older history at once.",
 		Example: "35"},

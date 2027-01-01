@@ -48,7 +48,7 @@ func HeardSettings(connection []schema.Field) []schema.Field {
 			Item:        &schema.Field{Type: schema.IdentifierType, MaxLen: maxName, Description: "The name of an event that a table sends to the bus.", Example: "order-placed"},
 			Description: "The names of the events that the queue gets. A table of this project has to send each of them to the bus.",
 			Example:     "[order-placed]"},
-		{Name: filterField, Type: schema.FreeType,
+		{Name: filterField, Type: schema.FreeType, LessSafe: schema.NoneLessSafe,
 			Description: "Tests of what is in the event, as reshape wrote it. Every field that is listed has to pass, and has a list where one test is enough: " +
 				"a value, or starts_with, ends_with, not, has_item, exists, above, at_least, below or at_most. AWS does them, and takes 4,096 bytes in all. A number over 9,007,199,254,740,992, or with more than about 16 digits, passes no number test: test it in the table's refine. Default: every event with one of the names.",
 			Example: "{ total: [{ above: 200 }] }"},

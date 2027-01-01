@@ -97,11 +97,11 @@ func (Kind) Schema() schema.Kind {
 				Description: fmt.Sprintf("How often AWS replaces the key's material, by a name that a policy of yours defines. The default is a policy's, or every %d days. What was encrypted before can still be read.", defaultRotation),
 				Example:     "yearly",
 				Entry: []schema.Field{
-					{Name: rotateEvery, Type: schema.IntType, Min: &minRotation, Max: &maxRotation, Words: []string{never}, RdkDefault: defaultRotation,
+					{Name: rotateEvery, Type: schema.IntType, LessSafe: schema.LessSafeIf("key-rotation-off", never), Min: &minRotation, Max: &maxRotation, Words: []string{never}, RdkDefault: defaultRotation,
 						Description: fmt.Sprintf("How many days there are between two rotations, %d to %d, or never.", minRotation, maxRotation),
 						Example:     "365"},
 				}},
-			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
+			{Name: protectionField, Type: schema.BoolType, LessSafe: schema.LessSafeIf("deletion-protection-off", false), RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the key is refused. Default true. To delete a key, set this to false and deploy, and then remove the definition and deploy again. " +
 					"AWS waits 30 more days, in which an administrator can cancel. After that, whatever the key encrypted is lost for good, backups too.",
 				Example: "false"},

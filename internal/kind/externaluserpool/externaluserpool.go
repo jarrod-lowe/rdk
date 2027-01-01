@@ -69,7 +69,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: projectField, Type: schema.IdentifierType, Link: schema.LinkNone, Required: true,
 				Description: "The other project's name, as in its rdk/config.yaml.",
 				Example:     "acme-core"},
-			{Name: addressField, Type: schema.StringType, Required: true, Pattern: naming.FlatPattern, PatternHint: "lowercase letters and digits, in words joined by single dashes",
+			{Name: addressField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true, Pattern: naming.FlatPattern, PatternHint: "lowercase letters and digits, in words joined by single dashes",
 				Description: "The name that the other project publishes the pool under, in its published-addresses.",
 				Example:     "login"},
 		},
@@ -126,7 +126,7 @@ func (Kind) Offer() offer.Offer {
 		Description: "A login for tests in a browser, as a user-pool gives it. No secret is kept: each run of the tests makes one, gets a token with it, and deletes it. For what else an app needs of the pool, use an external-addresses.",
 		Requires:    []offer.Capability{offer.KeyValue, offer.Principal, offer.TestLogin},
 		Settings: []schema.Field{
-			{Name: userpool.LoginSetting, Type: schema.StringType, Required: true, MaxLen: userpool.MaxTestLoginName,
+			{Name: userpool.LoginSetting, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true, MaxLen: userpool.MaxTestLoginName,
 				Pattern: naming.FlatPattern, PatternHint: "the name of one of the pool's test_logins",
 				Description: "The login, by its name in the test_logins of the other project's pool.", Example: "web"},
 		},

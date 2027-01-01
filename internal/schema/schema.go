@@ -289,6 +289,10 @@ type Field struct {
 	// definition, and whether data goes between the two (DD-78). A test over the registry finds one that says nothing.
 	Link Link
 
+	// LessSafe says which values are less safe than rdk's own default, or that none are (DD-88). A test over the
+	// registry finds a field that says nothing.
+	LessSafe LessSafe
+
 	// MaxItems bounds a ListType field's length; 0 means unbounded.
 	MaxItems int
 }
@@ -428,14 +432,17 @@ type Place struct {
 	Field string
 }
 
+// ClassificationLowered is what the audit report calls data that is said to be less than what it comes from (DD-88).
+const ClassificationLowered = "classification-lowered"
+
 // DataStatementFields are the fields of a statement on a connection. The last one can be one name, too.
 func DataStatementFields() []Field {
 	return []Field{
 		{Name: DataClassification, Type: IdentifierType, Required: true, Link: LinkNone,
 			Description: "Which data this connection carries, if that is not what the sender is prepared to handle.", Example: "internal"},
-		{Name: ClassificationReason, Type: StringType,
+		{Name: ClassificationReason, Type: StringType, LessSafe: NoneLessSafe,
 			Description: "Why that is so. The generated README shows it.", Example: "Only the IDs of threads that changed"},
-		{Name: LoweredFrom, Type: ListType, Unique: true, NotEmpty: true,
+		{Name: LoweredFrom, Type: ListType, LessSafe: LessSafeIfGiven(ClassificationLowered), Unique: true, NotEmpty: true,
 			Description: "The sender's classification, if its data could not become this one.", Example: "protected",
 			Item: &Field{Type: IdentifierType, Description: "The name of a classification.", Example: "protected"}},
 	}
