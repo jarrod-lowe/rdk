@@ -284,9 +284,26 @@ type Field struct {
 	// be taken for the opposite of leaving the field out.
 	NotEmpty bool
 
+	// Link says of an IdentifierType field, but for those that name an entry of a policy, whether it names another
+	// definition, and whether data goes between the two (DD-78). A test over the registry finds one that says nothing.
+	Link Link
+
 	// MaxItems bounds a ListType field's length; 0 means unbounded.
 	MaxItems int
 }
+
+// Link is what a field that holds a name says of data.
+type Link int
+
+// LinkNotSaid is the zero value, so that a field that forgets to say is found.
+const (
+	LinkNotSaid Link = iota
+	LinkNone         // it names no other definition
+	// LinkNoData names one, and no data goes between the two: it is for code, an address, a login or numbers.
+	LinkNoData
+	// LinkData names one, and data goes between the two. The kind says which (kind.DataLinker).
+	LinkData
+)
 
 // Kind describes one definition kind.
 type Kind struct {
@@ -309,6 +326,13 @@ type Kind struct {
 	// defaults for them, and entries that they name. None has the name of one of Fields. They can
 	// be empty: a connection may have nothing to say but which function.
 	CallFields []Field
+
+	// KeepsData says that what a definition of the kind makes keeps the data that it gets, as a bucket does. Data
+	// that is kept under a higher classification is a finding of its own.
+	KeepsData bool
+
+	// ServesEveryone says that everyone gets what a definition of the kind serves, with no login, as from a CDN.
+	ServesEveryone bool
 
 	// Validate is an optional hook for rules that span fields or depend on the
 	// parsed values (see FieldError). Parse calls it once per definition,
@@ -348,6 +372,41 @@ func DataClassificationField() Field {
 		Description: "Which of the project's data classifications this is prepared to handle. The names are the project's own, in a policy/data-classification. " +
 			"In a project that has some, each definition of this kind needs one, and what it makes in AWS has it as the tag rdk:classification.",
 		Example: "protected"}
+}
+
+// The other two fields with which a connection states which data it carries, beside DataClassification.
+const (
+	ClassificationReason = "classification_reason"
+	LoweredFrom          = "classification_lowered_from"
+)
+
+// DataStatement says which data goes along a connection, in a call of an API, or out of a function, where that
+// is not the sender's (DD-78). Whoever reads it has checked its form, and internal/classification checks the rest.
+type DataStatement struct {
+	Class  string
+	Reason string // empty if there is none
+	// LoweredFrom is the classifications that it is lowered from, as the author wrote them.
+	LoweredFrom []string
+	Place
+}
+
+// Place is where something is in a file: a line, or 0 if it is not known, and a field.
+type Place struct {
+	Line  int
+	Field string
+}
+
+// DataStatementFields are the fields of a statement on a connection. The last one can be one name, too.
+func DataStatementFields() []Field {
+	return []Field{
+		{Name: DataClassification, Type: IdentifierType, Required: true, Link: LinkNone,
+			Description: "Which data this connection carries, if that is not what the sender is prepared to handle.", Example: "internal"},
+		{Name: ClassificationReason, Type: StringType,
+			Description: "Why that is so. The generated README shows it.", Example: "Only the IDs of threads that changed"},
+		{Name: LoweredFrom, Type: ListType, Unique: true, NotEmpty: true,
+			Description: "The sender's classification, if its data could not become this one.", Example: "protected",
+			Item: &Field{Type: IdentifierType, Description: "The name of a classification.", Example: "protected"}},
+	}
 }
 
 // FieldError is a kind's report from Kind.Validate. Parse turns it into a

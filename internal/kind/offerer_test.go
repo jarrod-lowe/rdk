@@ -47,7 +47,7 @@ func (f fakeOfferer) Name() string        { return f.name }
 func (f fakeOfferer) Schema() schema.Kind { return schema.Kind{Name: f.name} }
 func (f fakeOfferer) Offer() offer.Offer  { return f.offer }
 func (f fakeOfferer) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "fake", Description: "uses", Data: offer.DataToTarget}
+	return offer.Edge{Type: "fake", Description: "uses", Data: offer.DataToTarget, Carries: offer.CarriesData}
 }
 func (f fakeOfferer) Effects(string, map[string]any, map[string]any, []string, []offer.Capability) ([]offer.Effect, error) {
 	return nil, nil
@@ -406,4 +406,57 @@ func withDocument(t *testing.T, k Kind, attrs map[string]any) map[string]any {
 		t.Fatalf("%s: %v", k.Name(), ds)
 	}
 	return out
+}
+
+// Which connections carry no data is for each kind to say (DD-78), and this is what the design has. A new kind has to be
+// added here.
+func TestEveryConnectionSaysWhetherItCarriesData(t *testing.T) {
+	none := map[string]bool{"address": true, "addresses": true, "apps": true, "domain-name": true, "starts": true}
+	n := 0
+	check := func(k Kind, e offer.Edge) {
+		n++
+		want := offer.CarriesData
+		switch {
+		case none[e.Type]:
+			want = offer.CarriesNoData
+		case e.Type == "test-login":
+			want = offer.CarriesAnswers
+		}
+		if e.Carries != want {
+			t.Errorf("%s: a connection of the type %q says %d, want %d", k.Name(), e.Type, e.Carries, want)
+		}
+	}
+	for _, k := range All() {
+		if c, ok := k.(FunctionConnector); ok {
+			check(k, c.CallEdge())
+		}
+		target, ok := k.(Target)
+		if !ok {
+			continue
+		}
+		combinations := []map[string]any{{}, {"test_login": "tester"}, {"apps": []string{"web"}}, {"events": []string{"placed"}}}
+		if o, offers := k.(Offerer); offers {
+			combinations = append(combinations, settingCombinations(t, o.Offer())...)
+		}
+		for _, settings := range combinations {
+			check(k, target.Edge(map[string]any{}, settings))
+		}
+	}
+	if n < 40 {
+		t.Errorf("only %d connections were looked at", n)
+	}
+}
+
+// A service that takes an answer is not left out of the list by accident: only those that never do are in it.
+func TestWhichServicesTakeAFunctionsAnswer(t *testing.T) {
+	k, _ := Lookup("lambda")
+	for service, want := range map[string]bool{
+		"cognito-idp.amazonaws.com": true, "apigateway.amazonaws.com": true, "elasticloadbalancing.amazonaws.com": true, "config.amazonaws.com": true,
+		"s3.amazonaws.com": false, "s3.ap-southeast-2.amazonaws.com": false, "s3-object-lambda.amazonaws.com": true,
+		"events.amazonaws.com": false, "sns.amazonaws.com": false, "scheduler.amazonaws.com": false, "logs.ap-southeast-2.amazonaws.com": false,
+	} {
+		if e := k.(Target).Edge(nil, map[string]any{"service": service}); e.Returns != want {
+			t.Errorf("%s takes an answer: %v, want %v", service, e.Returns, want)
+		}
+	}
 }

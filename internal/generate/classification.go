@@ -14,8 +14,14 @@ const classificationText = `
 ## Data classifications
 
 **The goal is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
-rdk believes what the definitions say. It does not look at the data, or at what code does with it. And so far it does
-not compare what a definition sends with who gets it.
+rdk believes what the definitions say. It does not look at the data, or at what code does with it. It compares the two
+ends of each connection and of each call of an API, and reports data that would go where it may not be. It cannot check:
+
+- What your own Terraform does inside, with the values that it takes with ` + "`ref`" + ` too, and what hooks do.
+- What a function sends to the internet.
+- What another project does with what it reads here.
+
+People who log in to see their own data are no connection either. The classifications are:
 
 `
 
@@ -32,14 +38,14 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
 
 // classificationSection says what the project's data classifications are, what has which, and where the project
 // is less strict than rdk. It is empty for a project that has none.
-func classificationSection(classes classification.Table) string {
+func classificationSection(classes classification.Table, statements []classification.Statement) string {
 	if !classes.Any() {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString(classificationText)
 	for _, c := range classes.Classes() {
-		b.WriteString(fmt.Sprintf("- %s: %s%s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)), sharedFrom(c.Shared, c.File)))
+		b.WriteString(fmt.Sprintf("- %s: %s%s%s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)), sharedFrom(c.Shared, c.File), rulesOf(c)))
 	}
 	b.WriteString(fmt.Sprintf(classificationTagText, classes.Classes()[0].Name))
 	var has, none strings.Builder
@@ -53,6 +59,11 @@ func classificationSection(classes classification.Table) string {
 	}
 	list(&b, "What each definition says that it is prepared to handle:", has.String())
 	list(&b, "These handle data too, and have no classification:", none.String())
+	var stated strings.Builder
+	for _, s := range statements {
+		stated.WriteString("- " + statementText(s) + "\n")
+	}
+	list(&b, "What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:", stated.String())
 
 	var levels, exceptions, replaced strings.Builder
 	for _, l := range classes.Levels() {
@@ -79,6 +90,47 @@ func classificationSection(classes classification.Table) string {
 	list(&b, "These shared levels do not hold here, as a policy in `rdk/` sets another:", replaced.String())
 	list(&b, "Exceptions, each for one definition:", exceptions.String())
 	return b.String()
+}
+
+// rulesOf is what a classification allows, as the end of its line.
+func rulesOf(c classification.Class) string {
+	var rules []string
+	if len(c.CanBecome) > 0 {
+		rules = append(rules, "can become "+codeSpans(c.CanBecome))
+	}
+	if c.MayBePublic {
+		rules = append(rules, "may be public")
+	}
+	if len(rules) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(rules, ", and ") + ")"
+}
+
+func codeSpans(names []string) string {
+	var out []string
+	for _, n := range names {
+		out = append(out, codeSpan(n))
+	}
+	return settings.And(out)
+}
+
+func statementText(s classification.Statement) string {
+	where := fmt.Sprintf("Between %s and %s", codeSpan(s.Definition), codeSpan(s.To))
+	switch {
+	case s.Result:
+		where = "The result of " + codeSpan(s.Definition)
+	case s.What != "":
+		where += ", " + escapeMarkdown(s.What)
+	}
+	out := where + ": " + codeSpan(s.Class)
+	if len(s.LoweredFrom) > 0 {
+		out += ", lowered from " + codeSpans(s.LoweredFrom)
+	}
+	if s.Reason != "" {
+		out += ". Reason: " + escapeNewlines(escapeMarkdown(s.Reason))
+	}
+	return out
 }
 
 // sharedFrom is where something is from, if that is a shared policy (DD-79).

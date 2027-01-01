@@ -14,6 +14,9 @@ paths:
   /v1/threads:
     get:
       operationId: listThreads
+      x-rdk-data-classification: internal
+      x-rdk-classification-lowered-from: protected
+      x-rdk-classification-reason: Only the IDs of threads are asked for and answered
       tags: [threads]
       summary: The newest threads
       responses:

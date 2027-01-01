@@ -46,7 +46,7 @@ func (Kind) TargetKinds() []string { return []string{lambda.Name} }
 
 // CallEdge says what the connection to a function means.
 func (Kind) CallEdge() offer.Edge {
-	return offer.Edge{Type: "calls", Description: "has steps that call", Data: offer.DataBothWays}
+	return offer.Edge{Type: "calls", Description: "has steps that call", Data: offer.DataToTarget, Carries: offer.CarriesData, Returns: true}
 }
 
 // CheckLinks has nothing to refuse: the steps say what is wrong with a connection (CheckReceived).
@@ -182,12 +182,12 @@ func (k Kind) Offers() []offer.Offer {
 	}, k.Offer()}
 }
 
-// Edge says what a connection means.
-func (Kind) Edge(_, settings map[string]any) offer.Edge {
+// Edge says what a connection means. Who starts an express job can wait for what comes of it (StartSyncExecution).
+func (Kind) Edge(attrs, settings map[string]any) offer.Edge {
 	if textOf(settings, "profile") == profileAnswer {
-		return offer.Edge{Type: profileAnswer, Description: "answers steps of", Data: offer.DataToTarget}
+		return offer.Edge{Type: profileAnswer, Description: "answers steps of", Data: offer.DataToTarget, Carries: offer.CarriesData}
 	}
-	return offer.Edge{Type: profileStart, Description: "starts", Data: offer.DataToTarget}
+	return offer.Edge{Type: profileStart, Description: "starts", Data: offer.DataToTarget, Carries: offer.CarriesData, Returns: isExpress(attrs)}
 }
 
 // Effects is what a connection gives.

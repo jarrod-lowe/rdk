@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // identifierPattern is the rule for resource names (and anything else typed
@@ -48,6 +49,10 @@ type Definition struct {
 	// target and validates the settings against its offer.
 	Connections []Connection
 
+	// Output is which data the result of a function is, if that is not what the function is prepared for ($output
+	// in `connections`, DD-78).
+	Output *schema.DataStatement
+
 	// Limits are the entries of the reserved `limits` field, sorted by name. As for
 	// Connections, the resolver checks what needs other files.
 	Limits []Limit
@@ -79,6 +84,8 @@ type Connection struct {
 	// mutate it.
 	Settings map[string]any
 	Line     int // line of the target key in the file; 0 when unknown
+	// Stated is which data the connection carries, if the author says so (DD-78). It is not in Settings.
+	Stated *schema.DataStatement
 }
 
 // DeploymentsDir is the one directory of rdk/ that holds no definitions: the
@@ -371,7 +378,12 @@ func parseText(name string, raw []byte, lookup func(string) (kind.Kind, bool)) (
 	defName, _ := attrs["name"].(string)
 	def := Definition{Kind: kindVal, Name: defName, File: name, Attrs: attrs, Warnings: warnings}
 	if hasConns {
-		def.Connections, err = parseConnections(name, defName, rawConns, keyLines(raw, connectionsField))
+		lines := keyLines(raw, connectionsField)
+		def.Output, rawConns, err = parseOutput(name, ki, rawConns, lines)
+		if err != nil {
+			return Definition{}, err
+		}
+		def.Connections, err = parseConnections(name, defName, rawConns, lines)
 		if err != nil {
 			return Definition{}, err
 		}

@@ -542,6 +542,16 @@ internal: IDs. Used by nothing
 protected: Mail. Used by api and x
 not_classified is warning for the kind cdn
 not_classified is ignore for key: Only made-up data`},
+		"what a classification allows": {"our-data", map[string]string{"our-data.yaml": strings.Replace(strings.Replace(ourData, "IDs. }", "IDs., can_become: [protected] }", 1), "protected:", "public: { description: All, may_be_public: true, can_become: [internal, protected] }\n  protected:", 1)}, `
+internal: IDs. Can become protected. Used by nothing
+protected: Mail. Used by nothing
+public: All. Can become internal and protected. May be public. Used by nothing`},
+		"what it says of its data": {"api", map[string]string{"api.yaml": function + "data_classification: protected\nconnections:\n  key: [ { data_classification: internal, classification_lowered_from: protected, classification_reason: Only the IDs of threads } ]\n" +
+			"  $output: [ { data_classification: internal } ]\n", "key.yaml": bucket + "data_classification: protected\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
+
+between it and key the data is internal, lowered from protected: Only the IDs of threads
+
+its result is internal`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, _, err := resource(t, tt.ask, "", tt.files)

@@ -306,7 +306,7 @@ func (k Kind) Offers() []offer.Offer {
 
 // Edge says what a connection means.
 func (Kind) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: profileSend, Description: "sends messages to", Data: offer.DataToTarget}
+	return offer.Edge{Type: profileSend, Description: "sends messages to", Data: offer.DataToTarget, Carries: offer.CarriesData}
 }
 
 // Effects is what a connection gives: sending, to this queue only, and the queue's address.

@@ -88,7 +88,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
 				Description: "What this app is, at most 256 characters; feeds generated documentation.",
 				Example:     "The web app"},
-			{Name: BucketField, Type: schema.IdentifierType,
+			{Name: BucketField, Type: schema.IdentifierType, Link: schema.LinkNoData,
 				Description: "The s3-bucket that the pipeline publishes the app to, after each deployment of an environment. It has to be for this app alone: everything else in it is deleted in time. Without it the app is only checked and built.",
 				Example:     "site-files"},
 			{Name: keepField, Type: schema.IntType, Min: &oneDay, Max: &oneYear, Needs: BucketField, OwnDefault: defaultKeep,
@@ -140,7 +140,7 @@ func (Kind) References(attrs map[string]any) []offer.Reference {
 	if !ok {
 		return nil
 	}
-	return []offer.Reference{{Field: BucketField, Resource: bucket, Output: "name", Kind: "s3-bucket", Purpose: "for the pipeline to publish the app there"}}
+	return []offer.Reference{{Field: BucketField, Resource: bucket, Output: "name", Kind: "s3-bucket", Purpose: "for the pipeline to publish the app there", Carries: offer.CarriesNoData}}
 }
 
 // PublishedApp is what the pipeline needs to publish the app of a definition with a bucket.

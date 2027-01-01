@@ -360,12 +360,18 @@ value in a definition comes before a default.
 ## Data classifications
 
 **The goal is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
-rdk believes what the definitions say. It does not look at the data, or at what code does with it. And so far it does
-not compare what a definition sends with who gets it.
+rdk believes what the definitions say. It does not look at the data, or at what code does with it. It compares the two
+ends of each connection and of each call of an API, and reports data that would go where it may not be. It cannot check:
 
-- `internal`: IDs, counts and settings that identify nobody
+- What your own Terraform does inside, with the values that it takes with `ref` too, and what hooks do.
+- What a function sends to the internet.
+- What another project does with what it reads here.
+
+People who log in to see their own data are no connection either. The classifications are:
+
+- `internal`: IDs, counts and settings that identify nobody (can become `protected`)
 - `protected`: Mail, addresses and logins
-- `public`: Anyone may see it
+- `public`: Anyone may see it (can become `internal`, and may be public)
 
 Everything that rdk makes from the definitions, and that AWS can tag, has the tag `rdk:classification`:
 
@@ -406,6 +412,14 @@ These handle data too, and have no classification:
 
 - `haiku` (ai-model)
 - `scratch` (s3-bucket)
+
+What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:
+
+- The result of `api`: `internal`, lowered from `protected`. Reason: The answers have IDs and no names
+- Between `ask` and `haiku`: `protected`. Reason: AWS keeps nothing of what a model gets
+- Between `core` and `api`, the call listThreads: `internal`, lowered from `protected`. Reason: Only the IDs of threads are asked for and answered
+- Between `smoke` and `core`: `internal`, lowered from `protected`. Reason: The tests see only threads that they made up
+- Between `threads` and `events`: `internal`, lowered from `protected`. Reason: Only the ID of the thread that changed
 
 This project is less strict here than rdk is by itself:
 

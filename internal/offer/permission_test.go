@@ -95,23 +95,35 @@ func TestRenderedKeepsItsSourceAndTakesAKey(t *testing.T) {
 // description is reserved on every connection entry, for the author's own words
 // about why the connection exists, so no offer may take the name.
 func TestOfferMayNotHaveASettingCalledDescription(t *testing.T) {
-	err := Offer{Description: "d", Settings: []schema.Field{{Name: "description", Description: "d", Example: "e"}}}.Validate()
-	if err == nil || !strings.Contains(err.Error(), "reserved") {
-		t.Errorf("err = %v", err)
+	for _, name := range []string{"description", "data_classification", "classification_reason", "classification_lowered_from"} {
+		err := Offer{Description: "d", Settings: []schema.Field{{Name: name, Description: "d", Example: "e"}}}.Validate()
+		if err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }
 
 func TestEdgeValid(t *testing.T) {
-	if err := (Edge{Type: "invoke", Description: "d", Data: DataToTarget}).Valid(); err != nil {
+	if err := (Edge{Type: "invoke", Description: "d", Data: DataToTarget, Carries: CarriesData}).Valid(); err != nil {
 		t.Error(err)
 	}
 	for name, e := range map[string]Edge{
-		"no type":        {Description: "d", Data: DataToTarget},
-		"no description": {Type: "x", Data: DataToTarget},
-		"no direction":   {Type: "x", Description: "d"},
+		"no type":        {Description: "d", Data: DataToTarget, Carries: CarriesData},
+		"no description": {Type: "x", Data: DataToTarget, Carries: CarriesData},
+		"no direction":   {Type: "x", Description: "d", Carries: CarriesData},
+		"no data or not": {Type: "x", Description: "d", Data: DataToTarget},
 	} {
 		if e.Valid() == nil {
 			t.Errorf("%s: valid", name)
 		}
+	}
+}
+
+func TestAReferenceSaysWhetherItCarriesData(t *testing.T) {
+	if (Reference{Field: "bucket"}).Valid() == nil {
+		t.Error("one that does not say is valid")
+	}
+	if err := (Reference{Field: "bucket", Carries: CarriesNoData}).Valid(); err != nil {
+		t.Error(err)
 	}
 }

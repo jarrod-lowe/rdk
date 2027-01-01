@@ -58,7 +58,7 @@ func (Kind) Schema() schema.Kind {
 				Choices:     []string{naming.TypeDev, naming.TypeStage, naming.TypeProd},
 				Description: "The kind of use: dev, stage or prod. A prod environment is deployed last, after its reviewers approve. It is not the name: prod-eu and prod-us can both have the type prod.",
 				Example:     "stage"},
-			{Name: "account", Type: schema.IdentifierType, Required: true,
+			{Name: "account", Type: schema.IdentifierType, Link: schema.LinkNone, Required: true,
 				Description: "The name of the AWS account this environment deploys to, a resource name such as workloads-dev. Several environments may share one, and one account name is one directory of bootstrap files. The account's 12-digit number is not here: each deployment file gives it, under aws.accounts, so a copy of this repository can use its own accounts. The provider refuses to apply this environment to any other account.",
 				Example:     "workloads-dev"},
 		},

@@ -100,7 +100,17 @@ func planOf(t *testing.T, tf, work string) []planned {
 	return made
 }
 
-var classificationLine = regexp.MustCompile(`(?m)^data_classification: .*\n`)
+// The lines that say which data something is: of a definition, of a connection, of a call and of a function's result.
+var (
+	classificationLine = regexp.MustCompile(`(?m)^ *(data_classification|classification_reason|classification_lowered_from|x-rdk-data-classification|x-rdk-classification-[a-z-]+): .*\n`)
+	classificationItem = regexp.MustCompile(`(?m)^( *- )data_classification: .*$`)
+	resultOfFunction   = regexp.MustCompile(`(?m)^ *\$output:\n *- \{\}\n`)
+)
+
+func withoutClassifications(text []byte) []byte {
+	text = classificationItem.ReplaceAll(classificationLine.ReplaceAll(text, nil), []byte("${1}{}"))
+	return resultOfFunction.ReplaceAll(text, nil)
+}
 
 // The tags are on what AWS would make, beside the provider's own, and are all that classifications change there. The
 // project has every kind that makes something, so a plan with the real provider covers each type of resource.
@@ -120,11 +130,19 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		if strings.HasPrefix(string(b), "kind: policy/data-classification\n") {
 			err = os.Remove(p)
 		} else {
-			err = os.WriteFile(p, classificationLine.ReplaceAll(b, nil), 0o644)
+			err = os.WriteFile(p, withoutClassifications(b), 0o644)
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	document := filepath.Join(plain, "api", "openapi.yaml")
+	b, err := os.ReadFile(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(document, withoutClassifications(b), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	applyNew(t, work)
 	applyNew(t, plain)
