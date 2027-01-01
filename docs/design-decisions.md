@@ -4249,13 +4249,13 @@ check the request, and the reply would have the account's number.
 
 **Residual risk / still open.**
 
-- **The live tests of the first two parts passed on 2027-01-01,** and the design has what they showed. The names of some of AWS's errors are still from its rules for such names, and not from a run. Each was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
+- **The live tests of all three parts passed,** and the design has what they showed. The names of some of AWS's errors are still from its rules for such names, and not from a run. Each was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
 - **AWS keeps what each step got and gave for 90 days,** and sends what a job got and gave to the account's default event bus. rdk cannot turn that off, and only says so.
 - **AWS cannot limit an answer to one step function.** A function that may answer can answer any step in the account whose token it has. The token is the protection.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.
 - **A job that waits holds up the deletion of its step function,** and the deployment gives up after 5 minutes (measured). The README says to stop such jobs first.
 - What a step cannot do without a function is [B53](backlog.md#b53-step-functions-more-steps-without-a-function) in the backlog, and the rest is [B54](backlog.md#b54-step-functions-what-is-left).
-- **Part 3 has had no live test.** The design has what it has to show. The first is whether the universal target starts a job as AWS's page says. If not, AWS's own target is the way out, and the job's input is then a list.
+- **Some of part 3 is not tried in AWS:** a starter in another account, and an event that waits for hours. An expression in a subscriber that is wrong shows only when an event comes: the live test found one of rdk's.
 - **rdk cannot know what a starter sends,** or of which classification it is (DD-78).
 
 ---

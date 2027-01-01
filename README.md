@@ -2507,12 +2507,12 @@ States:
 
 - **Write only what is in the event.** rdk fills in the bus, the event's name, and the time and ID beside it. `x-rdk-event` can be left out if the definition has one such entry for the bus. The step has to be in JSONata.
 - **The step fails if the bus does not take the event,** and is tried again like any other. AWS itself calls that a success, so rdk adds a test to the step's `Output`. A `Catch` or `Retry` of your own sees it as `States.QueryEvaluationError`.
-- **The ID is the same for each try of a step,** so what listens can spot a repeat. After a redrive it can be another. rdk makes it from the job, the step, when the step began and the step's input. So in a `Map` whose items can be the same, give each one its number, or two events can have one ID: `ItemSelector: { number: "{% $states.context.Map.Item.Index %}", item: "{% $states.context.Map.Item.Value %}" }`.
+- **The ID is the same for each try of a step,** so what listens can spot a repeat. AWS doesn't promise that for a redrive. rdk makes it from the job, the step, when the step began and the step's input. So in a `Map` whose items can be the same, give each one its number, or two events can have one ID: `ItemSelector: { number: "{% $states.context.Map.Item.Index %}", item: "{% $states.context.Map.Item.Value %}" }`.
 - **An event can start two jobs,** in rare cases, and events come in any order. Both jobs get the same `id`. If a second one would do harm, let the first step write the `id` to a table with the condition `attribute_not_exists`, and end the job if that fails.
 - **`rdk apply` cannot compare a filter with the fields of an event that a step sends,** as expressions make them.
 - **Two step functions can start each other.** Nothing stops them if they never end, so give the events a condition that does.
 
-**An event of more than about 256 KiB can't start a job,** as that is the most that AWS lets a job begin with. A queue can get it.
+**An event of more than about 256 KiB can't start a job,** as that is the most that AWS lets a job begin with. Its record says only `REACTIVE_THROTTLING`, and not that it was too large. A queue can get it.
 
 **If an event can't start a job,** it is as for a queue: AWS tries for `keep_trying_minutes`, a record goes to `<step function>-undelivered`, and an alarm goes off. A job that started and then failed is not tried again by the bus.
 Its own alarm goes off. An entry with `events` costs what it costs for a queue, and each event that a step sends counts as a step and an event.

@@ -510,8 +510,7 @@ Steps can use the things that a step function connects to, and `extra_permission
 
 ## B54: Step functions: what is left
 
-The three parts of `kind: stepfunction` are built (DD-80). The live test of part 3, which is events in both directions and `starters`, is still to be done. The
-[design](superpowers/specs/2027-01-01-stepfunction-design.md#what-part-3s-has-to-show) has what it has to show, and what to do if AWS does not start a job in the way that rdk asks for.
+The three parts of `kind: stepfunction` are built and tested in AWS (DD-80). What the tests did not try is in the [design](superpowers/specs/2027-01-01-stepfunction-design.md#what-part-3s-showed), such as a starter in another account.
 
 In none of the parts:
 

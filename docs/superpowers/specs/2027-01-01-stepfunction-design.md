@@ -1,7 +1,6 @@
 # The stepfunction kind
 
-**Status:** approved on 1 January 2027 (DD-80). **Parts 1 and 2 are built, and their live tests in AWS passed** on the same day. Part 3 is built, and its
-live test has still to be done: [what it has to show](#what-part-3s-has-to-show). It
+**Status:** approved on 1 January 2027 (DD-80). **All three parts are built, and their live tests in AWS passed** on 1 and 2 January. It
 builds on how a queue and an API call their functions (DD-71), policies (`2026-12-27-policies-design.md`), alarms (DD-47) and schedules (`2026-12-31-schedule-design.md`).
 
 `kind: stepfunction` runs a job in steps with AWS Step Functions. The author writes the steps in a file, in AWS's own language, and the definition says what they may use. rdk fills in the
@@ -151,7 +150,7 @@ The one connection has two sorts of entry, told apart by `event` and `events`. A
 
 - **The job's input is an object:** `event`, `change`, `id` and `time`, which are beside the event on the bus, and `data`, which is the event.
 - **AWS's own target for a step function always gives a list,** and its documentation has no way to take the event out of it. So rdk uses a [universal target](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-universal-targets.html),
-  which calls `StartExecution` and writes its input with an expression. Batches have one event.
+  which calls `StartExecution` and writes its input with an expression. Batches have one event. AWS takes that call's fields as `StateMachineArn` and `Input`, and not with a small letter first as the service's own API has them.
 - **The name of the job is AWS's.** With the event's ID as the name, a repeat after the job ended would be refused, tried again for a day, and then set off a false alarm. So a job can start twice, and the `id` in its input lets the author guard against that.
 - **The subscriber has the step function's ARN made of its name.** With the real one there is a cycle: a step function that sends to a bus waits for the bus's last subscriber, and its own subscriber, or that of one further on, would wait for it. So the
   subscriber can be there a moment earlier than the step function, and AWS tries again until it is there.
@@ -159,7 +158,7 @@ The one connection has two sorts of entry, told apart by `event` and `events`. A
 **A step sends an event** with `aws-sdk:eventbridgev2:putRawEvents`, `x-rdk-connection` and `x-rdk-event`. The author writes only what is in the event.
 
 - **rdk writes what the relay of a table writes beside it:** the name, a change, an ID and a time. The change is `sent`, as nothing happened to a row. None may be missing, as AWS then cannot deliver the event to a queue.
-- **The ID is a hash** of the job, the step, the time at which it began, and its input. All of these are the same for each try of a step. Its place in a `Map` is not there, as AWS refuses a step function with a step that reads it. AWS does not say that the time stays the same in a redrive.
+- **The ID is a hash** of the job, the step, the time at which it began, and its input. All of these are the same for each try of a step. Its place in a `Map` is not there, as AWS refuses a step function with a step that reads it. The ID was the same after a redrive too, but AWS does not say that it always is.
 - **AWS's call succeeds even if the bus refused the event.** Its answer has `FailedEntryCount`. rdk puts a test of that in the step's `Output`, where an error is one that `Retry` and `Catch` take (`States.QueryEvaluationError`).
 - **Such a step is in JSONata,** as JSONPath has no hash of several things and no test in an output.
 - **One name has one sender on a bus,** a table or a step function. `rdk apply` refuses an event that nothing sends. It cannot compare a filter with the fields of an event that a step makes.
@@ -356,6 +355,29 @@ Not tried: the pipeline on GitHub, and the errors that AWS has only when it is b
 7. What the first plan does with steps that send to a bus: its ARN is not known yet, so AWS should check them when they are made.
 8. A rule on the default bus and one on another classic bus start a job with their roles, and another rule cannot use them. A role does, in the same account and from another one. For the type `express` it gets the result.
 9. Two step functions that start each other can be deployed, and deleted.
+
+### What part 3's showed
+
+The test ran on 2 January 2027 (New Zealand's time), in the Sandbox account, with the real deploy roles. It found two mistakes of rdk's, which are fixed:
+
+- **No event started a job at first.** The universal target wants `StateMachineArn` and `Input`. AWS made the subscriber all the same, and the record of the first event said what was missing. AWS's own target, with and without a `Transformer`, also worked, and gave a list.
+- **AWS refused every step that sends an event,** as rdk's expression for the ID read `$states.context.Map.Item.Index`, which only an `ItemSelector` may.
+
+With those fixed:
+
+1. An event starts one job, with the input above and `data` as an object.
+2. An event that came before its step function started a job by itself once that was there. The apply role made the subscribers and changed a filter.
+3. Two events that could start no job left records, and the alarm went off within a minute. The README's commands then started one job for each. For a step function that is not there, AWS's reason is that the role may not call it.
+4. A queue's function and a job both got the event of a step, and that of a table, with the same four values.
+5. An error in a step's `Output` is one that `Retry` takes. Of two events in one call the bus took one and refused the other, and the call was a success with a `FailedEntryCount` of 1. AWS's test of the real step, with a made-up refusal of the bus, gave `States.QueryEvaluationError` with the bus's reason in it, and another try.
+6. Each try of a step has the same ID, and so has a redrive. Two items of a `Map` that are the same have one ID, and two with a number each, as the README has it.
+7. The first plan goes through, as the steps are not known yet, and AWS checks them when it makes them.
+8. Rules on the default bus and on a classic one started jobs, and a role of the same account started one and got an express job's result. Another rule and another role could not use rdk's roles, and a starter's role could do nothing else.
+9. Two step functions that start each other can be deployed, and deleted.
+
+Also: **an event of 300 KB leaves a record with the code `REACTIVE_THROTTLING` and no message,** so nothing there says that it was too large. A step calls a function through its alias `live`, and the role's limit on Regions does not stop an express step function with a log (the denial of other Regions was checked with AWS's simulator only).
+
+Not tried: a role in another account, an event that waits for hours, the alarm for events without a record, and the pipeline on GitHub.
 
 ## Sources
 
