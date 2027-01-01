@@ -51,7 +51,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     "aws_cloudwatch_metric_alarm.waiting", "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
     "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.own", "aws_cognito_user_pool_domain.this",
     "aws_dynamodb_table.this", "aws_eventbridgev2_event_bus.this", "aws_iam_role.delivery", "aws_iam_role.relay", "aws_iam_role.this",
-    "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections", "aws_iam_role_policy.delivery", "aws_iam_role_policy.handle",
+    "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections", "aws_iam_role_policy.delivery", "aws_iam_role_policy.extra", "aws_iam_role_policy.handle",
     "aws_iam_role_policy.numbers", "aws_iam_role_policy.regions", "aws_iam_role_policy.relay", "aws_iam_role_policy.start", "aws_iam_role_policy.steps", "aws_iam_role_policy_attachment.basic_execution",
     "aws_iam_role_policy_attachment.xray", "aws_kms_alias.this", "aws_kms_key.this", "aws_kms_key_policy.this",
     "aws_lambda_alias.live", "aws_lambda_event_source_mapping.stream", "aws_lambda_event_source_mapping.this", "aws_lambda_event_source_mapping.waiting", "aws_lambda_function.relay",

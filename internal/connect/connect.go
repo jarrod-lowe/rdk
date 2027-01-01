@@ -612,11 +612,17 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 	}
 	ck, _ := lookup(c.Kind)
 	if only, limited := ck.(kind.Connector); limited && !slices.Contains(only.TargetKinds(), t.Kind) {
+		hint := "remove the connection" + hintTargets(offerers(c, caps, byName, names, lookup))
+		if tk, _ := lookup(t.Kind); tk != nil {
+			if _, o, _ := kind.OfferOf(tk, t.Attrs); offer.Has(o.Requires, offer.Secret) {
+				hint = "connect a lambda to it: only the code of a function can read a secret"
+			}
+		}
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionTargetRefused, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q connects to %q (kind %q), and %q (kind %q) connects only to the kind %s",
 				field, cn.Target, t.Kind, c.Name, c.Kind, strings.Join(only.TargetKinds(), " or ")),
-			Hint: "remove the connection" + hintTargets(offerers(c, caps, byName, names, lookup)),
+			Hint: hint,
 		})
 	}
 	tk, _ := lookup(t.Kind)

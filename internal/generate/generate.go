@@ -271,6 +271,12 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if c, ok := k.(kind.CodeForAll); ok && ctx.ModulePath != "" {
+			if err := c.GenerateForAll(d.Attrs, out); err != nil {
+				return nil, fmt.Errorf("%s: %w", d.File, err)
+			}
+		}
 		node, _ := graph.Node(d.Name)
 		if err := generateForConsumer(d, connectedTo(node, byName), ctx, out); err != nil {
 			return nil, fmt.Errorf("%s: %w", d.File, err)

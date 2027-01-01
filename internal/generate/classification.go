@@ -10,6 +10,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
@@ -131,18 +132,18 @@ func classificationSection(classes classification.Table, defs []parse.Definition
 }
 
 const regionLimitText = `
-These functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
+These functions and step functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
 their own. Their role denies the rest, also where code asks for it by mistake. It lets a few services through, wherever
 they are: the models that a function connects to, which are checked by themselves, and AWS's global services, which count
 as ` + "`us-east-1`" + ` and are no place for data. Calls to the open internet are not stopped.
 
 `
 
-// regionLimits is a line for each function that has such a limit.
+// regionLimits is a line for each function and step function that has such a limit.
 func regionLimits(classes classification.Table) string {
 	out := ""
 	for _, r := range classes.Resources() {
-		if rule, ok := classes.RegionRule(r.Name); ok && r.Kind == lambda.Name {
+		if rule, ok := classes.RegionRule(r.Name); ok && (r.Kind == lambda.Name || r.Kind == stepfunction.Name) {
 			allowed := "only its own"
 			if regions := lambda.RegionsIn(rule); len(regions) > 0 {
 				allowed = codeSpans(regions)

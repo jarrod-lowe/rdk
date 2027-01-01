@@ -515,7 +515,7 @@ func TestAStepFunctionWaitsForLive(t *testing.T) {
 			p := newVersionsProject(t)
 			p.modules(false)
 			p.root("one", inputs, `, "job": {"source": "./stepfunction", "name": "demo-dev-job", "description": "d", "role_name": "demo-dev-job", "role_path": "/rdk/demo/dev/", "role_boundary_name": "boundary", "failed_alarm_name": "demo-dev-job-failed", "log_group_name": "/demo/dev/job",
-"function_arns": {"api": "${module.api.function_arn}"}, "definition": {"StartAt": "Do", "States": {"Do": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Arguments": {"FunctionName": "${module.api.arn_by_name}"}, "End": true}}}}`)
+"project": "demo", "function_arns": {"api": "${module.api.function_arn}"}, "definition": {"StartAt": "Do", "States": {"Do": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Arguments": {"FunctionName": "${module.api.arn_by_name}"}, "End": true}}}}`)
 			p.init()
 			out, err := p.terraform("plan")
 			p.fake.mu.Lock()

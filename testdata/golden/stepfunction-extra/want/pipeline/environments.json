@@ -1,0 +1,73 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "dev",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "57637fded47b79a799fbe0cffe66f6c13fc7c9a4795d72420e4dba6bf87d0b2d",
+      "roles_base_sha256": "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512",
+      "roles_version": 41,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary",
+      "parameter_path": "/demo/dev/",
+      "published_path": "/published/dev/",
+      "project_published_path": "/published/dev/demo/"
+    }
+  ],
+  "all": [
+    "dev"
+  ],
+  "first_wave": [
+    "dev"
+  ],
+  "production": [],
+  "permissions": [
+    {
+      "id": "AccessEvents027a9c6a6f551bfbd108f03d4d57bb8b0f0885bb4f1ee64a8efb3e4a30088693",
+      "definitions": [
+        "nightly"
+      ]
+    },
+    {
+      "id": "AccessEvents06a0cc5cc09a266dbebd6a08d7b7e0ad1e498ae20a4f835ca466bfb429ca600b",
+      "definitions": [
+        "nightly"
+      ]
+    },
+    {
+      "id": "AccessEvents4e7bc77965bdaf5154d981746c67ae7f9d5b7c3611e38318c3d5fb3d283efc78",
+      "definitions": [
+        "nightly"
+      ]
+    },
+    {
+      "id": "AccessSns448b1f3abcda16ac8c527ea7eff14813e191efdfc23b03af2c04999765c07014",
+      "definitions": [
+        "nightly"
+      ]
+    },
+    {
+      "id": "AccessStatesecde70536e3d7cefd1d82539a5c6ef7178922aa158ab69d2caa5002ad41434b5",
+      "definitions": [
+        "nightly"
+      ]
+    },
+    {
+      "id": "AccessStatesf6782b21d5d655039039325639c2e9890386acf756a9c00bc12a4d69ab1b9f77",
+      "definitions": [
+        "nightly"
+      ]
+    },
+    {
+      "id": "AccessStatesfa0434bc6b407060adb66249e87e08153c8dafa9082bf06d6bf751351eb38e95",
+      "definitions": [
+        "nightly"
+      ]
+    }
+  ]
+}

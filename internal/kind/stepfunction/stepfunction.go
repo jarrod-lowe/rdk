@@ -3,6 +3,7 @@
 package stepfunction
 
 import (
+	"cmp"
 	"embed"
 	"fmt"
 	"go/token"
@@ -111,8 +112,8 @@ var notSteps = regexp.MustCompile(`^(rdk|rdk-managed|\.rdk|\.git)/`)
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
-		Description: "Runs a job in steps, with AWS Step Functions. A file of yours has the steps, in AWS's own language, and x-rdk-function in a step names the function that it calls. " +
-			"It connects to those functions. Functions and schedules start jobs, by connecting to it. AWS keeps what each step got and gave, so pass IDs, not content.",
+		Description: "Runs a job in steps, with AWS Step Functions. A file of yours has the steps, in AWS's own language, and x-rdk-function in a step names the function that it calls, or x-rdk-connection the table, queue or other thing that it uses without one. " +
+			"It connects to each of them. Functions and schedules start jobs, by connecting to it. AWS keeps what each step got and gave, so pass IDs, not content.",
 		Data:       schema.HandlesData,
 		Validate:   validate,
 		CallFields: []schema.Field{retryPolicy(standard)},
@@ -126,15 +127,17 @@ func (Kind) Schema() schema.Kind {
 			schema.DataClassificationField(),
 			{Name: stepsField, Type: schema.StringType, Required: true, Pattern: stepsPattern,
 				PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
-				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. Expressions are in JSONata unless the file says otherwise.",
+				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. x-rdk-connection names anything else that the definition connects to. Expressions are in JSONata unless the file says otherwise.",
 				Example:     "workflows/close-account.yaml"},
 			{Name: typeField, Type: schema.StringType, Choices: []string{standard, express}, Default: standard,
 				Description: "standard, whose jobs run for up to a year, or express, whose jobs run for up to 5 minutes, cannot wait for an answer, and have no history. Changing it replaces the step function, so stop its jobs first. Default standard.",
 				Example:     standard},
 			{Name: "starters", Type: schema.ListType, Item: &schema.Field{Type: schema.StringType, Description: "One starter.", Example: "a"}, Planned: true,
 				Description: "What outside this project may start jobs.", Example: "[]"},
-			{Name: "extra_permissions", Type: schema.ListType, Item: &schema.Field{Type: schema.StringType, Description: "One statement.", Example: "a"}, Planned: true,
-				Description: "What the steps may do with things that rdk does not manage.", Example: "[]"},
+			{Name: extraField, Type: schema.AccessType,
+				Description: "What the steps may do with things that rdk does not manage, as IAM policy statements: what AWS asks for the Resource of each step without an x-rdk-connection. An administrator approves them when the roles are deployed. " +
+					"rdk holds each to resources with this project's and environment's tags, unless without_tags says why it cannot. iam, and what reads secrets, is refused.",
+				Example: `[{ Effect: Allow, Action: "sns:Publish", Resource: "arn:${partition}:sns:${region}:${account}:on-call", without_tags: Another team's topic }]`},
 			alarm.PolicyField("a step function", fmt.Sprintf("%d job that failed or ran out of time", defaultFailed),
 				alarm.Count("failed", defaultFailed, "jobs that failed or ran out of time, in 5 minutes,")),
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
@@ -171,7 +174,7 @@ func validate(attrs map[string]any) *schema.FieldError {
 			Summary: fmt.Sprintf("%q is %q, and that directory is for rdk's own files", stepsField, file),
 			Hint:    "move the file, for example to workflows/close-account.yaml"}
 	}
-	return nil
+	return checkExtra(attrs)
 }
 
 // machineAttr is where WithDocument puts what it read. No definition can have the key, as it is not in the schema.
@@ -184,19 +187,22 @@ func (Kind) DocumentPath(attrs map[string]any) (file, field string) {
 
 // codes is a documented code for each group of rules that a file can break.
 var codes = map[asl.Rule]string{
-	asl.RuleSyntax:    diag.CodeStepsSyntax,
-	asl.RuleStructure: diag.CodeStepsStructure,
-	asl.RuleFlow:      diag.CodeStepsFlow,
-	asl.RuleFunction:  diag.CodeStepsFunction,
-	asl.RuleWait:      diag.CodeStepsWait,
-	asl.RuleNotYet:    diag.CodeStepsNotYet,
+	asl.RuleSyntax:     diag.CodeStepsSyntax,
+	asl.RuleStructure:  diag.CodeStepsStructure,
+	asl.RuleFlow:       diag.CodeStepsFlow,
+	asl.RuleFunction:   diag.CodeStepsFunction,
+	asl.RuleWait:       diag.CodeStepsWait,
+	asl.RuleNotYet:     diag.CodeStepsNotYet,
+	asl.RuleConnection: diag.CodeStepsConnection,
+	asl.RuleAction:     diag.CodeStepsAction,
+	asl.RuleSecret:     diag.CodeStepsSecret,
 }
 
 // WithDocument reads the steps.
 func (Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic) {
 	file, name := textOf(attrs, stepsField), textOf(attrs, "name")
 	m, problems := asl.Parse(raw, file, name, isExpress(attrs))
-	problems = append(problems, checkCode(m.Calls)...)
+	problems = append(problems, checkCode(m)...)
 	if len(problems) > 0 {
 		var out []diag.Diagnostic
 		for _, p := range problems {
@@ -223,14 +229,17 @@ var clientTypes = []string{"Answers", "Starter"}
 
 // checkCode refuses steps for which there cannot be Go code. What several step functions ask of one function
 // is for rdk apply to compare.
-func checkCode(calls []asl.Call) []asl.Problem {
+func checkCode(m asl.Machine) []asl.Problem {
 	var out []asl.Problem
 	add := func(c asl.Call, summary, hint string) {
 		out = append(out, asl.Problem{Rule: asl.RuleFunction, Line: c.Line, Field: c.Field, Summary: summary, Hint: hint})
 	}
 	var answers []asl.Call
-	for _, c := range calls {
+	for _, c := range inOrder(slices.Concat(m.Calls, asked(m.Directs))) {
 		for _, typ := range []string{c.Input, c.Output} {
+			if typ == "" { // no function gets anything
+				continue
+			}
 			if fe := lambda.CheckOwnType("", typ); fe != nil {
 				add(c, fmt.Sprintf("the Go type cannot be called %q", typ), fe.Hint)
 			}
@@ -254,6 +263,30 @@ func checkCode(calls []asl.Call) []asl.Problem {
 	return out
 }
 
+// asked is the steps that wait for an answer and call no function, in the form of those that do.
+func asked(directs []asl.Direct) []asl.Call {
+	var out []asl.Call
+	for _, d := range directs {
+		if d.Waits {
+			out = append(out, asl.Call{Step: d.Step, Method: d.Method, Output: d.Output, Waits: true, Line: d.At.Line, Field: d.At.Field})
+		}
+	}
+	return out
+}
+
+// inOrder sorts calls as the file has them.
+func inOrder(calls []asl.Call) []asl.Call {
+	slices.SortStableFunc(calls, func(a, b asl.Call) int { return cmp.Compare(a.Line, b.Line) })
+	return calls
+}
+
+// waitingOf is the steps that wait for an answer, whether a function has the token or something else.
+func waitingOf(attrs map[string]any) []asl.Call {
+	m, _ := machineOf(attrs)
+	calls := slices.DeleteFunc(slices.Clone(m.Calls), func(c asl.Call) bool { return !c.Waits })
+	return inOrder(append(calls, asked(m.Directs)...))
+}
+
 func machineOf(attrs map[string]any) (asl.Machine, bool) {
 	m, ok := attrs[machineAttr].(asl.Machine)
 	return m, ok
@@ -267,8 +300,9 @@ func callsOf(attrs map[string]any) []asl.Call {
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
 func (k Kind) ModuleFS() fs.FS { return k.module }
 
-// asText keeps Terraform from reading what the file says as an expression.
-var asText = strings.NewReplacer("${", "$${", "%{", "%%{")
+// asText keeps Terraform from reading what the file says as an expression, and the module from reading it as a mark
+// of rdk's.
+var asText = strings.NewReplacer("${", "$${", "%{", "%%{", markStart, ownText)
 
 // ModuleCall maps definition attrs to module inputs. What a policy gives comes from internal/settings.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
@@ -280,18 +314,25 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	for _, c := range m.Calls {
 		functions[c.Function] = "${module." + c.Function + ".function_arn}"
 	}
-	out := map[string]any{"description": attrs["description"], typeField: attrs[typeField], "definition": forTerraform(m.Definition), "function_arns": functions}
+	out := map[string]any{"description": attrs["description"], typeField: attrs[typeField], "definition": newWriter(attrs).part(m.Definition), "function_arns": functions}
+	if len(extraOf(attrs)) > 0 {
+		policy, err := extraPolicy(attrs)
+		if err != nil {
+			return nil, err
+		}
+		out[inputExtra] = policy
+	}
 	if v, ok := attrs[protectionField]; ok {
 		out[protectionField] = v
 	}
 	return out, nil
 }
 
-// forTerraform is a part of the steps as the root module has it. It is a copy.
-func forTerraform(v any) any {
+// part is a part of the steps as the root module has it. It is a copy.
+func (w writer) part(v any) any {
 	switch v := v.(type) {
 	case string:
-		return asText.Replace(v)
+		return w.text(v)
 	case asl.FunctionARN:
 		// Not function_arn: AWS checks the steps in the plan only if nothing in them waits for something to be
 		// made, and a function that they call can start jobs too.
@@ -303,16 +344,20 @@ func forTerraform(v any) any {
 			return "@rdk-retry@waiting:" + v.Function + "@"
 		}
 		return "@rdk-retry@" + v.Function + "@"
+	case asl.DirectRetries:
+		return directRetries(v, w.express) // rdk's own, with a mark in it
+	case asl.Arguments:
+		return w.arguments(v)
 	case []any:
 		out := make([]any, len(v))
 		for i := range v {
-			out[i] = forTerraform(v[i])
+			out[i] = w.part(v[i])
 		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k := range v {
-			out[asText.Replace(k)] = forTerraform(v[k])
+			out[w.text(k)] = w.part(v[k])
 		}
 		return out
 	}
@@ -387,14 +432,14 @@ func (Kind) Outputs(map[string]any) []string { return []string{outputARN, output
 func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError {
 	var out []schema.FieldError
 	done := map[string]bool{}
-	for _, c := range callsOf(attrs) {
-		if c.OwnRetry || done[c.Function] {
-			continue
+	check := func(entry, field, steps string) {
+		if done[entry] {
+			return
 		}
-		done[c.Function] = true
+		done[entry] = true
 		for _, s := range in {
 			get := func(name string) int {
-				v, _ := s.Get(retriesBlock, c.Function, name)
+				v, _ := s.Get(retriesBlock, entry, name)
 				n, _ := v.(int)
 				return n
 			}
@@ -403,8 +448,8 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 				continue // nothing waits
 			}
 			wrong := func(summary, hint string) {
-				out = append(out, schema.FieldError{Code: diag.CodeStepsRetry, Field: lambda.SettingField(c.Function, retryField),
-					Summary: fmt.Sprintf("the waits for %q %s: %s", c.Function, s.Where, summary), Hint: hint})
+				out = append(out, schema.FieldError{Code: diag.CodeStepsRetry, Field: field,
+					Summary: fmt.Sprintf("the waits for %s %s: %s", steps, s.Where, summary), Hint: hint})
 			}
 			if longest < first {
 				wrong(fmt.Sprintf("%s is %d, and %s is %d, which is more", longestWait, longest, firstWait, first), "raise "+longestWait+" in the policy, or lower "+firstWait)
@@ -424,7 +469,21 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 			}
 		}
 	}
+	for _, c := range callsOf(attrs) {
+		if !c.OwnRetry {
+			check(c.Function, lambda.SettingField(c.Function, retryField), fmt.Sprintf("%q", c.Function))
+		}
+	}
+	if retriesDirectly(attrs) {
+		check(directSteps, stepsField, "the steps that call no function")
+	}
 	return out
+}
+
+// RegionInputs is the Regions in which the steps may call AWS, as a function's are: extra_permissions and a module of the
+// user's may name things in any.
+func (Kind) RegionInputs(_ map[string]any, rule schema.RegionRule) map[string]any {
+	return map[string]any{"regions": lambda.RegionsIn(rule)} // kind.InputRegions, whose package imports this one
 }
 
 // logDays is as in the module. A test over the registry compares them.
@@ -434,7 +493,7 @@ const logDays = 30
 // nobody can choose the time of. AWS's history of a standard job, which is there for 90 days, is no log. It is something
 // stored, and has a key of AWS's.
 func (Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
-	out := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestOnlyAWSKey}
+	out := schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLS12, AtRest: schema.AtRestOnlyAWSKey}
 	if isExpress(attrs) {
 		out.Logs = []schema.DataLog{{Name: "the log of its errors", Days: logDays}}
 	}

@@ -1864,7 +1864,7 @@ States:
   top. Its steps that call functions still have to be in JSONata, so each says `QueryLanguage: JSONata`. That counts for the step alone: a step inside a `Map` or `Parallel` has the language of the file, or its own.
 - **`rdk apply` checks the file,** and names the line of a mistake. AWS checks it again in the plan. **Neither knows what is wrong inside an expression,** so a wrong one
   fails the job when it runs.
-- **A step can only call a function,** for now. A function can do the rest, such as use a table.
+- **A step can also use a table, a queue and other things [without a function](#use-a-table-or-a-queue-in-a-step).**
 - **`type: express`** is for jobs of up to 5 minutes that come often. They keep no history and cannot wait for an answer, and AWS charges for their time in place of their
   steps. A change of the type replaces the step function, so first stop the jobs that still run, as when you delete one.
 
@@ -1904,6 +1904,88 @@ type EraseJob struct {
   are over. `rdk apply` warns of such a method.
 
 A project with a step function that a function starts or answers needs one more Go module, which `rdk apply` names.
+
+### Use a table or a queue in a step
+
+A step can use something that the definition connects to without a function, which saves the function's code. This step keeps a note in a table that the owner said no, if `Decide` has `Default: Remember`:
+
+```yaml
+  Remember:
+    Type: Task
+    x-rdk-connection: answers
+    Resource: arn:aws:states:::dynamodb:putItem
+    Arguments:
+      Item: { id: { S: "{% $account %}" }, kept: { BOOL: true } }
+    Next: Kept
+```
+
+The definition connects to it as a function would, with `answers: [{ profile: read-write }]`, and the role gets what a function's would. `x-rdk-connection` names the connection, `Resource` says what to do, and
+`Arguments` is what AWS asks for that. rdk fills in which table it is.
+
+| Kind | `Resource`, after `arn:aws:states:::` | rdk fills in |
+| --- | --- | --- |
+| `dynamodb-table` | `dynamodb:getItem`, `putItem`, `updateItem` and `deleteItem`, and `aws-sdk:dynamodb:query` | `TableName` |
+| `s3-bucket` | `aws-sdk:s3:getObject` and `aws-sdk:s3:putObject` | `Bucket`, and `IfNoneMatch` where the profile is `add-only`. If other profiles let the step replace files in some folders, and an expression makes the `Key`, you write `IfNoneMatch: "*"` yourself |
+| `queue` | `sqs:sendMessage`, also with `.waitForTaskToken` | `QueueUrl` |
+| `vector-bucket` | `aws-sdk:s3vectors:queryVectors`, `getVectors`, `listVectors`, `putVectors` and `deleteVectors` | `VectorBucketName` |
+| `ai-model`, in the project's own Region | `bedrock:invokeModel` and `aws-sdk:bedrockruntime:converse` | `ModelId` |
+| `http-api` | `apigateway:invoke` | `ApiEndpoint` and `AuthType` |
+| `stepfunction` | `states:startExecution`, also with `.waitForTaskToken` | `StateMachineArn` |
+| `terraform` | Whatever the profile lets it do | Nothing. Write `${outputs.<name>}` for a value of the profile's |
+
+- **What the step gets back is AWS's own answer,** with the names that AWS uses. `Output` can change it. A file comes as a text, also when it is JSON: `$parse($states.result.Body)` reads that.
+- **The step is tried again** as under [When a step fails](#when-a-step-fails), but not after an error that would be the same each time, such as a condition of `putItem` that is not met. S3 has one name, `S3.S3Exception`, for "there is a file with that name" and for "busy", so with `add-only` such a step fails only after some tries, in a minute or two. To go on at once, give the step a `Retry` of its own and a `Catch` for that name. Its connection takes no `retry_policy`. Write a `Retry` in the step for other waits.
+- **It must be safe to do twice here too.** A second try can put a message in the queue again, or start a second job.
+- **A step that waits for an answer** sends the token itself, as `{% $states.context.Task.Token %}` in the message, and has an `x-rdk-output`. A function answers it in the [same way](#wait-for-an-answer).
+- **A step never reads a secret,** as AWS would keep it in the job's history. That includes calls to other web addresses (`http:invoke`), whose login is in one. Call a function for these.
+- **Anything that is not in the table is for a function,** such as deleting a file or listing them.
+
+### Use something that rdk does not manage
+
+A step without `x-rdk-connection` can use whatever else is in the account. You write what AWS has to allow for it, in `extra_permissions`, as in `rdk/night-report.yaml`:
+
+```yaml
+kind: stepfunction
+name: night-report
+description: Tells the other team that the night's work is done
+steps: workflows/night-report.yaml
+extra_permissions:
+  - Effect: Allow
+    Action: sns:Publish
+    Resource: "arn:${partition}:sns:${region}:${account}:reports"
+    without_tags: Another team's topic
+```
+
+And the step, the only one in `workflows/night-report.yaml`:
+
+```yaml
+  Tell:
+    Type: Task
+    Resource: arn:aws:states:::sns:publish
+    Arguments:
+      TopicArn: "arn:${partition}:sns:${region}:${account}:reports"
+      Message: "The work of ${project} is done in ${environment}"
+    End: true
+```
+
+- **An administrator approves these statements,** by running `bootstrap.sh` again. Until then a deployment stops before it changes anything. The approval shows the definition's `description`, so say what the job is for.
+- **rdk holds each statement to things with the tags of this project and environment,** unless `without_tags` says why they cannot have them. The whole project has room for about 1,000 characters of them.
+- **`${account}`, `${region}`, `${partition}`, `${environment}`, `${project}` and `${prefix}`** work in the statements and in the `Arguments` of such a step.
+- **To call a function outside rdk,** use `arn:aws:states:::lambda:invoke` with its `FunctionName`.
+
+**Such a step can wait for the end of what it starts,** with a `Resource` that ends in `.sync`, or in `.sync:2` for another step function. AWS then needs more than the right to start it. For another step function that is:
+
+| Action | Resource |
+| --- | --- |
+| `states:StartExecution` | The step function |
+| `states:DescribeExecution`, `states:StopExecution` | Its jobs, `…:execution:<name>:*` |
+| `events:PutTargets`, `events:PutRule`, `events:DescribeRule` | AWS's own rule, `…:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule` |
+
+For other services, AWS's page on each has [the list](https://docs.aws.amazon.com/step-functions/latest/dg/integrate-optimized.html).
+
+- **The whole account shares that rule,** in each Region: every step function there that waits in this way uses it. So a role that may change it could stop the others from hearing that a job ended.
+- **Rights over `iam` are refused,** as they are everywhere in rdk. So a step cannot start what needs `iam:PassRole`, such as a task of ECS. Something that has that right has to start it.
+- **A step with an `x-rdk-connection` cannot wait in this way.** For a step function of the project's, use `.waitForTaskToken`, give the job the token in its `Input`, and let a function answer at its end.
 
 ### Start a job
 
@@ -3444,7 +3526,7 @@ classification, `rdk apply` refuses it, as `outside_regions`.
 **Only AWS knows the Regions of a cross-Region profile,** so Terraform checks them, and not `rdk apply`. A model that is new fails in the
 deployment, after its own profile is made and before any function may use it. For a model that is there already, the plan says it.
 
-**A function is held to the Regions in AWS too.** If its classification lists some, its role is denied every call to AWS in any other. That
+**Functions and step functions are held to the Regions in AWS too.** If the classification of one lists some, its role is denied every call to AWS in any other. That
 also stops a mistake in your code, such as a client for the wrong Region. Two things are let through: the models that it connects to, which
 have the check above, and AWS's global services, such as IAM and CloudFront. It does not stop calls to the open internet. Nor does it stop an
 AWS service that sends data on by itself, if you set that up outside rdk.
@@ -3478,7 +3560,7 @@ exceptions:
     reason: No model of this sort runs in Australia
 ```
 
-For a function, the exception also lets its role call AWS in those Regions.
+For a function or a step function, the exception also lets its role call AWS in those Regions.
 
 rdk cannot check all of it. The generated README has the list: the login pages and the email of a user pool, what a function sends to the
 internet, and what your own Terraform and hooks do.
@@ -3536,7 +3618,7 @@ The generated README and `rdk explain` say which are shared, and which shared le
 The first deployment after you add classifications changes the tags of everything, once, and the code
 of every function. Nothing is made again. The plan can show the policies and trust of a few roles as "known after
 apply", as it also does when a classification changes: those of a queue that gets events, of a table that sends some,
-of a schedule and of the numbers of CDNs. They name something whose tags change, and come out as they were. Each function whose classification lists Regions gets one more policy in its role.
+of a schedule and of the numbers of CDNs. They name something whose tags change, and come out as they were. Each function and step function whose classification lists Regions gets one more policy in its role.
 
 ## Know when something goes wrong
 

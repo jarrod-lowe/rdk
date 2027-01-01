@@ -688,6 +688,14 @@ type CodeForConsumer interface {
 	ConsumerGoRequires() []emit.GoRequire
 }
 
+// CodeForAll is an optional capability of a Module: each definition has code of the user's that belongs to none of
+// the functions that use it, such as the types of what they send.
+type CodeForAll interface {
+	Module
+	// GenerateForAll emits it, once for the definition, in a project that has Go code.
+	GenerateForAll(attrs map[string]any, out emit.Emitter) error
+}
+
 // OfferOf is what a definition of kind k with these attributes offers. ok is false
 // if it offers nothing.
 func OfferOf(k Kind, attrs map[string]any) (t Target, o offer.Offer, ok bool) {

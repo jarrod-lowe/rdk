@@ -334,8 +334,15 @@ const (
 	CodeStepsFunction          = "steps-function"
 	CodeStepsWait              = "steps-wait"
 	CodeStepsNotYet            = "steps-not-yet"
+	CodeStepsConnection        = "steps-connection"
+	CodeStepsAction            = "steps-action"
+	CodeStepsArgument          = "steps-argument"
+	CodeStepsSecret            = "steps-secret"
+	CodeStepsPermission        = "steps-permission"
+	CodeStepsPermissionUnused  = "steps-permission-unused"
 	CodeStepsRetry             = "steps-retry"
 	CodeStepsRetryUnused       = "steps-retry-unused"
+	CodeStepsUploadUnsure      = "steps-upload-unsure"
 	CodeStepsFunctionTypes     = "steps-function-types"
 	CodeStepsName              = "stepfunction-name"
 	CodeEventUnknown           = "event-unknown"
@@ -428,7 +435,7 @@ var all = []string{
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodeDashboardSecond, CodeDashboardEmpty,
 	CodeScheduleWhen, CodeScheduleEvery, CodeScheduleTimeZone, CodeScheduleTimeSkipped, CodeScheduleMessage, CodeScheduleFunctionTypes, CodeScheduleStartsFunction,
-	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsFunctionTypes, CodeStepsName,
+	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsConnection, CodeStepsAction, CodeStepsArgument, CodeStepsSecret, CodeStepsPermission, CodeStepsPermissionUnused, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsUploadUnsure, CodeStepsFunctionTypes, CodeStepsName,
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeOutsideRegions, CodeTLSTooOld, CodeLogsKeptTooLong, CodeEncryptionTooWeak, CodeKeyNotAllowed, CodeKeyClassificationsTooLong, CodeKeyOldAndCurrent, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
@@ -448,7 +455,7 @@ var warnings = map[string]bool{
 	CodePermissionServiceMismatch: true, CodePermissionKeyMayBeMissing: true, CodePermissionNoLimit: true, CodePermissionNameWrittenOut: true, CodePermissionCognitoSecret: true,
 	CodeGlacierRemovedEarly: true, CodeLockOutlastsRetention: true, CodeTableProvisioned: true,
 	CodeFetchedUnwanted: true, CodeFetchOutdated: true, CodeFetchUnchecked: true,
-	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true, CodeStepsRetryUnused: true,
+	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true, CodeStepsRetryUnused: true, CodeStepsUploadUnsure: true, CodeStepsPermissionUnused: true,
 }
 
 // leveled are the codes whose level the project chooses, in a policy/data-classification: a

@@ -445,7 +445,7 @@ These handle data too, and have no classification:
 - `haiku` (ai-model): in the environment's Region, and in others that AWS chooses
 - `scratch` (s3-bucket): in the environment's Region
 
-These functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
+These functions and step functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
 their own. Their role denies the rest, also where code asks for it by mistake. It lets a few services through, wherever
 they are: the models that a function connects to, which are checked by themselves, and AWS's global services, which count
 as `us-east-1` and are no place for data. Calls to the open internet are not stopped.
@@ -455,6 +455,7 @@ as `us-east-1` and are no place for data. Calls to the open internet are not sto
 - `count`: `ap-southeast-2` and `ap-southeast-4`
 - `may-listen`: `ap-southeast-2` and `ap-southeast-4`
 - `resize`: `ap-southeast-2` and `ap-southeast-4`
+- `totals`: `ap-southeast-2` and `ap-southeast-4`
 - `worker`: `ap-southeast-2` and `ap-southeast-4`
 
 What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:

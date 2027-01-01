@@ -1,0 +1,821 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "archive": {
+      "account_local": true,
+      "description": "The archive",
+      "name": "${replace(replace(var.names[\"archive\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "core": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "The notes for the app",
+      "document_function": "mail",
+      "errors_alarm_name": "${replace(replace(var.names[\"core\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "functions": {
+        "mail": "${module.mail.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"core\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"core\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "providers": {
+        "aws": "aws",
+        "aws.untagged": "aws.untagged"
+      },
+      "routes": {
+        "DELETE /notes/{id}/labels": {
+          "authorization": "AWS_IAM",
+          "function": "mail"
+        },
+        "GET /notes": {
+          "authorization": "AWS_IAM",
+          "function": "mail"
+        },
+        "POST /notes/{id}/labels": {
+          "authorization": "AWS_IAM",
+          "function": "mail"
+        }
+      },
+      "source": "./modules/http-api"
+    },
+    "desk": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "questions": "${module.questions.for_function}"
+      },
+      "description": "Puts questions to people, and answers the jobs",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"desk\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"desk\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"desk\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "states:SendTaskFailure",
+            "states:SendTaskHeartbeat",
+            "states:SendTaskSuccess"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"desk\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/desk.zip"
+    },
+    "intake": {
+      "access_policies": {
+        "news": "${jsonencode({\"Version\"=\"2012-10-17\",\"Statement\"=[{\"Sid\"=\"AccessSnsb3f75659\",\"Effect\"=\"Allow\",\"Action\"=\"sns:Publish\",\"Resource\"=\"${module.news.topic}\"}]})}",
+        "summary": "${module.summary.policy}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "archive/bucket_arn": "${module.archive.arn}",
+        "archive/bucket_name": "${module.archive.name}",
+        "core/url": "${module.core.aws_url}",
+        "news/topic": "${module.news.topic}",
+        "notes/table_arn": "${module.notes.arn}",
+        "notes/table_name": "${module.notes.name}",
+        "publish/state_machine_arn": "${module.publish.arn_by_name}",
+        "questions/queue_url": "${module.questions.url_by_name}",
+        "similar/vector_bucket_arn": "${module.similar.arn}",
+        "similar/vector_bucket_name": "${module.similar.name}",
+        "summary/profile_arn": "${module.summary.arn}",
+        "summary/region": "${module.summary.region}",
+        "texts/bucket_arn": "${module.texts.arn}",
+        "texts/bucket_name": "${module.texts.name}"
+      },
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "Find",
+        "States": {
+          "Ask": {
+            "Arguments": {
+              "MessageBody": {
+                "note": "{% $id %}",
+                "token": "{% $states.context.Task.Token %}"
+              },
+              "QueueUrl": "@rdk-value@questions/queue_url@"
+            },
+            "Next": "Publish",
+            "Resource": "arn:@rdk-partition@:states:::sqs:sendMessage.waitForTaskToken",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "States.HeartbeatTimeout",
+                  "States.Timeout"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "SQS.InternalServerErrorException",
+                  "SQS.InternalServerException",
+                  "SQS.SdkClientException",
+                  "SQS.ServiceUnavailableException",
+                  "SQS.ThrottlingException",
+                  "SQS.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "TimeoutSeconds": 86400,
+            "Type": "Task"
+          },
+          "Copy": {
+            "Arguments": {
+              "Body": "{% $text %}",
+              "Bucket": "@rdk-value@archive/bucket_name@",
+              "Key": "latest"
+            },
+            "Next": "Summarise",
+            "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3:putObject",
+            "Retry": [
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "S3.S3Exception",
+                  "S3.InternalServerErrorException",
+                  "S3.InternalServerException",
+                  "S3.SdkClientException",
+                  "S3.ServiceUnavailableException",
+                  "S3.ThrottlingException",
+                  "S3.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "Find": {
+            "Arguments": {
+              "Key": {
+                "id": {
+                  "S": "{% 'NOTE#' \u0026 $states.input.id %}"
+                }
+              },
+              "TableName": "@rdk-value@notes/table_name@"
+            },
+            "Assign": {
+              "id": "{% $states.input.id %}",
+              "text": "{% $states.input.text %}"
+            },
+            "Next": "Keep",
+            "Resource": "arn:@rdk-partition@:states:::dynamodb:getItem",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "DynamoDB.ConditionalCheckFailedException",
+                  "DynamoDB.ValidationException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "DynamoDB.ProvisionedThroughputExceededException",
+                  "DynamoDB.RequestLimitExceededException",
+                  "DynamoDB.InternalServerErrorException",
+                  "DynamoDB.InternalServerException",
+                  "DynamoDB.SdkClientException",
+                  "DynamoDB.ServiceUnavailableException",
+                  "DynamoDB.ThrottlingException",
+                  "DynamoDB.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "Keep": {
+            "Arguments": {
+              "ConditionExpression": "attribute_not_exists(id)",
+              "Item": {
+                "id": {
+                  "S": "{% 'NOTE#' \u0026 $id %}"
+                },
+                "note": {
+                  "S": "$${not Terraform's}"
+                }
+              },
+              "TableName": "@rdk-value@notes/table_name@"
+            },
+            "Next": "KeepText",
+            "Resource": "arn:@rdk-partition@:states:::dynamodb:putItem",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "DynamoDB.ConditionalCheckFailedException",
+                  "DynamoDB.ValidationException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "DynamoDB.ProvisionedThroughputExceededException",
+                  "DynamoDB.RequestLimitExceededException",
+                  "DynamoDB.InternalServerErrorException",
+                  "DynamoDB.InternalServerException",
+                  "DynamoDB.SdkClientException",
+                  "DynamoDB.ServiceUnavailableException",
+                  "DynamoDB.ThrottlingException",
+                  "DynamoDB.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "KeepText": {
+            "Arguments": {
+              "Body": "{% $text %}",
+              "Bucket": "@rdk-value@texts/bucket_name@",
+              "IfNoneMatch": "*",
+              "Key": "{% 'notes/' \u0026 $id %}"
+            },
+            "Next": "Copy",
+            "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3:putObject",
+            "Retry": [
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "S3.S3Exception",
+                  "S3.InternalServerErrorException",
+                  "S3.InternalServerException",
+                  "S3.SdkClientException",
+                  "S3.ServiceUnavailableException",
+                  "S3.ThrottlingException",
+                  "S3.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "Label": {
+            "Arguments": {
+              "ApiEndpoint": "@rdk-host@core/url@",
+              "AuthType": "IAM_ROLE",
+              "Method": "POST",
+              "Path": "{% '/notes/' \u0026 $id \u0026 '/labels' %}",
+              "RequestBody": {
+                "label": "new"
+              }
+            },
+            "Next": "Ask",
+            "Resource": "arn:@rdk-partition@:states:::apigateway:invoke",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "MaxAttempts": 1
+              }
+            ],
+            "Type": "Task"
+          },
+          "Publish": {
+            "Arguments": {
+              "Input": {
+                "id": "{% $id %}"
+              },
+              "StateMachineArn": "@rdk-value@publish/state_machine_arn@"
+            },
+            "Next": "Tell",
+            "Resource": "arn:@rdk-partition@:states:::states:startExecution",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "StepFunctions.ExecutionAlreadyExistsException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "StepFunctions.InternalServerErrorException",
+                  "StepFunctions.InternalServerException",
+                  "StepFunctions.SdkClientException",
+                  "StepFunctions.ServiceUnavailableException",
+                  "StepFunctions.ThrottlingException",
+                  "StepFunctions.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "Similar": {
+            "Arguments": {
+              "IndexName": "notes-1",
+              "QueryVector": {
+                "Float32": [
+                  0.1,
+                  0.2
+                ]
+              },
+              "TopK": 3,
+              "VectorBucketName": "@rdk-value@similar/vector_bucket_name@"
+            },
+            "Next": "Label",
+            "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3vectors:queryVectors",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "S3Vectors.ValidationException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "S3Vectors.InternalServerErrorException",
+                  "S3Vectors.InternalServerException",
+                  "S3Vectors.SdkClientException",
+                  "S3Vectors.ServiceUnavailableException",
+                  "S3Vectors.ThrottlingException",
+                  "S3Vectors.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "Summarise": {
+            "Arguments": {
+              "Messages": [
+                {
+                  "Content": [
+                    {
+                      "Text": "{% $text %}"
+                    }
+                  ],
+                  "Role": "user"
+                }
+              ],
+              "ModelId": "@rdk-value@summary/profile_arn@"
+            },
+            "Next": "Similar",
+            "Resource": "arn:@rdk-partition@:states:::aws-sdk:bedrockruntime:converse",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "BedrockRuntime.ValidationException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "BedrockRuntime.InternalServerErrorException",
+                  "BedrockRuntime.InternalServerException",
+                  "BedrockRuntime.SdkClientException",
+                  "BedrockRuntime.ServiceUnavailableException",
+                  "BedrockRuntime.ThrottlingException",
+                  "BedrockRuntime.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "Tell": {
+            "Arguments": {
+              "Message": "A note, for $${someone}",
+              "TopicArn": "@rdk-value@news/topic@"
+            },
+            "End": true,
+            "Resource": "arn:@rdk-partition@:states:::sns:publish",
+            "Retry": [
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          }
+        }
+      },
+      "description": "Takes in a note, and tells of it",
+      "failed_alarm_name": "${replace(replace(var.names[\"intake\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {},
+      "log_group_name": "${replace(replace(var.names[\"intake\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"intake\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:GetObject",
+            "s3:PutObject",
+            "s3:DeleteObject",
+            "s3:AbortMultipartUpload"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.archive.arn}/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.archive.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/notes",
+            "${module.core.execution_arn}/$default/POST/notes/*/labels"
+          ]
+        },
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Deny",
+          "resources": [
+            "${module.core.execution_arn}/$default/POST/notes/*/*/labels",
+            "${module.core.execution_arn}/$default/*%2F*",
+            "${module.core.execution_arn}/$default/*%2f*"
+          ]
+        },
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.notes.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query",
+            "dynamodb:BatchWriteItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem"
+          ],
+          "conditions": [
+            {
+              "test": "ForAllValues:StringLike",
+              "values": [
+                "NOTE#*"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            },
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "dynamodb:LeadingKeys"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.notes.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "states:StartExecution",
+            "states:StartSyncExecution"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.publish.arn_by_name}"
+          ]
+        },
+        {
+          "actions": [
+            "sqs:SendMessage"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.questions.arn}"
+          ]
+        },
+        {
+          "actions": [
+            "s3vectors:GetIndex",
+            "s3vectors:GetVectors",
+            "s3vectors:ListVectors",
+            "s3vectors:QueryVectors"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.similar.arn}/index/notes-*"
+          ]
+        },
+        {
+          "actions": [
+            "s3vectors:DeleteVectors",
+            "s3vectors:GetIndex",
+            "s3vectors:PutVectors"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.similar.arn}/index/notes-*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:AbortMultipartUpload"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.texts.arn}/notes/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:PutObject"
+          ],
+          "conditions": [
+            {
+              "test": "Null",
+              "values": [
+                "false"
+              ],
+              "variable": "s3:if-none-match"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.texts.arn}/notes/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:PutObject"
+          ],
+          "conditions": [
+            {
+              "test": "Bool",
+              "values": [
+                "false"
+              ],
+              "variable": "s3:ObjectCreationOperation"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.texts.arn}/notes/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.texts.arn}/notes/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "conditions": [
+            {
+              "test": "StringLike",
+              "values": [
+                "notes/*"
+              ],
+              "variable": "s3:prefix"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.texts.arn}"
+          ]
+        }
+      ],
+      "project": "demo",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"intake\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "standard"
+    },
+    "mail": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Answers the calls",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"mail\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"mail\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"mail\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"mail\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/mail.zip"
+    },
+    "news": {
+      "rdk": {
+        "environment": "${var.environment.name}",
+        "environment_type": "${var.environment.type}",
+        "log_group_name": "${replace(replace(var.names[\"news\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "name": "${replace(replace(var.names[\"news\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "parameter_path": "${var.roles.parameter_path}",
+        "permissions_boundary_arn": "arn:${data.aws_partition.current.partition}:iam::${var.deployment.account}:policy/${var.roles.boundary}",
+        "role_path": "${var.roles.path}"
+      },
+      "source": "../../terraform/news"
+    },
+    "notes": {
+      "buses": {},
+      "description": "The notes",
+      "expiry": "ttl",
+      "name": "${replace(replace(var.names[\"notes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "publish": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "archive/bucket_arn": "${module.archive.arn}",
+        "archive/bucket_name": "${module.archive.name}"
+      },
+      "definition": {
+        "QueryLanguage": "JSONPath",
+        "StartAt": "Read",
+        "States": {
+          "Read": {
+            "End": true,
+            "Parameters": {
+              "Bucket": "@rdk-value@archive/bucket_name@",
+              "Key.$": "$.id"
+            },
+            "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3:getObject",
+            "ResultPath": null,
+            "Retry": [
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "S3.S3Exception",
+                  "S3.InternalServerErrorException",
+                  "S3.InternalServerException",
+                  "S3.SdkClientException",
+                  "S3.ServiceUnavailableException",
+                  "S3.ThrottlingException",
+                  "S3.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 1,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 3
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          }
+        }
+      },
+      "description": "Publishes a note in a moment",
+      "failed_alarm_name": "${replace(replace(var.names[\"publish\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {},
+      "log_group_name": "${replace(replace(var.names[\"publish\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"publish\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "s3:GetObject"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.archive.arn}/*"
+          ]
+        },
+        {
+          "actions": [
+            "s3:ListBucket"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.archive.arn}"
+          ]
+        }
+      ],
+      "project": "demo",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"publish\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "express"
+    },
+    "questions": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "What someone has to answer",
+      "function_arn": "${module.desk.function_arn}",
+      "function_role_name": "${module.desk.role_name}",
+      "function_timeout_seconds": "${module.desk.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"questions\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"questions\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"questions\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"questions\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "waiting_alarm_name": "${replace(replace(var.names[\"questions\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "similar": {
+      "description": "What the notes are like",
+      "name": "${replace(replace(var.names[\"similar\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/vector-bucket"
+    },
+    "summary": {
+      "cross_region": false,
+      "description": "Writes summaries",
+      "model": "amazon.nova-lite-v1:0",
+      "name": "${replace(replace(var.names[\"summary\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/ai-model"
+    },
+    "texts": {
+      "account_local": true,
+      "description": "The texts",
+      "name": "${replace(replace(var.names[\"texts\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    }
+  },
+  "data": {
+    "aws_partition": {
+      "current": {}
+    }
+  },
+  "output": {
+    "news_topic": {
+      "description": "ARN of the topic",
+      "precondition": [
+        {
+          "condition": "${module.news.topic != null \u0026\u0026 module.news.topic != \"\"}",
+          "error_message": "The output topic of the module news is null or empty, and the policy of what connects to news needs its ARN: give the output a value in every environment."
+        }
+      ],
+      "value": "${module.news.topic}"
+    }
+  }
+}

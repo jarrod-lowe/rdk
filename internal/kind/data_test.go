@@ -175,10 +175,10 @@ func TestEveryKindThatCanHaveAKeySaysSo(t *testing.T) {
 }
 
 // What connects to a store needs the use of its key. A function and the user's own Terraform take every statement that a
-// connection gives, and these have a policy or a key's policy of their own, which has it: each has a test. A kind that can
-// newly connect to such a store, as a step function may (B53), is for a person to look at.
+// connection gives. So does a step function (TestStepsThatUseAStoreWithAKey). The others have a policy or a key's policy of
+// their own, which has it: each has a test. A kind that can newly connect to such a store is for a person to look at.
 func TestWhatConnectsToAStoreWithAKeyIsKnown(t *testing.T) {
-	want := []string{"cdn to s3-bucket", "dynamodb-table to event-bus", "queue to event-bus", "schedule to queue"}
+	want := []string{"cdn to s3-bucket", "dynamodb-table to event-bus", "queue to event-bus", "schedule to queue", "stepfunction to dynamodb-table", "stepfunction to queue", "stepfunction to s3-bucket"}
 	var got []string
 	for _, k := range All() {
 		to, ok := k.(interface{ TargetKinds() []string })

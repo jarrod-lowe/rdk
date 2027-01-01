@@ -496,15 +496,15 @@ For a queue in custom Terraform, or a change to the kind:
 - **An alarm for a schedule that AWS never tried to run.** That belongs with the [tests in production](#b16-in-prod-testing-tests-that-run-all-the-time), which would see that the work was not done.
 - **Newer time zones without a new rdk.** rdk's copy is in `internal/kind/schedule/zoneinfo/`, and someone has to renew it when IANA has a release. Nothing reminds them yet.
 
-## B53: Step functions: steps that use other things directly
+## B53: Step functions: more steps without a function
 
-Part 2 of `kind: stepfunction` (DD-80), whose steps can only call functions now. The design is `docs/superpowers/specs/2027-01-01-stepfunction-design.md`, and
-the deploy roles have the permissions already.
+Steps can use the things that a step function connects to, and `extra_permissions` is for the rest (DD-80). These still need a function. Each is to be built when a project asks for it.
 
-- **`x-rdk-connection` in a step,** for a table, a bucket, a queue, a vector bucket, an AI model, an API, another step function and a project's own Terraform.
-- **The limit on Regions** that a function's role has (DD-78), for the step function's role too, once its steps can do more than call functions.
-- **`extra_permissions`,** for things that rdk does not manage, with `without_tags: <reason>` for those without the project's tags. An administrator approves them with `bootstrap.sh`.
-- The live test has to show whether a step takes rdk's kind of address of an AI model, and whether it can write a file only if there is none.
+- **An AI model in another Region.** AWS's steps call Bedrock in their own Region only.
+- **Batches and transactions of rows, and deleting and listing files.**
+- **An `external-api`,** whose login is a secret that a step would have to read, and live updates.
+- **Waiting for the end of another step function's job** (`.sync`) with a connection. `.waitForTaskToken` does it, and needs a function that answers.
+- **A `retry_policy` for the connection.** A step can have its own `Retry`.
 
 ## B54: Step functions: events, and others who start a job
 

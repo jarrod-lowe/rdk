@@ -1,0 +1,7 @@
+kind: stepfunction
+name: publish
+description: Publishes a note in a moment
+type: express
+steps: workflows/publish.json
+connections:
+  archive: [{ profile: read-only }]
