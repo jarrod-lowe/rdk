@@ -1,0 +1,6 @@
+kind: queue
+name: sweeps
+description: Each day's sweep
+connections:
+  sweeper:
+    - schemas: [daily-sweep]

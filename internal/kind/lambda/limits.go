@@ -388,17 +388,18 @@ type limitedData struct {
 	HTTP bool
 	// Messages are the types that the function's callers hand it one at a time, if they do, and
 	// Inputs what the limits take the caller's values from: those, or else the input.
-	Messages, Inputs []string
+	Messages []schema.TypeRef
+	Inputs   []string
 	// Methods is what the Handler of a function that other definitions call has a method for
 	// each of, such as queues.
 	Methods string
 }
 
 // messagesOf is each type of message once, in the order of the callers.
-func messagesOf(callers []schema.Caller) []string {
-	var out []string
+func messagesOf(callers []schema.Caller) []schema.TypeRef {
+	var out []schema.TypeRef
 	for _, c := range callers {
-		if c.Message != "" && !slices.Contains(out, c.Message) {
+		if !c.Message.IsZero() && !slices.Contains(out, c.Message) {
 			out = append(out, c.Message)
 		}
 	}
@@ -439,15 +440,28 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 	dir := path.Join("lambda", d.Name)
 	own := managed(dir, limitsPackage)
 	handler := handlerAlias + " " + strconv.Quote(path.Join(d.ModulePath, "handlers", d.Name))
-	inputImport := handler
+	inputImports := []string{handler}
 	data.Inputs = []string{d.In.Qualified}
 	if data.Messages = messagesOf(ctx.Callers); len(data.Messages) > 0 {
 		data.Inputs = nil
 		for _, m := range data.Messages {
-			data.Inputs = append(data.Inputs, handlerAlias+"."+m)
+			data.Inputs = append(data.Inputs, m.Go(handlerAlias))
+		}
+		ofSchema := func(m schema.TypeRef) bool { return m.Schema != "" }
+		if slices.ContainsFunc(data.Messages, ofSchema) {
+			inputImports = append(inputImports, schemasImport(ctx))
+		}
+		if !slices.ContainsFunc(data.Messages, func(m schema.TypeRef) bool { return !ofSchema(m) }) {
+			inputImports = inputImports[1:]
 		}
 	} else if input.AWS != "" {
-		inputImport = events
+		inputImports = []string{events}
+	} else if input.Schema != "" {
+		inputImports = []string{schemasImport(ctx)}
+	}
+	var ofBoth string // the import of the schemas if the input or the output is one
+	if d.In.Schema || d.Out.Schema {
+		ofBoth = schemasImport(ctx)
 	}
 	type file struct {
 		emit       func(string, []byte) error
@@ -455,10 +469,10 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 		imports    []string
 	}
 	files := []file{
-		{out.Managed, path.Join(dir, "main_test.go"), "limited_main_test.go.tmpl", []string{own, inputImport}},
+		{out.Managed, path.Join(dir, "main_test.go"), "limited_main_test.go.tmpl", append([]string{own}, inputImports...)},
 		{out.Managed, path.Join(dir, limitsPackage, "limits.go"), "limits.go.tmpl", []string{managed(limitsDir)}},
 	}
-	mainImports := []string{managed(runtimeDir), managed(limitsDir), own, handler, events}
+	mainImports := []string{managed(runtimeDir), managed(limitsDir), own, handler, events, ofBoth}
 	if len(ctx.Callers) > 0 {
 		called := data
 		called.Methods = methodsFor(ctx.Callers)
@@ -472,7 +486,7 @@ func generateLimits(d codeData, input, output schema.TypeRef, events string, ctx
 	} else {
 		files = append(files,
 			file{out.Managed, path.Join(dir, "main.go"), "limited_main.go.tmpl", mainImports},
-			file{out.Seed, path.Join("handlers", d.Name, "handler.go"), "limited_handler.go.tmpl", []string{own, events}})
+			file{out.Seed, path.Join("handlers", d.Name, "handler.go"), "limited_handler.go.tmpl", []string{own, events, ofBoth}})
 	}
 	for _, f := range files {
 		data.Imports = sorted(slices.DeleteFunc(f.imports, func(i string) bool { return i == "" }))

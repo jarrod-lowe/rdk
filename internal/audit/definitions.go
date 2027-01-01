@@ -298,6 +298,9 @@ func plain(v, written any, typ string) any {
 		if v.AWS != "" {
 			return map[string]any{"aws": v.AWS}
 		}
+		if v.Schema != "" {
+			return map[string]any{"schema": v.Schema}
+		}
 		return map[string]any{"type": v.Type}
 	case map[string]any:
 		out := map[string]any{}

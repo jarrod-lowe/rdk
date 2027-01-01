@@ -1,0 +1,7 @@
+# A type of the project's own goes on as before, beside the others.
+kind: queue
+name: returns
+description: Parcels that came back
+connections:
+  warehouse:
+    - message: { type: Return }

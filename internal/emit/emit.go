@@ -30,6 +30,10 @@ type Context struct {
 	GoRequires []GoRequire
 	// Connected is what the definition connects to, one for each entry, in the graph's order.
 	Connected []Connected
+	// Schemas is the Go package with the types of the project's schemas, by the files' names.
+	Schemas map[string][]byte
+	// ToldApart finds what tells messages of several schemas apart: a field, and its value in each, as text.
+	ToldApart func(schemas []string) (field string, values []string, ok bool)
 	// Classification is that of the definition's data, or policy.Unclassified. It is empty in a project
 	// with no data classifications.
 	Classification string

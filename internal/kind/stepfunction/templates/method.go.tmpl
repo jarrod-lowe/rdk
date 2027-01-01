@@ -2,7 +2,9 @@ package {{.Package}}
 
 import (
 	"context"
-
+{{with .Schemas}}
+	"{{.}}"
+{{- end}}
 	"{{.Runtime}}"
 )
 
@@ -17,15 +19,23 @@ import (
 // An error means that nobody was asked.
 {{- else}}
 // What it returns is the step's result, as JSON.
+{{- if .Output.Schema}} rdk fills in the fixed values of the schema {{.Output.Schema}},
+// and the step fails if the result has other ones.
+{{- end}}
 //
 // An error means that the step failed.
 {{- end}} It is then tried again, as the step's Retry or the policy says, and after the
 // last try the job fails. So it must be safe to do twice. AWS keeps what a step gets, what it gives and the text of
 // an error for 90 days: pass IDs, not content.
-func (h *Handler) {{.Method}}(ctx context.Context, input {{.Input}}{{if .Waits}}, token step.Token) error {
+func (h *Handler) {{.Method}}(ctx context.Context, input {{.Input.Go ""}}{{if .Waits}}, token step.Token) error {
 	return step.ErrNotImplemented // so the step fails
 }
-{{- else}}) ({{.Output}}, error) {
-	return {{.Output}}{}, step.ErrNotImplemented // so the step fails
+{{- else}}) ({{.Output.Go ""}}, error) {
+{{- if .Output.Schema}}
+	var out {{.Output.Go ""}}
+	return out, step.ErrNotImplemented // so the step fails
+{{- else}}
+	return {{.Output.Go ""}}{}, step.ErrNotImplemented // so the step fails
+{{- end}}
 }
 {{- end}}

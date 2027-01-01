@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/openapi"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // Spot is a place in a file, for a message.
@@ -26,8 +27,8 @@ type Direct struct {
 	// Event is the name of the event that it sends, if it says one. EventAt is where.
 	Event   string
 	EventAt Spot
-	// Output is the user's type for the answer, for a step that waits for one.
-	Output string
+	// Output is the user's type for the answer, or a schema, for a step that waits for one.
+	Output schema.TypeRef
 	// Waits says that someone gives the result later, with a token, and Syncs that AWS waits for the end of what the
 	// step starts.
 	Waits, Syncs bool
@@ -236,21 +237,24 @@ func (r *reader) event(p place, d *Direct) {
 }
 
 // types is the type of the answer, for a step that waits for one. No other step without a function has a type.
-func (r *reader) types(p place, d Direct) string {
-	if in := p.at(inputWord); in.there() {
-		r.wrong(RuleFunction, in, inputWord+" is only for a step that calls a function", "remove it")
+func (r *reader) types(p place, d Direct) schema.TypeRef {
+	refuse := func(word, only string) {
+		for _, w := range []string{word, word + schemaEnd} {
+			if at := p.at(w); at.there() {
+				r.wrong(RuleFunction, at, w+" is only for a step that calls a function"+only, "remove it")
+			}
+		}
 	}
-	at := p.at(outputWord)
-	switch {
-	case !d.Waits && at.there():
-		r.wrong(RuleFunction, at, outputWord+" is only for a step that calls a function, or that waits for an answer", "remove it")
-	case !d.Waits:
-	case !at.there():
-		r.wrong(RuleWait, place{p.node, at.path}, fmt.Sprintf("the step %q does not say the type of the answer that it waits for", d.Step), "write "+outputWord+": and the name of a Go type, such as Answer. rdk makes the type's file once, and it is yours")
-	default:
-		return r.goType(at)
+	refuse(inputWord, "")
+	if !d.Waits {
+		refuse(outputWord, ", or that waits for an answer")
+		return schema.TypeRef{}
 	}
-	return ""
+	ref, there := r.typeRef(p, outputWord)
+	if !there {
+		r.wrong(RuleWait, place{p.node, p.at(outputWord).path}, fmt.Sprintf("the step %q does not say the type of the answer that it waits for", d.Step), "write "+outputWord+": and the name of a Go type, such as Answer. rdk makes the type's file once, and it is yours. Or write "+outputWord+schemaEnd+": and the name of a schema")
+	}
+	return ref
 }
 
 // has says whether a text in n has this in it.

@@ -840,6 +840,14 @@ const (
 	InputListeners = "listeners"
 )
 
+// SchemaNamer is a Kind whose definition can name schemas of the project elsewhere than in its connections.
+type SchemaNamer interface {
+	Kind
+	// SchemasNamed is each place where it does. The definition's document has been read. One without a File is in
+	// the definition itself.
+	SchemasNamed(attrs map[string]any) []schema.SchemaUse
+}
+
 // EntryUser is an optional capability of a Module: its definitions ask for entries of the policies about
 // what they connect to. attrs have been through WithConnections.
 type EntryUser interface {

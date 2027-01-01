@@ -107,7 +107,7 @@ func (r *reader) validate(schema *jsonschema.Schema, instance any, at func([]str
 	defer func() {
 		// The library is not ours. A document must not be able to stop rdk with a stack trace.
 		if p := recover(); p != nil {
-			r.report(r.root, RuleStructure, "the document cannot be checked against the OpenAPI Specification", "look for an unusual value, and remove it")
+			r.report(r.root, RuleStructure, "the document cannot be checked against "+r.specification(), "look for an unusual value, and remove it")
 		}
 	}()
 	err := schema.Validate(instance)
@@ -122,6 +122,7 @@ func (r *reader) validate(schema *jsonschema.Schema, instance any, at func([]str
 	for _, f := range causes(v) {
 		n := at(f.InstanceLocation)
 		summary, hint := describe(f, n)
+		hint = strings.ReplaceAll(hint, openAPISpecification, r.specification())
 		r.structural = append(r.structural, n)
 		r.report(n, RuleStructure, summary, hint)
 	}
@@ -172,7 +173,7 @@ var english = message.NewPrinter(language.English)
 
 // describe says in words what is wrong at n.
 func describe(e *jsonschema.ValidationError, n *node) (summary, hint string) {
-	const spec = "see the OpenAPI Specification for what can be here"
+	const spec = "see " + openAPISpecification + " for what can be here"
 	switch k := e.ErrorKind.(type) {
 	case *kind.Required:
 		return "there is no " + quotedList(k.Missing), "add it"

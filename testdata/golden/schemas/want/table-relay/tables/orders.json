@@ -1,0 +1,178 @@
+{
+  "partition_key": "PK",
+  "events": [
+    {
+      "event": "customer-moved",
+      "bus": "events",
+      "on": [
+        "changed"
+      ],
+      "refine": {
+        "changed": [
+          [
+            "country"
+          ],
+          [
+            "city"
+          ]
+        ]
+      },
+      "reshape": {
+        "fields": {
+          "customerId": {
+            "from": [
+              "new",
+              "customerId"
+            ]
+          },
+          "from": {
+            "fields": {
+              "city": {
+                "from": [
+                  "old",
+                  "city"
+                ]
+              },
+              "country": {
+                "from": [
+                  "old",
+                  "country"
+                ]
+              }
+            }
+          },
+          "to": {
+            "fields": {
+              "country": {
+                "from": [
+                  "new",
+                  "country"
+                ]
+              }
+            }
+          },
+          "type": {
+            "fixed": {
+              "S": "customer-moved"
+            }
+          }
+        }
+      }
+    },
+    {
+      "event": "order-needs-review",
+      "bus": "events",
+      "on": [
+        "changed"
+      ],
+      "filter": {
+        "new": {
+          "discountCode": {
+            "any": [
+              {
+                "exists_simple": true
+              }
+            ]
+          }
+        }
+      },
+      "reshape": {
+        "fields": {
+          "orderId": {
+            "from": [
+              "new",
+              "orderId"
+            ]
+          },
+          "type": {
+            "fixed": {
+              "S": "order-needs-review"
+            }
+          }
+        }
+      }
+    },
+    {
+      "event": "order-placed",
+      "bus": "events",
+      "on": [
+        "added"
+      ],
+      "filter": {
+        "new": {
+          "orderId": {
+            "any": [
+              {
+                "exists_simple": true
+              }
+            ]
+          }
+        }
+      },
+      "reshape": {
+        "fields": {
+          "delivery": {
+            "fields": {
+              "address": {
+                "fields": {
+                  "city": {
+                    "from": [
+                      "new",
+                      "city"
+                    ]
+                  },
+                  "country": {
+                    "from": [
+                      "new",
+                      "country"
+                    ]
+                  }
+                }
+              },
+              "method": {
+                "fixed": {
+                  "S": "courier"
+                }
+              }
+            }
+          },
+          "items": {
+            "items": [
+              {
+                "fields": {
+                  "sku": {
+                    "from": [
+                      "new",
+                      "sku"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "orderId": {
+            "from": [
+              "new",
+              "orderId"
+            ]
+          },
+          "total": {
+            "fields": {
+              "now": {
+                "from": [
+                  "new",
+                  "total"
+                ]
+              }
+            }
+          },
+          "type": {
+            "fixed": {
+              "S": "order-placed"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

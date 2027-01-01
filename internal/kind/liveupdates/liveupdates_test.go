@@ -138,7 +138,7 @@ func TestWhatItNeedsOfOthers(t *testing.T) {
 	if len(uses) != 1 {
 		t.Fatalf("%+v", uses)
 	}
-	if u := uses[0]; u.Function != "may-listen" || u.Shared || u.Message != "" || u.Tells != "for_function" || !slices.Equal(u.LimitsFrom, []string{"token"}) || u.Package != "channels/may-listen" {
+	if u := uses[0]; u.Function != "may-listen" || u.Shared || !u.Message.IsZero() || u.Tells != "for_function" || !slices.Equal(u.LimitsFrom, []string{"token"}) || u.Package != "channels/may-listen" {
 		t.Errorf("%+v", u)
 	}
 	if got, want := New().TokensOf(attrs), (schema.TokenUse{Pool: "people", Scope: "api", PoolField: "user_pool", ScopeField: "scope"}); len(got) != 1 || got[0] != want {
@@ -151,8 +151,15 @@ func TestWhatItNeedsOfOthers(t *testing.T) {
 
 func TestParameter(t *testing.T) {
 	for value, want := range map[string]string{"account": "account", "folder-id": "folderId", "type": "typeValue", "ctx": "ctxValue", "message": "messageValue", "string": "stringValue"} {
-		if got := parameter(value); got != want {
+		if got := (channel{}).parameter(value); got != want {
 			t.Errorf("%s is %s, want %s", value, got, want)
 		}
+	}
+	// The package has the name only in a method that uses it.
+	if got := (channel{}).parameter("schemas"); got != "schemas" {
+		t.Error(got)
+	}
+	if got := (channel{message: schema.TypeRef{Schema: "changes"}}).parameter("schemas"); got != "schemasValue" {
+		t.Error(got)
 	}
 }

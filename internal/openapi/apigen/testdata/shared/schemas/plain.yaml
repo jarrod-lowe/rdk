@@ -1,0 +1,10 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: |
+  Nothing fixed.
+  //go:build ignore
+type: object
+required: [zero, empty]
+properties:
+  zero: { const: 0 }
+  empty: { const: '' }
+  no: { const: false }

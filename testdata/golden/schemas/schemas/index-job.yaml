@@ -1,0 +1,10 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: An email that waits to be indexed
+type: object
+required: [task, account, message, sender]
+additionalProperties: false
+properties:
+  task: { const: index }
+  account: { type: string, maxLength: 64 }
+  message: { type: string, maxLength: 128 }
+  sender: { $ref: address.yaml }

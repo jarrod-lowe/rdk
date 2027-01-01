@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
@@ -58,6 +59,9 @@ const (
 // defaultWaits are the waits of the default policy: 1, 5, 15 and 60 minutes.
 func defaultWaits() []int { return []int{60, 300, 900, 3600} }
 
+// Name is the kind's name.
+const Name = "queue"
+
 // Kind is the queue resource kind.
 type Kind struct {
 	module fs.FS
@@ -73,7 +77,7 @@ func New() Kind {
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
-func (Kind) Name() string { return "queue" }
+func (Kind) Name() string { return Name }
 
 // Policies lists the kinds of policy that a queue accepts.
 func (Kind) Policies() []string { return []string{"policy/queue"} }
@@ -83,15 +87,17 @@ func intp(n int) *int { return &n }
 // Schema returns the queue kind's field metadata.
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
-		Name: "queue",
+		Name: Name,
 		Description: "An SQS queue. It connects to a function and gives it the messages one at a time, tries a failed one again after longer and longer waits, " +
 			"and sets aside a message that keeps failing, alone. Without a function it only holds messages. It can also connect to an event-bus, with a function or without, to get events that tables send.",
 		Validate: validate,
 		Moved:    moved,
 		CallFields: []schema.Field{
-			{Name: messageField, Type: schema.TypeRefType, Required: true,
-				Description: "The Go type of a message, which is yours to write: { type: <Name> }. A message is JSON. rdk makes the type's file once.",
+			{Name: messageField, Type: schema.TypeRefType,
+				Description: "The Go type of a message, which is yours to write: { type: <Name> }. A message is JSON. rdk makes the type's file once. A connection has either this or schemas.",
 				Example:     "{ type: IndexJob }"},
+			schema.NamesSchemas("The schemas of the project that the messages can be of, in place of message. With one, the function has one method, as with message. With several, it has one for each, named for the queue and the schema, and each of the schemas needs the same required field, such as type, with a different const in it: "+
+				"rdk picks the method by that. A message is not checked against its schema.", "[index-job]", 0),
 			{Name: retryField, Type: schema.IdentifierType, EntriesIn: "retries",
 				Description: "How often a failed message is tried again, and after how long, by a name that a policy of yours defines. The default is a policy's. " +
 					"The default policy waits for 1, 5, 15 and 60 minutes, which makes five tries.",
@@ -303,9 +309,8 @@ func (Kind) Offer() offer.Offer {
 		Description: "Leave to send messages to the queue, and its address.",
 		Requires:    []offer.Capability{offer.Principal},
 		Settings: []schema.Field{
-			{Name: "profile", Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{profileSend}, Default: profileSend,
-				Description: "What the consumer may do: send messages. It can neither read nor delete them. Default send.",
-				Example:     profileSend},
+			profileSetting(),
+			schema.NamesSchemas("The schemas of the messages that the consumer sends. rdk apply checks that the queue's function takes them, and nothing checks the messages themselves.", "[index-job]", 0),
 		},
 	}
 }
@@ -318,11 +323,22 @@ func (k Kind) Offers() []offer.Offer {
 		Requires:    []offer.Capability{offer.Principal, offer.SendsMessage},
 		Settings: []schema.Field{
 			{Name: offer.MessageSetting, Type: schema.FreeType, LessSafe: schema.NoneLessSafe, Required: true,
-				Description: "The message, which is sent as JSON, in the form that the queue's Go type expects. rdk cannot check that it fits the type: one that does not is set aside, with an alarm. " +
+				Description: "The message, which is sent as JSON, in the form that the queue's Go type expects. Without schemas, rdk cannot check that it fits the type: one that does not is set aside, with an alarm. " +
 					"In a text, ${due_at} becomes the time that the run was due, in UTC.",
 				Example: `{ task: daily-sweep, due: "${due_at}" }`},
+			schema.NamesSchemas("The schema of the message, as a list of one. rdk apply checks the message against it, and fills in the fixed values that it requires.", "[daily-sweep]", 1),
 		},
+	}, {
+		Description: "Leave to send messages to the queue, for the steps of a step function.",
+		Requires:    []offer.Capability{offer.Principal, offer.CallsFunctions},
+		Settings:    []schema.Field{profileSetting()},
 	}, k.Offer()}
+}
+
+func profileSetting() schema.Field {
+	return schema.Field{Name: "profile", Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{profileSend}, Default: profileSend,
+		Description: "What the consumer may do: send messages. It can neither read nor delete them. Default send.",
+		Example:     profileSend}
 }
 
 // Edge says what a connection means.
@@ -375,14 +391,48 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 		return nil
 	}
 	name, _ := attrs["name"].(string)
+	var out []schema.FunctionUse
+	// The function is told of the queue once, however many methods it has for it.
+	tells := len(`{"":{"name":"","waits_seconds":[]}}`) + 2*len(name)
+	for i, m := range methodsOf(attrs) {
+		if i > 0 {
+			tells = 0
+		}
+		out = append(out, schema.FunctionUse{
+			Function: f, Field: lambda.ConnectionField(f), MessageField: lambda.SettingField(f, messageField), Shared: true,
+			Unknown: diag.CodeConnectionTargetUnknown, Stated: diag.CodeQueueFunctionTypes,
+			Input: "SQSEvent", Output: "SQSEventResponse", Package: packageOf(f),
+			Message: m.message, Method: m.name,
+			Tells: outputForFunction, TellsBytes: tells,
+		})
+	}
+	return out
+}
+
+// method is one that the function has for the queue.
+type method struct {
+	name    string
+	message schema.TypeRef
+	// file is the start of the name of its file.
+	file string
+}
+
+// methodsOf is the method for the queue's messages, or one for each of several schemas.
+func methodsOf(attrs map[string]any) []method {
+	name, _ := attrs["name"].(string)
 	message, _ := attrs[messageField].(schema.TypeRef)
-	return []schema.FunctionUse{{
-		Function: f, Field: lambda.ConnectionField(f), MessageField: lambda.SettingField(f, messageField), Shared: true,
-		Unknown: diag.CodeConnectionTargetUnknown, Stated: diag.CodeQueueFunctionTypes,
-		Input: "SQSEvent", Output: "SQSEventResponse", Package: packageOf(f),
-		Message: message.Type, Method: schema.GoName(name),
-		Tells: outputForFunction, TellsBytes: len(`{"":{"name":"","waits_seconds":[]}}`) + 2*len(name),
-	}}
+	named, _ := attrs[schema.SchemasField].([]string)
+	if len(named) == 1 {
+		message = schema.TypeRef{Schema: named[0]}
+	}
+	if len(named) < 2 {
+		return []method{{schema.GoName(name), message, strings.ReplaceAll(name, "-", "_")}}
+	}
+	var out []method
+	for _, s := range named {
+		out = append(out, method{schema.GoName(name) + schema.GoName(s), schema.TypeRef{Schema: s}, strings.ReplaceAll(name+"-"+s, "-", "_")})
+	}
+	return out
 }
 
 // Catalogue is the README's list of queues.
@@ -404,12 +454,15 @@ func functionFacts(attrs map[string]any) []schema.Fact {
 	if f == "" {
 		return []schema.Fact{{Name: "Function", Value: "none, so it only holds messages"}}
 	}
-	name, _ := attrs["name"].(string)
-	message, _ := attrs[messageField].(schema.TypeRef)
-	return []schema.Fact{
-		{Name: "Function", Value: f, Code: true},
-		{Name: "Method", Value: schema.GoName(name) + ", for a " + message.Type, Code: true},
+	facts := []schema.Fact{{Name: "Function", Value: f, Code: true}}
+	for _, m := range methodsOf(attrs) {
+		of := ", for a " + m.message.Type
+		if m.message.Schema != "" {
+			of = ", for the schema " + m.message.Schema
+		}
+		facts = append(facts, schema.Fact{Name: "Method", Value: m.name + of, Code: true})
 	}
+	return facts
 }
 
 // DataHandled says that the messages are in the environment's Region, those that were set aside too.

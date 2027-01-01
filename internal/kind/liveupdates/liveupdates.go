@@ -102,8 +102,8 @@ func (Kind) Schema() schema.Kind {
 							Item:        &schema.Field{Type: schema.IdentifierType, Link: schema.LinkNone, Description: "The name of one value.", Example: "account"},
 							Description: "One to three names. Together the values say whose updates these are, such as one account's. Each value is a part of the channel's name, of 1 to 50 letters, digits and dashes.",
 							Example:     "[account]"},
-						{Name: messageField, Type: schema.TypeRefType, Required: true,
-							Description: "The Go type of a message, which is yours to write: { type: <Name> }. It is sent as JSON, and everyone who listens gets all of it. rdk makes the type's file once, in handlers/<name>/.",
+						{Name: messageField, Type: schema.TypeRefType, Required: true, OrSchema: true,
+							Description: "The Go type of a message, which is yours to write: { type: <Name> }. It is sent as JSON, and everyone who listens gets all of it. rdk makes the type's file once, in handlers/<name>/. Or one of the project's schemas: { schema: <name> }. The code that sends then fills in its fixed values, and checks nothing else.",
 							Example:     "{ type: Changes }"},
 					}}},
 			alarm.PolicyField("the live updates", fmt.Sprintf("%d errors of AWS's own in 5 minutes", defaultErrors),
@@ -114,8 +114,9 @@ func (Kind) Schema() schema.Kind {
 
 // channel is one entry of channels.
 type channel struct {
-	name, description, message string
-	values                     []string
+	name, description string
+	message           schema.TypeRef
+	values            []string
 }
 
 // channelsOf are the channels, sorted by name.
@@ -127,7 +128,7 @@ func channelsOf(attrs map[string]any) []channel {
 		description, _ := c["description"].(string)
 		values, _ := c[valuesField].([]string)
 		message, _ := c[messageField].(schema.TypeRef)
-		out = append(out, channel{name, description, message.Type, values})
+		out = append(out, channel{name, description, message, values})
 	}
 	return out
 }
@@ -159,17 +160,19 @@ func validate(attrs map[string]any) *schema.FieldError {
 		if len(c.name) > maxPart {
 			return wrong(at, fmt.Sprintf("the channel's name %q has %d characters, and AWS takes %d", c.name, len(c.name), maxPart), "give it a shorter name")
 		}
-		if fe := lambda.CheckOwnType(at+"."+messageField, c.message); fe != nil {
-			return fe
+		if c.message.Type != "" {
+			if fe := lambda.CheckOwnType(at+"."+messageField, c.message.Type); fe != nil {
+				return fe
+			}
 		}
-		if c.message == clientType {
+		if c.message.Type == clientType {
 			return &schema.FieldError{Code: diag.CodeBadTypeRef, Field: at + "." + messageField,
 				Summary: fmt.Sprintf("%q names the type %s, which the generated code for sending already declares", at+"."+messageField, clientType),
 				Hint:    "rename the type, for example to Changes"}
 		}
 		for j, v := range c.values {
 			for _, before := range c.values[:j] {
-				if schema.GoName(before) == schema.GoName(v) || parameter(before) == parameter(v) {
+				if schema.GoName(before) == schema.GoName(v) || c.parameter(before) == c.parameter(v) {
 					return wrong(at+"."+valuesField, fmt.Sprintf("the values %q and %q would both be %s in Go", before, v, schema.GoName(v)), "rename one of them")
 				}
 			}
@@ -178,14 +181,25 @@ func validate(attrs map[string]any) *schema.FieldError {
 			if schema.GoName(before.name) == schema.GoName(c.name) {
 				return wrong(at, fmt.Sprintf("the methods for %q and %q would both be %s in Go", before.name, c.name, schema.GoName(c.name)), "rename one of the two, so that they differ in more than dashes")
 			}
-			if before.message != c.message && lambda.TypeFileName(before.message) == lambda.TypeFileName(c.message) {
+			if old, typ := before.message.Type, c.message.Type; old != "" && typ != "" && old != typ && lambda.TypeFileName(old) == lambda.TypeFileName(typ) {
 				return &schema.FieldError{Code: diag.CodeBadTypeRef, Field: at + "." + messageField,
-					Summary: fmt.Sprintf("the type %q, and %q of the channel %q, would both be seeded into %s", c.message, before.message, before.name, lambda.TypeFileName(c.message)),
+					Summary: fmt.Sprintf("the type %q, and %q of the channel %q, would both be seeded into %s", typ, old, before.name, lambda.TypeFileName(typ)),
 					Hint:    "rename one of them so the two differ in more than capitalisation, or use one type for both"}
 			}
 		}
 	}
 	return nil
+}
+
+// SchemasNamed is the schemas of the channels' messages. It implements kind.SchemaNamer.
+func (Kind) SchemasNamed(attrs map[string]any) []schema.SchemaUse {
+	var out []schema.SchemaUse
+	for _, c := range channelsOf(attrs) {
+		if c.message.Schema != "" {
+			out = append(out, schema.SchemaUse{Name: c.message.Schema, Field: channelsField + "." + c.name + "." + messageField})
+		}
+	}
+	return out
 }
 
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
@@ -383,7 +397,11 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 		{Name: "Who may listen", Value: "a login to " + textOf(attrs, poolField) + " with the scope " + textOf(attrs, scopeField) + ", if " + textOf(attrs, functionField) + " allows it", Code: true},
 	}
 	for _, c := range channelsOf(attrs) {
-		facts = append(facts, schema.Fact{Name: "Channel", Value: c.name + "/<" + strings.Join(c.values, ">/<") + ">, with a " + c.message, Code: true})
+		message := c.message.Type
+		if c.message.Schema != "" {
+			message = "message of the schema " + c.message.Schema
+		}
+		facts = append(facts, schema.Fact{Name: "Channel", Value: c.name + "/<" + strings.Join(c.values, ">/<") + ">, with a " + message, Code: true})
 	}
 	return facts
 }

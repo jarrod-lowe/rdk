@@ -1,0 +1,29 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: A customer placed an order
+type: object
+required: [type, orderId, total]
+properties:
+  type: { const: order-placed }
+  orderId: { type: string }
+  note: { type: string } # optional
+  total: # an object inside
+    type: object
+    required: [now]
+    properties:
+      now: { type: number }
+      discount: { type: number } # optional
+  delivery: # an optional object, with an optional field
+    type: object
+    required: [method, address]
+    properties:
+      method: { const: courier }
+      address: { $ref: address.yaml }
+      instructions: { type: string } # optional
+  items: # an optional list of objects
+    type: array
+    items:
+      type: object
+      required: [sku]
+      properties:
+        sku: { type: string }
+        count: { type: integer } # optional

@@ -178,6 +178,13 @@ func (f *fakeKeys) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
+// now is whether the key is on, and the days that it waits to be deleted.
+func (f *fakeKeys) now() (on any, waits float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.key["Enabled"], f.waits
+}
+
 func (f *fakeKeys) setTags(in jsonMap) {
 	list, _ := in["Tags"].([]any)
 	for _, t := range list {
@@ -274,12 +281,15 @@ func TestAKeyThatIsTurnedOffStaysOff(t *testing.T) {
 		t.Errorf("a key that is off is a change: %v\n%s", err, out)
 	}
 	write("For all mail", `,"deletion_protection":false`)
-	if out, err := run("apply", "-auto-approve"); err != nil || !strings.Contains(out, "0 added, 1 changed, 0 destroyed") || fake.key["Enabled"] != false {
+	out, err := run("apply", "-auto-approve")
+	if on, _ := fake.now(); err != nil || !strings.Contains(out, "0 added, 1 changed, 0 destroyed") || on != false {
 		t.Errorf("want one change in place, and the key still off: %v\n%s", err, out)
 	}
-	if out, err := run("destroy", "-auto-approve"); err != nil || fake.waits != 30 {
-		t.Errorf("want it to wait for 30 days, and it waits for %v: %v\n%s", fake.waits, err, out)
+	out, err = run("destroy", "-auto-approve")
+	if _, waits := fake.now(); err != nil || waits != 30 {
+		t.Errorf("want it to wait for 30 days, and it waits for %v: %v\n%s", waits, err, out)
 	}
+	server.Close() // it has no more calls after this
 	// What the roles have, in internal/bootstrap/static/roles.yaml.
 	may := []string{"CreateAlias", "CreateKey", "DeleteAlias", "DescribeKey", "DisableKeyRotation", "EnableKeyRotation", "GetKeyPolicy", "GetKeyRotationStatus", "ListAliases", "ListResourceTags", "PutKeyPolicy",
 		"ScheduleKeyDeletion", "TagResource", "UntagResource", "UpdateAlias", "UpdateKeyDescription"}

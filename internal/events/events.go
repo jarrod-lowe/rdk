@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	nameField    = "event"
+	// NameField has the event's name, and ReshapeField what the event of a table has in it.
+	NameField    = "event"
+	ReshapeField = "reshape"
 	onField      = "on"
 	filterField  = "filter"
 	refineField  = "refine"
-	reshapeField = "reshape"
 	// RetryField and AlarmField name entries of the bus's policy.
 	RetryField = "retry_policy"
 	AlarmField = "alarm_policy"
@@ -45,7 +46,7 @@ func (s Sent) At(field string) string {
 // name entries of its policy.
 func Settings(connection []schema.Field) []schema.Field {
 	return append([]schema.Field{
-		{Name: nameField, Type: schema.IdentifierType, Required: true, MaxLen: maxName,
+		{Name: NameField, Type: schema.IdentifierType, Required: true, MaxLen: maxName,
 			Description: "The event's name. No other entry for the bus can have it, of this table or another.",
 			Example:     "order-placed"},
 		{Name: onField, Type: schema.ListType, LessSafe: schema.NoneLessSafe, Unique: true, NotEmpty: true, Default: []any{rows.Added},
@@ -60,7 +61,8 @@ func Settings(connection []schema.Field) []schema.Field {
 		{Name: refineField, Type: schema.FreeType, LessSafe: schema.NoneLessSafe,
 			Description: "More tests, for rows that pass filter. It takes those of filter, and also changed, which lists fields of which one has to have changed, and above, at_least, below, at_most, contains_text and matches.",
 			Example:     "{ changed: [total], new: { total: [{ above: 100 }] } }"},
-		{Name: reshapeField, Type: schema.FreeType, LessSafe: schema.NoneLessSafe, Required: true,
+		schema.NamesSchemas("The schema of the event, as a list of one. rdk apply checks reshape against it: each field that it requires has to be there, with no field that it lacks, and a fixed value has to fit. rdk fills in the fixed values that it requires. What a field of a row has in it is not known, and not checked.", "[order-placed]", 1),
+		{Name: ReshapeField, Type: schema.FreeType, LessSafe: schema.NoneLessSafe, Required: true,
 			Description: "What the event has in it, as it should look. ${new.field} and ${old.field} take a value from the row, and anything else is a fixed value. Nothing else leaves the table.",
 			Example:     "{ orderId: \"${new.orderId}\" }"},
 	}, connection...)
@@ -69,7 +71,7 @@ func Settings(connection []schema.Field) []schema.Field {
 // Parse reads the settings of one entry, which are right as Settings describes them.
 func Parse(settings map[string]any) (Sent, *schema.FieldError) {
 	var s Sent
-	s.Name, _ = settings[nameField].(string)
+	s.Name, _ = settings[NameField].(string)
 	s.On, _ = settings[onField].([]string)
 	s.Retry, _ = settings[RetryField].(string)
 	s.Alarm, _ = settings[AlarmField].(string)
@@ -87,8 +89,8 @@ func Parse(settings map[string]any) (Sent, *schema.FieldError) {
 		}
 		*block.to = t
 	}
-	raw, _ := settings[reshapeField].(map[string]any)
-	shape, err := shapeOf(reshapeField, raw, s.On)
+	raw, _ := settings[ReshapeField].(map[string]any)
+	shape, err := shapeOf(ReshapeField, raw, s.On)
 	if err != nil {
 		return Sent{}, err
 	}

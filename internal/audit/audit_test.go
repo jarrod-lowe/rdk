@@ -364,6 +364,14 @@ func TestAConnectionsMessageIsThereWhole(t *testing.T) {
 	}
 }
 
+func TestATypeIsAsItIsWritten(t *testing.T) {
+	for ref, want := range map[schema.TypeRef]string{{AWS: "sqs.batch"}: "aws", {Type: "Note"}: "type", {Schema: "note"}: "schema"} {
+		if got, _ := plain(ref, nil, "").(map[string]any); len(got) != 1 || got[want] == nil || got[want] == "" {
+			t.Errorf("%#v: got %v, want its %s", ref, got, want)
+		}
+	}
+}
+
 func TestAnAddressIsCutHoweverItIsWritten(t *testing.T) {
 	for _, address := range []string{"https://a.example.com/x?key=abc", "HTTPS://a.example.com/x?key=abc", "HttpS://a.example.com/x?key=abc"} {
 		got, _ := withoutKeys(map[string]any{"openapi": []any{address}}).(map[string]any)

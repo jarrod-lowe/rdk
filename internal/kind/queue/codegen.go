@@ -32,6 +32,8 @@ const (
 	// function, in a directory with the function's name.
 	runtimeDir = "queue"
 	queuesDir  = "queues"
+	// severalFile is the file of the runtime that is only for functions with a queue whose messages are of several schemas.
+	severalFile = "several.go"
 )
 
 // packageOf is where the code for one function's queues goes, below rdk-managed/.
@@ -48,8 +50,27 @@ func (Kind) CallGoRequires() []emit.GoRequire {
 
 // queueData is one queue for the templates.
 type queueData struct {
-	Name, Description, Method, Type string
+	Name string
+	// Field is what tells several schemas apart, or "" if the queue has one method.
+	Field   string
+	Methods []methodData
+}
+
+// methodData is one method for the templates, with the value of the queue's Field that it is for, as text.
+type methodData struct {
+	Name, Description, Method, Value string
+	Type                             schema.TypeRef
 	functionData
+}
+
+// Reader is the variable with what reads the limits' values from a message of this type.
+func (m methodData) Reader() string { return reader(m.Type) }
+
+func reader(t schema.TypeRef) string {
+	if t.Schema != "" {
+		return "schema" + schema.GoName(t.Schema)
+	}
+	return "read" + t.Type
 }
 
 // functionData is what the templates have of the function.
@@ -58,6 +79,8 @@ type functionData struct {
 	// The import paths of rdk-managed/queue, of the user's package, and of the function's limits
 	// and their runtime. The last two are empty for a function without limits.
 	Runtime, Handler, Limits, LimitsRuntime string
+	// Schemas is the import path of the project's schemas, if the queues have any.
+	Schemas string
 }
 
 // GenerateCalls makes the package with which the function's main hands each message to a method
@@ -72,7 +95,7 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 		return err
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), "_test.go") {
+		if strings.HasSuffix(e.Name(), "_test.go") || e.Name() == severalFile && !slices.ContainsFunc(callers, func(attrs map[string]any) bool { return len(methodsOf(attrs)) > 1 }) {
 			continue
 		}
 		b, err := runtimeFS.ReadFile(path.Join(runtimeSource, e.Name()))
@@ -93,25 +116,60 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 	}
 	data := struct {
 		functionData
-		Queues []queueData
-		Types  []string // each type of message once
+		Queues  []queueData
+		Readers []methodData // one for each type of message
+		// Own says that one of those is the user's, and Several that a queue has several.
+		Own, Several bool
 	}{functionData: f}
+	done := map[string]bool{}
 	for _, attrs := range callers {
 		name, _ := attrs["name"].(string)
+		if done[name] { // a caller is one schema, and a queue can have several
+			continue
+		}
+		done[name] = true
 		description, _ := attrs["description"].(string)
-		message, _ := attrs[messageField].(schema.TypeRef)
-		q := queueData{name, strings.Join(strings.Fields(description), " "), schema.GoName(name), message.Type, f}
+		q := queueData{Name: name}
+		methods := methodsOf(attrs)
+		var values []string
+		if len(methods) > 1 {
+			var names []string
+			for _, m := range methods {
+				names = append(names, m.message.Schema)
+			}
+			if ctx.ToldApart != nil {
+				q.Field, values, _ = ctx.ToldApart(names)
+			}
+			if len(values) != len(methods) {
+				return fmt.Errorf("queue: internal error: nothing tells the schemas of %q apart", name)
+			}
+		}
+		for i, m := range methods {
+			of := f
+			if m.message.Schema != "" {
+				of.Schemas = managed(schema.SchemasDir)
+				data.Schemas = of.Schemas
+			} else {
+				data.Own = true
+			}
+			d := methodData{name, strings.Join(strings.Fields(description), " "), m.name, "", m.message, of}
+			if values != nil {
+				d.Value = values[i]
+			}
+			q.Methods = append(q.Methods, d)
+			if !slices.ContainsFunc(data.Readers, func(o methodData) bool { return o.Type == d.Type }) {
+				data.Readers = append(data.Readers, d)
+			}
+			b, err := render("method.go.tmpl", d)
+			if err != nil {
+				return err
+			}
+			if err := out.Seed(path.Join("handlers", function, m.file+"_queue.go"), b); err != nil {
+				return err
+			}
+		}
+		data.Several = data.Several || len(methods) > 1
 		data.Queues = append(data.Queues, q)
-		if !slices.Contains(data.Types, q.Type) {
-			data.Types = append(data.Types, q.Type)
-		}
-		b, err := render("method.go.tmpl", q)
-		if err != nil {
-			return err
-		}
-		if err := out.Seed(path.Join("handlers", function, strings.ReplaceAll(name, "-", "_")+"_queue.go"), b); err != nil {
-			return err
-		}
 	}
 	b, err := render("queues.go.tmpl", data)
 	if err != nil {

@@ -242,9 +242,10 @@ func alarmTopics(dir string, resolved settings.Table, files []deployment.File, e
 	return out
 }
 
-// stated is what the definition says of the data on its connections, and of its result.
+// stated is what the definition says of the data on its connections, and of its result: the classification, and the
+// schemas. Those in a file that the definition names, as a step function's steps are, aren't read.
 func stated(d parse.Definition) []string {
-	var out []string
+	out := carries(d)
 	for _, s := range classification.Statements([]parse.Definition{d}) {
 		says := "between it and " + s.To + " the data is " + s.Class
 		if s.Result {
@@ -257,6 +258,36 @@ func stated(d parse.Definition) []string {
 			says += ": " + s.Reason
 		}
 		out = append(out, says)
+	}
+	return out
+}
+
+// carries is the schemas (DD-89) that the definition names.
+func carries(d parse.Definition) []string {
+	var out []string
+	schemas := func(names []string) string {
+		if len(names) == 1 {
+			return "the schema " + names[0]
+		}
+		return "the schemas " + settings.And(names)
+	}
+	for _, c := range d.Connections {
+		list, _ := c.Settings[schema.SchemasField].([]any)
+		var names []string
+		for _, name := range list {
+			if s, ok := name.(string); ok {
+				names = append(names, s)
+			}
+		}
+		if len(names) > 0 {
+			out = append(out, fmt.Sprintf("what connections.%s[%d] carries has %s", c.Target, c.Entry, schemas(names)))
+		}
+	}
+	k, _ := kind.Lookup(d.Kind)
+	if n, ok := k.(kind.SchemaNamer); ok {
+		for _, use := range n.SchemasNamed(d.Attrs) {
+			out = append(out, use.Field+" has "+schemas([]string{use.Name}))
+		}
 	}
 	return out
 }

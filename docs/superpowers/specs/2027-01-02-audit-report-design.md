@@ -1,6 +1,6 @@
 # Audit report
 
-**Status:** approved on 2 January 2027 (DD-88). It comes from B48 in the backlog. Both parts are built, and the live test passed for a development environment.
+**Status:** approved on 2 January 2027 (DD-88). It comes from B48 in the backlog. Both parts are built, and the live test passed.
 
 Each project sends a full report about itself to an address that a policy names, and that address can refuse a deployment before anything changes. rdk sends everything that it knows about the project, and the receiver decides what matters.
 
@@ -265,7 +265,7 @@ Only GitHub can sign the token, so the second pull request had a live test there
 
 ### The live test
 
-It ran on 2 January 2027 in a private repository, with a development environment and a receiver that was a small Lambda function behind an API Gateway JWT authorizer. The
+It ran on 2 January 2027, with a development environment in a private repository, a production one in a public repository, and a receiver that was a small Lambda function behind an API Gateway JWT authorizer. The
 authorizer took GitHub's address as the issuer and the receiver's own address as the audience, and needed nothing more.
 
 | What was tried | What happened |
@@ -275,8 +275,9 @@ authorizer took GitHub's address as the issuer and the receiver's own address as
 | A pull request that it refuses | The plan stayed, the job failed, and the receiver's message was on the definition's file |
 | A deployment that it refuses | Stopped before AWS credentials: nothing changed, and there was no report afterwards |
 | A deployment whose `post-apply` hook fails | Reported as `failed` |
+| A deployment to production, which a person approves on GitHub | Asked after the approval, and the report names that person in `approved_by`. Then deployed, and reported as `succeeded` |
 
-**Not tried on GitHub:** production, so who approved it, and `when_unanswered: stop`.
+**Not tried on GitHub:** a receiver that gives no answer. Local tests have that, for `stop` and for `continue`.
 
 ## Three choices
 

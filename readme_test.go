@@ -1,10 +1,12 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +37,69 @@ func theClassificationsWork(t *testing.T, readme string, files map[string]string
 	}
 }
 
+// theSchemasWork makes a project of what the README has of schemas, with what it only names, and returns the README without
+// that part.
+func theSchemasWork(t *testing.T, readme string) string {
+	t.Helper()
+	const heading = "\n## Describe data once, with a schema\n"
+	before, part, found := strings.Cut(readme, heading)
+	part, after, ends := strings.Cut(part, "\n## ")
+	var blocks []string
+	for _, m := range regexp.MustCompile("(?ms)^```(?:yaml|go)\n(.*?)^```$").FindAllStringSubmatch(part, -1) {
+		blocks = append(blocks, m[1])
+	}
+	if !found || !ends || len(blocks) != 5 {
+		t.Fatalf("found %d examples of schemas, want 5: they are not where this test looks", len(blocks))
+	}
+	order, address, method, call, several := blocks[0], blocks[1], blocks[2], blocks[3], blocks[4]
+	job := func(task string) string {
+		return "description: d\ntype: object\nrequired: [task]\nproperties: { task: { const: " + task + " } }\n"
+	}
+	work := t.TempDir()
+	writeFiles(t, work, map[string]string{
+		"go.mod":                       "module github.com/acme/notes\n\ngo 1.26\n",
+		"schemas/order-to-review.yaml": order,
+		"schemas/address.yaml":         address,
+		"schemas/index-job.yaml":       job("index"),
+		"schemas/remove-job.yaml":      job("remove"),
+		"rdk/config.yaml":              "kind: config\nname: notes\n",
+		"rdk/events.yaml":              "kind: event-bus\nname: events\ndescription: d\n",
+		"rdk/orders.yaml": "kind: dynamodb-table\nname: orders\ndescription: d\nconnections:\n  events:\n    - event: order-needs-review\n" +
+			"      filter: { new: { orderId: [{ exists: true }] } }\n      schemas: [order-to-review]\n      reshape: { orderId: \"${new.orderId}\" }\n",
+		"rdk/reviews.yaml": "kind: queue\nname: reviews\ndescription: d\nconnections:\n  events: [{ events: [order-needs-review] }]\n  review: [{ schemas: [order-to-review] }]\n",
+		"rdk/review.yaml":  "kind: lambda\nname: review\ndescription: d\n",
+		"rdk/work.yaml":    "kind: queue\nname: work\ndescription: d\n" + several,
+		"rdk/indexer.yaml": "kind: lambda\nname: indexer\ndescription: d\n",
+		"handlers/review/reviews_queue.go": "package review\n\nimport (\n\t\"context\"\n\n\t\"github.com/acme/notes/rdk-managed/queue\"\n\t\"github.com/acme/notes/rdk-managed/schemas\"\n)\n\n" +
+			strings.TrimSuffix(method, "\n") + " {\n\treturn nil\n}\n",
+		"handlers/review/order.go": "package review\n\nimport \"github.com/acme/notes/rdk-managed/schemas\"\n\nfunc order(id string) (schemas.OrderToReview, error) {\n" + call + "\treturn order, err\n}\n",
+		"handlers/review/order_test.go": "package review\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) {\n" +
+			"\tif o, err := order(\"1\"); err != nil || o.Type != \"order-needs-review\" || o.Delivery.Country != \"NZ\" {\n\t\tt.Error(o, err)\n\t}\n}\n",
+	})
+	result := applyNew(t, work)
+	for _, w := range result.Warnings {
+		if w.Code != diag.CodeNoEnvironments && w.Code != diag.CodeGoModIncomplete {
+			t.Errorf("the README's schemas have a warning: %v", w)
+		}
+		if m := regexp.MustCompile(`(?m)^ *go (get .*)$`).FindStringSubmatch(w.Hint); m != nil {
+			mustGo(t, work, nil, strings.Fields(m[1])...)
+		}
+	}
+	mustGo(t, work, nil, "mod", "tidy")
+	mustGo(t, work, nil, "vet", "./...")
+	mustGo(t, work, nil, "test", "./handlers/review")
+	tree := readTree(t, work)
+	if !strings.Contains(tree["rdk-managed/table-relay/tables/orders.json"], `"order-needs-review"`) {
+		t.Error("rdk does not fill in the event's type")
+	}
+	for _, name := range []string{"WorkIndexJob", "WorkRemoveJob"} {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(tree)), func(text string) bool { return strings.Contains(text, ") "+name+"(ctx ") }) {
+			t.Errorf("no handler has the method %s", name)
+		}
+	}
+	return before + "\n## " + after
+}
+
 // Someone new copies what the README shows. Its definitions together are a project that
 // rdk takes, and with its Go files the function compiles, in the module that they import.
 func TestTheReadmesExamplesWork(t *testing.T) {
@@ -43,6 +108,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b = []byte(theSchemasWork(t, string(b)))
 	files := map[string]string{
 		"rdk/config.yaml": "kind: config\nname: notes\n",
 		// A function's modules, in versions that were tried: the README's go get takes the newest.

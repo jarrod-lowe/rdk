@@ -8,21 +8,28 @@ import (
 {{- if .Limits}}
 	"fmt"
 {{- end}}
-
+{{if .Own}}
 	userhandler "{{.Handler}}"
+{{- end}}
 {{- if .Limits}}
 	"{{.Limits}}"
 	"{{.LimitsRuntime}}"
 {{- end}}
 	"{{.Runtime}}"
+{{- with .Schemas}}
+	"{{.}}"
+{{- end}}
 )
 
-// Calls is what the Handler in handlers/{{.Function}} has to have: a method for each queue. An
+// Calls is what the Handler in handlers/{{.Function}} has to have: a method for each queue
+{{- if .Several}}, or for each schema of one{{end}}. An
 // error means that the message failed, and nil that it is done.
 type Calls interface {
 {{- range .Queues}}
-	// {{.Method}} handles one message of the queue {{.Name}}: {{.Description}}
-	{{.Method}}(ctx context.Context, m queue.Message[userhandler.{{.Type}}]{{if .Limits}}, caller limits.Limits{{end}}) error
+{{- range .Methods}}
+	// {{.Method}} handles one message of the queue {{.Name}}{{with .Type.Schema}}, of the schema {{.}}{{end}}: {{.Description}}
+	{{.Method}}(ctx context.Context, m queue.Message[{{.Type.Go "userhandler"}}]{{if .Limits}}, caller limits.Limits{{end}}) error
+{{- end}}
 {{- end}}
 }
 
@@ -33,22 +40,32 @@ func New(calls Calls) (*queue.Dispatcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the function's limits: %w", err)
 	}
-{{- range .Types}}
-	read{{.}}, err := limits.New[userhandler.{{.}}]()
+{{- range .Readers}}
+	{{.Reader}}, err := limits.New[{{.Type.Go "userhandler"}}]()
 	if err != nil {
 		return nil, fmt.Errorf("the function's limits: %w", err)
 	}
 {{- end}}
 	return queue.New(map[string]queue.Route{
-	{{- range .Queues}}
-		"{{.Name}}": queue.Limited(read{{.Type}}.Read, calls.{{.Method}}),
-	{{- end}}
+	{{- template "routes" .}}
 	}, wait)
 {{- else}}
 	return queue.New(map[string]queue.Route{
-	{{- range .Queues}}
-		"{{.Name}}": queue.To(calls.{{.Method}}),
-	{{- end}}
+	{{- template "routes" .}}
 	}, queue.OwnWait())
 {{- end}}
 }
+{{define "route"}}{{if .Limits}}queue.Limited({{.Reader}}.Read, calls.{{.Method}}){{else}}queue.To(calls.{{.Method}}){{end}}{{end}}
+{{- define "routes"}}
+{{- range .Queues}}
+{{- if .Field}}
+		"{{.Name}}": queue.Several({{printf "%q" .Field}}, map[string]queue.Route{
+		{{- range .Methods}}
+			{{printf "%q" .Value}}: {{template "route" .}},
+		{{- end}}
+		}),
+{{- else}}
+		"{{.Name}}": {{template "route" index .Methods 0}},
+{{- end}}
+{{- end}}
+{{- end}}
