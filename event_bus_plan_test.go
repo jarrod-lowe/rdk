@@ -46,8 +46,17 @@ var eventBusModuleTests = map[string]string{
     error_message = "the bus does not keep events for 14 days"
   }
   assert {
+    condition     = aws_eventbridgev2_event_bus.this.encryption_configuration == null && output.encryption_key_arn == null
+    error_message = "a bus with no key has one"
+  }
+  assert {
     condition     = length(aws_eventbridgev2_event_bus.this.tags) == 0
     error_message = "the bus may be deleted"
+  }`),
+	"key.tftest.hcl": eventBusTest(`description = "d"`+aKey, `
+  assert {
+    condition     = aws_eventbridgev2_event_bus.this.encryption_configuration.kms_key_identifier == var.encryption_key.arn && output.encryption_key_arn == var.encryption_key.arn
+    error_message = "the bus does not have the key"
   }`),
 	"given.tftest.hcl": eventBusTest(`
     description         = " two\n\tlines\u2028and a third "

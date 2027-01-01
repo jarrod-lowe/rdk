@@ -6,6 +6,7 @@
 # - local.events_to, what gets them in words, such as "the queue demo-dev-reviews";
 # - local.events_target, its ARN as target, and its sort, which is queue or step_function;
 # - local.events_allowed, what the role may do, as statements with actions and resources;
+# - local.events_keys, the ARN of the project's own key for the records, or none (a list, as the ARN can be unknown);
 # - local.events_retries, how long AWS tries, for each key of events;
 # - var.alarm, var.alarm_topic, var.role_path and var.role_boundary_name.
 
@@ -79,6 +80,20 @@ data "aws_iam_policy_document" "delivery" {
       resources = statement.value.resources
     }
   }
+
+  # Only for what SQS asks of the queues' key as this role.
+  dynamic "statement" {
+    for_each = length(local.events_keys) == 0 ? [] : [1]
+    content {
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources = local.events_keys
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["sqs.*.amazonaws.com"]
+      }
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "delivery" {
@@ -95,7 +110,8 @@ resource "aws_sqs_queue" "undelivered" {
   count                     = local.gets_events
   name                      = var.event_names.undelivered
   message_retention_seconds = 14 * 24 * 60 * 60
-  sqs_managed_sse_enabled   = true
+  sqs_managed_sse_enabled   = length(local.events_keys) == 0 ? true : null
+  kms_master_key_id         = one(local.events_keys)
   tags                      = merge({ Purpose = "Records of events that did not reach ${local.events_to}", "rdk:deletable" = "true" }, local.classification_tag)
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -105,14 +106,21 @@ func (Kind) CheckKey(key string) error {
 	return fmt.Errorf("a schedule takes no values, and got %q", key)
 }
 
-// inputFor is the module's input for the targets of a connection, by all that the module lets the role do there.
+// inputFor is the module's input for the targets of a connection, by all that the module lets the role do there, but for the
+// use of a queue's key.
 var inputFor = map[string]string{"sqs:SendMessage": "queue_arns", "states:StartExecution": "state_machine_arns"}
 
-// ConnectionInputs gives the module the ARN of each queue and step function.
+// ConnectionInputs gives the module the ARN of each queue and step function, and of the key of each queue that has one of the
+// project's own.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 	out := map[string]any{"queue_arns": map[string]any{}}
+	keys := map[string]any{}
 	for _, r := range effects {
 		p, ok := r.Policy()
+		if key, is := encryptionkey.KeyIn(p); ok && is {
+			keys[r.Source()] = key
+			continue
+		}
 		if !ok || len(p.Resources) != 1 || len(p.Actions) != 1 || inputFor[p.Actions[0]] == "" {
 			return nil, fmt.Errorf("schedule: internal error: %q gives something that a schedule has no use for", r.Source())
 		}
@@ -123,6 +131,9 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 			out[in] = arns
 		}
 		arns[r.Source()] = p.Resources[0]
+	}
+	if len(keys) > 0 {
+		out["queue_keys"] = keys
 	}
 	return out, nil
 }

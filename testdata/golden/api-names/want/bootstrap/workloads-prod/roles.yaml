@@ -399,6 +399,22 @@ Resources:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ReadKeys
+      Effect: Allow
+      Action:
+      - kms:DescribeKey
+      - kms:GetKeyPolicy
+      - kms:GetKeyRotationStatus
+      - kms:ListResourceTags
+      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+      Condition:
+       StringEqualsIfExists:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ReadKeyNames
+      Effect: Allow
+      Action: kms:ListAliases
+      Resource: "*"
     - Sid: ReadPublished
       Effect: Allow
       Action:
@@ -482,6 +498,20 @@ Resources:
         - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
         - P: !Join [_, !Split ["-", !Ref Project]]
           E: !Join [_, !Split ["-", !Ref Environment]]
+   - PolicyName: keys
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+      - Sid: ReadSubscribersWithKeys
+        Effect: Allow
+        Action: kms:Decrypt
+        Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+        Condition:
+         StringEquals:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+         StringLike:
+          kms:ViaService: !Sub events.${AWS::Region}.*
    Tags:
    - Key: rdk:project
      Value: !Ref Project
@@ -919,6 +949,81 @@ Resources:
       Condition:
        ForAnyValue:StringEquals:
         aws:CalledVia: apigateway.amazonaws.com
+    - Sid: CreateKeys
+      Effect: Allow
+      Action: kms:CreateKey
+      Resource: "*"
+      Condition:
+       StringEquals:
+        aws:RequestTag/rdk:project: !Sub ${Project}
+        aws:RequestTag/rdk:environment: !Sub ${Environment}
+       BoolIfExists:
+        kms:BypassPolicyLockoutSafetyCheck: "false"
+    - Sid: ChangeOwnKeys
+      Effect: Allow
+      Action:
+      - kms:CreateAlias
+      - kms:DeleteAlias
+      - kms:DisableKeyRotation
+      - kms:EnableKeyRotation
+      - kms:PutKeyPolicy
+      - kms:TagResource
+      - kms:UntagResource
+      - kms:UpdateAlias
+      - kms:UpdateKeyDescription
+      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       BoolIfExists:
+        kms:BypassPolicyLockoutSafetyCheck: "false"
+    - Sid: NameOwnKeys
+      Effect: Allow
+      Action:
+      - kms:CreateAlias
+      - kms:DeleteAlias
+      - kms:UpdateAlias
+      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/${Project}-${Environment}-*
+    - Sid: DeleteOwnKeys
+      Effect: Allow
+      Action: kms:ScheduleKeyDeletion
+      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        aws:ResourceTag/rdk:deletable: "true"
+       NumericEquals:
+        kms:ScheduleKeyDeletionPendingWindowInDays: "30"
+    - Sid: UseOwnKeys
+      Effect: Allow
+      Action:
+      - kms:Decrypt
+      - kms:Encrypt
+      - kms:GenerateDataKey*
+      - kms:ReEncrypt*
+      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       StringLike:
+        kms:ViaService:
+        - !Sub dynamodb.${AWS::Region}.*
+        - !Sub events.${AWS::Region}.*
+    - Sid: GrantOwnKeys
+      Effect: Allow
+      Action: kms:CreateGrant
+      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+       StringLike:
+        kms:ViaService: !Sub dynamodb.${AWS::Region}.*
+       Bool:
+        kms:GrantIsForAWSResource: "true"
 
  ApplyRole:
   Type: AWS::IAM::Role
@@ -1222,6 +1327,8 @@ Resources:
       - dynamodb:Query
       - dynamodb:UpdateItem
       - events:PutRawEvents
+      - kms:Decrypt
+      - kms:GenerateDataKey
       - lambda:InvokeFunction
       - sqs:ChangeMessageVisibility
       - sqs:DeleteMessage
@@ -1235,6 +1342,7 @@ Resources:
       - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
       - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
       - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
@@ -1315,7 +1423,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "40"
+  Value: "41"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1329,4 +1437,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "4723f1700e62f7a5061a83c71aa22c6ce64e40d2b8c3afc02c43b3880ad4fcb4"
+  Value: "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512"

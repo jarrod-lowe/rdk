@@ -69,6 +69,8 @@ func TestTheBucketOfAnApp(t *testing.T) {
 		"a function that reads":        {files: function("[{ profile: read-only }]")},
 		"retention of old versions":    {files: map[string]string{"rdk/buckets.yaml": policy(oldOnly, ""), "rdk/files.yaml": servedYAML("files", "") + "retention_policy: old\n"}},
 		"retention in a type not used": {files: map[string]string{"rdk/buckets.yaml": policy(inStage, ""), "rdk/files.yaml": servedYAML("files", "") + "retention_policy: other\n"}},
+		"a key of the project's": {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: ours\n", "rdk/ours.yaml": "kind: encryption-key\nname: ours\ndescription: d\n"},
+			diag.CodeAppBucketKey, "web.yaml", "bucket", []string{`"files" has the encryption key "ours"`, "remove encryption_key from rdk/files.yaml"}},
 		"no such bucket": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: file\n")},
 			diag.CodeReferenceResourceUnknown, "web.yaml", "bucket", []string{`did you mean "files"?`}},
 		"not a bucket": {map[string]string{"rdk/web.yaml": appYAML("web", "bucket: admin\n"), "rdk/admin.yaml": appYAML("admin", "")},

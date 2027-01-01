@@ -214,6 +214,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	classes, clds := classification.Resolve(defs)
 	clds = append(clds, classes.Connections(defs, graph)...)
 	clds = append(clds, classes.Handling(defs, given, deps)...)
+	clds = append(clds, classes.Keys(defs)...)
 	all = append(all, clds...)
 	all = append(all, tds...)
 	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)

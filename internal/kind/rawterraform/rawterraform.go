@@ -523,5 +523,5 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 
 // DataHandled says that the module is in the environment's Region. rdk cannot look inside it, which the generated README says.
 func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLSUnknown}
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLSUnknown, AtRest: schema.AtRestUnknown}
 }

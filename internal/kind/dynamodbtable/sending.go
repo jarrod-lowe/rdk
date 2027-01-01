@@ -10,6 +10,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable/relay/rows"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -147,17 +148,25 @@ func (k Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming
 	return out
 }
 
-// ConnectionInputs gives the module the ARN of each bus.
+// ConnectionInputs gives the module the ARN of each bus, and of the key of each that has one of the project's own.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
-	buses := map[string]any{}
+	buses, keys := map[string]any{}, map[string]any{}
 	for _, r := range effects {
 		p, ok := r.Policy()
+		if key, is := encryptionkey.KeyIn(p); ok && is {
+			keys[r.Source()] = key
+			continue
+		}
 		if !ok || len(p.Resources) != 1 || !slices.Equal(p.Actions, eventbus.SendActions()) {
 			return nil, fmt.Errorf("dynamodb-table: internal error: %q gives something that a table has no use for", r.Source())
 		}
 		buses[r.Source()] = p.Resources[0]
 	}
-	return map[string]any{"buses": buses}, nil
+	out := map[string]any{"buses": buses}
+	if len(keys) > 0 {
+		out["bus_keys"] = keys
+	}
+	return out, nil
 }
 
 // EntryUses says which entries of the bus's policy the table's events ask for. It implements

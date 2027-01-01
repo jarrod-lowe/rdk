@@ -8,6 +8,16 @@ output "name" {
   description = "Table name."
 }
 
+output "encryption_key_arn" {
+  value       = one(var.encryption_key[*].arn)
+  description = "ARN of the key that encrypts the table, or null for one of AWS's."
+}
+
+output "old_encryption_key_arns" {
+  value       = var.old_encryption_keys
+  description = "ARNs of the keys that what is connected may still need to read, by their names."
+}
+
 locals {
   shown = {
     namespace  = "AWS/DynamoDB"

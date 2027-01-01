@@ -73,6 +73,12 @@ variable "buses" {
   description = "ARN of each event bus that the table sends to, by the name of its definition."
 }
 
+variable "bus_keys" {
+  type        = map(string)
+  default     = {}
+  description = "ARN of the KMS key of each of those buses that has one of the project's own, by the same names."
+}
+
 variable "listeners" {
   type        = map(string)
   default     = {}
@@ -117,4 +123,16 @@ variable "role_boundary_name" {
   type        = string
   default     = ""
   description = "Name of the permissions boundary that the relay's role must have."
+}
+
+variable "encryption_key" {
+  type        = object({ arn = string })
+  default     = null
+  description = "The KMS key that encrypts the table, its stream and backups, and the relay's queues. Without one they have keys of AWS's."
+}
+
+variable "old_encryption_keys" {
+  type        = map(string)
+  default     = {}
+  description = "ARNs of the KMS keys that were the encryption_key before, by their names in the project. The table needs them while AWS changes it, and the events that wait until they are sent."
 }

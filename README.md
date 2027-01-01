@@ -3322,6 +3322,120 @@ such as `notes-test-push-key`:
 
 Then run the deployment again.
 
+## Encrypt with a key of your own
+
+AWS encrypts all that rdk stores, with a key of AWS's that costs nothing. Some rules ask for a key that is yours. Then you decide who may use it, CloudTrail
+records its use, and to turn it off closes all the data at once. In `mail-key.yaml`:
+
+```yaml
+kind: encryption-key
+name: mail-key
+description: For everything that holds mail
+```
+
+Each store says which key it uses. One key can serve any number of them. In `mail-files.yaml`:
+
+```yaml
+kind: s3-bucket
+name: mail-files
+description: What came with the mail
+encryption_key: mail-key
+```
+
+| Kind | What the key encrypts | If the store exists already |
+| --- | --- | --- |
+| `s3-bucket` | Its files | New files use the key. Old files keep what they have, until you [move them](#move-old-files-to-the-key) |
+| `dynamodb-table` | Its rows, its stream and its backups, and the queues of what sends its events | AWS changes it in place. Backups keep what they have |
+| `queue` | Its messages, those set aside, and the events that could not be delivered | New messages use the key. Old ones keep what they have, for 14 days at most |
+| `event-bus` | The events that it keeps | Events from before stay readable |
+
+- **What is connected to a store gets the use of its key with that.** It works only through the store, so a function cannot decrypt anything by itself, and gets no
+  more files, rows or messages than before.
+- **Your own Terraform can use the key** with `{ ref: mail-key.arn }`, and looks after its own permissions.
+- **Another project that sends to a queue with a key** needs an `access` entry for the key too, as it has for the queue.
+- **Administrators of the account can use the key,** if their own permissions allow it. A key that shuts them out could shut out everyone.
+- **All logs and Terraform's state keep a key of AWS's.** Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
+
+**If the store has a key already, and you change or remove `encryption_key`,** put the old one in `old_encryption_keys` in the same change, such as
+`old_encryption_keys: [old-mail-key]`. Otherwise nothing that is connected can read what is from before. With an old key it can only read, and never
+write. Remove the entry once nothing needs it: [files](#move-old-files-to-the-key) when they are moved, and messages and events that wait after 14 days. An event bus needs nothing: it can change
+its key or lose it in one deployment, and AWS says that its old events stay readable.
+
+AWS replaces the material of a key once a year, and everything stays readable. To change that, write a policy, such as `keys.yaml`:
+
+```yaml
+kind: policy/encryption-key
+name: keys
+description: How often keys are rotated
+rotation:
+  yearly:
+    rotate_every_days: { default: 365 }
+  no-rotation:
+    rotate_every_days: { default: never }
+defaults:
+  rotation: { default: yearly, dev: no-rotation }
+```
+
+`rotate_every_days` is from 90 to 2560, or `never`. One key can choose another with `rotation_policy`.
+
+### What a key costs
+
+| What | Price |
+| --- | --- |
+| A key | US$1 a month in each environment |
+| The same key after its first rotation | US$2 a month |
+| After its second rotation, and from then on | US$3 a month |
+| A key that waits to be deleted | Nothing |
+| Requests | 20,000 a month free, then US$0.03 for each 10,000 |
+
+These are [AWS's prices](https://aws.amazon.com/kms/pricing/), read on 1 January 2027. A bucket asks for the key far less than once for each file, so CloudTrail does not show each
+file either. A queue makes the most requests: about 27,000 a month for one sender and one receiver.
+
+### Turn a key off
+
+An administrator can turn a key off in the KMS console, and on again. All that use it are then closed within about two minutes, and a CDN
+answers 400 for a file that it does not have in its cache. A deployment leaves the switch as it is, and the deploy roles cannot touch it.
+
+**While the key of an event bus is off, you cannot plan or deploy a project in which something gets events from that bus.** AWS refuses to show who gets them, and the plan ends with `KMS_KEY_DISABLED`. Turn the key on first.
+
+Once the key is on again, all works within some minutes. DynamoDB can go on saying `INACCESSIBLE_ENCRYPTION_CREDENTIALS` of a table for an hour or more, though it reads and writes.
+
+**Do not leave a key off for long.** After 7 days, AWS archives a table that cannot use its key. An event bus delivers nothing, while its events still expire.
+
+### Move old files to the key
+
+A bucket that gets a key, or another one, uses it for new files only. To move the old ones too:
+
+1. Name the new key in `encryption_key`. If the bucket had one before, put that in `old_encryption_keys`. Deploy both together.
+2. Let an administrator run the script below. It moves every version of every file, without a copy, and AWS charges for each as for a `PUT`.
+3. When it says of no file that it was not moved, remove `old_encryption_keys`, and deploy again.
+
+```sh
+bucket=<the bucket's name in AWS>
+key=$(aws kms describe-key --key-id alias/notes-test-mail-key --query KeyMetadata.Arn --output text)
+aws s3api list-object-versions --bucket "$bucket" --query 'Versions[].[VersionId,Key]' --output text |
+  while IFS=$'\t' read -r version file; do
+    aws s3api update-object-encryption --bucket "$bucket" --key "$file" --version-id "$version" \
+      --object-encryption "{\"SSEKMS\": {\"KMSKeyArn\": \"$key\", \"BucketKeyEnabled\": true}}" || echo "not moved: $file" >&2
+  done
+```
+
+It needs a version of the AWS CLI from 2026 or later. AWS refuses it for a file that is [locked](#lock-new-files-for-some-days), until the lock ends. For a great many files, let S3 Batch Operations do the same.
+
+It cannot give a file one of AWS's keys again. If you remove `encryption_key`, copy each file onto itself instead, and wait until the old versions are gone. Until then the old key has to stay in `old_encryption_keys`.
+
+### Delete a key
+
+1. Wherever `encryption_key` names it, remove that or name another key, and put this one in `old_encryption_keys`. Deploy.
+2. [Move the old files](#move-old-files-to-the-key) of its buckets. For a queue, and a table that sends events, wait 14 days. A table's backups need the key for as long as you may restore them.
+3. Take it out of `old_encryption_keys`, set `deletion_protection: false` in the key's definition, and deploy.
+4. Remove the definition, and deploy again.
+
+Without `deletion_protection: false` the deployment fails, and the key stays. The plan in the pull request warns of each. AWS then keeps the key for 30 days. Nobody can use it in that time,
+and an administrator can still cancel.
+
+**After that, whatever it encrypted is lost for good, backups too.** rdk cannot see what still uses a key, such as an old file. So look in CloudTrail for uses of it in those 30 days.
+
 ## Classify your data
 
 You can say which sort of data each thing handles. rdk then sees to it that nothing is left out, and that data
@@ -3359,11 +3473,12 @@ classifications:
   become protected, through internal. Nothing here can become less than it is. Of two that
   cannot be compared, such as health and payment data, neither names the other.
 - **`may_be_public`** lets everyone have it, with no login.
-- **`encryption`** is the least where it is kept. There is only `aws-key` so far, a key of AWS's, which everything that rdk makes has.
+- **`encryption`** is the least where it is kept: `aws-key`, a key of AWS's, which everything that rdk makes has, or `own-key`,
+  [a key of your own](#encrypt-with-a-key-of-your-own), which is stronger.
 - **`minimum_tls`** is the oldest version of TLS with which it may go anywhere. Write `"1.2"` or `"1.3"`, with the quotes.
 - **`maximum_log_retention_days`** is the longest that logs of what handles it are kept. `log_retention_days` of a function or an API may not be more.
 
-An upgrade may not loosen any of these. So what internal data can become may not allow more Regions, older TLS or longer logs, or have no such
+An upgrade may not loosen any of these. So what internal data can become may not allow more Regions, weaker encryption, older TLS or longer logs, or have no such
 rule where internal data has one.
 
 Then give one to each thing that handles data. It says what that thing is prepared to handle. In
@@ -3486,13 +3601,19 @@ also stops a mistake in your code, such as a client for the wrong Region. Two th
 have the check above, and AWS's global services, such as IAM and CloudFront. It does not stop calls to the open internet. Nor does it stop an
 AWS service that sends data on by itself, if you set that up outside rdk.
 
-**TLS and logs** are checked in the same way:
+**Encryption, TLS and logs** are checked in the same way:
 
+- `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket, a user pool and a step function cannot name one yet. Logs and
+  Terraform's state always have a key of AWS's, and are no finding.
 - `tls_too_old` is for what accepts a version older than `minimum_tls`. As far as AWS says, everything that rdk makes needs TLS 1.2, but for a `cdn`
   with no domain name of its own, which accepts 1.0. AWS accepts 1.2 everywhere, so with `"1.3"` nearly everything is a finding.
 - `logs_kept_too_long` is for a log that is kept for longer than `maximum_log_retention_days`, whether the definition says so, a policy or rdk. The
   log of what sends a table's events is always kept for 30 days. So is the log of an `express`
   step function. Traces are too, and AWS keeps what each step of a `standard` job got for 90 days. Nobody checks those two.
+
+**A key can be kept to some classifications,** with `allowed_data_classifications: [protected]` in its definition. Anything else that names the key is then an error, and so is what has no
+classification. The list is exact: what can become `protected` is not in it. No level or exception changes that, so add the classification to the list. The key's tag has the
+list, with a `+` between the names, or `rdk:any` if there is none.
 
 One definition can have an exception, with a reason. For `outside_regions` it lists the Regions that it accepts, and any other is still an
 error. Write `anywhere` for a `cdn` and for tests. In `our-exceptions.yaml`:

@@ -127,6 +127,8 @@ func TestAnUpgradeLoosensNoRule(t *testing.T) {
 		"to anywhere":           {m{"regions": both}, m{"regions": "anywhere"}, "b may be anywhere, and a only in ap-southeast-2 and ap-southeast-4"},
 		"encryption, new":       {m{}, m{"encryption": "aws-key"}, ""},
 		"encryption, the same":  {m{"encryption": "aws-key"}, m{"encryption": "aws-key"}, ""},
+		"encryption, stronger":  {m{"encryption": "aws-key"}, m{"encryption": "own-key"}, ""},
+		"encryption, weaker":    {m{"encryption": "own-key"}, m{"encryption": "aws-key"}, "a has encryption: own-key, and b has aws-key"},
 		"encryption, lost":      {m{"encryption": "aws-key"}, m{}, "a has encryption: aws-key, and b has none"},
 		"TLS, new":              {m{}, m{"minimum_tls": "1.2"}, ""},
 		"TLS, newer":            {m{"minimum_tls": "1.2"}, m{"minimum_tls": "1.3"}, ""},

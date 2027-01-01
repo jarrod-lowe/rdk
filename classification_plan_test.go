@@ -104,7 +104,7 @@ func planOf(t *testing.T, tf, work string) []planned {
 
 // The lines that say which data something is: of a definition, of a connection, of a call and of a function's result.
 var (
-	classificationLine = regexp.MustCompile(`(?m)^ *(data_classification|classification_reason|classification_lowered_from|x-rdk-data-classification|x-rdk-classification-[a-z-]+): .*\n`)
+	classificationLine = regexp.MustCompile(`(?m)^ *(data_classification|allowed_data_classifications|classification_reason|classification_lowered_from|x-rdk-data-classification|x-rdk-classification-[a-z-]+): .*\n`)
 	classificationItem = regexp.MustCompile(`(?m)^( *- )data_classification: .*$`)
 	resultOfFunction   = regexp.MustCompile(`(?m)^ *\$output:\n *- \{\}\n`)
 )
@@ -154,6 +154,7 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		"site": "public", "site-files": "public",
 		"events": "internal", "jobs": "internal", "live": "internal", "logged-in": "internal", "smoke": "internal", "tidy": "internal", "web-key": "internal",
 		"api": "protected", "ask": "protected", "best-first": "protected", "core": "protected", "files": "protected", "may-listen": "protected", "people": "protected",
+		"mail-key": "protected", "old-mail-key": "protected", "shared-key": "rdk:any",
 		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "worker": "protected",
 		"haiku": "rdk:none", "scratch": "rdk:none", "nightly": "rdk:none", "sign-ins": "rdk:none", "rdk_cdn_numbers": "rdk:none", "rdk_published_addresses": "rdk:none",
 	}

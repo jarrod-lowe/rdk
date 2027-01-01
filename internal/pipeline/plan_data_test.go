@@ -32,7 +32,7 @@ func TestPlanSummaryNamesWhatMayHoldData(t *testing.T) {
 	}{
 		"a database is replaced":            {[]change{{"module.news.aws_db_instance.this", "aws_db_instance", replace}}, []string{"aws_db_instance"}, false},
 		"replaced, the new one first":       {[]change{{"module.news.aws_db_instance.this", "aws_db_instance", `"create", "delete"`}}, []string{"aws_db_instance"}, false},
-		"two of one type, and another":      {[]change{{"module.news.aws_kms_key.a", "aws_kms_key", destroy}, {"module.news.aws_kms_key.b", "aws_kms_key", replace}, {`module.news.module.deep["a.b"].aws_db_instance.x[0]`, "aws_db_instance", destroy}}, []string{"aws_db_instance", "aws_kms_key"}, false},
+		"two of one type, and another":      {[]change{{"module.news.aws_rds_cluster.a", "aws_rds_cluster", destroy}, {"module.news.aws_rds_cluster.b", "aws_rds_cluster", replace}, {`module.news.module.deep["a.b"].aws_db_instance.x[0]`, "aws_db_instance", destroy}}, []string{"aws_db_instance", "aws_rds_cluster"}, false},
 		"a type nobody has heard of":        {[]change{{"module.news.acme_box.this", "acme_box", destroy}}, []string{"acme_box"}, false},
 		"the definition is gone":            {[]change{{"module.gone.aws_sns_topic.this", "aws_sns_topic", destroy}, {"module.gone.aws_sns_topic_policy.this", "aws_sns_topic_policy", destroy}}, []string{"aws_sns_topic"}, false},
 		"gone, with a function":             {[]change{{"module.gone.aws_lambda_function.this", "aws_lambda_function", destroy}, {"module.gone.aws_db_instance.this", "aws_db_instance", destroy}}, []string{"aws_db_instance"}, false},
@@ -117,7 +117,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true, "aws_apigatewayv2_domain_name": true, "aws_apigatewayv2_api_mapping": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "eventbus", "lambda", "listening", "liveupdates", "publishedaddresses", "queue", "s3bucket", "schedule", "secret", "stepfunction", "userpool", "vectorbucket"} {
+	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "encryptionkey", "eventbus", "lambda", "listening", "liveupdates", "publishedaddresses", "queue", "s3bucket", "schedule", "secret", "stepfunction", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		inside, _ := filepath.Glob("../kind/" + kind + "/module/*/*.tf")
 		files = append(files, inside...)
@@ -617,6 +617,34 @@ func TestPlanSummaryWarnsAboutSecrets(t *testing.T) {
 		s.write("rdk-managed/terraform/main.tf.json", `{"module": {"push-key": {"source": "../../terraform/push-key"}}}`)
 		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
 			`{"resource_changes": [{"address": "`+strings.Trim(address, "`")+`", "type": "aws_secretsmanager_secret", "change": {`+c.change+`}}]}`))
+		if code != 0 || strings.Contains(out, deleted) != c.wantDeleted || strings.Contains(out, loses) != c.wantLoss {
+			t.Errorf("%s: exit %d:\n%s", name, code, out)
+		}
+		mustNotContain(t, name, out, "hunter2", dataWarning)
+	}
+}
+
+// Whatever a key encrypted goes with it. It is protected as a secret is.
+func TestPlanSummaryWarnsAboutEncryptionKeys(t *testing.T) {
+	const (
+		address = "`module.mail-key.aws_kms_key.this`"
+		deleted = "**Warning:** this deletes or replaces an encryption key: " + address + "."
+		loses   = "**Warning:** this turns off the deletion protection of an encryption key, or may do so."
+		on, off = `{"description": "hunter2", "tags_all": {"Purpose": "hunter2"}}`, `{"description": "hunter2", "tags_all": {"rdk:deletable": "true"}}`
+	)
+	for name, c := range map[string]struct {
+		change                string
+		wantDeleted, wantLoss bool
+	}{
+		"deleted":        {`"actions": ["delete"], "before": ` + off + `, "after": null`, true, false},
+		"protection off": {`"actions": ["update"], "before": ` + on + `, "after": ` + off, false, true},
+		"another change": {`"actions": ["update"], "before": ` + on + `, "after": ` + on, false, false},
+		"new":            {`"actions": ["create"], "before": null, "after": ` + on, false, false},
+	} {
+		s := newSandbox(t, sample())
+		s.write("rdk-managed/terraform/main.tf.json", `{"module": {"mail-key": {"source": "../../terraform/mail-key"}}}`)
+		code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json",
+			`{"resource_changes": [{"address": "`+strings.Trim(address, "`")+`", "type": "aws_kms_key", "change": {`+c.change+`}}]}`))
 		if code != 0 || strings.Contains(out, deleted) != c.wantDeleted || strings.Contains(out, loses) != c.wantLoss {
 			t.Errorf("%s: exit %d:\n%s", name, code, out)
 		}

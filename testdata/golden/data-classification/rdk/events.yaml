@@ -2,3 +2,4 @@ kind: event-bus
 name: events
 description: Which threads changed
 data_classification: internal
+encryption_key: shared-key

@@ -134,3 +134,15 @@ variable "role_boundary_name" {
   default     = ""
   description = "Name of the permissions boundary that this role must have."
 }
+
+variable "encryption_key" {
+  type        = object({ arn = string })
+  default     = null
+  description = "The KMS key that encrypts what is in the queues. Without one they have a key of SQS's own."
+}
+
+variable "old_encryption_keys" {
+  type        = map(string)
+  default     = {}
+  description = "ARNs of the KMS keys that were the encryption_key before, by their names in the project. Messages from before can still need them."
+}

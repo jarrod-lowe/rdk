@@ -1,0 +1,4 @@
+# Without a list it may be used for anything.
+kind: encryption-key
+name: shared-key
+description: For what identifies nobody

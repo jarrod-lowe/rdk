@@ -38,6 +38,7 @@ locals {
     { actions = ["sqs:SendMessage"], resources = aws_sqs_queue.undelivered[*].arn },
   ]
   events_retries = var.event_retries
+  events_keys    = [] # a step function takes no key yet (B51)
 
   # What nobody says is rdk's: 1, 4, 16 and 60 minutes, or for an express job, which has only 5 minutes,
   # 1, 2 and 4 seconds.

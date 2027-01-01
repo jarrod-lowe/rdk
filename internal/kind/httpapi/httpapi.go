@@ -597,6 +597,6 @@ func (Kind) DataHandled(_ map[string]any, in schema.DataIn) schema.DataHandled {
 	const setting = "log_retention_days"
 	days, _ := in.Get(setting)
 	kept, _ := days.(int)
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12,
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing,
 		Logs: []schema.DataLog{{Name: "the log of requests", Days: kept, Field: setting}}}
 }

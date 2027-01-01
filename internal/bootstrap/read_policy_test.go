@@ -163,6 +163,12 @@ func readCalls() []policyCase {
 		policyCase{"how a CDN is paid for", true, "pricingplanmanager:GetSubscription", noARN, nil},
 		policyCase{"what else CloudFront and its firewalls have", false, "cloudfront:ListDistributions cloudfront:GetPublicKey cloudfront:GetRealtimeLogConfig wafv2:ListWebACLs wafv2:GetIPSet wafv2:GetSampledRequests pricingplanmanager:ListSubscriptions", "*", nil},
 		policyCase{"what else EventBridge has", false, "events:ListEventBuses events:ListSubscribers events:ListEventSources events:GetResourcePolicy events:DescribeEventSource events:ListRules events:DescribeReplay", busARN + "acme-dev-events/a1", ownTags},
+		policyCase{"its encryption key", true, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", ownTags},
+		policyCase{"an encryption key whose tags do not count yet", true, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", nil},
+		policyCase{"another project's encryption key", false, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", otherTags},
+		policyCase{"another environment's encryption key", false, "kms:DescribeKey", keyARN + "k", keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"which names of keys there are", true, "kms:ListAliases", noARN, nil},
+		policyCase{"what else there is of keys", false, "kms:ListKeys kms:ListGrants kms:ListRetirableGrants kms:GetPublicKey kms:GetParametersForImport kms:ListKeyRotations", keyARN + "k", ownTags},
 		policyCase{"what else there is of schedules", false, "scheduler:ListSchedules scheduler:ListScheduleGroups", "*", nil},
 		policyCase{"whether the steps of a step function are right", true, "states:ValidateStateMachineDefinition", noARN, nil},
 		// What a job was given, and what came of its steps, is content.
@@ -263,6 +269,11 @@ func TestNeitherDeployRoleReadsData(t *testing.T) {
 	}
 }
 
+// viaKMS is a use of a key with these tags through a service.
+func viaKMS(service string, tags keys) keys {
+	return merge(tags, keys{"kms:ViaService": {service}})
+}
+
 // What both roles can read, by what the template gives them and nothing else.
 func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 	t.Parallel()
@@ -278,6 +289,13 @@ func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 			// Each role has its own way to a zone elsewhere, and not the other's.
 			policyCase{"the role that reads a zone elsewhere", role == "PlanRole", "sts:AssumeRole", zoneReader, nil},
 			policyCase{"the role that writes there", role == "ApplyRole", "sts:AssumeRole", zoneWriter, nil},
+			policyCase{"what EventBridge decrypts to show a subscriber of a bus with a key", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", ownTags)},
+			policyCase{"the same with another project's key", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", otherTags)},
+			policyCase{"the same with a key that has no tags", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", nil)},
+			policyCase{"the same in another Region", false, "kms:Decrypt", keyARN + "k", viaKMS("events.eu-west-1.amazonaws.com", ownTags)},
+			policyCase{"what DynamoDB decrypts with its key", role == "ApplyRole", "kms:Decrypt", keyARN + "k", viaKMS("dynamodb.us-east-1.amazonaws.com", ownTags)},
+			policyCase{"what S3 or SQS decrypts with its key", false, "kms:Decrypt", keyARN + "k", viaKMS("s3.us-east-1.amazonaws.com", ownTags)},
+			policyCase{"its key, used directly", false, "kms:Decrypt", keyARN + "k", ownTags},
 			policyCase{"its workspaces", true, "s3:ListBucket", stateARN, prefix("acme/")},
 			policyCase{"whether its state is there", true, "s3:ListBucket", stateARN, prefix("acme/dev/terraform.tfstate")},
 			// Only what is merged can list the others' names (see State in roles.yaml).
@@ -310,7 +328,7 @@ func TestBothRolesHaveSettingsPolicy(t *testing.T) {
 		for _, s := range settingsStatements(t, doc, f) {
 			settings[s["Sid"].(string)] = true
 		}
-		for _, sid := range []string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates", "ReadEvents", "ReadPublished", "ReadPublishedTags", "NeverReadUnpublished"} {
+		for _, sid := range []string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates", "ReadEvents", "ReadKeys", "ReadKeyNames", "ReadPublished", "ReadPublishedTags", "NeverReadUnpublished"} {
 			if !settings[sid] {
 				t.Errorf("SettingsPolicy has no %s", sid)
 			}
@@ -465,8 +483,10 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	f := byDefault(t, "acme", "dev")
 	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "domain-names", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "live-updates", f)...)
+	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "keys", f)...)
 	refused := readRefused()
-	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil})
+	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil},
+		policyCase{"what EventBridge decrypts to show a subscriber of a bus with a key", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", ownTags)})
 	everyActionMatters(t, statements, func() bool {
 		return slices.ContainsFunc(refused, func(c policyCase) bool {
 			return slices.ContainsFunc(c.requests(), func(r request) bool { _, deny := verdict(t, statements, r); return !deny })
