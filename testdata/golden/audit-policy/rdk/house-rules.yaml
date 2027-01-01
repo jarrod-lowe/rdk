@@ -1,0 +1,5 @@
+kind: external-policies
+name: house-rules
+description: What all our repositories share
+repository: https://github.com/acme/rdk-policies
+version: v1.2.0

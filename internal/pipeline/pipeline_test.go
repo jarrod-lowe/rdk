@@ -765,11 +765,7 @@ func TestCheckJobNoticesNeedHistoryAndNoNewPermission(t *testing.T) {
 			Steps []step `yaml:"steps"`
 		} `yaml:"runs"`
 	}
-	raw, err := static.ReadFile("static/actions/check/action.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := yaml.Unmarshal(raw, &action); err != nil {
+	if err := yaml.Unmarshal(render(t, sample()).managed["pipeline/actions/check/action.yml"], &action); err != nil {
 		t.Fatal(err)
 	}
 	var runs []string

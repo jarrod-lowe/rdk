@@ -22,3 +22,20 @@ runs:
       env:
         RDK_PIPELINE: ${{ github.action_path }}/../..
       run: '"$RDK_PIPELINE/check.sh"'
+    # @AUDIT@
+    # The report is the same for every environment. The plan and apply jobs say which one they ask about.
+    - id: audit
+      name: Make the audit report
+      shell: bash
+      env:
+        RDK_PIPELINE: ${{ github.action_path }}/../..
+      run: '"$RDK_PIPELINE/audit-report.sh"'
+    - if: steps.audit.outputs.report != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: rdk-audit
+        path: ${{ steps.audit.outputs.report }}
+        overwrite: true
+        if-no-files-found: error
+        retention-days: 7
+    # @END_AUDIT@
