@@ -66,7 +66,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "Who logs in there; feeds generated documentation.",
 				Example:     "Where the app's people log in"},
-			{Name: projectField, Type: schema.IdentifierType, Required: true,
+			{Name: projectField, Type: schema.IdentifierType, Link: schema.LinkNone, Required: true,
 				Description: "The other project's name, as in its rdk/config.yaml.",
 				Example:     "acme-core"},
 			{Name: addressField, Type: schema.StringType, Required: true, Pattern: naming.FlatPattern, PatternHint: "lowercase letters and digits, in words joined by single dashes",

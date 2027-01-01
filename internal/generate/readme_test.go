@@ -184,6 +184,8 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - deploy policy: ` + "`deploys-dev`" + `
   - web policy: ` + "`sites-dev`" + `
   - events policy: ` + "`events-dev`" + `
+  - settings policy: ` + "`settings-dev`" + `
+  - services policy: ` + "`services-dev`" + `
   - bootstrap stack: ` + "`demo-dev-rdk-bootstrap`" + `
   - path of the roles it deploys: ` + "`/teams/dev/`" + `
   - path of its SSM parameters: ` + "`/values/dev/`" + `
@@ -197,6 +199,8 @@ nothing is deployed yet, run ` + "`rdk apply --allow-renames`" + `.
   - deploy policy: ` + "`deploys-stage`" + `
   - web policy: ` + "`sites-stage`" + `
   - events policy: ` + "`events-stage`" + `
+  - settings policy: ` + "`settings-stage`" + `
+  - services policy: ` + "`services-stage`" + `
   - bootstrap stack: ` + "`demo-stage-rdk-bootstrap`" + `
   - path of the roles it deploys: ` + "`/teams/stage/`" + `
   - path of its SSM parameters: ` + "`/values/stage/`" + `

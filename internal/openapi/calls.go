@@ -105,7 +105,7 @@ func (r *reader) calls() []Call {
 
 func (r *reader) call(entry, item, op *node, path []segment) Call {
 	c := Call{
-		Method: methods[op.key], Path: entry.key, Function: r.function(item, op), Auth: r.auth(op),
+		Method: methods[op.key], Path: entry.key, Function: r.function(item, op), Auth: r.auth(op), Data: r.data(op),
 		Description: cmp.Or(op.textOf("description"), op.textOf("summary")), At: place(op),
 	}
 	c.OperationID, c.GoName = r.operationID(op)

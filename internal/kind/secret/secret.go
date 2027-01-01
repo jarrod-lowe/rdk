@@ -119,7 +119,7 @@ func (Kind) Offer() offer.Offer {
 
 // Edge says what a connection means.
 func (Kind) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "read", Description: "reads the secret", Data: offer.DataToConsumer}
+	return offer.Edge{Type: "read", Description: "reads the secret", Data: offer.DataToConsumer, Carries: offer.CarriesData}
 }
 
 // Effects gives the function leave to read the two values that have these labels, and no older

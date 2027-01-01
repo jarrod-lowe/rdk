@@ -149,7 +149,7 @@ func (Kind) Schema() schema.Kind {
 							Description: "The scopes that its tokens have, by their names in the pool. All of them if it is left out.",
 							Example:     "[api]"},
 						{Name: projectsField, Type: schema.ListType, Unique: true, NotEmpty: true,
-							Item: &schema.Field{Type: schema.IdentifierType, MaxLen: config.MaxNameLen, Description: "The name of one project, as in its rdk/config.yaml.", Example: "acme-web"},
+							Item: &schema.Field{Type: schema.IdentifierType, Link: schema.LinkNone, MaxLen: config.MaxNameLen, Description: "The name of one project, as in its rdk/config.yaml.", Example: "acme-web"},
 							Description: "Other projects of rdk's in the same AWS account whose tests in a browser may use this login too, in their environment of the same name. " +
 								"A published-addresses has to publish the pool: it then says how to log in. Their tests may make and delete secrets of the pool's apps, as AWS cannot limit that to one app. The apps that people use have none.",
 							Example: "[acme-web]"},
@@ -419,9 +419,9 @@ func (Kind) Offer() offer.Offer {
 // Edge says what a connection means.
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	if TestLogin(settings) == "" {
-		return offer.Edge{Type: "apps", Description: "gets what apps need to log people in to", Data: offer.DataToConsumer}
+		return offer.Edge{Type: "apps", Description: "gets what apps need to log people in to", Data: offer.DataToConsumer, Carries: offer.CarriesNoData}
 	}
-	return offer.Edge{Type: "test-login", Description: "logs in, for tests, to", Data: offer.DataToConsumer}
+	return offer.Edge{Type: "test-login", Description: "logs in, for tests, to", Data: offer.DataToConsumer, Carries: offer.CarriesAnswers}
 }
 
 // CheckConnection refuses a test login or an app that the pool does not have, and holds each

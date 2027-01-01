@@ -96,6 +96,14 @@
     "ParameterValue": "/rdk/acme/dev/"
   },
   {
+    "ParameterKey": "ServicesPolicyName",
+    "ParameterValue": "acme-dev-rdk-services"
+  },
+  {
+    "ParameterKey": "SettingsPolicyName",
+    "ParameterValue": "acme-dev-rdk-settings"
+  },
+  {
     "ParameterKey": "StateBucket",
     "ParameterValue": "rdk-terraform-state-111111111111-ap-southeast-2-an"
   },

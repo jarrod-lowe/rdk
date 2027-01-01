@@ -3,4 +3,8 @@ name: smoke
 description: Checks that the API answers after each deployment
 data_classification: internal
 connections:
-  core: [{ calls: [listThreads] }]
+  core:
+    - calls: [listThreads]
+      data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: The tests see only threads that they made up

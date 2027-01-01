@@ -67,7 +67,7 @@ func (Kind) Schema() schema.Kind {
 					Description: "One address.",
 					Example:     "{ target: raw-email, values: { url: endpoint_url } }",
 					Fields: []schema.Field{
-						{Name: targetField, Type: schema.IdentifierType, Required: true,
+						{Name: targetField, Type: schema.IdentifierType, Link: schema.LinkNoData, Required: true,
 							Description: "The definition that the address is of. It must be an entry point: an http-api, a queue, live-updates, a user-pool, a cdn, or a module of your own (kind: terraform).",
 							Example:     "raw-email"},
 						{Name: valuesField, Type: schema.MapType,

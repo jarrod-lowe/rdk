@@ -26,6 +26,8 @@ const (
 	InputDeploy    = "deploy_policy_name"
 	InputWeb       = "web_policy_name"
 	InputEvents    = "events_policy_name"
+	InputSettings  = "settings_policy_name"
+	InputServices  = "services_policy_name"
 	InputStack     = "stack_name"
 	// InputRolePath is the policy's answer to RolePath, not a Need.
 	InputRolePath = "role_path"
@@ -46,8 +48,8 @@ const (
 )
 
 // Needs lists the names rdk itself needs in env: the plan role, the apply role,
-// the permissions boundary of every role the modules create, the policy of what
-// the two roles may read, the three policies with the rest of what the apply role may do,
+// the permissions boundary of every role the modules create, the two policies of what
+// both roles may read, the four policies with the rest of what the apply role may do,
 // and the roles stack. It is a provider beside the kinds rather than a kind: it
 // has no definition, schema or module, and a kind registry entry would let a
 // definition of it be written. Roles are Flat names of at most 64 characters
@@ -80,6 +82,10 @@ func Needs(env naming.Environment) ([]naming.Need, error) {
 		{Input: InputWeb, Label: "web policy", Namespace: policy, Qualifier: "web",
 			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
 		{Input: InputEvents, Label: "events policy", Namespace: policy, Qualifier: "events",
+			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
+		{Input: InputSettings, Label: "settings policy", Namespace: policy, Qualifier: "settings",
+			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
+		{Input: InputServices, Label: "services policy", Namespace: policy, Qualifier: "services",
 			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
 		{Input: InputStack, Label: "bootstrap stack", Namespace: stack, Qualifier: "bootstrap",
 			Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 128}},
