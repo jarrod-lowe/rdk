@@ -332,6 +332,7 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 	merges := key == "allOf" && (len(list.items) > 1 || n.get("properties") != nil || n.get("required") != nil)
 	for _, item := range n.items {
 		switch {
+		case item.key == versionKey && r.isFile(n):
 		case item.key == key, item.key == "nullable", item.key == "default", item.key == "$defs", notes[item.key], strings.HasPrefix(item.key, "x-"):
 		case item.key == "type":
 		case merges && slices.Contains([]string{"properties", "required", "additionalProperties"}, item.key):
@@ -535,6 +536,7 @@ func (m *merge) add(n *node) bool {
 	for _, item := range n.items {
 		switch {
 		case notes[item.key], item.key == "allOf", item.key == "$defs", strings.HasPrefix(item.key, "x-"):
+		case item.key == versionKey && m.r.isFile(n):
 		case len(m.inside) == 1 && (item.key == "nullable" || item.key == "default"): // composed has read them
 		case item.key == "type" && item.is(stringNode) && item.text == "object":
 			m.typed = true
