@@ -18,8 +18,16 @@
       "project_published_path": "/published/dev/demo/",
       "versions_kept": 10,
       "rollout": {
-        "name": "immediate",
-        "strategy": "all_at_once"
+        "name": "quick",
+        "strategy": "canary",
+        "steps": [
+          {
+            "share": 0,
+            "test_runs": 1,
+            "wait_seconds": 0
+          }
+        ],
+        "alarms_already_on": "ignore"
       }
     },
     {
@@ -39,27 +47,29 @@
       "project_published_path": "/published/prod/demo/",
       "versions_kept": 10,
       "rollout": {
-        "name": "slow",
+        "name": "careful",
         "strategy": "canary",
         "steps": [
           {
             "share": 0,
-            "test_runs": 1,
+            "test_runs": 2,
             "wait_seconds": 20
           },
           {
-            "share": 5,
-            "test_runs": 10,
+            "share": 10,
+            "test_runs": 5,
             "wait_seconds": 60
           },
           {
             "share": 50,
             "test_runs": 5,
-            "wait_seconds": 120
+            "wait_seconds": 60
           }
         ],
-        "alarms_already_on": "stop"
-      }
+        "alarms_already_on": "ignore"
+      },
+      "missing_reviewers": "warn",
+      "different_reviewers": "warn"
     }
   ],
   "all": [

@@ -97,6 +97,9 @@ type Environment struct {
 	VersionsKept int
 	// Rollout is how new code of the functions gets its share of the calls, for canary.sh. It is nil without any function.
 	Rollout *Rollout
+	// MissingReviewers and DifferentReviewers are what a pull request does, warn or fail, when GitHub has
+	// nobody, or others, to approve a production environment (DD-87). They are empty for any other.
+	MissingReviewers, DifferentReviewers string
 }
 
 // Rollout is one rollout of a policy/rollout, or of rdk's own (DD-86).
@@ -354,6 +357,9 @@ type environmentJSON struct {
 	VersionsKept int `json:"versions_kept,omitempty"`
 	// Rollout too.
 	Rollout *Rollout `json:"rollout,omitempty"`
+	// MissingReviewers and DifferentReviewers are only for production.
+	MissingReviewers   string `json:"missing_reviewers,omitempty"`
+	DifferentReviewers string `json:"different_reviewers,omitempty"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -378,6 +384,7 @@ func environmentsDoc(spec Spec) (document, error) {
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
 			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept, Rollout: e.Rollout,
+			MissingReviewers: e.MissingReviewers, DifferentReviewers: e.DifferentReviewers,
 		})
 	}
 	return doc, nil

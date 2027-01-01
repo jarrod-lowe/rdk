@@ -2,6 +2,6 @@
   "rdk_version": "golden",
   "outside_files": {
     ".github/workflows/rdk-security.yml": "e043b612d1ca512558559f3fbf67c5e314ab4c06ab6915267638a0016ef5b9ce",
-    ".github/workflows/rdk.yml": "98e9353338db888e83411333a353c788f957279ed45e3b7e4e6a03e80d9eb1db"
+    ".github/workflows/rdk.yml": "29067a1f2e3d24b4830460f6bb042babeb316aec0c12810bce715385a67bcc82"
   }
 }

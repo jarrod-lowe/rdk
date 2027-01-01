@@ -645,14 +645,6 @@ DD-26 has what is built. Not built:
 - **Merge queues.** The pipeline would have to run for `merge_group` too, and decide what a plan means there.
 - **The number of approvals in a definition.** It is set on GitHub, and `protect.sh` keeps it.
 
-## B34: A pull request does not say that production will be refused
-
-**Why.** The pipeline refuses to deploy to production if its reviewers are not set up in GitHub. One finds out only
-after the merge, once `dev` has deployed. The pull request could have said so.
-
-**What it touches.** The plan job or its comment, and the check in `check-reviewers.sh`. To find out: whether the token of
-a pull request's run may read the protection rules of an environment. If it cannot tell, it must not say that all is well.
-
 ## B35: Upgrades: what is left
 
 **Why.** DD-25 has what a first release needs. These are left out of it.

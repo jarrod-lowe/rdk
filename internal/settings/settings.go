@@ -176,6 +176,9 @@ func Governs(policyKind string, path []string) (schema.Field, bool) {
 		if policyKind == policy.Alarms {
 			return policy.SendField(), true
 		}
+		if policyKind == policy.PullRequest {
+			return find(policy.PullRequestFields(), path[0])
+		}
 		return find(about.Schema().ForAll, path[0])
 	case len(path) == 2 && path[0] == "defaults":
 		for _, f := range entriesOf(policyKind) {
@@ -1124,6 +1127,9 @@ func defaultsIn(d parse.Definition) map[string]any {
 func forAllIn(policyKind string) []string {
 	if policyKind == policy.Alarms {
 		return []string{policy.SendField().Name}
+	}
+	if policyKind == policy.PullRequest {
+		return []string{policy.MissingReviewers, policy.DifferentReviewers}
 	}
 	var out []string
 	if k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {

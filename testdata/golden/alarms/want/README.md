@@ -439,8 +439,8 @@ environment's rollout says:
 
 | Environment | Rollout | Share of the calls in each step | Waits |
 | --- | --- | --- | --- |
-| `dev` | `immediate` | all at once | none |
-| `prod` | `slow` | 0%, 5%, 50%, and then all | 20 minutes and 20 seconds |
+| `dev` | `quick` | 0%, and then all | 0 seconds |
+| `prod` | `careful` | 0%, 10%, 50%, and then all | 10 minutes and 40 seconds |
 
 Where it goes step by step, the pipeline looks at this environment's alarms after each wait. If one goes off, if the steps take more
 than 45 minutes or if the job is cancelled, every call goes back to the old version and the deployment fails. So `main`
@@ -558,7 +558,9 @@ contradicts, and names any reviewer GitHub does not know.
 
 Without it, GitHub creates an unprotected environment the first time a job
 names one, and the pipeline's production check refuses to apply when the
-deployment file lists reviewers and GitHub's environment has none.
+deployment file lists reviewers and GitHub's environment has none. The plan of a pull
+request says so before the merge, and also if GitHub's reviewers are other people than
+the deployment file lists. A `policy/pull-request` can have it fail for that.
 
 On a private repository GitHub offers required reviewers only on its
 Enterprise plan (Free, Pro and Team: public repositories only). The script

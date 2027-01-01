@@ -889,7 +889,7 @@ func TestReviewerCheck(t *testing.T) {
 				s.replaceInEnvironments(`"type": "prod"`, `"type": "`+c.typ+`"`)
 			}
 			s.set("GITHUB_REPOSITORY=Acme-Org/acme", "FAKE_ENV_ERR="+c.err, "FAKE_ENV_RESPONSE="+s.write("env.json", c.response))
-			code, out := s.run("check-reviewers.sh", c.env)
+			code, out := s.run("check-reviewers.sh", c.env, "apply")
 			if (code == 0) != c.ok {
 				t.Errorf("exit %d, want success %v\n%s", code, c.ok, out)
 			}
