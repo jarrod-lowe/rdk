@@ -3,6 +3,7 @@ package audit
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"go/scanner"
 	"go/token"
 	"path"
@@ -10,6 +11,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/parser"
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/kind"
@@ -105,6 +109,14 @@ func (b *builder) comments() error {
 			if others || f.in == nil && !documents[file] || f.in != nil && !f.in(file, raw) || ownWorkflow(file) {
 				continue
 			}
+			if f.in == nil {
+				entries, err := f.inDocument(file, raw, lines)
+				if err != nil {
+					return err
+				}
+				found = append(found, entries...)
+				continue
+			}
 			for _, c := range f.candidates(file, raw, lines) {
 				if one, ok := f.read(c.text, c.line-1, lines); ok {
 					one.File = file
@@ -182,27 +194,52 @@ func (f form) read(text string, i int, lines []string) (Check, bool) {
 	c := Check{Type: comment, Check: f.check, Line: i + 1, Form: f.name}
 	if n := f.comment.SubexpIndex("rules"); n >= 0 {
 		c.Rules = rulesIn(m[n])
-		if f.in == nil && len(c.Rules) == 0 { // a list on the lines below
-			for _, line := range lines[i+1:] {
-				item, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
-				if !ok {
-					break
-				}
-				c.Rules = append(c.Rules, rulesIn(item)...)
-			}
-		}
 	}
 	if n := f.comment.SubexpIndex("reason"); n >= 0 {
 		c.Reason = reason(strings.TrimSpace(m[n]))
 	}
 	if c.Reason == nil && f.above != "" {
 		c.Reason = reason(above(lines, i, f.above))
-		// A document's can be above the key that the line is directly under.
-		if c.Reason == nil && f.in == nil && i > 0 && indent(lines[i-1]) < indent(lines[i]) && strings.HasSuffix(strings.TrimSpace(lines[i-1]), ":") {
-			c.Reason = reason(above(lines, i-1, f.above))
-		}
 	}
 	return c, true
+}
+
+// inDocument finds the form as a key anywhere in a YAML or JSON document, also in a mapping on one line.
+func (f form) inDocument(file string, raw []byte, lines []string) ([]Check, error) {
+	doc, err := parser.ParseBytes(raw, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	var out []Check
+	for _, d := range doc.Docs {
+		for _, n := range ast.Filter(ast.MappingValueType, d.Body) {
+			entry, ok := n.(*ast.MappingValueNode)
+			if !ok || entry.Key.GetToken().Value != f.name {
+				continue
+			}
+			c := Check{Type: comment, Check: f.check, File: file, Line: entry.Key.GetToken().Position.Line, Form: f.name}
+			values := []ast.Node{entry.Value}
+			if list, ok := entry.Value.(*ast.SequenceNode); ok {
+				values = list.Values
+			}
+			for _, v := range values {
+				c.Rules = append(c.Rules, rulesIn(v.GetToken().Value)...)
+			}
+			i := c.Line - 1
+			if _, why, ok := strings.Cut(lines[i], " #"); ok {
+				c.Reason = reason(strings.TrimSpace(why))
+			}
+			if c.Reason == nil {
+				c.Reason = reason(above(lines, i, f.above))
+			}
+			// It can also be above the key that the line is directly under.
+			if c.Reason == nil && i > 0 && indent(lines[i-1]) < indent(lines[i]) && strings.HasSuffix(strings.TrimSpace(lines[i-1]), ":") {
+				c.Reason = reason(above(lines, i-1, f.above))
+			}
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 func indent(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }
