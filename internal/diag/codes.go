@@ -278,6 +278,7 @@ const (
 	CodeAPICallToken          = "api-call-token"
 	CodeAPIOperation          = "api-call-operation"
 	CodeAPIPathReserved       = "api-path-reserved"
+	CodeAPIPathCanary         = "api-path-canary"
 	CodeAPIPath               = "api-call-path"
 	CodeAPIUserPoolUnknown    = "api-user-pool-unknown"
 	CodeAPIScopeNoClient      = "api-scope-no-client"
@@ -440,7 +441,7 @@ var all = []string{
 	CodeAccessEmpty,
 	CodeConnectionCallUnknown, CodeConnectionCallsOverlap, CodeConnectionCallToken, CodeConnectionWhereVariable, CodeConnectionCallOpen, CodeConnectionCallSecurity, CodeConnectionCallDiffers, CodeConnectionTestLoginUnknown, CodeConnectionTestLoginMissing, CodeConnectionNoCalls, CodeConnectionAppUnknown, CodeConnectionAppsRefused, CodeConnectionIndexRefused,
 	CodeAPIDocumentUnreadable, CodeAPISyntax, CodeAPIStructure, CodeAPIReference, CodeAPIExtension, CodeAPIUnsupported, CodeAPIName,
-	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved,
+	CodeAPICallFunction, CodeAPICallOpen, CodeAPICallToken, CodeAPIUserPoolUnknown, CodeAPIScopeNoClient, CodeAPIOperation, CodeAPIPath, CodeAPIPathReserved, CodeAPIPathCanary,
 	CodeAPIFunctionUnknown, CodeAPIFunctionShared, CodeAPIFunctionTypes, CodeAPIFunctionTimeout,
 	CodeFunctionCallersMixed, CodeQueueFunctionsSeveral, CodeQueueFunctionTypes, CodeQueueMethodClash, CodeQueueSender, CodeSecretNameClash,
 	CodeLiveUpdatesName, CodeLiveUpdatesChannel, CodeLiveUpdatesFunctionUnknown, CodeLiveUpdatesFunctionTypes, CodeLiveUpdatesFunctionShared,

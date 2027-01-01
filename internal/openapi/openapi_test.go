@@ -414,6 +414,8 @@ func TestProblems(t *testing.T) {
 		"an escape":           {path("/a%2Fb"), RulePath, 7, "character"},
 		"a variable twice":    {path("/{id}/{id}", id), RulePath, 7, "two variables"},
 		"no parameter":        {path("/a/{id}"), RulePath, 7, "no parameter describes it"},
+		"the second stage":    {path("/canary"), RuleCanary, 7, "for new code that the pipeline tests"},
+		"under that stage":    {path("/canary/{id}", id), RuleCanary, 7, "for new code that the pipeline tests"},
 		"no parameter beside": {path("/a/{id}/{b}", id), RulePath, 7, "{b}"},
 		"no variable":         {path("/a", id), RulePath, 7, "the path has no {id}"},
 		"the same shape": {document("3.1.0", secure, "  /a/{id}: {get: "+op("a", "parameters: ["+id+"]")+"}\n"+

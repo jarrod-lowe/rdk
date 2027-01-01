@@ -183,6 +183,7 @@ var codes = map[openapi.Rule]string{
 	openapi.RuleCallers:     diag.CodeFunctionCallersMixed,
 	openapi.RulePath:        diag.CodeAPIPath,
 	openapi.RuleReserved:    diag.CodeAPIPathReserved,
+	openapi.RuleCanary:      diag.CodeAPIPathCanary,
 	openapi.RuleOperation:   diag.CodeAPIOperation,
 	openapi.RuleUnsupported: diag.CodeAPIUnsupported,
 	openapi.RuleName:        diag.CodeAPIName,

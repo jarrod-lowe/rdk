@@ -483,3 +483,43 @@ What rdk can't see
 		t.Errorf("without bypasses: %q", got)
 	}
 }
+
+// A rollout is compared with the one that rdk has for the same type of environment.
+func TestARolloutIsLessSafeThanRdksForItsType(t *testing.T) {
+	canary := func(shares ...string) string {
+		out := "{ strategy: canary, steps: ["
+		for _, s := range shares {
+			out += "{ share: " + s + ", test_runs: 3, wait_after_each: 2 minutes }, "
+		}
+		return out + "] }"
+	}
+	for name, c := range map[string]struct{ rollouts, defaults, want string }{
+		"rdk's own":                   {"", "", "[]"},
+		"quick for production":        {"", "{ prod: quick }", "[rollout-without-real-calls rollout.steps [prod]]"},
+		"immediate everywhere":        {"", "{ default: immediate }", "[rollout-all-at-once rollout.strategy [dev prod]]"},
+		"immediate for dev":           {"", "{ dev: immediate }", "[rollout-all-at-once rollout.strategy [dev]]"},
+		"only tests, everywhere":      {canary("0%", "0%"), "{ default: own }", "[rollout-without-real-calls rollout.steps [prod]]"},
+		"any real calls, everywhere":  {canary("0%", "1%"), "{ default: own }", "[]"},
+		"every call while it watches": {canary("100%"), "{ prod: own }", "[]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"rdk/api.yaml": function, "go.mod": "module example.com/demo\n\ngo 1.25\n"}
+			if c.defaults != "" {
+				files["rdk/rollout.yaml"] = "kind: policy/rollout\nname: rollout\ndescription: d\ndefaults: { rollout: " + c.defaults + " }\n"
+			}
+			if c.rollouts != "" {
+				files["rdk/rollout.yaml"] += "rollouts: { own: " + c.rollouts + " }\n"
+			}
+			got := []string{}
+			for _, b := range report(t, with(files)).Bypasses {
+				if b.File != "rdk/rollout.yaml" || b.Setting == "rollout.strategy" && b.Resource != "" {
+					t.Errorf("%+v", b)
+				}
+				got = append(got, fmt.Sprint(b.Type, " ", b.Setting, " ", b.Environments))
+			}
+			if fmt.Sprint(got) != c.want {
+				t.Errorf("%v, want %s", got, c.want)
+			}
+		})
+	}
+}

@@ -62,7 +62,7 @@ var groups = []struct {
 	{"Accepted findings", []string{acceptedFound, acceptedSecret}},
 	{"Checks changed", []string{checkSettings}},
 	{"Comments", []string{ruleOff}},
-	{"Deployment", []string{noReviewers, policy.RolloutAtOnce}},
+	{"Deployment", []string{noReviewers, policy.RolloutAtOnce, policy.RolloutNoCalls}},
 }
 
 func groupOf(bypass string) int {
@@ -145,7 +145,7 @@ func (b *builder) ofSettings(d parse.Definition) {
 		}
 		for _, s := range have.Settings {
 			says := fields[s.Setting].LessSafe
-			if !s.Differs || s.Unused != "" || !says.Has(s.Value) || slices.Contains(elsewhere, says.Bypass) {
+			if !s.Differs || s.Unused != "" || !says.Than(s.Value, s.Default) || slices.Contains(elsewhere, says.Bypass) {
 				continue
 			}
 			x := Bypass{Type: says.Bypass, Resource: d.Name, Setting: s.Setting, Value: s.Value, Default: s.Default, Environments: []string{s.Environment}}

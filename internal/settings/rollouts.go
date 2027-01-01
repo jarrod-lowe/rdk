@@ -77,11 +77,11 @@ func rolloutItems() []item {
 	}
 	strategy := policy.StrategyField()
 	strategy.RdkDefault, strategy.RdkDefaultIn = rdkOwn(func(p policy.RolloutPlan) any { return p.Strategy })
-	steps := schema.Field{Name: policy.RolloutSteps, Type: schema.StringType, LessSafe: schema.NoneLessSafe,
+	steps := schema.Field{Name: policy.RolloutSteps, Type: schema.StringType, LessSafe: schema.LessSafeIf(policy.RolloutNoCalls, policy.NoCallsShares()...),
 		Description: "The share of the calls in each step of the rollout."}
 	steps.RdkDefault, steps.RdkDefaultIn = rdkOwn(func(p policy.RolloutPlan) any { return p.Shares() })
 	name := field
-	name.Name, name.Entry, name.LessSafe = rolloutRow, nil, schema.NoneLessSafe // the strategy says what is less safe
+	name.Name, name.Entry, name.LessSafe = rolloutRow, nil, schema.NoneLessSafe // the strategy and the steps say what is less safe
 	return []item{
 		{path: []string{rolloutRow}, field: name, from: policy.Rollout, forPipeline: true},
 		{path: []string{rolloutRow, policy.RolloutStrategy}, field: strategy, from: policy.Rollout, forPipeline: true},

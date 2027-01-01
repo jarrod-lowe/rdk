@@ -4,4 +4,6 @@
 
   **What changes in AWS:** each function gets the name `canary` beside `live`, and each HTTP API a second stage, `canary`, with the same calls and limits. A function's alarm now counts only the calls to `live`, and an API's only its normal stage. Before the plan, the pipeline sets a variable on the stage that each API has.
 
+  **An API can no longer have a path whose first part is `canary`,** such as `/canary/birds`, as AWS's own address leads that to the new stage. `rdk apply` refuses it (`api-path-canary`).
+
   **If you apply Terraform by hand,** run `rdk-managed/pipeline/canary.sh <environment>` after it, or callers stay on the old code. The README in `rdk-managed` has the commands for before and after.

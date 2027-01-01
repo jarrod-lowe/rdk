@@ -80,6 +80,7 @@ func TestAMistakeInTheDocument(t *testing.T) {
 		"an API key":      {strings.Replace(good, "type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam", "type: apiKey, in: header, name: x", 1), diag.CodeAPICallOpen, 5},
 		"a path":          {strings.Replace(good, "/b:", "/b/:", 1), diag.CodeAPIPath, 11},
 		"a reserved path": {strings.Replace(good, "/b:", "/openapi.json:\n    get: { operationId: own, responses: { \"200\": { description: d } } }", 1), diag.CodeAPIPathReserved, 12},
+		"the other stage": {strings.Replace(good, "/b:", "/canary/b:", 1), diag.CodeAPIPathCanary, 11},
 		"an operation":    {strings.Replace(good, "operationId: one", "operationId: list", 1), diag.CodeAPIOperation, 13},
 		"unsupported":     {good + body("{ not: { type: string } }"), diag.CodeAPIUnsupported, 15},
 		"open at the top": {strings.Replace(documentText("list GET /a", "one POST /b open"), "security: [{ aws: [] }]", "security: [{ anyone: [] }]", 1), diag.CodeAPICallOpen, 4},

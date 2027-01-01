@@ -313,7 +313,8 @@ such a name takes its place. `rdk explain save-note` shows which one each enviro
 - **Everything else in a deployment still reaches everyone at once.** The plan on a pull request says which functions have new code. A function's first version gets every call, as there is no other.
 
 **Each API has a second address for the new version,** which ends in `/canary`, such as `https://<id>.execute-api.<region>.amazonaws.com/canary/notes`. It has the same calls, logins and limits, and
-only on AWS's own address. Your code sees the same path at both. Errors there set off no alarm.
+only on AWS's own address. Your code sees the same path at both. Errors there set off no alarm. So no path of an API can begin with `/canary`, and `rdk apply` refuses one. If a path
+begins with a variable, as `/{id}` does, nobody can reach it on that address with the value `canary`.
 
 ## Sizes and defaults
 

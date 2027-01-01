@@ -33,6 +33,12 @@ func LessSafeIfGiven(bypass string) LessSafe { return LessSafe{Bypass: bypass} }
 // Said reports whether the field says anything.
 func (l LessSafe) Said() bool { return l.None || l.Bypass != "" }
 
+// Than reports whether a value is a less safe one, and rdk's default, which can differ by type of environment, is not
+// one of them too. Two values that are listed are not compared with each other.
+func (l LessSafe) Than(v, standard any) bool {
+	return l.Has(v) && (len(l.Values) == 0 || !l.Has(standard))
+}
+
 // Has reports whether a value is a less safe one.
 func (l LessSafe) Has(v any) bool {
 	return l.Bypass != "" && v != nil && (len(l.Values) == 0 || slices.Contains(l.Values, v))

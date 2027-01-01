@@ -33,6 +33,8 @@ const (
 	RulePath Rule = "path"
 	// RuleReserved is for a call where every API answers with its own document.
 	RuleReserved Rule = "reserved"
+	// RuleCanary is for a path that AWS's own address leads to the API's second stage.
+	RuleCanary Rule = "canary"
 	// RuleOperation is for the calls themselves: their methods, ids and number.
 	RuleOperation Rule = "operation"
 	// RuleUnsupported is for OpenAPI that is right, but that rdk cannot check or make a

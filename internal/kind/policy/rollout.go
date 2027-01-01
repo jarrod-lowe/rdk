@@ -39,6 +39,10 @@ const (
 // in no environment (DD-88).
 const RolloutAtOnce = "rollout-all-at-once"
 
+// RolloutNoCalls is what it calls a canary that gives new code no share of the real calls before all of them, where
+// rdk's own rollout gives it one.
+const RolloutNoCalls = "rollout-without-real-calls"
+
 // The limits of a rollout. Each is in the policy's documentation too.
 const (
 	// MaxRolloutWait is the most that the waits can add up to, in seconds.
@@ -120,10 +124,22 @@ func StrategyField() schema.Field {
 		Description: "How new code takes over. With canary the pipeline moves the calls to it step by step, and back if something goes wrong. With all_at_once it gets every call as soon as it is deployed: nothing is tested or watched first, and nothing goes back by itself. The other settings are for canary only."}
 }
 
+// maxSteps is the most steps that a rollout can have.
+const maxSteps = 20
+
+// NoCallsShares is every text that RolloutPlan.Shares has for a rollout whose steps all have a share of 0%.
+func NoCallsShares() []any {
+	var out []any
+	for n := range maxSteps {
+		out = append(out, RolloutPlan{Steps: make([]RolloutStep, n+1)}.Shares())
+	}
+	return out
+}
+
 func rolloutSettings() []schema.Field {
 	return []schema.Field{
 		StrategyField(),
-		{Name: RolloutSteps, Type: schema.ListType, NotEmpty: true, MaxItems: 20,
+		{Name: RolloutSteps, Type: schema.ListType, NotEmpty: true, MaxItems: maxSteps,
 			Description: "What a canary does, in order. After the last step the new version gets every call. All the waits together can be 30 minutes at most.",
 			Example:     `[{ share: 0%, test_runs: 2, wait_after_each: 20 seconds }, { share: 10%, test_runs: 5, wait_after_each: 1 minute }]`,
 			Item: &schema.Field{Type: schema.ObjectType, Description: "One step.", Example: "{ share: 10%, test_runs: 5, wait_after_each: 1 minute }",

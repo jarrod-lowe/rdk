@@ -4494,14 +4494,16 @@ has the steps, and every environment has a rollout. The design is `docs/superpow
 - **Two stages for each API,** `$default` and `canary`, from one resource, so neither can have a check or a limit that the other lacks. A variable of the stage, `rdk_alias`, says which name it calls.
   - **The pipeline sets that variable before the plan** on a stage that lacks it. Terraform changes the integration before the stage, so calls would fail in between. It finds the APIs in Terraform's state, as the roles may not list them.
   - **Only the stage `canary` may call the name `canary`.**
-  - **rdk's code takes `/canary` off the path,** in the package that answers HTTP APIs. Only for that stage, so a call of the project's own that begins with `/canary` stays as it is.
+  - **rdk's code takes `/canary` off the path,** in the package that answers HTTP APIs. Only for that stage.
+  - **`rdk apply` refuses a path whose first part is `canary`** (`api-path-canary`). On AWS's own address it would go to the second stage, and functions call each other there, so some calls would fail or reach new code. A warning would
+    leave a broken call in place. It is only for the project's own documents. A path that begins with a variable is fine, and can't have the value `canary` on that address.
 - **The alarms to look at are named in the environment's variables file.** So no other project's alarm counts, nor one that a module of the project's own makes. Only the state `ALARM` counts. A long wait is cut, with a look every minute.
 - **Going back is tried five times,** and if it can't be done the message says so, and not that it was. A cancelled job goes back too: GitHub signals one process only, so each script passes the signal on.
 - **The message links to what was merged since the code that runs was made,** and does not list the commits. The checkout has only the last one, and a list would need another permission or a longer checkout.
 - **A rollout ends after 45 minutes,** whatever it does. The job gets a new login to AWS before it and after it, as one is for an hour, and has 120 minutes.
 - **In the policy a rollout is named by a default only,** as an alarm's place is (DD-85). `careful`, `quick` and `immediate` are always there, and a project's own of the same name takes the place.
-- **The rollout shows as three settings of each function** in `rdk explain` and the audit report. `all_at_once` is less safe there (DD-88), in `dev` too, as `quick` looks before it moves. The shares, waits and
-  `alarms_already_on` are not marked, as no number is less safe by itself, and `ignore` is the default.
+- **The rollout shows as three settings of each function** in `rdk explain` and the audit report. `all_at_once` is less safe there (DD-88), in `dev` too, as `quick` looks before it moves. So is a canary with no real calls before all of them,
+  `rollout-without-real-calls`, where rdk's own rollout for that type has some. The other shares, the waits and `alarms_already_on` are not marked, as no number is less safe by itself, and `ignore` is the default.
 - **A policy is refused** if a share goes down, or if its waits are more than 30 minutes. Less than 5 minutes with real calls is a warning, if an environment has that rollout.
 - **`RolesVersion` is 42.** The boundary allows signed calls to a stage named `canary`, of any API in the account, as it can't name one. A function's own policy still does. It has 5,223 characters, where it had 5,153.
 
