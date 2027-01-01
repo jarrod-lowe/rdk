@@ -909,8 +909,8 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 		wantErr string // "", "could" or "will"
 		local   bool
 	}{
-		{"29 short account-local names fit", 29, shortName, "", true},
-		{"30 short account-local names could exceed", 30, shortName, "could", true},
+		{"28 short account-local names fit", 28, shortName, "", true},
+		{"29 short account-local names could exceed", 29, shortName, "could", true},
 		{"34 short account-local names could exceed", 34, shortName, "could", true},
 		{"35 short account-local names will exceed", 35, shortName, "will", true},
 		{"19 long account-local names fit", 19, longName, "", true},
@@ -919,8 +919,8 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 		{"22 long account-local names will exceed", 22, longName, "will", true},
 		{"39 short names fit", 39, shortName, "", false},
 		{"40 short names could exceed", 40, shortName, "could", false},
-		{"44 short names could exceed", 44, shortName, "could", false},
-		{"45 short names will exceed", 45, shortName, "will", false},
+		{"43 short names could exceed", 43, shortName, "could", false},
+		{"44 short names will exceed", 44, shortName, "will", false},
 		{"23 long names fit", 23, longName, "", false},
 		{"24 long names could exceed", 24, longName, "could", false},
 		{"25 long names could exceed", 25, longName, "could", false},

@@ -23,6 +23,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -34,10 +35,7 @@ var moduleFS embed.FS
 const (
 	defaultMemoryMB       = 128
 	defaultTimeoutSeconds = 10
-	// defaultLogRetentionDays is also the default in the module's variables.tf. A test
-	// compares the two.
-	defaultLogRetentionDays = 30
-	defaultErrors           = 1
+	defaultErrors         = 1
 
 	// VersionsKept is how many versions of each function the pipeline leaves after a deployment (DD-83). The live
 	// one is among them, so with fewer than 2 there would be none to go back to.
@@ -80,6 +78,7 @@ func (Kind) Schema() schema.Kind {
 		Name:        Name,
 		Description: "A Go Lambda function (arm64, provided.al2023) with its IAM role, log group and tracing. It may declare `connections:` to other resources (a map of target name to a list of settings, each as that target offers); the target decides what access the Lambda gets and which names it receives as environment variables. It may also declare `limits:`, which give its code credentials that can do only what one invocation may, by who the caller is or by what the path of a role's call names, such as reach one folder of a bucket; it then has no others.",
 		Validate:    validate,
+		Moved:       policy.MovedLogDays,
 		Data:        schema.HandlesData,
 		ForAll: []schema.Field{
 			{Name: VersionsKept, Type: schema.IntType, Min: intp(leastVersionsKept), RdkDefault: defaultVersionsKept,
@@ -108,9 +107,6 @@ func (Kind) Schema() schema.Kind {
 				Example:     "256"},
 			{Name: "timeout_seconds", Type: schema.IntType, Min: intp(1), Max: intp(900), RdkDefault: defaultTimeoutSeconds,
 				Description: fmt.Sprintf("Longest a single invocation may run, in seconds. The default is a policy's, or %d.", defaultTimeoutSeconds),
-				Example:     "30"},
-			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
-				Description: fmt.Sprintf("How many days the function's logs are kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
 				Example:     "30"},
 			alarm.PolicyField("the function", fmt.Sprintf("%d run that crashes, runs out of time or returns an error to AWS, in 5 minutes", defaultErrors),
 				alarm.Count("errors", defaultErrors, "failed runs in 5 minutes")),
@@ -200,6 +196,7 @@ const rdkEnvPrefix = "RDK_"
 const (
 	environmentVariable     = rdkEnvPrefix + "ENVIRONMENT"
 	environmentTypeVariable = rdkEnvPrefix + "ENVIRONMENT_TYPE"
+	recordTracesVariable    = rdkEnvPrefix + "RECORD_TRACES" // true or false (DD-90)
 )
 
 // validateVariables refuses the names of `variables` that the function cannot have. Their
@@ -359,10 +356,6 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if v, ok := attrs["timeout_seconds"]; ok {
 		inputs["timeout_seconds"] = v
 	}
-	// Left to the module if nobody says, as it was before there was a setting.
-	if v, ok := attrs["log_retention_days"]; ok {
-		inputs["log_retention_days"] = v
-	}
 	if own, _ := attrs["variables"].(map[string]any); len(own) > 0 {
 		values := make(map[string]string, len(own))
 		for name, v := range own {
@@ -438,7 +431,9 @@ func placesOf(attrs map[string]any, envs []naming.Environment) []place {
 	add := func(name, typ string, length offer.Length) {
 		pairs := append(ownEnvironment(attrs, typ),
 			offer.RenderedPair{Key: environmentVariable, Value: name, ValueLength: length, Source: rdkVariables},
-			offer.RenderedPair{Key: environmentTypeVariable, Value: typ, ValueLength: offer.Exactly(len(typ)), Source: rdkVariables})
+			offer.RenderedPair{Key: environmentTypeVariable, Value: typ, ValueLength: offer.Exactly(len(typ)), Source: rdkVariables},
+			// A policy says which, so this is the longer of the two.
+			offer.RenderedPair{Key: recordTracesVariable, ValueLength: offer.Exactly(len("false")), Source: rdkVariables})
 		if told > 0 {
 			pairs = append(pairs, offer.RenderedPair{Key: schema.CallersVariable, ValueLength: offer.AtLeast(told), Source: rdkVariables})
 		}
@@ -480,7 +475,7 @@ func inPlaces(places []place) string {
 // CheckReceived checks that no connection delivers a variable that the definition sets
 // itself, and Lambda's whole environment against its 4 KB quota, in each of envs.
 //
-// The environment is the variables the definition itself sets (ownEnvironment), the two
+// The environment is the variables the definition itself sets (ownEnvironment), the three
 // that rdk always gives, and the key-value pairs connections deliver, so all draw on one quota.
 // Lambda documents the limit as the total size of all environment variables
 // and does not say whether the "=" between name and value counts; we count
@@ -747,7 +742,7 @@ func (Kind) CheckKey(key string) error {
 	if key == "TZ" {
 		return fmt.Errorf("%q is the function's time zone (reserved for the definition's own variables)", key)
 	}
-	if key == environmentVariable || key == environmentTypeVariable || key == schema.CallersVariable {
+	if key == environmentVariable || key == environmentTypeVariable || key == recordTracesVariable || key == schema.CallersVariable {
 		return fmt.Errorf("%q is reserved by rdk, which gives it to functions", key)
 	}
 	return reservedByLambda(key)
@@ -768,7 +763,7 @@ func reservedByLambda(key string) error {
 
 // moduleCallInputs lists every input ModuleCall can set, so ConnectionInputs
 // can refuse to overwrite one. A test checks it against ModuleCall.
-var moduleCallInputs = []string{"callers", "description", "environment", "log_retention_days", "memory_mb", "timeout_seconds", "variables", "zip_path"}
+var moduleCallInputs = []string{"callers", "description", "environment", "memory_mb", "timeout_seconds", "variables", "zip_path"}
 
 // ownEnvironment is the environment variables the definition itself sets in environments
 // of one type, by name. One with no value there is left out: rdk apply refuses it.
@@ -788,11 +783,14 @@ func ownEnvironment(attrs map[string]any, typ string) []offer.RenderedPair {
 	return out
 }
 
+// Records: every function has a log, whose lines have levels, and traces.
+func (Kind) Records(map[string]any) schema.Records {
+	return schema.Records{Logs: true, Levels: true, Traces: true}
+}
+
 // DataHandled says that the function is in the environment's Region. What it calls is for its role: see RegionInputs.
 func (Kind) DataHandled(_ map[string]any, in schema.DataIn) schema.DataHandled {
-	const setting = "log_retention_days"
-	days, _ := in.Get(setting)
-	kept, _ := days.(int)
+	traced, _ := in.Get(schema.InputTraces, schema.RecordField)
 	return schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing,
-		Logs: []schema.DataLog{{Name: "the function's log", Days: kept, Field: setting}}}
+		Logs: in.KeptLog("the function's log"), Traces: traced == true}
 }

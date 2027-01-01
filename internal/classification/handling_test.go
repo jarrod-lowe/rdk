@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -247,14 +248,35 @@ func TestHowOldTLSMayBe(t *testing.T) {
 	})
 }
 
+// logPolicy has an entry for each number of days, and may have a default.
+func logPolicy(byDefault any, entries ...int) parse.Definition {
+	logs, attrs := m{}, m{"name": "house"}
+	for _, days := range entries {
+		logs[fmt.Sprint("for-", days)] = m{"keep_days": m{"default": days}}
+	}
+	attrs["logs"] = logs
+	if byDefault != nil {
+		attrs["defaults"] = m{"log": byDefault}
+	}
+	return parse.Definition{Kind: "policy/logs", Name: "house", File: "house.yaml", Attrs: attrs}
+}
+
+func recording(name, entry string, stated *schema.DataStatement) *parse.Recording {
+	return &parse.Recording{Policy: entry, Stated: stated, Place: schema.Place{Line: 4, Field: "connections." + name + "[0]"}}
+}
+
 func TestHowLongLogsAreKept(t *testing.T) {
 	const finding = "logs_kept_too_long"
 	dev, prod := environment("dev", "dev"), environment("prod", "prod")
 	api := func(days int) parse.Definition {
 		d := resource("lambda", "api", "protected")
 		if days > 0 {
-			d.Attrs["log_retention_days"] = days
+			d.Logs = recording("$logs", fmt.Sprint("for-", days), nil)
 		}
+		return d
+	}
+	says := func(d parse.Definition, class string) parse.Definition {
+		d.Logs = recording("$logs", "", &schema.DataStatement{Class: class})
 		return d
 	}
 	table := func(sends bool) parse.Definition {
@@ -272,26 +294,90 @@ func TestHowLongLogsAreKept(t *testing.T) {
 	defs := func(days int, more ...parse.Definition) []parse.Definition {
 		return append([]parse.Definition{ours(m{"maximum_log_retention_days": days}), dev, prod}, more...)
 	}
-	house := parse.Definition{Kind: "policy/lambda", Name: "house", File: "house.yaml", Attrs: m{"name": "house",
-		"defaults": m{"log_retention_days": m{"default": 7, "prod": 365}}}}
+	all := logPolicy(nil, 30, 90, 365)
+	house := logPolicy(m{"default": "for-7", "prod": "for-365"}, 7, 365)
 	one := []deployment.Deployment{deployed("d.yaml", sydney, "prod ap-southeast-2")}
-	const long, unused = "logs-kept-too-long error api.yaml log_retention_days", "finding-level-unused error levels.yaml exceptions[0]"
+	const byDefault, named, unused = "logs-kept-too-long error api.yaml data_classification", "logs-kept-too-long error api.yaml connections.$logs[0]", "finding-level-unused error levels.yaml exceptions[0]"
 	checkHandling(t, map[string]handlingCase{
-		"no rule":                   {defs: []parse.Definition{ours(nil), dev, api(365)}, deps: one},
-		"as long as it may":         {defs: defs(30, api(30)), deps: one},
-		"rdk's own default":         {defs: defs(14, api(0)), deps: one, want: []string{long}, says: []string{"whose logs may be kept for 14 days at most (ours.yaml), and the function's log is kept for 30 days", "set log_retention_days to 14 or less"}},
-		"too long":                  {defs: defs(20, api(90)), deps: one, want: []string{long}, says: []string{"kept for 90 days", "set log_retention_days to 14 or less"}},
-		"before a deployment":       {defs: defs(30, api(90)), want: []string{long}},
-		"by a policy, in one":       {defs: defs(30, api(0), house), deps: one, want: []string{long}, says: []string{"is kept for 365 days in prod, by house.yaml"}},
-		"an API":                    {defs: defs(7, resource("http-api", "core", "protected")), deps: one, want: []string{"logs-kept-too-long error core.yaml log_retention_days"}, says: []string{"the log of requests"}},
-		"what has no log":           {defs: defs(1, resource("s3-bucket", "files", "protected"), table(false)), deps: one},
-		"a warning for the kind":    {defs: defs(14, api(0), levels(finding, "", "lambda", "warning")), deps: one, want: []string{"logs-kept-too-long warning api.yaml log_retention_days"}},
-		"nothing for the project":   {defs: defs(14, api(0), levels(finding, "ignore", "", "")), deps: one},
-		"an exception":              {defs: defs(14, api(0), levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), deps: one},
-		"an exception for nothing":  {defs: defs(30, api(0), levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), want: []string{unused}},
-		"an express job's errors":   {defs: defs(14, job("express")), deps: one, want: []string{"logs-kept-too-long error job.yaml data_classification"}, says: []string{"the log of its errors is kept for 30 days", "there is no setting for it"}},
-		"a standard job has none":   {defs: defs(14, job("standard")), deps: one},
-		"one that nobody can shape": {defs: defs(14, table(true), resource("event-bus", "events", "internal")), deps: one, want: []string{"logs-kept-too-long error rows.yaml data_classification"}, says: []string{"the log of what sends its events is kept for 30 days", "there is no setting for it"}},
+		"no rule":                    {defs: []parse.Definition{ours(nil), dev, api(365), all}, deps: one},
+		"as long as it may":          {defs: defs(30, api(30), all), deps: one},
+		"rdk's own default":          {defs: defs(14, api(0)), deps: one, want: []string{byDefault}, says: []string{"whose logs may be kept for 14 days at most (ours.yaml), and the function's log is kept for 30 days", "whose keep_days is 14 or less, with log_policy under $logs"}},
+		"too long":                   {defs: defs(20, api(90), all), deps: one, want: []string{named}, says: []string{"kept for 90 days, by house.yaml", "keep_days is 14 or less"}},
+		"before a deployment":        {defs: defs(30, api(90), all), want: []string{named}},
+		"by a policy, in one":        {defs: defs(30, api(0), house), deps: one, want: []string{byDefault}, says: []string{"is kept for 365 days in prod, by house.yaml"}},
+		"an API":                     {defs: defs(7, resource("http-api", "core", "protected")), deps: one, want: []string{"logs-kept-too-long error core.yaml data_classification"}, says: []string{"the log of requests"}},
+		"what has no log":            {defs: defs(1, resource("s3-bucket", "files", "protected"), table(false)), deps: one},
+		"a warning for the kind":     {defs: defs(14, api(0), levels(finding, "", "lambda", "warning")), deps: one, want: []string{"logs-kept-too-long warning api.yaml data_classification"}},
+		"nothing for the project":    {defs: defs(14, api(0), levels(finding, "ignore", "", "")), deps: one},
+		"an exception":               {defs: defs(14, api(0), levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), deps: one},
+		"an exception for nothing":   {defs: defs(30, api(0), levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), want: []string{unused}},
+		"an express job's errors":    {defs: defs(14, job("express")), deps: one, want: []string{"logs-kept-too-long error job.yaml data_classification"}, says: []string{"the log of its errors is kept for 30 days"}},
+		"a standard job has none":    {defs: defs(14, job("standard")), deps: one},
+		"what sends events":          {defs: defs(14, table(true), resource("event-bus", "events", "internal")), deps: one, want: []string{"logs-kept-too-long error rows.yaml data_classification"}, says: []string{"the log of what sends its events is kept for 30 days"}},
+		"one that nobody can choose": {defs: defs(14, resource("scheduled-tests", "watch", "protected")), deps: one, want: []string{"logs-kept-too-long error watch.yaml data_classification"}, says: []string{"is kept for 30 days", "there is no setting for it"}},
+		// The rule is that of the classification that the log has.
+		"a log of a lower classification":       {defs: defs(14, says(api(0), "internal")), deps: one},
+		"one of a higher classification":        {defs: defs(14, says(resource("lambda", "api", "internal"), "protected")), deps: one, want: []string{named}, says: []string{`what "api" (kind "lambda") logs is protected, whose logs may be kept for 14 days at most`}},
+		"an exception for the log's":            {defs: defs(14, says(resource("lambda", "api", "internal"), "protected"), levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), deps: one},
+		"an exception that a log needs no more": {defs: defs(14, says(api(0), "internal"), levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), deps: one, want: []string{unused}},
+	})
+}
+
+// A log and traces are in the environment's Region, which their own classification has to allow.
+func TestWhereLogsOfAnotherClassificationAre(t *testing.T) {
+	api := resource("lambda", "api", "internal")
+	api.Logs = recording("$logs", "", &schema.DataStatement{Class: "protected"})
+	far := []deployment.Deployment{deployed("d.yaml", "dev us-east-1")}
+	defs := []parse.Definition{ours(nil), environment("dev", "dev"), api}
+	accept := func(region string) []parse.Definition {
+		return append(slices.Clone(defs), levels("outside_regions", "", "", "", accepts("api", "outside_regions", "ignore", []string{region})))
+	}
+	checkHandling(t, map[string]handlingCase{
+		"there":              {defs: defs, deps: []deployment.Deployment{deployed("d.yaml", sydney)}},
+		"somewhere else":     {defs: defs, deps: far, want: []string{"outside-regions error api.yaml data_classification"}, says: []string{`what "api" (kind "lambda") logs is protected, which may be only in`, "its data is in us-east-1 in dev"}},
+		"with an exception":  {defs: accept("us-east-1"), deps: far},
+		"one for no purpose": {defs: accept("ap-southeast-2"), deps: []deployment.Deployment{deployed("d.yaml", sydney)}, want: []string{"finding-level-unused error levels.yaml exceptions[0]"}},
+	})
+}
+
+// AWS keeps traces for 30 days, and nobody can change that. So a rule for fewer is a rule for none.
+func TestHowLongTracesAreKept(t *testing.T) {
+	const finding = "traces_kept_too_long"
+	dev, prod := environment("dev", "dev"), environment("prod", "prod")
+	function := func(class, entry, stated string) parse.Definition {
+		d := resource("lambda", "api", class)
+		if entry+stated != "" {
+			d.Traces = recording("$traces", entry, nil)
+		}
+		if stated != "" {
+			d.Traces.Stated = &schema.DataStatement{Class: stated}
+		}
+		return d
+	}
+	never := parse.Definition{Kind: "policy/traces", Name: "house", File: "house.yaml", Attrs: m{"name": "house", "traces": m{"never": m{"record": m{"default": false}}}}}
+	notInProd := never
+	notInProd.Attrs = m{"name": "house", "traces": never.Attrs["traces"], "defaults": m{"trace": m{"prod": "never"}}}
+	defs := func(days int, more ...parse.Definition) []parse.Definition {
+		return append([]parse.Definition{ours(m{"maximum_trace_retention_days": days}), dev, prod}, more...)
+	}
+	one := []deployment.Deployment{deployed("d.yaml", sydney, "prod ap-southeast-2")}
+	const byDefault, named, unused = "traces-kept-too-long error api.yaml data_classification", "traces-kept-too-long error api.yaml connections.$traces[0]", "finding-level-unused error levels.yaml exceptions[0]"
+	plain := function("protected", "", "")
+	checkHandling(t, map[string]handlingCase{
+		"no rule":                        {defs: []parse.Definition{ours(nil), dev, plain}, deps: one},
+		"as long as AWS keeps them":      {defs: defs(30, plain), deps: one},
+		"longer":                         {defs: defs(90, plain), deps: one},
+		"shorter":                        {defs: defs(29, plain), deps: one, want: []string{byDefault}, says: []string{"whose traces may be kept for 29 days at most (ours.yaml), and traces are recorded, which AWS keeps for 30 days", "record: false, with trace_policy under $traces"}},
+		"before a deployment":            {defs: defs(7, plain), want: []string{byDefault}},
+		"none recorded":                  {defs: defs(7, function("protected", "never", ""), never), deps: one},
+		"none recorded in one":           {defs: defs(7, plain, notInProd), deps: one, want: []string{byDefault}, says: []string{"traces are recorded in dev, which"}},
+		"of a lower classification":      {defs: defs(7, function("protected", "", "internal")), deps: one},
+		"of a higher classification":     {defs: defs(7, function("internal", "", "protected")), deps: one, want: []string{named}, says: []string{`the traces of "api" (kind "lambda") are protected, whose traces`}},
+		"of a higher, and none recorded": {defs: defs(7, function("internal", "never", "protected"), never), deps: one},
+		"what has no traces":             {defs: defs(7, resource("http-api", "core", "protected")), deps: one},
+		"a warning for the kind":         {defs: defs(7, plain, levels(finding, "", "lambda", "warning")), deps: one, want: []string{"traces-kept-too-long warning api.yaml data_classification"}},
+		"an exception":                   {defs: defs(7, plain, levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), deps: one},
+		"an exception for nothing":       {defs: defs(7, function("protected", "never", ""), never, levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), deps: one, want: []string{unused}},
 	})
 }
 

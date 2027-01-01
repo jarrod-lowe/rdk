@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda/messages"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type tooLong struct{ words int }
@@ -43,7 +44,7 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	Start(func(context.Context) (Handler[string, string], error) {
-		return echo{func(_ context.Context, in string) (string, error) {
+		return echo{func(ctx context.Context, in string) (string, error) {
 			switch in {
 			case "typed":
 				return "", tooLong{9}
@@ -72,6 +73,13 @@ func TestMain(m *testing.M) {
 			case "flags":
 				log.SetFlags(log.LstdFlags | log.Lshortfile)
 				return "", errors.New("denied")
+			case "levels":
+				slog.DebugContext(ctx, "debug")
+				slog.InfoContext(ctx, "info")
+				slog.WarnContext(ctx, "warn")
+				log.Print("the log package")
+				span := trace.SpanFromContext(ctx)
+				return fmt.Sprint(span.IsRecording(), " ", span.SpanContext().IsSampled()), nil
 			case "parallel":
 				time.Sleep(time.Millisecond)
 				return "", errors.New("denied")
@@ -89,6 +97,12 @@ func invokeForReal(t *testing.T, payloads ...string) (logged []map[string]any, a
 }
 
 func invokeInParallel(t *testing.T, parallel int, payloads ...string) (logged []map[string]any, answers []string) {
+	t.Helper()
+	return invokeWith(t, parallel, nil, payloads...)
+}
+
+// invokeWith has more variables of the function's.
+func invokeWith(t *testing.T, parallel int, variables []string, payloads ...string) (logged []map[string]any, answers []string) {
 	t.Helper()
 	var mu sync.Mutex
 	answered := sync.NewCond(&mu)
@@ -124,6 +138,7 @@ func invokeInParallel(t *testing.T, parallel int, payloads ...string) (logged []
 	cmd.Env = append(os.Environ(), "RDK_TEST_FUNCTION=yes", "AWS_LAMBDA_RUNTIME_API="+strings.TrimPrefix(api.URL, "http://"), "AWS_LAMBDA_FUNCTION_NAME=f",
 		"OTEL_TRACES_SAMPLER=always_off", // there is nothing here to send a trace to
 		fmt.Sprintf("AWS_LAMBDA_MAX_CONCURRENCY=%d", parallel))
+	cmd.Env = append(cmd.Env, variables...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, _ := cmd.Output() // it always ends with an error, when there is nothing more to do
@@ -141,7 +156,10 @@ func invokeInParallel(t *testing.T, parallel int, payloads ...string) (logged []
 	if len(logged) == 0 {
 		t.Fatal("the function did not say why it stopped")
 	}
-	return logged[:len(logged)-1], answers
+	if logged[len(logged)-1]["level"] == "INFO" { // why it stopped, which is not there with a higher level
+		logged = logged[:len(logged)-1]
+	}
+	return logged, answers
 }
 
 // An error that the handler returns is logged once, as an error and with the ids, and the
@@ -266,5 +284,40 @@ func TestAnotherLoggerIsLeftAlone(t *testing.T) {
 	}
 	if _, err := invoke(context.Background(), "x"); err == nil || log.Writer() != io.Writer(&buf) {
 		t.Errorf("err = %v, or the log's writer changed", err)
+	}
+}
+
+// The lowest level is Lambda's own setting. What the log package writes is at INFO.
+func TestTheLowestLevelOfTheLog(t *testing.T) {
+	for setting, want := range map[string]string{"": "info, warn, the log package", "DEBUG": "debug, info, warn, the log package", "INFO": "info, warn, the log package", "WARN": "warn", "ERROR": "", "other": "info, warn, the log package"} {
+		logged, _ := invokeWith(t, 1, []string{"AWS_LAMBDA_LOG_LEVEL=" + setting}, `"levels"`, `"panic"`)
+		var got []string
+		for _, line := range logged[:len(logged)-1] {
+			got = append(got, fmt.Sprint(line["msg"]))
+		}
+		if strings.Join(got, ", ") != want {
+			t.Errorf("%q: %v, want %s", setting, got, want)
+		}
+		if last := logged[len(logged)-1]; last["level"] != "ERROR" || !strings.Contains(fmt.Sprint(last["msg"]), "lost") {
+			t.Errorf("%q: the panic is not in the log: %v", setting, last)
+		}
+	}
+}
+
+// Nothing that the function's definition sets turns traces on again, and the lines of the log keep their id.
+func TestWithoutTraces(t *testing.T) {
+	variables := func(record string) []string {
+		return []string{"RDK_RECORD_TRACES=" + record, "OTEL_TRACES_SAMPLER=always_on", "OTEL_SDK_DISABLED=false", "OTEL_EXPORTER_OTLP_TIMEOUT=1", "OTEL_BSP_EXPORT_TIMEOUT=1"}
+	}
+	for record, want := range map[string]string{"false": "false false", "true": "true true"} {
+		logged, answers := invokeWith(t, 1, variables(record), `"levels"`)
+		if len(answers) != 1 || answers[0] != `"`+want+`"` {
+			t.Errorf("%s: recording and sampled are %v, want %s", record, answers, want)
+		}
+		for _, line := range logged {
+			if line["msg"] == "info" && line["trace_id"] != "0102030405060708090a0b0c0d0e0f10" {
+				t.Errorf("%s: %v has no trace id", record, line)
+			}
+		}
 	}
 }

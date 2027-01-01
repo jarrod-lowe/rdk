@@ -294,6 +294,26 @@ func TestPlanSummaryWarnsWhenLogsAreDeleted(t *testing.T) {
 	}
 }
 
+// Every log that a definition makes follows the same policy (DD-90), so a shorter time is said of each.
+func TestPlanSummaryWarnsAboutTheLogsOfEveryKind(t *testing.T) {
+	s := newSandbox(t, sample())
+	s.write("rdk-managed/terraform/main.tf.json", `{"module": {"notes": {"source": "./modules/dynamodb-table"}, "totals": {"source": "./modules/stepfunction"}, "core": {"source": "./modules/http-api"}, "rdk_cdn_numbers": {"source": "./modules/cdn-numbers"}}}`)
+	groups := []string{"module.notes.aws_cloudwatch_log_group.relay[0]", "module.totals.aws_cloudwatch_log_group.this[0]", "module.core.aws_cloudwatch_log_group.this", "module.rdk_cdn_numbers.aws_cloudwatch_log_group.this"}
+	var changes []string
+	for _, g := range groups {
+		changes = append(changes, fmt.Sprintf(`{"address": %q, "type": "aws_cloudwatch_log_group", "change": {"actions": ["update"], "before": {"retention_in_days": 30}, "after": {"retention_in_days": 7}}}`, g))
+	}
+	code, out := s.run("plan-summary.sh", "dev", "false", s.write("p.json", `{"resource_changes": [`+strings.Join(changes, ", ")+`]}`))
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, g := range groups {
+		if want := "`" + g + "` (from 30 days to 7 days)"; !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+}
+
 // The rules of a bucket as a plan has them: files and old versions by the days until each
 // is removed, for the start of the names. The provider gives empty values for the rest.
 func rules(rs ...string) string {

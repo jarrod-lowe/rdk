@@ -18,6 +18,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/cors"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/openapi"
@@ -31,7 +32,6 @@ const (
 	// The defaults are also in the module's variables.tf. A test compares the two.
 	defaultRequestsPerSecond = 50
 	defaultBurst             = 100
-	defaultLogRetentionDays  = 30
 	defaultErrors            = 1
 
 	defaultOpenRequestsPerSecond = 5
@@ -92,6 +92,7 @@ func (Kind) Schema() schema.Kind {
 			"AWS lets in only requests that are signed by a role which may make that call, or that have a login token with the call's scope, as the document says. Only a call that the document opens by name is for anyone. There is always a limit on requests, and a log. " +
 			"A connection to a dns-zone gives it a domain name of its own, beside AWS's address.",
 		Validate: validate,
+		Moved:    policy.MovedLogDays,
 		Data:     schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
@@ -117,9 +118,6 @@ func (Kind) Schema() schema.Kind {
 			{Name: openBurstField, Type: schema.IntType, Min: intp(1), Max: intp(openapi.MaxBurst), RdkDefault: defaultOpenBurst,
 				Description: fmt.Sprintf("How many requests each call that is open to anyone takes at one moment, above open_requests_per_second, if its security scheme does not say. The default is a policy's, or %d.", defaultOpenBurst),
 				Example:     "20"},
-			{Name: "log_retention_days", Type: schema.IntType, IntChoices: schema.LogRetentionDays, RdkDefault: defaultLogRetentionDays,
-				Description: fmt.Sprintf("How many days the log of requests is kept. A lower number deletes the older logs. The default is a policy's, or %d.", defaultLogRetentionDays),
-				Example:     "30"},
 			cors.OriginsField("make the API's calls, which opens none: AWS checks who makes each as before"),
 			alarm.PolicyField("the API", fmt.Sprintf("%d answer in the 500s in 5 minutes", defaultErrors),
 				alarm.Count("errors", defaultErrors, "answers in the 500s in 5 minutes")),
@@ -386,7 +384,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if len(open) > 0 {
 		inputs["open_routes"] = open
 	}
-	for _, name := range []string{"requests_per_second", "burst", openRequestsField, openBurstField, "log_retention_days"} {
+	for _, name := range []string{"requests_per_second", "burst", openRequestsField, openBurstField} {
 		if v, ok := attrs[name]; ok { // left to the module if nobody says
 			inputs[name] = v
 		}
@@ -594,9 +592,10 @@ func openLimit(scheme int, attrs map[string]any, field string, otherwise int) st
 // DataHandled says that the API is in the environment's Region. It takes TLS 1.2, with a domain name of its own too,
 // and AWS has no newer policy for an HTTP API: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-ciphers.html
 func (Kind) DataHandled(_ map[string]any, in schema.DataIn) schema.DataHandled {
-	const setting = "log_retention_days"
-	days, _ := in.Get(setting)
-	kept, _ := days.(int)
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing,
-		Logs: []schema.DataLog{{Name: "the log of requests", Days: kept, Field: setting}}}
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing, Logs: in.KeptLog("the log of requests")}
+}
+
+// Records: every API has a log, with one line for each request.
+func (Kind) Records(map[string]any) schema.Records {
+	return schema.Records{Logs: true, NoTraces: "AWS has no traces for an HTTP API"}
 }

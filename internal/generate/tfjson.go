@@ -224,7 +224,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
-		inputs = withSettings(d, inputs, given.Of(d.Name))
+		inputs = withLogClass(d, withSettings(d, inputs, given.Of(d.Name)), classes)
 		if _, publishes := r.(kind.AddressPublisher); publishes {
 			if len(inputs) > 0 {
 				return tfRoot{}, fmt.Errorf("%s: internal error: kind %q has inputs of its own, and all that publish share one module call", d.File, d.Kind)
@@ -368,6 +368,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 			inputs[in] = nameExpression(h.Call(), in)
 		}
 		maps.Copy(inputs, classificationInput(classes, h.Module, policy.Unclassified)) // it is every definition's
+		inputs = withSettings(parse.Definition{Name: h.Call()}, inputs, given.Of(h.Call()))
 		call, err := newModuleCall(moduleDir(h.Name), inputs)
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("the helper %q: %w", h.Name, err)
@@ -437,6 +438,23 @@ func withSettings(d parse.Definition, base map[string]any, given []settings.Sett
 		}
 		in[s.Path[last]] = value
 	}
+	return out
+}
+
+// withLogClass tells the module of d which data its log has, if that is not what d is prepared for (DD-90). inputs are
+// those of withSettings.
+func withLogClass(d parse.Definition, inputs map[string]any, classes classification.Table) map[string]any {
+	class := classes.LogsOf(d.Name)
+	if d.Logs == nil || class == classes.Of(d.Name) {
+		return inputs
+	}
+	out := maps.Clone(inputs)
+	logs, _ := out[schema.InputLogs].(map[string]any)
+	if logs = maps.Clone(logs); logs == nil {
+		logs = map[string]any{}
+	}
+	logs[schema.InputRecordClass] = class
+	out[schema.InputLogs] = logs
 	return out
 }
 
