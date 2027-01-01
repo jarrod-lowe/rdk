@@ -490,9 +490,10 @@ func (Kind) RegionInputs(_ map[string]any, rule schema.RegionRule) map[string]an
 const logDays = 30
 
 // DataHandled says that jobs run in the environment's Region. An express step function has a log of its errors, which
-// nobody can choose the time of. AWS's history of a standard job, which is there for 90 days, is no log.
+// nobody can choose the time of. AWS's history of a standard job, which is there for 90 days, is no log. It is something
+// stored, and has a key of AWS's.
 func (Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
-	out := schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLS12}
+	out := schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLS12, AtRest: schema.AtRestOnlyAWSKey}
 	if isExpress(attrs) {
 		out.Logs = []schema.DataLog{{Name: "the log of its errors", Days: logDays}}
 	}

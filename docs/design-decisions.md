@@ -2068,7 +2068,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, and 40 since DD-80). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, 40 since DD-80, and 41 since DD-84). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -4165,7 +4165,7 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README. So is what custom Terraform and hooks do.
 - **The limit on a function is for the calls that it makes itself.** `aws:RequestedRegion` is the Region that is asked, and not where a service then sends data, such as a bucket's replication.
   A function that may take another role by STS isn't held in that one. Only functions have the limit: the roles of tests and of rdk's own relay have none.
-- **All three parts are built.** Encryption has only one value, which every store has, so nothing can be found until B51.
+- **All three parts are built.** Encryption had only one value, so nothing could be found. DD-84 adds `own-key`, and the finding.
 - **What a kind or a statement says of its connections is believed.** Each kind says in its code which connections carry data, and rdk's tests fail if one
   doesn't. A value that custom Terraform takes with `ref` counts as an address, and a test login as reading, though a page can send, too.
 - **Another project's APIs that take this project's logins** aren't seen. They matter only for what `browser-tests` show.
@@ -4318,6 +4318,64 @@ automatically, which belongs to canary deployments (B17).
 - **The live test in AWS passed on 2027-01-01,** and the design has what it showed. AWS judges a function's versions and `live` by the function's own tags, so the roles hold as they are. Not tried: live updates, and the pipeline on GitHub.
 - **AWS can take some seconds to act on a new permission,** so an API may refuse some requests during the first upgrade. None of 654 were refused in the live test, which was one upgrade of one API.
 - **If the first upgrade itself stops before a function's first version,** the next deployment may point `live` at `$LATEST`. The one after it puts that right.
+
+---
+
+## DD-84 — Encryption keys of the project's own
+
+**Decision (the user's, 2027-01-01).** `kind: encryption-key` makes a key in AWS KMS, in every environment. A bucket, a table, a queue and an event bus can name one with `encryption_key`. Without that, nothing about them changes.
+The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. This is its part 1.
+
+**Why.** Some rules ask for a key that the project owns: then it decides who may decrypt, CloudTrail records each use, and to turn the key off closes all the data at once.
+
+- **Each store names its key** (the user's). A classification only checks that there is one: `own-key` is stronger than `aws-key`, and a store without a key is then the finding `encryption_too_weak`. Nothing gets a key, and
+  its cost, because of a label.
+- **Who connects to a store gets the use of its key with that,** for that key only, and only through the store's service (`kms:ViaService`). The narrower credentials of DD-37 name it too. So nobody can decrypt anything by themselves.
+  - **A step function gets it in the same way** for the steps that use a store without a function (DD-80), also of the keys before for what reads. The limit on its Regions (DD-78) leaves that alone: a key, its store and the step function are
+    in one Region, which the limit always lets through, and AWS says that every call has the key `aws:RequestedRegion`.
+- **A store can name the keys that it had before,** in `old_encryption_keys`. SQS and S3 keep a message and a file with the key that it was written with, so whoever is connected could otherwise not read them after a change of the key.
+  - **It gives only `kms:Decrypt`, and only to what reads:** functions that read files or rows, the function of a queue, the relay of a table's events, and a CDN in the old key's own policy. What only sends or writes gets nothing, as AWS encrypts with the new key.
+  - **A table has the field too.** AWS encrypts its rows with the new key by itself, and needs the old one until it has finished. The events that wait in the relay's queues keep the old one. A backup needs its key when somebody restores it, which an administrator does.
+  - **An event bus has none.** AWS puts the bus's own key under the new one, and says that old events then stay readable whatever becomes of the old key.
+  - **A person adds and removes the entry,** as rdk sees neither the definition before nor what is left. An old key does not count for `own-key`, and its list of classifications holds.
+- **Every key lets EventBridge in for every bus of the project,** whichever key the bus names. To put another key in place of a bus's key, or none, EventBridge has to decrypt with the old one. At first a key's policy named only the buses
+  that used it, so Terraform took the bus out first, and AWS refused the change with `KMS_ACCESS_DENIED` (found in the live test). That was a trap: EventBridge then refused to show the bus's subscriber too, so every later plan failed until
+  an administrator put the statement back. With the statement in place, the bus left its key at the first try. A field for the old key could be forgotten, and rdk can't see that it is missing.
+  - **It opens nothing more.** The statement is for EventBridge only, and for the project's own buses. A bus uses only the key that its definition names, which rdk checks as before.
+- **The key's own policy leaves the decision to the account's IAM policies,** as AWS's usual one does. Without that, a mistake could lock everyone out for good. Beside it stand only those that have no role here: CloudFront for one
+  distribution, EventBridge for the project's buses, and the `senders` of a queue.
+- **That policy is a resource of its own.** It names a CDN, which reads a bucket, which uses the key, and Terraform refuses a circle.
+- **The deploy roles cannot use the key directly,** and `NeverDecrypt` (DD-34) is unchanged. DynamoDB and EventBridge ask for some use when a table or a bus is made, which is allowed through those two only. A role manages only keys with the
+  tags of its own project and environment.
+- **The switch of a key belongs to an administrator,** as that of a queue does (DD-73). A deployment doesn't change it.
+  - **With a key off, nothing can be planned or deployed in a project that has an event bus with that key and a subscriber.** AWS then refuses to show the subscriber (found in the live test), and no permission of ours changes that. Turning
+    the key on again is enough.
+- **`ServicesPolicy` has the apply role's permissions, and `SettingsPolicy` what both roles read** (DD-81), and `RolesVersion` is 41. At the longest names the first has 3,295 of 6,144 characters, where it had 1,226, and the second 4,251, where it
+  had 3,837. The boundary has 5,153, where it had 5,062.
+- **The plan role may decrypt too, through EventBridge only.** EventBridge shows the settings of a bus's subscriber only to who may use the bus's key, so without this no plan works once a bus has one (found in the live test). Neither role can get events there.
+  Its inline policies have 1,386 characters, where they had 1,069.
+- **Deletion takes two deployments,** as for a table. The role may delete only a key with the tag `rdk:deletable`, and may ask for no fewer than 30 days of waiting.
+- **Keys rotate once a year** unless a policy says otherwise (the user's).
+- **A key can be kept to some classifications** (the user's), with `allowed_data_classifications`. The list is exact, and no level or exception changes it, as whoever wrote it can add to it. The key's tag has the list, or `rdk:any`.
+- **Each kind says whether it stores data and whether it can take a key,** or rdk's tests fail.
+- **`rdk apply` says nothing about the cost** (the user's): a message that is always there teaches people to ignore the others. The README has the prices.
+- **The bucket of a web app cannot have a key.** The pipeline puts the app there, and would need the use of the key through S3, which the design does not give it. So `rdk apply` refuses it. What is in the app is for all who can open it anyway.
+
+**Not chosen.** One key for a whole environment, or one that a classification brings: nobody would see what has it. A grant for each function, as a role's policy already says it. A key policy with the roles of all functions, as the
+key and the functions would need each other.
+
+**Residual risk / still open.**
+
+- **The live test ran on 1 January 2027,** with the real plan and apply roles, and all its resources are deleted again. Each store got the key, lost it again, and kept all that was in it readable. A role may make a key under a condition on its
+  tags. Changing from one key to another in one deployment was not tried, nor a step without a function that uses such a store, nor a key beside a limit on Regions, nor a queue's `senders` from another project, `own-key` in AWS, or a deployment through GitHub.
+- **After a key is turned off and on, a table can show `INACCESSIBLE_ENCRYPTION_CREDENTIALS` for a long time,** while it works. In the live test that lasted more than 50 minutes, until the table got another key. rdk waits for no such status.
+- **A function's `limits` have little room,** as AWS takes 2,048 characters. One that covers a folder of a bucket and rows of a table comes to some 1,940 with a key for both. An old key adds about 210 for a bucket and 90 for a table, so with a bucket's it may not fit. `rdk apply` counts it, and says to make two limits.
+- **Nothing warns of a changed `encryption_key` without `old_encryption_keys`.** Old messages and files are then closed to what is connected, until a deployment adds the entry.
+- **An upload in parts that began before the key changed** may fail for what only writes, as it has no use of the old key. It has to begin again.
+- **rdk can't see what still uses a key,** such as old files and backups. After the 30 days they are lost.
+- **A key that is off for 7 days archives its tables,** and only the documentation says so.
+- **Logs and Terraform's state keep AWS's key,** also for data that needs `own-key`.
+- Secrets, vector buckets, user pools and step functions are part 2, in the [backlog](backlog.md#b51-encryption-keys-what-is-left).
 
 ---
 

@@ -122,6 +122,12 @@ var scheduleModuleTests = map[string]string{
     error_message = "the description does not say what is wrong"
   }
 `),
+	"key.tftest.hcl": scheduleTest(`queue_keys = { jobs = "arn:aws-cn:kms:cn-north-1:123456789012:key/a", more = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }`, `
+  assert {
+    condition     = [for s in data.aws_iam_policy_document.start.statement : "${one(s.resources)} ${join(" ", sort(s.actions))} ${one(s.condition).test} ${one(s.condition).variable} ${one(one(s.condition).values)}" if length(s.condition) > 0] == ["arn:aws-cn:kms:cn-north-1:123456789012:key/a kms:Decrypt kms:GenerateDataKey StringLike kms:ViaService sqs.*.amazonaws.com"]
+    error_message = "the role cannot use the queue's key, or can do more with it"
+  }
+`),
 	"given.tftest.hcl": scheduleTest(`
     enabled       = false
     description   = "Sweeps${join("", [for i in range(200) : "é"])}${join("", [for i in range(300) : "a"])}"

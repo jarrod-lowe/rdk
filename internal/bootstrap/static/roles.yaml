@@ -512,6 +512,25 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # The environment's encryption keys (DD-84). "If exists" as in ReadOwnSettings. The ARN of a key has only an id,
+          # so the settings of one with neither tag can be read. They show nothing of the key itself: KMS never gives that out.
+          - Sid: ReadKeys
+            Effect: Allow
+            Action:
+              - kms:DescribeKey
+              - kms:GetKeyPolicy
+              - kms:GetKeyRotationStatus
+              - kms:ListResourceTags
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # AWS has no resource for this one. It shows the names of every key in the account.
+          - Sid: ReadKeyNames
+            Effect: Allow
+            Action: kms:ListAliases
+            Resource: "*"
           # What projects publish for each other (DD-43). It is the only part with a path that is not
           # the project's.
           # What any project publishes in this environment, so there are no tags to ask for.
@@ -620,6 +639,24 @@ Resources:
                   - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
                   - P: !Join [_, !Split ["-", !Ref Project]]
                     E: !Join [_, !Split ["-", !Ref Environment]]
+        # The environment's encryption keys (DD-84). SettingsPolicy has the rest of what is read of them. This
+        # is here as the apply role may use a key for more (UseOwnKeys).
+        - PolicyName: keys
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # EventBridge shows the settings of a bus's subscriber only to who may decrypt with the bus's
+              # key (measured). It works only through EventBridge, and neither role can get events there.
+              - Sid: ReadSubscribersWithKeys
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                  StringLike:
+                    kms:ViaService: !Sub events.${AWS::Region}.*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -1122,8 +1159,8 @@ Resources:
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
 
   # Statements that one service alone needs, which the apply role may use: here those for HTTP
-  # APIs (DD-39). It is where a new kind's own statements go, whatever the service (DD-81): most
-  # kinds need an action and an ARN in ChangeOwn, and some need more than that, which the
+  # APIs (DD-39) and encryption keys (DD-84). It is where a new kind's own statements go, whatever
+  # the service (DD-81): most kinds need an action and an ARN in ChangeOwn, and some need more than that, which the
   # comment in the apply role says. All that is said of DeployPolicy holds for this one: only
   # Allows, and KeepRdk stops the role from changing or detaching it.
   ServicesPolicy:
@@ -1212,6 +1249,93 @@ Resources:
             Condition:
               ForAnyValue:StringEquals:
                 aws:CalledVia: apigateway.amazonaws.com
+          # Encryption keys (DD-84), up to GrantOwnKeys. What reads them is in SettingsPolicy.
+          # A key has no ARN before it is there, so this can name none: the tags in the request hold it.
+          # BypassPolicyLockoutSafetyCheck would make a key that nobody can manage any more.
+          - Sid: CreateKeys
+            Effect: Allow
+            Action: kms:CreateKey
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+              BoolIfExists:
+                kms:BypassPolicyLockoutSafetyCheck: "false"
+          # A key's ARN has only an id, so its tags alone hold these. And not "if exists": with TagResource
+          # the role could then take any key of the account that has no tags. Never EnableKey, DisableKey or
+          # CancelKeyDeletion, which are for administrators.
+          - Sid: ChangeOwnKeys
+            Effect: Allow
+            Action:
+              - kms:CreateAlias
+              - kms:DeleteAlias
+              - kms:DisableKeyRotation
+              - kms:EnableKeyRotation
+              - kms:PutKeyPolicy
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:UpdateAlias
+              - kms:UpdateKeyDescription
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              BoolIfExists:
+                kms:BypassPolicyLockoutSafetyCheck: "false"
+          # AWS checks these three on the key above and on its name too, which has no tags.
+          - Sid: NameOwnKeys
+            Effect: Allow
+            Action:
+              - kms:CreateAlias
+              - kms:DeleteAlias
+              - kms:UpdateAlias
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/${Project}-${Environment}-*
+          # As for a bus: a key goes only once a deployment has given it this tag. AWS then waits for the days
+          # that the request says, in which an administrator can cancel. 30 is the most.
+          - Sid: DeleteOwnKeys
+            Effect: Allow
+            Action: kms:ScheduleKeyDeletion
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:deletable: "true"
+              NumericEquals:
+                kms:ScheduleKeyDeletionPendingWindowInDays: "30"
+          # DynamoDB and EventBridge use the key as this role when it gives one to a table or a bus. It works only
+          # through them, and what they hold stays closed to this role (NeverReadData).
+          - Sid: UseOwnKeys
+            Effect: Allow
+            Action:
+              - kms:Decrypt
+              - kms:Encrypt
+              - kms:GenerateDataKey*
+              - kms:ReEncrypt*
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              StringLike:
+                kms:ViaService:
+                  - !Sub dynamodb.${AWS::Region}.*
+                  - !Sub events.${AWS::Region}.*
+          # With a grant DynamoDB keeps the use of a table's key. Only AWS's own services can get one here.
+          - Sid: GrantOwnKeys
+            Effect: Allow
+            Action: kms:CreateGrant
+            Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+            Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              StringLike:
+                kms:ViaService: !Sub dynamodb.${AWS::Region}.*
+              Bool:
+                kms:GrantIsForAWSResource: "true"
 
   # Assumed by workflows that run in this environment's GitHub environment, so
   # a production environment's reviewers gate its use. It can read what the plan
@@ -1660,6 +1784,10 @@ Resources:
               # To send an event to a bus (DD-64). PutEvents is for buses of the older kind (measured).
               # What delivers an event to a queue has a role of its own.
               - events:PutRawEvents
+              # What a store with a key of the project's own asks of it, for whoever connects to the store
+              # (DD-84). That one's own policy holds it to the store's service.
+              - kms:Decrypt
+              - kms:GenerateDataKey
               # AppSync asks a function if someone may listen, EventBridge Scheduler starts one (DD-70), and a
               # step of a step function is one (DD-80), each with a role that rdk's module makes. That role
               # has this boundary, and a policy that names the functions.
@@ -1679,6 +1807,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
               - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
@@ -1789,7 +1918,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "40"
+    Value: "41"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

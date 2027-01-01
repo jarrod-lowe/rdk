@@ -76,6 +76,65 @@ data "aws_iam_policy_document" "relay" {
     resources = sort(values(var.buses))
   }
 
+  # Only for what these services ask of the keys as this role. DynamoDB and SQS use the table's own key, and a bus
+  # has the one that its definition names.
+  dynamic "statement" {
+    for_each = var.encryption_key == null ? [] : [1]
+    content {
+      sid       = "UseTheTablesKey"
+      actions   = ["kms:Decrypt"]
+      resources = [var.encryption_key.arn]
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["dynamodb.*.amazonaws.com"]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.encryption_key == null ? [] : [1]
+    content {
+      sid       = "UseTheQueuesKey"
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources = [var.encryption_key.arn]
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["sqs.*.amazonaws.com"]
+      }
+    }
+  }
+
+  # The stream while AWS changes the table's key, and events that have waited since before.
+  dynamic "statement" {
+    for_each = length(var.old_encryption_keys) > 0 ? [1] : []
+    content {
+      sid       = "ReadWithOldKeys"
+      actions   = ["kms:Decrypt"]
+      resources = values(var.old_encryption_keys)
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["dynamodb.*.amazonaws.com", "sqs.*.amazonaws.com"]
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = length(var.bus_keys) > 0 ? [1] : []
+    content {
+      sid       = "UseTheBusesKeys"
+      actions   = ["kms:Decrypt"]
+      resources = sort(distinct(values(var.bus_keys)))
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["events.*.amazonaws.com"]
+      }
+    }
+  }
+
   statement {
     sid       = "ReadWhatWaits"
     actions   = ["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage"]
@@ -111,7 +170,8 @@ resource "aws_sqs_queue" "waiting" {
   max_message_size           = 1024 * 1024
   delay_seconds              = 60
   visibility_timeout_seconds = 6 * local.relay_timeout
-  sqs_managed_sse_enabled    = true
+  sqs_managed_sse_enabled    = var.encryption_key == null ? true : null
+  kms_master_key_id          = one(var.encryption_key[*].arn)
   tags                       = local.relay_tags
 }
 
@@ -121,7 +181,8 @@ resource "aws_sqs_queue" "unsent" {
   name                      = var.relay_names.unsent
   message_retention_seconds = local.fourteen_days
   max_message_size          = 1024 * 1024
-  sqs_managed_sse_enabled   = true
+  sqs_managed_sse_enabled   = var.encryption_key == null ? true : null
+  kms_master_key_id         = one(var.encryption_key[*].arn)
   tags                      = local.relay_tags
 }
 

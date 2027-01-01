@@ -177,6 +177,22 @@ var stepFunctionModuleTests = map[string]string{
     error_message = "steps that call nothing need a policy, or are others"
   }
 `),
+	// The use of a store's key (DD-84) beside the limit on Regions (DD-78). KMS is asked in the store's Region, which is the
+	// step function's own, so the denial must always leave that out, and must not stop at the service that asks.
+	"keys-and-regions.tftest.hcl": stepFunctionTest(`
+    function_arns     = {}
+    regions           = ["eu-west-1"]
+    policy_statements = [{ effect = "Allow", actions = ["kms:Decrypt"], resources = ["arn:key", "arn:old"], conditions = [{ test = "StringLike", variable = "kms:ViaService", values = ["s3.*.amazonaws.com"] }] }]
+    definition        = { StartAt = "Done", States = { Done = { Type = "Succeed" } } }`, `
+  assert {
+    condition     = one(data.aws_iam_policy_document.steps.statement).actions == toset(["kms:Decrypt"]) && one(data.aws_iam_policy_document.steps.statement).resources == toset(["arn:key", "arn:old"]) && one(one(data.aws_iam_policy_document.steps.statement).condition).variable == "kms:ViaService"
+    error_message = "the role may not use the keys, or not only through the store"
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.regions[0].policy).Statement[0].Condition == { StringNotEquals = { "aws:RequestedRegion" = ["cn-north-1", "eu-west-1"] } }
+    error_message = "the limit on Regions denies a key of the step function's own Region, or has another condition"
+  }
+`),
 	"connections.tftest.hcl": stepFunctionTest(`
     function_arns     = {}
     retries           = { direct_steps = { first_wait_seconds = 5 } }

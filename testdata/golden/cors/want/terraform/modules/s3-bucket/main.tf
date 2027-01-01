@@ -111,6 +111,24 @@ resource "aws_s3_bucket_versioning" "this" {
   depends_on = [aws_s3_bucket_abac.this]
 }
 
+# With a key of the project's own, every new file is encrypted with that. Without this S3 uses a key of its
+# own, which is free. A Bucket Key is a key that S3 makes from ours and uses for a while, so that it does not
+# ask KMS for each file. Files that are there already stay as they are.
+resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
+  count  = var.encryption_key == null ? 0 : 1
+  bucket = aws_s3_bucket.this.bucket
+
+  rule {
+    bucket_key_enabled = true
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = one(var.encryption_key[*].arn)
+    }
+  }
+
+  depends_on = [aws_s3_bucket_abac.this]
+}
+
 # Locks every new version of a file for some days. A plain delete still works, as it only puts a
 # marker in place of the file. S3 cannot turn this off again: to remove it only stops locking new
 # files, and the bucket can never pause its versions again.

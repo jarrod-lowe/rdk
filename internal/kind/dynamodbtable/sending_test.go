@@ -176,6 +176,10 @@ func TestConnectionInputs(t *testing.T) {
 	if want := map[string]any{"buses": map[string]any{"a": "arn:a", "b": "arn:b"}}; err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
 	}
+	got, err = New().ConnectionInputs([]offer.Rendered{policy("a", "events:PutRawEvents", "arn:a"), policy("a", "kms:Decrypt", "arn:key"), policy("b", "events:PutRawEvents", "arn:b")})
+	if want := map[string]any{"buses": map[string]any{"a": "arn:a", "b": "arn:b"}, "bus_keys": map[string]any{"a": "arn:key"}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
 	if _, err := New().ConnectionInputs([]offer.Rendered{policy("a", "s3:GetObject", "arn:a")}); err == nil {
 		t.Error("it takes leave that the relay's role would not get")
 	}

@@ -2,4 +2,5 @@ kind: s3-bucket
 name: site-files
 description: The files of the web app
 data_classification: public
+encryption_key: shared-key
 served_by: site

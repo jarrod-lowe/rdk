@@ -25,8 +25,8 @@ func TestBucketOutputsWaitForAccessByTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocks := regexp.MustCompile(`(?ms)^output "([^"]+)" \{\n(.*?)^\}`).FindAllStringSubmatch(string(b), -1)
-	if len(blocks) != 4 {
-		t.Fatalf("found %d outputs, want 4", len(blocks))
+	if len(blocks) != 6 {
+		t.Fatalf("found %d outputs, want 6", len(blocks))
 	}
 	const forCDN = "regional_domain_name"
 	if slices.Contains(s3bucket.New().Outputs(nil), forCDN) {
@@ -39,7 +39,7 @@ func TestBucketOutputsWaitForAccessByTag(t *testing.T) {
 			}
 			continue
 		}
-		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this, aws_s3_bucket_public_access_block\.this, aws_s3_bucket_policy\.this, aws_s3_bucket_versioning\.this, aws_s3_bucket_object_lock_configuration\.this\]$`).MatchString(m[2]) {
+		if !regexp.MustCompile(`(?m)^  depends_on\s+= \[aws_s3_bucket_abac\.this, aws_s3_bucket_public_access_block\.this, aws_s3_bucket_policy\.this, aws_s3_bucket_versioning\.this, aws_s3_bucket_object_lock_configuration\.this, aws_s3_bucket_server_side_encryption_configuration\.this\]$`).MatchString(m[2]) {
 			t.Errorf("output %s does not wait for the settings", m[1])
 		}
 	}

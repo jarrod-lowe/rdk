@@ -7,9 +7,11 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/kind/cors"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -93,6 +95,8 @@ func (Kind) Schema() schema.Kind {
 			{Name: ServedByField, Type: schema.IdentifierType, Link: schema.LinkNoData,
 				Description: "The cdn that serves the bucket's files to everyone who asks. The CDN has to connect to this bucket too. The bucket itself stays closed. A bucket with storage of glacier-instant cannot have one.",
 				Example:     "site"},
+			schema.EncryptionKeyField("the bucket's files", "New files use the key. Those that are there already keep what they have."),
+			schema.OldEncryptionKeysField("Once every file from before is moved to another key or gone, old versions too, remove it from here."),
 			cors.OriginsField("upload files to the bucket, and read them, with a signed link that a program of yours gives them"),
 		},
 	}
@@ -102,13 +106,20 @@ func (Kind) Schema() schema.Kind {
 // so that one wrong name cannot show a bucket's files to everyone. internal/apply checks that.
 const ServedByField = "served_by"
 
-// References is the CDN that the bucket's policy lets in.
+// References is the key that encrypts the files, and the CDN that the bucket's policy lets in.
 func (Kind) References(attrs map[string]any) []offer.Reference {
+	out := encryptionkey.References(attrs)
 	cdn, ok := attrs[ServedByField].(string)
 	if !ok {
-		return nil
+		return out
 	}
-	return []offer.Reference{{Field: ServedByField, Resource: cdn, Output: "arn", Kind: "cdn", Purpose: "to let that CDN, and no other, read the files", Carries: offer.CarriesNoData}}
+	return append(out, offer.Reference{Field: ServedByField, Resource: cdn, Output: "arn", Kind: "cdn", Purpose: "to let that CDN, and no other, read the files", Carries: offer.CarriesNoData})
+}
+
+// KeyGrants is the CDN, which reads the files as itself.
+func (Kind) KeyGrants(attrs map[string]any) schema.KeyGrants {
+	cdn, _ := attrs[ServedByField].(string)
+	return schema.KeyGrants{CDN: cdn}
 }
 
 // accountLocalField chooses the bucket's namespace; see NameNeeds.
@@ -136,13 +147,13 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 // except name, which the root module fills from the naming policy's answer
 // (kind.Named), account_local, which is always given so that it agrees with
 // NameNeeds, and the names of a policy's entries: internal/settings gives the module
-// what those say, and served_by, which is the CDN's ARN. The module has rdk's own values for what nobody says. It returns a
+// what those say, served_by, which is the CDN's ARN, and encryption_key and old_encryption_keys, which are the keys'. The module has rdk's own values for what nobody says. It returns a
 // fresh map so callers never alias the definition's attrs.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
 		switch k {
-		case "name", retentionField, storageField, lockField, foldersField:
+		case "name", retentionField, storageField, lockField, foldersField, schema.EncryptionKey, schema.OldEncryptionKeys:
 		case ServedByField:
 			inputs["cdn_arn"] = fmt.Sprintf("${module.%s.arn}", v)
 		case cors.Field:
@@ -159,6 +170,7 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	inputs[accountLocalField] = local
+	maps.Copy(inputs, encryptionkey.Inputs(attrs))
 	return inputs, nil
 }
 
@@ -332,11 +344,24 @@ func condition(operator, key, value string) []perm.Operator {
 	return []perm.Operator{{Name: operator, Keys: []perm.Key{{Name: key, Values: []string{value}}}}}
 }
 
+// useOfKey is what a profile needs of the bucket's key. To put the parts of a large file together S3 reads
+// them, so whoever writes has to have both:
+// https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpuAndPermissions
+func useOfKey(attrs map[string]any, profile string) []offer.IdentityPolicy {
+	switch profile {
+	case ProfileReadOnly:
+		return encryptionkey.UseToRead(attrs, "s3", encryptionkey.Decrypt)
+	case profileReadWrite:
+		return encryptionkey.UseToRead(attrs, "s3", encryptionkey.Decrypt, encryptionkey.GenerateDataKey)
+	}
+	return encryptionkey.Use(attrs, "s3", encryptionkey.Decrypt, encryptionkey.GenerateDataKey)
+}
+
 // Effects turns one connection into IAM policies for the consumer's
 // principal and, if the consumer can receive key-value data, the bucket's name
-// and ARN as bucket_name and bucket_arn. What serves the files gets nothing: the bucket's own policy lets it in, by
+// and ARN as bucket_name and bucket_arn, and that of its key. What serves the files gets nothing: the bucket's own policy lets it in, by
 // served_by.
-func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
+func (Kind) Effects(_ string, attrs, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
 	if offer.Has(consumer, offer.ServesFiles) {
 		return nil, nil
 	}
@@ -347,7 +372,7 @@ func (Kind) Effects(_ string, _, settings map[string]any, names []string, consum
 		return nil, err
 	}
 	var effects []offer.Effect
-	for _, s := range statements {
+	for _, s := range append(statements, useOfKey(attrs, profile)...) {
 		effects = append(effects, offer.PolicyWith(s))
 	}
 	if offer.Has(consumer, offer.KeyValue) {
@@ -356,6 +381,11 @@ func (Kind) Effects(_ string, _, settings map[string]any, names []string, consum
 			offer.Pair("bucket_name", offer.RefTo("name", ""), nameLen),
 			offer.Pair("bucket_arn", offer.RefTo("arn", ""), arnLen),
 		)
+		if profile == ProfileReadOnly || profile == profileReadWrite {
+			effects = append(effects, encryptionkey.PairsToRead(attrs)...)
+		} else {
+			effects = append(effects, encryptionkey.Pair(attrs)...)
+		}
 	}
 	return effects, nil
 }
@@ -392,6 +422,6 @@ const (
 )
 
 // DataHandled says that the files are in the environment's Region. The bucket's policy refuses a call without TLS.
-func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+func (Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.KeyOf(attrs)}
 }

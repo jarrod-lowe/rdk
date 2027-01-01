@@ -34,7 +34,7 @@ func TestTooMuchForOneRole(t *testing.T) {
 		"two policies of a function":  {both, "", 30, 30, "fn.yaml"},
 		"one policy for a module":     {"", "connections:\n  one: [{ profile: x }]\n", 60, 1, "nightly.yaml"},
 		"two for a module, two roles": {"", both, 30, 30, ""},
-		"nobody connects":             {"", "", 35, 35, ""}, // as many as the boundary has room for
+		"nobody connects":             {"", "", 34, 34, ""}, // as many as the boundary has room for
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", c.one), "rdk/two.yaml": manyActions("two", c.two),
@@ -86,11 +86,17 @@ func TestAnOutputThatAPolicyNamesMayNotBeNull(t *testing.T) {
 }
 
 // rdk's own policy for a bucket is in the same role, so it counts too.
-// (Four buckets are there from the start, as the boundary would be full before the role is.)
+// (Some buckets are there from the start, as the boundary would be full before the role is.)
 func TestABucketCountsInTheRole(t *testing.T) {
 	apply := func(actions int, bucket string) error {
-		_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", actions), "rdk/photos.yaml": photosYAML, "rdk/films.yaml": strings.ReplaceAll(photosYAML, "photos", "films"), "rdk/books.yaml": strings.ReplaceAll(photosYAML, "photos", "books"), "rdk/songs.yaml": strings.ReplaceAll(photosYAML, "photos", "songs"), "rdk/plays.yaml": strings.ReplaceAll(photosYAML, "photos", "plays"),
-			"rdk/fn.yaml": lambdaYAMLNamed("fn") + "connections:\n  one: [{ profile: x }]\n  films: [{ profile: read-write }]\n  books: [{ profile: read-write }]\n  songs: [{ profile: read-write }]\n  plays: [{ profile: read-write }]\n" + bucket}), "v")
+		files := map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", actions), "rdk/photos.yaml": photosYAML}
+		connections := "connections:\n  one: [{ profile: x }]\n"
+		for _, name := range []string{"films", "books", "songs", "plays", "poems", "tales"} {
+			files["rdk/"+name+".yaml"] = strings.ReplaceAll(photosYAML, "photos", name)
+			connections += "  " + name + ": [{ profile: read-write }]\n"
+		}
+		files["rdk/fn.yaml"] = lambdaYAMLNamed("fn") + connections + bucket
+		_, err := Run(rawRepo(t, "", files), "v")
 		return err
 	}
 	most := 0

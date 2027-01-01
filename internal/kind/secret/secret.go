@@ -166,5 +166,5 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 
 // DataHandled says that the values are in the environment's Region.
 func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestOnlyAWSKey}
 }

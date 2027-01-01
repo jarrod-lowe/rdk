@@ -9,6 +9,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/cors"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -79,6 +80,9 @@ const (
 
 // validate is the kind's schema.Kind.Validate hook.
 func validate(attrs map[string]any) *schema.FieldError {
+	if wrong := encryptionkey.CheckOld(attrs); wrong != nil {
+		return wrong
+	}
 	folders, _ := attrs[foldersField].(map[string]any)
 	for _, folder := range slices.Sorted(maps.Keys(folders)) {
 		if len(folder) > maxFolder {

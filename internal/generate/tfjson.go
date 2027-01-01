@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -297,7 +298,14 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 				return tfRoot{}, err
 			}
 		}
-		if inputs, err = mergeInputs(d.File, d.Name, inputs, classificationInput(classes, moduleFS(r), classes.Of(d.Name))); err != nil {
+		class := classes.Of(d.Name)
+		if d.Kind == encryptionkey.Name {
+			class = encryptionkey.Classification(d.Attrs, policy.AnyClassification)
+			if inputs, err = mergeInputs(d.File, d.Name, inputs, keyInputs(d.Name, defs)); err != nil {
+				return tfRoot{}, err
+			}
+		}
+		if inputs, err = mergeInputs(d.File, d.Name, inputs, classificationInput(classes, moduleFS(r), class)); err != nil {
 			return tfRoot{}, err
 		}
 		if h, ok := r.(kind.RegionHolder); ok {

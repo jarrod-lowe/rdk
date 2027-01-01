@@ -38,12 +38,17 @@ const (
 // Anywhere is in the place of a list of Regions.
 const Anywhere = "anywhere"
 
-// The least encryption at rest. Every store that rdk makes has the first, so there is nothing to find yet. The second
-// is planned (B51).
+// The least encryption at rest, from the weakest. Every store that rdk makes has the first. The second is a key of the
+// project's own (DD-84).
 const (
 	EncryptionAWSKey = "aws-key"
 	EncryptionOwnKey = "own-key"
 )
+
+// EncryptionStrength ranks them. None at all is the lowest.
+func EncryptionStrength(least string) int {
+	return slices.Index([]string{EncryptionAWSKey, EncryptionOwnKey}, least)
+}
 
 // The fields of an exception.
 const (
@@ -57,6 +62,10 @@ const (
 // Unclassified is what the tag says of what handles no data, or has no classification. No classification
 // can have this name, as names have no colons.
 const Unclassified = "rdk:none"
+
+// AnyClassification is what the tag of an encryption key says if it may be used for data of any classification (DD-84). No
+// classification can have this name, as names have no colon.
+const AnyClassification = "rdk:any"
 
 // The levels of a finding.
 const (
@@ -84,11 +93,13 @@ const (
 	OpenToEveryone = "open_to_everyone"
 )
 
-// The findings about where a definition's data is, with which TLS someone gets at it, and its logs.
+// The findings about where a definition's data is, with which TLS someone gets at it, its logs, and its encryption.
 const (
 	OutsideRegions  = "outside_regions"
 	TLSTooOld       = "tls_too_old"
 	LogsKeptTooLong = "logs_kept_too_long"
+	// EncryptionTooWeak is about what a definition stores, and not about its logs.
+	EncryptionTooWeak = "encryption_too_weak"
 )
 
 // aStatement is where to accept one case of the findings about where data goes. An exception would be for the
@@ -105,6 +116,7 @@ var Findings = []Finding{
 	{OutsideRegions, LevelError, "Data is stored, processed or sent outside the Regions of its classification.", ""},
 	{TLSTooOld, LevelError, "Something accepts an older version of TLS than the least of its classification.", ""},
 	{LogsKeptTooLong, LevelError, "A log is kept for longer than its classification allows.", ""},
+	{EncryptionTooWeak, LevelError, "Data is kept with weaker encryption than the least of its classification.", ""},
 }
 
 // exceptionNames is the findings that can have an exception for one resource.
@@ -231,8 +243,8 @@ func classificationFields() []schema.Field {
 				Description: "The name of a classification.", Example: "protected"}},
 		{Name: MayBePublicField, Type: schema.BoolType,
 			Description: "Whether everyone may get this data, with no login. The default is false.", Example: "true"},
-		{Name: EncryptionField, Type: schema.StringType, Choices: []string{EncryptionAWSKey}, PlannedChoices: []string{EncryptionOwnKey},
-			Description: "The least encryption where this data is kept. " + EncryptionAWSKey + " is with a key of AWS's, which everything that rdk makes has.", Example: EncryptionAWSKey},
+		{Name: EncryptionField, Type: schema.StringType, Choices: []string{EncryptionAWSKey, EncryptionOwnKey},
+			Description: "The least encryption where this data is kept. " + EncryptionAWSKey + " is with a key of AWS's, which everything that rdk makes has. " + EncryptionOwnKey + " is with a key of the project's own, an encryption-key. Logs and Terraform's state do not count: they always have a key of AWS's.", Example: EncryptionOwnKey},
 		{Name: MinimumTLSField, Type: schema.StringType, Choices: []string{schema.TLS12, schema.TLS13},
 			Description: "The oldest version of TLS with which this data may go anywhere, in quotes. With \"1.3\" nearly everything is a finding, as AWS accepts 1.2 too.", Example: `"1.2"`},
 		{Name: MaximumLogsField, Type: schema.IntType, Min: intp(1), Max: intp(3653),

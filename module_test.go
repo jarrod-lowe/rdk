@@ -402,12 +402,56 @@ run "global" {
 `,
 }
 
+// keyedBucketTest is a bucket with a key, and one without.
+const keyedBucketTest = `
+mock_provider "aws" {}
+
+variables {
+  name          = "demo-dev-photos-123456789012"
+  account_local = false
+  description   = "d"
+}
+
+run "without" {
+  command = plan
+  assert {
+    condition     = length(aws_s3_bucket_server_side_encryption_configuration.this) == 0 && output.encryption_key_arn == null
+    error_message = "a bucket with no key has one"
+  }
+}
+
+run "with" {
+  command = plan
+  variables {` + aKey + `
+  }
+  assert {
+    condition     = one(aws_s3_bucket_server_side_encryption_configuration.this[0].rule).bucket_key_enabled && one(one(aws_s3_bucket_server_side_encryption_configuration.this[0].rule).apply_server_side_encryption_by_default).sse_algorithm == "aws:kms"
+    error_message = "the files are not encrypted with KMS and a Bucket Key"
+  }
+  assert {
+    condition     = one(one(aws_s3_bucket_server_side_encryption_configuration.this[0].rule).apply_server_side_encryption_by_default).kms_master_key_id == var.encryption_key.arn && output.encryption_key_arn == var.encryption_key.arn
+    error_message = "the files do not have the key"
+  }
+}
+
+run "before" {
+  command = plan
+  variables {` + oldKeys + `
+  }
+  assert {
+    condition     = length(aws_s3_bucket_server_side_encryption_configuration.this) == 0 && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
+    error_message = "an old key counts as the bucket's key"
+  }
+}
+`
+
 // TestS3BucketModule applies the module, for both settings of account_local,
 // with the real terraform (or tofu) and a mocked provider: the name and
 // namespace are right, access control by tag is on, and the public access block
 // is kept on destroy.
 func TestS3BucketModule(t *testing.T) {
 	t.Parallel()
+	s3ModuleTests["key.tftest.hcl"] = keyedBucketTest
 	testModule(t, s3bucket.New().ModuleFS(), s3ModuleTests)
 }
 
@@ -470,10 +514,41 @@ var tableModuleTests = map[string]string{
   }`),
 	"silent.tftest.hcl": tableTest(`description = "Rows"`, `
   assert {
+    condition     = !one(aws_dynamodb_table.this.server_side_encryption).enabled && output.encryption_key_arn == null
+    error_message = "a table with no key has one"
+  }
+  assert {
     condition     = aws_dynamodb_table.this.stream_enabled == false && length(aws_lambda_function.relay) + length(aws_sqs_queue.waiting) + length(aws_iam_role.relay) + length(output.dashboard.alarms) == 0
     error_message = "a table that sends nothing has a stream or a relay"
   }`),
 	"relay.zip": "not really a zip",
+	"key.tftest.hcl": applied(relayTest(aKey+`
+    bus_keys = { events = "arn:aws-cn:kms:cn-north-1:123456789012:key/bus" }`, `
+  assert {
+    condition     = one(aws_dynamodb_table.this.server_side_encryption).enabled && one(aws_dynamodb_table.this.server_side_encryption).kms_key_arn == var.encryption_key.arn && output.encryption_key_arn == var.encryption_key.arn
+    error_message = "the table does not have the key"
+  }
+  assert {
+    condition     = aws_sqs_queue.waiting[0].kms_master_key_id == var.encryption_key.arn && aws_sqs_queue.unsent[0].kms_master_key_id == var.encryption_key.arn
+    error_message = "a queue of the relay does not have the key"
+  }
+  assert {
+    condition = { for s in data.aws_iam_policy_document.relay[0].statement : one(one(s.condition).values) => "${one(s.resources)} ${join(" ", sort(s.actions))} ${one(s.condition).test} ${one(s.condition).variable}" if startswith(sort(s.actions)[0], "kms:") } == {
+      "dynamodb.*.amazonaws.com" = "${var.encryption_key.arn} kms:Decrypt StringLike kms:ViaService"
+      "sqs.*.amazonaws.com"      = "${var.encryption_key.arn} kms:Decrypt kms:GenerateDataKey StringLike kms:ViaService"
+      "events.*.amazonaws.com"   = "arn:aws-cn:kms:cn-north-1:123456789012:key/bus kms:Decrypt StringLike kms:ViaService"
+    }
+    error_message = "the relay cannot use the keys that it needs, or can do more with them"
+  }`)),
+	"old-keys.tftest.hcl": applied(relayTest(oldKeys, `
+  assert {
+    condition     = `+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.relay[0]")+` == ["arn:aws-cn:kms:cn-north-1:123456789012:key/b arn:aws-cn:kms:cn-north-1:123456789012:key/c kms:Decrypt StringLike kms:ViaService dynamodb.*.amazonaws.com sqs.*.amazonaws.com"]
+    error_message = "the relay cannot read what is from before, or can do more with the old keys"
+  }
+  assert {
+    condition     = !one(aws_dynamodb_table.this.server_side_encryption).enabled && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
+    error_message = "an old key counts as the table's key"
+  }`)),
 	"events.tftest.hcl": applied(relayTest("", `
   assert {
     condition     = aws_dynamodb_table.this.stream_enabled && aws_dynamodb_table.this.stream_view_type == "NEW_AND_OLD_IMAGES"
@@ -1716,7 +1791,51 @@ const someEvents = `
     role_path          = "/teams/dev/"
     role_boundary_name = "limits-of-dev"`
 
+// aKey is the input of a module whose store has a key of the project's own.
+const aKey = `
+    encryption_key = { arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }`
+
+// oldKeys is the input of one that had others before, with or without a key now.
+const oldKeys = `
+    old_encryption_keys = { b = "arn:aws-cn:kms:cn-north-1:123456789012:key/b", c = "arn:aws-cn:kms:cn-north-1:123456789012:key/c" }`
+
+// onlyOldKeys is what a policy has of keys, in a module whose store has none now.
+const onlyOldKeys = `[for s in %s.statement : "${join(" ", sort(s.resources))} ${join(" ", sort(s.actions))} ${one(s.condition).test} ${one(s.condition).variable} ${join(" ", sort(one(s.condition).values))}" if startswith(sort(s.actions)[0], "kms:")]`
+
 var queueModuleTests = map[string]string{
+	"old-keys.tftest.hcl": queueTest(aFunction+someEvents+oldKeys, `
+  assert {
+    condition     = `+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.handle[0]")+` == ["arn:aws-cn:kms:cn-north-1:123456789012:key/b arn:aws-cn:kms:cn-north-1:123456789012:key/c kms:Decrypt StringLike kms:ViaService sqs.*.amazonaws.com"]
+    error_message = "the function cannot read messages from before, or can do more with the old keys"
+  }
+  assert {
+    condition     = length(`+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.delivery[0]")+`) == 0
+    error_message = "EventBridge, which only sends, can use an old key"
+  }
+  assert {
+    condition     = aws_sqs_queue.this.sqs_managed_sse_enabled && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
+    error_message = "an old key counts as the queue's key"
+  }`),
+	"key.tftest.hcl": queueTest(aFunction+someEvents+aKey+`
+    senders = {
+      "0" = { rule = "imported", bus = "mail/imports" }
+      "1" = { role = "services/mailer" }
+    }`, `
+  assert {
+    condition     = alltrue([for q in [aws_sqs_queue.this, aws_sqs_queue.set_aside[0], aws_sqs_queue.undelivered[0]] : q.kms_master_key_id == var.encryption_key.arn]) && output.encryption_key_arn == var.encryption_key.arn
+    error_message = "one of the three queues does not have the key"
+  }
+  assert {
+    condition = [for d in [data.aws_iam_policy_document.handle[0], data.aws_iam_policy_document.delivery[0]] : "${one(d.statement[1].resources)} ${join(" ", sort(d.statement[1].actions))} ${one(d.statement[1].condition).test} ${one(d.statement[1].condition).variable} ${one(one(d.statement[1].condition).values)}"] == [
+      "${var.encryption_key.arn} kms:Decrypt StringLike kms:ViaService sqs.*.amazonaws.com",
+      "${var.encryption_key.arn} kms:Decrypt kms:GenerateDataKey StringLike kms:ViaService sqs.*.amazonaws.com",
+    ]
+    error_message = "the function or EventBridge cannot use the key, or can do more with it"
+  }
+  assert {
+    condition     = jsonencode(output.outside_senders) == jsonencode({ roles = ["arn:aws-cn:iam::123456789012:role/services/mailer"], rules = ["arn:aws-cn:events:cn-north-1:123456789012:rule/mail/imports/imported"] })
+    error_message = "the key's policy gets ${jsonencode(output.outside_senders)}"
+  }`),
 	"events.tftest.hcl": queueTest(someEvents, `
   assert {
     condition     = aws_iam_role.delivery[0].permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev" && aws_iam_role.delivery[0].path == "/teams/dev/" && aws_iam_role.delivery[0].name == "demo-dev-jobs-delivery"

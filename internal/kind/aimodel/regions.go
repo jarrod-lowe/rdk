@@ -15,7 +15,7 @@ const global = "global."
 func (Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
 	model, _ := attrs[modelField].(string)
 	region, _ := attrs[regionField].(string)
-	out := schema.DataHandled{Places: []schema.DataPlace{{Region: region, Field: regionField}}, OldestTLS: schema.TLS12}
+	out := schema.DataHandled{Places: []schema.DataPlace{{Region: region, Field: regionField}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing}
 	switch src, _ := sourceOf(model); {
 	case strings.HasPrefix(model, global):
 		out.Places = append(out.Places, schema.DataPlace{Worldwide: "goes to any Region in the world, as AWS chooses one for each call to a global profile", Field: modelField})

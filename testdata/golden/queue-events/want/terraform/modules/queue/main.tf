@@ -42,7 +42,8 @@ locals {
 resource "aws_sqs_queue" "this" {
   name                      = var.name
   message_retention_seconds = local.fourteen_days
-  sqs_managed_sse_enabled   = true
+  sqs_managed_sse_enabled   = var.encryption_key == null ? true : null
+  kms_master_key_id         = one(var.encryption_key[*].arn)
 
   # Only for new messages: a change of it does not count for those that are in the queue already.
   delay_seconds = var.delay.delay_seconds
@@ -60,7 +61,8 @@ resource "aws_sqs_queue" "set_aside" {
   count                     = local.has_function ? 1 : 0
   name                      = var.set_aside_name
   message_retention_seconds = local.fourteen_days
-  sqs_managed_sse_enabled   = true
+  sqs_managed_sse_enabled   = var.encryption_key == null ? true : null
+  kms_master_key_id         = one(var.encryption_key[*].arn)
   tags                      = local.tags
 }
 
@@ -96,6 +98,34 @@ data "aws_iam_policy_document" "handle" {
   statement {
     actions   = ["sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ReceiveMessage"]
     resources = [aws_sqs_queue.this.arn]
+  }
+
+  # Only for what SQS asks of the queues' key as this role.
+  dynamic "statement" {
+    for_each = var.encryption_key == null ? [] : [1]
+    content {
+      actions   = ["kms:Decrypt"]
+      resources = [var.encryption_key.arn]
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["sqs.*.amazonaws.com"]
+      }
+    }
+  }
+
+  # A message keeps the key that it was sent with. What only sends never needs an old one.
+  dynamic "statement" {
+    for_each = length(var.old_encryption_keys) > 0 ? [1] : []
+    content {
+      actions   = ["kms:Decrypt"]
+      resources = values(var.old_encryption_keys)
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["sqs.*.amazonaws.com"]
+      }
+    }
   }
 }
 

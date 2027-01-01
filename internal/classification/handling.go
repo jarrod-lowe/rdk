@@ -35,8 +35,8 @@ type handler struct {
 	triggered map[string]bool // the findings that there would be, at any level
 }
 
-// Handling looks at where the data of each definition is in each environment, with which TLS someone gets at it, and
-// how long its logs are kept (DD-78). given is what the settings of defs come to, and deps the deployments. Like Resolve
+// Handling looks at where the data of each definition is in each environment, with which TLS someone gets at it, how long
+// its logs are kept (DD-78), and with whose key it is encrypted (DD-84). given is what the settings of defs come to, and deps the deployments. Like Resolve
 // it returns mistakes and findings. It comes after Resolve, and has nothing to say in a project with no classifications.
 func (t Table) Handling(defs []parse.Definition, given settings.Table, deps []deployment.Deployment) []diag.Diagnostic {
 	if !t.Any() {
@@ -53,6 +53,7 @@ func (t Table) Handling(defs []parse.Definition, given settings.Table, deps []de
 		}
 	}
 	var ds []diag.Diagnostic
+	keys := keysOf(defs)
 	for _, r := range t.resources {
 		d := byName[r.Name]
 		k, _ := kind.Lookup(d.Kind)
@@ -69,6 +70,7 @@ func (t Table) Handling(defs []parse.Definition, given settings.Table, deps []de
 			h.regions(c)
 			h.tls(c)
 			h.logs(c)
+			h.encryption(c, keys)
 		}
 		h.exceptions()
 		ds = append(ds, h.found...)
@@ -329,6 +331,10 @@ func (h *handler) exceptions() {
 		case policy.LogsKeptTooLong:
 			if !h.triggered[l.Finding.Name] {
 				h.unneeded(l, fmt.Sprintf("%q keeps no log for longer than its classification allows", h.r.Name), "remove the exception")
+			}
+		case policy.EncryptionTooWeak:
+			if !h.triggered[l.Finding.Name] {
+				h.unneeded(l, fmt.Sprintf("%q stores nothing with weaker encryption than its classification asks for", h.r.Name), "remove the exception")
 			}
 		}
 	}

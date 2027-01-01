@@ -87,6 +87,8 @@
       "connection_values": {
         "FILES_BUCKET_ARN": "${module.files.arn}",
         "FILES_BUCKET_NAME": "${module.files.name}",
+        "FILES_ENCRYPTION_KEY_ARN": "${module.files.encryption_key_arn}",
+        "FILES_OLD_ENCRYPTION_KEY_1_ARN": "${module.files.old_encryption_key_arns[\"old-mail-key\"]}",
         "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
         "HAIKU_REGION": "${module.haiku.region}",
         "SEARCH_VECTOR_BUCKET_ARN": "${module.search.arn}",
@@ -99,6 +101,25 @@
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"ask\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "policy_statements": [
+        {
+          "actions": [
+            "kms:Decrypt"
+          ],
+          "conditions": [
+            {
+              "test": "StringLike",
+              "values": [
+                "s3.*.amazonaws.com"
+              ],
+              "variable": "kms:ViaService"
+            }
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.files.encryption_key_arn}",
+            "${module.files.old_encryption_key_arns[\"old-mail-key\"]}"
+          ]
+        },
         {
           "actions": [
             "s3:GetObject"
@@ -216,6 +237,9 @@
     "events": {
       "classification": "internal",
       "description": "Which threads changed",
+      "encryption_key": {
+        "arn": "${module.shared-key.arn_with_policy}"
+      },
       "name": "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/event-bus"
     },
@@ -235,7 +259,13 @@
       "account_local": true,
       "classification": "protected",
       "description": "Attachments",
+      "encryption_key": {
+        "arn": "${module.mail-key.arn}"
+      },
       "name": "${replace(replace(var.names[\"files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "old_encryption_keys": {
+        "old-mail-key": "${module.old-mail-key.arn}"
+      },
       "source": "./modules/s3-bucket"
     },
     "haiku": {
@@ -281,6 +311,9 @@
       "alarm_topic": "${var.deployment.alarm_topic}",
       "classification": "internal",
       "description": "Threads that wait for a summary",
+      "encryption_key": {
+        "arn": "${module.shared-key.arn}"
+      },
       "event_names": {
         "events/0": "${replace(replace(var.names[\"jobs\"][\"event_names/events/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
         "role": "${replace(replace(var.names[\"jobs\"][\"event_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -349,6 +382,15 @@
         "RDK_LOGIN": "${module.people.test_logins[\"browser\"]}",
         "RDK_SITE_URL": "${module.site.url}"
       }
+    },
+    "mail-key": {
+      "classification": "protected",
+      "description": "For everything that holds mail",
+      "event_bus_names": [
+        "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      ],
+      "name": "${replace(replace(var.names[\"mail-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/encryption-key"
     },
     "mailer": {
       "address": "letters",
@@ -432,6 +474,15 @@
       },
       "source": "./modules/schedule",
       "time_zone": "Pacific/Auckland"
+    },
+    "old-mail-key": {
+      "classification": "protected",
+      "description": "What mail-key replaced",
+      "event_bus_names": [
+        "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      ],
+      "name": "${replace(replace(var.names[\"old-mail-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/encryption-key"
     },
     "people": {
       "allow_test_logins": true,
@@ -529,6 +580,18 @@
       "name": "${replace(replace(var.names[\"search\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/vector-bucket"
     },
+    "shared-key": {
+      "cdn_arns": [
+        "${module.site.arn}"
+      ],
+      "classification": "rdk:any",
+      "description": "For what identifies nobody",
+      "event_bus_names": [
+        "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      ],
+      "name": "${replace(replace(var.names[\"shared-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/encryption-key"
+    },
     "sign-ins": {
       "alarm_names": {
         "refused": "${replace(replace(var.names[\"sign-ins\"][\"alarm_names/refused\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
@@ -569,6 +632,9 @@
       "cdn_arn": "${module.site.arn}",
       "classification": "public",
       "description": "The files of the web app",
+      "encryption_key": {
+        "arn": "${module.shared-key.arn}"
+      },
       "name": "${replace(replace(var.names[\"site-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
     },
@@ -597,11 +663,17 @@
     },
     "threads": {
       "alarm_topic": "${var.deployment.alarm_topic}",
+      "bus_keys": {
+        "events": "${module.events.encryption_key_arn}"
+      },
       "buses": {
         "events": "${module.events.arn}"
       },
       "classification": "protected",
       "description": "Threads and messages",
+      "encryption_key": {
+        "arn": "${module.mail-key.arn}"
+      },
       "expiry": "ttl",
       "listeners": {
         "events": "${module.rdk_subscribe_jobs_events_0.arn}"
