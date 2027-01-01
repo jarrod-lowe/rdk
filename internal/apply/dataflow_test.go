@@ -386,11 +386,16 @@ func TestALoginForTests(t *testing.T) {
 	delete(noAPI.definitions, "core")
 	delete(noAPI.definitions, "mail")
 	delete(noAPI.definitions, "me")
+	twoAPIs := project("internal", "") // the first of them has no classification, and what is said of it is ignored
+	twoAPIs.definitions["area"] = as("live-updates", "", "user_pool: people\nscope: api\nfunction: may-listen\nchannels: { changes: { description: d, values: [account], message: { type: Changes } } }\n")
+	twoAPIs.definitions["may-listen"] = as("lambda", "protected")
+	twoAPIs.files["rdk/levels.yaml"] = "kind: policy/data-classification\nname: levels\ndescription: d\nfindings_by_kind: { live-updates: { not_classified: ignore, not_allowed: ignore }, browser-tests: { not_allowed: ignore }, http-api: { not_allowed: error } }\n"
 	checkData(t, map[string]dataCase{
 		"the page shows what the API says": with(project("internal", ""), []string{"not-allowed " + at}, `from "core" (core.yaml, protected) to "seen" (seen.yaml, internal)`),
 		"the tests are prepared for it":    with(project("protected", ""), nil),
 		"stated":                           with(project("internal", ", "+states+"internal"+from+"protected"+because), nil),
 		"no API takes the login":           with(noAPI, nil),
+		"one of two is not classified":     with(twoAPIs, []string{"not-allowed " + at}, `from "core" (core.yaml, protected) to "seen"`),
 	})
 }
 

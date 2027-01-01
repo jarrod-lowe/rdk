@@ -40,6 +40,11 @@ func (e end) String() string {
 // part is one way in which data goes: from the sender to the receiver.
 type part struct{ from, to end }
 
+// isBack is whether the other part is the same pair, the other way round.
+func (p part) isBack(other part) bool {
+	return p.from.name == other.to.name && p.to.name == other.from.name
+}
+
 // flow is one connection, or one call of an API, with the data that it carries.
 type flow struct {
 	file     string
@@ -285,11 +290,12 @@ func (c *checker) check(f flow) {
 	if f.stated != nil && !c.statement(f) {
 		return
 	}
-	for _, p := range f.parts {
-		c.compare(f, p)
-		if f.stated == nil && (p.from.class == "" || p.to.class == "") {
-			break // the other way has the same message
+	for i, p := range f.parts {
+		unclassified := f.stated == nil && (p.from.class == "" || p.to.class == "")
+		if unclassified && slices.ContainsFunc(f.parts[:i], p.isBack) {
+			continue // the first way has the same message
 		}
+		c.compare(f, p)
 	}
 	if f.open {
 		c.openCall(f)
