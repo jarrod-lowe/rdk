@@ -1789,8 +1789,8 @@ Resources:
               - kms:Decrypt
               - kms:GenerateDataKey
               # AppSync asks a function if someone may listen, EventBridge Scheduler starts one (DD-70), and a
-              # step of a step function is one (DD-80), each with a role that rdk's module makes. That role
-              # has this boundary, and a policy that names the functions.
+              # step of a step function is one (DD-80), and the pipeline starts the tests of new code (DD-86), each
+              # with a role that rdk's module makes. That role has this boundary, and a policy that names the functions.
               - lambda:InvokeFunction
               # What a function that handles a queue needs, and what connections to queues grant
               # (DD-44). Lambda receives and deletes messages with the function's own role.

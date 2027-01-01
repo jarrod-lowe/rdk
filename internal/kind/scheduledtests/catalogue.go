@@ -4,8 +4,7 @@ import "github.com/jarrod-lowe/rdk/internal/schema"
 
 // catalogueText is the start of the README's section, whose definitions follow.
 const catalogueText = "AWS runs these tests all the time, in every environment: a schedule starts a function, which runs the\n" +
-	"tests of one definition once. The pipeline builds and checks them like your other code, but it does not run\n" +
-	"them, and no deployment waits for them.\n\n" +
+	"tests of one definition once. The pipeline builds and checks them like your other code.\n\n" +
 	"The default policy runs them every " + defaultEveryProd + " in production and every " + defaultEvery + " elsewhere, and tests that connect to a\n" +
 	"test login every " + defaultEveryLogin + " everywhere. \"Settings from policies\" has what is different here, if anything is.\n\n" +
 	"- **A run fails** if a test fails or the tests do not get to their end, if there are no tests, or if all of them were\n" +
@@ -14,6 +13,9 @@ const catalogueText = "AWS runs these tests all the time, in every environment: 
 	"  as long as so many take. It is over as soon as one passes.\n" +
 	"- **INSUFFICIENT_DATA** in place of an alarm means that the tests do not run at all, so nothing says whether all is\n" +
 	"  well. That is a message too. A new alarm has that state until the first run.\n" +
+	"- **Those that call an API of this project test new code too.** During a rollout the pipeline starts them in a\n" +
+	"  second function, which calls the new versions. If they fail twice there, the new code gets no calls. That\n" +
+	"  function has a log of its own, and the alarm does not count it.\n" +
 	"- **The function's log has what the tests print,** for 30 days. rdk's own code prints no token and no secret there, so\n" +
 	"  print none either.\n" +
 	"- **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for\n" +
@@ -36,5 +38,9 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	if logsIn(attrs) {
 		most = "8 minutes, as the tests log in, and may have to wait for another run that does"
 	}
-	return []schema.Fact{{Name: "Files", Value: Dir + "/" + name + "/", Code: true}, {Name: "Longest run", Value: most}}
+	newCode := "no, as they call no API of this project"
+	if (Kind{}).TestsNewVersions(attrs) {
+		newCode = "yes"
+	}
+	return []schema.Fact{{Name: "Files", Value: Dir + "/" + name + "/", Code: true}, {Name: "Longest run", Value: most}, {Name: "Test new code", Value: newCode}}
 }

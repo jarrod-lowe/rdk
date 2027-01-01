@@ -88,29 +88,14 @@ problem() {
 }
 
 # assume <definition> <name of the session> gets credentials of the definition's own role, for the
-# variables AWS_... of the caller: AWS changes GitHub's token for them. The role may have been made a
-# moment ago, and it takes AWS a while to know it everywhere, so this is tried for two minutes.
+# variables AWS_... of the caller: AWS changes GitHub's token for them.
 # shellcheck disable=SC2154 # region is set by choose_environment, and work by the script
 assume() {
-  local role credentials error try=0
+  local role status=0
   role=$(jq -er --arg n "$1" '.[$n].role_arn' "$outputs") || stop "there is no role for the tests $1"
-  [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] ||
-    stop "GitHub gives this job no token for AWS: it needs the permission id-token: write"
-  job_token "$work/token" || stop "could not get the job's token from GitHub"
-  while :; do
-    if credentials=$(aws sts assume-role-with-web-identity --role-arn "$role" --role-session-name "$2" \
-      --web-identity-token "file://$work/token" --duration-seconds 900 --region "$region" --output json 2>"$work/error"); then
-      break
-    fi
-    try=$((try + 1))
-    if [ "$try" -ge 9 ]; then
-      error=$(tr '\n' ' ' <"$work/error")
-      stop "AWS does not let this job use the role of the tests $1 in $name: it trusts only a job of this repository, on main, in the GitHub environment rdk-tests-$name. AWS says:$error"
-    fi
-    sleep 15
-  done
-  rm -f -- "$work/token"
-  use_credentials "$credentials" || stop "AWS gave no credentials for the role of the tests $1"
+  login_as "$role" "$2" "$region" "$work" || status=$?
+  [ "$status" -ne 2 ] ||
+    stop "AWS does not let this job use the role of the tests $1 in $name: it trusts only a job of this repository, on main, in the GitHub environment rdk-tests-$name. AWS says:$login_problem"
+  [ "$status" -eq 0 ] || stop "$login_problem"
   export AWS_REGION=$region
-  unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 }

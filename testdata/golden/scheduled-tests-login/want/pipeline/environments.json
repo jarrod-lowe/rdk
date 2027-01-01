@@ -85,6 +85,10 @@
   "deploy_tests": [
     "smoke"
   ],
+  "canary_tests": [
+    "health",
+    "logins"
+  ],
   "test_login_pools": [
     "people"
   ],

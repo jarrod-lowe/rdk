@@ -367,6 +367,10 @@ rdk adds this function by itself. It reads the numbers of the project's CDNs for
   - schedule group: `demo-dev-watch`
   - schedule: `demo-dev-watch`
   - scheduler role: `demo-dev-watch-scheduler`
+  - function for new versions: `demo-dev-watch-canary`
+  - role of the tests of new versions: `demo-dev-watch-canary`
+  - log group for new versions: `/demo/dev/watch/canary`
+  - starter role: `demo-dev-watch-starter`
   - alarm for failed runs: `demo-dev-watch-failures`
 
 ### web-key
@@ -790,8 +794,8 @@ environment's rollout says:
 | --- | --- | --- | --- |
 | `dev` | `quick` | 0%, and then all | 0 seconds |
 
-Where it goes step by step, the pipeline looks at this environment's alarms after each wait. If one goes off, if the steps take more
-than 45 minutes or if the job is cancelled, every call goes back to the old version and the deployment fails. So `main`
+Where it goes step by step, the pipeline looks at this environment's alarms after each wait. Before each wait it runs the scheduled tests
+that call an API of this project, on the new versions. If they fail twice, if an alarm goes off, if the steps take more than 45 minutes or if the job is cancelled, every call goes back to the old version and the deployment fails. So `main`
 is then not what runs. The next deployment tries again.
 
 - **Only the functions' code and settings move like this.** Everything else in a deployment reaches everyone at once. The plan on a
@@ -1535,8 +1539,7 @@ switches them on again, so set `enabled: false` as well.
 ## Tests that run all the time
 
 AWS runs these tests all the time, in every environment: a schedule starts a function, which runs the
-tests of one definition once. The pipeline builds and checks them like your other code, but it does not run
-them, and no deployment waits for them.
+tests of one definition once. The pipeline builds and checks them like your other code.
 
 The default policy runs them every 5 minutes in production and every 1 hour elsewhere, and tests that connect to a
 test login every 1 hour everywhere. "Settings from policies" has what is different here, if anything is.
@@ -1547,6 +1550,9 @@ test login every 1 hour everywhere. "Settings from policies" has what is differe
   as long as so many take. It is over as soon as one passes.
 - **INSUFFICIENT_DATA** in place of an alarm means that the tests do not run at all, so nothing says whether all is
   well. That is a message too. A new alarm has that state until the first run.
+- **Those that call an API of this project test new code too.** During a rollout the pipeline starts them in a
+  second function, which calls the new versions. If they fail twice there, the new code gets no calls. That
+  function has a log of its own, and the alarm does not count it.
 - **The function's log has what the tests print,** for 30 days. rdk's own code prints no token and no secret there, so
   print none either.
 - **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for
@@ -1563,6 +1569,7 @@ schedule in the EventBridge Scheduler console. The next deployment switches it o
 - Description: Checks all the time that the API answers and the site opens
 - Files: `scheduled-tests/watch/`
 - Longest run: 2 minutes
+- Test new code: yes
 
 ## Secrets
 

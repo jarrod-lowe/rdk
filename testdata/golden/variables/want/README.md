@@ -376,8 +376,8 @@ environment's rollout says:
 | `dev` | `quick` | 0%, and then all | 0 seconds |
 | `prod-eu` | `careful` | 0%, 10%, 50%, and then all | 10 minutes and 40 seconds |
 
-Where it goes step by step, the pipeline looks at this environment's alarms after each wait. If one goes off, if the steps take more
-than 45 minutes or if the job is cancelled, every call goes back to the old version and the deployment fails. So `main`
+Where it goes step by step, the pipeline looks at this environment's alarms after each wait. Before each wait it runs the scheduled tests
+that call an API of this project, on the new versions. If they fail twice, if an alarm goes off, if the steps take more than 45 minutes or if the job is cancelled, every call goes back to the old version and the deployment fails. So `main`
 is then not what runs. The next deployment tries again.
 
 - **Only the functions' code and settings move like this.** Everything else in a deployment reaches everyone at once. The plan on a

@@ -16,6 +16,7 @@ import (
 // fakeRollout is an aws with the names of functions in files: $FAKE_FN/<function>.<live|canary> has what the query of
 // the name gives. alarms has the alarms with their states, and alarms.<n> takes its place from the nth look on. It refuses
 // what has $FAKE_REFUSED in it, and after $FAKE_REFUSALS times no more. state is Terraform's, and stage.<API> an API's variables.
+// answer.<function>.<n> is what its nth run of the tests gives, if that does not pass. Each run takes $FAKE_TESTS seconds.
 const fakeRollout = `#!/bin/bash
 echo "aws $*" >> "$CALLS"
 echo "$AWS_ACCESS_KEY_ID $2" >> "$FAKE_FN/logins"
@@ -57,6 +58,11 @@ describe-alarms)
   while read -r alarm state; do
     [[ " $* " != *" $alarm "* ]] || printf '{"name": "%s", "state": "%s"}\n' "$alarm" "$state"
   done < "$FAKE_FN/alarms" | jq -s . ;;
+invoke)
+  echo x >> "$FAKE_FN/runs.$fn"
+  answer="$FAKE_FN/answer.$fn.$(wc -l < "$FAKE_FN/runs.$fn" | tr -d ' ')"
+  [ -z "$FAKE_TESTS" ] || /bin/sleep "$FAKE_TESTS"
+  if [ -e "$answer" ]; then cat "$answer" > "$last"; echo '{"failed": "Unhandled"}'; else echo null > "$last"; echo '{"failed": null}'; fi ;;
 cp) cat "$FAKE_FN/state" 2>/dev/null || { echo 'fatal error: An error occurred (404) when calling the HeadObject operation: Key does not exist' >&2; exit 1; } ;;
 get-stage) cat "$FAKE_FN/stage.$api" 2>/dev/null || refuse NotFoundException ;;
 update-stage) printf '%s' "$variables" > "$FAKE_FN/stage.$api" ;;
@@ -90,6 +96,22 @@ func rolloutRepo(t *testing.T, rollout *Rollout) *sandbox {
 	}
 	s.write("fn/alarms", "acme-dev-api-errors OK\nacme-dev-worker-relay INSUFFICIENT_DATA\nacme-dev-worker-behind OK\nacme-dev-other ALARM\n")
 	s.set("FAKE_FN="+filepath.Join(s.repo, "fn"), "FAKE_REFUSED=", "FAKE_LOGIN="+account, "GITHUB_ACTIONS=true", "GITHUB_REF_NAME=main", "GITHUB_STEP_SUMMARY="+filepath.Join(s.tmp, "summary"))
+	return s
+}
+
+// testedRepo is that repository with two definitions of tests for new versions, and a role that may start each.
+func testedRepo(t *testing.T, rollout *Rollout) *sandbox {
+	t.Helper()
+	s := rolloutRepo(t, rollout)
+	const environments = "rdk-managed/pipeline/environments.json"
+	s.write(environments, strings.Replace(s.file(filepath.Join(s.repo, environments)), `"functions": [`, `"canary_tests": ["health", "login"], "functions": [`, 1))
+	const values = "rdk-managed/terraform/environments/dev.tfvars.json"
+	tests := func(name string) string {
+		return `"` + name + `": {"name": "acme-dev-` + name + `", "canary_name": "acme-dev-` + name + `-canary", "canary_starter_name": "acme-dev-` + name + `-starter", "canary_log_group_name": "/acme/dev/` + name + `-canary"}, `
+	}
+	s.write(values, strings.Replace(s.file(filepath.Join(s.repo, values)), `{"names": {`, `{"names": {`+tests("health")+tests("login"), 1))
+	s.fake("curl", "#!/bin/sh\ncat >/dev/null\necho '{\"value\": \"token\"}'\n")
+	s.set("AWS_ACCESS_KEY_ID=deploy", "ACTIONS_ID_TOKEN_REQUEST_URL=https://github.invalid/?a=b", "ACTIONS_ID_TOKEN_REQUEST_TOKEN=t", "GITHUB_SHA=abc123")
 	return s
 }
 
@@ -170,9 +192,11 @@ func TestARolloutThatGoesWell(t *testing.T) {
 	if got := strings.Count(s.log(), "describe-alarms --alarm-types MetricAlarm CompositeAlarm --alarm-names acme-dev-api-errors acme-dev-worker-behind acme-dev-worker-relay --query "); got != 6 || strings.Count(s.log(), "describe-alarms") != 6 {
 		t.Errorf("%d looks at the alarms\n%s", got, s.log())
 	}
-	mustContain(t, "output", out, "the rollout careful begins in dev: acme-dev-api (old 3, new 4), acme-dev-worker (old 7, new 9)", "It looks at 3 alarms", "only the alarms decide",
+	mustContain(t, "output", out, "the rollout careful begins in dev: acme-dev-api (old 3, new 4), acme-dev-worker (old 7, new 9)", "::warning::no tests call the new versions in dev, so only alarms can stop this rollout: it looks at 3.",
 		"step 1: 0% of the calls", "step 2: 10% of the calls", "step 3: 50% of the calls", "every call goes to the new versions")
-	mustNotContain(t, "output", out, "::")
+	if strings.Count(out, "::") != 2 {
+		t.Errorf("it says something else to GitHub\n%s", out)
+	}
 	mustContain(t, "the run's summary", s.file(filepath.Join(s.tmp, "summary")), "### New code in `dev`", " UTC: step 2: 10% of the calls go to the new versions\n", " UTC: every call goes to the new versions\n")
 	for line := range strings.Lines(s.log()) {
 		if strings.Contains(line, "aws lambda") && !strings.Contains(line, "--query ") || strings.Contains(line, "invoke") {
@@ -182,6 +206,122 @@ func TestARolloutThatGoesWell(t *testing.T) {
 
 	if code, out := s.run("canary.sh", "dev"); code != 0 || out != "callers of every function in dev get its newest version already\n" {
 		t.Errorf("again: %d\n%s", code, out)
+	}
+}
+
+// The tests run as often as each step says, before its waits, and each time with the login of their own role.
+func TestARolloutWithTests(t *testing.T) {
+	t.Parallel()
+	s := testedRepo(t, careful())
+	code, out := s.run("canary.sh", "dev")
+	if code != 0 || s.live("api") != `{"version": "4", "others": {}}` || strings.Contains(out, "::warning::") {
+		t.Fatalf("%d, %s\n%s", code, s.live("api"), out)
+	}
+	for _, name := range []string{"health", "login"} {
+		if got := strings.Count(s.log(), "aws lambda invoke --function-name acme-dev-"+name+`-canary --payload {"commit":"abc123","new_versions":{"acme-dev-api":"4","acme-dev-worker":"9"}} --cli-binary-format raw-in-base64-out --cli-read-timeout 660 `); got != 4 {
+			t.Errorf("%s ran %d times\n%s", name, got, s.log())
+		}
+		if got := strings.Count(s.log(), "assume-role-with-web-identity --role-arn arn:aws:iam::"+account+":role/rdk/acme/dev/acme-dev-"+name+"-starter --role-session-name rdk-canary-tests "); got != 4 {
+			t.Errorf("%d logins for %s\n%s", got, name, s.log())
+		}
+	}
+	// Nothing else has that login, and the tests have no other.
+	for line := range strings.Lines(s.file(filepath.Join(s.repo, "fn", "logins"))) {
+		if login, what, _ := strings.Cut(strings.TrimSpace(line), " "); (what == "invoke") == (login == "deploy") {
+			t.Errorf("the wrong login: %s", line)
+		}
+	}
+	mustContain(t, "output", out, "these tests run on the new versions: health, login. It looks at 3 alarms", "UTC: the tests health passed on the new versions\n")
+	mustContain(t, "the run's summary", s.file(filepath.Join(s.tmp, "summary")), "of the commit `abc123`", "UTC: the tests login passed on the new versions\n")
+	if left, _ := filepath.Glob(filepath.Join(s.tmp, "rdk-rollout.*")); len(left) > 0 {
+		t.Errorf("it leaves %v", left)
+	}
+
+	s = testedRepo(t, &Rollout{Name: "immediate", Strategy: "all_at_once"})
+	if code, out := s.run("canary.sh", "dev"); code != 0 || strings.Contains(s.log(), "invoke") {
+		t.Errorf("all at once: %d\n%s", code, out)
+	}
+	s = testedRepo(t, careful())
+	s.write("fn/alarms", "")
+	if code, out := s.run("canary.sh", "dev"); code != 0 || !strings.Contains(out, "::warning::there is no alarm in dev to look at, so only the tests can stop this rollout\n") {
+		t.Errorf("no alarms: %d\n%s", code, out)
+	}
+	s = testedRepo(t, careful())
+	s.write("rdk-managed/terraform/environments/dev.tfvars.json", `{"names": {"api": {"name": "a"}, "quiet": {"name": "b"}, "worker": {"name": "c"}, "health": {"name": "d"}}}`)
+	if code, out := s.run("canary.sh", "dev"); code == 0 || !strings.Contains(out, "cannot read which tests are for new versions in dev") || s.log() != "" {
+		t.Errorf("no names: %d\n%s", code, out)
+	}
+	s = testedRepo(t, careful())
+	s.set("GITHUB_ACTIONS=", "GITHUB_STEP_SUMMARY=", "ACTIONS_ID_TOKEN_REQUEST_URL=")
+	if code, out := s.run("canary.sh", "dev"); code != 0 || strings.Contains(out, "::") || strings.Contains(s.log(), "assume-role") || strings.Count(s.log(), " invoke ") != 8 {
+		t.Errorf("on a laptop: %d\n%s\n%s", code, out, s.log())
+	}
+}
+
+// One failure is no reason to go back, and two are. What the tests say can have anything in it.
+func TestNewCodeThatFailsItsTests(t *testing.T) {
+	t.Parallel()
+	const bad = `{"errorMessage": "TestAsk: got 50%\n::error::x ##[warning]y [a](b) <img> ` + "`$(touch /tmp/rdk-no)`" + `", "errorType": "errorString"}`
+	s := testedRepo(t, careful())
+	s.write("fn/answer.acme-dev-health-canary.2", bad)
+	code, out := s.run("canary.sh", "dev")
+	if code != 0 || s.live("api") != `{"version": "4", "others": {}}` || strings.Count(s.log(), "invoke --function-name acme-dev-health-canary") != 5 || strings.Count(s.log(), "invoke --function-name acme-dev-login-canary") != 4 {
+		t.Errorf("once: %d\n%s", code, out)
+	}
+	mustContain(t, "once", out, "UTC: the tests health did not pass on the new versions: TestAsk: got 50% ::error::x ## [warning]y", "the tests health run again at once")
+	mustNotContain(t, "once", out, "\n::error::", "##[")
+	mustContain(t, "the run's summary", s.file(filepath.Join(s.tmp, "summary")), `UTC: the tests health did not pass on the new versions: TestAsk\: got 50\% \:\:error\:\:x`, `\[a\]\(b\) \<img\> \`+"`"+`\$\(touch`)
+
+	s = testedRepo(t, careful())
+	s.write("fn/answer.acme-dev-login-canary.3", bad)
+	s.write("fn/answer.acme-dev-login-canary.4", "not JSON\n")
+	code, out = s.run("canary.sh", "dev")
+	s.wentBack("twice", code, out, "New code is not right at 10%25 of the calls: the tests login did not pass, the last time: not JSON  (the log group /acme/dev/login-canary has all of it). ")
+	if s.moves("api") != `3 {"4":0.10}; 3 {}` {
+		t.Errorf("twice: %s", s.moves("api"))
+	}
+
+	// With no real calls yet nothing has moved.
+	for name, tt := range map[string]struct{ refused, refusals, says string }{
+		"no login": {"assume-role-with-web-identity", "1000", "AWS does not let this job use their role, acme-dev-health-starter. AWS says:"},
+		"no start": {"lambda invoke", "1000", "the last time: "},
+	} {
+		s = testedRepo(t, careful())
+		s.set("FAKE_REFUSED="+tt.refused, "FAKE_REFUSALS="+tt.refusals)
+		if code, out := s.run("canary.sh", "dev"); code == 0 || s.moves("api") != "" || !strings.Contains(out, "::error::New code is not right at 0%25 of the calls: the tests health did not pass, "+tt.says) || !strings.Contains(out, "AccessDeniedException") {
+			t.Errorf("%s: %d, %s\n%s", name, code, s.moves("api"), out)
+		}
+		// AWS may not know a new role everywhere yet, and that is no result of a test.
+		s = testedRepo(t, careful())
+		s.set("FAKE_REFUSED="+tt.refused, "FAKE_REFUSALS=3")
+		if code, out := s.run("canary.sh", "dev"); code != 0 || strings.Contains(out, "did not pass") {
+			t.Errorf("%s yet: %d\n%s", name, code, out)
+		}
+	}
+}
+
+// Tests can take minutes. A cancelled job, and the end of the rollout's time, do not wait for them.
+func TestTestsThatTakeLong(t *testing.T) {
+	t.Parallel()
+	s := testedRepo(t, &Rollout{Name: "x", Strategy: "canary", AlarmsAlreadyOn: "ignore", Steps: []RolloutStep{{10, 1, 60}}})
+	s.set("FAKE_TESTS=60")
+	s.fake("sleep", "#!/bin/sh\necho \"sleep $*\" >> \"$CALLS\"\nexec /bin/sleep \"$@\"\n")
+	code, out := s.cancelled("canary.sh", syscall.SIGTERM)
+	s.wentBack("cancelled", code, out, "The job was cancelled, or its time was over.")
+
+	const at = "rdk-managed/pipeline/canary.sh"
+	for old, why := range map[string]string{"\nlimit=2700\n": "The rollout took more than 0 minutes.", "\nbetween_looks=60\n": "The alarm acme-dev-api-errors went off."} {
+		s = testedRepo(t, &Rollout{Name: "x", Strategy: "canary", AlarmsAlreadyOn: "ignore", Steps: []RolloutStep{{10, 1, 60}}})
+		s.set("FAKE_TESTS=60")
+		s.write("fn/alarms.2", "acme-dev-api-errors ALARM\n")
+		name, _, _ := strings.Cut(strings.TrimSpace(old), "=")
+		s.write(at, strings.Replace(s.file(filepath.Join(s.repo, at)), old, "\n"+name+"=0\n", 1))
+		began := time.Now()
+		code, out := s.run("canary.sh", "dev")
+		s.wentBack(name, code, out, why)
+		if took := time.Since(began); took > 30*time.Second {
+			t.Errorf("%s: it took %v", name, took)
+		}
 	}
 }
 
@@ -267,7 +407,7 @@ func TestAlarmsThatAreOnAlready(t *testing.T) {
 
 	s = rolloutRepo(t, careful())
 	s.write("fn/alarms", "")
-	if code, out := s.run("canary.sh", "dev"); code != 0 || !strings.Contains(out, "::warning::there is no alarm in dev to look at") {
+	if code, out := s.run("canary.sh", "dev"); code != 0 || !strings.Contains(out, "::warning::no tests call the new versions in dev, and there is no alarm to look at") {
 		t.Errorf("no alarms: %d\n%s", code, out)
 	}
 }

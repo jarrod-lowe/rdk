@@ -19,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
+	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -138,13 +139,34 @@ const loginAttr = "logs in"
 
 func logsIn(attrs map[string]any) bool { return attrs[loginAttr] == true }
 
-// WithConnections adds whether the tests log in, which is what decides how often they run and for how long.
+// apisAttr is where it puts the APIs of the project that the tests call, sorted.
+const apisAttr = "calls apis"
+
+func apisOf(attrs map[string]any) []string {
+	apis, _ := attrs[apisAttr].([]string)
+	return apis
+}
+
+// TestsNewVersions reports whether the tests also run on new versions of functions, during a rollout (DD-86): if they call
+// an API of the project.
+func (Kind) TestsNewVersions(attrs map[string]any) bool { return len(apisOf(attrs)) > 0 }
+
+// WithConnections adds whether the tests log in, which is what decides how often they run and for how long, and the APIs.
 func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[string]any {
-	if len(LoginPools(to)) == 0 {
-		return attrs
-	}
 	out := maps.Clone(attrs)
-	out[loginAttr] = true
+	if len(LoginPools(to)) > 0 {
+		out[loginAttr] = true
+	}
+	var apis []string
+	for _, c := range to {
+		if c.Kind == (httpapi.Kind{}).Name() {
+			apis = append(apis, c.Target)
+		}
+	}
+	slices.Sort(apis)
+	if apis = slices.Compact(apis); len(apis) > 0 {
+		out[apisAttr] = apis
+	}
 	return out
 }
 
@@ -189,6 +211,14 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if logsIn(attrs) {
 		out["logs_in"] = true
 	}
+	if apis := apisOf(attrs); len(apis) > 0 {
+		canary := map[string]any{}
+		for _, api := range apis {
+			canary[deploytests.Kind{}.DeliveredKey(api, httpapi.ValueURL)] = map[string]any{
+				"execution_arn": "${module." + api + "." + httpapi.OutputARN + "}", "url": "${module." + api + "." + httpapi.OutputCanaryURL + "}"}
+		}
+		out["canary_apis"], out["repository"] = canary, "${var.deployment.repository}"
+	}
 	return out, nil
 }
 
@@ -212,9 +242,12 @@ func (Kind) RegionInputs(_ map[string]any, rule schema.RegionRule) map[string]an
 }
 
 // DataHandled says that the function is in the environment's Region. What it calls is for its role: see RegionInputs.
-func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLSNoWayIn, AtRest: schema.AtRestNothing,
-		Logs: []schema.DataLog{{Name: "the tests' log", Days: logDays}}}
+func (k Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
+	logs := []schema.DataLog{{Name: "the tests' log", Days: logDays}}
+	if k.TestsNewVersions(attrs) {
+		logs = append(logs, schema.DataLog{Name: "the log of the tests on new versions", Days: logDays})
+	}
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLSNoWayIn, AtRest: schema.AtRestNothing, Logs: logs}
 }
 
 // seconds is what one of the two settings comes to. The schema has checked it.
@@ -278,15 +311,22 @@ const (
 	inputSchedule     = "schedule_name"
 	inputScheduleRole = "scheduler_role_name"
 	inputAlarm        = "failures_alarm_name"
+
+	// Of the tests on new versions. canary.sh knows the first and the last.
+	inputCanary        = "canary_name"
+	inputCanaryRole    = "canary_role_name"
+	inputCanaryLogs    = "canary_log_group_name"
+	inputCanaryStarter = "canary_starter_name"
 )
 
 // NameInputs lists the inputs NameNeeds fills.
 func (Kind) NameInputs() []string {
-	return []string{inputAlarm, inputLogs, inputName, inputRole, inputGroup, inputSchedule, inputScheduleRole}
+	return []string{inputCanaryLogs, inputCanary, inputCanaryRole, inputCanaryStarter, inputAlarm, inputLogs, inputName, inputRole, inputGroup, inputSchedule, inputScheduleRole}
 }
 
-// NameNeeds is the names of the function, its role and log, the schedule with its group and role, and the
-// alarm. AWS wants a schedule's name to be the only one in its group, and each definition has a group.
+// NameNeeds is the names of the function, its role and log, the schedule with its group and role, the alarm, and the
+// second function, for new versions, with its role and log and the role that starts it. Those are kept also for
+// tests that have no such function. AWS wants a schedule's name to be the only one in its group, and each definition has a group.
 func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
 	name, _ := attrs["name"].(string)
 	flat := naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}
@@ -302,6 +342,10 @@ func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Ne
 		{naming.Need{Input: inputGroup, Label: "schedule group", Shape: flat}, "scheduler-group", []string{env.Account, env.Region}},
 		{naming.Need{Input: inputSchedule, Label: "schedule", Shape: flat}, "scheduler-schedule", []string{env.Account, env.Region, name}},
 		{naming.Need{Input: inputScheduleRole, Label: "scheduler role", Shape: flat, Qualifier: "scheduler"}, "iam-role", []string{env.Account}},
+		{naming.Need{Input: inputCanary, Label: "function for new versions", Shape: flat, Qualifier: "canary"}, "lambda-function", []string{env.Account, env.Region}},
+		{naming.Need{Input: inputCanaryRole, Label: "role of the tests of new versions", Shape: flat, Qualifier: "canary"}, "iam-role", []string{env.Account}},
+		{naming.Need{Input: inputCanaryLogs, Label: "log group for new versions", Shape: naming.NameShape{Style: naming.Path, MinLength: 1, MaxLength: 512}, Qualifier: "canary"}, "log-group", []string{env.Account, env.Region}},
+		{naming.Need{Input: inputCanaryStarter, Label: "starter role", Shape: flat, Qualifier: "starter"}, "iam-role", []string{env.Account}},
 	} {
 		ns, err := naming.AWS(n.what, n.where...)
 		if err != nil {

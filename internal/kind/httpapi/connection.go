@@ -62,6 +62,8 @@ const (
 	// name if it has one (DD-69).
 	OutputARN = "execution_arn"
 	OutputURL = "url"
+	// OutputCanaryURL is the address of the stage for new versions (DD-86), which only an API of this project's has.
+	OutputCanaryURL = "canary_url"
 	// outputAWSURL is AWS's own address, which only an API of this project's has.
 	outputAWSURL = "aws_url"
 )

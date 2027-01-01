@@ -136,6 +136,10 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - schedule group: `demo-dev-health`
   - schedule: `demo-dev-health`
   - scheduler role: `demo-dev-health-scheduler`
+  - function for new versions: `demo-dev-health-canary`
+  - role of the tests of new versions: `demo-dev-health-canary`
+  - log group for new versions: `/demo/dev/health/canary`
+  - starter role: `demo-dev-health-starter`
   - alarm for failed runs: `demo-dev-health-failures`
 - prod
   - function: `demo-prod-health`
@@ -144,6 +148,10 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - schedule group: `demo-prod-health`
   - schedule: `demo-prod-health`
   - scheduler role: `demo-prod-health-scheduler`
+  - function for new versions: `demo-prod-health-canary`
+  - role of the tests of new versions: `demo-prod-health-canary`
+  - log group for new versions: `/demo/prod/health/canary`
+  - starter role: `demo-prod-health-starter`
   - alarm for failed runs: `demo-prod-health-failures`
 
 ### rdk
@@ -745,8 +753,7 @@ records are gone, Terraform needs the definition to delete them, and refuses a p
 ## Tests that run all the time
 
 AWS runs these tests all the time, in every environment: a schedule starts a function, which runs the
-tests of one definition once. The pipeline builds and checks them like your other code, but it does not run
-them, and no deployment waits for them.
+tests of one definition once. The pipeline builds and checks them like your other code.
 
 The default policy runs them every 5 minutes in production and every 1 hour elsewhere, and tests that connect to a
 test login every 1 hour everywhere. "Settings from policies" has what is different here, if anything is.
@@ -757,6 +764,9 @@ test login every 1 hour everywhere. "Settings from policies" has what is differe
   as long as so many take. It is over as soon as one passes.
 - **INSUFFICIENT_DATA** in place of an alarm means that the tests do not run at all, so nothing says whether all is
   well. That is a message too. A new alarm has that state until the first run.
+- **Those that call an API of this project test new code too.** During a rollout the pipeline starts them in a
+  second function, which calls the new versions. If they fail twice there, the new code gets no calls. That
+  function has a log of its own, and the alarm does not count it.
 - **The function's log has what the tests print,** for 30 days. rdk's own code prints no token and no secret there, so
   print none either.
 - **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for
@@ -773,6 +783,7 @@ schedule in the EventBridge Scheduler console. The next deployment switches it o
 - Description: Checks all the time that everyone can open the site
 - Files: `scheduled-tests/health/`
 - Longest run: 2 minutes
+- Test new code: no, as they call no API of this project
 
 ## Connections
 

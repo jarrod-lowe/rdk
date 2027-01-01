@@ -271,10 +271,11 @@ with `qualifier`. What calls the function can go on using the old address for so
 
 ### Try new code on a few calls first
 
-New code of a function gets no calls at first, then a small share, and then all of them. On the way the pipeline looks at the
-alarms of the project in that environment. If one goes off, every call goes back to the old code, with nobody having to act.
+New code of a function gets no calls at first, then a small share, and then all of them. On the way the pipeline runs
+[your scheduled tests](#test-all-the-time) on the new code, and looks at the alarms of the project in that environment. If the tests fail twice, or an alarm goes off,
+every call goes back to the old code, with nobody having to act.
 
-There is nothing to set up. In `stage` and `prod` the steps are 0%, 10% and 50% of the calls, and take about 11 minutes. In `dev` there is one
+There is nothing to set up. In `stage` and `prod` the steps are 0%, 10% and 50% of the calls, and take about 11 minutes beside the tests. In `dev` there is one
 step with no calls and no wait. To have it otherwise, write a policy, such as `rdk/rollout.yaml`:
 
 ```yaml
@@ -297,7 +298,7 @@ defaults:
 | --- | --- |
 | `strategy` | `canary` goes step by step. `all_at_once` gives the new code every call as soon as it is deployed, and takes none of the other settings |
 | `share` | How much of the calls the new version gets in this step, from `0%` to `100%`. It can't go down from one step to the next |
-| `test_runs` | How often the step waits. Later each of these will run your tests on the new version too, which rdk does not do yet |
+| `test_runs` | How often the step runs the tests on the new version and then waits |
 | `wait_after_each` | How long each wait is, in seconds or minutes. The pipeline looks at the alarms after it, and every minute of a longer one |
 | `alarms_already_on` | `ignore` passes over an alarm that was on before, with a warning, until it has been off. `stop` leaves the old code in place and fails the deployment. Without it, `ignore` holds |
 
@@ -310,8 +311,16 @@ such a name takes its place. `rdk explain save-note` shows which one each enviro
 - **Only the function's code and settings go back.** New tables, routes and permissions stay, and so does what the new code wrote. Web apps are not published, as they may need the new code.
 - **Old and new code run side by side** for these minutes, with the same tables, role and queues. Take away what the old code needs in a later deployment. AWS picks by chance for each call, so
   one person can get both.
-- **Few calls show little.** With ten calls an hour, 10% for 5 minutes is probably none.
+- **Few calls show little.** With ten calls an hour, 10% for 5 minutes is probably none. The tests are what sees a fault then.
 - **Everything else in a deployment still reaches everyone at once.** The plan on a pull request says which functions have new code. A function's first version gets every call, as there is no other.
+
+**The tests on the new version are those of each `scheduled-tests` that calls an API of the project.** They need no change. rdk makes a second function of them, which calls the API's second address, and which only the pipeline starts.
+
+- **All tests of that definition run,** so one that opens a site, or calls another project's API, can also stop a rollout.
+- **A test that fails is run again at once.** If it fails then too, the calls go back. The run's summary has each result, and the message names the log group.
+- **The alarm of the tests does not count these runs,** and the dashboard shows them apart.
+- **Without such tests only the alarms decide,** and `rdk apply` and the pipeline warn of it. Tests can reach only what an API leads to: functions behind queues and schedules are for the alarms.
+- **Tests with a login cost about US$0.002 for each run,** so about 3 cents for a `careful` rollout.
 
 **Each API has a second address for the new version,** which ends in `/canary`, such as `https://<id>.execute-api.<region>.amazonaws.com/canary/notes`. It has the same calls, logins and limits, and
 only on AWS's own address. Your code sees the same path at both. Errors there set off no alarm. So no path of an API can begin with `/canary`, and `rdk apply` refuses one. If a path
@@ -3059,7 +3068,8 @@ connections:
 It can also [open a website](#open-a-site-all-the-time). They are Go tests like [those after a deployment](#test-what-was-deployed), with the same connections, [logins](#let-the-tests-log-in) and package. `rdk apply` writes a file for each call, once, to `scheduled-tests/all-day/`.
 What differs:
 
-- **A function in AWS runs them, and not the pipeline.** They stop no deployment. Their output is in the function's log for 30 days.
+- **A function in AWS runs them, and not the pipeline.** Their output is in the function's log for 30 days.
+- **Those that call an API of the project also test new code,** [in each step of its rollout](#try-new-code-on-a-few-calls-first). If they fail twice there, the deployment fails and callers keep the old code. That is another function, whose runs the alarm does not count.
 - **They run every 5 minutes in production and every hour elsewhere.** With a test login it is every hour everywhere, as each login costs money.
 - **The alarm goes off when two runs in a row fail,** and is over when a run passes. If the tests don't run at all, you get a message that says `INSUFFICIENT_DATA`. It can come long after they stopped: with runs every 5 minutes it took about 40 minutes.
 - **In a new environment the alarm waits** until there were as many runs as it takes to go off. So the first run may fail, as when a permission or a route is too new, and sends nothing.

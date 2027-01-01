@@ -185,6 +185,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			e.MissingReviewers, e.DifferentReviewers = given.PullRequest(policy.MissingReviewers, e.Type), given.PullRequest(policy.DifferentReviewers, e.Type)
 		}
 	}
+	pipe.CanaryTests = canaryTests(defs)
 	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
@@ -419,6 +420,19 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 	return slices.Compact(out)
 }
 
+// canaryTests is the names of the definitions whose tests the pipeline runs on new versions, sorted.
+func canaryTests(defs []parse.Definition) []string {
+	var out []string
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		if t, ok := k.(kind.CanaryTester); ok && t.TestsNewVersions(d.Attrs) {
+			out = append(out, d.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // namesOf is the names of the definitions whose kinds can do something, sorted.
 func namesOf[Can any](defs []parse.Definition) []string {
 	var out []string
@@ -459,7 +473,7 @@ func policySources(defs []parse.Definition) []pipeline.PolicySource {
 
 // trustsRepository reports whether there is a role that the pipeline's jobs for tests use.
 func trustsRepository(defs []parse.Definition) bool {
-	return len(namesOf[kind.DeployTester](defs)) > 0 || slices.ContainsFunc(defs, func(d parse.Definition) bool {
+	return len(namesOf[kind.DeployTester](defs))+len(canaryTests(defs)) > 0 || slices.ContainsFunc(defs, func(d parse.Definition) bool {
 		k, _ := kind.Lookup(d.Kind)
 		_, tests := k.(kind.BrowserTester)
 		return tests && !connect.WithoutRole(d, defs, kind.Lookup)

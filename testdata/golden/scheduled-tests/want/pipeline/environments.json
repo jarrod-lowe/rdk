@@ -82,6 +82,9 @@
   "production": [
     "prod"
   ],
+  "canary_tests": [
+    "health"
+  ],
   "functions": [
     "mail"
   ]

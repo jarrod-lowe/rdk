@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,13 +44,38 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	lambda.Start(func(ctx context.Context) error {
-		err := run(ctx, root, os.Getenv("RDK_ENVIRONMENT"), os.Getenv("RDK_ENVIRONMENT_TYPE"), os.Stdout)
+	lambda.Start(func(ctx context.Context, asked json.RawMessage) error {
+		err := about(asked, os.Stdout)
+		if err != nil {
+			return err
+		}
+		err = run(ctx, root, os.Getenv("RDK_ENVIRONMENT"), os.Getenv("RDK_ENVIRONMENT_TYPE"), os.Stdout)
 		if err != nil {
 			fmt.Println("FAILED: " + err.Error()) // AWS does not write it in the log
 		}
 		return err
 	})
+}
+
+// deployment is what the pipeline says when it starts the tests during a rollout (DD-86). The schedule says nothing of
+// the sort.
+type deployment struct {
+	Commit   string            `json:"commit"`
+	Versions map[string]string `json:"new_versions"` // of each function that changed
+}
+
+// about writes in the log which new versions a run is for, if it is for any. Each text is quoted, so it is on one line.
+func about(asked []byte, out io.Writer) error {
+	var d deployment
+	if json.Unmarshal(asked, &d) != nil || len(d.Versions) == 0 { // somebody can start it with anything
+		return nil
+	}
+	var versions []string
+	for _, function := range slices.Sorted(maps.Keys(d.Versions)) {
+		versions = append(versions, fmt.Sprintf("version %q of %q", d.Versions[function], function))
+	}
+	_, err := fmt.Fprintf(out, "these tests are for the commit %q: %s\n", d.Commit, strings.Join(versions, ", "))
+	return err
 }
 
 const (

@@ -4318,7 +4318,7 @@ connections:
 
 - **A kind of its own, and not a setting on `deploy-tests`** (the user's). One package makes the code for both, and the tests use the same package, so what a project learnt for one holds for the other.
 - **Its function has no versions** (DD-83), as only its own schedule calls it.
-- **The pipeline does not run them, and they stop no deployment.** It still compiles, lints and checks them, as all Go code of the project.
+- **The pipeline does not run them, and they stop no deployment.** (Since DD-86 it does, in a second function, for those that call an API of the project: they test new code, and can end its rollout.) It still compiles, lints and checks them, as all Go code of the project.
 - **`rdk-managed/build` compiles them,** and a small program of rdk's runs them in Lambda. A run passes and fails by the rules of `deploy-tests.sh`.
 - **How often, and when it is worth a message, are in a policy** (the user's), `policy/scheduled-tests`. The default policy has every 5 minutes in `prod` and every hour elsewhere, and every hour everywhere for tests that log in, as each login costs
   money. Two failures in a row set the alarm off.
@@ -4487,8 +4487,17 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 ## DD-86 — New code of a function gets its calls step by step
 
 **Decision (the user's, 2027-01-02).** New code of a function gets no calls at first, then a share, then all. If an alarm of the project goes off on the way, the pipeline gives every call back to the old code. A `policy/rollout`
-has the steps, and every environment has a rollout. The design is `docs/superpowers/specs/2027-01-02-canary-deployments-design.md`. This is its part 1. The tests on the new version, and the bypass, are not built yet.
+has the steps, and every environment has a rollout. The design is `docs/superpowers/specs/2027-01-02-canary-deployments-design.md`. Its parts 1 and 2 are built: the steps with the alarms, and the tests on the new version. The bypass is not built yet.
 
+- **`scheduled-tests` that call an API of the project test the new version too,** once for each test run of a step. Each such definition gets a second function from the same build, which calls the stage `canary`. It has a role and a log of its own, so the
+  alarm on passed runs isn't fed, and the normal tests can't reach the new version.
+  - **A role for each definition starts it,** made with the function. It trusts only this repository's job for that GitHub environment, on `main`, and may only start that one function. The deploy role is still denied every `lambda:Invoke*`. One role for all of
+    an environment's tests would be another resource with no definition of its own, and wider.
+  - **All tests of the definition run,** also those of a site or of another API. To leave some out would need a choice in the tests, which don't change.
+  - **The function waits for AWS like the tests after a deployment do,** up to 2 minutes, as the permission for the new stage can be a minute old. So it has 2 minutes more than the normal one: 4, or 10 with a login.
+  - **A failure is run again at once, and the second makes it go back.** While tests run, the pipeline still looks at the alarms every minute. A start that AWS refuses is tried for 2 minutes first, as the role can be new.
+  - **What a test says is untrusted:** an API can have written it. It is one line of at most 600 characters, never a command for GitHub, and never markdown.
+  - **`rollout-untested` warns** if the project has an API that no such tests call. Without an API there is nothing that they could call, so only the pipeline says it then.
 - **Two names.** Terraform points `canary` at the newest version, and no longer moves `live` (`ignore_changes`). `canary.sh` moves `live`, by splitting its calls between two versions. Until the last step the old version
   is the one that `live` names, also at 100%. So whatever dies halfway, the next deployment knows where to put it back.
 - **Two stages for each API,** `$default` and `canary`, from one resource, so neither can have a check or a limit that the other lacks. A variable of the stage, `rdk_alias`, says which name it calls.
@@ -4514,7 +4523,7 @@ has the steps, and every environment has a rollout. The design is `docs/superpow
 - **None of this has run in AWS.** To prove: a weight of 1.0, the variable in the integration's address and that the upgrade loses no calls, the alarms' new dimensions during a split, and the real roles.
 - **Alarms count old and new code together,** so a fault of the old code can make a rollout go back.
 - **An API's second address is open to whoever may call the first.** It always leads to the newest version, also after a rollout that went back.
-- **Nothing but alarms judges the new version** until the tests are built, so the step with no calls shows little.
+- **A test run is one connection that waits for up to 10 minutes.** A network between GitHub and AWS could cut it, which counts as a failure. Nobody has tried it.
 - The other kinds are [B60](backlog.md#b60-rollouts-for-things-other-than-functions).
 
 ---

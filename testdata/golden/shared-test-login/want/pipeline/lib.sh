@@ -26,6 +26,9 @@ annotation_escape() {
   printf '%s' "$s"
 }
 
+# markdown_escape prints its argument as plain text for markdown, on one line: a backslash before every sign.
+markdown_escape() { printf '%s' "$*" | tr '[:cntrl:]' ' ' | LC_ALL=C sed 's/[[:punct:]]/\\&/g'; }
+
 # die prints a GitHub error annotation on stdout (where the runner reads it)
 # and stops the script. warn and notice print the other two kinds.
 die() {
@@ -633,6 +636,31 @@ use_credentials() {
   printf '::add-mask::%s\n' "$secret" "$session"
   export AWS_ACCESS_KEY_ID="$id" AWS_SECRET_ACCESS_KEY="$secret" AWS_SESSION_TOKEN="$session"
   unset AWS_PROFILE
+}
+
+# login_as <role's ARN> <name of the session> <region> <directory> makes a role that trusts this job the login of this script for
+# 15 minutes. The role may have been made a moment ago, and it takes AWS a while to know it everywhere, so this is tried for two
+# minutes. If it fails, login_problem says why, and the status is 2 if it was AWS that refused.
+# shellcheck disable=SC2034 # the scripts that source this read login_problem
+login_as() {
+  local credentials try=0
+  login_problem="GitHub gives this job no token for AWS: it needs the permission id-token: write"
+  [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] || return 1
+  login_problem="could not get the job's token from GitHub"
+  job_token "$4/token" || return 1
+  until credentials=$(aws sts assume-role-with-web-identity --role-arn "$1" --role-session-name "$2" \
+    --web-identity-token "file://$4/token" --duration-seconds 900 --region "$3" --output json 2>"$4/error"); do
+    try=$((try + 1))
+    if [ "$try" -ge 9 ]; then
+      login_problem=$(tr '\n' ' ' <"$4/error")
+      return 2
+    fi
+    sleep 15 >/dev/null 2>&1
+  done
+  rm -f -- "$4/token"
+  login_problem="AWS gave no credentials for the role $1"
+  use_credentials "$credentials" || return 1
+  unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 }
 
 # renew_login <environment> gets another hour of the apply role, for a job that may take longer than the login that it

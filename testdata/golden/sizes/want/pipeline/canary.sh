@@ -2,8 +2,8 @@
 # canary.sh <environment> [--prepare] [--deployment <host>/<owner>/<repository>]: gives callers the new
 # version of each function (kind: lambda) that changed in an environment. Terraform points the name
 # canary at each new version, and callers use the name live, which only this script moves. How it does that
-# is the environment's rollout, from a policy/rollout: step by step, with a look at the project's alarms
-# after each wait, or all at once. If an alarm goes off, if AWS cannot be asked, if it takes too long or if the job is
+# is the environment's rollout, from a policy/rollout: step by step, with the scheduled tests on the new versions and a look at
+# the project's alarms after each wait, or all at once. If the tests fail twice, if an alarm goes off, if AWS cannot be asked, if it takes too long or if the job is
 # cancelled, live is put back on the old versions, and this fails.
 #
 # With --prepare it moves nothing forward. It puts live back in whole on the old version where an
@@ -81,6 +81,12 @@ rollout=$(jq -ce --arg e "$name" '
       and all(.steps[]; (.share | whole(0; 100)) and (.test_runs | whole(1; 1800)) and (.wait_seconds | whole(0; 1800))) then .
     else error("not a rollout") end' "$environments_json") ||
   stop "cannot read the rollout of $name in rdk-managed/pipeline/environments.json: run rdk apply and commit the result"
+
+# The definitions whose tests run on the new versions, each with the function that has them, the role that may start it and its log.
+tests=$(jq -er --slurpfile values "$values" '.canary_tests // [] | if all(type == "string" and test("^[a-z]([a-z0-9-]*[a-z0-9])?\\z")) then . else error("not a list of names") end
+  | [.[] as $n | $values[0].names[$n] | [.canary_name, .canary_starter_name, .canary_log_group_name]
+      | if all(type == "string" and test("^[a-zA-Z0-9_/.#-]+\\z")) then [$n] + . | join(" ") else error("no name") end] | join("\n")' "$environments_json") ||
+  stop "cannot read which tests are for new versions in $name: run rdk apply and commit the result"
 
 need aws
 if [ -n "$in_pipeline" ]; then
@@ -225,12 +231,12 @@ versions() {
   printf '%s' "$out"
 }
 
-# note says that the calls moved, and when. In the pipeline the run's summary has it too.
+# note <what> [<text of a test>] says what happened, and when. In the pipeline the run's summary has it too.
 note() {
   local line
   line="$(date -u +%H:%M:%S) UTC: $1"
-  echo "$line"
-  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf -- '- %s\n' "$line" >>"$GITHUB_STEP_SUMMARY"
+  printf '%s\n' "$line${2:+: $2}"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf -- '- %s\n' "$line${2:+: $(markdown_escape "$2")}" >>"$GITHUB_STEP_SUMMARY"
 }
 
 # move <to> moves live of every function, several at once, so that they move at nearly the same time. <to> is old, new, or the
@@ -264,7 +270,7 @@ move() {
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   # shellcheck disable=SC2016 # the backticks are markdown
-  printf '### New code in `%s`\n\nThe rollout is `%s`. The functions: %s.\n\n' "$name" "$called" "$(versions)" >>"$GITHUB_STEP_SUMMARY"
+  printf '### New code in `%s`\n\nThe rollout is `%s`, of the commit `%s`. The functions: %s.\n\n' "$name" "$called" "${GITHUB_SHA:-}" "$(versions)" >>"$GITHUB_STEP_SUMMARY"
 fi
 
 if [ "$strategy" = all_at_once ]; then
@@ -277,8 +283,9 @@ fi
 
 # moved is yes from when a new version may have a share, until it is over, one way or the other.
 moved=
-sleeper=
+working= # the processes that go_back ends
 started=$SECONDS
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/rdk-rollout.XXXXXX") || stop "could not make a temporary directory"
 
 # since says where to look for what is wrong, in what was merged since the code that runs was deployed. The checkout has
 # only the last commit, so this is a link. The newest of the versions that run tells when the last deployment that
@@ -300,11 +307,17 @@ since() {
 # go_back <why> puts every call back on the old versions, and fails. Nothing interrupts it, and it does not wait for
 # anything but AWS, as GitHub soon ends a job that is cancelled.
 go_back() {
-  local try=1 back=yes text
+  local try=1 back=yes ends=0 text
   trap '' INT TERM
   trap - EXIT
-  if [ -n "$sleeper" ]; then kill "$sleeper" 2>/dev/null || true; fi
+  # More than once, as a process that has only just begun can miss it.
+  # shellcheck disable=SC2086 # the numbers of processes
+  while [ -n "$working" ] && [ "$ends" -lt 50 ] && kill $working 2>/dev/null; do
+    ends=$((ends + 1))
+    sleep 0.1
+  done
   wait # a move that is under way would come after this one
+  rm -rf -- "$work"
   if [ -n "$moved" ]; then
     until move old; do
       if [ "$try" -ge "$tries" ]; then
@@ -372,17 +385,23 @@ judge() {
   passed_over=$still
 }
 
-# pause <seconds> waits, with a look at the alarms every minute and at the end. The wait is another process, as
-# bash acts on a signal only between commands, and while it waits for one in the background.
+# wait_for <seconds> waits. That is another process, as bash acts on a signal only between commands, and while it waits for
+# one in the background.
+wait_for() {
+  local others=$working
+  sleep "$1" &
+  working="$others $!"
+  wait "$!" || true
+  working=$others
+}
+
+# pause <seconds> waits, with a look at the alarms every minute and at the end.
 pause() {
   local left=$1 now
   while [ "$left" -gt 0 ]; do
     now=$left
     [ "$now" -le "$between_looks" ] || now=$between_looks
-    sleep "$now" &
-    sleeper=$!
-    wait "$sleeper" || true
-    sleeper=
+    wait_for "$now"
     left=$((left - now))
     [ "$left" -eq 0 ] || judge
     too_long
@@ -390,9 +409,92 @@ pause() {
   judge
 }
 
-# run_tests is where the tests of the new versions run, once for each test run of a step, before its wait. rdk has no
-# such tests yet, so only the alarms decide.
-run_tests() { :; }
+# in_plain_words <file> prints what a function said was wrong: one line, and not without end. It can have anything in it that a
+# test printed, or an API answered, so it is never a command for GitHub, and never markdown.
+in_plain_words() {
+  jq -Rrs '(try fromjson catch null) as $x | if ($x | type) == "object" and ($x.errorMessage | type) == "string" then $x.errorMessage else . end
+    | gsub("[\u0000-\u001f\u007f-\u009f]+"; " ") | gsub("##\\["; "## [") | if length > 600 then .[:600] + "..." else . end' "$1"
+}
+
+# start_tests <function> <file> runs the tests in a function of AWS once, and waits for their result. If they do not pass, the file
+# says why. A role that was made a moment ago may not be allowed to start it yet: that is no result, so it is tried for two minutes.
+start_tests() {
+  local answer try=0
+  while :; do
+    : >"$2"
+    # Not a second time by the AWS CLI itself: the first may still run. A login makes tests slower, and then AWS gives them 10 minutes.
+    # With exec nothing that is left of it, if this process is ended, has the job's output open.
+    if answer=$(AWS_MAX_ATTEMPTS=1 exec aws lambda invoke --function-name "$1" --payload "$payload" --cli-binary-format raw-in-base64-out --cli-read-timeout 660 \
+      --region "$region" --output json --no-cli-pager --query '{failed: FunctionError}' "$2" </dev/null 2>"$2.error"); then
+      if jq -e 'type == "object" and .failed == null' <<<"$answer" >/dev/null 2>&1; then return 0; fi
+      return 1
+    fi
+    cp -- "$2.error" "$2"
+    try=$((try + 1))
+    grep -qF '(AccessDeniedException)' "$2" && [ "$try" -lt 9 ] || return 1
+    sleep 15 >/dev/null 2>&1
+  done
+}
+
+# run_one <definition> <function> <role> <log group> runs the tests of a definition, and once more if they do not pass. It is another
+# process, so the login of the role ends with it.
+run_one() {
+  local own="$work/$1" try why said
+  mkdir -p "$own"
+  if [ -n "$in_pipeline" ]; then
+    why=0
+    login_as "$starters$3" rdk-canary-tests "$region" "$own" || why=$?
+    if [ "$why" -ne 0 ]; then
+      if [ "$why" -eq 2 ]; then login_problem="AWS does not let this job use their role, $3. AWS says:$login_problem"; fi
+      printf '%s' "$login_problem" >"$own/why"
+      return 1
+    fi
+  fi
+  for try in 1 2; do
+    if start_tests "$2" "$own/answer"; then
+      note "the tests $1 passed on the new versions"
+      return 0
+    fi
+    said=$(in_plain_words "$own/answer")
+    note "the tests $1 did not pass on the new versions" "$said"
+    printf 'the last time: %s (the log group %s has all of it)' "$said" "$4" >"$own/why"
+    [ "$try" -ne 1 ] || echo "the tests $1 run again at once"
+  done
+  return 1
+}
+
+# run_tests runs every test for the new versions, those of each definition at the same time, and goes back if one did not pass twice. It
+# looks at the alarms every minute meanwhile.
+run_tests() {
+  local definition function role log i=0 bad='' looked=$SECONDS pids=() names=()
+  [ -n "$tests" ] || return 0
+  while read -r definition function role log; do
+    run_one "$definition" "$function" "$role" "$log" &
+    pids+=($!)
+    names+=("$definition")
+  done <<<"$tests"
+  working="${pids[*]}"
+  while [ "$i" -lt "${#pids[@]}" ]; do
+    while kill -0 "${pids[i]}" 2>/dev/null; do
+      wait_for 0.5
+      if [ $((SECONDS - looked)) -ge "$between_looks" ]; then
+        judge
+        looked=$SECONDS
+      fi
+      too_long
+    done
+    wait "${pids[i]}" || bad="$bad${bad:+; }the tests ${names[i]} did not pass, $(cat "$work/${names[i]}/why" 2>/dev/null || true)"
+    i=$((i + 1))
+  done
+  working=
+  [ -z "$bad" ] || go_back "New code is not right at $share% of the calls: $bad"
+}
+# The role that may start them is this environment's, as the apply role is.
+starters=$(deploy_get "$name" apply_role_arn)
+starters="${starters%%:role/*}:role$(env_get "$name" role_path)"
+commit=${GITHUB_SHA:-$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)}
+payload=$(jq -nc --arg commit "$commit" --arg names "${fns[*]}" --arg news "${news[*]}" \
+  '{commit: $commit, new_versions: ([$names, $news | split(" ")] | transpose | map({key: .[0], value: .[1]}) | from_entries)}')
 
 trap 'go_back "The job was cancelled, or its time was over"' INT TERM
 trap 'go_back "The rollout stopped halfway, and it does not say why"' EXIT
@@ -400,8 +502,14 @@ trap 'go_back "The rollout stopped halfway, and it does not say why"' EXIT
 look || go_back "AWS could not say whether an alarm is on"
 passed_over=$on
 echo "the rollout $called begins in $name: $(versions)"
-echo "only the alarms decide whether it goes on, as no tests call the new versions. It looks at $there alarms"
-[ "$there" -gt 0 ] || say_warning "there is no alarm in $name to look at, so nothing but a cancelled job can stop this rollout"
+if [ -n "$tests" ]; then
+  echo "these tests run on the new versions: $(in_words "$(cut -d ' ' -f 1 <<<"$tests")"). It looks at $there alarms"
+  [ "$there" -gt 0 ] || say_warning "there is no alarm in $name to look at, so only the tests can stop this rollout"
+elif [ "$there" -gt 0 ]; then
+  say_warning "no tests call the new versions in $name, so only alarms can stop this rollout: it looks at $there. A definition of the kind scheduled-tests that calls an http-api of this project also tests new versions"
+else
+  say_warning "no tests call the new versions in $name, and there is no alarm to look at, so nothing but a cancelled job can stop this rollout"
+fi
 if [ -n "$passed_over" ]; then
   [ "$(jq -r .alarms_already_on <<<"$rollout")" = ignore ] ||
     go_back "These alarms were on before the rollout, and the policy says to stop then (alarms_already_on): $(in_words "$passed_over")"
@@ -429,4 +537,5 @@ done 3<<<"$steps"
 moved=yes
 move new || go_back "AWS did not let this give the new versions every call"
 trap - INT TERM EXIT
+rm -rf -- "$work"
 note "every call goes to the new versions"

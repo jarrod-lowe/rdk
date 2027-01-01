@@ -41,6 +41,9 @@
   "deploy_tests": [
     "smoke"
   ],
+  "canary_tests": [
+    "watch"
+  ],
   "fetched": [
     "mailer"
   ],
