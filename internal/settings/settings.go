@@ -175,6 +175,9 @@ func Governs(policyKind string, path []string) (schema.Field, bool) {
 		if whole, _, ok := policy.Whole(policyKind); ok {
 			return find(whole, path[0])
 		}
+		if policyKind == policy.PullRequest {
+			return find(policy.PullRequestFields(), path[0])
+		}
 		return find(about.Schema().ForAll, path[0])
 	case len(path) == 2 && path[0] == "defaults":
 		for _, f := range entriesOf(policyKind) {
@@ -1102,6 +1105,9 @@ func defaultsIn(d parse.Definition) map[string]any {
 
 // forAllIn is the settings at the top of a kind of policy, which hold for the whole project.
 func forAllIn(policyKind string) []string {
+	if policyKind == policy.PullRequest {
+		return []string{policy.MissingReviewers, policy.DifferentReviewers}
+	}
 	var out []string
 	whole, _, _ := policy.Whole(policyKind)
 	for _, f := range whole {

@@ -353,7 +353,7 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 		"code-checks":      {"contents": "read"},
 		"build-typescript": {"contents": "read"},
 		"plan-skipped":     {},
-		"plan":             {"id-token": "write", "contents": "read", "pull-requests": "write"},
+		"plan":             {"id-token": "write", "contents": "read", "pull-requests": "write", "actions": "read"},
 		"rdk-checks":       {},
 		"apply":            {"id-token": "write", "contents": "read"},
 		"apply-production": {"id-token": "write", "contents": "read", "actions": "read"},
@@ -653,7 +653,7 @@ func TestComposedActions(t *testing.T) {
 			t.Errorf("%s steps in order %v, want %v", name, got, want)
 		}
 	}
-	order("plan", []string{"configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-plan", "plan.sh", "plan-comment.sh"})
+	order("plan", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-plan", "plan.sh", "plan-comment.sh"})
 	order("apply", []string{"check-reviewers.sh", "configure-aws-credentials", "assume-failed.sh", "bootstrap-check", "install-terraform.sh", "pre-apply", "apply.sh", "upload-artifact", "upload-artifact", "post-apply"})
 	order("deploy-tests", []string{"setup-go", "download-artifact", "deploy-tests.sh"})
 	order("browser-tests", []string{"download-artifact", "browser-login/go.mod", "setup-go", "browser-tests.sh"})
@@ -674,16 +674,22 @@ func TestComposedActions(t *testing.T) {
 		}
 	}
 	// A failed plan updates its comment, after everything else, without
-	// failing a step of its own.
+	// failing a step of its own. Only what fails the job for production's reviewers comes later,
+	// as the comment is then right.
 	plan := load("plan").Runs.Steps
-	last := plan[len(plan)-1]
-	if !strings.Contains(last.Run, "plan-failed.sh") || last.If != "failure()" || !last.ContinueOnError {
+	failed, last := plan[len(plan)-2], plan[len(plan)-1]
+	if !strings.Contains(failed.Run, "plan-failed.sh") || failed.If != "failure()" || !failed.ContinueOnError {
+		t.Errorf("plan's last step but one = %+v", failed)
+	}
+	if !strings.Contains(last.Run, "exit 1") || last.If != "steps.reviewers.outputs.failed == 'true'" || last.ContinueOnError {
 		t.Errorf("plan's last step = %+v", last)
 	}
 	// The reviewer check is for production only and comes first.
 	apply := load("apply").Runs.Steps
-	if !strings.Contains(apply[1].Run, "check-reviewers.sh") || apply[1].If != "steps.env.outputs.type != 'dev' && steps.env.outputs.type != 'stage'" {
-		t.Errorf("apply's second step = %+v", apply[1])
+	for name, second := range map[string]step{"apply": apply[1], "plan": plan[1]} {
+		if !strings.HasSuffix(second.Run, `check-reviewers.sh" "$RDK_ENVIRONMENT_NAME" `+name) || second.If != "steps.env.outputs.type != 'dev' && steps.env.outputs.type != 'stage'" || second.ContinueOnError {
+			t.Errorf("the second step of %s = %+v", name, second)
+		}
 	}
 	for _, o := range []string{"all", "first_wave", "production", "deploy_tests", "browser_tests", "checks"} {
 		if _, ok := load("setup").Outputs[o]; !ok {

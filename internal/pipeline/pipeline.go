@@ -98,6 +98,9 @@ type Environment struct {
 	VersionsKept int
 	// Audit is where its audit reports go, or nil if nowhere (DD-88).
 	Audit *Audit
+	// MissingReviewers and DifferentReviewers are what a pull request does, warn or fail, when GitHub has
+	// nobody, or others, to approve a production environment (DD-87). They are empty for any other.
+	MissingReviewers, DifferentReviewers string
 }
 
 // Audit is what a policy/audit says for one environment.
@@ -365,6 +368,9 @@ type environmentJSON struct {
 	VersionsKept int `json:"versions_kept,omitempty"`
 	// Audit is left out where no report goes anywhere.
 	Audit *Audit `json:"audit,omitempty"`
+	// MissingReviewers and DifferentReviewers are only for production.
+	MissingReviewers   string `json:"missing_reviewers,omitempty"`
+	DifferentReviewers string `json:"different_reviewers,omitempty"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -388,7 +394,8 @@ func environmentsDoc(spec Spec) (document, error) {
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
-			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept, Audit: e.Audit,
+			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept,
+			MissingReviewers: e.MissingReviewers, DifferentReviewers: e.DifferentReviewers, Audit: e.Audit,
 		})
 	}
 	return doc, nil
