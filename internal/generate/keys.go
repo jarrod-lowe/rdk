@@ -15,7 +15,11 @@ import (
 // The event buses are all of the project's, whichever key they name. When a bus leaves a key, EventBridge still has to decrypt
 // with that one, and the definitions don't say which it was (DD-84). A bus uses no key but the one that it names.
 //
-// They make no loop. Only the policy takes them, and no store waits for that but an event bus, which is here by its name.
+// The logs are all of the project's too, as the old lines of one that leaves a key stay under it (DD-90). They are here as the
+// names that the roles stack lets the apply role make, so a log of the user's own Terraform can have the key as well.
+//
+// They make no loop. Only the policy takes them, and nothing waits for that but an event bus and a log, which are here by
+// their names.
 func keyInputs(key string, defs []parse.Definition) map[string]any {
 	var cdns, buses, senders []string
 	defs = slices.SortedFunc(slices.Values(defs), func(a, b parse.Definition) int { return cmp.Compare(a.Name, b.Name) })
@@ -37,7 +41,7 @@ func keyInputs(key string, defs []parse.Definition) map[string]any {
 			senders = append(senders, "${module."+d.Name+"."+kind.OutputSenders+"}")
 		}
 	}
-	out := map[string]any{}
+	out := map[string]any{encryptionkey.InputLogs: "/" + projectOf(defs) + "/${var.environment.name}/*"}
 	for input, values := range map[string][]string{encryptionkey.InputCDNs: cdns, encryptionkey.InputBuses: buses, encryptionkey.InputSenders: senders} {
 		if len(values) > 0 {
 			out[input] = values

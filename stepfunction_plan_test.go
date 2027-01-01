@@ -143,7 +143,7 @@ var stepFunctionModuleTests = map[string]string{
     deletion_protection = false
     retries             = { erase = { first_wait_seconds = 5, more_tries = 1, longest_wait_seconds = 5 } }
     alarm_topic         = ""
-    logs                = { keep_days = 7, classification = "internal" }
+    logs                = { keep_days = 7, classification = "internal", encryption_key_arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }
     alarm               = { failed = 5, send = false }`, `
   assert {
     condition     = aws_sfn_state_machine.this.type == "EXPRESS" && aws_sfn_state_machine.this.tags == tomap({ Purpose = "Closes for good", "rdk:deletable" = "true" })
@@ -154,7 +154,7 @@ var stepFunctionModuleTests = map[string]string{
     error_message = "AWS cannot use the role for an express job, or more than a step function of this account and Region can"
   }
   assert {
-    condition     = one(aws_sfn_state_machine.this.logging_configuration).level == "ERROR" && !one(aws_sfn_state_machine.this.logging_configuration).include_execution_data && one(aws_sfn_state_machine.this.logging_configuration).log_destination == "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/close:*" && one(aws_cloudwatch_log_group.this).name == "/demo/dev/close" && one(aws_cloudwatch_log_group.this).retention_in_days == 7 && one(aws_cloudwatch_log_group.this).tags == tomap({ "rdk:classification" = "internal" })
+    condition     = one(aws_sfn_state_machine.this.logging_configuration).level == "ERROR" && !one(aws_sfn_state_machine.this.logging_configuration).include_execution_data && one(aws_sfn_state_machine.this.logging_configuration).log_destination == "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/close:*" && one(aws_cloudwatch_log_group.this).name == "/demo/dev/close" && one(aws_cloudwatch_log_group.this).retention_in_days == 7 && one(aws_cloudwatch_log_group.this).kms_key_id == var.logs.encryption_key_arn && one(aws_cloudwatch_log_group.this).tags == tomap({ "rdk:classification" = "internal" })
     error_message = "errors are not in the log, or with what a job was given, or the log's settings are not used"
   }
   assert {

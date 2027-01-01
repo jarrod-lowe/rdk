@@ -193,9 +193,9 @@ var scheduledTestsModuleTests = map[string]string{
 `),
 	"log.tftest.hcl": scheduledTest(`
     classification = "protected"
-    logs           = { keep_days = 7, classification = "internal" }`, `
+    logs           = { keep_days = 7, classification = "internal", encryption_key_arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }`, `
   assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7 && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7 && aws_cloudwatch_log_group.this.kms_key_id == var.logs.encryption_key_arn && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
     error_message = "the log does not follow its policy, or has the classification of the definition"
   }
   assert {

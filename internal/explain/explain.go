@@ -233,7 +233,8 @@ func alarmTopics(dir string, resolved settings.Table, files []deployment.File, e
 	return out
 }
 
-// stated is what the definition says of the data on its connections, of its result, and of its log and its traces.
+// stated is what the definition says of the data on its connections, of its result, and of its log and its traces. It is
+// also the key of its log, which no policy can set.
 func stated(d parse.Definition) []string {
 	var out []string
 	for _, s := range classification.Statements([]parse.Definition{d}) {
@@ -253,6 +254,9 @@ func stated(d parse.Definition) []string {
 			says += ": " + s.Reason
 		}
 		out = append(out, says)
+	}
+	if d.Logs != nil && d.Logs.Key != "" {
+		out = append(out, "its log is encrypted with "+d.Logs.Key)
 	}
 	return out
 }

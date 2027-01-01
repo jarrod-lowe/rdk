@@ -7,6 +7,8 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -16,13 +18,23 @@ type Recording struct {
 	Policy string
 	// Stated is which data is in there, if that is not what the definition is prepared for.
 	Stated *schema.DataStatement
-	Place  schema.Place // of Policy, or of the entry if it names none
+	// Key is the encryption-key that the log has, or empty for one of AWS's. Traces never have one (DD-90).
+	Key   string
+	Place schema.Place // of Policy, or of the entry if it names none
 }
 
 // whatRecords is what has each of the two, for a message. A test over the registry compares it with the kinds.
 var whatRecords = map[string]string{
 	schema.LogsName:   "a lambda, an http-api, a scheduled-tests, a stepfunction of the type express, and a dynamodb-table that sends events",
 	schema.TracesName: "only a lambda",
+}
+
+// KeyReference is the log's reference to its key, as a store has one to its own (DD-84).
+func (r *Recording) KeyReference() (offer.Reference, bool) {
+	if r == nil || r.Key == "" {
+		return offer.Reference{}, false
+	}
+	return encryptionkey.LogReference(r.Key, connectionsField+"."+schema.LogsName+"[0]."+schema.EncryptionKey), true
 }
 
 // WhatRecords is which definitions have $logs or $traces, in words.
@@ -47,8 +59,8 @@ func checkRecorder(file string, k kind.Kind, conns any, raw []byte) error {
 }
 
 // parseRecording takes $logs or $traces out of the value of `connections`, and reads it. field is the one with which
-// it names an entry of a policy. The rest is a copy, if there is one.
-func parseRecording(file, name string, field schema.Field, raw any, lines map[string]int) (*Recording, any, error) {
+// it names an entry of a policy, and more are the others, beside those of a statement. The rest is a copy, if there is one.
+func parseRecording(file, name string, field schema.Field, raw any, lines map[string]int, more ...schema.Field) (*Recording, any, error) {
 	all, _ := raw.(map[string]any)
 	value, there := all[name]
 	if !there {
@@ -68,7 +80,7 @@ func parseRecording(file, name string, field schema.Field, raw any, lines map[st
 	if err != nil {
 		return nil, nil, err
 	}
-	attrs, err := checkFields(file, at+"[0]", "the connection to "+what, []schema.Field{field}, rest, recordStatementFields()...)
+	attrs, err := checkFields(file, at+"[0]", "the connection to "+what, append([]schema.Field{field}, more...), rest, recordStatementFields()...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -76,7 +88,8 @@ func parseRecording(file, name string, field schema.Field, raw any, lines map[st
 	if out.Policy, _ = attrs[field.Name].(string); out.Policy != "" {
 		out.Place.Field += "." + field.Name
 	}
-	if stated == nil && out.Policy == "" {
+	out.Key, _ = attrs[schema.EncryptionKey].(string)
+	if stated == nil && out.Policy == "" && out.Key == "" {
 		return bad(diag.CodeMissingField, "says nothing")
 	}
 	all = maps.Clone(all)

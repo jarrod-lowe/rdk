@@ -391,6 +391,8 @@ Know this before you raise `lowest_level`:
 - **[An alarm on a line of the log](#alarms-of-your-own) goes quiet** if the line is below the level. rdk cannot see at which level your code logs it.
 - **Lambda's own lines stay,** at every level. They have the start and the end of each run, its time and its memory.
 
+`$logs` can also name [an encryption key of yours](#encrypt-with-a-key-of-your-own) for the log, with `encryption_key`.
+
 `rdk explain import-notes` shows each value and the file that it is from.
 
 ### Share policies between repositories
@@ -3492,19 +3494,34 @@ description: What came with the mail
 encryption_key: mail-key
 ```
 
+[A log](#logs-and-traces) can have one too. Name it under `connections`, as in `save-mail.yaml`:
+
+```yaml
+kind: lambda
+name: save-mail
+description: Keeps what came with the mail
+input: { type: Mail }
+output: { type: Kept }
+connections:
+  $logs:
+    - encryption_key: mail-key
+```
+
 | Kind | What the key encrypts | If the store exists already |
 | --- | --- | --- |
 | `s3-bucket` | Its files | New files use the key. Old files keep what they have, until you [move them](#move-old-files-to-the-key) |
 | `dynamodb-table` | Its rows, its stream and its backups, and the queues of what sends its events | AWS changes it in place. Backups keep what they have |
 | `queue` | Its messages, those set aside, and the events that could not be delivered | New messages use the key. Old ones keep what they have, for 14 days at most |
 | `event-bus` | The events that it keeps | Events from before stay readable |
+| Anything with a log, under `$logs` | The lines of its log | New lines use the key, after five minutes at most. Old lines keep what they have, until they expire |
 
 - **What is connected to a store gets the use of its key with that.** It works only through the store, so a function cannot decrypt anything by itself, and gets no
   more files, rows or messages than before.
 - **Your own Terraform can use the key** with `{ ref: mail-key.arn }`, and looks after its own permissions.
 - **Another project that sends to a queue with a key** needs an `access` entry for the key too, as it has for the queue.
 - **Administrators of the account can use the key,** if their own permissions allow it. A key that shuts them out could shut out everyone.
-- **All logs and Terraform's state keep a key of AWS's.** Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
+- **Who reads a log needs the use of its key,** in their own permissions: of each key that the lines were written with. Nothing that rdk makes reads logs, so there is no `old_encryption_keys` for them.
+- **Terraform's state and all traces keep a key of AWS's.** X-Ray takes another only for a whole account and Region, which several projects can share. What you search for in CloudWatch Logs Insights is kept for a while too, and has a key of AWS's unless the account has another for that. Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
 
 **If the store has a key already, and you change or remove `encryption_key`,** put the old one in `old_encryption_keys` in the same change, such as
 `old_encryption_keys: [old-mail-key]`. Otherwise nothing that is connected can read what is from before. With an old key it can only read, and never
@@ -3552,6 +3569,8 @@ Once the key is on again, all works within some minutes. DynamoDB can go on sayi
 
 **Do not leave a key off for long.** After 7 days, AWS archives a table that cannot use its key. An event bus delivers nothing, while its events still expire.
 
+**Nobody can read a log while its key is off,** not even lines from before, if they have that key. AWS does not say what becomes of new lines in that time, so count on losing them.
+
 ### Move old files to the key
 
 A bucket that gets a key, or another one, uses it for new files only. To move the old ones too:
@@ -3576,8 +3595,8 @@ It cannot give a file one of AWS's keys again. If you remove `encryption_key`, c
 
 ### Delete a key
 
-1. Wherever `encryption_key` names it, remove that or name another key, and put this one in `old_encryption_keys`. Deploy.
-2. [Move the old files](#move-old-files-to-the-key) of its buckets. For a queue, and a table that sends events, wait 14 days. A table's backups need the key for as long as you may restore them.
+1. Wherever `encryption_key` names it, remove that or name another key, and put this one in `old_encryption_keys`. Deploy. A log has no such list, and only needs the first.
+2. [Move the old files](#move-old-files-to-the-key) of its buckets. For a queue, and a table that sends events, wait 14 days. A table's backups need the key for as long as you may restore them. For a log, wait until its old lines have expired, which takes its `keep_days`.
 3. Take it out of `old_encryption_keys`, set `deletion_protection: false` in the key's definition, and deploy.
 4. Remove the definition, and deploy again.
 
@@ -3770,8 +3789,10 @@ AWS service that sends data on by itself, if you set that up outside rdk. The fu
 
 **Encryption, TLS, logs and traces** are checked in the same way:
 
-- `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket, a user pool and a step function cannot name one yet. Logs and
-  Terraform's state always have a key of AWS's, and are no finding.
+- `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket, a user pool and a step function cannot name one yet.
+  Terraform's state always has a key of AWS's, and is no finding.
+  - **A log counts too.** Name a key [under `$logs`](#encrypt-with-a-key-of-your-own), or say that the log is of a lower classification.
+  - **Traces that are recorded are always a finding,** as they cannot have a key of yours. Name a `trace_policy` with `record: false`, or say that the traces are of a lower classification.
 - `tls_too_old` is for what accepts a version older than `minimum_tls`. As far as AWS says, everything that rdk makes needs TLS 1.2, but for a `cdn`
   with no domain name of its own, which accepts 1.0. AWS accepts 1.2 everywhere, so with `"1.3"` nearly everything is a finding.
 - `logs_kept_too_long` is for a log that is kept for longer than `maximum_log_retention_days`, whichever policy says so. Name a `log_policy`
@@ -3781,7 +3802,7 @@ AWS service that sends data on by itself, if you set that up outside rdk. The fu
 - AWS keeps what each step of a `standard` job got for 90 days. Nobody checks that.
 
 **A key can be kept to some classifications,** with `allowed_data_classifications: [protected]` in its definition. Anything else that names the key is then an error, and so is what has no
-classification. The list is exact: what can become `protected` is not in it. No level or exception changes that, so add the classification to the list. The key's tag has the
+classification. For the key of a log, the classification of the log counts. The list is exact: what can become `protected` is not in it. No level or exception changes that, so add the classification to the list. The key's tag has the
 list, with a `+` between the names, or `rdk:any` if there is none.
 
 One definition can have an exception, with a reason. For `outside_regions` it lists the Regions that it accepts, and any other is still an

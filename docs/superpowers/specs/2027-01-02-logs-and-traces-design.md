@@ -1,6 +1,6 @@
 # Settings for logs and traces
 
-**Status:** approved on 2 January 2027 (DD-90). Part 1 is built, and its live test is still to come. Part 2, your own key for logs, is not built: B52 in the [backlog](../../backlog.md) has it.
+**Status:** approved on 2 January 2027 (DD-90). Both parts are built, and their live tests are still to come. B52 in the [backlog](../../backlog.md) has what is left out.
 
 Every function has a connection to its logs and one to its traces, without saying so. A definition names `$logs` or `$traces` only to change something, and two new policies say what holds for the whole project.
 
@@ -198,3 +198,6 @@ Read on 1 January 2027. None of it was tried in an account.
 - **Every function's role gets a policy called `traces`.** It allows what the role could do already, or denies `xray:Put*`.
 - **What Go's `log` package writes counts as `info`,** as it has no level. So it isn't written at `warn` or above, and that includes the last words of `log.Fatal`.
 - **What is said of traces that nothing records is no error,** as one environment can record them and another not.
+- **The key of a log is only named on `$logs`,** and not in a `policy/logs`.
+- **One exception for `encryption_too_weak`** is for what a definition stores, its log and its traces together, as it is one finding.
+- **The function that collects a CDN's numbers** has no key, and is no finding.

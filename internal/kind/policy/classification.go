@@ -108,7 +108,7 @@ const (
 	TLSTooOld         = "tls_too_old"
 	LogsKeptTooLong   = "logs_kept_too_long"
 	TracesKeptTooLong = "traces_kept_too_long"
-	// EncryptionTooWeak is about what a definition stores, and not about its logs.
+	// EncryptionTooWeak is about what a definition stores, and about its log and its traces (DD-90).
 	EncryptionTooWeak = "encryption_too_weak"
 )
 
@@ -262,7 +262,7 @@ func classificationFields() []schema.Field {
 		{Name: MayBePublicField, Type: schema.BoolType, LessSafe: schema.NoneLessSafe,
 			Description: "Whether everyone may get this data, with no login. The default is false.", Example: "true"},
 		{Name: EncryptionField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{EncryptionAWSKey, EncryptionOwnKey},
-			Description: "The least encryption where this data is kept. " + EncryptionAWSKey + " is with a key of AWS's, which everything that rdk makes has. " + EncryptionOwnKey + " is with a key of the project's own, an encryption-key. Logs and Terraform's state do not count: they always have a key of AWS's.", Example: EncryptionOwnKey},
+			Description: "The least encryption where this data is kept. " + EncryptionAWSKey + " is with a key of AWS's, which everything that rdk makes has. " + EncryptionOwnKey + " is with a key of the project's own, an encryption-key. Logs count, and so do traces that are recorded, which always have a key of AWS's. Terraform's state does too, and does not count.", Example: EncryptionOwnKey},
 		{Name: MinimumTLSField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{schema.TLS12, schema.TLS13},
 			Description: "The oldest version of TLS with which this data may go anywhere, in quotes. With \"1.3\" nearly everything is a finding, as AWS accepts 1.2 too.", Example: `"1.2"`},
 		{Name: MaximumLogsField, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(3653),

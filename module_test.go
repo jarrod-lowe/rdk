@@ -600,10 +600,10 @@ var tableModuleTests = map[string]string{
   }`)),
 	"events-policy.tftest.hcl": applied(relayTest(`
     retries = { "events/a" = { keep_trying_minutes = 60 }, "other/b" = { keep_trying_minutes = 1440 } }
-    logs    = { keep_days = 7, classification = "internal" }
+    logs    = { keep_days = 7, classification = "internal", encryption_key_arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }
     alarm   = { unsent = 3, waiting_minutes = 60, behind_minutes = 1, relay_errors = 5, send = false }`, `
   assert {
-    condition     = aws_cloudwatch_log_group.relay[0].retention_in_days == 7 && aws_cloudwatch_log_group.relay[0].tags == tomap({ "rdk:classification" = "internal" })
+    condition     = aws_cloudwatch_log_group.relay[0].retention_in_days == 7 && aws_cloudwatch_log_group.relay[0].kms_key_id == var.logs.encryption_key_arn && aws_cloudwatch_log_group.relay[0].tags == tomap({ "rdk:classification" = "internal" })
     error_message = "the settings of the relay's log are not used"
   }
   assert {
@@ -877,11 +877,11 @@ run "quiet" {
     errors_alarm_name  = "demo-dev-api-errors"
     alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
     classification     = "protected"
-    logs               = { keep_days = 90, lowest_level = "warn", classification = "internal" }
+    logs               = { keep_days = 90, lowest_level = "warn", classification = "internal", encryption_key_arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }
     traces             = { record = false }
   }
   assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 90 && one(aws_lambda_function.this.logging_config).application_log_level == "WARN" && one(aws_lambda_function.this.logging_config).system_log_level == "INFO"
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 90 && aws_cloudwatch_log_group.this.kms_key_id == var.logs.encryption_key_arn && one(aws_lambda_function.this.logging_config).application_log_level == "WARN" && one(aws_lambda_function.this.logging_config).system_log_level == "INFO"
     error_message = "the log's settings are not used, or Lambda's own lines go too"
   }
   assert {
@@ -1588,7 +1588,7 @@ var httpAPITests = map[string]string{
   variables {
     requests_per_second = 7
     burst               = 9
-    logs                = { keep_days = 365, classification = "internal" }
+    logs                = { keep_days = 365, classification = "internal", encryption_key_arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }
     alarm               = { errors = 7, send = false }
   }`, `
   assert {
@@ -1596,7 +1596,7 @@ var httpAPITests = map[string]string{
     error_message = "the settings of the alarm are not used"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 7 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 9 && aws_cloudwatch_log_group.this.retention_in_days == 365 && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
+    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 7 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 9 && aws_cloudwatch_log_group.this.retention_in_days == 365 && aws_cloudwatch_log_group.this.kms_key_id == var.logs.encryption_key_arn && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
     error_message = "the settings are not used"
   }
 `),
@@ -1613,7 +1613,7 @@ var httpAPITests = map[string]string{
     error_message = "null turns the alarm off"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100 && aws_cloudwatch_log_group.this.retention_in_days == 30
+    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100 && aws_cloudwatch_log_group.this.retention_in_days == 30 && aws_cloudwatch_log_group.this.kms_key_id == null
     error_message = "null turns a limit off"
   }
 `),

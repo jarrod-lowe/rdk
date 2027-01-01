@@ -1325,18 +1325,21 @@ records are gone, Terraform needs the definition to delete them, and refuses a p
 
 ## Encryption keys
 
-Each is in AWS KMS. What names one with `encryption_key` encrypts its data with it. Everything else has a key of
-AWS's, and so do all logs and Terraform's state.
+Each is in AWS KMS. What names one with `encryption_key` encrypts its data with it, and what names one under
+`$logs` in its connections encrypts its log with it. Everything else has a key of AWS's, and so do all traces and
+Terraform's state.
 
 An administrator turns a key off in the KMS console, and can turn it on again. All that use it are then closed,
 after some minutes. A deployment leaves the switch as it is. Do not leave a key off for long: after 7 days AWS
-archives a table without its key, and an event bus delivers nothing, while its events still expire.
+archives a table without its key, and an event bus delivers nothing, while its events still expire. Nobody can read a
+log without its key, and AWS does not say what becomes of its new lines.
 
 A deployment cannot delete a key while it has deletion protection. To delete one, set `deletion_protection: false`
 and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which nobody can
 use it and an administrator can cancel. **After that, whatever it encrypted is lost for good, backups too.** rdk cannot
 see what still uses it: old files of a bucket keep their key, and what is connected can read them for as long as
-`old_encryption_keys` of the bucket names it. rdk's own README says how to move them to another key.
+`old_encryption_keys` of the bucket names it. rdk's own README says how to move them to another key. The lines of a log
+keep their key too, until they expire.
 
 ### mail-key Key
 
@@ -1895,6 +1898,7 @@ Values used by:
 - events (event-bus): `arn`, to encrypt its data with that key
 - jobs (queue): `arn`, to encrypt its data with that key
 - site-files (s3-bucket): `arn`, to encrypt its data with that key
+- tidy (lambda): `arn`, to encrypt its log with that key
 
 ### sign-ins (alarms)
 
@@ -1955,11 +1959,16 @@ Uses values of:
 Connects to:
 
 - `$logs`: the default policy
+  - Encrypted with: `shared-key`
 - `$traces`: the default policy
 
 Connected from:
 
 - nightly (schedule)
+
+Uses values of:
+
+- shared-key (encryption-key): `arn`, to encrypt its log with that key
 
 ### totals (stepfunction)
 
