@@ -439,7 +439,7 @@ run "before" {
   variables {` + oldKeys + `
   }
   assert {
-    condition     = length(aws_s3_bucket_server_side_encryption_configuration.this) == 0 && output.old_encryption_key_arns == var.old_encryption_keys
+    condition     = length(aws_s3_bucket_server_side_encryption_configuration.this) == 0 && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
     error_message = "an old key counts as the bucket's key"
   }
 }
@@ -546,7 +546,7 @@ var tableModuleTests = map[string]string{
     error_message = "the relay cannot read what is from before, or can do more with the old keys"
   }
   assert {
-    condition     = !one(aws_dynamodb_table.this.server_side_encryption).enabled && output.old_encryption_key_arns == var.old_encryption_keys
+    condition     = !one(aws_dynamodb_table.this.server_side_encryption).enabled && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
     error_message = "an old key counts as the table's key"
   }`)),
 	"events.tftest.hcl": applied(relayTest("", `
@@ -1802,7 +1802,7 @@ var queueModuleTests = map[string]string{
     error_message = "EventBridge, which only sends, can use an old key"
   }
   assert {
-    condition     = aws_sqs_queue.this.sqs_managed_sse_enabled && output.old_encryption_key_arns == var.old_encryption_keys
+    condition     = aws_sqs_queue.this.sqs_managed_sse_enabled && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
     error_message = "an old key counts as the queue's key"
   }`),
 	"key.tftest.hcl": queueTest(aFunction+someEvents+aKey+`
