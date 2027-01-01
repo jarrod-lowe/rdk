@@ -94,7 +94,7 @@ It is one JSON document, with a version number for its format:
 | `documents` | The API documents and the steps of step functions |
 | `checks` | The accept files, a project's own settings files for checks, and comments that switch off a rule |
 | `bypasses` | The same facts again, as a list of what is less safe than rdk's default, so that no receiver has to work that out |
-| `warnings` | The warnings that `rdk apply` gives about the project |
+| `warnings` | The warnings that `rdk apply` gives about the project, but for `pipeline-removed`, which is about what one apply changes |
 | `not_seen` | What rdk can't look into: custom Terraform, the project's hooks, and workflows of its own |
 
 Only these are left out:
