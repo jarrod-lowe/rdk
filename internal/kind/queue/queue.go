@@ -392,13 +392,18 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 	}
 	name, _ := attrs["name"].(string)
 	var out []schema.FunctionUse
-	for _, m := range methodsOf(attrs) {
+	// The function is told of the queue once, however many methods it has for it.
+	tells := len(`{"":{"name":"","waits_seconds":[]}}`) + 2*len(name)
+	for i, m := range methodsOf(attrs) {
+		if i > 0 {
+			tells = 0
+		}
 		out = append(out, schema.FunctionUse{
 			Function: f, Field: lambda.ConnectionField(f), MessageField: lambda.SettingField(f, messageField), Shared: true,
 			Unknown: diag.CodeConnectionTargetUnknown, Stated: diag.CodeQueueFunctionTypes,
 			Input: "SQSEvent", Output: "SQSEventResponse", Package: packageOf(f),
 			Message: m.message, Method: m.name,
-			Tells: outputForFunction, TellsBytes: len(`{"":{"name":"","waits_seconds":[]}}`) + 2*len(name),
+			Tells: outputForFunction, TellsBytes: tells,
 		})
 	}
 	return out

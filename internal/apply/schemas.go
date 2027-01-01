@@ -56,7 +56,7 @@ func withSchemas(defs []parse.Definition, set schemas.Set) ([]parse.Definition, 
 				if file == "" {
 					file = d.File
 				}
-				ds = append(ds, unknownSchema(set, file, use.Line, use.Field, use.Name)...)
+				ds = append(ds, notUsable(set, file, use.Line, use.Field, use.Name)...)
 			}
 		}
 		connections := slices.Clone(d.Connections)
@@ -71,6 +71,8 @@ func withSchemas(defs []parse.Definition, set schemas.Set) ([]parse.Definition, 
 				continue
 			}
 			at := fmt.Sprintf("connections.%s[%d]", c.Target, c.Entry)
+			c.Settings = emptyFilledIn(set, c.Settings)
+			connections[j].Settings = c.Settings
 			settings, err := parse.ValidateSettings(d.File, at, offered.Settings, c.Settings)
 			if err != nil {
 				continue // the resolver says so
@@ -89,7 +91,7 @@ func withSchemas(defs []parse.Definition, set schemas.Set) ([]parse.Definition, 
 			this := carried{d.File, at, names, settings}
 			var wrong []diag.Diagnostic
 			for n, name := range names {
-				wrong = append(wrong, unknownSchema(set, d.File, 0, fmt.Sprintf("%s.%s[%d]", at, schema.SchemasField, n), name)...)
+				wrong = append(wrong, notUsable(set, d.File, 0, fmt.Sprintf("%s.%s[%d]", at, schema.SchemasField, n), name)...)
 			}
 			if len(wrong) > 0 {
 				ds = append(ds, wrong...)
@@ -140,8 +142,30 @@ func withSchemas(defs []parse.Definition, set schemas.Set) ([]parse.Definition, 
 	return out, ds
 }
 
-// unknownSchema reports a name that no schema has.
-func unknownSchema(set schemas.Set, file string, line int, field, name string) []diag.Diagnostic {
+// emptyFilledIn is settings with the fixed values of its schema in an empty message or event, as a schema may need nothing
+// else from the author. An empty one with no fixed values is a mistake, which the check of the settings reports.
+func emptyFilledIn(set schemas.Set, settings map[string]any) map[string]any {
+	names, _ := settings[schema.SchemasField].([]any)
+	if len(names) != 1 {
+		return settings
+	}
+	name, _ := names[0].(string)
+	for _, field := range []string{offer.MessageSetting, events.ReshapeField} {
+		if m, ok := settings[field].(map[string]any); ok && len(m) == 0 {
+			settings = maps.Clone(settings)
+			settings[field] = set.FillIn(name, m)
+		}
+	}
+	return settings
+}
+
+// notUsable reports a name that no schema has, or one of a schema that can be null as a whole, which its Go type cannot say.
+func notUsable(set schemas.Set, file string, line int, field, name string) []diag.Diagnostic {
+	if set.CanBeNull(name) {
+		return []diag.Diagnostic{{Code: diag.CodeSchemaCanBeNull, File: file, At: line, Field: field,
+			Summary: fmt.Sprintf("the schema %q (%s) can be null as a whole, and what is sent here cannot", name, set.File(name)),
+			Hint:    "take null out of the schema, and say it in each field that can be null: anyOf: [{ $ref: " + name + ".yaml }, { type: 'null' }]"}}
+	}
 	if set.Has(name) {
 		return nil
 	}

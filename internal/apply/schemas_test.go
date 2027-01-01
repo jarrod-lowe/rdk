@@ -91,6 +91,28 @@ func TestSchemasOnOneSide(t *testing.T) {
 	}
 }
 
+// A schema can have fixed values only, and then there is nothing to write.
+func TestAMessageOfFixedValuesOnly(t *testing.T) {
+	fixed := func(task string) string {
+		return "description: A job\ntype: object\nrequired: [task]\nproperties:\n  task: { const: " + task + " }\n"
+	}
+	m := repoOf(t, schemaFiles(map[string]string{
+		"schemas/sweep.yaml":        fixed("sweep"),
+		"schemas/order-placed.yaml": fixed("order-placed"),
+		"rdk/daily.yaml":            scheduleYAML("daily", atHalfPast, "jobs: [{ schemas: [sweep], message: {} }]"),
+		"rdk/table.yaml":            tableSending("schemas: [order-placed], reshape: {}"),
+	}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(moduleInputs(t, m.ReadFile, "daily")["inputs"]); got != `map[jobs:{"task":"sweep"}]` {
+		t.Error(got)
+	}
+	if b, err := m.ReadFile("rdk-managed/table-relay/tables/table.json"); err != nil || !strings.Contains(string(b), "order-placed") {
+		t.Errorf("%v: %s", err, b)
+	}
+}
+
 func TestMistakesWithSchemas(t *testing.T) {
 	daily := func(settings string) map[string]string {
 		return map[string]string{"rdk/daily.yaml": scheduleYAML("daily", atHalfPast, "jobs: [{ "+settings+" }]")}
@@ -107,6 +129,7 @@ func TestMistakesWithSchemas(t *testing.T) {
 		"none in the list":            {daily("schemas: [], message: { id: a }"), "", "daily.yaml", "connections.jobs[0].schemas", "", ""},
 		"one without a list":          {daily("schemas: sweep, message: { id: a }"), "", "daily.yaml", "connections.jobs[0].schemas", "", ""},
 		"a field is missing":          {daily("schemas: [sweep], message: { due: \"${due_at}\" }"), diag.CodeSchemaMismatch, "daily.yaml", "connections.jobs[0].message.id", `the schedule "daily" sends what does not fit the schema "sweep" (schemas/sweep.yaml)`, "add"},
+		"empty, with nothing fixed":   {daily("schemas: [plain], message: {}"), diag.CodeFieldNotObject, "daily.yaml", "connections.jobs[0].message", "something in it", ""},
 		"a field too many":            {daily("schemas: [sweep], message: { id: a, tasks: b }"), diag.CodeSchemaMismatch, "daily.yaml", "connections.jobs[0].message.tasks", "no such field", `"task"`},
 		"another fixed value":         {daily("schemas: [sweep], message: { id: a, task: index }"), diag.CodeSchemaMismatch, "daily.yaml", "connections.jobs[0].message.task", "sweep", ""},
 		"no time":                     {daily("schemas: [sweep], message: { id: a, due: \"at ${due_at}\" }"), diag.CodeSchemaMismatch, "daily.yaml", "connections.jobs[0].message.due", "date-time", ""},
@@ -124,6 +147,7 @@ func TestMistakesWithSchemas(t *testing.T) {
 		"a schema as the message":     {map[string]string{"rdk/jobs.yaml": queueWith("jobs", "worker", "message: { schema: index }")}, diag.CodeBadTypeRef, "jobs.yaml", "connections.worker[0].message", "schemas", ""},
 		"the same method": {map[string]string{"rdk/more.yaml": queueWith("jobs-index", "worker", "schemas: [index]")},
 			diag.CodeQueueMethodClash, "", "name", "JobsIndex", "rename"},
+		"a schema that can be null":    {map[string]string{"schemas/index.yaml": "description: A job\ntype: [object, 'null']\nproperties: { id: { type: string } }\n"}, diag.CodeSchemaCanBeNull, "jobs.yaml", "connections.worker[0].schemas[0]", "index", "anyOf"},
 		"a function's input":           {map[string]string{"rdk/note.yaml": behindAnAPI("note") + "input: { schema: note }\noutput: { aws: S3Event }\n"}, diag.CodeSchemaUnknown, "note.yaml", "input", "note", ""},
 		"the input of a queue's":       {map[string]string{"rdk/worker.yaml": behindAnAPI("worker") + "input: { schema: index }\n"}, diag.CodeQueueFunctionTypes, "worker.yaml", "input", "", "remove input"},
 		"a broken schema":              {map[string]string{"schemas/index.yaml": "type: string\n"}, diag.CodeSchemaInvalid, "schemas/index.yaml", "", "description", ""},
