@@ -35,6 +35,8 @@ type Kind struct {
 	name, about string
 	// The blocks that the kind it is about has settings for.
 	blocks []schema.Field
+	// Of those, the settings that hold for the whole project: their values are by type of environment, with no names.
+	forAll []string
 }
 
 // New returns the kind of policy with a name, for resources of the given kind.
@@ -59,6 +61,11 @@ func New(name string, about schema.Kind) Kind {
 		k.blocks = append(k.blocks, schema.Field{Name: "defaults", Type: schema.ObjectType, Fields: defaults,
 			Description: "What each " + about.Name + " gets for a setting that its definition leaves out. A type of environment with no value gets rdk's own default.",
 			Example:     example})
+	}
+	for _, f := range about.ForAll {
+		block, _ := byType([]schema.Field{f}, false, func(schema.Field) bool { return true })
+		block[0].Description = f.Description + " " + block[0].Description
+		k.blocks, k.forAll = append(k.blocks, block[0]), append(k.forAll, f.Name)
 	}
 	return k
 }
@@ -134,10 +141,7 @@ func (k Kind) validate(attrs map[string]any) *schema.FieldError {
 	defaults, _ := attrs["defaults"].(map[string]any)
 	for _, setting := range slices.Sorted(maps.Keys(defaults)) {
 		if values, _ := defaults[setting].(map[string]any); len(values) == 0 {
-			field := "defaults." + setting
-			return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
-				Summary: fmt.Sprintf("%q has no value", field),
-				Hint:    "add one for " + Default + " or for a type of environment, or remove the setting"}
+			return noValue("defaults." + setting)
 		}
 	}
 	var names []string
@@ -146,6 +150,12 @@ func (k Kind) validate(attrs map[string]any) *schema.FieldError {
 		entries, _ := attrs[b.Name].(map[string]any)
 		says = says || len(entries) > 0
 		names = append(names, b.Name)
+		if slices.Contains(k.forAll, b.Name) {
+			if _, given := attrs[b.Name]; given && len(entries) == 0 {
+				return noValue(b.Name)
+			}
+			continue
+		}
 		if b.Type != schema.MapType || slices.ContainsFunc(b.Item.Fields, func(f schema.Field) bool { return f.Required }) {
 			continue // parse has refused an entry without what it needs
 		}
@@ -169,6 +179,13 @@ func (k Kind) validate(attrs map[string]any) *schema.FieldError {
 	return &schema.FieldError{Code: diag.CodeMissingField, Field: names[0],
 		Summary: "the policy has no " + none + ", so it says nothing",
 		Hint:    "add one, for example " + names[0] + ": " + k.blocks[0].Example}
+}
+
+// noValue is the error for a setting that is there with no value for any type of environment.
+func noValue(field string) *schema.FieldError {
+	return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
+		Summary: fmt.Sprintf("%q has no value", field),
+		Hint:    "add one for " + Default + " or for a type of environment, or remove the setting"}
 }
 
 // Example is a block of sizes to copy, for a hint. Only a function has a size today.

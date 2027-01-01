@@ -49,7 +49,7 @@ mock_provider "aws" {
 variables {
   name               = "demo-dev-close"
   description        = "Closes, for good!"
-  function_arns      = { erase = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-erase", ask = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-ask" }
+  function_arns      = { erase = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-erase:live", ask = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-ask:live" }
   definition = {
     StartAt = "Ask"
     States = {
@@ -112,7 +112,7 @@ var stepFunctionModuleTests = map[string]string{
     error_message = "something besides this step function can use the role"
   }
   assert {
-    condition     = one(data.aws_iam_policy_document.steps.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.steps.statement).resources == toset(values(var.function_arns))
+    condition     = one(data.aws_iam_policy_document.steps.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.steps.statement).resources == toset(flatten([for arn in values(var.function_arns) : [arn, trimsuffix(arn, ":live")]]))
     error_message = "the steps may do something else than call their functions"
   }
   assert {
@@ -304,7 +304,7 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 	const (
 		module = `"module":{"job":{"source": "./stepfunction", "name": "demo-dev-close", "description": "Closes",
 "role_name": "demo-dev-close", "role_path": "/rdk/demo/dev/", "role_boundary_name": "demo-dev-rdk-boundary", "failed_alarm_name": "demo-dev-close-failed", "log_group_name": "/demo/dev/close",
-"function_arns": {"erase": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-erase"}`
+"function_arns": {"erase": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-erase:live"}`
 		steps = `, "definition": {"StartAt": "Erase", "States": {"Erase": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Comment": "$${x} & %%{y}", "Retry": "@rdk-retry@erase@", "End": true}}}`
 	)
 	other := strings.Replace(steps, "%%{y}", "z", 1)

@@ -123,10 +123,15 @@ func routesAndStage(t *testing.T) map[string]string {
 		}
 		files[name] = string(b)
 	}
-	routes, rest, found := strings.Cut(files["main.tf"], "# This API may call the function")
+	const waits = "  depends_on = [aws_lambda_permission.live]\n"
+	whole := strings.Replace(files["main.tf"], waits, "", 1)
+	if whole == files["main.tf"] {
+		t.Fatal("no integration waits for the permission to call its function")
+	}
+	routes, rest, found := strings.Cut(whole, "# This API may call the function")
 	stage := regexp.MustCompile(`(?ms)^resource "aws_apigatewayv2_stage" "this" \{.*?^\}\n`).FindString(rest)
 	withoutLog := regexp.MustCompile(`(?ms)^  access_log_settings \{.*?^  \}\n`).ReplaceAllString(stage, "")
-	alone := strings.Replace(withoutLog, ", aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]", "]", 1)
+	alone := strings.Replace(withoutLog, ", aws_lambda_permission.live, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]", "]", 1)
 	if !found || withoutLog == stage || alone == withoutLog {
 		t.Fatalf("the module's routes or its stage are not as they were:\n%s", stage)
 	}

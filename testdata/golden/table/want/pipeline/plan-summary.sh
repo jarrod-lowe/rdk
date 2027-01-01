@@ -54,7 +54,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections", "aws_iam_role_policy.delivery", "aws_iam_role_policy.handle",
     "aws_iam_role_policy.numbers", "aws_iam_role_policy.regions", "aws_iam_role_policy.relay", "aws_iam_role_policy.start", "aws_iam_role_policy.steps", "aws_iam_role_policy_attachment.basic_execution",
     "aws_iam_role_policy_attachment.xray", "aws_kms_alias.this", "aws_kms_key.this", "aws_kms_key_policy.this",
-    "aws_lambda_event_source_mapping.stream", "aws_lambda_event_source_mapping.this", "aws_lambda_event_source_mapping.waiting", "aws_lambda_function.relay",
+    "aws_lambda_alias.live", "aws_lambda_event_source_mapping.stream", "aws_lambda_event_source_mapping.this", "aws_lambda_event_source_mapping.waiting", "aws_lambda_function.relay",
     "aws_lambda_function.this", "aws_lambda_permission.alarms", "aws_pricingplanmanager_subscription.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
     "aws_s3_bucket_cors_configuration.this", "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_object_lock_configuration.this",
     "aws_s3_bucket_policy.this", "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_server_side_encryption_configuration.this", "aws_s3_bucket_versioning.this", "aws_s3vectors_vector_bucket.this",

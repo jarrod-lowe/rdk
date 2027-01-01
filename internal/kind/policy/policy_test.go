@@ -199,3 +199,22 @@ func TestASettingThatDoesNotAlwaysCount(t *testing.T) {
 		t.Errorf("%+v", block.Item.Fields)
 	}
 }
+
+// A setting for the whole project is at the top, by type of environment, with the kind's own rules for its values.
+func TestASettingForTheWholeProject(t *testing.T) {
+	least := 2
+	k := New("policy/function", schema.Kind{Name: "function", ForAll: []schema.Field{{Name: "kept", Type: schema.IntType, Min: &least, RdkDefault: 10, Example: "10", Description: "How many."}}}).Schema()
+	kept, ok := k.Field("kept")
+	if !ok || kept.Type != schema.MapType || kept.Required || kept.Item.Type != schema.IntType || *kept.Item.Min != 2 || kept.Item.RdkDefault != nil || !strings.HasPrefix(kept.Description, "How many. ") {
+		t.Fatalf("%+v", kept)
+	}
+	if fe := k.Validate(map[string]any{"kept": map[string]any{"prod": 20}}); fe != nil {
+		t.Errorf("%+v", fe)
+	}
+	if fe := k.Validate(map[string]any{"kept": map[string]any{}}); fe == nil || fe.Code != diag.CodeMissingField || fe.Field != "kept" {
+		t.Errorf("no value: %+v", fe)
+	}
+	if fe := k.Validate(map[string]any{}); fe == nil || !strings.Contains(fe.Summary, "no kept") {
+		t.Errorf("nothing: %+v", fe)
+	}
+}

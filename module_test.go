@@ -782,6 +782,9 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws-cn:iam::123456789012:role/teams/dev/demo-dev-api" }
   }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-api", version = "7" }
+  }
 }
 
 run "role" {
@@ -814,6 +817,14 @@ run "role" {
   assert {
     condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod" })
     error_message = "the function does not know its environment"
+  }
+  assert {
+    condition     = aws_lambda_function.this.publish && aws_lambda_alias.live.name == "live" && aws_lambda_alias.live.function_name == "demo-dev-api" && aws_lambda_alias.live.function_version == "7"
+    error_message = "live is not the function's newest version"
+  }
+  assert {
+    condition     = output.function_arn == "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-api:live" && output.arn_by_name == output.function_arn && output.function_name == "demo-dev-api"
+    error_message = "what calls the function does not get live"
   }
   assert {
     condition     = output.log_group_name == "/demo/dev/api"
@@ -1269,7 +1280,7 @@ variables {
   errors_alarm_name = "demo-dev-core-errors"
   alarm_topic       = "arn:aws:sns:ap-southeast-2:123456789012:on-call"
 
-  functions      = { mail = "arn:aws:lambda:ap-southeast-2:123456789012:function:mail", old = "arn:aws:lambda:ap-southeast-2:123456789012:function:old" }
+  functions      = { mail = "arn:aws:lambda:ap-southeast-2:123456789012:function:mail:live", old = "arn:aws:lambda:ap-southeast-2:123456789012:function:old:live" }
   routes = {
     "GET /threads"      = { function = "mail", authorization = "AWS_IAM" }
     "GET /threads/{id}" = { function = "mail", authorization = "AWS_IAM" }
@@ -1394,12 +1405,12 @@ var httpAPITests = map[string]string{
     error_message = "a route is not the call's"
   }
   assert {
-    condition     = length(aws_apigatewayv2_integration.this) == 2 && aws_apigatewayv2_integration.this["old"].integration_uri == "arn:aws:lambda:ap-southeast-2:123456789012:function:old" && aws_apigatewayv2_integration.this["old"].payload_format_version == "2.0"
+    condition     = length(aws_apigatewayv2_integration.this) == 2 && aws_apigatewayv2_integration.this["old"].integration_uri == "arn:aws:lambda:ap-southeast-2:123456789012:function:old:live" && aws_apigatewayv2_integration.this["old"].payload_format_version == "2.0"
     error_message = "there is not one integration for each function"
   }
   assert {
-    condition     = length(aws_lambda_permission.this) == 2 && alltrue([for p in aws_lambda_permission.this : p.principal == "apigateway.amazonaws.com" && p.source_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij/*" && p.action == "lambda:InvokeFunction"])
-    error_message = "another API could call a function"
+    condition     = length(aws_lambda_permission.this) == 2 && length(aws_lambda_permission.live) == 2 && alltrue([for p in concat(values(aws_lambda_permission.this), values(aws_lambda_permission.live)) : p.principal == "apigateway.amazonaws.com" && p.source_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij/*" && p.action == "lambda:InvokeFunction"]) && alltrue([for k, arn in var.functions : aws_lambda_permission.live[k].function_name == trimsuffix(arn, ":live") && aws_lambda_permission.live[k].qualifier == "live" && aws_lambda_permission.this[k].function_name == trimsuffix(arn, ":live") && aws_lambda_permission.this[k].qualifier == null])
+    error_message = "another API could call a function, or this one may not call live and the function itself"
   }
   assert {
     condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100
@@ -1758,7 +1769,7 @@ run "queue" {
 }
 
 const aFunction = `
-    function_arn             = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-worker"
+    function_arn             = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-worker:live"
     function_role_name       = "demo-dev-worker"
     function_timeout_seconds = 60`
 
@@ -2165,7 +2176,7 @@ variables {
   pool_id            = "cn-north-1_pool"
   issuer             = "https://issuer.example.com/pool"
   scope              = "demo/api"
-  function_arn       = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-may-listen"
+  function_arn       = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-may-listen:live"
   role_name          = "demo-dev-live-role"
   role_path          = "/rdk/demo/dev/"
   role_boundary_name = "demo-dev-boundary"
@@ -2215,7 +2226,7 @@ var liveUpdatesModuleTests = map[string]string{
     error_message = "the role is not in the environment's path, with its boundary"
   }
   assert {
-    condition     = one(one(data.aws_iam_policy_document.assume_role.statement).principals).identifiers == toset(["appsync.amazonaws.com"]) && one(data.aws_iam_policy_document.call.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.call.statement).resources == toset([var.function_arn])
+    condition     = one(one(data.aws_iam_policy_document.assume_role.statement).principals).identifiers == toset(["appsync.amazonaws.com"]) && one(data.aws_iam_policy_document.call.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.call.statement).resources == toset([var.function_arn, "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-may-listen"])
     error_message = "the role is for something else"
   }
   assert {

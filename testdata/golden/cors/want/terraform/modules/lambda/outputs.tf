@@ -1,6 +1,8 @@
+# Of the alias and not of the function, and made of the two so that a plan knows it when a function that is there
+# gets its first version. What uses it waits for the alias.
 output "function_arn" {
-  value       = aws_lambda_function.this.arn
-  description = "Function ARN."
+  value       = "${aws_lambda_function.this.arn}:${aws_lambda_alias.live.name}"
+  description = "ARN with which to call the function: that of its newest version, by the name live."
 }
 
 output "function_name" {
@@ -57,8 +59,9 @@ output "dashboard" {
 }
 
 # From variables only, and so known before the function is there: what names the function in something that
-# AWS checks in a plan uses this. function_arn is for all else, as only that one waits for the function.
+# AWS checks in a plan uses this. So live is a word here, and not the alias's name. function_arn is for all else, as
+# only that one waits for the function and its alias.
 output "arn_by_name" {
-  value       = join(":", ["arn", data.aws_partition.current.partition, "lambda", data.aws_region.current.region, data.aws_caller_identity.current.account_id, "function", var.name])
-  description = "Function ARN, known before the function is there."
+  value       = join(":", ["arn", data.aws_partition.current.partition, "lambda", data.aws_region.current.region, data.aws_caller_identity.current.account_id, "function", var.name, "live"])
+  description = "What function_arn is, known before the function is there."
 }

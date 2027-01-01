@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,8 +23,10 @@ import (
 type fakeFunctions struct {
 	mu        sync.Mutex
 	functions map[string]map[string]any
-	calls     []string // each change, and the variables that it left
-	other     []string // requests it does not know
+	published map[string][]map[string]any // the versions of each function, the oldest first
+	live      map[string]map[string]any   // the alias of each function, which is its only one
+	calls     []string                    // each change, and the variables that it left
+	other     []string                    // requests it does not know
 }
 
 // seen returns the changes and the unknown requests so far.
@@ -47,7 +51,12 @@ func (f *fakeFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for len(parts) < 4 {
 		parts = append(parts, "")
 	}
-	name, what := parts[2], parts[3]
+	// A name or an ARN, which can have a version at its end.
+	name, qualifier, _ := strings.Cut(strings.TrimPrefix(parts[2], fakeFunctionARN), ":")
+	if qualifier == "" {
+		qualifier = r.URL.Query().Get("Qualifier")
+	}
+	what := parts[3]
 	var in map[string]any
 	if body, _ := io.ReadAll(r.Body); len(body) > 0 {
 		if err := json.Unmarshal(body, &in); err != nil {
@@ -61,12 +70,21 @@ func (f *fakeFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		arn := "arn:aws:lambda:ap-southeast-2:123456789012:function:" + name
 		f.functions[name] = map[string]any{"FunctionArn": arn, "Version": "$LATEST", "State": "Active", "LastUpdateStatus": "Successful",
 			"LastModified": "2026-01-01T00:00:00.000+0000", "PackageType": "Zip", "CodeSha256": "x"}
+		publish := in["Publish"] == true
+		delete(in, "Publish")
 		f.change("create", name, in)
+		answer := f.functions[name]
+		if publish {
+			answer = f.publish(name)
+		}
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(f.functions[name])
+		_ = json.NewEncoder(w).Encode(answer)
 		return
 	}
 	function, ok := f.functions[name]
+	if n, err := strconv.Atoi(qualifier); err == nil && n > 0 && n <= len(f.published[name]) {
+		function = f.published[name][n-1]
+	}
 	switch {
 	case !ok:
 		w.Header().Set("X-Amzn-Errortype", "ResourceNotFoundException")
@@ -77,7 +95,18 @@ func (f *fakeFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && what == "configuration":
 		_ = json.NewEncoder(w).Encode(function)
 	case r.Method == http.MethodGet && what == "versions":
-		_ = json.NewEncoder(w).Encode(map[string]any{"Versions": []any{function}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"Versions": append([]map[string]any{function}, f.published[name]...)})
+	case r.Method == http.MethodPost && what == "versions":
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(f.publish(name))
+	case r.Method == http.MethodPost && what == "aliases", r.Method == http.MethodPut && what == "aliases":
+		if f.live == nil {
+			f.live = map[string]map[string]any{}
+		}
+		f.live[name] = map[string]any{"Name": "live", "AliasArn": fmt.Sprint(function["FunctionArn"], ":live"), "FunctionVersion": in["FunctionVersion"], "Description": in["Description"]}
+		_ = json.NewEncoder(w).Encode(f.live[name])
+	case r.Method == http.MethodGet && what == "aliases" && f.live[name] != nil:
+		_ = json.NewEncoder(w).Encode(f.live[name])
 	case r.Method == http.MethodGet && what == "code-signing-config":
 		_ = json.NewEncoder(w).Encode(map[string]string{"FunctionName": name})
 	case r.Method == http.MethodPut && what == "configuration":
@@ -90,6 +119,18 @@ func (f *fakeFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.other = append(f.other, r.Method+" "+r.URL.Path)
 		w.WriteHeader(http.StatusBadRequest)
 	}
+}
+
+// publish makes a version of what the function is now.
+func (f *fakeFunctions) publish(name string) map[string]any {
+	version := maps.Clone(f.functions[name])
+	version["Version"] = strconv.Itoa(len(f.published[name]) + 1)
+	version["FunctionArn"] = fmt.Sprint(version["FunctionArn"], ":", version["Version"])
+	if f.published == nil {
+		f.published = map[string][]map[string]any{}
+	}
+	f.published[name] = append(f.published[name], version)
+	return version
 }
 
 // change applies in to a function. Lambda leaves what a request does not name.

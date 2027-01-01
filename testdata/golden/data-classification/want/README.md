@@ -1182,7 +1182,7 @@ terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfback
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
 plans=$(mktemp -d)
-terraform plan "-out=$plans/plan" "-var-file=environments/$env.tfvars.json" "-var-file=$vars" &&
+../pipeline/versions.sh "$env" --publish && terraform plan "-out=$plans/plan" "-var-file=environments/$env.tfvars.json" "-var-file=$vars" &&
   terraform show -json "$plans/plan" >"$plans/plan.json" &&
   ../pipeline/check-dashboards.sh "$env" "$plans/plan.json" && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 rm -r -- "$plans"
@@ -1191,6 +1191,9 @@ rm -r -- "$plans"
 `check-dashboards.sh` stops if AWS already has a dashboard of the name that Terraform would make, as
 Terraform would replace it. The plan is made for that check, and can hold sensitive values, so it is
 deleted at the end. Terraform then makes another, and asks before it applies that one.
+
+`versions.sh` makes the version of a function that an earlier deployment left out, if it stopped
+halfway. It is before the plan, as Terraform has to see the version. Nothing is made otherwise.
 
 When it is done, go back to where you were:
 
@@ -1204,6 +1207,13 @@ replace, so run it after an apply that failed too:
 
 ```sh
 "$(git rev-parse --show-toplevel)/rdk-managed/pipeline/replace-secrets.sh" "$env"
+```
+
+Then delete the old versions of your functions, as the pipeline does, or leave that to its next
+deployment:
+
+```sh
+"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh" "$env"
 ```
 
 ## AI models
@@ -1417,14 +1427,14 @@ Each message then gets all its tries again. rdk's own roles can do neither.
 
 An administrator can also stop a queue, so that its messages wait, with AWS's own switch on its trigger:
 
-1. In the Lambda console, open the function, then **Configuration** and **Triggers**.
+1. In the Lambda console, open the function, then its alias `live`, then **Configuration** and **Triggers**.
 2. Choose the trigger with the queue's name, and **Edit**.
 3. Switch it off, and save. To start the queue, switch it on again there.
 
 Or with the AWS CLI. The first command shows the trigger's ID, and `--enabled` starts the queue again:
 
 ```sh
-aws lambda list-event-source-mappings --function-name <the function's name> --event-source-arn <the queue's ARN>
+aws lambda list-event-source-mappings --event-source-arn <the queue's ARN>
 aws lambda update-event-source-mapping --uuid <the trigger's ID> --no-enabled
 ```
 

@@ -36,6 +36,7 @@
   "aws_kms_alias": "cannot have tags",
   "aws_kms_key": "classification_tag",
   "aws_kms_key_policy": "cannot have tags",
+  "aws_lambda_alias": "cannot have tags",
   "aws_lambda_event_source_mapping": "classification_tag",
   "aws_lambda_function": "classification_tag",
   "aws_lambda_permission": "cannot have tags",

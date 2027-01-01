@@ -141,6 +141,10 @@ resource "aws_lambda_function" "this" {
     mode = "Active"
   }
 
+  # Each change makes a numbered version, which never changes again (DD-83). Terraform never deletes one while the
+  # function is there: the pipeline does (versions.sh). When the function goes, all its versions go with it.
+  publish = true
+
   # Never empty, and never left out, as rdk's own two are always there. The provider hides
   # a change from no variables to some if any of them is not known until the apply, as when
   # what a connection leads to is new. The first variables were then not set, though the
@@ -164,7 +168,16 @@ resource "aws_lambda_function" "this" {
   ]
 }
 
-# What AWS counts as an error: the function crashed, ran out of time or returned an error to AWS.
+# What everything that calls the function calls (DD-83). AWS changes the function's settings and its code in two steps,
+# and nobody gets what is between them: this moves once the new version is complete.
+resource "aws_lambda_alias" "live" {
+  name             = "live"
+  description      = "What calls this function calls: the newest version."
+  function_name    = aws_lambda_function.this.function_name
+  function_version = aws_lambda_function.this.version
+}
+
+# What AWS counts as an error, in any version: the function crashed, ran out of time or returned an error to AWS.
 # An error of the user's code behind an API or a queue is none, as rdk's code answers it. The
 # API's alarm, or the queue's, is about that.
 resource "aws_cloudwatch_metric_alarm" "errors" {

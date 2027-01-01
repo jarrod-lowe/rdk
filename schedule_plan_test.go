@@ -47,7 +47,7 @@ variables {
   description        = "Sweeps, at night!"
   expression         = "cron(30 3 * * ? *)"
   time_zone          = "Pacific/Auckland"
-  function_arns      = { nightly = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-nightly" }
+  function_arns      = { nightly = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-nightly:live" }
   queue_arns         = { jobs = "arn:aws-cn:sqs:cn-north-1:123456789012:demo-dev-jobs" }
   inputs             = { nightly = "{\"due_at\":\"<aws.scheduler.scheduled-time>\"}", jobs = "{\"task\":\"$${x}\"}" }
   schedule_names     = { nightly = "demo-dev-sweep-nightly", jobs = "demo-dev-sweep-jobs" }
@@ -98,7 +98,7 @@ var scheduleModuleTests = map[string]string{
     error_message = "something besides this group can use the role"
   }
   assert {
-    condition     = { for s in data.aws_iam_policy_document.start.statement : one(s.actions) => one(s.resources) } == { "lambda:InvokeFunction" = var.function_arns.nightly, "sqs:SendMessage" = var.queue_arns.jobs }
+    condition     = { for s in data.aws_iam_policy_document.start.statement : one(s.actions) => s.resources } == { "lambda:InvokeFunction" = toset([var.function_arns.nightly, trimsuffix(var.function_arns.nightly, ":live")]), "sqs:SendMessage" = toset([var.queue_arns.jobs]) }
     error_message = "the role may do something else"
   }
   assert {
@@ -367,7 +367,8 @@ func TestAScheduleThroughItsChanges(t *testing.T) {
 "inputs": {"nightly": "{\"due_at\":\"<aws.scheduler.scheduled-time>\"}", "jobs": "{\"at\":\"<aws.scheduler.scheduled-time>\",\"cost\":\"$${x} & %%{y}\"}"}, `
 		three    = `"expression": "cron(30 3 * * ? *)", "time_zone": "Pacific/Auckland", `
 		four     = `"expression": "cron(0 4 * * ? *)", "time_zone": "Pacific/Auckland", `
-		function = `"function_arns": {"nightly": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-nightly"}`
+		bare     = `"function_arns": {"nightly": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-nightly"}`
+		function = `"function_arns": {"nightly": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-nightly:live"}`
 		queue    = `"queue_arns": {"jobs": "arn:aws:sqs:ap-southeast-2:123456789012:demo-dev-jobs"}`
 	)
 	for i, s := range []struct {
@@ -376,7 +377,9 @@ func TestAScheduleThroughItsChanges(t *testing.T) {
 		summary      string
 	}{
 		{"new", sweep + three + queue + `}},`, []string{"CreateRole", "CreateSchedule demo-dev-sweep-jobs", "CreateScheduleGroup demo-dev-sweep", "PutMetricAlarm", "PutRolePolicy"}, "5 added, 0 changed, 0 destroyed"},
-		{"a function too", sweep + three + queue + `, ` + function + `}},`, []string{"CreateSchedule demo-dev-sweep-nightly", "PutRolePolicy"}, "1 added, 1 changed, 0 destroyed"},
+		{"a function too", sweep + three + queue + `, ` + bare + `}},`, []string{"CreateSchedule demo-dev-sweep-nightly", "PutRolePolicy"}, "1 added, 1 changed, 0 destroyed"},
+		// It has live as well, before its schedule asks for that.
+		{"the function gets versions", sweep + three + queue + `, ` + function + `}},`, []string{"PutRolePolicy", "UpdateSchedule demo-dev-sweep-nightly"}, "0 added, 2 changed, 0 destroyed"},
 		{"another time", sweep + four + queue + `, ` + function + `}},`, []string{"UpdateSchedule demo-dev-sweep-jobs", "UpdateSchedule demo-dev-sweep-nightly"}, "0 added, 2 changed, 0 destroyed"},
 		{"switched off", sweep + four + queue + `, ` + function + `, "enabled": false}},`, []string{"UpdateSchedule demo-dev-sweep-jobs", "UpdateSchedule demo-dev-sweep-nightly"}, "0 added, 2 changed, 0 destroyed"},
 		{"no function again", sweep + four + queue + `, "enabled": false}},`, []string{"DeleteSchedule demo-dev-sweep-nightly", "PutRolePolicy"}, "0 added, 1 changed, 1 destroyed"},

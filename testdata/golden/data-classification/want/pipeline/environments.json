@@ -15,7 +15,8 @@
       "role_boundary": "demo-dev-rdk-boundary",
       "parameter_path": "/demo/dev/",
       "published_path": "/published/dev/",
-      "project_published_path": "/published/dev/demo/"
+      "project_published_path": "/published/dev/demo/",
+      "versions_kept": 10
     }
   ],
   "all": [
@@ -33,6 +34,15 @@
   ],
   "test_login_pools": [
     "people"
+  ],
+  "functions": [
+    "api",
+    "ask",
+    "count",
+    "may-listen",
+    "resize",
+    "tidy",
+    "worker"
   ],
   "secrets": [
     "web-key"
