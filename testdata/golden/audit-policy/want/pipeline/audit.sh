@@ -286,8 +286,12 @@ is_result() {
   [ "$status" = 403 ] || jq -e '.messages == null or (.messages | type == "array")' "$work/body" >/dev/null 2>&1
 }
 
-# decide asks for the result until there is one. status is then 200 or 403.
+# decide asks for the result until there is one. status is then 200 or 403. The answer to the report says when
+# to ask first.
 decide() {
+  cause="it is still deciding"
+  pauses=(2 5 10)
+  pause || return 1
   while true; do
     ask "$result_url"
     case $status in

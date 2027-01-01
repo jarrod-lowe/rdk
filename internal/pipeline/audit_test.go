@@ -338,7 +338,7 @@ func TestAnAuditThatAllows(t *testing.T) {
 	if len(tokens) != 3 {
 		t.Errorf("a token was used twice: %v", tokens)
 	}
-	if s.sleeps() != "2" {
+	if s.sleeps() != "2 5" {
 		t.Errorf("waited %s", s.sleeps())
 	}
 	var sent map[string]any
@@ -436,8 +436,8 @@ func TestWhenAnAuditGivesNoDecision(t *testing.T) {
 				if asking {
 					submit, result, says, sent = []answer{taken}, []answer{c.answer}, c.asks, 2
 				}
-				if c.again { // 2, 7, 17, 37, 57, 77, 97 and 117 seconds after the first
-					sent += 8
+				if c.again { // the first, and 2, 7, 17, 37, 57, 77, 97 and 117 seconds after it
+					sent = 9
 					says += ". The 120 seconds of wait_seconds in the policy are over"
 				}
 				code, out := s.asked(r, submit, result, "prod", "before_deployment")
@@ -468,7 +468,7 @@ func TestAnAuditThatIsBusyAtFirst(t *testing.T) {
 		return answer{status: status, headers: map[string]string{"Retry-After": seconds, "Location": "/rdk/results/1"}}
 	}
 	code, out := s.asked(r, []answer{after(503, "7"), {status: 429}, after(202, "")}, []answer{after(202, "30"), {status: 500}, after(202, "0"), after(202, "Wed, 21 Oct 2026 07:28:00 GMT"), decision(200, "")}, "prod", "before_deployment")
-	if code != 0 || len(r.requests) != 8 || s.sleeps() != "7 2 30 5 1 10" {
+	if code != 0 || len(r.requests) != 8 || s.sleeps() != "7 2 2 30 5 1 10" {
 		t.Errorf("exit %d after %d requests and waits of %s:\n%s", code, len(r.requests), s.sleeps(), out)
 	}
 	if r.requests[0].body != r.requests[2].body || r.requests[0].token == r.requests[2].token {
@@ -486,7 +486,19 @@ func TestAnAuditThatTakesTooLong(t *testing.T) {
 	}
 	// It is no use to ask before the receiver says, nor to keep a job waiting for what will not come.
 	code, out = s.asked(r, []answer{taken}, []answer{{status: 202, headers: map[string]string{"Retry-After": "300"}}}, "dev", "before_deployment")
-	if code != 0 || s.sleeps() != "" || !strings.Contains(out, "It says to ask again after 300 seconds, and wait_seconds in the policy is 120 in all") {
+	if code != 0 || s.sleeps() != "2" || !strings.Contains(out, "It says to ask again after 300 seconds, and wait_seconds in the policy is 120 in all") {
+		t.Errorf("exit %d after waits of %s:\n%s", code, s.sleeps(), out)
+	}
+	// The answer to the report says when to ask first.
+	later := func(seconds string) []answer {
+		return []answer{{status: 202, headers: map[string]string{"Location": "/rdk/results/1", "Retry-After": seconds}}}
+	}
+	code, out = s.asked(r, later("10"), []answer{decision(200, "")}, "dev", "before_deployment")
+	if code != 0 || s.sleeps() != "10" || len(r.requests) != 2 {
+		t.Errorf("exit %d after waits of %s:\n%s", code, s.sleeps(), out)
+	}
+	code, out = s.asked(r, later("300"), []answer{decision(200, "")}, "prod", "before_deployment")
+	if code != 1 || s.sleeps() != "" || len(r.requests) != 1 || !strings.Contains(out, "It says to ask again after 300 seconds") {
 		t.Errorf("exit %d after waits of %s:\n%s", code, s.sleeps(), out)
 	}
 	// One second in all, for a receiver that never answers.
