@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B58**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B61**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -324,6 +324,36 @@ to undo. An alarm has to say that the change is bad. That of `scheduled-tests` (
 - When the tests after a deploy run: on the new version before it gets any use, or after it has it all.
 - What the repository says after going back. `main` then has code that is not what runs, and the next deployment
   must not bring the fault back unseen.
+
+## B60: Rollouts for things other than functions
+
+**Why.** Canary deployments (B17, DD-86) are for functions only. All else that a deployment changes still reaches everyone at once, and doesn't
+go back by itself.
+
+**What it does.** More kinds follow the same `policy/rollout`: a share of the use first, tests and alarms on the way, and back to what was there if it does
+badly. A kind that cannot says so, as the plan does for all of them now.
+
+**What it touches.** AWS has something different for each, or nothing:
+
+- **Web sites** (`kind: cdn`). CloudFront can send up to 15% of the visitors to a second, staging distribution, and keep each visitor on one of them. It does not work with HTTP/3.
+  The files are the larger part: publishing writes over them in place, so each release would need a folder of its own. Terraform has no
+  way to make the staging distribution's settings the main one's, so the pipeline would do that.
+- **HTTP APIs.** Routes, their checks of the caller and their settings change at once. API Gateway has canary releases, and rules by header, for REST APIs only. It would take a second API and
+  something in front that splits the calls.
+- **Queues, schedules and events.** The functions that they call have a rollout already. Their own settings have none.
+- **Step functions.** AWS has versions and aliases of them, which can split new jobs between two versions. Nobody has looked at what rdk would need.
+- **Roles and permissions.** Both versions of a function have one role. To try a narrower one on a few calls takes a second function.
+- **Tables, buckets and user pools.** There is one of each, and it holds data, so it cannot be split. A change has to suit the old and the new code together.
+- **Raw Terraform.** rdk cannot see inside, so the module's author would have to say how, or that it is not covered.
+
+**Open questions.**
+
+- Which comes first. Web sites have the most support in AWS.
+- Whether a site and the API behind it move together. A new page may need a new call, and a visitor who keeps the new page can still get the old code.
+- Whether a whole deployment could move instead: a second copy of what can be copied, with one split at the front. It keeps everything in step, and costs more to build.
+- Whether `policy/rollout` has one default for all kinds, or one for each.
+
+It waits for B17.
 
 ## B18: A firewall (AWS WAF) for whatever is on the internet
 
