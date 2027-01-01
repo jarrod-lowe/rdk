@@ -1,0 +1,412 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "accounts": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "buses": {
+        "news": "${module.news.arn}"
+      },
+      "description": "Accounts and their owners",
+      "expiry": "ttl",
+      "listeners": {
+        "news": "${module.rdk_subscribe_letters_news_0.arn}"
+      },
+      "name": "${replace(replace(var.names[\"accounts\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "relay": {
+        "events": [
+          "news/account-removed"
+        ],
+        "filters": [
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":false}]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":true}]},\"kind\":{\"S\":[\"account\"]}}}}"
+        ],
+        "zip_path": "${path.module}/../../.rdk/build/accounts.zip"
+      },
+      "relay_names": {
+        "behind_alarm": "${replace(replace(var.names[\"accounts\"][\"relay_names/behind_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "errors_alarm": "${replace(replace(var.names[\"accounts\"][\"relay_names/errors_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "function": "${replace(replace(var.names[\"accounts\"][\"relay_names/function\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "log_group": "${replace(replace(var.names[\"accounts\"][\"relay_names/log_group\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"accounts\"][\"relay_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent": "${replace(replace(var.names[\"accounts\"][\"relay_names/unsent\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent_alarm": "${replace(replace(var.names[\"accounts\"][\"relay_names/unsent_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting": "${replace(replace(var.names[\"accounts\"][\"relay_names/waiting\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting_alarm": "${replace(replace(var.names[\"accounts\"][\"relay_names/waiting_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "close-account": {
+      "alarm": {
+        "undelivered": "${var.settings[\"close-account\"][\"alarm.undelivered\"]}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "news/arn": "${module.news.arn}"
+      },
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "Which",
+        "States": {
+          "Ask for its files": {
+            "Arguments": {
+              "Entries": [
+                {
+                  "Data": {
+                    "accountId": "{% $states.input.data.accountId %}"
+                  },
+                  "Metadata": {
+                    "change": "sent",
+                    "event": "erase-files",
+                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.context.Map.Item.Index), $string($states.input)], \"/\"), \"SHA-256\") %}",
+                    "time": "{% $states.context.State.EnteredTime %}"
+                  },
+                  "SystemMetadata": {
+                    "ContentType": "application/json"
+                  }
+                }
+              ],
+              "EventBusArn": "@rdk-value@news/arn@"
+            },
+            "End": true,
+            "Output": "{% $states.result.FailedEntryCount = 0 ? ($states.result) : $error(\"The bus did not take the event: \" \u0026 $states.result.Entries[0].ErrorCode) %}",
+            "Resource": "arn:@rdk-partition@:states:::aws-sdk:eventbridgev2:putRawEvents",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "EventBridgeV2.InvalidInputException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "EventBridgeV2.InternalException",
+                  "EventBridgeV2.InternalServerErrorException",
+                  "EventBridgeV2.InternalServerException",
+                  "EventBridgeV2.SdkClientException",
+                  "EventBridgeV2.ServiceUnavailableException",
+                  "EventBridgeV2.ThrottlingException",
+                  "EventBridgeV2.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "Say it is closed": {
+            "Arguments": {
+              "Entries": [
+                {
+                  "Data": "{% $merge([$states.input.data, { 'because': $states.input.id }]) %}",
+                  "Metadata": {
+                    "change": "sent",
+                    "event": "account-closed",
+                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.context.Map.Item.Index), $string($states.input)], \"/\"), \"SHA-256\") %}",
+                    "time": "{% $states.context.State.EnteredTime %}"
+                  },
+                  "SystemMetadata": {
+                    "ContentType": "application/json"
+                  }
+                }
+              ],
+              "EventBusArn": "@rdk-value@news/arn@"
+            },
+            "End": true,
+            "Output": {
+              "closed": "{% $states.result.FailedEntryCount = 0 ? ($states.input.data.accountId) : $error(\"The bus did not take the event: \" \u0026 $states.result.Entries[0].ErrorCode) %}",
+              "note": "done"
+            },
+            "Resource": "arn:@rdk-partition@:states:::aws-sdk:eventbridgev2:putRawEvents",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "EventBridgeV2.InvalidInputException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "EventBridgeV2.InternalException",
+                  "EventBridgeV2.InternalServerErrorException",
+                  "EventBridgeV2.InternalServerException",
+                  "EventBridgeV2.SdkClientException",
+                  "EventBridgeV2.ServiceUnavailableException",
+                  "EventBridgeV2.ThrottlingException",
+                  "EventBridgeV2.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          },
+          "Which": {
+            "Choices": [
+              {
+                "Condition": "{% $states.input.event = 'files-erased' %}",
+                "Next": "Say it is closed"
+              }
+            ],
+            "Default": "Ask for its files",
+            "Type": "Choice"
+          }
+        }
+      },
+      "description": "Erases what an account leaves behind",
+      "event_names": {
+        "news/0": "${replace(replace(var.names[\"close-account\"][\"event_names/news/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "news/1": "${replace(replace(var.names[\"close-account\"][\"event_names/news/1\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"close-account\"][\"event_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "starter/0": "${replace(replace(var.names[\"close-account\"][\"event_names/starter/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "starter/1": "${replace(replace(var.names[\"close-account\"][\"event_names/starter/1\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered": "${replace(replace(var.names[\"close-account\"][\"event_names/undelivered\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered_alarm": "${replace(replace(var.names[\"close-account\"][\"event_names/undelivered_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unrecorded_alarm": "${replace(replace(var.names[\"close-account\"][\"event_names/unrecorded_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "event_retries": {
+        "news/0": {
+          "keep_trying_minutes": "${var.settings[\"close-account\"][\"event_retries.news/0.keep_trying_minutes\"]}"
+        }
+      },
+      "events": {
+        "news/0": {
+          "bus": "${module.news.arn}",
+          "data": "{\"plan\":[{\"anything-but\":[\"trial\"]}]}",
+          "names": "{\"event\":[\"account-removed\"]}"
+        },
+        "news/1": {
+          "bus": "${module.news.arn}",
+          "names": "{\"event\":[\"files-erased\"]}"
+        }
+      },
+      "failed_alarm_name": "${replace(replace(var.names[\"close-account\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {},
+      "listeners": {
+        "news": "${module.rdk_subscribe_letters_news_0.arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"close-account\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"close-account\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "events:PutRawEvents"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.news.arn}"
+          ]
+        }
+      ],
+      "project": "demo",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"close-account\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "starters": {
+        "0": {
+          "rule": "${var.settings[\"close-account\"][\"starters[0].rule\"]}"
+        },
+        "1": {
+          "role": "arn:$${partition}:iam::$${account}:role/billing"
+        }
+      },
+      "subscribers": {
+        "news/0": "${module.rdk_subscribe_close-account_news_0.arn}",
+        "news/1": "${module.rdk_subscribe_close-account_news_1.arn}"
+      },
+      "type": "standard"
+    },
+    "erase-files": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "news/arn": "${module.news.arn}"
+      },
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "Done",
+        "States": {
+          "Done": {
+            "Arguments": {
+              "Entries": [
+                {
+                  "Data": {
+                    "accountId": "{% $states.input.data.accountId %}"
+                  },
+                  "Metadata": {
+                    "change": "sent",
+                    "event": "files-erased",
+                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.context.Map.Item.Index), $string($states.input)], \"/\"), \"SHA-256\") %}",
+                    "time": "{% $states.context.State.EnteredTime %}"
+                  },
+                  "SystemMetadata": {
+                    "ContentType": "application/json"
+                  }
+                }
+              ],
+              "EventBusArn": "@rdk-value@news/arn@"
+            },
+            "End": true,
+            "Output": "{% $states.result.FailedEntryCount = 0 ? ($states.result) : $error(\"The bus did not take the event: \" \u0026 $states.result.Entries[0].ErrorCode) %}",
+            "Resource": "arn:@rdk-partition@:states:::aws-sdk:eventbridgev2:putRawEvents",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "EventBridgeV2.InvalidInputException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "EventBridgeV2.InternalException",
+                  "EventBridgeV2.InternalServerErrorException",
+                  "EventBridgeV2.InternalServerException",
+                  "EventBridgeV2.SdkClientException",
+                  "EventBridgeV2.ServiceUnavailableException",
+                  "EventBridgeV2.ThrottlingException",
+                  "EventBridgeV2.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 1,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 3
+              },
+              "@rdk-retry@direct_steps@"
+            ],
+            "Type": "Task"
+          }
+        }
+      },
+      "description": "Erases the files of an account",
+      "event_names": {
+        "news/0": "${replace(replace(var.names[\"erase-files\"][\"event_names/news/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"erase-files\"][\"event_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "starter/0": "${replace(replace(var.names[\"erase-files\"][\"event_names/starter/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered": "${replace(replace(var.names[\"erase-files\"][\"event_names/undelivered\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered_alarm": "${replace(replace(var.names[\"erase-files\"][\"event_names/undelivered_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unrecorded_alarm": "${replace(replace(var.names[\"erase-files\"][\"event_names/unrecorded_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "events": {
+        "news/0": {
+          "bus": "${module.news.arn}",
+          "names": "{\"event\":[\"erase-files\"]}"
+        }
+      },
+      "failed_alarm_name": "${replace(replace(var.names[\"erase-files\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {},
+      "listeners": {
+        "news": "${module.rdk_subscribe_letters_news_0.arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"erase-files\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"erase-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "events:PutRawEvents"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.news.arn}"
+          ]
+        }
+      ],
+      "project": "demo",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"erase-files\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "starters": {
+        "0": {
+          "role": "${var.settings[\"erase-files\"][\"starters[0].role\"]}"
+        }
+      },
+      "subscribers": {
+        "news/0": "${module.rdk_subscribe_erase-files_news_0.arn}"
+      },
+      "type": "express"
+    },
+    "letters": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Who has to get a letter",
+      "event_names": {
+        "news/0": "${replace(replace(var.names[\"letters\"][\"event_names/news/0\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"letters\"][\"event_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered": "${replace(replace(var.names[\"letters\"][\"event_names/undelivered\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "undelivered_alarm": "${replace(replace(var.names[\"letters\"][\"event_names/undelivered_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unrecorded_alarm": "${replace(replace(var.names[\"letters\"][\"event_names/unrecorded_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "events": {
+        "news/0": {
+          "bus": "${module.news.arn}",
+          "names": "{\"event\":[\"account-closed\"]}"
+        }
+      },
+      "name": "${replace(replace(var.names[\"letters\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"letters\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"letters\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"letters\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "subscribers": {
+        "news/0": "${module.rdk_subscribe_letters_news_0.arn}"
+      },
+      "waiting_alarm_name": "${replace(replace(var.names[\"letters\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    },
+    "news": {
+      "description": "What happens to accounts",
+      "name": "${replace(replace(var.names[\"news\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/event-bus"
+    },
+    "rdk_subscribe_close-account_news_0": {
+      "source": "./modules/stepfunction/subscriber",
+      "subscription": "${module.close-account.subscriptions[\"news/0\"]}"
+    },
+    "rdk_subscribe_close-account_news_1": {
+      "after": "${module.rdk_subscribe_close-account_news_0.arn}",
+      "source": "./modules/stepfunction/subscriber",
+      "subscription": "${module.close-account.subscriptions[\"news/1\"]}"
+    },
+    "rdk_subscribe_erase-files_news_0": {
+      "after": "${module.rdk_subscribe_close-account_news_1.arn}",
+      "source": "./modules/stepfunction/subscriber",
+      "subscription": "${module.erase-files.subscriptions[\"news/0\"]}"
+    },
+    "rdk_subscribe_letters_news_0": {
+      "after": "${module.rdk_subscribe_erase-files_news_0.arn}",
+      "source": "./modules/queue/subscriber",
+      "subscription": "${module.letters.subscriptions[\"news/0\"]}"
+    }
+  }
+}

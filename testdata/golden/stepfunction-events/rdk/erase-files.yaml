@@ -1,0 +1,12 @@
+# Each of the two step functions sends an event that starts the other. Terraform has no ring all the same.
+kind: stepfunction
+name: erase-files
+description: Erases the files of an account
+type: express
+steps: workflows/erase-files.yaml
+connections:
+  news:
+    - events: [erase-files]
+    - event: files-erased
+starters:
+  - role: { default: "arn:aws:iam::${account}:role/tools", prod: "arn:aws:iam::555555555555:role/tools" }

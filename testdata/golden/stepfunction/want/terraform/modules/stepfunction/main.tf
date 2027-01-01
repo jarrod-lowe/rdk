@@ -29,6 +29,16 @@ locals {
   # for the other. A name is the only one in the account and Region.
   arn = join(":", ["arn", data.aws_partition.current.partition, "states", data.aws_region.current.region, data.aws_caller_identity.current.account_id, "stateMachine", var.name])
 
+  # For events.tf. The ARN is the one made of the name. With the step function's own, its subscriber would wait for it. And a
+  # step function that also sends to that bus waits for the bus's subscribers, its own among them: a cycle.
+  events_to     = "the step function ${var.name}"
+  events_target = { sort = "step_function", target = local.arn }
+  events_allowed = [
+    { actions = ["states:StartExecution"], resources = [local.arn] },
+    { actions = ["sqs:SendMessage"], resources = aws_sqs_queue.undelivered[*].arn },
+  ]
+  events_retries = var.event_retries
+
   # What nobody says is rdk's: 1, 4, 16 and 60 minutes, or for an express job, which has only 5 minutes,
   # 1, 2 and 4 seconds.
   rdks = local.express ? { first = 1, times = 2, longest = 60, tries = 3 } : { first = 60, times = 4, longest = 3600, tries = 4 }
@@ -193,6 +203,66 @@ resource "aws_iam_role_policy" "extra" {
   policy = replace(replace(replace(var.extra_permissions, "@rdk-partition@", data.aws_partition.current.partition), "@rdk-project@", var.project), "@rdk-value@@", "@rdk-")
 }
 
+locals {
+  # By the names of their roles, which come from the rule or the role. So another order of the list changes nothing.
+  # EventBridge leaves the name of the default bus out of a rule's ARN.
+  starters = { for key, s in var.starters : var.event_names["starter/${key}"] => {
+    for sort, value in s : sort => replace(replace(replace(trimprefix(value, "default/"),
+      "$${account}", data.aws_caller_identity.current.account_id),
+      "$${region}", data.aws_region.current.region),
+    "$${partition}", data.aws_partition.current.partition) if value != null
+  } }
+}
+
+# What starts jobs from outside the project. Each has a role of its own, which nothing else can use.
+data "aws_iam_policy_document" "starter_trust" {
+  for_each = local.starters
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = contains(keys(each.value), "rule") ? "Service" : "AWS"
+      identifiers = [try(each.value.role, "events.amazonaws.com")]
+    }
+    # EventBridge takes a role for the rules of every account, so this is what makes it the one rule.
+    dynamic "condition" {
+      for_each = contains(keys(each.value), "rule") ? {
+        "aws:SourceArn"     = "arn:${data.aws_partition.current.partition}:events:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:rule/${each.value.rule}"
+        "aws:SourceAccount" = data.aws_caller_identity.current.account_id
+      } : {}
+      content {
+        test     = "StringEquals"
+        variable = condition.key
+        values   = [condition.value]
+      }
+    }
+  }
+}
+
+resource "aws_iam_role" "starter" {
+  for_each             = local.starters
+  name                 = each.key
+  path                 = var.role_path
+  permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
+  assume_role_policy   = data.aws_iam_policy_document.starter_trust[each.key].json
+  tags                 = local.classification_tag
+}
+
+data "aws_iam_policy_document" "starter" {
+  for_each = local.starters
+  statement {
+    # A rule cannot wait for the result of a short job, and a role can.
+    actions   = concat(["states:StartExecution"], local.express && contains(keys(each.value), "role") ? ["states:StartSyncExecution"] : [])
+    resources = [local.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "starter" {
+  for_each = local.starters
+  name     = "start"
+  role     = aws_iam_role.starter[each.key].name
+  policy   = data.aws_iam_policy_document.starter[each.key].json
+}
+
 # Only for express: AWS keeps no history of those jobs, so nothing else would say which step failed. That of
 # a standard job says more.
 resource "aws_cloudwatch_log_group" "this" {
@@ -208,8 +278,8 @@ resource "aws_sfn_state_machine" "this" {
   role_arn = aws_iam_role.this.arn
 
   # Nothing in it waits for anything to be made, so AWS checks the steps in the plan that a person reads. But the
-  # address of an API and that of an AI model have an ID that AWS chooses: with one, AWS checks the steps for the
-  # first time when the step function is made.
+  # address of an API, that of an AI model and the ARN of an event bus have an ID that AWS chooses: with one, AWS checks
+  # the steps for the first time when the step function is made.
   definition = local.definition
 
   # Never what a job was given or what came of it.
@@ -225,8 +295,8 @@ resource "aws_sfn_state_machine" "this" {
   tags = local.tags
 
   # The policies have the ARNs of what the steps use, a function's with live. So that is there before the first job, and
-  # goes after the last.
-  depends_on = [aws_iam_role_policy.steps, aws_iam_role_policy.access, aws_iam_role_policy.extra, aws_iam_role_policy.regions]
+  # goes after the last. And what listens to the events of the steps is there before the first event.
+  depends_on = [aws_iam_role_policy.steps, aws_iam_role_policy.access, aws_iam_role_policy.extra, aws_iam_role_policy.regions, var.listeners]
 }
 
 # AWS counts these apart. A job that someone stops is in neither. The ARN is the one made of the name: with one that

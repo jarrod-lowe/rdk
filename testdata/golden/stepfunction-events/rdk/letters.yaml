@@ -1,0 +1,6 @@
+kind: queue
+name: letters
+description: Who has to get a letter
+connections:
+  news:
+    - events: [account-closed]
