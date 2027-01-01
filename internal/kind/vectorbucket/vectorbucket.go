@@ -271,3 +271,8 @@ const (
 	shortestARN = len("arn:aws:s3vectors:us-east-1:123456789012:bucket/")
 	longestARN  = len("arn:aws-us-gov:s3vectors::123456789012:bucket/") + naming.MaxRegionLength
 )
+
+// DataHandled says that the vectors are in the environment's Region.
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+}

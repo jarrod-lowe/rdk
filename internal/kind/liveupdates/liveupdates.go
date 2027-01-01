@@ -387,3 +387,9 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	}
 	return facts
 }
+
+// DataHandled says that messages stay in the environment's Region. AWS documents TLS 1.2 and 1.3 for a domain name of one's own,
+// and there is no setting: https://docs.aws.amazon.com/appsync/latest/eventapi/event-api-custom-domains.html
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+}

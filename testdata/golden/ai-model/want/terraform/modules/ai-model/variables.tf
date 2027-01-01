@@ -23,3 +23,13 @@ variable "region" {
   default     = null
   description = "The Region to call the model in. null is the environment's own."
 }
+
+variable "regions" {
+  type = object({
+    allowed  = list(string)
+    accepted = list(string)
+    level    = string
+  })
+  default     = null
+  description = "Where the data may go, if AWS chooses the Regions and the classification lists some: those that are allowed, those of which an exception only warns, and what any other is: error, warning or ignore. null checks nothing."
+}

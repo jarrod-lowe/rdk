@@ -381,3 +381,8 @@ func functionFacts(attrs map[string]any) []schema.Fact {
 		{Name: "Method", Value: schema.GoName(name) + ", for a " + message.Type, Code: true},
 	}
 }
+
+// DataHandled says that the messages are in the environment's Region, those that were set aside too.
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+}

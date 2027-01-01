@@ -550,6 +550,27 @@ type DataLinker interface {
 	DataLinks(attrs map[string]any) []offer.DataLink
 }
 
+// DataTeller is a capability that every kind has whose definitions handle data (schema.HandlesData): it says where
+// the data is, with which TLS someone gets at it, and how long its logs are kept (DD-78). rdk apply compares that with
+// the definition's classification, in each environment. A test over the registry finds a kind that does not say.
+type DataTeller interface {
+	Kind
+	// DataHandled is the answer for one environment. attrs are as for ModuleCall.
+	DataHandled(attrs map[string]any, in schema.DataIn) schema.DataHandled
+}
+
+// InputRegions is the module input that RegionInputs fills.
+const InputRegions = "regions"
+
+// RegionHolder is an optional capability of a Resource: Terraform or AWS holds its definitions to the Regions of
+// their classification too, beside what rdk apply finds. The spine asks for a definition whose classification lists
+// Regions, and for no other.
+type RegionHolder interface {
+	Resource
+	// RegionInputs is InputRegions, or nothing where there is nothing to hold.
+	RegionInputs(attrs map[string]any, rule schema.RegionRule) map[string]any
+}
+
 // OutputStater is an optional capability of a kind: what its definitions answer can have a data classification of
 // its own, under $output in their connections (DD-78).
 type OutputStater interface {

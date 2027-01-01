@@ -520,6 +520,7 @@ Part 2 of `kind: stepfunction` (DD-80), whose steps can only call functions now.
 the deploy roles have the permissions already.
 
 - **`x-rdk-connection` in a step,** for a table, a bucket, a queue, a vector bucket, an AI model, an API, another step function and a project's own Terraform.
+- **The limit on Regions** that a function's role has (DD-78), for the step function's role too, once its steps can do more than call functions.
 - **`extra_permissions`,** for things that rdk does not manage, with `without_tags: <reason>` for those without the project's tags. An administrator approves them with `bootstrap.sh`.
 - The live test has to show whether a step takes rdk's kind of address of an AI model, and whether it can write a file only if there is none.
 

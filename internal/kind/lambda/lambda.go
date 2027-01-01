@@ -787,3 +787,12 @@ func ownEnvironment(attrs map[string]any, typ string) []offer.RenderedPair {
 	}
 	return out
 }
+
+// DataHandled says that the function is in the environment's Region. What it calls is for its role: see RegionInputs.
+func (Kind) DataHandled(_ map[string]any, in schema.DataIn) schema.DataHandled {
+	const setting = "log_retention_days"
+	days, _ := in.Get(setting)
+	kept, _ := days.(int)
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLS12,
+		Logs: []schema.DataLog{{Name: "the function's log", Days: kept, Field: setting}}}
+}

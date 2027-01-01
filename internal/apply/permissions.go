@@ -10,11 +10,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
+	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/perm"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -176,8 +178,9 @@ func largest(parts []part) (file, list string) {
 // checkInlinePolicies finds the consumers that get more by `access` than IAM takes in
 // a role's own policies. The boundary's size says nothing of it: there, the actions of a
 // statement are together, and here each has one of its own. A module of the user's may
-// give each policy to another role, so there each has to fit alone.
-func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.Diagnostic, error) {
+// give each policy to another role, so there each has to fit alone. A function whose classification lists Regions
+// has one more policy, and then all of its connections are counted, whether or not one has `access`.
+func checkInlinePolicies(defs []parse.Definition, graph connect.Graph, classes classification.Table) ([]diag.Diagnostic, error) {
 	var ds []diag.Diagnostic
 	for _, d := range defs {
 		node, _ := graph.Node(d.Name)
@@ -206,6 +209,10 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph) ([]diag.D
 				}
 			}
 			parts, total = append(parts, part{target, d.File, n}), total+n
+		}
+		if rule, ok := classes.RegionRule(d.Name); ok && d.Kind == lambda.Name {
+			n := lambda.RegionsPolicySize(rule)
+			parts, total = append(parts, part{"the Regions of its classification", d.File, n}), total+n
 		}
 		if len(parts) == 0 {
 			continue

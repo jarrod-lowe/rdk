@@ -16,6 +16,14 @@ func TestWhatADataClassificationPolicyMaySay(t *testing.T) {
 	of := func(finding string) m {
 		return m{"exceptions": []m{{"resource": "a", "finding": finding, "level": "ignore", "reason": "Only made-up data is here"}}}
 	}
+	regions := func(finding, level string, accepted any) m {
+		e := m{"resource": "a", "finding": finding, "level": level, "reason": "Only made-up data is here"}
+		if accepted != nil {
+			e["accepted_regions"] = accepted
+		}
+		return m{"exceptions": []m{e}}
+	}
+	west := []string{"us-west-2"}
 	for name, tc := range map[string]struct {
 		attrs       m
 		code, field string
@@ -35,6 +43,15 @@ func TestWhatADataClassificationPolicyMaySay(t *testing.T) {
 		"one for a connection":   {of("not_allowed"), diag.CodeFindingNoException, "exceptions[0].finding"},
 		"one for keeping":        {of("upgraded"), diag.CodeFindingNoException, "exceptions[0].finding"},
 		"one for everyone":       {of("open_to_everyone"), diag.CodeFindingNoException, "exceptions[0].finding"},
+		"Regions":                {regions("outside_regions", "ignore", west), "", ""},
+		"Regions, as a warning":  {regions("outside_regions", "warning", west), "", ""},
+		"anywhere":               {regions("outside_regions", "ignore", "anywhere"), "", ""},
+		"which Regions":          {regions("outside_regions", "ignore", nil), diag.CodeMissingField, "exceptions[0].accepted_regions"},
+		"stricter":               {regions("outside_regions", "error", nil), "", ""},
+		"stricter, with Regions": {regions("outside_regions", "error", west), diag.CodeFieldBadFormat, "exceptions[0].accepted_regions"},
+		"Regions for TLS":        {regions("tls_too_old", "ignore", west), diag.CodeFieldBadFormat, "exceptions[0].accepted_regions"},
+		"TLS":                    {regions("tls_too_old", "ignore", nil), "", ""},
+		"logs":                   {regions("logs_kept_too_long", "ignore", nil), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fe := NewClassification().Schema().Validate(tc.attrs)

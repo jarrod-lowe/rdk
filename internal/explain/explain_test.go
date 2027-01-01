@@ -525,7 +525,7 @@ func TestAnOwnListByType(t *testing.T) {
 	}
 }
 
-const ourData = "kind: policy/data-classification\nname: our-data\ndescription: d\nclassifications:\n  internal: { description: IDs. }\n  protected: { description: Mail }\n"
+const ourData = "kind: policy/data-classification\nname: our-data\ndescription: d\nclassifications:\n  internal: { description: IDs., regions: anywhere }\n  protected: { description: Mail, regions: [ap-southeast-2] }\n"
 
 func TestAClassificationIsExplained(t *testing.T) {
 	bucket := "kind: secret\nname: key\ndescription: d\n"
@@ -549,14 +549,19 @@ it handles data and has no data_classification, which a policy accepts`},
 		"the policy itself": {"our-data", map[string]string{"api.yaml": function + "data_classification: protected\n", "key.yaml": bucket, "x.yaml": strings.Replace(bucket, "key", "x", 1) + "data_classification: protected\n",
 			"our-data.yaml": ourData + "findings_by_kind: { cdn: { not_classified: warning } }\nexceptions: [{ resource: key, finding: not_classified, level: ignore, reason: Only made-up data }]\n"},
 			`
-internal: IDs. Used by nothing
-protected: Mail. Used by api and x
+internal: IDs. May be anywhere. Used by nothing
+protected: Mail. Only in ap-southeast-2. Used by api and x
 not_classified is warning for the kind cdn
 not_classified is ignore for key: Only made-up data`},
-		"what a classification allows": {"our-data", map[string]string{"our-data.yaml": strings.Replace(strings.Replace(ourData, "IDs. }", "IDs., can_become: [protected] }", 1), "protected:", "public: { description: All, may_be_public: true, can_become: [internal, protected] }\n  protected:", 1)}, `
-internal: IDs. Can become protected. Used by nothing
-protected: Mail. Used by nothing
-public: All. Can become internal and protected. May be public. Used by nothing`},
+		"what a classification allows": {"our-data", map[string]string{"our-data.yaml": strings.Replace(strings.Replace(ourData, "IDs., regions: anywhere }", "IDs., regions: anywhere, can_become: [protected] }", 1), "protected:", "public: { description: All, regions: anywhere, may_be_public: true, can_become: [internal, protected] }\n  protected:", 1)}, `
+internal: IDs. May be anywhere. Can become protected. Used by nothing
+protected: Mail. Only in ap-southeast-2. Used by nothing
+public: All. May be anywhere. Can become internal and protected. May be public. Used by nothing`},
+		"every rule, and the Regions of an exception": {"our-data", map[string]string{"files.yaml": strings.Replace(bucket, "kind: secret\nname: key", "kind: s3-bucket\nname: files", 1) + "data_classification: protected\n", "dev.yaml": dev,
+			"our-data.yaml": strings.Replace(ourData, "regions: [ap-southeast-2] }", "regions: [ap-southeast-4, ap-southeast-2], encryption: aws-key, minimum_tls: \"1.2\", maximum_log_retention_days: 1 }", 1) +
+				"exceptions: [{ resource: files, finding: outside_regions, level: warning, accepted_regions: [us-west-2], reason: Only made-up data }]\n"}, `
+protected: Mail. Only in ap-southeast-2 and ap-southeast-4. Encrypted with aws-key. TLS 1.2 or newer. Logs for at most 1 day. Used by files
+outside_regions is warning for files, for us-west-2: Only made-up data`},
 		"what it says of its data": {"api", map[string]string{"api.yaml": function + "data_classification: protected\nconnections:\n  key: [ { data_classification: internal, classification_lowered_from: protected, classification_reason: Only the IDs of threads } ]\n" +
 			"  $output: [ { data_classification: internal } ]\n", "key.yaml": bucket + "data_classification: protected\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
 
@@ -664,8 +669,8 @@ the classification internal is from house-rules/our-data v1.2.0 at ` + dataAt},
 it handles data and has no data_classification, which a policy accepts: not_classified is ignore in house-rules/levels v1.2.0 at ` + levelsAt},
 		"the source": {"house-rules", map[string]string{"key.yaml": secret + "data_classification: internal\n", "mine.yaml": own},
 			map[string]string{"our-data.yaml": ourData, "levels.yaml": levels + "findings: { not_classified: ignore }\nfindings_by_kind: { cdn: { not_classified: warning } }\n"}, `
-internal: IDs. Used by key (house-rules/our-data v1.2.0 at ` + dataAt + `)
-protected: Mail. Used by nothing (house-rules/our-data v1.2.0 at ` + dataAt + `)
+internal: IDs. May be anywhere. Used by key (house-rules/our-data v1.2.0 at ` + dataAt + `)
+protected: Mail. Only in ap-southeast-2. Used by nothing (house-rules/our-data v1.2.0 at ` + dataAt + `)
 not_classified is warning for the kind cdn (house-rules/levels v1.2.0 at ` + levelsAt + `)
 not_classified is ignore for the whole project (house-rules/levels v1.2.0 at ` + levelsAt + `), but rdk/mine.yaml has warning, which holds`},
 		"the own policy": {"mine", map[string]string{"mine.yaml": own}, map[string]string{"our-data.yaml": ourData, "levels.yaml": levels + "findings: { not_classified: ignore }\n"}, `

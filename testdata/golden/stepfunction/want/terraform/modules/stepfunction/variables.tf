@@ -64,13 +64,6 @@ variable "log_group_name" {
   description = "Name of the log group for the errors of express jobs, as chosen by the naming policy. A standard step function has none."
 }
 
-variable "log_retention_days" {
-  type        = number
-  default     = 30
-  nullable    = false
-  description = "How many days those errors are kept."
-}
-
 variable "failed_alarm_name" {
   type        = string
   description = "Name of the alarm for jobs that failed or ran out of time, as chosen by the naming policy."

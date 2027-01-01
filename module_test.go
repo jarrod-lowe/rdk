@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -815,6 +816,71 @@ run "no_topic" {
     error_message = "an alarm without a topic sends somewhere"
   }
 }
+
+run "no_regions" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.regions) == 0
+    error_message = "a function with no classification, or one of data that may be anywhere, has a limit"
+  }
+}
+
+run "regions" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
+    regions            = ["eu-west-1", "cn-north-1"]
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.regions[0].policy).Statement[0].Condition == { StringNotEquals = { "aws:RequestedRegion" = ["cn-north-1", "eu-west-1"] } } && aws_iam_role_policy.regions[0].role == "demo-dev-api"
+    error_message = "the role is not held to the Regions"
+  }
+}
+
+run "only_its_own" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
+    regions            = []
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.regions[0].policy).Statement[0].Condition == { StringNotEquals = { "aws:RequestedRegion" = ["cn-north-1"] } } && jsondecode(aws_iam_role_policy.regions[0].policy).Statement[0].Effect == "Deny"
+    error_message = "a function that may be nowhere else is not held to its own Region"
+  }
+}
 `,
 }
 
@@ -828,8 +894,15 @@ func TestLambdaModule(t *testing.T) {
 // testModule runs the tests against a module's files.
 func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 	t.Helper()
-	tf := terraformBinary(t)
-	dir := t.TempDir()
+	tf, dir := moduleWithTests(t, module, tests)
+	runTerraform(t, tf, dir, "test", "-no-color")
+}
+
+// moduleWithTests is an initialised directory with the module and the tests in it.
+func moduleWithTests(t *testing.T, module fs.FS, tests map[string]string) (tf, dir string) {
+	t.Helper()
+	tf = terraformBinary(t)
+	dir = t.TempDir()
 	if err := os.CopyFS(dir, module); err != nil {
 		t.Fatal(err)
 	}
@@ -844,7 +917,7 @@ func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 		}
 	}
 	initTerraform(t, tf, dir)
-	runTerraform(t, tf, dir, "test", "-no-color")
+	return tf, dir
 }
 
 // aiModelTests, likewise. AWS reports two models here, as for a global profile.
@@ -952,11 +1025,105 @@ run "cross_region" {
 `,
 }
 
+// modelRegionsTest is one test of a cross-Region model that AWS runs in two Regions of Australia, or anywhere. fails is what
+// has to fail: the profile, which stops a deployment, or the check, which is a warning. Any other failure fails the test.
+func modelRegionsTest(anywhere bool, regions, fails string) string {
+	second := "ap-southeast-4"
+	if anywhere {
+		second = ""
+	}
+	failures := ""
+	if fails != "" {
+		failures = "expect_failures = [" + fails + "]"
+	}
+	return `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-southeast-2" }
+  }
+  mock_resource "aws_bedrock_inference_profile" {
+    defaults = {
+      arn    = "arn:aws:bedrock:ap-southeast-2:123456789012:application-inference-profile/abc"
+      models = [{ model_arn = "arn:aws:bedrock:ap-southeast-2::foundation-model/x.y" }, { model_arn = "arn:aws:bedrock:` + second + `::foundation-model/x.y" }]
+    }
+  }
+}
+
+run "regions" {
+  variables {
+    name         = "demo-dev-haiku"
+    description  = "d"
+    model        = "au.anthropic.claude-haiku-4-5-20251001-v1:0"
+    cross_region = true
+    regions      = ` + regions + `
+  }
+  ` + failures + `
+}
+`
+}
+
+// Only AWS knows the Regions of a cross-Region model. What each level makes of them is here.
+// Those that stop a deployment are apart, as OpenTofu does not take expect_failures for what only an apply finds.
+func modelRegionsTests() (passes, stopped map[string]string) {
+	const one, both, other = `["ap-southeast-2"]`, `["ap-southeast-2", "ap-southeast-4"]`, `["ap-southeast-4"]`
+	rule := func(allowed, accepted, level string) string {
+		return `{ allowed = ` + allowed + `, accepted = ` + accepted + `, level = "` + level + `" }`
+	}
+	const stops, warns = "stops", "check.regions"
+	passes, stopped = map[string]string{}, map[string]string{}
+	for name, tc := range map[string]struct {
+		anywhere bool
+		regions  string
+		fails    string
+	}{
+		"no_rule":             {true, "null", ""},
+		"all_allowed":         {false, rule(both, `[]`, "error"), ""},
+		"one_not_allowed":     {false, rule(one, `[]`, "error"), stops},
+		"anywhere":            {true, rule(both, `[]`, "error"), stops},
+		"none_allowed":        {false, rule(`[]`, `[]`, "error"), stops},
+		"warning":             {false, rule(one, `[]`, "warning"), warns},
+		"warning_all_allowed": {false, rule(both, `[]`, "warning"), ""},
+		"warning_anywhere":    {true, rule(one, `[]`, "warning"), warns},
+		"ignored":             {false, rule(one, `[]`, "ignore"), ""},
+		"accepted":            {false, rule(one, other, "error"), warns},
+		"accepted_another":    {false, rule(one, `["us-west-2"]`, "error"), stops},
+		"accepted_not_needed": {false, rule(both, `["us-west-2"]`, "error"), ""},
+		"accepted_or_ignored": {false, rule(one, other, "ignore"), warns},
+		"the_rest_is_ignored": {false, rule(one, `["us-west-2"]`, "ignore"), ""},
+		"accepted_or_warning": {true, rule(one, other, "warning"), warns},
+	} {
+		if tc.fails == stops {
+			stopped[name+".tftest.hcl"] = modelRegionsTest(tc.anywhere, tc.regions, "")
+			continue
+		}
+		passes[name+".tftest.hcl"] = modelRegionsTest(tc.anywhere, tc.regions, tc.fails)
+	}
+	return passes, stopped
+}
+
 // TestAIModelModule applies the module with a mocked provider: what the profile is made
 // from, where, and whom its policy lets in.
 func TestAIModelModule(t *testing.T) {
 	t.Parallel()
-	testModule(t, aimodel.New().ModuleFS(), aiModelTests)
+	tests, _ := modelRegionsTests()
+	maps.Copy(tests, aiModelTests)
+	testModule(t, aimodel.New().ModuleFS(), tests)
+}
+
+// TestAIModelStopsOutsideItsRegions: each of these fails, and for the Regions.
+func TestAIModelStopsOutsideItsRegions(t *testing.T) {
+	t.Parallel()
+	_, tests := modelRegionsTests()
+	tf, dir := moduleWithTests(t, aimodel.New().ModuleFS(), tests)
+	out, err := terraformOutput(terraformCommand(tf, dir, "test", "-no-color"))
+	text := strings.Join(strings.Fields(string(out)), " ")
+	if err == nil || !strings.Contains(text, fmt.Sprintf("0 passed, %d failed", len(tests))) ||
+		strings.Count(text, "Error: ") != len(tests) || strings.Count(text, "where the classification of its data does not let it be: ") != len(tests) {
+		t.Errorf("%v, want %d tests that fail for the Regions:\n%s", err, len(tests), out)
+	}
 }
 
 // secretTests, likewise.
