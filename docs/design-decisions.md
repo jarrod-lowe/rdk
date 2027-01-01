@@ -4297,17 +4297,19 @@ The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. Thi
   - **It gives only `kms:Decrypt`, and only to what reads:** functions that read files or rows, the function of a queue, the relay of a table's events, and a CDN in the old key's own policy. What only sends or writes gets nothing, as AWS encrypts with the new key.
   - **A table has the field too.** AWS encrypts its rows with the new key by itself, and needs the old one until it has finished. The events that wait in the relay's queues keep the old one. A backup needs its key when somebody restores it, which an administrator does.
   - **An event bus has none.** AWS puts the bus's own key under the new one, and says that old events then stay readable whatever becomes of the old key.
+  - **A person adds and removes the entry,** as rdk sees neither the definition before nor what is left. An old key does not count for `own-key`, and its list of classifications holds.
 - **Every key lets EventBridge in for every bus of the project,** whichever key the bus names. To put another key in place of a bus's key, or none, EventBridge has to decrypt with the old one. At first a key's policy named only the buses
   that used it, so Terraform took the bus out first, and AWS refused the change with `KMS_ACCESS_DENIED` (found in the live test). That was a trap: EventBridge then refused to show the bus's subscriber too, so every later plan failed until
   an administrator put the statement back. With the statement in place, the bus left its key at the first try. A field for the old key could be forgotten, and rdk can't see that it is missing.
   - **It opens nothing more.** The statement is for EventBridge only, and for the project's own buses. A bus uses only the key that its definition names, which rdk checks as before.
-  - **A person adds and removes the entry,** as rdk sees neither the definition before nor what is left. An old key does not count for `own-key`, and its list of classifications holds.
 - **The key's own policy leaves the decision to the account's IAM policies,** as AWS's usual one does. Without that, a mistake could lock everyone out for good. Beside it stand only those that have no role here: CloudFront for one
   distribution, EventBridge for the project's buses, and the `senders` of a queue.
 - **That policy is a resource of its own.** It names a CDN, which reads a bucket, which uses the key, and Terraform refuses a circle.
 - **The deploy roles cannot use the key directly,** and `NeverDecrypt` (DD-34) is unchanged. DynamoDB and EventBridge ask for some use when a table or a bus is made, which is allowed through those two only. A role manages only keys with the
   tags of its own project and environment.
-- **The switch of a key belongs to an administrator,** as that of a queue does (DD-73). A deployment neither sees nor changes it.
+- **The switch of a key belongs to an administrator,** as that of a queue does (DD-73). A deployment doesn't change it.
+  - **With a key off, nothing can be planned or deployed in a project that has an event bus with that key and a subscriber.** AWS then refuses to show the subscriber (found in the live test), and no permission of ours changes that. Turning
+    the key on again is enough.
 - **`ServicesPolicy` has the apply role's permissions, and `SettingsPolicy` what both roles read** (DD-81), and `RolesVersion` is 41. At the longest names the first has 3,295 of 6,144 characters, where it had 1,226, and the second 4,251, where it
   had 3,837. The boundary has 5,153, where it had 5,062.
 - **The plan role may decrypt too, through EventBridge only.** EventBridge shows the settings of a bus's subscriber only to who may use the bus's key, so without this no plan works once a bus has one (found in the live test). Neither role can get events there.
@@ -4324,7 +4326,9 @@ key and the functions would need each other.
 
 **Residual risk / still open.**
 
-- **Nothing was tried in AWS yet.** The actions and conditions are from AWS's documents. The first thing to see is whether a role may make a key with its tags under a condition on those tags.
+- **The live test ran on 1 January 2027,** with the real plan and apply roles, and all its resources are deleted again. Each store got the key, lost it again, and kept all that was in it readable. A role may make a key under a condition on its
+  tags. Changing from one key to another in one deployment was not tried, nor a queue's `senders` from another project, `own-key` in AWS, or a deployment through GitHub.
+- **After a key is turned off and on, a table can show `INACCESSIBLE_ENCRYPTION_CREDENTIALS` for a long time,** while it works. In the live test that lasted more than 50 minutes, until the table got another key. rdk waits for no such status.
 - **A function's `limits` have little room,** as AWS takes 2,048 characters. One that covers a folder of a bucket and rows of a table comes to some 1,940 with a key for both. An old key adds about 210 for a bucket and 90 for a table, so with a bucket's it may not fit. `rdk apply` counts it, and says to make two limits.
 - **Nothing warns of a changed `encryption_key` without `old_encryption_keys`.** Old messages and files are then closed to what is connected, until a deployment adds the entry.
 - **An upload in parts that began before the key changed** may fail for what only writes, as it has no use of the old key. It has to begin again.

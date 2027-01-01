@@ -3201,8 +3201,12 @@ file either. A queue makes the most requests: about 27,000 a month for one sende
 
 ### Turn a key off
 
-An administrator can turn a key off in the KMS console, and on again. All that use it are then closed, after some minutes. A deployment leaves the switch as it
-is, and the deploy roles cannot touch it.
+An administrator can turn a key off in the KMS console, and on again. All that use it are then closed within about two minutes, and a CDN
+answers 400 for a file that it does not have in its cache. A deployment leaves the switch as it is, and the deploy roles cannot touch it.
+
+**While the key of an event bus is off, you cannot plan or deploy a project in which something gets events from that bus.** AWS refuses to show who gets them, and the plan ends with `KMS_KEY_DISABLED`. Turn the key on first.
+
+Once the key is on again, all works within some minutes. DynamoDB can go on saying `INACCESSIBLE_ENCRYPTION_CREDENTIALS` of a table for an hour or more, though it reads and writes.
 
 **Do not leave a key off for long.** After 7 days, AWS archives a table that cannot use its key. An event bus delivers nothing, while its events still expire.
 
