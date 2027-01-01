@@ -239,7 +239,7 @@ func TestTheCopyForTheCheck(t *testing.T) {
 	}
 	places := strings.Split(strings.TrimSuffix(string(doc.Lint.Places), "\n"), "\n")
 	lines := strings.Split(strings.TrimSuffix(string(doc.Lint.Copy), "\n"), "\n")
-	if len(places) != len(lines)+2 || !strings.HasPrefix(places[0], "= ") || !strings.HasSuffix(places[1], " schemas/thing.yaml") {
+	if len(places) != len(lines)+2 || !strings.HasPrefix(places[0], "sha256 ") || strings.Contains(string(doc.Lint.Places), "=") || !strings.HasSuffix(places[1], " schemas/thing.yaml") {
 		t.Fatalf("%d lines with %d places:\n%s", len(lines), len(places), doc.Lint.Places)
 	}
 	for text, want := range map[string]string{`"operationId": "a"`: "api/openapi.yaml:6", `"description": "a < b"`: "schemas/thing.yaml:1", `"x"`: "schemas/thing.yaml:6",

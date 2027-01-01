@@ -112,6 +112,20 @@ func TestRealSecrets(t *testing.T) {
 	key := privateKey(t)
 	secret := strings.Split(key, "\n")[1]
 	s := realRepo(t, map[string]string{"README.md": "# x\n"})
+	// The hashes that rdk writes beside the copy of an API's document are none, whatever they are.
+	document := "openapi: 3.1.0\ninfo: { title: t, version: '1' }\nx-rdk-function: f\nsecurity: [{ aws: [] }]\ncomponents: { securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } } }\n" +
+		"paths:\n  /a:\n    get:\n      operationId: a\n      responses:\n        '200':\n          description: d\n          content:\n            application/json:\n              schema:\n                type: object\n                properties:\n"
+	var parts []openapi.SchemaFile
+	for i := range 30 {
+		name := fmt.Sprintf("api-key-%d.yaml", i)
+		document += fmt.Sprintf("                  p%d: { $ref: ../schemas/%s }\n", i, name)
+		parts = append(parts, openapi.SchemaFile{Path: "schemas/" + name, Raw: fmt.Appendf(nil, "description: d%d\ntype: string\n", i)})
+	}
+	doc, err := openapi.ParseWith([]byte(document), "api/openapi.yaml", parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.write("rdk-managed/pipeline/openapi/api/openapi.yaml.places", string(doc.Lint.Places))
 	s.wants("secrets", true, "betterleaks found no secrets")
 
 	// Not committed yet.
@@ -850,7 +864,7 @@ func TestTheCopyOfADocumentIsOfTheSameTime(t *testing.T) {
 	s.commit(map[string]string{parts[0].Path: files[parts[0].Path], name: document + "# more\n"})
 	s.wants("openapi", false, name+" has changed since the last rdk apply")
 	s.commit(map[string]string{name: document, places: ""})
-	s.commit(map[string]string{places: "= x schemas/gone.yaml\n"})
+	s.commit(map[string]string{places: "sha256 x schemas/gone.yaml\n"})
 	s.wants("openapi", false, "cannot read schemas/gone.yaml", "run rdk apply")
 }
 
