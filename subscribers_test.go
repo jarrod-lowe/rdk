@@ -290,7 +290,7 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 		want := `"change":{"DataType":"String","StringValue":"{% $events.Metadata.change %}"}`
 		if is["Name"] == d {
 			// One event for each job, and the event itself as its input, with what is beside it.
-			want = `{"RoleArn":"arn:r","TargetArn":"arn:aws-cn:events:::aws-sdk:sfn:startExecution","UniversalTargetParameters":{"Input":"{% { \"stateMachineArn\": \"arn:aws-cn:states:x:1:stateMachine:d\", \"input\": $string({ \"event\": $events[0].Metadata.event, \"change\": $events[0].Metadata.change, \"id\": $events[0].Metadata.id, \"time\": $events[0].Metadata.time, \"data\": $events[0].Data }) } %}"}}`
+			want = `{"RoleArn":"arn:r","TargetArn":"arn:aws-cn:events:::aws-sdk:sfn:startExecution","UniversalTargetParameters":{"Input":"{% { \"StateMachineArn\": \"arn:aws-cn:states:x:1:stateMachine:d\", \"Input\": $string({ \"event\": $events[0].Metadata.event, \"change\": $events[0].Metadata.change, \"id\": $events[0].Metadata.id, \"time\": $events[0].Metadata.time, \"data\": $events[0].Data }) } %}"}}`
 			if batch, _ := json.Marshal(is["BatchConfiguration"]); string(batch) != `{"MaxBatchSize":1,"MaxBatchWindowInSeconds":0}` {
 				t.Errorf("%s", batch)
 			}

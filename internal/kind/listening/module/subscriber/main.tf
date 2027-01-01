@@ -30,12 +30,13 @@ locals {
     # The job's input is the event, with what is beside it. With the target that AWS has for step functions, the input
     # would always be a list. So this is the call itself, one for each event. $events is a list there, and has one:
     # https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-universal-targets.html
+    # AWS takes its fields only with a capital letter first, unlike in the service's own API (seen in AWS).
     step_function = {
       InvokeConfiguration = {
         TargetArn = "arn:${try(split(":", var.subscription.target)[1], "aws")}:events:::aws-sdk:sfn:startExecution"
         RoleArn   = var.subscription.role
         UniversalTargetParameters = { Input = join("", [
-          "{% { \"stateMachineArn\": ${jsonencode(var.subscription.target)}, \"input\": $string({ ",
+          "{% { \"StateMachineArn\": ${jsonencode(var.subscription.target)}, \"Input\": $string({ ",
           join("", [for name in ["event", "change", "id", "time"] : "\"${name}\": $events[0].Metadata.${name}, "]),
           "\"data\": $events[0].Data }) } %}",
         ]) }
