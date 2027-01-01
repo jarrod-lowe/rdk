@@ -30,7 +30,7 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 			Hint:    "write connections: { <target>: [ { <setting>: <value> } ] }, or `- {}` to take the offer's defaults",
 		})
 	}
-	return parseEntries(file, connectionsField, raw, lines, bad, func(target string, entries int) error {
+	out, err := parseEntries(file, connectionsField, raw, lines, bad, func(target string, entries int) error {
 		field := connectionsField + "." + target
 		if entries == 0 {
 			return diag.New(diag.Diagnostic{
@@ -52,6 +52,16 @@ func parseConnections(file, self string, raw any, lines map[string]int) ([]Conne
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	for i, c := range out {
+		out[i].Stated, out[i].Settings, err = takeStatement(file, fmt.Sprintf("%s.%s[%d]", connectionsField, c.Target, c.Entry), c.Settings, c.Line)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // parseEntries checks the shape that `connections` and a limit's `allow` share. bad makes

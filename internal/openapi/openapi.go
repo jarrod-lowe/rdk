@@ -79,6 +79,8 @@ type Call struct {
 	Function    string // the function that answers it
 	Auth        Auth
 	Description string
+	// Data is which data the request and the answer are, if the document says so.
+	Data *DataStatement
 
 	// CatchAll is true if the path ends with a variable such as {path+}, which takes any
 	// number of segments. Such a call has no parameters, body or replies here: its code
@@ -112,6 +114,13 @@ type Auth struct {
 	RequestsPerSecond, Burst int
 	// Unknown is only of a document that an API publishes: why there is no Check.
 	Unknown Unknown
+}
+
+// DataStatement is a call's x-rdk-data-classification with its reason, and what it is lowered from.
+type DataStatement struct {
+	Class, Reason string
+	LoweredFrom   []string
+	At            Place
 }
 
 // Unknown is what a published document asks of a caller that is neither of the two checks.

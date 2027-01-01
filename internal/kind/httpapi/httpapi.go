@@ -263,6 +263,26 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 	return out
 }
 
+// DataLinks is each call: the request goes to its function, and the function's result back (DD-78).
+func (Kind) DataLinks(attrs map[string]any) []offer.DataLink {
+	doc, err := documentOf(attrs)
+	if err != nil {
+		return nil // ModuleCall fails
+	}
+	file, _ := attrs[documentField].(string)
+	var out []offer.DataLink
+	for _, c := range doc.Calls {
+		l := offer.DataLink{Other: c.Function, File: file, At: schema.Place{Line: c.At.Line, Field: c.At.Field},
+			Edge: offer.Edge{Type: "answer", Description: "sends the call " + c.OperationID + " to", Data: offer.DataToTarget, Carries: offer.CarriesData, Returns: true},
+			What: "the call " + c.OperationID, Open: c.Auth.Check == openapi.AuthOpen, CanState: true}
+		if d := c.Data; d != nil {
+			l.Stated = &schema.DataStatement{Class: d.Class, Reason: d.Reason, LoweredFrom: d.LoweredFrom, Place: schema.Place{Line: d.At.Line, Field: d.At.Field}}
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
 // TokensOf lists the login tokens that the document asks for.
 func (Kind) TokensOf(attrs map[string]any) []schema.TokenUse {
 	doc, err := documentOf(attrs)

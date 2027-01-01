@@ -242,7 +242,7 @@ func TestTheConnectionOfACDNToItsBucketIsShown(t *testing.T) {
 	if len(ds) != 0 || len(site.Out) != 1 || len(files.In) != 1 {
 		t.Fatalf("%+v, %+v, %+v", ds, site, files)
 	}
-	want := offer.Edge{Type: "serve", Description: "serves to everyone the objects in", Data: offer.DataToConsumer}
+	want := offer.Edge{Type: "serve", Description: "serves to everyone the objects in", Data: offer.DataToConsumer, Carries: offer.CarriesData}
 	if l := site.Out[0]; l.Edge != want || files.In[0].Edge != want || len(l.Effects) != 0 || len(l.Grants) != 0 {
 		t.Errorf("%+v, %+v", l, files.In[0])
 	}

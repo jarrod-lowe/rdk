@@ -57,6 +57,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "A DynamoDB table that is charged by use, that AWS refuses to delete, and that no function can scan.",
 		Validate:    validate,
 		Data:        schema.HandlesData,
+		KeepsData:   true,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the table's name in AWS from it, and it is the Terraform module label always.",
@@ -214,7 +215,7 @@ func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
 // Edge says what each profile means.
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	profile, _ := settings["profile"].(string)
-	e := offer.Edge{Type: profile, Description: "reads and writes", Data: offer.DataBothWays}
+	e := offer.Edge{Type: profile, Description: "reads and writes", Data: offer.DataBothWays, Carries: offer.CarriesData}
 	if profile == profileReadOnly {
 		e.Description, e.Data = "reads", offer.DataToConsumer
 	}

@@ -65,8 +65,9 @@ func (Kind) Schema() schema.Kind {
 		Name: "cdn",
 		Description: "A CDN: it serves the files of one bucket to everyone, over HTTPS, from an address of its own (a CloudFront distribution). " +
 			"A connection to an s3-bucket says which, and the bucket has to name the CDN too, with served_by. Another to a dns-zone gives the CDN a domain name.",
-		Moved: moved,
-		Data:  schema.HandlesData,
+		Moved:          moved,
+		Data:           schema.HandlesData,
+		ServesEveryone: true,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name. AWS gives a CDN no name: the naming policy builds those of its parts from this.",
@@ -226,7 +227,7 @@ func (Kind) Offer() offer.Offer {
 
 // Edge says what a connection means.
 func (Kind) Edge(map[string]any, map[string]any) offer.Edge {
-	return offer.Edge{Type: "opens", Description: "opens, in a browser,", Data: offer.DataToConsumer}
+	return offer.Edge{Type: "opens", Description: "opens, in a browser,", Data: offer.DataToConsumer, Carries: offer.CarriesData}
 }
 
 // Effects is what a connection gives.

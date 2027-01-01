@@ -107,7 +107,7 @@ func (Kind) Schema() schema.Kind {
 						{Name: descriptionField, Type: schema.StringType, Required: true, MaxLen: maxDescription,
 							Description: "What is wrong when the alarm goes off. It is in the message that the alarm sends.",
 							Example:     "Many refused sign-ins"},
-						{Name: functionField, Type: schema.IdentifierType, Required: true,
+						{Name: functionField, Type: schema.IdentifierType, Link: schema.LinkNoData, Required: true,
 							Description: "The function whose log it is about.",
 							Example:     "api"},
 						{Name: messageField, Type: schema.StringType, Required: true, MaxLen: maxMessage,
@@ -268,7 +268,7 @@ func (Kind) References(attrs map[string]any) []offer.Reference {
 		entry, _ := logs[name].(map[string]any)
 		function, _ := entry[functionField].(string)
 		out = append(out, offer.Reference{Field: strings.Join([]string{logsField, name, functionField}, "."), Resource: function, Output: outputLogGroup,
-			Kind: "lambda", Purpose: "to watch the log for " + name})
+			Kind: "lambda", Purpose: "to watch the log for " + name, Carries: offer.CarriesNoData})
 	}
 	return out
 }

@@ -96,6 +96,14 @@
     "ParameterValue": "/rdk/acme/prod/"
   },
   {
+    "ParameterKey": "ServicesPolicyName",
+    "ParameterValue": "acme-prod-rdk-services"
+  },
+  {
+    "ParameterKey": "SettingsPolicyName",
+    "ParameterValue": "acme-prod-rdk-settings"
+  },
+  {
     "ParameterKey": "StateBucket",
     "ParameterValue": "rdk-terraform-state-222222222222-us-east-1-an"
   },

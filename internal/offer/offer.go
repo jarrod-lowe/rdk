@@ -33,10 +33,11 @@ type Offer struct {
 	Several bool
 }
 
-// reservedSetting is a name no offer may use: a connection entry shares its
-// names with the offer's settings, and this one is kept for documentation that
-// the author writes on the entry. Nothing accepts it yet.
-const reservedSetting = "description"
+// reservedSettings are names no offer may use: a connection entry shares its
+// names with the offer's settings. The first is kept for documentation that
+// the author writes on the entry, and nothing accepts it yet. The others say
+// which data the connection carries (DD-78), and parse takes them out of the entry.
+var reservedSettings = []string{"description", schema.DataClassification, schema.ClassificationReason, schema.LoweredFrom}
 
 // Validate reports the first way the offer is unfinished: a missing
 // description or example (DD-13), or two settings with one name.
@@ -59,8 +60,8 @@ func (o Offer) Validate() error {
 		switch {
 		case f.Name == "":
 			return errors.New("setting with no name")
-		case f.Name == reservedSetting:
-			return fmt.Errorf("setting %q is reserved for the author's own words about the connection", f.Name)
+		case slices.Contains(reservedSettings, f.Name):
+			return fmt.Errorf("setting %q is reserved, as every connection can have it", f.Name)
 		case seen[f.Name]:
 			return fmt.Errorf("duplicate setting %q", f.Name)
 		case f.Description == "":

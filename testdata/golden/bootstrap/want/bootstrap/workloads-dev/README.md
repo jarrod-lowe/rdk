@@ -265,6 +265,8 @@ Roles stack `acme-dev-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.dev.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.dev.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/acme/dev/` |
+| `ServicesPolicyName` | `acme-dev-rdk-services` |
+| `SettingsPolicyName` | `acme-dev-rdk-settings` |
 | `StateBucket` | from `environments.dev.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `acme-dev-rdk-web` |
 
@@ -301,6 +303,8 @@ Roles stack `acme-stage-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.stage.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.stage.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/acme/stage/` |
+| `ServicesPolicyName` | `acme-stage-rdk-services` |
+| `SettingsPolicyName` | `acme-stage-rdk-settings` |
 | `StateBucket` | from `environments.stage.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `acme-stage-rdk-web` |
 
@@ -482,9 +486,11 @@ One roles stack for each environment:
   - apply role: `acme-dev-rdk-apply`
   - permissions boundary (a managed policy): `acme-dev-rdk-boundary`
   - what both roles may read (a managed policy): `acme-dev-rdk-read`
+  - the rest of what both may read (a managed policy): `acme-dev-rdk-settings`
   - part of what the apply role may do (a managed policy): `acme-dev-rdk-deploy`
   - what it may do for websites (a managed policy): `acme-dev-rdk-web`
   - what it may do for events (a managed policy): `acme-dev-rdk-events`
+  - what it may do with single services (a managed policy): `acme-dev-rdk-services`
   - path of its own SSM parameters: `/acme/dev/`
   - path of the addresses that projects publish for each other: `/published/dev/`
   - path of those that this project publishes: `/published/dev/acme/`
@@ -494,9 +500,11 @@ One roles stack for each environment:
   - apply role: `acme-stage-rdk-apply`
   - permissions boundary (a managed policy): `acme-stage-rdk-boundary`
   - what both roles may read (a managed policy): `acme-stage-rdk-read`
+  - the rest of what both may read (a managed policy): `acme-stage-rdk-settings`
   - part of what the apply role may do (a managed policy): `acme-stage-rdk-deploy`
   - what it may do for websites (a managed policy): `acme-stage-rdk-web`
   - what it may do for events (a managed policy): `acme-stage-rdk-events`
+  - what it may do with single services (a managed policy): `acme-stage-rdk-services`
   - path of its own SSM parameters: `/acme/stage/`
   - path of the addresses that projects publish for each other: `/published/stage/`
   - path of those that this project publishes: `/published/stage/acme/`

@@ -132,6 +132,9 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		if unclassified != "" {
 			says.Summary += "\n\n" + unclassified
 		}
+		for _, more := range stated(d) {
+			says.Summary += "\n\n" + more
+		}
 		return Explanation{says, []diag.Diagnostic{says}}, warnings, nil
 	}
 	text, records := t.text(), t.records()
@@ -144,6 +147,9 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		if says != "" {
 			note(says)
 		}
+	}
+	for _, says := range stated(d) {
+		note(says)
 	}
 	k, _ := kind.Lookup(d.Kind)
 	if n, ok := k.(kind.Noter); ok {
@@ -200,6 +206,25 @@ func (t table) alarmTopics(resolved settings.Table, files []deployment.File) []r
 	return out
 }
 
+// stated is what the definition says of the data on its connections, and of its result.
+func stated(d parse.Definition) []string {
+	var out []string
+	for _, s := range classification.Statements([]parse.Definition{d}) {
+		says := "between it and " + s.To + " the data is " + s.Class
+		if s.Result {
+			says = "its result is " + s.Class
+		}
+		if len(s.LoweredFrom) > 0 {
+			says += ", lowered from " + settings.And(s.LoweredFrom)
+		}
+		if s.Reason != "" {
+			says += ": " + s.Reason
+		}
+		out = append(out, says)
+	}
+	return out
+}
+
 // notClassified is what to say of a resource that handles data and has no classification, by the level
 // that the project gives that.
 var notClassified = map[string]string{
@@ -243,8 +268,16 @@ func classifications(dir string, d parse.Definition, classes classification.Tabl
 		if len(users) > 0 {
 			by = settings.And(users)
 		}
-		say(fmt.Sprintf("%s: %s. Used by %s", c.Name, strings.TrimSuffix(cell(settings.Value{Value: c.Description}), "."), by), "", c.Shared, c.File,
-			diag.Str("classification", c.Name), diag.Str("description", c.Description), diag.Str("resources", strings.Join(users, " ")))
+		rules, attrs := "", []diag.Attr{diag.Str("classification", c.Name), diag.Str("description", c.Description), diag.Str("resources", strings.Join(users, " "))}
+		if len(c.CanBecome) > 0 {
+			rules += "Can become " + settings.And(c.CanBecome) + ". "
+			attrs = append(attrs, diag.Str(policy.CanBecomeField, strings.Join(c.CanBecome, " ")))
+		}
+		if c.MayBePublic {
+			rules += "May be public. "
+			attrs = append(attrs, diag.Str(policy.MayBePublicField, "true"))
+		}
+		say(fmt.Sprintf("%s: %s. %sUsed by %s", c.Name, strings.TrimSuffix(cell(settings.Value{Value: c.Description}), "."), rules, by), "", c.Shared, c.File, attrs...)
 	}
 	level := func(l classification.Level, end string, more ...diag.Attr) {
 		about, attrs := "the whole project", []diag.Attr{diag.Str("finding", l.Finding.Name), diag.Str("level", l.Level)}

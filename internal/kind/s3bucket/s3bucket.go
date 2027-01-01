@@ -46,6 +46,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "An S3 bucket with safe defaults: no public access, no plain HTTP, old versions kept for a while, and cheaper storage for larger files.",
 		Validate:    validate,
 		Data:        schema.HandlesData,
+		KeepsData:   true,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the physical bucket name from it, and it is the Terraform module label always.",
@@ -89,7 +90,7 @@ func (Kind) Schema() schema.Kind {
 							Description: "How long the folder's files are kept, by a name that a policy of yours defines. What that leaves out is as in the rest of the bucket.",
 							Example:     "ninety-days"},
 					}}},
-			{Name: ServedByField, Type: schema.IdentifierType,
+			{Name: ServedByField, Type: schema.IdentifierType, Link: schema.LinkNoData,
 				Description: "The cdn that serves the bucket's files to everyone who asks. The CDN has to connect to this bucket too. The bucket itself stays closed. A bucket with storage of glacier-instant cannot have one.",
 				Example:     "site"},
 			cors.OriginsField("upload files to the bucket, and read them, with a signed link that a program of yours gives them"),
@@ -107,7 +108,7 @@ func (Kind) References(attrs map[string]any) []offer.Reference {
 	if !ok {
 		return nil
 	}
-	return []offer.Reference{{Field: ServedByField, Resource: cdn, Output: "arn", Kind: "cdn", Purpose: "to let that CDN, and no other, read the files"}}
+	return []offer.Reference{{Field: ServedByField, Resource: cdn, Output: "arn", Kind: "cdn", Purpose: "to let that CDN, and no other, read the files", Carries: offer.CarriesNoData}}
 }
 
 // accountLocalField chooses the bucket's namespace; see NameNeeds.
@@ -266,10 +267,10 @@ func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
 func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	profile, _ := settings[ProfileSetting].(string)
 	if profile == "" {
-		return offer.Edge{Type: "serve", Description: "serves to everyone the objects in", Data: offer.DataToConsumer}
+		return offer.Edge{Type: "serve", Description: "serves to everyone the objects in", Data: offer.DataToConsumer, Carries: offer.CarriesData}
 	}
 	folder, _ := settings[folderSetting].(string)
-	e := offer.Edge{Type: profile, Description: "reads and writes objects in", Data: offer.DataBothWays}
+	e := offer.Edge{Type: profile, Description: "reads and writes objects in", Data: offer.DataBothWays, Carries: offer.CarriesData}
 	switch profile {
 	case ProfileReadOnly:
 		e.Description, e.Data = "reads objects in", offer.DataToConsumer

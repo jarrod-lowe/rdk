@@ -5,3 +5,7 @@ data_classification: protected
 connections:
   mailer: [{ calls: [sendLetter] }]
   web-key: [{}]
+  $output:
+    - data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: The answers have IDs and no names

@@ -260,6 +260,8 @@ Roles stack `acme-prod-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.prod.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.prod.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/acme/prod/` |
+| `ServicesPolicyName` | `acme-prod-rdk-services` |
+| `SettingsPolicyName` | `acme-prod-rdk-settings` |
 | `StateBucket` | from `environments.prod.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `acme-prod-rdk-web` |
 
@@ -433,9 +435,11 @@ One roles stack for each environment:
   - apply role: `acme-prod-rdk-apply`
   - permissions boundary (a managed policy): `acme-prod-rdk-boundary`
   - what both roles may read (a managed policy): `acme-prod-rdk-read`
+  - the rest of what both may read (a managed policy): `acme-prod-rdk-settings`
   - part of what the apply role may do (a managed policy): `acme-prod-rdk-deploy`
   - what it may do for websites (a managed policy): `acme-prod-rdk-web`
   - what it may do for events (a managed policy): `acme-prod-rdk-events`
+  - what it may do with single services (a managed policy): `acme-prod-rdk-services`
   - path of its own SSM parameters: `/acme/prod/`
   - path of the addresses that projects publish for each other: `/published/prod/`
   - path of those that this project publishes: `/published/prod/acme/`

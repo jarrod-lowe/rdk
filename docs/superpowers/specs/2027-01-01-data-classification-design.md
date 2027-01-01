@@ -1,6 +1,6 @@
 # Data classifications
 
-**Status:** approved on 1 January 2027 (DD-78), and being built. The first of the three parts (see [How it is built](#how-it-is-built)) is there. Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
+**Status:** approved on 1 January 2027 (DD-78), and being built. The first two of the three parts (see [How it is built](#how-it-is-built)) are there. Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
 that start with B are entries of `docs/backlog.md`, some of which are still in open pull requests.
 
 A project names its data classifications, and gives one to everything that handles data. `rdk apply` then reports data that would go to a
@@ -296,6 +296,27 @@ alone and each a draft until it is tested:
   third also shows that a function is refused in another Region. Each needs the user's approval first, with a price.
 - **Existing projects:** nothing changes until they add classifications. Adding them changes the tags of every resource once. The plan then shows the
   policies of a few roles as known after apply, as they name something whose tags change. Their text stays.
+
+### Settled while building the second part
+
+The design didn't say these, or two parts of it disagreed. Each is the reading that is safer against an accident.
+
+1. **A statement on a connection with an unclassified end needs a reason,** though it names nothing that it lowers from, as there is nothing to compare.
+2. **The level between two ends** is the one with the narrowest scope at either end. Of two for a kind, the strictest counts.
+3. **An unneeded statement is an error,** also one where no data goes. One that names the receiver's classification is needed, as it accepts `upgraded`.
+4. **An open call with no statement** needs `may_be_public` for the classification of the API and for the function's or its `$output`. The table says "what the
+   call carries", which is both. A CDN with no classification gets `open_to_everyone`, too.
+5. **`live-updates` count for a test login of `browser-tests`,** like an `http-api`, as a page listens with the same login.
+6. **Every profile of a `vector-bucket` carries data,** also one that only makes or lists indexes, as their names can be personal.
+7. **A function that custom Terraform lets an AWS service call** sends its result back there, so `$output` counts. EventBridge, S3, SNS, the scheduler and
+   CloudWatch Logs take no answer.
+8. **A value that custom Terraform takes with `ref`** carries no data, being an address or a name. The README lists it with what rdk can't check.
+9. **An exception for `not_allowed`, `upgraded` or `open_to_everyone`** is a mistake with a message of its own, which says to use a statement.
+10. **What the live-updates' function is asked** has no place for a statement. If it isn't allowed, one of the two classifications has to change.
+11. **`classification_lowered_from` takes one name or a list,** and has to be exactly the senders' classifications that can't become the stated one.
+12. **A step function (R30) sends what a job has to the functions of its steps, and gets their results,** of which `$output` counts. So it does for a step that waits
+    for an answer, though AWS drops that function's own result. Who starts a job or answers a step sends data to it. An express job's result can go back to who
+    started it, so that counts both ways. AWS keeps what each step got for 90 days, but as with a queue's messages that is no `upgraded`.
 
 ## Left out
 

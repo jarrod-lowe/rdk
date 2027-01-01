@@ -64,6 +64,8 @@
         "RepositoryOwner": "Acme-Org",
         "RepositoryOwnerId": "41766555",
         "RolePath": "/rdk/acme/dev/",
+        "ServicesPolicyName": "acme-dev-rdk-services",
+        "SettingsPolicyName": "acme-dev-rdk-settings",
         "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
         "WebPolicyName": "acme-dev-rdk-web"
       },
@@ -105,6 +107,8 @@
         "RepositoryOwner": "Acme-Org",
         "RepositoryOwnerId": "41766555",
         "RolePath": "/rdk/acme/prod/",
+        "ServicesPolicyName": "acme-prod-rdk-services",
+        "SettingsPolicyName": "acme-prod-rdk-settings",
         "StateBucket": "rdk-terraform-state-222222222222-us-east-1-an",
         "WebPolicyName": "acme-prod-rdk-web"
       },
@@ -144,6 +148,8 @@
         "RepositoryOwner": "Acme-Org",
         "RepositoryOwnerId": "41766555",
         "RolePath": "/rdk/acme/stage/",
+        "ServicesPolicyName": "acme-stage-rdk-services",
+        "SettingsPolicyName": "acme-stage-rdk-settings",
         "StateBucket": "rdk-terraform-state-111111111111-ap-southeast-2-an",
         "WebPolicyName": "acme-stage-rdk-web"
       },

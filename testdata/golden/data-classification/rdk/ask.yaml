@@ -7,7 +7,9 @@ input: { aws: APIGatewayV2HTTPRequest }
 output: { aws: APIGatewayV2HTTPResponse }
 connections:
   files: [{ profile: read-only, folder: people }]
-  haiku: [{}]
+  haiku:
+    - data_classification: protected
+      classification_reason: AWS keeps nothing of what a model gets
   search: [{ profile: search }]
 limits:
   own-files:

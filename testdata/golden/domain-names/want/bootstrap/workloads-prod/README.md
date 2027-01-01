@@ -348,6 +348,8 @@ Roles stack `demo-prod-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.prod.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.prod.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/demo/prod/` |
+| `ServicesPolicyName` | `demo-prod-rdk-services` |
+| `SettingsPolicyName` | `demo-prod-rdk-settings` |
 | `StateBucket` | from `environments.prod.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `demo-prod-rdk-web` |
 
@@ -521,9 +523,11 @@ One roles stack for each environment:
   - apply role: `demo-prod-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-rdk-read`
+  - the rest of what both may read (a managed policy): `demo-prod-rdk-settings`
   - part of what the apply role may do (a managed policy): `demo-prod-rdk-deploy`
   - what it may do for websites (a managed policy): `demo-prod-rdk-web`
   - what it may do for events (a managed policy): `demo-prod-rdk-events`
+  - what it may do with single services (a managed policy): `demo-prod-rdk-services`
   - path of its own SSM parameters: `/demo/prod/`
   - path of the addresses that projects publish for each other: `/published/prod/`
   - path of those that this project publishes: `/published/prod/demo/`
