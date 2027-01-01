@@ -110,8 +110,10 @@ data "aws_iam_policy_document" "steps" {
   dynamic "statement" {
     for_each = length(var.function_arns) > 0 ? [1] : []
     content {
-      actions   = ["lambda:InvokeFunction"]
-      resources = values(var.function_arns)
+      actions = ["lambda:InvokeFunction"]
+      # Without live too: a job keeps the steps that it started with, and one from before functions had versions calls
+      # the function itself (DD-83).
+      resources = flatten([for arn in values(var.function_arns) : [arn, trimsuffix(arn, ":live")]])
     }
   }
 
@@ -165,7 +167,7 @@ resource "aws_sfn_state_machine" "this" {
 
   tags = local.tags
 
-  # The policy has the functions' own ARNs. So they are there before the first job, and go after the last.
+  # The policy has the functions' own ARNs, each with live. So both are there before the first job, and go after the last.
   depends_on = [aws_iam_role_policy.steps]
 }
 

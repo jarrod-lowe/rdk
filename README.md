@@ -232,6 +232,42 @@ Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
 whoever can view the function in AWS sees them. For those there is [`kind: secret`](#keep-a-secret).
 
+### Its versions
+
+Each deployment that changes a function's code or settings makes a new numbered version of it in AWS, and then moves the
+name `live` to that version. Everything that rdk connects to the function calls `live`. So callers stay on the old version until the new one is
+complete. There is nothing to set up, and AWS has no charge for it. The pipeline keeps the newest 10 versions, and deletes the older ones.
+[A policy](#sizes-and-defaults) can change the number.
+
+**To go back, revert the commit,** and deploy that. In an emergency, an administrator can point `live` at an older version at once:
+
+```sh
+aws lambda get-alias --function-name notes-prod-save-note --name live --query FunctionVersion
+aws lambda list-versions-by-function --function-name notes-prod-save-note \
+  --query 'Versions[].[Version,LastModified]' --output text
+aws lambda update-alias --function-name notes-prod-save-note --name live --function-version 41
+```
+
+- **The next deployment moves `live` to the newest version again, even if it changes something else.** So the commit that undoes the
+  fault has to be the next one that is deployed.
+- **Only the function's code and its own settings go back,** such as its memory and variables. Its role, and the tables, buckets and secrets that it
+  uses, are the same for all versions. Old code can fail if what it needs is gone.
+- **A version that `live` points at is never deleted,** however old it is.
+- **After an apply by hand,** `rdk-managed/pipeline/versions.sh <environment>` deletes the old versions, as the pipeline does. Before the plan, the same with
+  `--publish` repairs what a deployment that stopped halfway left. The README in `rdk-managed` has both, in their place.
+
+**If a module of your own calls a function,** `function_arn` is the address of `live`, and is what to use. `function_name` is the bare name, and
+a call to that runs whatever was deployed last, also in the middle of a deployment. If the module makes an `aws_lambda_permission` itself, in place of
+connecting to the function with `profile: invoke`, it has to give the two parts separately, or Terraform replaces the permission in every deployment:
+
+```hcl
+function_name = trimsuffix(var.save_note.function_arn, ":live")
+qualifier     = "live"
+```
+
+In a project from before functions had versions, keep the permission that is there, with only `function_name` changed as above, and add a second one
+with `qualifier`. What calls the function can go on using the old address for some seconds.
+
 ## Sizes and defaults
 
 A function can ask for its memory by the name of a size, such as `size_policy: large`, and
@@ -260,7 +296,11 @@ name: house
 description: What holds unless a definition says otherwise
 defaults:
   log_retention_days: { default: 7, prod: 365 }
+versions_kept: { default: 10, prod: 20 }
 ```
+
+`versions_kept` is how many [versions](#its-versions) of each function stay in AWS. It counts the live one, so the least is 2. It is
+for every function alike, and rdk's own number is 10.
 
 `memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
 logs that are older. Removing a default can shorten it as well, back to 30 days. The
@@ -1651,14 +1691,14 @@ delays:
 An administrator can stop a queue, so that its messages wait and the function gets none, such as while something that the function needs is
 down. No definition changes. The switch is AWS's own, on the trigger that gives the function its messages:
 
-1. Open the function in the Lambda console, and then **Configuration** and **Triggers**.
+1. Open the function in the Lambda console, then its alias `live` under **Aliases**, and then **Configuration** and **Triggers**.
 2. Choose the trigger with the queue's name, and **Edit**.
 3. Switch the trigger off, and save. To start the queue, switch it on again there.
 
 Or with the AWS CLI. The first command shows the trigger's ID:
 
 ```sh
-aws lambda list-event-source-mappings --function-name <the function's name> --event-source-arn <the queue's ARN> \
+aws lambda list-event-source-mappings --event-source-arn <the queue's ARN> \
   --query 'EventSourceMappings[].[UUID,State]' --output text
 aws lambda update-event-source-mapping --uuid <the trigger's ID> --no-enabled   # stops the queue
 aws lambda update-event-source-mapping --uuid <the trigger's ID> --enabled      # starts it again
@@ -3859,6 +3899,8 @@ that you had. If the commit is a merge, git needs `git revert -m 1 <commit>`. If
 `rdk apply --allow-older`. A version from before the flag existed says `unknown flag`: leave
 the flag out, as those versions do not refuse. Then read the difference and the plan, as for
 an upgrade. The older version may need its own bootstrap.
+
+That is about rdk itself. To go back with one function, see [its versions](#its-versions).
 
 v0.1.0 has no check called `rdk-checks`. If you go back to it and `main` is protected,
 nothing can be merged: first switch off the ruleset `rdk: main`, in the repository's

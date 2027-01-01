@@ -33,6 +33,7 @@
   "aws_iam_role": "classification_tag",
   "aws_iam_role_policy": "cannot have tags",
   "aws_iam_role_policy_attachment": "cannot have tags",
+  "aws_lambda_alias": "cannot have tags",
   "aws_lambda_event_source_mapping": "classification_tag",
   "aws_lambda_function": "classification_tag",
   "aws_lambda_permission": "cannot have tags",

@@ -15,7 +15,8 @@
       "role_boundary": "demo-dev-rdk-boundary",
       "parameter_path": "/demo/dev/",
       "published_path": "/published/dev/",
-      "project_published_path": "/published/dev/demo/"
+      "project_published_path": "/published/dev/demo/",
+      "versions_kept": 10
     },
     {
       "name": "prod",
@@ -31,7 +32,8 @@
       "role_boundary": "demo-prod-rdk-boundary",
       "parameter_path": "/demo/prod/",
       "published_path": "/published/prod/",
-      "project_published_path": "/published/prod/demo/"
+      "project_published_path": "/published/prod/demo/",
+      "versions_kept": 10
     }
   ],
   "all": [
@@ -43,5 +45,9 @@
   ],
   "production": [
     "prod"
+  ],
+  "functions": [
+    "nightly",
+    "worker"
   ]
 }

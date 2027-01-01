@@ -20,7 +20,7 @@ mock_provider "aws" {}
 
 variables {
   consumer     = "on-upload"
-  function_arn = "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-api"
+  function_arn = "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-api:live"
   service      = "s3.amazonaws.com"
   source_arn   = "arn:aws:s3:::demo-dev-photos"
 }
@@ -30,10 +30,14 @@ run "with_an_account" {
     source_account = "123456789012"
   }
   assert {
-    condition = (aws_lambda_permission.this.statement_id_prefix == "rdk-on-upload-" && aws_lambda_permission.this.action == "lambda:InvokeFunction" &&
-      aws_lambda_permission.this.principal == "s3.amazonaws.com" && aws_lambda_permission.this.function_name == var.function_arn &&
-      aws_lambda_permission.this.source_arn == var.source_arn && aws_lambda_permission.this.source_account == "123456789012")
-    error_message = "the permission is not what was asked for"
+    condition = alltrue([for p in [aws_lambda_permission.live, aws_lambda_permission.this] : p.statement_id_prefix == "rdk-on-upload-" && p.action == "lambda:InvokeFunction" &&
+      p.principal == "s3.amazonaws.com" && p.function_name == "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-api" &&
+      p.source_arn == var.source_arn && p.source_account == "123456789012"])
+    error_message = "the permissions are not what was asked for"
+  }
+  assert {
+    condition     = aws_lambda_permission.live.qualifier == "live" && aws_lambda_permission.this.qualifier == null
+    error_message = "there is not one for live and one for the function"
   }
   assert {
     condition     = output.function_arn == var.function_arn
@@ -48,7 +52,7 @@ run "without_an_account" {
     source_arn = "arn:aws-cn:events:cn-north-1:123456789012:rule/demo-dev-*"
   }
   assert {
-    condition     = aws_lambda_permission.this.source_arn == var.source_arn && aws_lambda_permission.this.source_account == null
+    condition     = alltrue([for p in [aws_lambda_permission.live, aws_lambda_permission.this] : p.source_arn == var.source_arn && p.source_account == null])
     error_message = "the permission is not limited to the source alone"
   }
 }
@@ -60,7 +64,7 @@ run "a_name_with_spaces" {
     source_arn = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:Too many errors (5xx)"
   }
   assert {
-    condition     = aws_lambda_permission.this.source_arn == var.source_arn
+    condition     = aws_lambda_permission.live.source_arn == var.source_arn && aws_lambda_permission.this.source_arn == var.source_arn
     error_message = "the ARN changed"
   }
 }
@@ -70,7 +74,7 @@ run "a_space_before_the_account" {
   variables {
     source_arn = "arn:aws:events:us-east-1: 123456789012:rule/x"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "null" {
@@ -78,7 +82,7 @@ run "null" {
   variables {
     source_arn = null
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "null_with_an_account" {
@@ -87,7 +91,7 @@ run "null_with_an_account" {
     source_arn     = null
     source_account = "123456789012"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "empty" {
@@ -95,7 +99,7 @@ run "empty" {
   variables {
     source_arn = ""
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "only_an_ending" {
@@ -103,7 +107,7 @@ run "only_an_ending" {
   variables {
     source_arn = "/*/*"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "any" {
@@ -111,7 +115,7 @@ run "any" {
   variables {
     source_arn = "*"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "not_an_arn" {
@@ -119,7 +123,7 @@ run "not_an_arn" {
   variables {
     source_arn = "demo-dev-photos"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "no_account" {
@@ -127,7 +131,7 @@ run "no_account" {
   variables {
     source_arn = "arn:aws:s3:::demo-dev-photos"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "any_account" {
@@ -135,7 +139,7 @@ run "any_account" {
   variables {
     source_arn = "arn:aws:events:us-east-1:*:rule/x"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "part_of_an_account" {
@@ -143,7 +147,7 @@ run "part_of_an_account" {
   variables {
     source_arn = "arn:aws:events:us-east-1:12345678901*:rule/x"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "any_service" {
@@ -152,7 +156,7 @@ run "any_service" {
     source_arn     = "arn:aws:*:::x"
     source_account = "123456789012"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "nothing_after_the_account" {
@@ -160,7 +164,7 @@ run "nothing_after_the_account" {
   variables {
     source_arn = "arn:aws:events:us-east-1:123456789012:"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "two_lines" {
@@ -168,7 +172,7 @@ run "two_lines" {
   variables {
     source_arn = "arn:aws:events:us-east-1:123456789012:rule/x\narn:aws:s3:::y"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 
 run "a_bad_account" {
@@ -176,7 +180,7 @@ run "a_bad_account" {
   variables {
     source_account = "*"
   }
-  expect_failures = [aws_lambda_permission.this]
+  expect_failures = [aws_lambda_permission.live]
 }
 `,
 }

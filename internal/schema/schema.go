@@ -335,6 +335,11 @@ type Kind struct {
 	// ServesEveryone says that everyone gets what a definition of the kind serves, with no login, as from a CDN.
 	ServesEveryone bool
 
+	// ForAll are settings that hold for every definition of the kind alike, and that only a policy about the kind
+	// gives, at its top level: how many versions of a function are kept (DD-83). Each has an RdkDefault. A
+	// definition cannot have them, and no module gets them: they are for the pipeline.
+	ForAll []Field
+
 	// Validate is an optional hook for rules that span fields or depend on the
 	// parsed values (see FieldError). Parse calls it once per definition,
 	// after every field has passed its own validation.
