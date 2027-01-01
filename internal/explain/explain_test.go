@@ -297,7 +297,7 @@ func TestRecordsOfASettingThatIsOff(t *testing.T) {
 
 	off := settings.Value{Value: false, Source: settings.Source{File: "house.yaml", Key: "prod"}}
 	made := table{dir: "rdk", def: parse.Definition{Name: "api"}, columns: []naming.Environment{{Name: "prod-eu", Type: "prod"}}, one: true,
-		rows: []row{{setting: "protected", cells: [][]settings.Value{{off, {Value: true}}}}}}
+		rows: []Row{{Name: "protected", Cells: [][]settings.Value{{off, {Value: true}}}}}}
 	if text, want := made.text(), "protected  false    a default in rdk/house.yaml, under prod"; text != want {
 		t.Errorf("got  %s\nwant %s", text, want)
 	}
@@ -508,6 +508,30 @@ senders[0].rule       test-rule  live       from rdk/jobs.yaml`: {
 		}
 		if diff := cmp.Diff(strings.TrimPrefix(want, "\n"), got.Text.Summary); diff != "" {
 			t.Error(diff)
+		}
+	}
+}
+
+func TestTheSchemasThatADefinitionNames(t *testing.T) {
+	files := map[string]string{"dev.yaml": dev,
+		"jobs.yaml":   "kind: queue\nname: jobs\ndescription: d\nconnections: { worker: [{ schemas: [index-job, remove-job] }] }\n",
+		"worker.yaml": "kind: lambda\nname: worker\ndescription: d\n",
+		"sums.yaml":   "kind: lambda\nname: sums\ndescription: d\ninput: { schema: numbers }\noutput: { schema: total }\nconnections: { jobs: [{ profile: send, schemas: [index-job] }] }\n"}
+	for name, want := range map[string][]string{
+		"jobs": {"what connections.worker[0] carries has the schemas index-job and remove-job"},
+		"sums": {"what connections.jobs[0] carries has the schema index-job", "input has the schema numbers", "output has the schema total"},
+	} {
+		got, _, err := resource(t, name, "", files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range want {
+			if !strings.Contains(got.Text.Summary, "\n\n"+line) {
+				t.Errorf("%s: no %q in\n%s", name, line, got.Text.Summary)
+			}
+			if !slices.ContainsFunc(got.Records, func(d diag.Diagnostic) bool { return d.Summary == line }) {
+				t.Errorf("%s: no record says %q", name, line)
+			}
 		}
 	}
 }

@@ -85,7 +85,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: poolField, Type: schema.IdentifierType, Link: schema.LinkNoData, Required: true,
 				Description: "The user pool of this project whose login tokens let people connect.",
 				Example:     "people"},
-			{Name: scopeField, Type: schema.StringType, Required: true,
+			{Name: scopeField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true,
 				Description: "The one scope that a login token needs, by its name in the user pool.",
 				Example:     "api"},
 			{Name: functionField, Type: schema.IdentifierType, Link: schema.LinkData, Required: true,
@@ -295,7 +295,7 @@ func (Kind) Offer() offer.Offer {
 		Description: "Leave to send messages to every channel, with the address. Or only the address, to pass on to a page.",
 		Requires:    []offer.Capability{offer.Principal},
 		Settings: []schema.Field{
-			{Name: "profile", Type: schema.StringType, Choices: []string{profileSend, profileAddress}, Default: profileSend,
+			{Name: "profile", Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{profileSend, profileAddress}, Default: profileSend,
 				Description: "What the consumer gets: send is leave to send to all channels of the definition, and address is only where they are. AWS cannot hold a function to one account's channel, " +
 					"so a function with limits can send to all of them for every caller. Neither can listen. Default send.",
 				Example: profileSend},

@@ -25,7 +25,7 @@ func RetryPolicy() schema.Field {
 		Description: "How long to keep trying to deliver an event, by a name that a policy of yours defines. The default is a policy's. The default policy tries for a day.",
 		Example:     "patient",
 		Entry: []schema.Field{
-			{Name: "keep_trying_minutes", Type: schema.IntType, Min: intp(1), Max: intp(maxTryingMinutes), RdkDefault: defaultTryingMinutes,
+			{Name: "keep_trying_minutes", Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(maxTryingMinutes), RdkDefault: defaultTryingMinutes,
 				Description: "How long to keep trying, in minutes, at most a day. This is for an event on its way to the bus, and from the bus to a queue or a step function.",
 				Example:     "1440"},
 		}}

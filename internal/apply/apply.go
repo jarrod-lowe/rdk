@@ -3,7 +3,6 @@
 package apply
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,9 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/connect"
-	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/generate"
 	"github.com/jarrod-lowe/rdk/internal/gomod"
@@ -28,8 +25,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
-	"github.com/jarrod-lowe/rdk/internal/schemas"
-	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 const (
@@ -166,157 +161,16 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		return Result{}, err
 	}
 
-	defs, warnings, err := parse.Dir(store, DefsDir)
+	p, err := examine(store, opts, resolve, policy)
 	if err != nil {
 		return Result{}, err
 	}
-	defs, wrong := readDocuments(store, defs)
-	defs, missing := readFetched(store, defs)
-	schemaSet, schemaDiags := schemas.Load(store)
-	if err := connect.Error(slices.Concat(wrong, missing, schemaDiags)); err != nil {
-		return Result{}, err
-	}
-	warnings = append(warnings, schemaDiags...)
-	// Before anything reads the connections, which have the schemas' fixed values from here on.
-	defs, schemaDiags = withSchemas(defs, schemaSet)
-	defs, tds := giveTypes(withUses(defs))
-	// The deployment files say where the definitions run. Each is validated
-	// as it is read; how they fit the definitions, and one another, is
-	// checked below with every other error, so one run shows them all.
-	files, loadWarnings, err := deployment.Load(store, deployment.DefaultDir)
+	defs, warnings, created := p.Definitions, p.Warnings, p.created
+	set, more, err := p.build(store)
 	if err != nil {
 		return Result{}, err
 	}
-
-	warnings = append(warnings, loadWarnings...)
-
-	// Every error in one run: naming and connection errors are gathered
-	// together and reported as one set, so fixing one never uncovers another
-	// that was already there. Physical names are made first because checks
-	// that read them (value lengths) need them: a target that could not be
-	// named reports lengths with no maximum, and everything else in connection
-	// resolution still runs. A broken definition is still reported
-	// ahead of both, and both ahead of a missing go.mod.
-	names, nds := NameTable(defs, policy)
-	var envNames []string
-	for _, e := range environments(defs) {
-		envNames = append(envNames, e.Name)
-	}
-	graph, cds := resolve(defs, connect.Names{Table: names, Environments: envNames})
-	// Naming first, then the resolver's own order (sorted by file and field);
-	// a stable sort by file and field merges them, so the result does not
-	// depend on definition order.
-	zones := zonesIn(defs, graph)
-	deps, dds := resolveDeployments(defs, files, zones)
-	dds = append(dds, checkZones(defs, deps, zones, names)...)
-	dds = append(dds, checkDeployment(defs, deps)...)
-	all := append(append(slices.Clone(nds), cds...), dds...)
-	// Clashes that only a deployment's real account numbers and regions show.
-	all = append(all, NameClashes(defs, deps, policy)...)
-	moves := checkMoves(store, defs, deps, opts.AllowRenames)
-	all = append(all, moves...)
-	given, sds := settings.Resolve(defs)
-	all = append(all, sds...)
-	classes, clds := classification.Resolve(defs)
-	clds = append(clds, classes.Connections(defs, graph)...)
-	clds = append(clds, classes.Handling(defs, given, deps)...)
-	clds = append(clds, classes.Keys(defs)...)
-	all = append(all, clds...)
-	all = append(all, tds...)
-	all = append(all, schemaDiags...)
-	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
-	all = append(all, checkTokens(defs)...)
-	all = append(all, checkAlarms(defs, given, environments(defs))...)
-	deps = giveAlarmTopics(defs, given, deps)
-	all = append(all, checkAlarmTopics(defs, given, deps)...)
-	tests := checkScheduledTests(defs, graph, given, environments(defs))
-	all = append(all, tests...)
-	all = append(all, checkCDNs(defs)...)
-	all = append(all, checkDashboards(defs)...)
-	all = append(all, checkAppBuckets(defs, graph, given, environments(defs))...)
-	all = append(all, checkAppSamples(store, defs)...)
-	mds, created, err := checkUserModules(store, defs)
-	if err != nil {
-		return Result{}, err
-	}
-	all = append(all, mds...)
-	pds, err := checkPermissions(defs, deps)
-	if err != nil {
-		return Result{}, err
-	}
-	all = append(all, pds...)
-	ids, err := checkInlinePolicies(defs, graph, classes)
-	if err != nil {
-		return Result{}, err
-	}
-	all = append(all, ids...)
-	slices.SortStableFunc(all, func(a, b diag.Diagnostic) int {
-		return cmp.Or(strings.Compare(a.File, b.File), cmp.Compare(a.At, b.At), strings.Compare(a.Field, b.Field))
-	})
-	if err := connect.Error(all); err != nil {
-		return Result{}, err
-	}
-	// Warnings (a size rdk could not fully check) ride on the result like the
-	// ignorable-file warnings, so a failed apply shows none of them.
-	_, connWarnings := connect.Split(cds)
-	if len(envNames) == 0 {
-		// No environment means no names to measure; no-environments says so,
-		// and a size warning for every connection would only repeat it.
-		connWarnings = slices.DeleteFunc(connWarnings, func(d diag.Diagnostic) bool {
-			return d.Code == diag.CodeEnvironmentSizeUnchecked || d.Code == diag.CodeLimitPolicyUnchecked
-		})
-	}
-	warnings = append(warnings, connWarnings...)
-	_, deployWarnings := connect.Split(dds)
-	warnings = append(warnings, deployWarnings...)
-	_, moduleWarnings := connect.Split(mds)
-	warnings = append(warnings, moduleWarnings...)
-	_, moveWarnings := connect.Split(moves)
-	warnings = append(warnings, moveWarnings...)
-	_, permissionWarnings := connect.Split(pds)
-	warnings = append(warnings, permissionWarnings...)
-	warnings = append(warnings, tests...)
-	_, settingWarnings := connect.Split(sds)
-	warnings = append(warnings, settingWarnings...)
-	_, classWarnings := connect.Split(clds)
-	warnings = append(warnings, classWarnings...)
-	if len(envNames) == 0 {
-		warnings = append(warnings, noEnvironments())
-	}
-	warnings = append(warnings, originWarning(files, len(envNames), opts.Origin)...)
-
-	// After parsing, so a broken definition is reported first. Like a parse
-	// error, a go.mod failure returns before anything is written, and flows
-	// through the interrupted-swap notice defer above.
-	var gen *parse.Definition
-	if d, ok := needsGoModule(defs); ok {
-		gen = &d
-	}
-	gctx, err := generateContext(store, gen)
-	if err != nil {
-		return Result{}, err
-	}
-	if gen != nil {
-		w, err := goModGaps(store, defs)
-		if err != nil {
-			return Result{}, err
-		}
-		warnings = append(warnings, w...)
-	}
-
-	gctx.Schemas, gctx.ToldApart = schemaSet.GoFiles(), schemaSet.ToldApart
-	set, err := generate.Build(defs, deps, graph, names, gctx)
-	if err != nil {
-		return Result{}, err
-	}
-	// Dependabot reads .yaml too, but .yml first, so the seed would hide the user's file.
-	if _, err := store.ReadFile(".github/dependabot.yaml"); err == nil {
-		set.DropSeed(repofs.AtRepoRoot(generate.DependabotFile))
-	}
-
-	warnings = append(warnings, unwantedWarnings(store, defs)...)
-	dropBrowserSeeds(store, set, defs)
-	warnings = append(warnings, checkHandlers(store, set, defs, gctx.ModulePath)...)
+	warnings = append(warnings, more...)
 
 	// Before anything is published: replacing the managed dir would delete
 	// state that Terraform left there.
@@ -534,13 +388,20 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	// shown beside an error. Read-only, and the seeds this run created under
 	// the lock already exist by now, so a new lambda's directory is never
 	// mistaken for an orphan.
-	warnings = append(warnings, orphanedHandlers(store, defs)...)
-	warnings = append(warnings, orphanedDeployTests(store, defs)...)
-	warnings = append(warnings, orphans(store, defs, browsertests.Dir, []string{browsertests.Name}, diag.CodeOrphanedBrowserTest, "directories of browser tests")...)
-	warnings = append(warnings, orphans(store, defs, scheduledtests.Dir, []string{scheduledtests.Name}, diag.CodeOrphanedScheduledTest, "directories of tests that run on a schedule")...)
-	warnings = append(warnings, orphanedTypeScript(store, defs)...)
-	warnings = append(warnings, orphanedModules(store, defs)...)
+	warnings = append(warnings, leftovers(store, defs)...)
 	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created, VersionChanged: versionChanged}, nil
+}
+
+// leftovers warns of everything that is the user's, and that no definition names any more.
+func leftovers(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
+	return slices.Concat(
+		orphanedHandlers(store, defs),
+		orphanedDeployTests(store, defs),
+		orphans(store, defs, browsertests.Dir, []string{browsertests.Name}, diag.CodeOrphanedBrowserTest, "directories of browser tests"),
+		orphans(store, defs, scheduledtests.Dir, []string{scheduledtests.Name}, diag.CodeOrphanedScheduledTest, "directories of tests that run on a schedule"),
+		orphanedTypeScript(store, defs),
+		orphanedModules(store, defs),
+	)
 }
 
 // HandlersDir holds user-owned handler code, one directory per lambda.

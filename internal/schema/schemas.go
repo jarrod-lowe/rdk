@@ -12,7 +12,7 @@ const SchemasField = "schemas"
 // NamesSchemas is the setting of a connection that carries data: the schemas of what goes over it. most is how many it can
 // name, or 0 for any number.
 func NamesSchemas(description, example string, most int) Field {
-	return Field{Name: SchemasField, Type: ListType, NotEmpty: true, Unique: true, MaxItems: most,
+	return Field{Name: SchemasField, Type: ListType, LessSafe: NoneLessSafe, NotEmpty: true, Unique: true, MaxItems: most,
 		Item:        &Field{Type: IdentifierType, Link: LinkNone, Description: "The name of a schema: that of its file in " + SchemasDir + "/, without .yaml.", Example: strings.Trim(example, "[]")},
 		Description: description, Example: example}
 }

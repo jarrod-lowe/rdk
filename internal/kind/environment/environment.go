@@ -54,7 +54,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this environment is for.",
 				Example:     "Pre-production; deploys on merge"},
-			{Name: "type", Type: schema.StringType, Required: true,
+			{Name: "type", Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true,
 				Choices:     []string{naming.TypeDev, naming.TypeStage, naming.TypeProd},
 				Description: "The kind of use: dev, stage or prod. A prod environment is deployed last, after its reviewers approve. It is not the name: prod-eu and prod-us can both have the type prod.",
 				Example:     "stage"},

@@ -185,7 +185,7 @@ func (Kind) Offer() offer.Offer {
 		Requires:    []offer.Capability{offer.Principal},
 		Several:     true,
 		Settings: []schema.Field{
-			{Name: "profile", Type: schema.StringType, Required: true, Choices: []string{profileStart, profileAnswer},
+			{Name: "profile", Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true, Choices: []string{profileStart, profileAnswer},
 				Description: "What the consumer may do: start jobs, or answer a step that waits. AWS cannot hold an answer to one step function: who has answer can answer any step of the account whose token it has. Neither can read a job.",
 				Example:     profileStart},
 		},
@@ -199,7 +199,7 @@ func (k Kind) Offers() []offer.Offer {
 		Description: "Being started, with one input.",
 		Requires:    []offer.Capability{offer.Principal, offer.SendsMessage},
 		Settings: []schema.Field{
-			{Name: offer.MessageSetting, Type: schema.FreeType, Required: true,
+			{Name: offer.MessageSetting, Type: schema.FreeType, LessSafe: schema.NoneLessSafe, Required: true,
 				Description: "The job's input, which the first step gets. rdk cannot check that it fits. In a text, ${due_at} becomes the time that the run was due, in UTC.",
 				Example:     `{ task: daily-sweep, due: "${due_at}" }`},
 		},

@@ -99,6 +99,9 @@ type Call struct {
 // RouteKey is the name of the call's route in API Gateway, such as GET /labels/{id}.
 func (c Call) RouteKey() string { return c.Method + " " + c.Path }
 
+// Open reports whether anyone may make the call, and why.
+func (c Call) Open() (bool, string) { return c.Auth.Check == AuthOpen, c.Auth.Reason }
+
 // Auth is the check of the caller that a call asks for.
 type Auth struct {
 	Check AuthCheck

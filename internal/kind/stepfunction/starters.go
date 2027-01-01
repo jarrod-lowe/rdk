@@ -63,10 +63,10 @@ func startersSchema() schema.Field {
 			Description: "One starter: a rule or a role. Each is one value, or a value for each type of environment.",
 			Example:     "{ rule: { default: account-closed-test, prod: account-closed } }",
 			Fields: []schema.Field{
-				{Name: StarterRule, Type: schema.StringType, ByType: true, MaxLen: 320, Placeholders: filledIn, Pattern: `^(?:` + inRule + `/)*` + inRule + `$`,
+				{Name: StarterRule, Type: schema.StringType, LessSafe: schema.NoneLessSafe, ByType: true, MaxLen: 320, Placeholders: filledIn, Pattern: `^(?:` + inRule + `/)*` + inRule + `$`,
 					PatternHint: "the name of one EventBridge rule, with no *, after its bus if that is not the default one, such as mail/account-closed",
 					Description: "The name of an EventBridge rule, after its bus and a slash if that is not the account's default bus. ${account}, ${region} and ${partition} stand for those of the environment. Its owner sets rdk's role on its target.", Example: "account-closed"},
-				{Name: StarterRole, Type: schema.StringType, ByType: true, MaxLen: 700, Placeholders: filledIn, Pattern: `^arn:(?:aws[a-z-]*|\$\{partition\}):iam::(?:[0-9]{12}|\$\{account\}):role/(?:` + inRole + `/)*` + inRole + `$`,
+				{Name: StarterRole, Type: schema.StringType, LessSafe: schema.NoneLessSafe, ByType: true, MaxLen: 700, Placeholders: filledIn, Pattern: `^arn:(?:aws[a-z-]*|\$\{partition\}):iam::(?:[0-9]{12}|\$\{account\}):role/(?:` + inRole + `/)*` + inRole + `$`,
 					PatternHint: "the whole ARN of one IAM role, such as arn:aws:iam::${account}:role/billing. It cannot be a user, the root of an account, or several roles with a *",
 					Description: "The ARN of an IAM role, which can be in another account. ${account}, ${region} and ${partition} stand for those of the environment. It has to be there before the deployment, and switches to rdk's role to start a job.", Example: "arn:aws:iam::${account}:role/billing"},
 			}}}
