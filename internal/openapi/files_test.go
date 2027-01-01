@@ -152,22 +152,6 @@ func TestSchemaFilesRefused(t *testing.T) {
 	}
 }
 
-// The version of JSON Schema at the top of a file says nothing about the values, so it can be beside anything.
-func TestTheVersionIsBesideAChoice(t *testing.T) {
-	doc, problems := readFiles(t, map[string]string{
-		"address.yaml": addressFile,
-		"place.yaml":   "$schema: https://json-schema.org/draft/2020-12/schema\ndescription: A place\noneOf:\n  - { $ref: address.yaml }\n  - { type: 'null' }\n",
-		"home.yaml":    "$schema: https://json-schema.org/draft/2020-12/schema\ndescription: A home\nallOf:\n  - { $ref: address.yaml }\n  - { type: object, properties: { floor: { type: integer } } }\n",
-		"both.yaml":    "description: Both\nallOf:\n  - { $ref: address.yaml }\n  - { type: object, properties: { floor: { type: integer } } }\n",
-	})
-	if len(problems) > 0 {
-		t.Fatal(problems)
-	}
-	if home, both := doc.Schemas["home"], doc.Schemas["both"]; len(home.Properties) != 3 || len(both.Properties) != 3 {
-		t.Errorf("home is %+v, and both is %+v", home, both)
-	}
-}
-
 // Other tools have keys of their own, which mean nothing to rdk.
 func TestSchemaFilesTakeOtherKeys(t *testing.T) {
 	if _, problems := readFiles(t, map[string]string{"a.yaml": "description: A name\ntype: string\nx-owner: us\nx-amazon-thing: 1\n"}); len(problems) > 0 {

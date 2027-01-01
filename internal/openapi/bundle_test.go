@@ -77,6 +77,8 @@ func TestASchemasFileInADocument(t *testing.T) {
 		"several": {"allOf: [{ $ref: other.yaml }, { type: object, properties: { b: { const: x } } }]",
 			`{"allOf":[{"$ref":"#/components/schemas/Other"},{"type":"object","properties":{"b":{"const":"x"}}}]}`,
 			`{"allOf":[{"$ref":"#/components/schemas/Other"},{"type":"object","properties":{"b":{"enum":["x"],"type":"string"}}}]}`},
+		"one part": {"allOf: [{ $ref: other.yaml }]", `{"allOf":[{"$ref":"#/components/schemas/Other"}]}`, `{"allOf":[{"$ref":"#/components/schemas/Other"}]}`},
+		"another":  {"$ref: other.yaml", `{"$ref":"#/components/schemas/Other"}`, `{"allOf":[{"$ref":"#/components/schemas/Other"}]}`},
 		"itself": {"type: object\nproperties: { more: { $ref: '#' }, same: { $ref: thing.yaml } }",
 			`{"type":"object","properties":{"more":{"$ref":"#/components/schemas/Thing"},"same":{"$ref":"#/components/schemas/Thing"}}}`,
 			`{"type":"object","properties":{"more":{"$ref":"#/components/schemas/Thing"},"same":{"$ref":"#/components/schemas/Thing"}}}`},
@@ -87,7 +89,7 @@ func TestASchemasFileInADocument(t *testing.T) {
 		"data": {"type: object\nexamples: [{ $ref: other.yaml, const: 1 }]", `{"type":"object","examples":[{"$ref":"other.yaml","const":1}]}`, `{"type":"object","example":{"$ref":"other.yaml","const":1}}`},
 	} {
 		files := map[string]string{"thing.yaml": "$schema: https://json-schema.org/draft/2020-12/schema\ndescription: d\n" + tt.file + "\n",
-			"other.yaml": "description: o\ntype: object\nproperties: { a: { type: string } }\n"}
+			"other.yaml": "$schema: https://json-schema.org/draft/2020-12/schema\ndescription: o\ntype: object\nproperties: { a: { type: string } }\n"}
 		for version, want := range map[string]string{head31: tt.v31, head30: tt.v30} {
 			doc, problems := parseWith(t, using(version, "{ $ref: ../schemas/thing.yaml }", ""), "api/openapi.yaml", files)
 			if len(problems) > 0 {
@@ -100,6 +102,9 @@ func TestASchemasFileInADocument(t *testing.T) {
 			}
 			if got := schemasOf(t, doc.Published)["Thing"]; !reflect.DeepEqual(got, wants) {
 				t.Errorf("%s, %s:\ngot  %v\nwant %v", name, version, got, wants)
+			}
+			if strings.Contains(string(doc.Lint.Copy), `"$schema"`) {
+				t.Errorf("%s, %s: the copy for the check has $schema", name, version)
 			}
 			for _, outside := range []string{".yaml", "$schema", "x-"} {
 				if name != "data" && strings.Contains(string(doc.Published), outside) {
