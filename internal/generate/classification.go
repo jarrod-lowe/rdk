@@ -24,7 +24,8 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
 
 - What belongs to a definition has the tag of that definition, such as its log group and its role.
 - What handles no data has ` + "`" + policy.Unclassified + "`" + `, such as an alarm or a certificate. So does what has no classification.
-- A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it.
+- A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it. What takes
+  events from a bus to a queue has only the project's own tags, and the queue has this one.
 - A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
   ` + "`annotation.rdk_classification = \"%s\"`" + `, for example.
 `
