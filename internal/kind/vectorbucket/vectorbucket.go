@@ -132,13 +132,13 @@ func (Kind) Offer() offer.Offer {
 		Requires:    []offer.Capability{offer.Principal},
 		Several:     true,
 		Settings: []schema.Field{
-			{Name: profileSetting, Type: schema.StringType, Required: true,
+			{Name: profileSetting, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true,
 				Choices: []string{profileSearch, profileFill, profileMakeIndexes, profileDeleteIndexes, profileListIndexes},
 				Description: "What the consumer may do: search (search an index, and read and list its vectors), fill (add, replace and remove vectors, and not read them), " +
 					"make-indexes (make an index, and change which of its fields are for text search), delete-indexes (delete an index with all its vectors) " +
 					"or list-indexes (see the names of all indexes in the bucket). For more than one, write an entry for each.",
 				Example: profileSearch},
-			{Name: indexSetting, Type: schema.StringType, RejectNumber: true, Pattern: indexPattern, PatternHint: indexHint, MaxLen: maxName, InLimit: true,
+			{Name: indexSetting, Type: schema.StringType, LessSafe: schema.NoneLessSafe, RejectNumber: true, Pattern: indexPattern, PatternHint: indexHint, MaxLen: maxName, InLimit: true,
 				Description: "The indexes that the profile is for: a whole name, or the start of some with a * at the end. Without it the profile is for every index in the bucket. " +
 					"Not for list-indexes, which AWS cannot limit to some of them.",
 				Example: "notes-*"},

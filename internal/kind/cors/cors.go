@@ -37,7 +37,7 @@ const (
 // OriginsField is cors_origins. what says what a page can do with it, after "The web pages that
 // may", such as "upload and read the bucket's files with a signed link".
 func OriginsField(what string) schema.Field {
-	return schema.Field{Name: Field, Type: schema.ListType, ByType: true, Unique: true, MaxItems: maxOrigins,
+	return schema.Field{Name: Field, Type: schema.ListType, LessSafe: schema.NoneLessSafe, ByType: true, Unique: true, MaxItems: maxOrigins,
 		Item: &schema.Field{Type: schema.StringType, MaxLen: maxOrigin, Description: "One origin.", Example: "https://app.example.com"},
 		Description: "The web pages that may " + what + ". Each is what a browser sends as the page's origin: https://, the host, and the port if there is one, with nothing after it. " +
 			"http is only for a page on the developer's own computer, which cannot be in a list for prod. One list, or a list for each type of environment. " +

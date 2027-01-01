@@ -4,7 +4,10 @@
 // knowing how it will be printed.
 package diag
 
-import "strconv"
+import (
+	"encoding/json"
+	"strconv"
+)
 
 // Attr is an extra key/value carried into the JSONL output only. It is built
 // solely by the typed constructors below, so no call site can smuggle an
@@ -17,7 +20,7 @@ type Attr struct {
 // Value is how the logger reads an attr it cannot construct.
 func (a Attr) Value() any { return a.val }
 
-// Str, Int, Bool and List are the complete set of attr types. Anything else wants
+// Str, Int, Bool, List and JSON are the complete set of attr types. Anything else wants
 // to be prose in the summary.
 func Str(key, val string) Attr       { return Attr{Key: key, val: val} }
 func Int(key string, val int) Attr   { return Attr{Key: key, val: val} }
@@ -34,6 +37,9 @@ func List(key string, items [][]Attr) Attr {
 	}
 	return Attr{Key: key, val: out}
 }
+
+// JSON is a whole document of a form of its own, such as the audit report. It has to be valid JSON.
+func JSON(key string, document []byte) Attr { return Attr{Key: key, val: json.RawMessage(document)} }
 
 // Diagnostic is one thing rdk has to say. Summary must stand alone — Attrs is
 // a machine-readable duplicate of what it says, never the only place a fact

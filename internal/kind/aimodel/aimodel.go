@@ -56,13 +56,13 @@ func (Kind) Schema() schema.Kind {
 				Description: "What the model is for. It is also the profile's Purpose tag, where a character that Bedrock does not take in a tag, such as a comma or a letter with an accent, is a space, and the end is cut at 256 characters.",
 				Example:     "Puts search results in order"},
 			schema.DataClassificationField(),
-			{Name: modelField, Type: schema.StringType, Required: true,
+			{Name: modelField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true,
 				Pattern: modelPattern, PatternHint: modelHint,
 				Description: "The ID of a model, such as cohere.rerank-v3-5:0, or of one of AWS's cross-Region inference profiles, such as au.anthropic.claude-haiku-4-5-20251001-v1:0. " +
 					"With a profile AWS chooses the Region of each call, among those of the geography at the start of the ID. " +
 					"rdk does not ask AWS whether it exists, or is offered in the Region: only the deployment finds out. Changing it makes a new profile and then removes the old one.",
 				Example: "cohere.rerank-v3-5:0"},
-			{Name: regionField, Type: schema.StringType,
+			{Name: regionField, Type: schema.StringType, LessSafe: schema.NoneLessSafe,
 				Pattern: regionPattern, PatternHint: "an AWS region code such as ap-southeast-2", MaxLen: naming.MaxRegionLength,
 				Description: "The Region that functions call the model in. The default is the environment's own. Changing it makes a new profile and then removes the old one.",
 				Example:     "us-west-2"},
