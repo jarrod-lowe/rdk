@@ -1,6 +1,6 @@
 # Data classifications
 
-**Status:** approved on 1 January 2027 (DD-78), and being built. The first two of the three parts (see [How it is built](#how-it-is-built)) are there. Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
+**Status:** approved on 1 January 2027 (DD-78), and built, in three parts (see [How it is built](#how-it-is-built)). Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
 that start with B are entries of `docs/backlog.md`, some of which are still in open pull requests.
 
 A project names its data classifications, and gives one to everything that handles data. `rdk apply` then reports data that would go to a
@@ -311,6 +311,27 @@ The design didn't say these, or two parts of it disagreed. Each is the reading t
 9. **An exception for `not_allowed`, `upgraded` or `open_to_everyone`** is a mistake with a message of its own, which says to use a statement.
 10. **What the live-updates' function is asked** has no place for a statement. If it isn't allowed, one of the two classifications has to change.
 11. **`classification_lowered_from` takes one name or a list,** and has to be exactly the senders' classifications that can't become the stated one.
+
+### Settled while building the third part
+
+Here too, each is the reading that is safer against an accident.
+
+1. **`accepted_regions` is needed in an exception for `outside_regions`,** and takes a list, or `anywhere` for what is all over the world: a CDN, tests, and a `global.` model. Anything else with
+   `anywhere` is an error, and so is a Region in the list that isn't needed. With `level: error` there is none, as the exception is then for every Region.
+2. **An exception for `tls_too_old` or `logs_kept_too_long` has no limit of its own.** The design asks for one only for Regions. So it also covers an older version or a longer time that somebody sets later.
+3. **Something with no classification is held to the rules of the data that its connections say it gets,** of all of them. Otherwise an accepted `not_classified` would
+   also hide that protected data goes to another Region.
+4. **A cross-Region model is checked on the profile that rdk makes,** as the deploy roles may not read AWS's own. A new one is therefore found in the deployment and not in the plan. The
+   profile is there by then, and nothing may use it. An accepted Region that such a model doesn't need isn't noticed.
+5. **The limit on a function follows its classification, and not the level of the finding.** The Regions that an exception accepts are added, and so is the function's own, as its log and traces
+   are there. An accepted Region of a function is never called unneeded, as only its code knows.
+6. **Only functions get the limit.** The design names no other role. Those of tests, of rdk's relay and of a user's own modules don't have it.
+7. **Global services are let through,** as AWS takes each call to them as one to us-east-1: IAM, STS, Organizations, Route 53, CloudFront, Shield, billing and account settings. Every Region has an
+   STS too, and STS's old global address counts as us-east-1, so STS is let through everywhere.
+8. **A CDN's TLS counts for each environment.** Where a zone has the type `none`, the CDN has no name of its own, and accepts TLS 1.0.
+9. **A log that has no setting counts too,** which is that of what sends a table's events. It is kept for 30 days. Traces aren't logs, and the README says that they are kept for 30 days.
+10. **An `external-api` counts as in the environment's Region,** as its address is published there, and as a function can call no other.
+11. **Custom Terraform counts as in the environment's Region,** and its TLS isn't checked. The README says so.
 
 ## Left out
 
