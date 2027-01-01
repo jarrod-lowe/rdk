@@ -1,0 +1,6 @@
+kind: queue
+name: work
+description: Emails to index, and to take out of the index
+connections:
+  indexer:
+    - schemas: [index-job, remove-job]

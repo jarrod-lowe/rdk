@@ -1,0 +1,30 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: One thing, which can have others in it
+type: object
+required: [kind, version, yes, maybe, parts]
+properties:
+  kind: { $ref: kind.yaml }
+  version: { const: 2 }
+  yes: { $ref: yes.yaml }
+  other: { $ref: kind.yaml } # optional
+  maybe: # there, and it can be null
+    anyOf: [{ $ref: thing.yaml }, { type: 'null' }]
+  change: # both optional and null
+    anyOf: [{ $ref: part.yaml }, { type: 'null' }]
+  note: { type: [string, 'null'], description: Cleared with null }
+  parts: { $ref: parts.yaml }
+  grid:
+    type: array
+    items: { type: array, items: { $ref: part.yaml } }
+  spare:
+    type: array
+    items: { anyOf: [{ $ref: part.yaml }, { type: 'null' }] }
+  by-name:
+    type: object
+    additionalProperties: { $ref: part.yaml }
+  tags:
+    type: array
+    items: { const: tag }
+  when: { $ref: when.yaml }
+  size: { type: integer, default: 3 }
+  raw: { $ref: anything.yaml }

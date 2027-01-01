@@ -8,13 +8,16 @@ import (
 	"context"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-{{if .Waiting}}
+{{if .Types}}
 	answers "{{.Answers}}"
+{{- end}}
+{{- with .Schemas}}
+	"{{.}}"
 {{- end}}
 	runtime "{{.Runtime}}"
 )
 
-{{- if .Waiting}}
+{{- if .Types}}
 
 // The answers, whose types are yours, in handlers/{{.Name}}.
 type (
@@ -72,7 +75,16 @@ type Answers struct{ answers *runtime.Answers }
 func NewAnswers(cfg aws.Config) *Answers { return &Answers{runtime.NewAnswers(cfg)} }
 {{range .Waiting}}
 // Answer{{.Method}} gives the step {{printf "%q" .Step}} its result, and the job goes on.
-func (a *Answers) Answer{{.Method}}(ctx context.Context, token string, answer {{.Output}}) error {
+{{- if .Output.Schema}} It fills in the fixed values of
+// the schema {{.Output.Schema}}, and it is an error if the answer has other ones.
+{{- end}}
+func (a *Answers) Answer{{.Method}}(ctx context.Context, token string, answer {{.Output.Go ""}}) error {
+{{- with .Output.New}}
+	answer, err := {{.}}(answer)
+	if err != nil {
+		return err
+	}
+{{- end}}
 	return a.answers.Answer(ctx, token, answer)
 }
 {{end}}

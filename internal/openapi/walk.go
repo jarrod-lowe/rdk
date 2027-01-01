@@ -114,6 +114,10 @@ func (r *reader) checkExtension(owner, ext *node) {
 		return // it means nothing to rdk there
 	}
 	name := strings.ToLower(ext.key)
+	if r.files != nil {
+		r.checkFileExtension(ext)
+		return
+	}
 	switch {
 	case strings.HasPrefix(name, "x-rdk"):
 		switch ext.key {
@@ -195,16 +199,17 @@ func (r *reader) checkRef(owner, ref *node) {
 		r.reportShape(ref, "$ref has to be text")
 		return
 	}
-	if !strings.HasPrefix(ref.text, "#") {
+	if r.files != nil {
+		r.checkFileRef(ref)
+	} else if !strings.HasPrefix(ref.text, "#") {
 		r.report(ref, RuleReference, fmt.Sprintf("$ref leads out of the document, to %q", ref.text), "copy the part into components, and write $ref: '#/components/…'")
 		return
-	}
-	if _, ok := r.target(ref); !ok {
+	} else if _, ok := r.target(ref); !ok {
 		r.report(ref, RuleReference, fmt.Sprintf("there is nothing at %q", ref.text), "correct the $ref, or add the part to components")
 	}
 	for _, item := range owner.items {
 		// 3.0 says that whatever is beside a $ref is ignored. 3.1 allows it, in schemas.
-		if item == ref || strings.HasPrefix(item.key, "x-") || r.v31 && notes[item.key] {
+		if item == ref || strings.HasPrefix(item.key, "x-") || r.v31 && notes[item.key] || item.key == versionKey && r.isFile(owner) {
 			continue
 		}
 		r.report(item, RuleUnsupported, fmt.Sprintf("%q is beside a $ref, where it does not count", item.key), "remove it, or put it in the part that $ref names")
@@ -218,6 +223,16 @@ func (r *reader) target(ref *node) (*node, bool) {
 	if !ref.is(stringNode) {
 		return nil, false
 	}
+	root := r.root
+	if r.files != nil {
+		root = ref.top()
+		if ref.text == "#" {
+			return root, true
+		}
+		if !strings.HasPrefix(ref.text, "#") {
+			return r.fileNamed(ref.text)
+		}
+	}
 	rest, ok := strings.CutPrefix(ref.text, "#/")
 	if !ok {
 		return nil, false
@@ -226,7 +241,7 @@ func (r *reader) target(ref *node) (*node, bool) {
 	for i, t := range tokens {
 		tokens[i] = unescape.Replace(decodePercent(t))
 	}
-	return r.root.at(tokens)
+	return root.at(tokens)
 }
 
 var percent = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)

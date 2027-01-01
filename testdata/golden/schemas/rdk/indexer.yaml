@@ -1,0 +1,12 @@
+# Its limits take the account from a message, whichever schema that is of.
+kind: lambda
+name: indexer
+description: Indexes emails
+connections:
+  files: [{ profile: read-only }]
+limits:
+  one-account:
+    description: The emails of one account
+    values: { account: { from: input.account } }
+    allow:
+      files: [{ profile: read-only, folder: "accounts/${account}" }]

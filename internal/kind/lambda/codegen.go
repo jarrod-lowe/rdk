@@ -56,6 +56,8 @@ const (
 type typeData struct {
 	Local     string // inside the handler package: ResizeRequest, events.S3Event
 	Qualified string // outside it, in main.go: thumbnailer.ResizeRequest
+	// Schema says that it is a schema's type, which need not be a struct.
+	Schema bool
 }
 
 // codeData is what the three templates are given.
@@ -131,13 +133,16 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	// scope, whatever the definition is called.
 	handlerImport := handlerAlias + ` "` + path.Join(ctx.ModulePath, "handlers", name) + `"`
 	base := []string{runtimeImport}
+	if d.In.Schema || d.Out.Schema {
+		base = append(base, schemasImport(ctx))
+	}
 	if awsImport != "" {
 		awsImport = strconv.Quote(awsImport)
 		base = append(base, awsImport)
 	}
 
 	main := d
-	main.Imports = sorted(append(base, handlerImport))
+	main.Imports = sorted(append(slices.Clone(base), handlerImport))
 	handler := d
 	handler.Imports = sorted(base)
 
@@ -194,8 +199,11 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 		}
 	}
 	for _, m := range messagesOf(ctx.Callers) {
-		td := struct{ Package, Name, Type, Role string }{d.Package, name, m, "a message"}
-		if err := emitGo(out.Seed, path.Join("handlers", name, TypeFileName(m)), "message_type.go.tmpl", td); err != nil {
+		if m.Type == "" {
+			continue // a schema's type is rdk's
+		}
+		td := struct{ Package, Name, Type, Role string }{d.Package, name, m.Type, "a message"}
+		if err := emitGo(out.Seed, path.Join("handlers", name, TypeFileName(m.Type)), "message_type.go.tmpl", td); err != nil {
 			return err
 		}
 	}
@@ -209,6 +217,11 @@ func ShareBuild(ctx emit.Context, out emit.Emitter) error {
 		return err
 	}
 	return emitGo(out.Shared, path.Join(buildOut, versionsFile), "versions.go.tmpl", ctx.GoRequires)
+}
+
+// schemasImport imports the types of the project's schemas.
+func schemasImport(ctx emit.Context) string {
+	return strconv.Quote(path.Join(ctx.ModulePath, "rdk-managed", schema.SchemasDir))
 }
 
 // callerImport imports the package that the kind which calls the function makes for it.
@@ -253,9 +266,9 @@ func describe(pkg string, ref schema.TypeRef, imported string) (typeData, string
 		if imported != "" && imported != info.ImportPath {
 			return typeData{}, "", fmt.Errorf("the AWS type %q is not in the package %s", ref.AWS, imported)
 		}
-		return typeData{info.GoType, info.GoType}, info.ImportPath, nil
+		return typeData{info.GoType, info.GoType, false}, info.ImportPath, nil
 	}
-	return typeData{ref.Type, pkg + "." + ref.Type}, imported, nil
+	return typeData{ref.Go(""), ref.Go(pkg), ref.Schema != ""}, imported, nil
 }
 
 func sorted(s []string) []string {

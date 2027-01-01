@@ -4593,3 +4593,42 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
 - **A tool can have a form of comment that rdk doesn't know.** It is then not in the report.
 - **It says nothing of files that git ignores,** nor of what a command in the project's own workflows or hooks does. It names those in `not_seen`.
 - **The largest golden project, of 39 files in one environment, makes 65 KB.** Three environments make the settings about three times as large.
+
+---
+
+## DD-89 — Schemas are files in one directory, and connections name them
+
+**Decision (the user's, 2027-01-02).** A project can keep a schema for each thing that it sends in `schemas/`, and a connection names it. The design, with all five parts, is
+`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Part 1 is built:** reading the schemas, their Go types, naming them, and comparing what definitions send. The others are in the backlog (B50).
+
+**Why.** Each side of a connection described the data by itself: in a Go type, in a schedule's `message`, in a table's `reshape`. When they differed, nobody knew until a message failed.
+
+- **JSON Schema 2020-12, read by the strict reader that APIs have** (`internal/openapi`). So a schema and an API's document take the same keywords, and rdk refuses what it doesn't follow. `santhosh-tekuri/jsonschema`, which
+  was there already, compares data. No module is new.
+- **One type maker makes the types of APIs and of schemas** (`internal/openapi/apigen`, the user's choice). An API's output did not change.
+- **Each schema has a `New` function with an error,** also where nothing can fail yet. So checks can go there later (B58), and no call to it has to change.
+- **`New` changes a copy at every level,** lists and optional objects too. It adds no optional object. A number or `false` is the same as nothing in Go, so for such a fixed value it can't see that someone wrote `0` or `false` in its place.
+- **The package uses nothing but Go's standard library.** An optional field that can be `null` needs a type of its own, so the package has a copy of the API runtime's `Optional`, only if a schema needs it. Sharing one would
+  make code that has no API import an API's runtime, or would move a type that projects use. `Optional`, `Some` and `Null` are never the names of a schema, so that a later change to one doesn't rename another.
+- **`schemas` on a connection is always a list,** and one that has a single form takes one. The places that aren't a connection name one `schema`.
+- **Two sides are compared only if both name a schema.** A `type` can't be compared with one. Finding the side that lacks it is for the policy of part 4.
+- **Several schemas on a queue are told apart by a required field with another `const` in each,** which rdk finds: a text, a whole number, or true or false. Each has a method, named for the queue and the schema. With one schema, the name is the queue's only, as before.
+- **rdk fills in required fixed values before the kinds see the definitions** (`withSchemas` in `internal/apply`). So a queue's filter can test them, and the relay and the scheduler send them as if someone had written them.
+- **In a `reshape`, a reference to the row passes for any type.** What is written out is compared whole. A field that the schema doesn't name is an error, also where the schema would let more fields in: there it is most likely a slip.
+  A reference in place of a fixed value is refused, as it could be anything.
+- **A file in `schemas/` that can't be a schema is a warning,** and one that looks like one and is wrong is an error.
+
+**Not chosen.**
+
+- A kind of definition for a schema: editors and other tools know a plain JSON Schema file.
+- Another library for the Go types. Those that were tried gave wrong types for a `const`, a shared schema or an optional field.
+- Checking each message now. What happens to one that fails, and to old ones that wait during a deployment, has to be designed first (B58).
+
+**Residual risk / still open.**
+
+- **Nothing checks messages.** A required field that is missing comes out empty in Go. The README and the files that rdk makes for a handler say so.
+- **rdk believes what a function or Terraform says that it sends.** Until part 3, a function still sends with AWS's own library, so it can name one schema and send another.
+- **A required list that is left `nil` is sent as `null`,** as in an API's answers today. `New` doesn't fill it in.
+- **A change to a schema isn't compared with the last version,** and old messages can wait in a queue.
+- **A second schema on a queue renames the first one's method.** The old file stays, and the code doesn't compile until someone moves it.
+- **A step that sends to a queue or a bus names no schema,** as expressions make its data.

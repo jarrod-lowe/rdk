@@ -31,16 +31,18 @@ type FunctionUse struct {
 	// With a Message, New never takes a reader: it makes one for each type of message.
 	//
 	// The kind also seeds what the Handler needs besides the type itself and its New, and the
-	// types that Message names.
+	// types of the user's that Message names.
 	Package string
 	// Message is for a kind that hands the function its messages one at a time: the user's
-	// own type for what one says, which a limit's input.<field> is then a field of. Method is
-	// the Handler's method that gets them. No two definitions may ask for the same one.
-	Message, Method string
+	// own type for what one says, or a schema, which a limit's input.<field> is then a field of. Method is
+	// the Handler's method that gets them. No two definitions may ask for the same one. A definition whose
+	// messages are of several schemas has a use for each.
+	Message TypeRef
+	Method  string
 	// Step is the step of a step function that calls it (DD-80). One definition can then have several uses of one
-	// function. Types are the user's own types that the seeds for the method have, beside Message.
+	// function. Types are what the method takes and returns, beside Message.
 	Step  string
-	Types []string
+	Types []TypeRef
 	// LimitsFrom is where the function's limits can take a value from beside the input
 	// ("caller", as in caller.role, "token", as in token.sub, or "path", as in path.id), as the caller of the function is checked by the calling
 	// definition.
