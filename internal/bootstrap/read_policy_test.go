@@ -108,6 +108,7 @@ func readCalls() []policyCase {
 		{"subscriber of a bus", "events:DescribeSubscriber events:ListTagsForResource", subscriberARN + "acme-dev-reviews-events/b2", subscriberARN + "payroll/b2"},
 		{"group of schedules", "scheduler:GetScheduleGroup scheduler:ListTagsForResource", scheduleGroupARN + "acme-dev-sweep", scheduleGroupARN + "payroll"},
 		{"schedule", "scheduler:GetSchedule", scheduleARN + "acme-dev-sweep/acme-dev-sweep-jobs", scheduleARN + "default/acme-dev-sweep-jobs"},
+		{"step function", "states:DescribeStateMachine states:ListStateMachineVersions states:ListTagsForResource", machineARN + "acme-dev-close-account", machineARN + "payroll"},
 		{"secret", "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", secretARN + "payroll-AbCdEf"},
 		{"function of a CDN", "cloudfront:DescribeFunction cloudfront:GetFunction cloudfront:ListTagsForResource", edgeARN + "acme-dev-site", edgeARN + "payroll"},
 		{"firewall", "wafv2:GetWebACL wafv2:ListTagsForResource", wallARN + "acme-dev-site/0f", wallARN + "payroll/0f"},
@@ -169,6 +170,11 @@ func readCalls() []policyCase {
 		policyCase{"which names of keys there are", true, "kms:ListAliases", noARN, nil},
 		policyCase{"what else there is of keys", false, "kms:ListKeys kms:ListGrants kms:ListRetirableGrants kms:GetPublicKey kms:GetParametersForImport kms:ListKeyRotations", keyARN + "k", ownTags},
 		policyCase{"what else there is of schedules", false, "scheduler:ListSchedules scheduler:ListScheduleGroups", "*", nil},
+		policyCase{"whether the steps of a step function are right", true, "states:ValidateStateMachineDefinition", noARN, nil},
+		// What a job was given, and what came of its steps, is content.
+		policyCase{"the jobs of its step functions", false, jobs, machineARN + "acme-dev-close-account", ownTags},
+		policyCase{"one of those jobs", false, jobs, jobARN + "acme-dev-close-account:a1", ownTags},
+		policyCase{"what else there is of step functions", false, "states:ListStateMachines states:ListActivities states:DescribeActivity states:DescribeStateMachineAlias", machineARN + "acme-dev-close-account", ownTags},
 		// A zone (DD-55). AWS cannot limit reading one to some of its names.
 		policyCase{"its zone", true, "route53:GetHostedZone route53:ListResourceRecordSets", zoneID, nil},
 		policyCase{"another zone", false, "route53:GetHostedZone route53:ListResourceRecordSets", "arn:aws:route53:::hostedzone/ZOTHER", nil},

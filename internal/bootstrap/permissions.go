@@ -79,12 +79,12 @@ const (
 	// onlyToOurs, the services that rdk's kinds give a role to, goes from PassOwnRoles when there are permissions: whichever service a
 	// module gives a role to, making the thing that uses it takes a statement that an
 	// administrator approved. The role has the boundary as before.
-	onlyToOurs = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com]\n"
+	onlyToOurs = "                Condition:\n                  StringEquals:\n                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com, states.amazonaws.com]\n"
 )
 
 // BoundaryOwn is the length of the boundary's own statements, as IAM counts it, in the
 // environment with the longest names. A test counts them.
-const BoundaryOwn = 4723
+const BoundaryOwn = 5153
 
 // BoundarySize is the length of the boundary with the access, in that environment.
 func BoundarySize(access perm.Access) (int, error) {
@@ -101,7 +101,7 @@ func BoundarySize(access perm.Access) (int, error) {
 
 // ReadOwn is the length of the statements that every repository's read policy has, as
 // IAM counts it, in the environment with the longest names. A test counts them.
-const ReadOwn = 5245
+const ReadOwn = 5285
 
 // ReadSize is the length of the read policy with what the permissions add to it.
 func ReadSize(policy perm.Policy) (int, error) {

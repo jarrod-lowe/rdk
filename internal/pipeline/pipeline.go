@@ -4,12 +4,14 @@
 // skeleton (GitHub does not run a symlinked workflow, and reusable workflows
 // must also live in .github/workflows), so what varies between repositories is
 // the generated environments.json and checks.json (definitions) and the deployment's
-// JSON (its data), read by the actions and scripts at run time.
+// JSON (its data), read by the actions and scripts at run time. One job of the weekly
+// workflow, with its action and script, is only for a project that takes shared policies.
 // Like bootstrap, the package does no I/O: it adds files to a repofs.FileSet.
 package pipeline
 
 import (
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -39,8 +41,8 @@ const TerraformSHA256 = "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded0
 // (DD-14), where GitHub looks for it.
 const WorkflowPath = ".github/workflows/rdk.yml"
 
-// SecurityWorkflowPath is the workflow that asks every week for known vulnerabilities and
-// for a new release of rdk, another rdk-owned file outside rdk-managed/.
+// SecurityWorkflowPath is the workflow that asks every week for known vulnerabilities, for
+// a new release of rdk and for new versions of shared policies, another rdk-owned file outside rdk-managed/.
 const SecurityWorkflowPath = ".github/workflows/rdk-security.yml"
 
 // Dir is where the pipeline's files go, relative to the managed directory.
@@ -114,6 +116,10 @@ type Spec struct {
 	// Fetched is the names of the definitions that want a copy of a file from somewhere else,
 	// sorted: the check of a pull request looks whether these have changed (DD-48).
 	Fetched []string
+	// PolicySources is the repositories that policies come from, sorted by name (DD-79):
+	// policy-versions.sh asks for newer versions of those. Without any, neither the script nor its
+	// job is there.
+	PolicySources []PolicySource
 	// TestLoginPools is the names of the definitions of user pools that have test logins, sorted
 	// (DD-49): replace-secrets.sh looks in those.
 	TestLoginPools []string
@@ -126,6 +132,40 @@ type Spec struct {
 	// BrowserTests is the definitions of tests in a browser that run after each deployment, sorted
 	// by name (DD-63).
 	BrowserTests []schema.BrowserTests
+}
+
+// PolicySource is one definition of policies from another repository.
+type PolicySource struct {
+	Name string `json:"name"`
+	// File is the definition's file, from the root of the repository.
+	File string `json:"file"`
+	// Repository is the owner and the name, on github.com.
+	Repository string `json:"repository"`
+	Version    string `json:"version"`
+}
+
+// sharedPoliciesMark is the line of security.yml that the job for shared policies follows, at the
+// end of the file. The job is there, and not in a file of its own, so that Dependabot and the
+// linters see it.
+const sharedPoliciesMark = "\n  # @SHARED_POLICIES@\n"
+
+// ofSharedPolicies reports whether a static file, by its path, is only for a project that takes
+// policies from other repositories.
+func ofSharedPolicies(p string) bool {
+	return p == "static/scripts/policy-versions.sh" || strings.HasPrefix(p, "static/actions/policy-versions/")
+}
+
+// securityFile is rdk-security.yml, with the job for shared policies if there are any.
+func securityFile(sharedPolicies bool) ([]byte, error) {
+	every, job, found := strings.Cut(string(securityWorkflow), sharedPoliciesMark)
+	const only, two = "The only job here that can write", "One of the two jobs here that can write"
+	if !found || !strings.Contains(every, only) {
+		return nil, errors.New("pipeline: security.yml has no mark for the job for shared policies, or no comment to change")
+	}
+	if !sharedPolicies {
+		return []byte(every), nil
+	}
+	return []byte(strings.Replace(every, only, two, 1) + "\n" + job), nil
 }
 
 // DeployTestsOutput is the output of the root module that deploy-tests.sh gets what it needs
@@ -182,7 +222,11 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	if err := set.Bytes(repofs.AtRepoRoot(WorkflowPath), workflow); err != nil {
 		return err
 	}
-	if err := set.Bytes(repofs.AtRepoRoot(SecurityWorkflowPath), securityWorkflow); err != nil {
+	security, err := securityFile(len(spec.PolicySources) > 0)
+	if err != nil {
+		return err
+	}
+	if err := set.Bytes(repofs.AtRepoRoot(SecurityWorkflowPath), security); err != nil {
 		return err
 	}
 	doc, err := environmentsDoc(spec)
@@ -208,6 +252,9 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	return fs.WalkDir(static, "static", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
+		}
+		if ofSharedPolicies(p) && len(spec.PolicySources) == 0 {
+			return nil
 		}
 		rel := strings.TrimPrefix(p, "static/")
 		content, err := static.ReadFile(p)
@@ -242,6 +289,8 @@ type document struct {
 	DeployTests []string `json:"deploy_tests,omitempty"`
 	// Fetched too.
 	Fetched []string `json:"fetched,omitempty"`
+	// PolicySources too.
+	PolicySources []PolicySource `json:"policy_sources,omitempty"`
 	// TestLoginPools too.
 	TestLoginPools []string `json:"test_login_pools,omitempty"`
 	// Secrets too.
@@ -284,7 +333,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, PolicySources: spec.PolicySources, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:

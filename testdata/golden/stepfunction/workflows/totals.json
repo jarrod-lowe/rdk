@@ -1,0 +1,17 @@
+{
+  "StartAt": "EachFolder",
+  "States": {
+    "EachFolder": {
+      "Type": "Map",
+      "Items": "{% $states.input.folders %}",
+      "MaxConcurrency": 5,
+      "ItemProcessor": {
+        "StartAt": "CountFiles",
+        "States": {
+          "CountFiles": { "Type": "Task", "x-rdk-function": "erase-files", "x-rdk-input": "Folder", "x-rdk-output": "Total", "End": true }
+        }
+      },
+      "End": true
+    }
+  }
+}

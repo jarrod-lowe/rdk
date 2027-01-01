@@ -939,8 +939,15 @@ func TestLambdaModule(t *testing.T) {
 // testModule runs the tests against a module's files.
 func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 	t.Helper()
-	tf := terraformBinary(t)
-	dir := t.TempDir()
+	tf, dir := moduleWithTests(t, module, tests)
+	runTerraform(t, tf, dir, "test", "-no-color")
+}
+
+// moduleWithTests is an initialised directory with the module and the tests in it.
+func moduleWithTests(t *testing.T, module fs.FS, tests map[string]string) (tf, dir string) {
+	t.Helper()
+	tf = terraformBinary(t)
+	dir = t.TempDir()
 	if err := os.CopyFS(dir, module); err != nil {
 		t.Fatal(err)
 	}
@@ -955,7 +962,7 @@ func testModule(t *testing.T, module fs.FS, tests map[string]string) {
 		}
 	}
 	initTerraform(t, tf, dir)
-	runTerraform(t, tf, dir, "test", "-no-color")
+	return tf, dir
 }
 
 // aiModelTests, likewise. AWS reports two models here, as for a global profile.
@@ -1104,13 +1111,14 @@ run "regions" {
 }
 
 // Only AWS knows the Regions of a cross-Region model. What each level makes of them is here.
-func modelRegionsTests() map[string]string {
+// Those that stop a deployment are apart, as OpenTofu does not take expect_failures for what only an apply finds.
+func modelRegionsTests() (passes, stopped map[string]string) {
 	const one, both, other = `["ap-southeast-2"]`, `["ap-southeast-2", "ap-southeast-4"]`, `["ap-southeast-4"]`
 	rule := func(allowed, accepted, level string) string {
 		return `{ allowed = ` + allowed + `, accepted = ` + accepted + `, level = "` + level + `" }`
 	}
-	const stops, warns = "aws_bedrock_inference_profile.this", "check.regions"
-	out := map[string]string{}
+	const stops, warns = "stops", "check.regions"
+	passes, stopped = map[string]string{}, map[string]string{}
 	for name, tc := range map[string]struct {
 		anywhere bool
 		regions  string
@@ -1132,18 +1140,35 @@ func modelRegionsTests() map[string]string {
 		"the_rest_is_ignored": {false, rule(one, `["us-west-2"]`, "ignore"), ""},
 		"accepted_or_warning": {true, rule(one, other, "warning"), warns},
 	} {
-		out[name+".tftest.hcl"] = modelRegionsTest(tc.anywhere, tc.regions, tc.fails)
+		if tc.fails == stops {
+			stopped[name+".tftest.hcl"] = modelRegionsTest(tc.anywhere, tc.regions, "")
+			continue
+		}
+		passes[name+".tftest.hcl"] = modelRegionsTest(tc.anywhere, tc.regions, tc.fails)
 	}
-	return out
+	return passes, stopped
 }
 
 // TestAIModelModule applies the module with a mocked provider: what the profile is made
 // from, where, and whom its policy lets in.
 func TestAIModelModule(t *testing.T) {
 	t.Parallel()
-	tests := modelRegionsTests()
+	tests, _ := modelRegionsTests()
 	maps.Copy(tests, aiModelTests)
 	testModule(t, aimodel.New().ModuleFS(), tests)
+}
+
+// TestAIModelStopsOutsideItsRegions: each of these fails, and for the Regions.
+func TestAIModelStopsOutsideItsRegions(t *testing.T) {
+	t.Parallel()
+	_, tests := modelRegionsTests()
+	tf, dir := moduleWithTests(t, aimodel.New().ModuleFS(), tests)
+	out, err := terraformOutput(terraformCommand(tf, dir, "test", "-no-color"))
+	text := strings.Join(strings.Fields(string(out)), " ")
+	if err == nil || !strings.Contains(text, fmt.Sprintf("0 passed, %d failed", len(tests))) ||
+		strings.Count(text, "Error: ") != len(tests) || strings.Count(text, "where the classification of its data does not let it be: ") != len(tests) {
+		t.Errorf("%v, want %d tests that fail for the Regions:\n%s", err, len(tests), out)
+	}
 }
 
 // secretTests, likewise.

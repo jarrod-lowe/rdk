@@ -115,7 +115,7 @@ var checkDescriptions = map[codecheck.Name]string{
 
 // checksSection documents the code checks of this repository. Empty when there are no
 // environments, since there is no pipeline then.
-func checksSection(envs []naming.Environment, asked []codecheck.Name) string {
+func checksSection(envs []naming.Environment, asked []codecheck.Name, sharedPolicies bool) string {
 	if len(envs) == 0 {
 		return ""
 	}
@@ -170,10 +170,14 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name) string {
 		b.WriteString("package that is known to be malicious always fails, and cannot be accepted.\n")
 	}
 	b.WriteString("\n")
+	jobs := "four"
+	if sharedPolicies {
+		jobs = "five"
+	}
 	b.WriteString("### The weekly run\n")
 	b.WriteString("\n")
 	b.WriteString("`.github/workflows/rdk-security.yml` runs every week, early on Tuesday in New Zealand, and\n")
-	b.WriteString("when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has four\n")
+	b.WriteString("when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has " + jobs + "\n")
 	b.WriteString("jobs:\n")
 	b.WriteString("\n")
 	b.WriteString("- `go-vuln` is the check of that name. Vulnerabilities become known with no change to the\n")
@@ -188,6 +192,12 @@ func checksSection(envs []naming.Environment, asked []codecheck.Name) string {
 	b.WriteString("  to upgrade, and closes it when you have upgraded. If you close it yourself, the next run\n")
 	b.WriteString("  opens another. If issues are switched off, or GitHub does not answer, it says so and\n")
 	b.WriteString("  passes. With a version of rdk that is not a release, it compares nothing.\n")
+	if sharedPolicies {
+		b.WriteString("- `policy-versions` does the same for the shared policies: it keeps an issue open while there\n")
+		b.WriteString("  is a newer version than a definition names, with the steps to take it. It cannot look in a\n")
+		b.WriteString("  private repository, and then only warns, in the run. If you remove the last definition of\n")
+		b.WriteString("  shared policies, the job goes too, so close its issue yourself.\n")
+	}
 	b.WriteString("\n")
 	b.WriteString("Two things about it are GitHub's:\n")
 	b.WriteString("\n")

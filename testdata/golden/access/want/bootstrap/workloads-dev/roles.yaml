@@ -183,6 +183,7 @@ Resources:
       - access-analyzer:ValidatePolicy
       - logs:DescribeLogGroups
       - ssm:DescribeParameters
+      - states:ValidateStateMachineDefinition
       Resource: "*"
     - Sid: ReadOwnPools
       Effect: Allow
@@ -458,35 +459,19 @@ Resources:
         - scheduler:GetSchedule
         - scheduler:GetScheduleGroup
         - scheduler:ListTagsForResource
+        - states:DescribeStateMachine
+        - states:ListStateMachineVersions
+        - states:ListTagsForResource
         Resource:
         - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+        - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
         Condition:
          StringEqualsIfExists:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
-   - PolicyName: keys
-     PolicyDocument:
-      Version: "2012-10-17"
-      Statement:
-      - Sid: ReadKeys
-        Effect: Allow
-        Action:
-        - kms:DescribeKey
-        - kms:GetKeyPolicy
-        - kms:GetKeyRotationStatus
-        - kms:ListResourceTags
-        Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
-        Condition:
-         StringEqualsIfExists:
-          aws:ResourceTag/rdk:project: !Sub ${Project}
-          aws:ResourceTag/rdk:environment: !Sub ${Environment}
-      - Sid: ReadKeyNames
-        Effect: Allow
-        Action: kms:ListAliases
-        Resource: "*"
    - PolicyName: published-addresses
      PolicyDocument:
       Version: "2012-10-17"
@@ -870,11 +855,15 @@ Resources:
       - scheduler:GetSchedule
       - scheduler:GetScheduleGroup
       - scheduler:ListTagsForResource
+      - states:DescribeStateMachine
+      - states:ListStateMachineVersions
+      - states:ListTagsForResource
       Resource:
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -887,10 +876,13 @@ Resources:
       - events:TagResource
       - scheduler:CreateScheduleGroup
       - scheduler:TagResource
+      - states:CreateStateMachine
+      - states:TagResource
       Resource:
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:RequestTag/rdk:project: !Sub ${Project}
@@ -910,10 +902,14 @@ Resources:
       - scheduler:DeleteScheduleGroup
       - scheduler:TagResource
       - scheduler:UntagResource
+      - states:TagResource
+      - states:UntagResource
+      - states:UpdateStateMachine
       Resource:
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -931,8 +927,12 @@ Resources:
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: DeleteOwnBuses
       Effect: Allow
-      Action: events:DeleteEventBus
-      Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      Action:
+      - events:DeleteEventBus
+      - states:DeleteStateMachine
+      Resource:
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -946,97 +946,6 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
-    - Sid: ReadKeys
-      Effect: Allow
-      Action:
-      - kms:DescribeKey
-      - kms:GetKeyPolicy
-      - kms:GetKeyRotationStatus
-      - kms:ListResourceTags
-      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
-      Condition:
-       StringEqualsIfExists:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
-    - Sid: ReadKeyNames
-      Effect: Allow
-      Action: kms:ListAliases
-      Resource: "*"
-    - Sid: CreateKeys
-      Effect: Allow
-      Action: kms:CreateKey
-      Resource: "*"
-      Condition:
-       StringEquals:
-        aws:RequestTag/rdk:project: !Sub ${Project}
-        aws:RequestTag/rdk:environment: !Sub ${Environment}
-       BoolIfExists:
-        kms:BypassPolicyLockoutSafetyCheck: "false"
-    - Sid: ChangeOwnKeys
-      Effect: Allow
-      Action:
-      - kms:CreateAlias
-      - kms:DeleteAlias
-      - kms:DisableKeyRotation
-      - kms:EnableKeyRotation
-      - kms:PutKeyPolicy
-      - kms:TagResource
-      - kms:UntagResource
-      - kms:UpdateAlias
-      - kms:UpdateKeyDescription
-      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
-       BoolIfExists:
-        kms:BypassPolicyLockoutSafetyCheck: "false"
-    - Sid: NameOwnKeys
-      Effect: Allow
-      Action:
-      - kms:CreateAlias
-      - kms:DeleteAlias
-      - kms:UpdateAlias
-      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:alias/${Project}-${Environment}-*
-    - Sid: DeleteOwnKeys
-      Effect: Allow
-      Action: kms:ScheduleKeyDeletion
-      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
-        aws:ResourceTag/rdk:deletable: "true"
-       NumericEquals:
-        kms:ScheduleKeyDeletionPendingWindowInDays: "30"
-    - Sid: UseOwnKeys
-      Effect: Allow
-      Action:
-      - kms:Decrypt
-      - kms:Encrypt
-      - kms:GenerateDataKey*
-      - kms:ReEncrypt*
-      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
-       StringLike:
-        kms:ViaService:
-        - !Sub dynamodb.${AWS::Region}.*
-        - !Sub events.${AWS::Region}.*
-    - Sid: GrantOwnKeys
-      Effect: Allow
-      Action: kms:CreateGrant
-      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
-      Condition:
-       StringEquals:
-        aws:ResourceTag/rdk:project: !Sub ${Project}
-        aws:ResourceTag/rdk:environment: !Sub ${Environment}
-       StringLike:
-        kms:ViaService: !Sub dynamodb.${AWS::Region}.*
-       Bool:
-        kms:GrantIsForAWSResource: "true"
 
  ApplyRole:
   Type: AWS::IAM::Role
@@ -1388,6 +1297,17 @@ Resources:
       Action:
       - cloudwatch:GetMetricStatistics
       - dynamodb:ListStreams
+      - logs:CreateLogDelivery
+      - logs:DeleteLogDelivery
+      - logs:DescribeLogGroups
+      - logs:DescribeResourcePolicies
+      - logs:GetLogDelivery
+      - logs:ListLogDeliveries
+      - logs:PutResourcePolicy
+      - logs:UpdateLogDelivery
+      - states:SendTaskFailure
+      - states:SendTaskHeartbeat
+      - states:SendTaskSuccess
       - sts:GetScopedCredentials
       - xray:GetSamplingRules
       - xray:GetSamplingStatisticSummaries
@@ -1427,22 +1347,22 @@ Resources:
       - dynamodb:Query
       - dynamodb:UpdateItem
       - events:PutRawEvents
-      - kms:Decrypt
-      - kms:GenerateDataKey
       - lambda:InvokeFunction
       - sqs:ChangeMessageVisibility
       - sqs:DeleteMessage
       - sqs:GetQueueAttributes
       - sqs:ReceiveMessage
       - sqs:SendMessage
+      - states:StartExecution
+      - states:StartSyncExecution
       Resource:
       - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
       - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
       - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
-      - !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
       - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1555,7 +1475,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "3e1e59bf7027f292572fc34a696589857fdf26b863146df6d6a971fececdc353"
+  Value: "21ea4e2627af5111ca428dfce30bb5d4a21884ae61398075abe9ca9b206cbfe5"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1563,6 +1483,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "a8077bf07e33996c5371e52b2302ff3c0a860177d7a72727bca93062f88881fa"
+  Value: "a6c0627534a32d2716663b270085d8f6389bb6b77d7212eb6ac758fcafd9f13c"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

@@ -36,6 +36,8 @@ var callerTypes = map[string]AWSTypeInfo{
 	ListenResponse:     {ManagedImport + "live", "live.Response"},
 	ScheduleStart:      {ManagedImport + "schedule", "schedule.Start"},
 	ScheduleDone:       {ManagedImport + "schedule", "schedule.Done"},
+	StepCall:           {ManagedImport + "step", "step.Call"},
+	StepResult:         {ManagedImport + "step", "step.Result"},
 }
 
 // ListenRequest and ListenResponse are what AWS AppSync sends to a function that decides who may
@@ -51,6 +53,13 @@ const (
 const (
 	ScheduleStart = "ScheduleStart"
 	ScheduleDone  = "ScheduleDone"
+)
+
+// StepCall and StepResult are what a step of a step function gives a function that it calls, and what that answers
+// (DD-80). They are in the runtime that the kind stepfunction ships.
+const (
+	StepCall   = "StepCall"
+	StepResult = "StepResult"
 )
 
 // ManagedImport starts the ImportPath of a type in rdk's own code in the project, in place of the

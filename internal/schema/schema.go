@@ -429,6 +429,13 @@ type FieldError struct {
 	Field   string
 	Summary string
 	Hint    string
+
+	// File and At are where it is, if that is in a file which the definition names, and not in the definition.
+	File string
+	At   int
+	// Connection is the target of the connection that is not there. The report is left out if there is one, which
+	// then has something else wrong with it.
+	Connection string
 }
 
 // When is the setting, and the value of it, for which another setting counts.

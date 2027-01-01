@@ -32,7 +32,7 @@ the Regions, the versions of TLS and the logs of each definition. It cannot chec
   Singapore.
 - Whether code asks AWS for an address without TLS. AWS's own libraries use TLS unless they are told not to.
 
-Traces are kept for 30 days, and nobody can change that. ` + "`" + policy.MaximumLogsField + "`" + ` is about logs only.
+Traces are kept for 30 days, and what the steps of a standard step function got for 90. Nobody can change that. ` + "`" + policy.MaximumLogsField + "`" + ` is about logs only.
 
 People who log in to see their own data are no connection either. The classifications are:
 
@@ -43,7 +43,8 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
 
 - What belongs to a definition has the tag of that definition, such as its log group and its role.
 - What handles no data has ` + "`" + policy.Unclassified + "`" + `, such as an alarm or a certificate. So does what has no classification.
-- A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it.
+- A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it. What takes
+  events from a bus to a queue has only the project's own tags, and the queue has this one.
 - A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
   ` + "`annotation.rdk_classification = \"%s\"`" + `, for example.
 `

@@ -60,6 +60,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"typescript":          "the kind `typescript` is new",
 	"vector-bucket":       "the kind `vector-bucket` is new",
 	"web-app":             "the kinds `typescript` and `cdn` are new",
+	"stepfunction":        "the kinds `stepfunction` and `policy/stepfunction` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

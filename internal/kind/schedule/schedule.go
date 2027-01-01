@@ -1,4 +1,4 @@
-// Package schedule is the schedule resource kind: it starts functions and sends messages to queues at the
+// Package schedule is the schedule resource kind: it starts functions and jobs, and sends messages to queues, at the
 // times that its definition says, with Amazon EventBridge Scheduler (DD-70).
 package schedule
 
@@ -52,7 +52,7 @@ func intp(n int) *int { return &n }
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
-		Description: "Starts something at the times that you say, with Amazon EventBridge Scheduler. It connects to queues, to which it sends a message, and to functions, which it starts. " +
+		Description: "Starts something at the times that you say, with Amazon EventBridge Scheduler. It connects to queues, to which it sends a message, and to functions and step functions, which it starts. " +
 			"Each connection is started separately. A start can be up to a minute late, and in rare cases one comes twice.",
 		Validate: checkWhen,
 		Data:     schema.HandlesNoData,

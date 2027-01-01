@@ -264,6 +264,11 @@ func TestHowLongLogsAreKept(t *testing.T) {
 		}
 		return d
 	}
+	job := func(typ string) parse.Definition {
+		d := resource("stepfunction", "job", "protected")
+		d.Attrs["type"] = typ
+		return d
+	}
 	defs := func(days int, more ...parse.Definition) []parse.Definition {
 		return append([]parse.Definition{ours(m{"maximum_log_retention_days": days}), dev, prod}, more...)
 	}
@@ -284,6 +289,8 @@ func TestHowLongLogsAreKept(t *testing.T) {
 		"nothing for the project":   {defs: defs(14, api(0), levels(finding, "ignore", "", "")), deps: one},
 		"an exception":              {defs: defs(14, api(0), levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), deps: one},
 		"an exception for nothing":  {defs: defs(30, api(0), levels(finding, "", "", "", accepts("api", finding, "ignore", nil))), want: []string{unused}},
+		"an express job's errors":   {defs: defs(14, job("express")), deps: one, want: []string{"logs-kept-too-long error job.yaml data_classification"}, says: []string{"the log of its errors is kept for 30 days", "there is no setting for it"}},
+		"a standard job has none":   {defs: defs(14, job("standard")), deps: one},
 		"one that nobody can shape": {defs: defs(14, table(true), resource("event-bus", "events", "internal")), deps: one, want: []string{"logs-kept-too-long error rows.yaml data_classification"}, says: []string{"the log of what sends its events is kept for 30 days", "there is no setting for it"}},
 	})
 }

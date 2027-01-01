@@ -399,10 +399,11 @@ func TestWhoMayPassRoles(t *testing.T) {
 			{"to Lambda", true, "iam:PassRole", ownRole + "acme-dev-api", to("lambda")},
 			{"to EventBridge", true, "iam:PassRole", ownRole + "acme-dev-api", to("events")},
 			{"to its Scheduler", true, "iam:PassRole", ownRole + "acme-dev-api", to("scheduler")},
-			{"to another service", c.any, "iam:PassRole", ownRole + "acme-dev-api", to("states")},
-			{"another environment's", false, "iam:PassRole", strings.Replace(ownRole, "/dev/", "/prod/", 1) + "acme-prod-api", to("states")},
-			{"someone else's", false, "iam:PassRole", "arn:aws:iam::111111111111:role/admin", to("states")},
-			{"its own", false, "iam:PassRole", "arn:aws:iam::111111111111:role/acme-dev-rdk-apply", to("states")},
+			{"to Step Functions", true, "iam:PassRole", ownRole + "acme-dev-api", to("states")},
+			{"to another service", c.any, "iam:PassRole", ownRole + "acme-dev-api", to("glue")},
+			{"another environment's", false, "iam:PassRole", strings.Replace(ownRole, "/dev/", "/prod/", 1) + "acme-prod-api", to("glue")},
+			{"someone else's", false, "iam:PassRole", "arn:aws:iam::111111111111:role/admin", to("glue")},
+			{"its own", false, "iam:PassRole", "arn:aws:iam::111111111111:role/acme-dev-rdk-apply", to("glue")},
 		} {
 			for _, r := range pc.requests() {
 				if allow, deny := verdict(t, statements, r); (allow && !deny) != pc.allowed {

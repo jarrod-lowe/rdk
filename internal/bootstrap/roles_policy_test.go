@@ -383,6 +383,9 @@ const (
 	// The ARN of a key has only an id. Its alias has the name.
 	keyARN   = "arn:aws:kms:us-east-1:111111111111:key/"
 	aliasARN = "arn:aws:kms:us-east-1:111111111111:alias/"
+	// machineARN is a step function's. That of a job that runs has another word, and the names of both.
+	machineARN = "arn:aws:states:us-east-1:111111111111:stateMachine:"
+	jobARN     = "arn:aws:states:us-east-1:111111111111:execution:"
 	// onCallARN is the topic for alarms that the deployment names, here in another account.
 	onCallARN = "arn:aws:sns:us-east-1:222222222222:on-call"
 	// feedARN is an event source mapping, whose ARN has only an id.
@@ -534,6 +537,19 @@ const (
 
 // scheduleChanges is what the apply role may do to a schedule, which has no tags.
 const scheduleChanges = "scheduler:CreateSchedule scheduler:UpdateSchedule scheduler:DeleteSchedule"
+
+const (
+	// machineChanges is what the apply role may do to a step function, but for tagging and deleting it.
+	machineChanges = "states:UpdateStateMachine states:UntagResource"
+	// jobs is every action that starts, stops or shows a job, or says what came of one of its steps.
+	jobs = "states:StartExecution states:StartSyncExecution states:StopExecution states:RedriveExecution states:DescribeExecution states:DescribeStateMachineForExecution " +
+		"states:GetExecutionHistory states:ListExecutions states:DescribeMapRun states:ListMapRuns states:UpdateMapRun states:TestState states:RevealSecrets " +
+		"states:GetActivityTask states:SendTaskSuccess states:SendTaskFailure states:SendTaskHeartbeat states:InvokeHTTPEndpoint"
+	// answers is what tells AWS what came of a step that waits.
+	answers = "states:SendTaskSuccess states:SendTaskFailure states:SendTaskHeartbeat"
+	// deliversLogs is what AWS has the role of a step function do so that its errors get to a log group.
+	deliversLogs = "logs:CreateLogDelivery logs:GetLogDelivery logs:UpdateLogDelivery logs:DeleteLogDelivery logs:ListLogDeliveries logs:PutResourcePolicy logs:DescribeResourcePolicies logs:DescribeLogGroups"
+)
 
 // secretValues is every action that reads, sets or brings back a secret's value, or says who may.
 const secretValues = "secretsmanager:GetSecretValue secretsmanager:BatchGetSecretValue secretsmanager:PutSecretValue secretsmanager:UpdateSecret " +
@@ -727,6 +743,14 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"do so, if AWS counts the group's tags", true, scheduleChanges, scheduleARN + "acme-dev-sweep/acme-dev-sweep-jobs", own},
 		{"delete what is in a group with the group", true, "scheduler:DeleteSchedule", scheduleARN + "acme-dev-sweep/*", none},
 		{"let EventBridge Scheduler use its role", true, "iam:PassRole", ownRole + "acme-dev-sweep", keys{"iam:PassedToService": {"scheduler.amazonaws.com"}}},
+		// What AWS shows a policy of a new step function is not measured yet, so both ways have to do.
+		{"create a step function", true, "states:CreateStateMachine states:TagResource", machineARN + "acme-dev-close-account", send},
+		{"create a step function, if its tags count already", true, "states:CreateStateMachine states:TagResource", machineARN + "acme-dev-close-account", made},
+		{"change a step function", true, machineChanges, machineARN + "acme-dev-close-account", own},
+		{"say that a step function may go", true, "states:TagResource", machineARN + "acme-dev-close-account", merge(own, keys{"aws:RequestTag/rdk:deletable": {"true"}, "aws:TagKeys": {"rdk:deletable"}})},
+		{"take that back, of a step function", true, "states:UntagResource", machineARN + "acme-dev-close-account", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
+		{"delete a step function that may go", true, "states:DeleteStateMachine", machineARN + "acme-dev-close-account", merge(own, deletable)},
+		{"let Step Functions use its role", true, "iam:PassRole", ownRole + "acme-dev-close-account", keys{"iam:PassedToService": {"states.amazonaws.com"}}},
 		{"have a table's changes in a stream", true, "dynamodb:UpdateTable", tableARN + "acme-dev-main", own},
 		{"read the settings of a secret", true, "secretsmanager:DescribeSecret secretsmanager:GetResourcePolicy", secretARN + "acme-dev-push-key-AbCdEf", own},
 		{"create a secret", true, "secretsmanager:CreateSecret secretsmanager:TagResource", secretARN + "acme-dev-push-key", made},
@@ -1119,6 +1143,21 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"change another project's subscriber whose name overlaps", false, "events:TagResource " + subscriberChanges, subscriberARN + "acme-dev-x-reviews/b2", other},
 		{"change another environment's subscriber", false, subscriberChanges, subscriberARN + "acme-prod-reviews/b2", sibling},
 		{"change a subscriber by its tags alone", false, "events:CreateSubscriber " + subscriberChanges, subscriberARN + "payroll/b2", own},
+		{"create a step function untagged", false, "states:CreateStateMachine states:TagResource", machineARN + "acme-dev-close-account", none},
+		{"create a step function with only one of the tags", false, "states:CreateStateMachine states:TagResource", machineARN + "acme-dev-close-account", keys{"aws:RequestTag/rdk:project": {"acme"}, "aws:TagKeys": {"rdk:project"}}},
+		{"create a step function with only the other tag", false, "states:CreateStateMachine states:TagResource", machineARN + "acme-dev-close-account", keys{"aws:RequestTag/rdk:environment": {"dev"}, "aws:TagKeys": {"rdk:environment"}}},
+		{"create a step function with another name", false, "states:CreateStateMachine states:TagResource", machineARN + "acme-prod-close-account", made},
+		{"create a step function for another environment", false, "states:CreateStateMachine states:TagResource", machineARN + "acme-dev-close-account", tags("RequestTag", "acme", "prod")},
+		{"change an untagged step function", false, machineChanges, machineARN + "acme-dev-close-account", none},
+		{"change a step function with only one of the tags", false, "states:DeleteStateMachine " + machineChanges, machineARN + "acme-dev-close-account", merge(deletable, keys{"aws:ResourceTag/rdk:project": {"acme"}})},
+		{"take, change or delete another project's step function whose name overlaps", false, "states:TagResource states:DeleteStateMachine " + machineChanges, machineARN + "acme-dev-x-close", merge(other, send, deletable)},
+		{"change another environment's step function", false, "states:TagResource states:DeleteStateMachine " + machineChanges, machineARN + "acme-prod-close-account", merge(sibling, deletable)},
+		{"change a step function by its tags alone", false, "states:TagResource states:DeleteStateMachine " + machineChanges, machineARN + "payroll", merge(own, deletable)},
+		{"delete a step function that does not say it may go", false, "states:DeleteStateMachine", machineARN + "acme-dev-close-account", own},
+		{"delete a step function that says it may not", false, "states:DeleteStateMachine", machineARN + "acme-dev-close-account", merge(own, keys{"aws:ResourceTag/rdk:deletable": {"false"}})},
+		{"start, stop or see a job, or answer one of its steps", false, jobs, machineARN + "acme-dev-close-account", merge(own, deletable)},
+		{"stop or see a job by its own name", false, jobs, jobARN + "acme-dev-close-account:a1", merge(own, deletable)},
+		{"do more with Step Functions", false, "states:CreateActivity states:DeleteActivity states:PublishStateMachineVersion states:DeleteStateMachineVersion states:CreateStateMachineAlias states:UpdateStateMachineAlias states:DeleteStateMachineAlias", machineARN + "acme-dev-close-account", merge(own, deletable)},
 		{"create a group of schedules untagged", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", none},
 		{"create a group of schedules with another name", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-prod-sweep", made},
 		{"create a group of schedules for another environment", false, "scheduler:CreateScheduleGroup scheduler:TagResource", scheduleGroupARN + "acme-dev-sweep", tags("RequestTag", "acme", "prod")},
@@ -1657,7 +1696,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// The same two for events (DD-64), EventsPolicy and that EventBridge gets a role, took it to 9,196,
 	// and that no locked file is deleted (DD-74) to 9,227.
 	// Names for APIs (DD-69) took it to 9,542: an ARN, and a statement to make one, as AWS shows only the request's tags for that.
-	// That EventBridge Scheduler gets a role (DD-70) took it to 9,568.)
+	// That EventBridge Scheduler gets a role (DD-70) took it to 9,568, and Step Functions (DD-80) to 9,591.)
 	if total > 9600 {
 		t.Errorf("the apply role's inline policies are %d characters, of IAM's 10,240: more than a kind or two should add; see Sizes in the boundary's spec", total)
 	}
@@ -1686,12 +1725,12 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// request, which is a statement of its own. The backups of tables (DD-75) took it to 2,252, with one action: the
 	// inline policies had too little room left for the kinds that were on their way.
 	// Schedules (DD-70) took it to 3,238: their groups are in the same statements, and the schedules themselves,
-	// which have no tags, in one more. Encryption keys (DD-84) took it to 5,721: what makes one, changes it, names it, deletes
-	// it, uses it and lets DynamoDB keep it is each held by something else, so each is a statement.
+	// which have no tags, in one more. Step functions (DD-80) took it to 3,852, all in statements that were there: what reads
+	// them, makes them, changes them and deletes them is held by the same tags. That is for all three parts of the kind.
 	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("events policy %d", events)
-	if events > 5800 {
-		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses, the backups of tables, schedules and encryption keys should need", events)
+	if events > 3900 {
+		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses, the backups of tables, schedules and step functions should need", events)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
 	// DeployPolicy 32,138. With alarms it is 34,347, as each role has what reads them. CDNs (DD-54) took it
@@ -1700,7 +1739,9 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// parameters, and what reads them is in each role. So indentLess takes more away, and it is 44,045. Secrets (DD-61) took it to 45,415, and the alarm of a CDN (DD-65) to 45,390, as it made one statement of three. Vector
 	// buckets (DD-67) took it to 46,709, and events (DD-64) to 49,847.
 	// Locked files (DD-74) took it to 49,886, and names for APIs (DD-69) to 50,504.
-	// The CDN's names (DD-66) and the backups of tables (DD-75) took it to 50,883, schedules (DD-70) to 52,458, and encryption keys (DD-84) to 56,277.
+	// The CDN's names (DD-66) and the backups of tables (DD-75) took it to 50,883, and schedules (DD-70) to 52,458.
+	// Step functions (DD-80) took it to 54,064.
+	// Encryption keys (DD-84) took it from there.
 	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
 		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 50,000: is that meant?", n)
@@ -1715,7 +1756,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 40, "a8077bf07e33996c5371e52b2302ff3c0a860177d7a72727bca93062f88881fa"
+	const version, hash = 41, "a6c0627534a32d2716663b270085d8f6389bb6b77d7212eb6ac758fcafd9f13c"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1821,6 +1862,18 @@ func boundaryCases() []policyCase {
 		{"ask another project's function whose name overlaps", false, "lambda:InvokeFunction", fnARN + "acme-dev-x-may-listen", other},
 		{"ask another environment's function", false, "lambda:InvokeFunction", fnARN + "acme-prod-may-listen", sibling},
 		{"ask a function with another name, by its tags alone", false, "lambda:InvokeFunction", fnARN + "payroll", own},
+
+		{"start a job of its step functions, and wait for a short one", true, "states:StartExecution states:StartSyncExecution", machineARN + "acme-dev-close-account", own},
+		{"start a job of a step function with no tags", false, "states:StartExecution states:StartSyncExecution", machineARN + "acme-dev-close-account", none},
+		{"start a job of a step function with one of the tags", false, "states:StartExecution states:StartSyncExecution", machineARN + "acme-dev-close-account", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"start another project's job whose name overlaps", false, "states:StartExecution states:StartSyncExecution", machineARN + "acme-dev-x-close", other},
+		{"start another environment's job", false, "states:StartExecution states:StartSyncExecution", machineARN + "acme-prod-close-account", sibling},
+		{"start a job by its tags alone", false, "states:StartExecution states:StartSyncExecution", machineARN + "payroll", own},
+		// The token says which step it is, and nothing in the call says whose, so no policy can.
+		{"say what came of a step that waits", true, answers, noARN, none},
+		{"see jobs, stop them or do them again", false, "states:DescribeExecution states:GetExecutionHistory states:ListExecutions states:StopExecution states:RedriveExecution", jobARN + "acme-dev-close-account:a1", own},
+		{"change a step function", false, "states:CreateStateMachine states:DeleteStateMachine states:TagResource " + machineChanges, machineARN + "acme-dev-close-account", own},
+		{"have the errors of short jobs sent to its log", true, deliversLogs, noARN, none},
 
 		{"scan a table, or use PartiQL, which can", false, "dynamodb:Scan dynamodb:PartiQLSelect dynamodb:PartiQLInsert dynamodb:PartiQLUpdate dynamodb:PartiQLDelete", tableARN + "acme-dev-main", own},
 		// A stream does not have its table's tags, so the name alone holds it.
@@ -2036,10 +2089,10 @@ func TestBoundaryKeepsTheStateWhateverItsName(t *testing.T) {
 func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 	t.Parallel()
 	statements := boundaryStatements(t, byDefault(t, "acme", "dev"))
-	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "vector-bucket": vectorARN + "acme-dev-photos", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "secret": secretARN + "acme-dev-photos-AbCdEf", "user-pool": poolARN, "external-user-pool": poolARN, "event-bus": busARN + "acme-dev-photos"}
+	arns := map[string]string{"s3-bucket": bucketARN + "acme-dev-photos", "dynamodb-table": tableARN + "acme-dev-main", "vector-bucket": vectorARN + "acme-dev-photos", "http-api": callARN, "external-api": callARN, "queue": queueARN + "acme-dev-photos", "secret": secretARN + "acme-dev-photos-AbCdEf", "user-pool": poolARN, "external-user-pool": poolARN, "event-bus": busARN + "acme-dev-photos", "stepfunction": machineARN + "acme-dev-photos"}
 	// A table's, a queue's and a user pool's tags count from the start, and a new bucket's do not yet.
 	own := keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
-	tags := map[string]keys{"dynamodb-table": own, "queue": own, "secret": own, "user-pool": own, "event-bus": own,
+	tags := map[string]keys{"dynamodb-table": own, "queue": own, "secret": own, "user-pool": own, "event-bus": own, "stepfunction": own,
 		"vector-bucket":      {"s3vectors:VectorBucketTag/rdk:project": {"acme"}, "s3vectors:VectorBucketTag/rdk:environment": {"dev"}}, // an index has none
 		"external-user-pool": {"aws:ResourceTag/rdk:project": {"core"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:test-logins-for": {"/acme/"}}}
 	// A policy that a kind's module writes names what only AWS knows, so these stand for it.
@@ -2058,7 +2111,11 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 		var attrs map[string]any
 		if r, ok := k.(kind.DocumentReader); ok { // an API with the call of the setting's example
 			var ds []diag.Diagnostic
-			if attrs, ds = r.WithDocument(nil, []byte(anAPI)); len(ds) > 0 {
+			text := anAPI
+			if k.Name() == "stepfunction" { // of the type that can do more
+				attrs, text = map[string]any{"type": "express"}, "StartAt: Done\nStates: { Done: { Type: Succeed } }\n"
+			}
+			if attrs, ds = r.WithDocument(attrs, []byte(text)); len(ds) > 0 {
 				t.Fatal(ds)
 			}
 		}
@@ -2205,7 +2262,10 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 // IAM takes no more than 6,144 characters, without whitespace, in a managed policy. Vector buckets
 // (DD-67) took it from 4,364 to 4,924, with ten actions written out, so that none tags an index or
 // changes a bucket. Events (DD-64) would have taken it to 5,298, and so what has the same condition is
-// one statement since, UseOwnTagged. That took it to 4,535. Encryption keys (DD-84) took it from 4,632 to 4,723.
+// one statement since, UseOwnTagged. That took it to 4,535. Step functions (DD-80) took it from 4,632 to 5,062: 204 is what AWS's
+// guide asks of the role whose errors go to a log group, written out, as a wildcard would match more than those. The limit here
+// went from 5,000 to 5,100 for that. It leaves 1,082 for the `access` of a repository.
+// Encryption keys (DD-84) took it to 5,153, and the limit here to 5,200.
 func TestBoundaryFits(t *testing.T) {
 	t.Parallel()
 	b, err := json.Marshal(boundaryStatements(t, longest()))
@@ -2213,7 +2273,7 @@ func TestBoundaryFits(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
-	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5000 {
+	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5100 {
 		t.Errorf("the boundary is %d characters, close to IAM's 6,144", n)
 	}
 }

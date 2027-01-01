@@ -52,7 +52,7 @@ func said(ds []diag.Diagnostic) []string {
 
 func TestAProjectWithoutClassificationsHearsNothing(t *testing.T) {
 	table, ds := Resolve([]parse.Definition{resource("s3-bucket", "files", ""), resource("schedule", "nightly", "")})
-	if len(ds) > 0 || table.Any() || table.Of("files") != "none" {
+	if len(ds) > 0 || table.Any() || table.Of("files") != "rdk:none" {
 		t.Errorf("%v, %v", table, ds)
 	}
 }
@@ -69,7 +69,7 @@ func TestSeveralFilesAddUp(t *testing.T) {
 	if got := table.Classes(); !reflect.DeepEqual(got, []Class{{Name: "internal", Description: "What internal is", File: "one.yaml", Regions: "anywhere"}, {Name: "protected", Description: "What protected is", File: "two.yaml", Regions: "anywhere"}}) {
 		t.Errorf("%v", got)
 	}
-	for name, want := range map[string]string{"files": "protected", "api": "internal", "nightly": "none", "what": "none"} {
+	for name, want := range map[string]string{"files": "protected", "api": "internal", "nightly": "rdk:none", "what": "rdk:none"} {
 		if got := table.Of(name); got != want {
 			t.Errorf("%s is %s, want %s", name, got, want)
 		}
@@ -176,7 +176,7 @@ func TestTheLevelOfAFinding(t *testing.T) {
 				t.Error("it is taken for a mistake")
 			}
 			// Whatever the level, the table still has it as one with none.
-			if r := table.Resources()[0]; r.Class != "" || r.Level.Level != tc.want || table.Of("files") != "none" {
+			if r := table.Resources()[0]; r.Class != "" || r.Level.Level != tc.want || table.Of("files") != "rdk:none" {
 				t.Errorf("%+v", r)
 			}
 		})

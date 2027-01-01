@@ -43,6 +43,9 @@ func planOf(t *testing.T, tf, work string) []planned {
 			w.Header().Set("Content-Type", "text/xml")
 			fmt.Fprintf(w, `<DescribeTypeResponse xmlns="http://cloudformation.amazonaws.com/doc/2010-05-15/"><DescribeTypeResult><Schema>%s</Schema></DescribeTypeResult></DescribeTypeResponse>`,
 				strings.ReplaceAll(fmt.Sprintf(anyType, "AWS::Any::X"), `"`, "&quot;"))
+		case strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".ValidateStateMachineDefinition"):
+			w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+			fmt.Fprint(w, `{"result": "OK", "diagnostics": []}`)
 		case strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".GetParametersByPath"): // the one API of another project
 			fmt.Fprint(w, `{"Parameters": [{"Name": "/published/dev/acme-mailer/letters/arn", "Type": "String", "Value": "arn:aws:execute-api:ap-southeast-2:123456789012:a1b2c3d4e5"},
 {"Name": "/published/dev/acme-mailer/letters/url", "Type": "String", "Value": "https://a1b2c3d4e5.execute-api.ap-southeast-2.amazonaws.com"}]}`)
@@ -151,9 +154,9 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		"site": "public", "site-files": "public",
 		"events": "internal", "jobs": "internal", "live": "internal", "logged-in": "internal", "smoke": "internal", "tidy": "internal", "web-key": "internal",
 		"api": "protected", "ask": "protected", "best-first": "protected", "core": "protected", "files": "protected", "may-listen": "protected", "people": "protected",
-		"resize": "protected", "search": "protected", "threads": "protected", "worker": "protected",
 		"mail-key": "protected", "shared-key": "rdk:any",
-		"haiku": "none", "scratch": "none", "nightly": "none", "sign-ins": "none", "rdk_cdn_numbers": "none", "rdk_published_addresses": "none",
+		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "worker": "protected",
+		"haiku": "rdk:none", "scratch": "rdk:none", "nightly": "rdk:none", "sign-ins": "rdk:none", "rdk_cdn_numbers": "rdk:none", "rdk_published_addresses": "rdk:none",
 	}
 	got, tagged, pools, limited := map[string]map[string]any{}, map[string]bool{}, 0, map[string]any{}
 	for _, r := range planOf(t, tf, work) {
@@ -180,7 +183,7 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		}
 		want := class[module]
 		if r.Type == "aws_acm_certificate" || r.Type == "aws_cloudwatch_metric_alarm" {
-			want = "none"
+			want = "rdk:none"
 		}
 		if want == "" || tags[kind.TagClassification] != want || tags["rdk:project"] != "demo" || tags["rdk:environment"] != "dev" {
 			t.Errorf("%s has the tags %v, want the classification %q and the provider's own", r.Address, tags, want)
@@ -213,7 +216,7 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 	}
 	// And each function of data that may be only in some Regions has the limit, as rdk counts its size.
 	limit := jsonOf(t, lambda.RegionsPolicy(schema.RegionRule{Allowed: []string{"ap-southeast-2", "ap-southeast-4"}}, "ap-southeast-2"))
-	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "may-listen": limit, "resize": limit, "worker": limit}, limited); diff != "" {
+	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "count": limit, "may-listen": limit, "resize": limit, "worker": limit}, limited); diff != "" {
 		t.Errorf("the limits on Regions (-want +got):\n%s", diff)
 	}
 

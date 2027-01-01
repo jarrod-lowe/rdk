@@ -1,0 +1,8 @@
+kind: lambda
+name: front
+description: Starts the jobs, and gives the owner's answer
+input: { type: Request }
+output: { type: Reply }
+connections:
+  close-account: [{ profile: start }, { profile: answer }]
+  totals: [{ profile: start }]

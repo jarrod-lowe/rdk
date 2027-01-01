@@ -41,7 +41,10 @@ resource "aws_cloudcontrolapi_resource" "subscriber" {
     RetryPolicy            = { MaxEventAgeInSeconds = 60 * var.subscription.keep_trying_minutes, MaxRetryAttempts = 185 }
     OnFailureConfiguration = { Arn = var.subscription.undelivered }
 
-    Tags = [for key, value in merge(data.aws_default_tags.this.tags, local.classification_tag) : { Key = key, Value = value }]
+    # Nothing else may be here, such as the classification (DD-78). AWS keeps the list in an order of its own, and a change is
+    # sent by the place in the list. So a new value of one tag can go to another, such as the environment, which the
+    # deploy role may not change (measured on 2027-01-01). These two never change.
+    Tags = [for key, value in data.aws_default_tags.this.tags : { Key = key, Value = value }]
   })
 
   lifecycle {
