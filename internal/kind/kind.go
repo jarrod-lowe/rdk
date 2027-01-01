@@ -701,6 +701,14 @@ type CodeForConsumer interface {
 	ConsumerGoRequires() []emit.GoRequire
 }
 
+// SomeCodeForConsumer is for a CodeForConsumer that has code for some connections only. A project in which no
+// connection has any is not asked for its modules.
+type SomeCodeForConsumer interface {
+	CodeForConsumer
+	// HasCodeForConsumer says so for one connection, by its settings, which can be as the author wrote them.
+	HasCodeForConsumer(settings map[string]any) bool
+}
+
 // CodeForAll is an optional capability of a Module: each definition has code of the user's that belongs to none of
 // the functions that use it, such as the types of what they send.
 type CodeForAll interface {

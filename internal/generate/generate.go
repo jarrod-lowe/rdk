@@ -409,6 +409,9 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 		}
 		for _, cn := range d.Connections {
 			target, _ := kind.Lookup(kinds[cn.Target])
+			if some, ok := target.(kind.SomeCodeForConsumer); ok && !some.HasCodeForConsumer(cn.Settings) {
+				continue
+			}
 			if c, ok := target.(kind.CodeForConsumer); ok && d.Kind == "lambda" {
 				out = append(out, c.ConsumerGoRequires()...)
 			}
