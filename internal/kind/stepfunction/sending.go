@@ -158,7 +158,8 @@ func unsent(attrs map[string]any) []schema.FieldError {
 
 // eventID is the same for each try of a step, as all of these are: what listens can tell by it that it has an event
 // already. In a Map the items can be the same and begin at the same moment, and only their place tells them apart. AWS
-// does not say whether a step inside the Map can read that, and JSONata leaves out what is not there.
+// says that only the Map's ItemSelector can read that, so the README has authors give it to each item. It is here in case
+// a step can read it after all, and JSONata leaves out what is not there.
 const eventID = `{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, ` +
 	`$string($states.context.Map.Item.Index), $string($states.input)], "/"), "SHA-256") %}`
 

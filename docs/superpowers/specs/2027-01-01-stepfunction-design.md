@@ -352,7 +352,7 @@ Not tried: the pipeline on GitHub, and the errors that AWS has only when it is b
 3. An event that cannot start a job leaves a record, with the alarm, and the commands in the README send it again, with one job for each.
 4. A step sends an event, and a queue and a step function both get it, with all four values beside it. AWS's page does not say how the SDK call takes `Data`. rdk gives it as JSON, as S3's `Body` is given.
 5. The test in `Output` fails the step when `FailedEntryCount` is not 0, and `Retry` tries it again. An event of more than 1 MB may show it. The names of AWS's errors are those in `internal/kind/stepfunction/retries.go`.
-6. The ID is the same for each try of a step. Whether a step inside a `Map` can read its place there (`Map.Item.Index`) is not documented. If it cannot, two items with the same input that begin in the same millisecond have the same ID. Whether the ID is another after a redrive.
+6. The ID is the same for each try of a step. Whether a step inside a `Map` can read its place there (`Map.Item.Index`): AWS says that only the `ItemSelector` can, so the README has authors give each item its number there. Without that, two items with the same input that begin in the same millisecond have the same ID. Whether the ID is another after a redrive.
 7. What the first plan does with steps that send to a bus: its ARN is not known yet, so AWS should check them when they are made.
 8. A rule on the default bus and one on another classic bus start a job with their roles, and another rule cannot use them. A role does, in the same account and from another one. For the type `express` it gets the result.
 9. Two step functions that start each other can be deployed, and deleted.

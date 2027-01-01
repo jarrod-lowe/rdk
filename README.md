@@ -2507,7 +2507,7 @@ States:
 
 - **Write only what is in the event.** rdk fills in the bus, the event's name, and the time and ID beside it. `x-rdk-event` can be left out if the definition has one such entry for the bus. The step has to be in JSONata.
 - **The step fails if the bus does not take the event,** and is tried again like any other. AWS itself calls that a success, so rdk adds a test to the step's `Output`. A `Catch` or `Retry` of your own sees it as `States.QueryEvaluationError`.
-- **The ID is the same for each try of a step,** so what listens can spot a repeat. After a redrive it can be another.
+- **The ID is the same for each try of a step,** so what listens can spot a repeat. After a redrive it can be another. rdk makes it from the job, the step, when the step began and the step's input. So in a `Map` whose items can be the same, give each one its number, or two events can have one ID: `ItemSelector: { number: "{% $states.context.Map.Item.Index %}", item: "{% $states.context.Map.Item.Value %}" }`.
 - **An event can start two jobs,** in rare cases, and events come in any order. Both jobs get the same `id`. If a second one would do harm, let the first step write the `id` to a table with the condition `attribute_not_exists`, and end the job if that fails.
 - **`rdk apply` cannot compare a filter with the fields of an event that a step sends,** as expressions make them.
 - **Two step functions can start each other.** Nothing stops them if they never end, so give the events a condition that does.

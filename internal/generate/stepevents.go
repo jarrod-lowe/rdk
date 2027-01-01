@@ -84,7 +84,8 @@ at which the step began. Queues and step functions get it as they get an event o
 - **If the bus does not take the event, the step fails,** and is tried again as its ` + "`" + `Retry` + "`" + ` says, or as rdk's. AWS counts the
   call as a success then, so rdk puts a test in the step's ` + "`" + `Output` + "`" + `. The error is ` + "`" + `States.QueryEvaluationError` + "`" + `.
 - **The ` + "`" + `id` + "`" + ` is the same for each try of a step,** so what listens can tell that it has the event already. After a redrive it can
-  be another, as AWS does not say that the time at which a step began stays the same then.
+  be another, as AWS does not say that the time at which a step began stays the same then. In a ` + "`" + `Map` + "`" + ` whose items can be the
+  same, give each its number with ` + "`" + `ItemSelector` + "`" + `, or two events can have one ` + "`" + `id` + "`" + `.
 
 `
 
