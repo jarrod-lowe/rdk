@@ -3,6 +3,7 @@
   "version": "v1.2.0",
   "commit": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
   "files": {
+    "alarms.yaml": "a4f7ca01919e2275b2733d78b0f8587bdad9760d6d7aaf1c56b01c35e3866b7e",
     "functions.yaml": "c6371516976b67b57d10d911ad081226600dc8d87ed33ce2768a4d382da673f5"
   }
 }

@@ -267,8 +267,8 @@ logs that are older. Removing a default can shorten it as well, back to 30 days.
 plan in the pull request warns of both.
 
 `rdk explain save-note` says what each of these settings is in each environment, and
-which file says so. A function's own variables are there too. It only reads the
-definitions. `rdk explain save-note prod` is for one environment. For a script, add `--log-format=jsonl`:
+which file says so. A function's own variables are there too, and where its alarms go. It only reads the
+definitions and the deployment files. `rdk explain save-note prod` is for one environment. For a script, add `--log-format=jsonl`:
 
 ```sh
 rdk explain save-note prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
@@ -3501,7 +3501,7 @@ environments:
 ```
 
 `rdk apply` stops if an environment has alarms and no topic, as nobody would get them. If that is what you want,
-[make them silent](#change-when-they-go-off).
+[make them silent](#change-when-they-go-off). To say it once for several environments or repositories, [use a policy](#say-where-alarms-go-once).
 
 - It has to be in the environment's Region. It can be in another account, and many projects can use it.
 - Its own policy has to let CloudWatch in the environment's account publish to it.
@@ -3524,6 +3524,36 @@ aws sns create-topic --region "$region" --name "$name" --attributes "$attributes
 The last line shows its ARN. **Nobody gets the alarms until someone subscribes.** `rdk-managed/bootstrap/<account name>/README.md` says how, under
 "Who gets the alarms": by email, or in another way. Use its commands and not the link in AWS's email, and nobody who is sent an alarm can end your
 subscription. Until someone does, the pipeline warns.
+
+### Say where alarms go once
+
+A `policy/alarms` can name the topic instead. Then no environment needs an `alarm_topic`, and if the policy is
+[shared](#share-policies-between-repositories), no repository does. This is `rdk/alarms.yaml` in the shared repository:
+
+```yaml
+kind: policy/alarms
+name: alarms
+description: Where all our alarms go
+places:
+  on-call:
+    topic: { default: on-call, dev: dev-alarms }
+    account: { default: "111111111111" }
+defaults:
+  place: { default: on-call }
+```
+
+- **`topic` is the name of an SNS topic, and not its ARN.** It is always in the environment's own Region, as CloudWatch can only send to a topic there. So
+  if you have environments in two Regions, make a topic of that name in each.
+- **`account` is for a topic in another account.** Without it, the topic is in the environment's own, and the policy has no account number. Each of the two
+  needs a value for every type of environment that you have. For a central account for `prod` only, define two places.
+- **rdk does not make the topic.** What [Get the alarms](#get-the-alarms) says of its policy, its key and who subscribes holds here too.
+
+For each environment, the first of these holds: its `alarm_topic` in the deployment file, the default place in a policy of the repository's own, the
+default place in a shared one. `rdk explain <a function, or anything else with alarms>` says where its alarms go, which file says so, and which shared place that is in place of.
+
+To change the place for everyone, change the shared policy and push a new tag. Each repository goes to the new topic when it
+takes that version and deploys. Until an administrator has run `bootstrap.sh` there again, the pipeline cannot check that someone is subscribed to it. It says so, and
+warns that the bootstrap is out of date, and the deployment goes on.
 
 ### Change when they go off
 

@@ -98,3 +98,26 @@ func TestWhenAlarmsGoOff(t *testing.T) {
 		t.Error(cmp.Diff(want, ds[0].Hint))
 	}
 }
+
+// A source of shared policies is checked by itself, so its places need a value for every type, and its default
+// has to name one of its own (DD-79, DD-85).
+func TestPlacesInASharedSource(t *testing.T) {
+	shared := func(attrs m) []parse.Definition {
+		return []parse.Definition{{Kind: "policy/alarms", Name: "alarms", File: "alarms.yaml", Attrs: attrs, From: parse.Source{Name: "house-rules", Version: "v1.2.0"}}}
+	}
+	place := func(topic values, name string) m {
+		return m{"places": m{"on-call": m{"topic": topic}}, "defaults": m{"place": m{"default": name}}}
+	}
+	if ds := CheckShared(shared(place(values{"default": "on-call"}, "on-call"))); len(ds) > 0 {
+		t.Errorf("%+v", ds)
+	}
+	for field, attrs := range map[string]m{
+		"places.on-call.topic":   place(values{"prod": "on-call"}, "on-call"),
+		"defaults.place.default": place(values{"default": "on-call"}, "team"),
+	} {
+		ds := CheckShared(shared(attrs))
+		if len(ds) == 0 || slices.ContainsFunc(ds, func(d diag.Diagnostic) bool { return d.Field != field }) {
+			t.Errorf("%s: %+v", field, ds)
+		}
+	}
+}
