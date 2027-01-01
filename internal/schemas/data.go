@@ -148,7 +148,7 @@ func (s Set) Check(name string, value any, unknown func(string) bool) []Mismatch
 						out = append(out, Mismatch{at + "." + field, "the schema has no such field", hint})
 					}
 				}
-				to[field] = walk(inner, v[field], at+"."+field, pointer+"/"+field)
+				to[field] = walk(inner, v[field], at+"."+field, pointer+pointerOf([]string{field}))
 			}
 			return to
 		}
@@ -201,10 +201,13 @@ func (s Set) Check(name string, value any, unknown func(string) bool) []Mismatch
 
 var english = message.NewPrinter(language.English)
 
+// inPointer writes a name as JSON Pointer does, so that the field a/b is not the field b of a.
+var inPointer = strings.NewReplacer("~", "~0", "/", "~1")
+
 func pointerOf(tokens []string) string {
 	var b strings.Builder
 	for _, t := range tokens {
-		b.WriteString("/" + t)
+		b.WriteString("/" + inPointer.Replace(t))
 	}
 	return b.String()
 }

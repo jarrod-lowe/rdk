@@ -215,3 +215,17 @@ func TestCheck(t *testing.T) {
 		})
 	}
 }
+
+// A field whose name has a slash is not one inside another, so a value that is not known hides nothing there.
+func TestCheckWithASlashInAName(t *testing.T) {
+	set := mustLoad(t, map[string]string{"odd.yaml": `description: Odd names
+type: object
+properties:
+  a/b: { type: integer }
+  a: { type: object, properties: { b: { type: integer } } }
+`})
+	got := set.Check("odd", map[string]any{"a/b": "${new.x}", "a": map[string]any{"b": "bad"}}, func(s string) bool { return strings.HasPrefix(s, "${") })
+	if len(got) != 1 || got[0].At != ".a.b" {
+		t.Errorf("got %+v", got)
+	}
+}
