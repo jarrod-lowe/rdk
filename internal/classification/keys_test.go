@@ -43,7 +43,7 @@ func TestWhatHasToHaveAKeyOfTheProjects(t *testing.T) {
 		"an exception":             {defs: defs(files(), levels(finding, "", "", "", accepts("files", finding, "ignore", nil)))},
 		"an exception for nothing": {defs: defs(withKey(files()), key("ours"), levels(finding, "", "", "", accepts("files", finding, "ignore", nil))), want: []string{unused}},
 	}
-	for _, kind := range []string{"secret", "vector-bucket", "user-pool"} {
+	for _, kind := range []string{"secret", "stepfunction", "vector-bucket", "user-pool"} {
 		cases["a "+kind] = handlingCase{defs: defs(resource(kind, "files", "protected"), key("ours")), want: []string{"encryption-too-weak error files.yaml data_classification"},
 			says: []string{"rdk cannot give a " + kind + " a key of the project's own yet", "keep this data out of it for now"}}
 	}

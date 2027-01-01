@@ -3162,7 +3162,7 @@ encryption_key: mail-key
 - **Your own Terraform can use the key** with `{ ref: mail-key.arn }`, and looks after its own permissions.
 - **Another project that sends to a queue with a key** needs an `access` entry for the key too, as it has for the queue.
 - **Administrators of the account can use the key,** if their own permissions allow it. A key that shuts them out could shut out everyone.
-- **All logs and Terraform's state keep a key of AWS's.** Secrets, vector buckets and user pools cannot have a key of yours yet. Nor can the bucket of a web app.
+- **All logs and Terraform's state keep a key of AWS's.** Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
 
 AWS replaces the material of a key once a year, and everything stays readable. To change that, write a policy, such as `keys.yaml`:
 
@@ -3396,7 +3396,7 @@ AWS service that sends data on by itself, if you set that up outside rdk.
 
 **Encryption, TLS and logs** are checked in the same way:
 
-- `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket and a user pool cannot name one yet. Logs and
+- `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket, a user pool and a step function cannot name one yet. Logs and
   Terraform's state always have a key of AWS's, and are no finding.
 - `tls_too_old` is for what accepts a version older than `minimum_tls`. As far as AWS says, everything that rdk makes needs TLS 1.2, but for a `cdn`
   with no domain name of its own, which accepts 1.0. AWS accepts 1.2 everywhere, so with `"1.3"` nearly everything is a finding.

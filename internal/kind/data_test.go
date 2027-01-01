@@ -156,6 +156,31 @@ func TestEveryKindThatCanHaveAKeySaysSo(t *testing.T) {
 	}
 }
 
+// What connects to a store needs the use of its key. A function and the user's own Terraform take every statement that a
+// connection gives, and these have a policy or a key's policy of their own, which has it: each has a test. A kind that can
+// newly connect to such a store, as a step function may (B53), is for a person to look at.
+func TestWhatConnectsToAStoreWithAKeyIsKnown(t *testing.T) {
+	want := []string{"cdn to s3-bucket", "dynamodb-table to event-bus", "queue to event-bus", "schedule to queue"}
+	var got []string
+	for _, k := range All() {
+		to, ok := k.(interface{ TargetKinds() []string })
+		if !ok {
+			continue
+		}
+		for _, target := range to.TargetKinds() {
+			for _, store := range All() {
+				if _, user := store.(KeyUser); user && store.Name() == target {
+					got = append(got, k.Name()+" to "+target)
+				}
+			}
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("these connect to what can have a key: %q, and these are looked at: %q", got, want)
+	}
+}
+
 // Every kind that handles data says where, over which TLS and with which logs. A kind that forgets would otherwise
 // keep data in a place that nobody hears of.
 func TestEveryKindSaysWhereItsDataIs(t *testing.T) {
