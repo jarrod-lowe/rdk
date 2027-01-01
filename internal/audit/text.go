@@ -43,6 +43,8 @@ func (r Report) Text() string {
 func (x Bypass) says() string {
 	var out string
 	switch {
+	case x.Type == rolloutSkipped:
+		out = "this run gives new code every call at once, whatever the policy and the alarms say. Started by " + x.StartedBy
 	case x.Type == noReviewers:
 		out = "nobody has to approve a deployment"
 	case x.Setting != "" && x.Value != nil && x.About == "":
@@ -70,6 +72,9 @@ func (x Bypass) says() string {
 func (x Bypass) where() string {
 	if x.Line > 0 {
 		return fmt.Sprintf("%s:%d", x.File, x.Line)
+	}
+	if x.File == "" {
+		return oneLine(x.Run)
 	}
 	return x.File
 }

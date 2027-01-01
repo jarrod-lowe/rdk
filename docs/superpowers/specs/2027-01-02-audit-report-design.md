@@ -119,7 +119,8 @@ A bypass is anything less safe than rdk's own default. rdk doesn't rank them. Th
 | Accepted findings | `.govulncheck-accept`, `.osv-accept`, `.betterleaksignore`, `.trivyignore` | Required in the first two, which also have a last day |
 | Checks changed | A project's own settings file for a check, which replaces rdk's | None |
 | Comments | Comments that switch off a rule, such as `//nolint`, and `x-lint-ignore` | Enforced in TypeScript only |
-| Deployment | Production without reviewers | None |
+| Deployment | Production without reviewers, a rollout that is all at once or has no real calls before all of them | None |
+| Deployment | A run that bypasses the rollout (DD-86). It has no file, and says who started it and which run it is | Required |
 | The audit itself | `when_unanswered: continue` for production, or a place other than the shared one | None |
 
 - Where no reason is written, the report says so. This design adds no new reason fields.

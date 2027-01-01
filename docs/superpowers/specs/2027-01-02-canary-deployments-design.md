@@ -1,6 +1,6 @@
 # Canary deployments
 
-**Status:** approved on 2 January 2027 (DD-86). Its parts 1 and 2 are built (see [the order of the work](#order-of-the-work)), and nothing has run in AWS. What it says of AWS is from AWS's documents unless it says measured.
+**Status:** approved on 2 January 2027 (DD-86). It is built, and nothing has run in AWS. What it says of AWS is from AWS's documents unless it says measured.
 
 New function code gets no calls at first, then a small share, then all of them. Tests and alarms are checked on the way, and if either goes wrong all calls go back to the old code without anyone having to act.
 

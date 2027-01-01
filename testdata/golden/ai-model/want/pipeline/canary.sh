@@ -4,7 +4,8 @@
 # canary at each new version, and callers use the name live, which only this script moves. How it does that
 # is the environment's rollout, from a policy/rollout: step by step, with the scheduled tests on the new versions and a look at
 # the project's alarms after each wait, or all at once. If the tests fail twice, if an alarm goes off, if AWS cannot be asked, if it takes too long or if the job is
-# cancelled, live is put back on the old versions, and this fails.
+# cancelled, live is put back on the old versions, and this fails. In a run that somebody started to bypass the rollout
+# (bypass.sh) it is all at once, whatever the policy says.
 #
 # With --prepare it moves nothing forward. It puts live back in whole on the old version where an
 # earlier rollout died halfway. And it gives an API from before there were two stages the variable
@@ -220,6 +221,11 @@ fi
 
 strategy=$(jq -r .strategy <<<"$rollout")
 called=$(jq -r .name <<<"$rollout")
+bypass=
+if bypassed; then
+  bypass=" This run bypasses it."
+  strategy=all_at_once
+fi
 
 # versions lists the functions, with both versions.
 versions() {
@@ -270,11 +276,15 @@ move() {
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   # shellcheck disable=SC2016 # the backticks are markdown
-  printf '### New code in `%s`\n\nThe rollout is `%s`, of the commit `%s`. The functions: %s.\n\n' "$name" "$called" "${GITHUB_SHA:-}" "$(versions)" >>"$GITHUB_STEP_SUMMARY"
+  printf '### New code in `%s`\n\nThe rollout is `%s`, of the commit `%s`.%s The functions: %s.\n\n' "$name" "$called" "${GITHUB_SHA:-}" "$bypass" "$(versions)" >>"$GITHUB_STEP_SUMMARY"
 fi
 
 if [ "$strategy" = all_at_once ]; then
-  echo "the rollout $called gives the new versions every call at once, and looks at nothing first: $(versions)"
+  if [ -n "$bypass" ]; then
+    say_warning "this run bypasses the rollout $called in $name: the new versions get every call at once, and no test or alarm is looked at first: $(versions)"
+  else
+    echo "the rollout $called gives the new versions every call at once, and looks at nothing first: $(versions)"
+  fi
   move new ||
     stop "could not give the new versions in $name every call. What AWS says is above. Some callers may have new code and others old: $(versions). Deploy again, or run rdk-managed/pipeline/canary.sh $name"
   note "every call goes to the new versions"

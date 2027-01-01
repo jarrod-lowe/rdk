@@ -402,6 +402,11 @@ is then not what runs. The next deployment tries again.
 - **If the job dies,** the calls stay split. The next deployment puts them back on the old version before it does anything else.
 - **Each HTTP API has a second address,** which ends in `/canary`. It has the same calls, checks and limits, and always leads to the newest version.
 
+**If a fix has to get out although it still fails some tests,** start the pipeline by hand: on GitHub under **Actions**, **rdk**, **Run workflow**,
+on `main`, with the bypass ticked and a reason. In that run new code gets every call at once in every environment, whatever the alarms say, and tests that
+fail after a deployment don't keep production from being deployed. The code checks, the check of what a plan deletes, and the approval of
+production still hold. Without the tick it is a normal deployment of `main` again.
+
 A `policy/rollout` in `rdk/` changes this. `rdk explain <function>` says where each rollout comes from.
 
 ## Code checks

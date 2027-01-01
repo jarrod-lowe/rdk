@@ -32,6 +32,7 @@ func (a *app) auditCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			report.InRun(os.Getenv)
 			document, err := report.JSON()
 			if err != nil {
 				return err

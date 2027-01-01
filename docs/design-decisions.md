@@ -4487,7 +4487,7 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 ## DD-86 — New code of a function gets its calls step by step
 
 **Decision (the user's, 2027-01-02).** New code of a function gets no calls at first, then a share, then all. If an alarm of the project goes off on the way, the pipeline gives every call back to the old code. A `policy/rollout`
-has the steps, and every environment has a rollout. The design is `docs/superpowers/specs/2027-01-02-canary-deployments-design.md`. Its parts 1 and 2 are built: the steps with the alarms, and the tests on the new version. The bypass is not built yet.
+has the steps, and every environment has a rollout. The design is `docs/superpowers/specs/2027-01-02-canary-deployments-design.md`. All three parts are built: the steps with the alarms, the tests on the new version, and the bypass.
 
 - **`scheduled-tests` that call an API of the project test the new version too,** once for each test run of a step. Each such definition gets a second function from the same build, which calls the stage `canary`. It has a role and a log of its own, so the
   alarm on passed runs isn't fed, and the normal tests can't reach the new version.
@@ -4498,6 +4498,12 @@ has the steps, and every environment has a rollout. The design is `docs/superpow
   - **A failure is run again at once, and the second makes it go back.** While tests run, the pipeline still looks at the alarms every minute. A start that AWS refuses is tried for 2 minutes first, as the role can be new.
   - **What a test says is untrusted:** an API can have written it. It is one line of at most 600 characters, never a command for GitHub, and never markdown.
   - **`rollout-untested` warns** if the project has an API that no such tests call. Without an API there is nothing that they could call, so only the pipeline says it then.
+- **The bypass is a run that somebody starts by hand on `main`,** with a tick and a reason (`workflow_dispatch`). `bypass.sh` is the first thing of each run: it refuses another branch, and a bypass with no reason. `canary.sh` then gives the new versions every call
+  at once, and looks at no alarm. Production goes on if the tests after a deployment failed, and not if a deployment did.
+  - **Without the tick it deploys `main` again,** as a merge does. The workflow's conditions ask for the branch `main`, where they asked for a push. A pull request's branch is never that.
+  - **The reason is anybody's text.** It is an environment variable and in no script, and the summary has it escaped. At most 1,000 characters.
+  - **It is a bypass in the audit report,** `rollout-bypassed`, with `started_by` and `run`. `rdk audit` adds it from the run's environment variables, as no file says it. So an entry there need not have a `file`.
+  - **To run such a run again bypasses again,** as GitHub keeps its inputs. The summary then names both people.
 - **Two names.** Terraform points `canary` at the newest version, and no longer moves `live` (`ignore_changes`). `canary.sh` moves `live`, by splitting its calls between two versions. Until the last step the old version
   is the one that `live` names, also at 100%. So whatever dies halfway, the next deployment knows where to put it back.
 - **Two stages for each API,** `$default` and `canary`, from one resource, so neither can have a check or a limit that the other lacks. A variable of the stage, `rdk_alias`, says which name it calls.

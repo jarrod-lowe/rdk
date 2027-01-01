@@ -322,6 +322,19 @@ such a name takes its place. `rdk explain save-note` shows which one each enviro
 - **Without such tests only the alarms decide,** and `rdk apply` and the pipeline warn of it. Tests can reach only what an API leads to: functions behind queues and schedules are for the alarms.
 - **Tests with a login cost about US$0.002 for each run,** so about 3 cents for a `careful` rollout.
 
+**If a fix has to get out although it still fails some tests,** bypass the rollout for one deployment:
+
+1. Merge the fix, as any other change. Let its deployment fail, or cancel it.
+2. On GitHub choose **Actions**, **rdk**, **Run workflow**, and the branch `main`.
+3. Tick **Bypass the rollout**, write why, and start it. rdk refuses a bypass without a reason.
+
+- **New code gets every call at once in every environment,** whatever the policy and the alarms say. It doesn't go back by itself.
+- **The tests after a deployment run,** and the run's summary lists those that failed, but they don't keep production from being deployed.
+- **All else still holds:** the code checks, the check of what a plan deletes, and the approval of production.
+- **The run's summary and the audit report say who started it, and why.** In a public repository anyone can read the reason.
+- **It is for that one run.** The next merge has the normal rollout. If something is merged while the bypass waits for another run, GitHub drops it: start it again.
+- **Without the tick** it is a normal deployment of `main` again.
+
 **Each API has a second address for the new version,** which ends in `/canary`, such as `https://<id>.execute-api.<region>.amazonaws.com/canary/notes`. It has the same calls, logins and limits, and
 only on AWS's own address. Your code sees the same path at both. Errors there set off no alarm. So no path of an API can begin with `/canary`, and `rdk apply` refuses one. If a path
 begins with a variable, as `/{id}` does, nobody can reach it on that address with the value `canary`.
@@ -4266,7 +4279,7 @@ Accepted findings
 - **What is in the list:** protection that is turned off, tables without backups, keys that never rotate, alarms that send nothing, test logins
   in production, API calls that need no login, permissions that you wrote yourself, exceptions and lowered levels of your data classifications, packages that are
   used before they are 7 days old, findings that you accept, your own settings files and comments that switch off a rule of a
-  check, and production without reviewers.
+  check, production without reviewers, and a rollout that gives new code every call at once or that a run bypasses.
 - **A bypass is not always wrong.** The list has the reason, where there is one.
 - **A number is never in the list,** such as how long logs are kept, as rdk can't say which is less safe. The full report marks each one that differs.
 - **At the end is what rdk can't see,** such as what your own Terraform creates.

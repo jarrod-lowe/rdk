@@ -3,6 +3,7 @@ package pipeline
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -295,10 +296,10 @@ type job struct {
 }
 
 type workflowDoc struct {
-	On          map[string]map[string][]string `yaml:"on"`
-	Permissions map[string]string              `yaml:"permissions"`
-	Concurrency map[string]any                 `yaml:"concurrency"`
-	Jobs        map[string]job                 `yaml:"jobs"`
+	On          map[string]map[string]any `yaml:"on"`
+	Permissions map[string]string         `yaml:"permissions"`
+	Concurrency map[string]any            `yaml:"concurrency"`
+	Jobs        map[string]job            `yaml:"jobs"`
 }
 
 func parseWorkflow(t *testing.T) workflowDoc {
@@ -329,12 +330,12 @@ func TestWorkflowTriggersAndPermissions(t *testing.T) {
 	t.Parallel()
 	w := parseWorkflow(t)
 	for _, ev := range []string{"pull_request", "push"} {
-		if got := w.On[ev]["branches"]; !slices.Equal(got, []string{"main"}) {
+		if got := w.On[ev]["branches"]; fmt.Sprint(got) != "[main]" {
 			t.Errorf("%s branches = %v, want [main]", ev, got)
 		}
 	}
-	if len(w.On) != 2 {
-		t.Errorf("triggers = %v, want pull_request and push only", w.On)
+	if _, byHand := w.On["workflow_dispatch"]; len(w.On) != 3 || !byHand {
+		t.Errorf("triggers = %v, want pull_request, push and workflow_dispatch only", w.On)
 	}
 	if len(w.Permissions) != 0 {
 		t.Errorf("top-level permissions = %v, want none", w.Permissions)
@@ -413,18 +414,18 @@ func TestWorkflowJobGraph(t *testing.T) {
 	// Always: a required job that is skipped counts as passed.
 	wantIf("rdk-checks", "always() && github.event_name == 'pull_request'")
 	wantIf("code-checks", "needs.setup.outputs.checks != '[]'")
-	wantIf("apply", "!cancelled() && github.event_name == 'push' && needs.setup.outputs.first_wave != '[]' && "+passed)
+	wantIf("apply", "!cancelled() && github.ref == 'refs/heads/main' && needs.setup.outputs.first_wave != '[]' && "+passed)
 	// Production runs when the first wave was skipped for being empty, not
 	// when it failed, and never when check or build did not succeed.
-	wantIf("apply-production", "!cancelled() && github.event_name == 'push' && needs.setup.outputs.production != '[]' && "+
+	wantIf("apply-production", "!cancelled() && github.ref == 'refs/heads/main' && needs.setup.outputs.production != '[]' && "+
 		passed+" && (needs.apply.result == 'success' || needs.apply.result == 'skipped') && "+
-		"(needs.deploy-tests.result == 'success' || (needs.deploy-tests.result == 'skipped' && "+
+		"(needs.deploy-tests.result == 'success' || (inputs.bypass && needs.deploy-tests.result != 'skipped') || (needs.deploy-tests.result == 'skipped' && "+
 		"(needs.setup.outputs.deploy_tests == '[]' || needs.setup.outputs.first_wave == '[]'))) && "+
-		"(needs.browser-tests.result == 'success' || (needs.browser-tests.result == 'skipped' && "+
+		"(needs.browser-tests.result == 'success' || (inputs.bypass && needs.browser-tests.result != 'skipped') || (needs.browser-tests.result == 'skipped' && "+
 		"(needs.setup.outputs.browser_tests == '[]' || needs.setup.outputs.first_wave == '[]')))")
 	for name, of := range map[string][3]string{"deploy-tests": {"first_wave", "apply", "deploy_tests"}, "deploy-tests-production": {"production", "apply-production", "deploy_tests"},
 		"browser-tests": {"first_wave", "apply", "browser_tests"}, "browser-tests-production": {"production", "apply-production", "browser_tests"}} {
-		wantIf(name, "!cancelled() && github.event_name == 'push' && needs.setup.outputs."+of[2]+" != '[]' && needs.setup.outputs."+of[0]+" != '[]' && "+
+		wantIf(name, "!cancelled() && github.ref == 'refs/heads/main' && needs.setup.outputs."+of[2]+" != '[]' && needs.setup.outputs."+of[0]+" != '[]' && "+
 			"needs.setup.result == 'success' && needs."+of[1]+".result == 'success'")
 	}
 	// Every job with a matrix has the empty guard.

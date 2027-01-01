@@ -78,10 +78,12 @@ read_outputs() {
   [ "$(jq -s length "$outputs" 2>/dev/null)" = 1 ] || stop "what Terraform gave for the tests of $name is not JSON, or not what rdk writes"
 }
 
-# problem says that a definition's tests failed. The others still run.
+# problem says that a definition's tests failed. The others still run. The run's summary has it too: after a bypass
+# nothing else may stop.
 problem() {
   if [ -n "$in_pipeline" ]; then
     printf '::error::%s\n' "$(annotation_escape "$1")"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf -- '- %s\n' "$(markdown_escape "$1")" >>"$GITHUB_STEP_SUMMARY"
   else
     printf 'error: %s\n' "$1"
   fi

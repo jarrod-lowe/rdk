@@ -22,9 +22,10 @@ type Bypass struct {
 	Type string `json:"type"`
 	// Resource is the definition that it is about. It is empty for what is about the whole project.
 	Resource string `json:"resource,omitempty"`
-	File     string `json:"file"`
-	Line     int    `json:"line,omitempty"`
-	Setting  string `json:"setting,omitempty"`
+	// File is empty for what one run of the pipeline does.
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Setting string `json:"setting,omitempty"`
 	// About is what it is, where no setting says so: a call, a rule, a vulnerability.
 	About   string `json:"about,omitempty"`
 	Value   any    `json:"value,omitempty"`
@@ -33,6 +34,9 @@ type Bypass struct {
 	Environments []string `json:"environments,omitempty"`
 	// Until is the last day of it.
 	Until string `json:"until,omitempty"`
+	// StartedBy and Run are who started the run of the pipeline that it is about, and its address.
+	StartedBy string `json:"started_by,omitempty"`
+	Run       string `json:"run,omitempty"`
 	// Reason is the author's, or null if none is written.
 	Reason *string `json:"reason"`
 }
@@ -46,6 +50,7 @@ const (
 	checkSettings  = "check-settings-own"
 	ruleOff        = "rule-switched-off"
 	noReviewers    = "production-without-reviewers"
+	rolloutSkipped = "rollout-bypassed"
 )
 
 // groups are what people see the bypasses under, in this order. A test finds a bypass of a field that is in none.
@@ -62,7 +67,7 @@ var groups = []struct {
 	{"Accepted findings", []string{acceptedFound, acceptedSecret}},
 	{"Checks changed", []string{checkSettings}},
 	{"Comments", []string{ruleOff}},
-	{"Deployment", []string{noReviewers, policy.RolloutAtOnce, policy.RolloutNoCalls}},
+	{"Deployment", []string{rolloutSkipped, noReviewers, policy.RolloutAtOnce, policy.RolloutNoCalls}},
 }
 
 func groupOf(bypass string) int {

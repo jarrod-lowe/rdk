@@ -523,3 +523,37 @@ func TestARolloutIsLessSafeThanRdksForItsType(t *testing.T) {
 		})
 	}
 }
+
+// A run of the pipeline that bypasses the rollout is in its report, and no file says it.
+func TestARunThatBypassesTheRollout(t *testing.T) {
+	run := map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main", "RDK_BYPASS": "true", "RDK_BYPASS_REASON": " prod is\ndown\x1b[31m <b> ",
+		"GITHUB_ACTOR": "jo", "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "acme-org/demo", "GITHUB_RUN_ID": "42"}
+	in := func(change map[string]string) Report {
+		r := report(t, with(nil))
+		r.InRun(func(name string) string {
+			if v, ok := change[name]; ok {
+				return v
+			}
+			return run[name]
+		})
+		return r
+	}
+	r := in(nil)
+	want := Bypass{Type: "rollout-bypassed", StartedBy: "jo", Run: "https://github.com/acme-org/demo/actions/runs/42", Reason: reason("prod is down[31m <b>")}
+	if len(r.Bypasses) != 1 || !reflect.DeepEqual(r.Bypasses[0], want) {
+		t.Fatalf("%+v", r.Bypasses)
+	}
+	out, err := r.JSON()
+	if err != nil || strings.Contains(string(out), `"file":""`) {
+		t.Errorf("%v, %s", err, out)
+	}
+	const text = "\nDeployment\n  this run gives new code every call at once, whatever the policy and the alarms say. Started by jo\n    https://github.com/acme-org/demo/actions/runs/42\n    reason: prod is down[31m <b>\n"
+	if !strings.Contains(r.Text()+"\n", text) {
+		t.Errorf("%s", r.Text())
+	}
+	for name, change := range map[string]map[string]string{"a laptop": {"GITHUB_ACTIONS": ""}, "a merge": {"GITHUB_EVENT_NAME": "push"}, "another branch": {"GITHUB_REF": "refs/heads/x"}, "not ticked": {"RDK_BYPASS": "false"}} {
+		if r := in(change); len(r.Bypasses) != 0 {
+			t.Errorf("%s: %+v", name, r.Bypasses)
+		}
+	}
+}

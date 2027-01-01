@@ -663,6 +663,11 @@ login_as() {
   unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 }
 
+# bypassed says whether somebody started this run by hand, on main, to bypass the rollout. bypass.sh has checked the reason.
+bypassed() {
+  [ "${GITHUB_ACTIONS:-}" = true ] && [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ "${GITHUB_REF:-}" = refs/heads/main ] && [ "${RDK_BYPASS:-}" = true ]
+}
+
 # renew_login <environment> gets another hour of the apply role, for a job that may take longer than the login that it
 # began with. Where GitHub gives no token, as on a laptop, it changes nothing. It fails if AWS gives no login.
 renew_login() {
