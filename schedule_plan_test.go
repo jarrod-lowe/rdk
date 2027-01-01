@@ -126,18 +126,21 @@ var scheduleModuleTests = map[string]string{
     enabled       = false
     description   = "Sweeps${join("", [for i in range(200) : "é"])}${join("", [for i in range(300) : "a"])}"
     function_arns = {}
+    state_machine_arns = { close = "arn:aws-cn:states:cn-north-1:123456789012:stateMachine:demo-dev-close" }
+    inputs             = { close = "{}", jobs = "{}" }
+    schedule_names     = { close = "demo-dev-sweep-close", jobs = "demo-dev-sweep-jobs" }
     alarm_topic   = ""
     alarm         = { errors = 5, send = false }`, `
   assert {
-    condition     = one(values(aws_scheduler_schedule.this)).state == "DISABLED" && one(values(aws_scheduler_schedule.this)).name == "demo-dev-sweep-jobs"
-    error_message = "the schedule is not there and switched off"
+    condition     = alltrue([for s in aws_scheduler_schedule.this : s.state == "DISABLED"]) && tomap({ for k, s in aws_scheduler_schedule.this : k => s.name }) == tomap(var.schedule_names) && one(aws_scheduler_schedule.this["close"].target).arn == var.state_machine_arns.close
+    error_message = "the schedules are not there and switched off"
   }
   assert {
-    condition     = one(values(aws_scheduler_schedule.this)).description == substr("Sweeps ${join("", [for i in range(300) : "a"])}", 0, 256) && aws_scheduler_schedule_group.this.tags == tomap({ Purpose = one(values(aws_scheduler_schedule.this)).description })
+    condition     = aws_scheduler_schedule.this["jobs"].description == substr("Sweeps ${join("", [for i in range(300) : "a"])}", 0, 256) && aws_scheduler_schedule_group.this.tags == tomap({ Purpose = aws_scheduler_schedule.this["jobs"].description })
     error_message = "a description that is too long is not the tag's"
   }
   assert {
-    condition     = one(one(data.aws_iam_policy_document.start.statement).actions) == "sqs:SendMessage"
+    condition     = { for s in data.aws_iam_policy_document.start.statement : one(s.actions) => one(s.resources) } == { "sqs:SendMessage" = var.queue_arns.jobs, "states:StartExecution" = var.state_machine_arns.close }
     error_message = "without a function the role may start one"
   }
   assert {
@@ -320,6 +323,8 @@ func (f *fakeSchedules) iam(w http.ResponseWriter, form url.Values) {
 			return
 		}
 		result = role()
+	case "UpdateAssumeRolePolicy":
+		f.roles[name].Set("AssumeRolePolicyDocument", form.Get("PolicyDocument"))
 	case "DeleteRole":
 		delete(f.roles, name)
 	case "ListRolePolicies":

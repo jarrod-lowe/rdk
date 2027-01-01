@@ -64,7 +64,7 @@ is empty, make one, with a `README.md` for example, and push it.
 
    [Write a function](#write-a-function) adds one that uses the bucket.
 3. In the deployment file, give the number of the AWS account `workloads-dev` and the
-   region of `dev`. A function, an API, a queue, a schedule or a CDN also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
+   region of `dev`. A function, an API, a queue, a schedule, a step function or a CDN also needs [a topic for its alarms](#get-the-alarms) there. If `rdk init` could not look up GitHub's ids of the repository, they are
    needed too. The comments in the file show how.
 4. Run `rdk apply`, read what it wrote, commit everything, and push the branch.
 5. **Before you open the pull request**, an administrator of each AWS account prepares it,
@@ -1700,8 +1700,8 @@ connections:
 
 The queue is the one [above](#give-a-function-work-that-can-wait), and its function gets the message as any other.
 
-- **It connects to queues and to functions,** one or more. Each is started separately.
-- **`message` is what the queue gets,** as JSON. rdk cannot check that it fits the Go type of the queue's messages. One that does not fit is
+- **It connects to queues, functions and [step functions](#run-a-job-in-steps),** one or more. Each is started separately.
+- **`message` is what the queue or the step function gets,** as JSON. rdk cannot check that it fits the Go type of the queue's messages. One that does not fit is
   set aside with an alarm, and is not lost. `${due_at}` becomes the time at which the run was due, in UTC, such as `2027-01-01T14:30:00Z`.
 - **A start can be up to a minute late.** In rare cases one comes twice, or while the last run still goes on, so your code has to bear that.
 
@@ -1764,6 +1764,219 @@ func (h *Handler) RefreshPrices(ctx context.Context, run schedule.Run) error {
 The schedule's alarm goes off at the first failure. If the reason can pass, such as a limit, AWS keeps trying for 24 hours. If the schedule's role may not
 start it, as after a change by hand, AWS loses that run at once. The next deployment gives the role its permission again. The alarm costs US$0.10 a month in each environment. AWS charges nothing for
 the first 14 million starts in a month. **Nothing tells you of a schedule that AWS never tried to run.**
+
+## Run a job in steps
+
+A step function runs a job in steps: one after the other, in parallel, or after a wait of up to a year. AWS Step Functions keeps its place, so nothing of yours
+has to run in between. `rdk/close-account.yaml` closes an account a week after its owner asked, if the owner still says yes:
+
+```yaml
+kind: stepfunction
+name: close-account
+description: Erases an account after a week of grace
+steps: workflows/close-account.yaml
+connections:
+  ask-owner: [{}]
+  erase-files: [{ retry_policy: gentle }]
+```
+
+The steps are in a file of yours, `workflows/close-account.yaml`, in AWS's own [Amazon States
+Language](https://docs.aws.amazon.com/step-functions/latest/dg/concepts-amazon-states-language.html):
+
+```yaml
+StartAt: Grace
+States:
+  Grace:
+    Type: Wait
+    Seconds: 604800 # a week
+    Next: AskOwner
+  AskOwner:
+    Type: Task
+    Resource: arn:aws:states:::lambda:invoke.waitForTaskToken
+    x-rdk-function: ask-owner
+    x-rdk-input: Question
+    x-rdk-output: Answer
+    TimeoutSeconds: 1209600 # two weeks to answer
+    Assign: { account: "{% $states.context.Execution.Input.account %}" }
+    Next: Decide
+  Decide:
+    Type: Choice
+    Choices:
+      - Condition: "{% $states.input.yes %}"
+        Next: EraseFiles
+    Default: Kept
+  EraseFiles:
+    Type: Task
+    x-rdk-function: erase-files
+    x-rdk-input: EraseJob
+    x-rdk-output: Erased
+    Arguments: { account: "{% $account %}" }
+    End: true
+  Kept:
+    Type: Succeed
+```
+
+- **`x-rdk-function` is the function that a step calls,** and `x-rdk-input` and `x-rdk-output` are your Go types for what it gets and gives. The definition
+  connects to each such function. rdk fills in the rest for AWS, and never changes your file.
+- **`Arguments` is what the function gets,** and without it that is the step's whole input. `Output` can change what the next step gets, with
+  `$states.result.Payload` for what the function gave.
+- **Expressions are in [JSONata](https://docs.aws.amazon.com/step-functions/latest/dg/transforming-data.html),** between `{%` and `%}`. A file in the older language says `QueryLanguage: JSONPath` at its
+  top. Its steps that call functions still have to be in JSONata, so each says `QueryLanguage: JSONata`. That counts for the step alone: a step inside a `Map` or `Parallel` has the language of the file, or its own.
+- **`rdk apply` checks the file,** and names the line of a mistake. AWS checks it again in the plan. **Neither knows what is wrong inside an expression,** so a wrong one
+  fails the job when it runs.
+- **A step can only call a function,** for now. A function can do the rest, such as use a table.
+- **`type: express`** is for jobs of up to 5 minutes that come often. They keep no history and cannot wait for an answer, and AWS charges for their time in place of their
+  steps. A change of the type replaces the step function, so first stop the jobs that still run, as when you delete one.
+
+### Write what a step does
+
+Each step has a method with its name, in a file that rdk makes once, and that is then yours. This is `erase_files_step.go`:
+
+```go
+package erasefiles
+
+import (
+	"context"
+	"log/slog"
+)
+
+func (h *Handler) EraseFiles(ctx context.Context, input EraseJob) (Erased, error) {
+	slog.InfoContext(ctx, "erasing the files", "account", input.Account)
+	return Erased{}, nil // erase them here
+}
+```
+
+And this is `erase_job_type.go`:
+
+```go
+package erasefiles
+
+type EraseJob struct {
+	Account string `json:"account"`
+}
+```
+
+- **It must be safe to do twice.** A step can fail after it did its work, and is then tried again.
+- **Pass IDs, not content.** AWS keeps what each step of a standard job got and gave for 90 days, and the text of its errors. It also sends what the job got and gave to the account's default
+  event bus. rdk cannot turn that off. What a step gets or gives can be 256 KiB at most.
+- **One function can do several steps,** and steps of several step functions. It has no `input` or `output` in its definition, and no `limits`, and serves no queue, schedule or API.
+- **A running job keeps the steps that it started with,** and calls the newest code of its functions. So before you remove or rename a step, keep its method until the old jobs
+  are over. `rdk apply` warns of such a method.
+
+A project with a step function that a function starts or answers needs one more Go module, which `rdk apply` names.
+
+### Start a job
+
+- **A function** connects with `close-account: [{ profile: start }]`, and rdk makes a Go package for it, `rdk-managed/step-functions/close-account`. `NewStarter(cfg)`
+  gives it `Start`, and `StartOnce`, which takes a name for the job: AWS does not start a second one with that name until 90 days after the first is over. For
+  the type `express` there is `Run` in place of `StartOnce`, which waits for the result.
+- **A [schedule](#run-something-at-set-times)** connects to it with a `message`, which is what the first step gets.
+- **An API or a queue** starts one through its function.
+
+**A schedule can start a job twice,** in rare cases, so the steps have to bear that.
+
+### Wait for an answer
+
+A step whose `Resource` ends in `.waitForTaskToken` calls its function, and then the job waits, for free. The function gets a token as well, as in
+`AskOwner(ctx, input, token)`, and passes it on, such as in a link in an email. The function that gets the answer has the profile `answer`, as in `rdk/take-answer.yaml`:
+
+```yaml
+kind: lambda
+name: take-answer
+description: Takes the owner's answer from the link
+input: { type: Reply }
+output: { type: Taken }
+connections:
+  close-account: [{ profile: answer }]
+```
+
+Here `Reply` has the fields `Token` and `Yes`, and `Taken` has `TooLate`. It sends the answer to the job with rdk's package. This is its `handler.go`:
+
+```go
+package takeanswer
+
+import (
+	"context"
+	"errors"
+
+	"github.com/aws/aws-sdk-go-v2/config"
+
+	closeaccount "github.com/acme/notes/rdk-managed/step-functions/close-account"
+	"github.com/acme/notes/rdk-managed/stepfunction"
+)
+
+type Handler struct{ answers *closeaccount.Answers }
+
+func New(ctx context.Context) (*Handler, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{closeaccount.NewAnswers(cfg)}, nil
+}
+
+func (h *Handler) Handle(ctx context.Context, in Reply) (Taken, error) {
+	err := h.answers.AnswerAskOwner(ctx, in.Token, closeaccount.Answer{Yes: in.Yes})
+	if errors.Is(err, stepfunction.ErrNotWaiting) {
+		return Taken{TooLate: true}, nil
+	}
+	return Taken{}, err
+}
+```
+
+The answer's type is the step's `x-rdk-output`. As it is no single function's, it is in `handlers/close-account/`, here in `answer_type.go`:
+
+```go
+package closeaccount
+
+type Answer struct {
+	Yes bool `json:"yes"`
+}
+```
+
+- **Such a step needs `TimeoutSeconds`,** or it could wait for a year. If the time runs out the step fails, and is not tried again. A `Catch` for `States.Timeout` can lead to another step.
+- **Whoever has the token can answer,** so treat it as a secret. It shows as `(a token)` if you log it by mistake.
+- **AWS cannot limit the profile `answer` to one step function.** A function with it can answer any step in the account whose token it has.
+- **`Fail` makes the step fail,** and it is then tried again like after any error, with a new token. Give a no as an answer, as here. `StillWorking` is for a step with `HeartbeatSeconds`.
+
+### When a step fails
+
+It is tried again. After the last try the job fails, and [an alarm](#know-when-something-goes-wrong) goes off.
+
+| What went wrong | Standard | Express |
+| --- | --- | --- |
+| Lambda was briefly unavailable, or had too many calls | 6 more tries, from 2 seconds | 3 more tries, from 1 second |
+| Any other error | 4 more tries, after 1, 4, 16 and 60 minutes | 3 more tries, after 1, 2 and 4 seconds |
+| Nobody answered in time | No more tries | It cannot wait for answers |
+
+A policy of yours can change the second row, as in `rdk/jobs.yaml`. A connection asks for it with `retry_policy: gentle`, as above:
+
+```yaml
+kind: policy/stepfunction
+name: jobs
+description: How jobs try again
+retries:
+  gentle:
+    first_wait_seconds: { default: 300 }
+    times_longer: { default: 2 }
+    longest_wait_seconds: { default: 3600 }
+    more_tries: { default: 8, dev: 1 }
+```
+
+- **A step's own `Retry` in the file replaces all of this,** and a `Catch` says which step comes next after the last try. If every step that calls a function has its own, a `retry_policy` for it does nothing, and rdk warns of that (`steps-retry-unused`).
+- **To carry on a failed job** from the step that failed, an administrator chooses **Redrive** in the Step Functions console, within 14 days. The job uses the steps as they were when
+  it started. This is for the type `standard` only.
+- **An express job has no history.** Its log group has the errors, without what the step got or gave.
+
+### Delete a step function
+
+As for a queue, this takes two steps: set `deletion_protection: false` in the definition and deploy, then remove the definition and deploy again. **First stop the jobs that
+still run,** in the Step Functions console. AWS deletes a step function only when its last job has ended, and a job that waits can take long: the deployment gives up after 5 minutes. Then stop
+the jobs, and deploy again. A new name takes the same two steps.
+
+### What step functions cost
+
+In Sydney, 1,000 steps of the type standard cost US$0.025, and the first 4,000 in a month are free. Each try counts as a step, and waiting is free. The alarm costs US$0.20 a month for each step function and environment.
 
 ## Tell open pages what changed
 
@@ -2964,7 +3177,7 @@ Then run the deployment again.
 
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API, queue, schedule, CDN, `live-updates`, `scheduled-tests` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue, schedule, step function, CDN, `live-updates`, `scheduled-tests` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -2973,6 +3186,7 @@ of each has names and numbers only.
 | An API | It gives one answer in the 500s in 5 minutes |
 | A queue with a function | A message is set aside, one has waited 15 minutes and is not handled, or the queue [is stopped](#stop-and-start-a-queue) |
 | A schedule | AWS cannot start something once in 5 minutes |
+| A step function | A job fails after every try, or runs out of time, once in 5 minutes. One that someone stops does not count |
 | A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 | A table that sends events | An event was not sent, events have waited 15 minutes for the bus, the relay is 15 minutes behind, or it crashes |
@@ -3045,7 +3259,7 @@ alarms:
 
 A queue asks for it with `alarm_policy: relaxed` in its connection to the function. A schedule asks for one of a `policy/schedule`
 with an `alarm_policy` of its own. In a `policy/schedule`, `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
-minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
+minutes. In a `policy/stepfunction` it is `failed`, and the step function has the `alarm_policy`. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
 a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. For tests that run all the time it is a [`policy/scheduled-tests`](#test-all-the-time). `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
@@ -3102,7 +3316,7 @@ at all, AWS keeps to the last number that it has, so the alarm stays on for long
 for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
 
 In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number. That of a CDN is under US$1 with its function.
-The alarms for a stopped queue and for tests that run all the time look at two numbers, so each costs US$0.20 a month in each environment.
+The alarms for a stopped queue, for a step function and for tests that run all the time look at two numbers, so each costs US$0.20 a month in each environment.
 
 ## See how it is doing
 
@@ -3124,6 +3338,7 @@ its definition:
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
 | Schedules | Starts that AWS tried, and those that failed |
 | Tests that run all the time | Runs, and those that failed |
+| Step functions | Jobs started, failed and out of time, and the time that they took |
 | Queues | Messages that wait, and those that are delayed, the age of the oldest, messages that were set aside |
 | Tables | Reads and writes, and those refused for lack of capacity. For one that sends events, its relay is with the functions, and its unsent events with the queues |
 

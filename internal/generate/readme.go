@@ -239,8 +239,9 @@ func userModulesSection(defs []parse.Definition, asked []perm.Declared, profiles
 			b.WriteString("- AppSync Events APIs, by their tags alone, with their namespaces and data sources. A data source's\n  name has `_` where the others have `-`\n")
 			b.WriteString("- EventBridge's event buses (Custom Event Buses, and not the older kind), with their subscribers. A bus can\n  be deleted only while it has the tag `rdk:deletable`, with the value `true`\n")
 			b.WriteString("- EventBridge Scheduler's groups of schedules, with the schedules in them\n")
-			b.WriteString("- IAM roles that Lambda, AppSync, EventBridge or its Scheduler uses, with `rdk`'s path and permissions boundary\n\n")
-			b.WriteString("For another service, such as SNS or Step Functions, the module's definition asks, in\n")
+			b.WriteString("- Step Functions' step functions. One can be deleted only while it has the tag `rdk:deletable`, with the\n  value `true`\n")
+			b.WriteString("- IAM roles that Lambda, AppSync, EventBridge, its Scheduler or Step Functions uses, with `rdk`'s path and permissions boundary\n\n")
+			b.WriteString("For another service, such as SNS, the module's definition asks, in\n")
 			b.WriteString("`permissions`, with statements as in an IAM policy. Merging that allows nothing: an\n")
 			b.WriteString("administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until\n")
 			b.WriteString("then the apply stops before it changes anything. Do not add and remove permissions in the\n")
@@ -1094,7 +1095,7 @@ func hooksSection(envs []naming.Environment, permissions bool) string {
 	b.WriteString("number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials\n")
 	b.WriteString("are active: the plan role's, which is read-only, in `pre-plan`; the apply\n")
 	b.WriteString("role's in `pre-apply` and `post-apply`. That one can also change this project's\n")
-	b.WriteString("and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles,\nmake and delete its secrets, but not read or replace their values, and\n")
+	b.WriteString("and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules, step functions and roles,\nmake and delete its secrets, but not read or replace their values, and\n")
 	if permissions {
 		b.WriteString("do what the `permissions` of your definitions allow. For anything else, a hook gets\n`AccessDenied`. So\n")
 	} else {

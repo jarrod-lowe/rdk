@@ -261,7 +261,9 @@ rdk makes these by itself, in every environment:
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
-  function or a queue then does with the run has the alarm of that.
+  function, a queue or a step function then does with the run has the alarm of that.
+- A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).
+  A step that goes well at a later try is not one, and neither is a job that someone stops.
 - Tests that run all the time have one for runs that fail (`alarm.failures_in_a_row` is how many, one after another).
   If it says INSUFFICIENT_DATA, the tests do not run at all. That is a message too.
 - A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
@@ -309,7 +311,7 @@ When each goes off:
 ## Dashboard
 
 One page shows the project's alarms, those that are on first, and graphs of its CDNs, APIs, functions,
-queues, schedules, scheduled tests and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
+queues, schedules, step functions, scheduled tests and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
 
 - `dev`: `demo-dev-health`
 - `prod`: `demo-prod-health`
@@ -648,7 +650,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules, step functions and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -793,6 +795,8 @@ starts while the last one still goes on, so what it starts must bear that.
 - **A queue** gets a message. If handling it fails, the queue tries again, and sets it aside at last.
 - **A function** gets a run, with the time that it was due. After an error AWS tries twice more, one and then two
   minutes later. Then the run is lost, and the function's alarm goes off.
+- **A step function** starts a job, with the message as its input. From then on, the step function's retries and
+  alarm count.
 
 If AWS cannot start something at all, the schedule's alarm goes off. AWS keeps trying for 24 hours if the reason can
 pass, such as a limit. If the role may not start it, that run is lost at once. No alarm tells you of a schedule that is switched off, or that AWS never tried to run.

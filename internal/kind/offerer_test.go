@@ -120,6 +120,7 @@ func TestInterfacesAreOptional(t *testing.T) {
 		"event-bus":           {true, false},
 		"schedule":            {false, true},
 		"scheduled-tests":     {false, true},
+		"stepfunction":        {true, true},
 		"secret":              {true, false},
 		"live-updates":        {true, false},
 	} {
@@ -397,7 +398,11 @@ func withDocument(t *testing.T, k Kind, attrs map[string]any) map[string]any {
 	if !ok {
 		return attrs
 	}
-	out, ds := r.WithDocument(attrs, []byte(anAPI))
+	text := anAPI
+	if k.Name() == "stepfunction" {
+		text = "StartAt: Done\nStates: { Done: { Type: Succeed } }\n"
+	}
+	out, ds := r.WithDocument(attrs, []byte(text))
 	if len(ds) > 0 {
 		t.Fatalf("%s: %v", k.Name(), ds)
 	}

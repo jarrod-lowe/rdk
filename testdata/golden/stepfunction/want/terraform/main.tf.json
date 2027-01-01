@@ -1,0 +1,339 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "ask-owner": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Asks whether the account may go",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"ask-owner\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"ask-owner\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"ask-owner\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"ask-owner\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/ask-owner.zip"
+    },
+    "close-account": {
+      "alarm": {
+        "failed": "${var.settings[\"close-account\"][\"alarm.failed\"]}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "Grace",
+        "States": {
+          "AskOwner": {
+            "Arguments": {
+              "FunctionName": "${module.ask-owner.arn_by_name}",
+              "Payload": {
+                "input": "{% $states.input %}",
+                "method": "AskOwner",
+                "step": "AskOwner",
+                "step_function": "close-account",
+                "token": "{% $states.context.Task.Token %}"
+              }
+            },
+            "Assign": {
+              "job": "{% $states.input.job %}"
+            },
+            "Next": "Decide",
+            "Resource": "arn:@rdk-partition@:states:::lambda:invoke.waitForTaskToken",
+            "Retry": "@rdk-retry@waiting:ask-owner@",
+            "TimeoutSeconds": 1209600,
+            "Type": "Task"
+          },
+          "Decide": {
+            "Choices": [
+              {
+                "Condition": "{% $states.input.yes %}",
+                "Next": "EraseAll"
+              }
+            ],
+            "Default": "Kept",
+            "Type": "Choice"
+          },
+          "EraseAll": {
+            "Branches": [
+              {
+                "StartAt": "EraseFiles",
+                "States": {
+                  "EraseFiles": {
+                    "Arguments": {
+                      "FunctionName": "${module.erase-files.arn_by_name}",
+                      "Payload": {
+                        "input": {
+                          "job": "{% $job %}",
+                          "note": "$${not Terraform's} %%{nor this}"
+                        },
+                        "method": "EraseFiles",
+                        "step": "EraseFiles",
+                        "step_function": "close-account"
+                      }
+                    },
+                    "End": true,
+                    "Output": "{% $states.result.Payload %}",
+                    "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
+                    "Retry": "@rdk-retry@erase-files@",
+                    "Type": "Task"
+                  }
+                }
+              },
+              {
+                "StartAt": "EraseThumbnails",
+                "States": {
+                  "EraseThumbnails": {
+                    "Arguments": {
+                      "FunctionName": "${module.erase-files.arn_by_name}",
+                      "Payload": {
+                        "input": {
+                          "job": "{% $job %}"
+                        },
+                        "method": "EraseThumbnails",
+                        "step": "EraseThumbnails",
+                        "step_function": "close-account"
+                      }
+                    },
+                    "Catch": [
+                      {
+                        "ErrorEquals": [
+                          "States.ALL"
+                        ],
+                        "Next": "NoMatter"
+                      }
+                    ],
+                    "End": true,
+                    "Output": "{% $states.result.Payload %}",
+                    "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
+                    "Retry": [
+                      {
+                        "ErrorEquals": [
+                          "States.ALL"
+                        ],
+                        "IntervalSeconds": 5,
+                        "MaxAttempts": 1
+                      }
+                    ],
+                    "Type": "Task"
+                  },
+                  "NoMatter": {
+                    "End": true,
+                    "Type": "Pass"
+                  }
+                }
+              }
+            ],
+            "End": true,
+            "Type": "Parallel"
+          },
+          "Grace": {
+            "Next": "AskOwner",
+            "Seconds": 604800,
+            "Type": "Wait"
+          },
+          "Kept": {
+            "Type": "Succeed"
+          }
+        }
+      },
+      "description": "Erases an account after a week's grace",
+      "failed_alarm_name": "${replace(replace(var.names[\"close-account\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {
+        "ask-owner": "${module.ask-owner.function_arn}",
+        "erase-files": "${module.erase-files.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"close-account\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"close-account\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "retries": {
+        "erase-files": {
+          "first_wait_seconds": 300,
+          "longest_wait_seconds": 3600,
+          "more_tries": "${var.settings[\"close-account\"][\"retries.erase-files.more_tries\"]}",
+          "times_longer": 2
+        }
+      },
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"close-account\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "standard"
+    },
+    "erase-files": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Erases and counts an account's files",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"erase-files\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"erase-files\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"erase-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"erase-files\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/erase-files.zip"
+    },
+    "front": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "connection_values": {
+        "CLOSE_ACCOUNT_STATE_MACHINE_ARN": "${module.close-account.arn_by_name}",
+        "TOTALS_STATE_MACHINE_ARN": "${module.totals.arn_by_name}"
+      },
+      "description": "Starts the jobs, and gives the owner's answer",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"front\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"front\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"front\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "states:StartExecution"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.close-account.arn_by_name}"
+          ]
+        },
+        {
+          "actions": [
+            "states:SendTaskFailure",
+            "states:SendTaskHeartbeat",
+            "states:SendTaskSuccess"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "*"
+          ]
+        },
+        {
+          "actions": [
+            "states:StartExecution",
+            "states:StartSyncExecution"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.totals.arn_by_name}"
+          ]
+        }
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"front\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/front.zip"
+    },
+    "health": {
+      "environment": "${var.environment.name}",
+      "name": "${replace(replace(var.names[\"health\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "shown": {
+        "ask-owner": "${module.ask-owner.dashboard}",
+        "close-account": "${module.close-account.dashboard}",
+        "erase-files": "${module.erase-files.dashboard}",
+        "front": "${module.front.dashboard}",
+        "monthly": "${module.monthly.dashboard}",
+        "totals": "${module.totals.dashboard}"
+      },
+      "source": "./modules/dashboard"
+    },
+    "monthly": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Closes the account for tests each month",
+      "errors_alarm_name": "${replace(replace(var.names[\"monthly\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "expression": "cron(30 3 1 * ? *)",
+      "function_arns": {},
+      "inputs": {
+        "close-account": "{\"due\":\"\u003caws.scheduler.scheduled-time\u003e\",\"job\":\"test\"}"
+      },
+      "name": "${replace(replace(var.names[\"monthly\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "queue_arns": {},
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"monthly\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "schedule_names": {
+        "close-account": "${replace(replace(var.names[\"monthly\"][\"schedule_names/close-account\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "source": "./modules/schedule",
+      "state_machine_arns": {
+        "close-account": "${module.close-account.arn}"
+      },
+      "time_zone": "Pacific/Auckland"
+    },
+    "totals": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "EachFolder",
+        "States": {
+          "EachFolder": {
+            "End": true,
+            "ItemProcessor": {
+              "StartAt": "CountFiles",
+              "States": {
+                "CountFiles": {
+                  "Arguments": {
+                    "FunctionName": "${module.erase-files.arn_by_name}",
+                    "Payload": {
+                      "input": "{% $states.input %}",
+                      "method": "CountFiles",
+                      "step": "CountFiles",
+                      "step_function": "totals"
+                    }
+                  },
+                  "End": true,
+                  "Output": "{% $states.result.Payload %}",
+                  "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
+                  "Retry": "@rdk-retry@erase-files@",
+                  "Type": "Task"
+                }
+              }
+            },
+            "Items": "{% $states.input.folders %}",
+            "MaxConcurrency": 5,
+            "Type": "Map"
+          }
+        }
+      },
+      "deletion_protection": false,
+      "description": "Adds up what an account has",
+      "failed_alarm_name": "${replace(replace(var.names[\"totals\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {
+        "erase-files": "${module.erase-files.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"totals\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"totals\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"totals\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "express"
+    }
+  }
+}

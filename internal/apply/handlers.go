@@ -19,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
 	"github.com/jarrod-lowe/rdk/internal/kind/scheduledtests"
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
@@ -39,7 +40,7 @@ func checkHandlers(store repofs.Store, set *repofs.FileSet, defs []parse.Definit
 		top, tests := HandlersDir, false
 		switch d.Kind {
 		case "lambda":
-		case liveupdates.Name: // only the types of its messages, which rdk names nowhere but in the seeds
+		case liveupdates.Name, stepfunction.Name: // only the types of its messages or answers, which rdk names nowhere but in the seeds
 			if files, _ := goFiles(store, pathpkg.Join(top, d.Name), false); len(files) > 0 {
 				dropSeeds(set, pathpkg.Join(top, d.Name), files)
 			}
@@ -287,6 +288,8 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 		yours + " The function does not compile until then"
 	const noSchedule = "no schedule starts this function now, so its Handler needs the method Handle, with the input and output of the definition: move the code there, and delete this file." +
 		yours + " The function does not compile until then"
+	const noStep = "no step calls this function now, so its Handler needs the method Handle, with the input and output of the definition: move the code there, and delete this file." +
+		yours + " The function does not compile until then. A job that still has such a step fails there"
 	gone, missing := unfit(f, generated, module)
 	if gone != "" {
 		hint := "remove what uses it." + yours + " The function does not compile until then"
@@ -299,6 +302,9 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 		}
 		if caller == nil && gone == "schedule" {
 			hint = noSchedule
+		}
+		if caller == nil && gone == "step" {
+			hint = noStep
 		}
 		if caller == nil && strings.HasPrefix(gone, "channels/") {
 			hint = "no live-updates names this function now, so its Handler needs the method Handle, with the input and output of the definition: move what you need there, and delete this file." +
@@ -327,10 +333,22 @@ func outdated(dir, name string, f *ast.File, generated map[string]goPackage, mod
 			if takesRun(m) {
 				return warn("rdk never calls the method "+m.Name.Name+": it takes a schedule's run", noSchedule)
 			}
+			if doesStep(name, m) {
+				return warn("rdk never calls the method "+m.Name.Name+": it does a step", noStep)
+			}
 		}
 		return nil
 	}
 	calls := generated[caller.Package].calls
+	if caller.Step != "" {
+		for _, d := range f.Decls {
+			if m, ok := d.(*ast.FuncDecl); ok && receiver(m) == "Handler" && !calls[m.Name.Name] && m.Name.IsExported() && (m.Name.Name == "Handle" || doesStep(name, m) || takesMessage(m) || takesRun(m)) {
+				return warn(fmt.Sprintf("no step now has the method %s: this function has a method for each step that calls it, and none is called that", m.Name.Name),
+					"if a step has a new name, copy the code to the method in its new file here, *_step.go. Jobs that started before still call this method, so keep it until they are over, and then delete it."+yours+" Until a method is written, its step fails")
+			}
+		}
+		return nil
+	}
 	if caller.Shared { // by definitions of the same kind, each with a method
 		failing := " Until a method is written, each message for it fails, and is set aside after its last try"
 		if caller.Input == lambda.ScheduleStart {
@@ -380,6 +398,19 @@ func takesRun(m *ast.FuncDecl) bool {
 		}
 		pkg, ok := s.X.(*ast.Ident)
 		return ok && pkg.Name == "schedule" && s.Sel.Name == "Run"
+	})
+}
+
+// doesStep reports whether a method in a file with this name is for a step of a step function: rdk made the file, or
+// the method takes a step.Token.
+func doesStep(file string, m *ast.FuncDecl) bool {
+	return m.Name.IsExported() && strings.HasSuffix(file, "_step.go") || slices.ContainsFunc(m.Type.Params.List, func(p *ast.Field) bool {
+		s, ok := p.Type.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		pkg, ok := s.X.(*ast.Ident)
+		return ok && pkg.Name == "step" && s.Sel.Name == "Token"
 	})
 }
 

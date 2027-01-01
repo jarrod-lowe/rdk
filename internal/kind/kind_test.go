@@ -141,7 +141,7 @@ func TestTheKindsThatGenerateCode(t *testing.T) {
 			t.Errorf("%s implements CodeGen = %v, want %v", k.Name(), isCodeGen, want)
 		}
 		_, isCaller := k.(FunctionCaller)
-		if want := k.Name() == "http-api" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "schedule"; isCaller != want {
+		if want := k.Name() == "http-api" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "schedule" || k.Name() == "stepfunction"; isCaller != want {
 			t.Errorf("%s implements FunctionCaller = %v, want %v", k.Name(), isCaller, want)
 		}
 	}
@@ -166,7 +166,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "browser-tests" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "event-bus" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "schedule" || k.Name() == "scheduled-tests" || k.Name() == "secret" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool" || k.Name() == "vector-bucket"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "browser-tests" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "event-bus" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "schedule" || k.Name() == "scheduled-tests" || k.Name() == "secret" || k.Name() == "stepfunction" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool" || k.Name() == "vector-bucket"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}
@@ -307,6 +307,7 @@ func TestTheDefaultPolicyForAlarmsIsTheModules(t *testing.T) {
 		"http-api":     {"errors": 1},
 		"live-updates": {"errors": 5},
 		"schedule":     {"errors": 1},
+		"stepfunction": {"failed": 1},
 		"cdn":          {"errors": 5},
 
 		"scheduled-tests": {"failures_in_a_row": 2},

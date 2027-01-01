@@ -217,6 +217,8 @@ func methodsFor(callers []schema.Caller) string {
 		return "channels"
 	case callers[0].Input == ScheduleStart:
 		return "schedules"
+	case callers[0].Input == StepCall:
+		return "steps"
 	}
 	return "calls"
 }

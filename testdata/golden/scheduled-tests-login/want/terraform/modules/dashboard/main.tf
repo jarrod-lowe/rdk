@@ -39,6 +39,12 @@ locals {
       { graph = "schedule_failures", stat = "Sum", title = "Tries to start that failed" },
     ],
     [
+      { graph = "job_starts", stat = "Sum", title = "Jobs of step functions started" },
+      { graph = "job_failures", stat = "Sum", title = "Jobs that failed" },
+      { graph = "job_timeouts", stat = "Sum", title = "Jobs that ran out of time" },
+      { graph = "job_time", stat = "p95", title = "Job time (95% are faster)" },
+    ],
+    [
       { graph = "test_runs", stat = "Sum", title = "Runs of scheduled tests" },
       { graph = "test_failures", stat = "Sum", title = "Runs of scheduled tests that failed" },
     ],
