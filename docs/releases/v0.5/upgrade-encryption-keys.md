@@ -8,4 +8,4 @@
 
   In `policy/data-classification`, `encryption` can now be `own-key`. A store of such data that has no key of yours is a new finding, `encryption_too_weak`. A key can be kept to some classifications with `allowed_data_classifications`.
 
-  rdk's part of the permissions boundary is 91 characters longer, and the roles' template 3,194 bytes. A repository whose modules ask for a lot in `access` or `permissions` may now have too much: `rdk apply` then says so, and by how much.
+  rdk's part of the permissions boundary is 91 characters longer, and the roles' template 3,693 bytes. A repository whose modules ask for a lot in `access` or `permissions` may now have too much: `rdk apply` then says so, and by how much.

@@ -526,6 +526,20 @@ Resources:
         - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
         - P: !Join [_, !Split ["-", !Ref Project]]
           E: !Join [_, !Split ["-", !Ref Environment]]
+   - PolicyName: keys
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+      - Sid: ReadSubscribersWithKeys
+        Effect: Allow
+        Action: kms:Decrypt
+        Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+        Condition:
+         StringEquals:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+         StringLike:
+          kms:ViaService: !Sub events.${AWS::Region}.*
    Tags:
    - Key: rdk:project
      Value: !Ref Project
@@ -1483,13 +1497,13 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "2817ae2727fcff9511a557a78c50543a6c8de3bf78be2a7e39b53e7f6f8faecc"
+  Value: "f90771fa5c9f2a279ffd59da32475a7b1db544a977ee9527ec8162a0e43d55fc"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 070753ffad79f8d9091a82ee8976438887a3cb74dd38166f54832089a86b76d6
  # What the statements of Permissions ask for. Each is a
  # service and a SHA-256, by which bootstrap.sh and the pipeline know it.
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "08c804852228ca0b1f8f241ae85991f5308c917a01bbe6f74991300221e9b2c3"
+  Value: "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512"
  Permissions1:
   Value: Ssm86799158d0ae51eef8caa98ed8c14f1590041139354a0c56dc2043279b81200a

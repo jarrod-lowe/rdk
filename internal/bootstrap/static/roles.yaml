@@ -639,6 +639,24 @@ Resources:
                   - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
                   - P: !Join [_, !Split ["-", !Ref Project]]
                     E: !Join [_, !Split ["-", !Ref Environment]]
+        # The environment's encryption keys (DD-84). SettingsPolicy has the rest of what is read of them. This
+        # is here as the apply role may use a key for more (UseOwnKeys).
+        - PolicyName: keys
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # EventBridge shows the settings of a bus's subscriber only to who may decrypt with the bus's
+              # key (measured). It works only through EventBridge, and neither role can get events there.
+              - Sid: ReadSubscribersWithKeys
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/rdk:project: !Sub ${Project}
+                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                  StringLike:
+                    kms:ViaService: !Sub events.${AWS::Region}.*
       Tags:
         - Key: rdk:project
           Value: !Ref Project

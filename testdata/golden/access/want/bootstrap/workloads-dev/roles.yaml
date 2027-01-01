@@ -512,6 +512,20 @@ Resources:
         - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
         - P: !Join [_, !Split ["-", !Ref Project]]
           E: !Join [_, !Split ["-", !Ref Environment]]
+   - PolicyName: keys
+     PolicyDocument:
+      Version: "2012-10-17"
+      Statement:
+      - Sid: ReadSubscribersWithKeys
+        Effect: Allow
+        Action: kms:Decrypt
+        Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+        Condition:
+         StringEquals:
+          aws:ResourceTag/rdk:project: !Sub ${Project}
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+         StringLike:
+          kms:ViaService: !Sub events.${AWS::Region}.*
    Tags:
    - Key: rdk:project
      Value: !Ref Project
@@ -1485,7 +1499,7 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "af72f175e5119fc2096fdcc2dec11a19664bd6c9e14a9df927b6bf0dd1964aa5"
+  Value: "670258ab4f07f859162d92da37f4e842a162cbb8a842ecdd3d1a33d060369d9a"
  # The SHA-256 of ../permissions.json, which bootstrap.sh shows: 086a6a440f6d863b3aa0ec58a2887a7a5a6fee00616693945d1875b09e5c67bc
  # What the statements of Permissions ask for,
  # and what those that begin with Access give, in the boundary. Each is a
@@ -1493,6 +1507,6 @@ Outputs:
  # TemplateSha256 of this template without the permissions, by which the pipeline knows
  # whether the rest is out of date while they differ.
  BaseSha256:
-  Value: "08c804852228ca0b1f8f241ae85991f5308c917a01bbe6f74991300221e9b2c3"
+  Value: "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512"
  Permissions1:
   Value: AccessSes20e238af7e764e597348f2ab936acf74b5a34366471662076c9bf79f5847c853 AccessSqs05813def73731753bff4b70fd31fb5d1272cb5961ef6932e52b6f816b5026e10 AccessSqs11298e432c1cd4ce38ec2c91a4ae465dcfa08e3306006b7fc7b4fd2532cd491f AccessSqs1cb77a44b6aef88b61b3f875bdd899e1753882d3e692f44bb33f8ac7dd2fc77c AccessSqs2820d818617422f8497a7264a7a29567a4f2140a40adfba0a0221db90af3c834 Sqs25df322bb622c7621cd89aad069ea7ed977a699bf2c1ceac6646dbd41f4852f7

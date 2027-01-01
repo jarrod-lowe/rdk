@@ -4306,6 +4306,8 @@ The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. Thi
 - **The switch of a key belongs to an administrator,** as that of a queue does (DD-73). A deployment neither sees nor changes it.
 - **`ServicesPolicy` has the apply role's permissions, and `SettingsPolicy` what both roles read** (DD-81), and `RolesVersion` is 41. At the longest names the first has 3,295 of 6,144 characters, where it had 1,226, and the second 4,251, where it
   had 3,837. The boundary has 5,153, where it had 5,062.
+- **The plan role may decrypt too, through EventBridge only.** EventBridge shows the settings of a bus's subscriber only to who may use the bus's key, so without this no plan works once a bus has one (found in the live test). Neither role can get events there.
+  Its inline policies have 1,386 characters, where they had 1,069.
 - **Deletion takes two deployments,** as for a table. The role may delete only a key with the tag `rdk:deletable`, and may ask for no fewer than 30 days of waiting.
 - **Keys rotate once a year** unless a policy says otherwise (the user's).
 - **A key can be kept to some classifications** (the user's), with `allowed_data_classifications`. The list is exact, and no level or exception changes it, as whoever wrote it can add to it. The key's tag has the list, or `rdk:any`.

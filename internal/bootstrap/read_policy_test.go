@@ -269,6 +269,11 @@ func TestNeitherDeployRoleReadsData(t *testing.T) {
 	}
 }
 
+// viaKMS is a use of a key with these tags through a service.
+func viaKMS(service string, tags keys) keys {
+	return merge(tags, keys{"kms:ViaService": {service}})
+}
+
 // What both roles can read, by what the template gives them and nothing else.
 func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 	t.Parallel()
@@ -284,6 +289,13 @@ func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 			// Each role has its own way to a zone elsewhere, and not the other's.
 			policyCase{"the role that reads a zone elsewhere", role == "PlanRole", "sts:AssumeRole", zoneReader, nil},
 			policyCase{"the role that writes there", role == "ApplyRole", "sts:AssumeRole", zoneWriter, nil},
+			policyCase{"what EventBridge decrypts to show a subscriber of a bus with a key", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", ownTags)},
+			policyCase{"the same with another project's key", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", otherTags)},
+			policyCase{"the same with a key that has no tags", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", nil)},
+			policyCase{"the same in another Region", false, "kms:Decrypt", keyARN + "k", viaKMS("events.eu-west-1.amazonaws.com", ownTags)},
+			policyCase{"what DynamoDB decrypts with its key", role == "ApplyRole", "kms:Decrypt", keyARN + "k", viaKMS("dynamodb.us-east-1.amazonaws.com", ownTags)},
+			policyCase{"what S3 or SQS decrypts with its key", false, "kms:Decrypt", keyARN + "k", viaKMS("s3.us-east-1.amazonaws.com", ownTags)},
+			policyCase{"its key, used directly", false, "kms:Decrypt", keyARN + "k", ownTags},
 			policyCase{"its workspaces", true, "s3:ListBucket", stateARN, prefix("acme/")},
 			policyCase{"whether its state is there", true, "s3:ListBucket", stateARN, prefix("acme/dev/terraform.tfstate")},
 			// Only what is merged can list the others' names (see State in roles.yaml).
@@ -471,8 +483,10 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	f := byDefault(t, "acme", "dev")
 	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "domain-names", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "live-updates", f)...)
+	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "keys", f)...)
 	refused := readRefused()
-	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil})
+	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil},
+		policyCase{"what EventBridge decrypts to show a subscriber of a bus with a key", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", ownTags)})
 	everyActionMatters(t, statements, func() bool {
 		return slices.ContainsFunc(refused, func(c policyCase) bool {
 			return slices.ContainsFunc(c.requests(), func(r request) bool { _, deny := verdict(t, statements, r); return !deny })
