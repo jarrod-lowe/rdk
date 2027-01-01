@@ -4143,6 +4143,12 @@ where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-class
   statement that names what it lowers from. A statement that is no longer needed is an error.
 - **Between two ends, the narrowest level counts, and the strictest of two that are as narrow,** so that nobody makes a rule for one kind laxer by one for another.
 - **A CDN's bucket becomes a connection** (the user's), as nothing would compare the two otherwise.
+- **Each kind says in its code where its data is, over which TLS, and with which logs,** for one environment. A missing answer fails rdk's tests, and so does a log group that
+  a module makes and the kind doesn't name. `rdk apply` compares that with the classification for every environment of every deployment file.
+- **Terraform checks what only AWS knows,** the Regions of a cross-Region model. It reads them from the profile that it makes itself, as the deploy roles may not read AWS's own
+  profiles. So a new model is found in the deployment, after its profile is made and before a function may use it, and an existing one in the plan.
+- **AWS holds functions and step functions to their Regions as well,** by a denial in its own role of every call where `aws:RequestedRegion` is another. A denial also holds against what a connection or an
+  access policy allows, and it takes no room in the permissions boundary. Models are let through, and so are global services, as AWS counts a call to one as a call to us-east-1.
 - **Everything that rdk creates is tagged with its classification** (the user's), and with `rdk:none` if it handles no data (the user's). No classification can have that name.
 - **Projects without classifications see no difference,** apart from the CDN's bucket.
 - **Shared policies (DD-79) can carry classifications and levels, but no exceptions.** The narrowest level holds, and for the same scope the project's own
@@ -4154,9 +4160,10 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 **Residual risk / still open.**
 
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
-- **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README.
-- **The first two parts are built:** the policy, the field, the tags and `not_classified`, and then what goes from one thing to another. Regions,
-  encryption, TLS and logs are not. A classification has no such rules until rdk checks them, so that nobody trusts one that does nothing.
+- **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README. So is what custom Terraform and hooks do.
+- **The limit on a function is for the calls that it makes itself.** `aws:RequestedRegion` is the Region that is asked, and not where a service then sends data, such as a bucket's replication.
+  A function that may take another role by STS isn't held in that one. Only functions have the limit: the roles of tests and of rdk's own relay have none.
+- **All three parts are built.** Encryption has only one value, which every store has, so nothing can be found until B51.
 - **What a kind or a statement says of its connections is believed.** Each kind says in its code which connections carry data, and rdk's tests fail if one
   doesn't. A value that custom Terraform takes with `ref` counts as an address, and a test login as reading, though a page can send, too.
 - **Another project's APIs that take this project's logins** aren't seen. They matter only for what `browser-tests` show.

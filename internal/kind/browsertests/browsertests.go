@@ -316,3 +316,8 @@ func Playwright() (string, error) {
 	err = json.Unmarshal(raw, &doc)
 	return doc.Dependencies["@playwright/test"], err
 }
+
+// DataHandled says that what the tests see is on GitHub's machines. They only call others, which say their own TLS.
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{Worldwide: deploytests.OnGitHub}}, OldestTLS: schema.TLSNoWayIn}
+}

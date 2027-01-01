@@ -14,10 +14,10 @@ const threeClasses = `kind: policy/data-classification
 name: our-data
 description: d
 classifications:
-  public: { description: Anyone may see it, may_be_public: true, can_become: [internal] }
-  internal: { description: IDs and counts, can_become: [protected] }
-  protected: { description: Mail }
-  health: { description: Illnesses }
+  public: { description: Anyone may see it, regions: anywhere, may_be_public: true, can_become: [internal] }
+  internal: { description: IDs and counts, regions: anywhere, can_become: [protected] }
+  protected: { description: Mail, regions: anywhere }
+  health: { description: Illnesses, regions: anywhere }
 `
 
 // dataFiles is a project with classifications, and definitions by their names. Each is its text without the name and

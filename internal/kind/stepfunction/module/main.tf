@@ -196,7 +196,7 @@ resource "aws_iam_role_policy" "extra" {
 resource "aws_cloudwatch_log_group" "this" {
   count             = local.express ? 1 : 0
   name              = var.log_group_name
-  retention_in_days = var.log_retention_days
+  retention_in_days = 30
   tags              = local.classification_tag
 }
 
@@ -223,7 +223,7 @@ resource "aws_sfn_state_machine" "this" {
   tags = local.tags
 
   # The policies have the ARNs of what the steps use. So that is there before the first job, and goes after the last.
-  depends_on = [aws_iam_role_policy.steps, aws_iam_role_policy.access, aws_iam_role_policy.extra]
+  depends_on = [aws_iam_role_policy.steps, aws_iam_role_policy.access, aws_iam_role_policy.extra, aws_iam_role_policy.regions]
 }
 
 # AWS counts these apart. A job that someone stops is in neither. The ARN is the one made of the name: with one that

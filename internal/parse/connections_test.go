@@ -279,6 +279,7 @@ func TestFieldProblemsDetectsIncoherence(t *testing.T) {
 		"choices on bool":               {Name: "a", Type: schema.BoolType, Description: "d", Example: "true", Choices: []string{"true"}},
 		"choices on int":                {Name: "a", Type: schema.IntType, Description: "d", Example: "1", Choices: []string{"1"}},
 		"words on a string":             {Name: "a", Type: schema.StringType, Description: "d", Example: "e", Words: []string{"never"}},
+		"words for a list of numbers":   {Name: "a", Type: schema.ListType, Description: "d", Example: "e", Words: []string{"all"}, Item: &schema.Field{Type: schema.IntType, Description: "d", Example: "1"}},
 		"entry on a string": {Name: "a", Type: schema.StringType, Description: "d", Example: "e",
 			Entry: []schema.Field{{Name: "b", Type: schema.IntType, RdkDefault: 1}}},
 		"entry without rdk's own value": {Name: "a", Type: schema.IdentifierType, Description: "d", Example: "e",
@@ -376,7 +377,7 @@ func fieldProblems(owner string, fields []schema.Field) []string {
 		if len(f.IntChoices) > 0 && f.Type != schema.IntType {
 			bad("has IntChoices but type %q does not use them", f.Type)
 		}
-		if len(f.Words) > 0 && f.Type != schema.IntType {
+		if len(f.Words) > 0 && f.Type != schema.IntType && (f.Type != schema.ListType || f.Item == nil || f.Item.Type != schema.StringType) {
 			bad("has Words but type %q does not use them", f.Type)
 		}
 		if len(f.Entry) > 0 && f.Type != schema.IdentifierType {

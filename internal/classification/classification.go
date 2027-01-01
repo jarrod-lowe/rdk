@@ -28,7 +28,17 @@ type Class struct {
 	// CanBecome is what it names itself. Upgrades follow on from those: see Table.canBecome.
 	CanBecome   []string
 	MayBePublic bool
+	// Regions is where its data may be.
+	Regions Regions
+	// Encryption is the least encryption at rest, and MinimumTLS the oldest version of TLS. Each is empty if it asks
+	// for none.
+	Encryption, MinimumTLS string
+	// MaximumLogDays is the longest that logs are kept, or 0 for any time.
+	MaximumLogDays int
 }
+
+// LogDays is the longest that logs are kept, in words.
+func (c Class) LogDays() string { return days(c.MaximumLogDays) }
 
 // Resource is a definition whose kind handles data.
 type Resource struct {
@@ -49,6 +59,8 @@ type Level struct {
 	// Kind or Resource is what it is for. With neither it is for the whole project.
 	Kind, Resource string
 	Reason         string // only of one for a resource
+	// Accepted is the Regions that an exception for outside_regions is for. With none it is for every Region.
+	Accepted Regions
 }
 
 // Loosened reports whether it makes less of the finding than rdk does by itself.
@@ -68,6 +80,8 @@ type Table struct {
 	resources []Resource // sorted by name
 	levels    []Level    // those that hold: for the project, then for kinds, then for resources, each sorted
 	replaced  []Replaced
+	// stated is, for what has no classification, those of the data that connections and calls say it gets or gives.
+	stated map[string][]string
 }
 
 // Any reports whether the project has classifications. If not, rdk does nothing about them.
@@ -102,6 +116,22 @@ func (t Table) Of(name string) string {
 		}
 	}
 	return policy.Unclassified
+}
+
+// classesOf is the classifications whose rules hold for a definition: its own, or without one, those of the data that
+// its connections say it handles.
+func (t Table) classesOf(r Resource) []Class {
+	names := []string{r.Class}
+	if r.Class == "" {
+		names = t.stated[r.Name]
+	}
+	var out []Class
+	for _, name := range names {
+		if c, known := t.classes[name]; known {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // levelOf is the level of a finding for one definition: the one with the narrowest scope, whoever set it,
@@ -144,6 +174,17 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 			ds = append(ds, t.unknown(d.File, schema.Place{Field: schema.DataClassification}, class))
 		}
 		t.resources = append(t.resources, Resource{Name: d.Name, Kind: d.Kind, File: d.File, Class: class})
+	}
+	t.stated = map[string][]string{}
+	for _, s := range Statements(defs) {
+		for _, end := range []string{s.Definition, s.To} {
+			if !s.Result && !slices.Contains(t.stated[end], s.Class) {
+				t.stated[end] = append(t.stated[end], s.Class)
+			}
+		}
+	}
+	for _, classes := range t.stated {
+		slices.Sort(classes)
 	}
 	slices.SortFunc(t.resources, func(a, b Resource) int { return strings.Compare(a.Name, b.Name) })
 	ds = append(ds, t.readLevels(defs, sources)...)
@@ -227,6 +268,10 @@ func (t Table) readClasses(defs []parse.Definition) []diag.Diagnostic {
 			c.Description, _ = class["description"].(string)
 			c.CanBecome, _ = class[policy.CanBecomeField].([]string)
 			c.MayBePublic, _ = class[policy.MayBePublicField].(bool)
+			c.Regions = regionsOf(class[policy.RegionsField])
+			c.Encryption, _ = class[policy.EncryptionField].(string)
+			c.MinimumTLS, _ = class[policy.MinimumTLSField].(string)
+			c.MaximumLogDays, _ = class[policy.MaximumLogsField].(int)
 			t.classes[name] = c
 		}
 	}
@@ -364,7 +409,7 @@ func levelsIn(policies []parse.Definition) ([]Level, []diag.Diagnostic) {
 			for _, f := range policy.Findings {
 				if f.Name == text(policy.ExceptionFinding) {
 					add(Level{Finding: f, Level: text(policy.ExceptionLevel), File: d.File, Field: fmt.Sprintf("%s[%d]", policy.ExceptionsField, i),
-						Resource: text(policy.ExceptionResource), Reason: text(policy.ExceptionReason)})
+						Resource: text(policy.ExceptionResource), Reason: text(policy.ExceptionReason), Accepted: regionsOf(e[policy.ExceptionRegions])})
 				}
 			}
 		}
@@ -415,7 +460,7 @@ func (t Table) unused(l Level, defs []parse.Definition) (problem, hint string) {
 		if r.Name != l.Resource {
 			continue
 		}
-		if r.Class != "" { // not_classified is the only finding that can have an exception
+		if r.Class != "" && l.Finding.Name == policy.NotClassified { // Handling looks at the others
 			return fmt.Sprintf("%q has the classification %s", r.Name, r.Class), "remove the exception"
 		}
 		return "", ""

@@ -335,3 +335,9 @@ func (k Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	}
 	return out
 }
+
+// DataHandled says that the other project's API is in the environment's Region, as its address is published there, and is an HTTP API
+// too: see package httpapi. What that project then does with the data is in the generated README.
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+}

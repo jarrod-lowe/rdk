@@ -300,6 +300,13 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 		if inputs, err = mergeInputs(d.File, d.Name, inputs, classificationInput(classes, moduleFS(r), classes.Of(d.Name))); err != nil {
 			return tfRoot{}, err
 		}
+		if h, ok := r.(kind.RegionHolder); ok {
+			if rule, listed := classes.RegionRule(d.Name); listed {
+				if inputs, err = mergeInputs(d.File, d.Name, inputs, h.RegionInputs(attrs, rule)); err != nil {
+					return tfRoot{}, err
+				}
+			}
+		}
 		if _, usesProject := r.(kind.ProjectUser); usesProject {
 			if inputs, err = mergeInputs(d.File, d.Name, inputs, map[string]any{kind.InputProject: projectOf(defs)}); err != nil {
 				return tfRoot{}, err

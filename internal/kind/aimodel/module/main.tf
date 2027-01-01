@@ -49,6 +49,42 @@ resource "aws_bedrock_inference_profile" "this" {
   # mostly for seconds. Whoever calls a model should try again.
   lifecycle {
     create_before_destroy = true
+
+    # Only AWS knows the Regions of a cross-Region profile, and it says them of this one once it is there. So a new one
+    # stops the deployment here, before any function gets leave to use it. After that a plan finds it.
+    postcondition {
+      condition = local.refuse_others ? alltrue([
+        for m in self.models : contains(local.accepted_regions, split(":", m.model_arn)[3])
+      ]) : true
+      error_message = join(" ", [
+        "The model ${var.name} (${var.model}) works in Regions where the classification of its data does not let it be:",
+        "${join(", ", [for r in distinct([for m in self.models : split(":", m.model_arn)[3]]) : coalesce(r, "any Region") if !contains(local.accepted_regions, r)])}.",
+        "Use another model. Or if the data may go there, add them to the regions of the classification, or to an exception with accepted_regions, in a policy/data-classification.",
+      ])
+    }
+  }
+}
+
+locals {
+  # Those that are no error: the classification's, and those that an exception accepts, with a warning or without.
+  accepted_regions = var.regions == null ? [] : concat(var.regions.allowed, var.regions.accepted)
+  refuse_others    = var.regions == null ? false : var.regions.level == "error"
+  warn_of_others   = var.regions == null ? false : var.regions.level == "warning"
+  warn_of_some     = var.regions == null ? false : length(var.regions.accepted) > 0
+}
+
+# The same where the project has it as a warning, which a check gives without stopping anything.
+check "regions" {
+  assert {
+    condition = local.warn_of_others || local.warn_of_some ? alltrue([
+      for m in aws_bedrock_inference_profile.this.models :
+      contains(var.regions.allowed, split(":", m.model_arn)[3]) || !local.warn_of_others && !contains(var.regions.accepted, split(":", m.model_arn)[3])
+    ]) : true
+    error_message = join(" ", [
+      "The model ${var.name} (${var.model}) also works in Regions outside those of the classification of its data.",
+      "It works in ${join(", ", distinct([for m in aws_bedrock_inference_profile.this.models : coalesce(split(":", m.model_arn)[3], "any Region")]))}.",
+      "The project's policy/data-classification has this as a warning.",
+    ])
   }
 }
 

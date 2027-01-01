@@ -13,7 +13,7 @@ import (
 func upgrades(can map[string][]string) m {
 	out := m{}
 	for name, to := range can {
-		class := m{"description": "What it is"}
+		class := m{"description": "What it is", "regions": "anywhere"}
 		if to != nil {
 			class["can_become"] = to
 		}
@@ -108,5 +108,52 @@ func TestUpgradesOfASourceByItself(t *testing.T) {
 	policies := source("house", data("ours", upgrades(map[string][]string{"internal": {"mine"}, "public+": {"internal"}}))).Shared
 	if got := said(CheckShared(policies)); !slices.Equal(got, []string{"policy-entry-unknown error rdk-fetched/house/ours.yaml classifications.internal.can_become"}) {
 		t.Errorf("%q", got)
+	}
+}
+
+// What each rule of a classification lets an upgrade lead to, and what a message says of the rest. Nothing is never
+// stricter than something.
+func TestAnUpgradeLoosensNoRule(t *testing.T) {
+	sydney, both := []string{"ap-southeast-2"}, []string{"ap-southeast-4", "ap-southeast-2"}
+	for name, tc := range map[string]struct {
+		from, to m
+		how      string // empty if it is right
+	}{
+		"the same Regions":      {m{"regions": both}, m{"regions": both}, ""},
+		"fewer Regions":         {m{"regions": both}, m{"regions": sydney}, ""},
+		"from anywhere":         {m{"regions": "anywhere"}, m{"regions": sydney}, ""},
+		"more Regions":          {m{"regions": sydney}, m{"regions": both}, "b may be in ap-southeast-4, and a may not"},
+		"other Regions":         {m{"regions": sydney}, m{"regions": []string{"eu-west-1", "us-west-2"}}, "b may be in eu-west-1 and us-west-2, and a may not"},
+		"to anywhere":           {m{"regions": both}, m{"regions": "anywhere"}, "b may be anywhere, and a only in ap-southeast-2 and ap-southeast-4"},
+		"encryption, new":       {m{}, m{"encryption": "aws-key"}, ""},
+		"encryption, the same":  {m{"encryption": "aws-key"}, m{"encryption": "aws-key"}, ""},
+		"encryption, lost":      {m{"encryption": "aws-key"}, m{}, "a has encryption: aws-key, and b has none"},
+		"TLS, new":              {m{}, m{"minimum_tls": "1.2"}, ""},
+		"TLS, newer":            {m{"minimum_tls": "1.2"}, m{"minimum_tls": "1.3"}, ""},
+		"TLS, older":            {m{"minimum_tls": "1.3"}, m{"minimum_tls": "1.2"}, `a has minimum_tls: "1.3", and b has 1.2`},
+		"TLS, lost":             {m{"minimum_tls": "1.2"}, m{}, `a has minimum_tls: "1.2", and b has none`},
+		"logs, new":             {m{}, m{"maximum_log_retention_days": 30}, ""},
+		"logs, for a shorter":   {m{"maximum_log_retention_days": 30}, m{"maximum_log_retention_days": 1}, ""},
+		"logs, for longer":      {m{"maximum_log_retention_days": 1}, m{"maximum_log_retention_days": 30}, "the logs of b may be kept for 30 days, and those of a for 1"},
+		"logs, with no maximum": {m{"maximum_log_retention_days": 30}, m{}, "a has maximum_log_retention_days: 30, and b has none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			from, to := m{"description": "d", "regions": "anywhere", "can_become": []string{"b"}}, m{"description": "d", "regions": "anywhere"}
+			maps.Copy(from, tc.from)
+			maps.Copy(to, tc.to)
+			table, ds := Resolve([]parse.Definition{data("one", m{"classifications": m{"a": from, "b": to}})})
+			if tc.how == "" {
+				if len(ds) > 0 {
+					t.Errorf("%+v", ds)
+				}
+				return
+			}
+			if got := said(ds); !slices.Equal(got, []string{"upgrade-loosens error one.yaml classifications.a.can_become"}) || !strings.Contains(ds[0].Summary, tc.how) {
+				t.Errorf("%+v, want %s", ds, tc.how)
+			}
+			if table.mayUpgrade("a", "b") {
+				t.Error("a hint would propose it")
+			}
+		})
 	}
 }

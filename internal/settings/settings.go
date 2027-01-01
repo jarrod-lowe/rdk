@@ -729,6 +729,12 @@ func (r rules) checkAsked(d parse.Definition) []diag.Diagnostic {
 	return ds
 }
 
+// Together is what the settings of d, one of defs, come to in each environment, sorted by name, or for each type
+// while there are none.
+func (t Table) Together(d parse.Definition, defs []parse.Definition) []schema.Settings {
+	return t.rules.together(d, environmentsOf(defs))
+}
+
 // together is what the settings of d come to, for each environment, or for each type while
 // there are none.
 func (r rules) together(d parse.Definition, envs []naming.Environment) []schema.Settings {
@@ -744,7 +750,7 @@ func (r rules) together(d parse.Definition, envs []naming.Environment) []schema.
 	for _, e := range envs {
 		s := schema.Settings{Where: where(e), Values: map[string]any{}, Origins: map[string]schema.Origin{}}
 		if there {
-			s.Type = e.Type
+			s.Type, s.Environment = e.Type, e.Name
 		}
 		for _, i := range itemsOf(d) {
 			v := r.says(d, i, e.Type)[0]

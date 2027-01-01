@@ -67,6 +67,10 @@
           ]
         }
       ],
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"api\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
@@ -144,12 +148,25 @@
           ]
         }
       ],
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"ask\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/ask.zip"
+    },
+    "best-first": {
+      "classification": "protected",
+      "cross_region": false,
+      "description": "Puts the best answer first",
+      "model": "amazon.rerank-v1:0",
+      "name": "${replace(replace(var.names[\"best-first\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "region": "us-west-2",
+      "source": "./modules/ai-model"
     },
     "core": {
       "alarm_topic": "${var.deployment.alarm_topic}",
@@ -185,6 +202,10 @@
       "log_group_name": "${replace(replace(var.names[\"count\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"count\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"count\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
@@ -223,6 +244,14 @@
       "description": "Writes short summaries",
       "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0",
       "name": "${replace(replace(var.names[\"haiku\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": {
+        "accepted": [],
+        "allowed": [
+          "ap-southeast-2",
+          "ap-southeast-4"
+        ],
+        "level": "error"
+      },
       "source": "./modules/ai-model"
     },
     "health": {
@@ -370,6 +399,10 @@
       "log_group_name": "${replace(replace(var.names[\"may-listen\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"may-listen\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"may-listen\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
@@ -472,6 +505,10 @@
       "log_group_name": "${replace(replace(var.names[\"resize\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"resize\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"resize\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
@@ -656,6 +693,10 @@
       "log_group_name": "${replace(replace(var.names[\"totals\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "name": "${replace(replace(var.names[\"totals\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "project": "demo",
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"totals\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
@@ -669,17 +710,28 @@
       "source": "./modules/secret"
     },
     "worker": {
+      "access_policies": {
+        "best-first": "${module.best-first.policy}"
+      },
       "alarm_topic": "${var.deployment.alarm_topic}",
       "callers": {
         "jobs": "${module.jobs.for_function}"
       },
       "classification": "protected",
+      "connection_values": {
+        "BEST_FIRST_PROFILE_ARN": "${module.best-first.arn}",
+        "BEST_FIRST_REGION": "${module.best-first.region}"
+      },
       "description": "Asks a model for a summary of each thread",
       "environment": "${var.environment}",
       "errors_alarm_name": "${replace(replace(var.names[\"worker\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"worker\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"worker\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"worker\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",

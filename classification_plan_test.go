@@ -15,6 +15,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
 // planned is one resource of a plan.
@@ -112,7 +114,8 @@ func withoutClassifications(text []byte) []byte {
 	return resultOfFunction.ReplaceAll(text, nil)
 }
 
-// The tags are on what AWS would make, beside the provider's own, and are all that classifications change there. The
+// The tags are on what AWS would make, beside the provider's own. With the limit on the Regions of functions and step functions they are all that
+// classifications change there. The
 // project has every kind that makes something, so a plan with the real provider covers each type of resource.
 func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 	t.Parallel()
@@ -150,13 +153,18 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 	class := map[string]string{ // of each call of a module
 		"site": "public", "site-files": "public",
 		"events": "internal", "jobs": "internal", "live": "internal", "logged-in": "internal", "smoke": "internal", "tidy": "internal", "web-key": "internal",
-		"api": "protected", "ask": "protected", "core": "protected", "files": "protected", "may-listen": "protected", "people": "protected",
+		"api": "protected", "ask": "protected", "best-first": "protected", "core": "protected", "files": "protected", "may-listen": "protected", "people": "protected",
 		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "worker": "protected",
 		"haiku": "rdk:none", "scratch": "rdk:none", "nightly": "rdk:none", "sign-ins": "rdk:none", "rdk_cdn_numbers": "rdk:none", "rdk_published_addresses": "rdk:none",
 	}
-	got, tagged, pools := map[string]map[string]any{}, map[string]bool{}, 0
+	got, tagged, pools, limited := map[string]map[string]any{}, map[string]bool{}, 0, map[string]any{}
 	for _, r := range planOf(t, tf, work) {
 		module := strings.Split(r.Address, ".")[1]
+		if r.Address == "module."+module+".aws_iam_role_policy.regions[0]" {
+			text, _ := r.Values["policy"].(string)
+			limited[module] = jsonOf(t, text)
+			continue
+		}
 		got[r.Address] = r.Values
 		if state, known := r.Values["desired_state"].(string); known { // not for a subscriber: see TestSubscribersAreMadeAndDeletedOneAtATime
 			const tag = `"rdk:classification":"protected",`
@@ -203,7 +211,12 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		without[r.Address] = r.Values
 	}
 	if diff := cmp.Diff(without, got); diff != "" {
-		t.Errorf("classifications change more than the tag (-without +with):\n%s", diff)
+		t.Errorf("classifications change more than the tags and the limit on Regions (-without +with):\n%s", diff)
+	}
+	// And each function and step function of data that may be only in some Regions has the limit, as rdk counts its size.
+	limit := jsonOf(t, lambda.RegionsPolicy(schema.RegionRule{Allowed: []string{"ap-southeast-2", "ap-southeast-4"}}, "ap-southeast-2"))
+	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "count": limit, "may-listen": limit, "resize": limit, "totals": limit, "worker": limit}, limited); diff != "" {
+		t.Errorf("the limits on Regions (-want +got):\n%s", diff)
 	}
 
 	if pools != 1 {
@@ -214,6 +227,15 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 			t.Errorf("the project makes no %s, so this did not check it: add one to testdata/golden/data-classification", what)
 		}
 	}
+}
+
+func jsonOf(t *testing.T, text string) any {
+	t.Helper()
+	var out any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("%v in %q", err, text)
+	}
+	return out
 }
 
 func tagsFile(t *testing.T) map[string]string {
