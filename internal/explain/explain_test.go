@@ -763,3 +763,53 @@ nothing here uses it, as the project has no data classifications`},
 		})
 	}
 }
+
+// Where audit reports go is about no resource, so the policy is what to ask for: an own one, or the source of a shared
+// one (DD-88).
+func TestWhereAuditReportsGo(t *testing.T) {
+	const (
+		at      = "rdk-fetched/house-rules/audit.yaml"
+		shared  = "kind: policy/audit\nname: audit\ndescription: d\nplaces:\n  all: { address: { default: \"https://audit.example.com/rdk\" } }\ndefaults: { place: { prod: all } }\nwait_seconds: { default: 300 }\n"
+		classes = "kind: policy/data-classification\nname: data\ndescription: d\nclassifications:\n  internal: { description: Ours, regions: anywhere }\n"
+	)
+	m := repofs.NewMem()
+	for p, text := range map[string]string{"config.yaml": config, "dev.yaml": dev, "prod.yaml": prod,
+		"own.yaml":         "kind: policy/audit\nname: own\ndescription: d\nwhen_unanswered: { prod: continue }\n",
+		"house-rules.yaml": "kind: external-policies\nname: house-rules\ndescription: d\nrepository: https://github.com/acme/rules\nversion: v1.2.0\n",
+	} {
+		m.Files()["rdk/"+p] = []byte(text)
+	}
+	copies := map[string][]byte{"audit.yaml": []byte(shared), "data.yaml": []byte(classes)}
+	for name, text := range copies {
+		m.Files()["rdk-fetched/house-rules/"+name] = text
+	}
+	m.Files()["rdk-fetched/house-rules/record.json"] = sharedpolicies.NewRecord(externalpolicies.Source{URL: "https://github.com/acme/rules", Version: "v1.2.0"}, "c", copies).Bytes()
+	want := strings.TrimPrefix(`
+                       dev  prod-eu
+audit.address          -    https://audit.example.com/rdk  dev: not used while no policy names a place
+                                                           prod-eu: place "all" in house-rules/audit v1.2.0 at rdk-fetched/house-rules/audit.yaml, by a default
+audit.wait_seconds     -    300                            dev: not used while no policy names a place
+                                                           prod-eu: a default in house-rules/audit v1.2.0 at rdk-fetched/house-rules/audit.yaml
+audit.when_unanswered  -    continue                       dev: not used while no policy names a place
+                                                           prod-eu: a default in rdk/own.yaml`, "\n")
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	for _, name := range []string{"own", "house-rules"} {
+		got, _, err := Resource(m, "rdk", name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		table, rest, _ := strings.Cut(got.Text.Summary, "\n\n")
+		if diff := cmp.Diff(squeeze(want), squeeze(table)); diff != "" {
+			t.Error(diff)
+		}
+		if strings.Contains(rest, "internal: Ours") != (name == "house-rules") {
+			t.Errorf("%s: then follows %q", name, rest)
+		}
+		if first := got.Records[1]; !strings.Contains(first.Summary, "audit.address is https://audit.example.com/rdk in prod-eu: place \"all\" in house-rules/audit v1.2.0 at "+at) {
+			t.Errorf("%+v", first)
+		}
+	}
+	if _, _, err := Resource(m, "rdk", "own", "nowhere"); err == nil {
+		t.Error("an unknown environment is accepted")
+	}
+}

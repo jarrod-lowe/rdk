@@ -172,8 +172,8 @@ func Governs(policyKind string, path []string) (schema.Field, bool) {
 	about, _ := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
 	switch {
 	case len(path) == 1 && slices.Contains(forAllIn(policyKind), path[0]):
-		if policyKind == policy.Alarms {
-			return policy.SendField(), true
+		if whole, _, ok := policy.Whole(policyKind); ok {
+			return find(whole, path[0])
 		}
 		return find(about.Schema().ForAll, path[0])
 	case len(path) == 2 && path[0] == "defaults":
@@ -1075,11 +1075,11 @@ func entryName(policyKind, block string) (string, bool) {
 	return "", false
 }
 
-// entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, and for
-// policy.Alarms the one that it has itself.
+// entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, or for
+// one about the whole project the one that it has itself.
 func entriesOf(policyKind string) []schema.Field {
-	if policyKind == policy.Alarms {
-		return []schema.Field{policy.PlaceField()}
+	if _, place, ok := policy.Whole(policyKind); ok {
+		return []schema.Field{place}
 	}
 	about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
 	if !ok {
@@ -1089,9 +1089,11 @@ func entriesOf(policyKind string) []schema.Field {
 }
 
 // defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
-// A policy that is not about a kind of resource has none: what is in it is for its own kind to say.
+// A policy that is about neither a kind of resource nor the whole project (policy.Whole) has none: what is in it is
+// for its own kind to say.
 func defaultsIn(d parse.Definition) map[string]any {
-	if _, ok := kind.Lookup(strings.TrimPrefix(d.Kind, policy.Prefix)); !ok {
+	_, about := kind.Lookup(strings.TrimPrefix(d.Kind, policy.Prefix))
+	if _, _, whole := policy.Whole(d.Kind); !about && !whole {
 		return nil
 	}
 	out, _ := d.Attrs["defaults"].(map[string]any)
@@ -1100,10 +1102,11 @@ func defaultsIn(d parse.Definition) map[string]any {
 
 // forAllIn is the settings at the top of a kind of policy, which hold for the whole project.
 func forAllIn(policyKind string) []string {
-	if policyKind == policy.Alarms {
-		return []string{policy.SendField().Name}
-	}
 	var out []string
+	whole, _, _ := policy.Whole(policyKind)
+	for _, f := range whole {
+		out = append(out, f.Name)
+	}
 	if k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
 		for _, f := range k.Schema().ForAll {
 			out = append(out, f.Name)
