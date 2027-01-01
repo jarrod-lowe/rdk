@@ -234,9 +234,9 @@ whoever can view the function in AWS sees them. For those there is [`kind: secre
 
 ### Its versions
 
-Each deployment that changes a function's code or settings makes a new numbered version of it in AWS, and then moves the
-name `live` to that version. Everything that rdk connects to the function calls `live`. So callers stay on the old version until the new one is
-complete. There is nothing to set up, and AWS has no charge for it. The pipeline keeps the newest 10 versions, and deletes the older ones.
+Each deployment that changes a function's code or settings makes a new numbered version of it in AWS. Everything that rdk connects to the
+function calls the name `live`, which the pipeline then moves to that version, [step by step](#try-new-code-on-a-few-calls-first) or at once.
+There is nothing to set up, and AWS has no charge for it. The pipeline keeps the newest 10 versions, and deletes the older ones.
 [A policy](#sizes-and-defaults) can change the number.
 
 **To go back, revert the commit,** and deploy that. In an emergency, an administrator can point `live` at an older version at once:
@@ -248,13 +248,13 @@ aws lambda list-versions-by-function --function-name notes-prod-save-note \
 aws lambda update-alias --function-name notes-prod-save-note --name live --function-version 41
 ```
 
-- **The next deployment moves `live` to the newest version again, even if it changes something else.** So the commit that undoes the
+- **The next deployment moves `live` towards the newest version again, even if it changes something else.** So the commit that undoes the
   fault has to be the next one that is deployed.
 - **Only the function's code and its own settings go back,** such as its memory and variables. Its role, and the tables, buckets and secrets that it
   uses, are the same for all versions. Old code can fail if what it needs is gone.
 - **A version that `live` points at is never deleted,** however old it is.
-- **After an apply by hand,** `rdk-managed/pipeline/versions.sh <environment>` deletes the old versions, as the pipeline does. Before the plan, the same with
-  `--publish` repairs what a deployment that stopped halfway left. The README in `rdk-managed` has both, in their place.
+- **After an apply by hand,** `rdk-managed/pipeline/canary.sh <environment>` gives callers the new versions. Without it they stay on the old code. Then
+  `versions.sh <environment>` deletes old versions. The README in `rdk-managed` has both, and what goes before the plan, in their place.
 
 **If a module of your own calls a function,** `function_arn` is the address of `live`, and is what to use. `function_name` is the bare name, and
 a call to that runs whatever was deployed last, also in the middle of a deployment. If the module makes an `aws_lambda_permission` itself, in place of
@@ -267,6 +267,53 @@ qualifier     = "live"
 
 In a project from before functions had versions, keep the permission that is there, with only `function_name` changed as above, and add a second one
 with `qualifier`. What calls the function can go on using the old address for some seconds.
+
+### Try new code on a few calls first
+
+New code of a function gets no calls at first, then a small share, and then all of them. On the way the pipeline looks at the
+alarms of the project in that environment. If one goes off, every call goes back to the old code, with nobody having to act.
+
+There is nothing to set up. In `stage` and `prod` the steps are 0%, 10% and 50% of the calls, and take about 11 minutes. In `dev` there is one
+step with no calls and no wait. To have it otherwise, write a policy, such as `rdk/rollout.yaml`:
+
+```yaml
+kind: policy/rollout
+name: rollout
+description: How new code gets its share of the calls
+rollouts:
+  slow:
+    strategy: canary
+    steps:
+      - { share: 0%, test_runs: 1, wait_after_each: 20 seconds }
+      - { share: 5%, test_runs: 10, wait_after_each: 1 minute }
+      - { share: 50%, test_runs: 5, wait_after_each: 2 minutes }
+    alarms_already_on: stop
+defaults:
+  rollout: { prod: slow, stage: careful, dev: immediate }
+```
+
+| Setting | What it means |
+| --- | --- |
+| `strategy` | `canary` goes step by step. `all_at_once` gives the new code every call as soon as it is deployed, and takes none of the other settings |
+| `share` | How much of the calls the new version gets in this step, from `0%` to `100%`. It can't go down from one step to the next |
+| `test_runs` | How often the step waits. Later each of these will run your tests on the new version too, which rdk does not do yet |
+| `wait_after_each` | How long each wait is, in seconds or minutes. The pipeline looks at the alarms after it, and every minute of a longer one |
+| `alarms_already_on` | `ignore` passes over an alarm that was on before, with a warning, until it has been off. `stop` leaves the old code in place and fails the deployment. Without it, `ignore` holds |
+
+rdk has three rollouts that you can name without writing them: `careful`, for `stage` and `prod`, `quick`, for `dev`, and `immediate`, which is all at once. One of yours with
+such a name takes its place. `rdk explain save-note` shows which one each environment has, its steps, and the file that it comes from.
+
+- **All waits together can be 30 minutes at most.** `rdk apply` refuses more. It warns if the steps with real calls have less than 5 minutes, as an alarm comes
+  1.5 to 4.5 minutes after a failure.
+- **After going back the deployment fails,** and later environments don't get it. `main` is then not what runs. Merge a fix or a revert: the next deployment tries again.
+- **Only the function's code and settings go back.** New tables, routes and permissions stay, and so does what the new code wrote. Web apps are not published, as they may need the new code.
+- **Old and new code run side by side** for these minutes, with the same tables, role and queues. Take away what the old code needs in a later deployment. AWS picks by chance for each call, so
+  one person can get both.
+- **Few calls show little.** With ten calls an hour, 10% for 5 minutes is probably none.
+- **Everything else in a deployment still reaches everyone at once.** The plan on a pull request says which functions have new code. A function's first version gets every call, as there is no other.
+
+**Each API has a second address for the new version,** which ends in `/canary`, such as `https://<id>.execute-api.<region>.amazonaws.com/canary/notes`. It has the same calls, logins and limits, and
+only on AWS's own address. Your code sees the same path at both. Errors there set off no alarm.
 
 ## Sizes and defaults
 
@@ -3769,7 +3816,7 @@ of each has names and numbers only.
 
 | What | Goes off when |
 | --- | --- |
-| A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes |
+| A function | It crashes, runs out of time, or returns an error to AWS, once in 5 minutes. Only calls to `live` count |
 | An API | It gives one answer in the 500s in 5 minutes |
 | A queue with a function | A message is set aside, one has waited 15 minutes and is not handled, or the queue [is stopped](#stop-and-start-a-queue) |
 | A schedule | AWS cannot start something once in 5 minutes |

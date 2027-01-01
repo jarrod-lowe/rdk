@@ -1396,7 +1396,9 @@ Resources:
     - Sid: CallApis
       Effect: Allow
       Action: execute-api:Invoke
-      Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+      Resource:
+      - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+      - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/canary/*
     - Sid: SendLiveUpdates
       Effect: Allow
       Action: appsync:EventPublish
@@ -1423,7 +1425,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "41"
+  Value: "42"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1437,4 +1439,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512"
+  Value: "4e0274a7d6e751486ecc725ff7aa3d200ccb7a685808b0f3bd80be19f840b908"

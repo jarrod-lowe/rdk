@@ -4363,6 +4363,8 @@ A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 **Decision (the user's, 2027-01-01).** Every `kind: lambda` has numbered versions in AWS, and a name, `live`, that points at the newest. All that calls a function calls `live`. No setting turns it on. The design is
 `docs/superpowers/specs/2027-01-01-function-versions-design.md`.
 
+**DD-86 changed two things here.** The pipeline moves `live`, and Terraform points another name, `canary`, at the newest version. A function's alarm counts the calls to `live` only.
+
 - **Callers stay on the old version until the new one is complete.** AWS changes a function's settings and its code in two steps, and a call in between could meet one without the other.
 - **The output `function_arn` is the address of `live`,** so custom Terraform and the addresses published for other projects get it with no change of their own. `function_name` stays the bare name.
 - **A permission has the function and `live` apart.** The provider reads the function back without its alias, so the two in one would replace the permission in every deployment.
@@ -4379,7 +4381,7 @@ A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 - **No role changes,** and `RolesVersion` stays.
 
 **Not chosen.** A setting for each function, as nothing is gained without versions. Jobs of a step function that keep the code that they started with, as a job can run for a year and its version would be gone. Going back
-automatically, which belongs to canary deployments (B17).
+automatically, which came with DD-86.
 
 **Residual risk / still open.**
 
@@ -4479,6 +4481,39 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 - **The copies of a shared policy are committed,** with the account number if there is one.
 - **rdk does not check that the topic is there.** The pipeline warns if it is not, where it may look.
 - **A topic in a central account has to let CloudWatch in every account send to it.** A new account is something for its owner to add.
+
+---
+
+## DD-86 — New code of a function gets its calls step by step
+
+**Decision (the user's, 2027-01-02).** New code of a function gets no calls at first, then a share, then all. If an alarm of the project goes off on the way, the pipeline gives every call back to the old code. A `policy/rollout`
+has the steps, and every environment has a rollout. The design is `docs/superpowers/specs/2027-01-02-canary-deployments-design.md`. This is its part 1. The tests on the new version, and the bypass, are not built yet.
+
+- **Two names.** Terraform points `canary` at the newest version, and no longer moves `live` (`ignore_changes`). `canary.sh` moves `live`, by splitting its calls between two versions. Until the last step the old version
+  is the one that `live` names, also at 100%. So whatever dies halfway, the next deployment knows where to put it back.
+- **Two stages for each API,** `$default` and `canary`, from one resource, so neither can have a check or a limit that the other lacks. A variable of the stage, `rdk_alias`, says which name it calls.
+  - **The pipeline sets that variable before the plan** on a stage that lacks it. Terraform changes the integration before the stage, so calls would fail in between. It finds the APIs in Terraform's state, as the roles may not list them.
+  - **Only the stage `canary` may call the name `canary`.**
+  - **rdk's code takes `/canary` off the path,** in the package that answers HTTP APIs. Only for that stage, so a call of the project's own that begins with `/canary` stays as it is.
+- **The alarms to look at are named in the environment's variables file.** So no other project's alarm counts, nor one that a module of the project's own makes. Only the state `ALARM` counts. A long wait is cut, with a look every minute.
+- **Going back is tried five times,** and if it can't be done the message says so, and not that it was. A cancelled job goes back too: GitHub signals one process only, so each script passes the signal on.
+- **The message links to what was merged since the code that runs was made,** and does not list the commits. The checkout has only the last one, and a list would need another permission or a longer checkout.
+- **A rollout ends after 45 minutes,** whatever it does. The job gets a new login to AWS before it and after it, as one is for an hour, and has 120 minutes.
+- **In the policy a rollout is named by a default only,** as an alarm's place is (DD-85). `careful`, `quick` and `immediate` are always there, and a project's own of the same name takes the place.
+- **The rollout shows as three settings of each function** in `rdk explain` and the audit report. `all_at_once` is less safe there (DD-88), in `dev` too, as `quick` looks before it moves. The shares, waits and
+  `alarms_already_on` are not marked, as no number is less safe by itself, and `ignore` is the default.
+- **A policy is refused** if a share goes down, or if its waits are more than 30 minutes. Less than 5 minutes with real calls is a warning, if an environment has that rollout.
+- **`RolesVersion` is 42.** The boundary allows signed calls to a stage named `canary`, of any API in the account, as it can't name one. A function's own policy still does. It has 5,223 characters, where it had 5,153.
+
+**Not chosen.** What the design lists, with the reasons.
+
+**Residual risk / still open.**
+
+- **None of this has run in AWS.** To prove: a weight of 1.0, the variable in the integration's address and that the upgrade loses no calls, the alarms' new dimensions during a split, and the real roles.
+- **Alarms count old and new code together,** so a fault of the old code can make a rollout go back.
+- **An API's second address is open to whoever may call the first.** It always leads to the newest version, also after a rollout that went back.
+- **Nothing but alarms judges the new version** until the tests are built, so the step with no calls shows little.
+- The other kinds are [B60](backlog.md#b60-rollouts-for-things-other-than-functions).
 
 ---
 

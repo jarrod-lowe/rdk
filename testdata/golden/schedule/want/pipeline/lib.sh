@@ -610,6 +610,45 @@ deployment_str() {
   jq -er --arg k "$1" '.[$k] | select(type == "string")' "$deployment_json"
 }
 
+# job_token <file> writes to the file the token that says to AWS which job this is. GitHub gives it to a job with the
+# permission id-token: write. It fails if there is none.
+job_token() {
+  local token
+  [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] || return 1
+  # The secret is in curl's standard input, and not in its arguments, which every process sees.
+  token=$(printf 'header = "Authorization: bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" |
+    curl -sS --fail --retry 3 --max-time 30 -K - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" |
+    jq -er '.value | select(type == "string")') || return 1
+  printf '::add-mask::%s\n' "$token"
+  (umask 077 && printf '%s' "$token" >"$1")
+}
+
+# use_credentials <JSON> makes what AWS gave for a job's token the login of this script, and of what it runs. It fails, and
+# changes nothing, if that is not all there.
+use_credentials() {
+  local id secret session
+  id=$(jq -er '.Credentials.AccessKeyId' <<<"$1") || return 1
+  secret=$(jq -er '.Credentials.SecretAccessKey' <<<"$1") || return 1
+  session=$(jq -er '.Credentials.SessionToken' <<<"$1") || return 1
+  printf '::add-mask::%s\n' "$secret" "$session"
+  export AWS_ACCESS_KEY_ID="$id" AWS_SECRET_ACCESS_KEY="$secret" AWS_SESSION_TOKEN="$session"
+  unset AWS_PROFILE
+}
+
+# renew_login <environment> gets another hour of the apply role, for a job that may take longer than the login that it
+# began with. Where GitHub gives no token, as on a laptop, it changes nothing. It fails if AWS gives no login.
+renew_login() {
+  local work credentials status=0
+  if [ "${GITHUB_ACTIONS:-}" != true ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then return 0; fi
+  work=$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is not set}/rdk-login.XXXXXX") || return 1
+  { job_token "$work/token" &&
+    credentials=$(aws sts assume-role-with-web-identity --role-arn "$(deploy_get "$1" apply_role_arn)" --role-session-name rdk-apply \
+      --web-identity-token "file://$work/token" --duration-seconds 3600 --region "$(deploy_get "$1" region)" --output json) &&
+    use_credentials "$credentials"; } || status=1
+  rm -rf -- "$work"
+  return "$status"
+}
+
 # env_get <environment> <field> prints one string field of an environment in
 # environments.json (a definition's), and fails when the environment or the
 # field is not there.

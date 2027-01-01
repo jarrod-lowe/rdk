@@ -272,7 +272,8 @@ rdk makes these by itself, in every environment:
 - A function has one for runs that crash, run out of time or return an error to AWS
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
-- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes). Calls to its second
+  address, for new code, do not count.
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
   function, a queue or a step function then does with the run has the alarm of that.
 - A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).
@@ -429,6 +430,29 @@ included, can approve.
 The run says what went wrong, and in which definition. What was already made stays, and
 production is not started if an earlier environment failed. Correct it in a new pull
 request, and merge that: the deployment carries on from there.
+
+## New code of functions
+
+Terraform gives each function that changed a new version, and points the name `canary` at it. Callers use the name
+`live`, which stays at the old version. After Terraform the pipeline moves their calls to the new one (`canary.sh`), as the
+environment's rollout says:
+
+| Environment | Rollout | Share of the calls in each step | Waits |
+| --- | --- | --- | --- |
+| `dev` | `immediate` | all at once | none |
+| `prod` | `slow` | 0%, 5%, 50%, and then all | 20 minutes and 20 seconds |
+
+Where it goes step by step, the pipeline looks at this environment's alarms after each wait. If one goes off, if the steps take more
+than 45 minutes or if the job is cancelled, every call goes back to the old version and the deployment fails. So `main`
+is then not what runs. The next deployment tries again.
+
+- **Only the functions' code and settings move like this.** Everything else in a deployment reaches everyone at once. The plan on a
+  pull request says which functions have new code.
+- **A function's first version gets every call,** as there is no other.
+- **If the job dies,** the calls stay split. The next deployment puts them back on the old version before it does anything else.
+- **Each HTTP API has a second address,** which ends in `/canary`. It has the same calls, checks and limits, and always leads to the newest version.
+
+A `policy/rollout` in `rdk/` changes this. `rdk explain <function>` says where each rollout comes from.
 
 ## Code checks
 
@@ -711,11 +735,12 @@ terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfback
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
-../pipeline/versions.sh "$env" --publish && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
+../pipeline/canary.sh "$env" --prepare && ../pipeline/versions.sh "$env" --publish && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 ```
 
-`versions.sh` makes the version of a function that an earlier deployment left out, if it stopped
-halfway. It is before the plan, as Terraform has to see the version. Nothing is made otherwise.
+`canary.sh` and `versions.sh` repair what an earlier deployment left, if it stopped halfway: calls that are
+split between two versions of a function, and a version that was not made. They are before the plan, as
+Terraform has to see that. Otherwise they change nothing.
 
 When it is done, go back to where you were:
 
@@ -723,7 +748,14 @@ When it is done, go back to where you were:
 cd -
 ```
 
-Then delete the old versions of your functions, as the pipeline does, or leave that to its next
+Then give callers the new versions of your functions (see New code of functions). **Without this they stay on
+the old code.** It takes as long as the waits of the rollout, so leave it running:
+
+```sh
+"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/canary.sh" "$env"
+```
+
+If that went well, delete the old versions of your functions, as the pipeline does, or leave that to its next
 deployment:
 
 ```sh

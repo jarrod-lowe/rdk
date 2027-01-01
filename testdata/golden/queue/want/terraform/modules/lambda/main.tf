@@ -168,16 +168,33 @@ resource "aws_lambda_function" "this" {
   ]
 }
 
-# What everything that calls the function calls (DD-83). AWS changes the function's settings and its code in two steps,
-# and nobody gets what is between them: this moves once the new version is complete.
-resource "aws_lambda_alias" "live" {
-  name             = "live"
-  description      = "What calls this function calls: the newest version."
+# The newest version, which the pipeline tries before everyone gets it (DD-86). AWS changes the function's settings and
+# its code in two steps, and this moves once the new version is complete.
+resource "aws_lambda_alias" "canary" {
+  name             = "canary"
+  description      = "The newest version, which may not have every call yet."
   function_name    = aws_lambda_function.this.function_name
   function_version = aws_lambda_function.this.version
 }
 
-# What AWS counts as an error, in any version: the function crashed, ran out of time or returned an error to AWS.
+# What everything that calls the function calls (DD-83). Terraform makes it, at the version that is there then, and the
+# pipeline moves it from there on (canary.sh), all at once or a share of the calls at a time.
+resource "aws_lambda_alias" "live" {
+  name             = "live"
+  description      = "What calls this function calls."
+  function_name    = aws_lambda_function.this.function_name
+  function_version = aws_lambda_function.this.version
+
+  lifecycle {
+    ignore_changes = [function_version, routing_config]
+  }
+
+  # So whatever waits for this one can use both names.
+  depends_on = [aws_lambda_alias.canary]
+}
+
+# What AWS counts as an error, in any version that a call to live gets, so that a test of a new version by the name
+# canary sets off nothing (DD-86): the function crashed, ran out of time or returned an error to AWS.
 # An error of the user's code behind an API or a queue is none, as rdk's code answers it. The
 # API's alarm, or the queue's, is about that.
 resource "aws_cloudwatch_metric_alarm" "errors" {
@@ -190,9 +207,12 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
 
   namespace   = "AWS/Lambda"
   metric_name = "Errors"
-  dimensions  = { FunctionName = aws_lambda_function.this.function_name }
-  statistic   = "Sum"
-  period      = 300
+  dimensions = {
+    FunctionName = aws_lambda_function.this.function_name
+    Resource     = "${aws_lambda_function.this.function_name}:${aws_lambda_alias.live.name}"
+  }
+  statistic = "Sum"
+  period    = 300
 
   comparison_operator = "GreaterThanOrEqualToThreshold"
   threshold           = var.alarm.errors

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -25,7 +26,7 @@ type fakeAPIs struct {
 	mu    sync.Mutex
 	made  int
 	parts map[string]map[string]jsonMap // by collection and ID
-	calls []string                      // each change
+	calls []string                      // each change, with " at " and the stage at the end if it is of one
 	slow  time.Duration                 // how long AWS takes to make a route, so that what does not wait comes first
 	other []string                      // requests it does not know
 }
@@ -57,7 +58,7 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		path[i], _ = url.PathUnescape(path[i])
 	}
 	if len(path) == 4 && path[0] == "stages" && path[2] == "routesettings" && r.Method == http.MethodDelete {
-		f.calls = append(f.calls, "DELETE settings "+path[3])
+		f.calls = append(f.calls, "DELETE settings "+path[3]+" at "+path[1])
 		if settingsOf(f.parts["stages"][path[1]])[path[3]] == nil {
 			refuse(http.StatusNotFound, "NotFoundException", "no settings for the route")
 			return
@@ -81,7 +82,17 @@ func (f *fakeAPIs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodGet {
-		f.calls = append(f.calls, r.Method+" "+path[0]+" "+string(body))
+		call := r.Method + " " + path[0] + " " + string(body)
+		if path[0] == "stages" {
+			var made jsonMap
+			_ = json.Unmarshal(body, &made)
+			stage := fmt.Sprint(made["stageName"])
+			if len(path) == 2 {
+				stage = path[1]
+			}
+			call += " at " + stage
+		}
+		f.calls = append(f.calls, call)
 	}
 	var in jsonMap
 	_ = json.Unmarshal(body, &in)

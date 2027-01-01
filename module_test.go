@@ -820,7 +820,11 @@ run "role" {
   }
   assert {
     condition     = aws_lambda_function.this.publish && aws_lambda_alias.live.name == "live" && aws_lambda_alias.live.function_name == "demo-dev-api" && aws_lambda_alias.live.function_version == "7"
-    error_message = "live is not the function's newest version"
+    error_message = "live is not at the function's first version"
+  }
+  assert {
+    condition     = aws_lambda_alias.canary.name == "canary" && aws_lambda_alias.canary.function_name == "demo-dev-api" && aws_lambda_alias.canary.function_version == "7"
+    error_message = "canary is not the function's newest version"
   }
   assert {
     condition     = output.function_arn == "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-api:live" && output.arn_by_name == output.function_arn && output.function_name == "demo-dev-api"
@@ -831,8 +835,8 @@ run "role" {
     error_message = "the log group is not known to what watches it"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-api-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/Lambda" && aws_cloudwatch_metric_alarm.errors.metric_name == "Errors" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ FunctionName = "demo-dev-api" })
-    error_message = "the alarm is not about the errors of this one"
+    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-api-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/Lambda" && aws_cloudwatch_metric_alarm.errors.metric_name == "Errors" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ FunctionName = "demo-dev-api", Resource = "demo-dev-api:live" })
+    error_message = "the alarm is not about the errors of calls to live"
   }
   assert {
     condition     = aws_cloudwatch_metric_alarm.errors.comparison_operator == "GreaterThanOrEqualToThreshold" && aws_cloudwatch_metric_alarm.errors.threshold == 1 && aws_cloudwatch_metric_alarm.errors.statistic == "Sum" && aws_cloudwatch_metric_alarm.errors.period == 300 && aws_cloudwatch_metric_alarm.errors.evaluation_periods == 1 && aws_cloudwatch_metric_alarm.errors.treat_missing_data == "notBreaching"
@@ -1393,7 +1397,7 @@ var httpAPITests = map[string]string{
     error_message = "not anyone can read the document"
   }
   assert {
-    condition     = length(aws_apigatewayv2_stage.this.route_settings) == 1 && alltrue([for s in aws_apigatewayv2_stage.this.route_settings : s.route_key == "GET /openapi.json" && s.throttling_rate_limit == 1 && s.throttling_burst_limit == 10])
+    condition     = length(aws_apigatewayv2_stage.this["$default"].route_settings) == 1 && alltrue([for s in aws_apigatewayv2_stage.this["$default"].route_settings : s.route_key == "GET /openapi.json" && s.throttling_rate_limit == 1 && s.throttling_burst_limit == 10])
     error_message = "the document has no limit of its own"
   }
   assert {
@@ -1405,7 +1409,7 @@ var httpAPITests = map[string]string{
     error_message = "a route is not the call's"
   }
   assert {
-    condition     = length(aws_apigatewayv2_integration.this) == 2 && aws_apigatewayv2_integration.this["old"].integration_uri == "arn:aws:lambda:ap-southeast-2:123456789012:function:old:live" && aws_apigatewayv2_integration.this["old"].payload_format_version == "2.0"
+    condition     = length(aws_apigatewayv2_integration.this) == 2 && aws_apigatewayv2_integration.this["old"].integration_uri == "arn:aws:apigateway:ap-southeast-2:lambda:path/2015-03-31/functions/arn:aws:lambda:ap-southeast-2:123456789012:function:old:$${stageVariables.rdk_alias}/invocations" && aws_apigatewayv2_integration.this["old"].payload_format_version == "2.0"
     error_message = "there is not one integration for each function"
   }
   assert {
@@ -1413,19 +1417,32 @@ var httpAPITests = map[string]string{
     error_message = "another API could call a function, or this one may not call live and the function itself"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100
+    condition     = aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_burst_limit == 100
     error_message = "the limits on requests are not rdk's own"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this.name == "$default" && aws_apigatewayv2_stage.this.auto_deploy
+    condition     = aws_apigatewayv2_stage.this["$default"].name == "$default" && aws_apigatewayv2_stage.this["$default"].auto_deploy
     error_message = "the stage is not the default one, or does not deploy by itself"
   }
+  # New code is tried at the other stage. Nothing but the name and the variable differs, and only it may call canary.
   assert {
-    condition     = aws_apigatewayv2_stage.this.invoke_url == "the provider without tags"
+    condition     = { for name, s in aws_apigatewayv2_stage.this : s.name => s.stage_variables } == { "$default" = tomap({ rdk_alias = "live" }), canary = tomap({ rdk_alias = "canary" }) }
+    error_message = "the two stages do not call live and canary"
+  }
+  assert {
+    condition     = length(toset([for s in aws_apigatewayv2_stage.this : jsonencode([s.default_route_settings[0].throttling_rate_limit, s.default_route_settings[0].throttling_burst_limit, { for r in s.route_settings : r.route_key => [r.throttling_rate_limit, r.throttling_burst_limit] }, s.access_log_settings[0].destination_arn, s.access_log_settings[0].format, s.auto_deploy])])) == 1
+    error_message = "the stages have other limits, or another log"
+  }
+  assert {
+    condition     = length(aws_lambda_permission.canary) == 2 && alltrue([for k, p in aws_lambda_permission.canary : p.principal == "apigateway.amazonaws.com" && p.source_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij/canary/*" && p.qualifier == "canary" && p.function_name == trimsuffix(var.functions[k], ":live") && p.action == "lambda:InvokeFunction"])
+    error_message = "something else than the stage canary may call new code"
+  }
+  assert {
+    condition     = aws_apigatewayv2_stage.this["$default"].invoke_url == "the provider without tags"
     error_message = "the stage has tags"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this.access_log_settings[0].destination_arn == "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core" && aws_cloudwatch_log_group.this.retention_in_days == 30
+    condition     = aws_apigatewayv2_stage.this["$default"].access_log_settings[0].destination_arn == "arn:aws:logs:ap-southeast-2:123456789012:log-group:/rdk/demo/core" && aws_cloudwatch_log_group.this.retention_in_days == 30
     error_message = "the log is not kept in the module's group for 30 days"
   }
   # AWS writes the first statement itself if it is not there. The denial is what keeps other
@@ -1456,7 +1473,7 @@ var httpAPITests = map[string]string{
   # Whatever is added to the log has to be added here, after a look at what a caller can put
   # in it.
   assert {
-    condition = toset(values(jsondecode(aws_apigatewayv2_stage.this.access_log_settings[0].format))) == toset([
+    condition = toset(values(jsondecode(aws_apigatewayv2_stage.this["$default"].access_log_settings[0].format))) == toset([
       "$context.requestTime", "$context.requestId", "$context.httpMethod", "$context.routeKey", "$context.status",
       "$context.responseLatency", "$context.identity.userArn", "$context.identity.sourceIp",
       "$context.authorizer.claims.sub", "$context.authorizer.claims.client_id", "$context.domainName",
@@ -1472,8 +1489,8 @@ var httpAPITests = map[string]string{
     error_message = "an API without a name has a part of one"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-core-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/ApiGateway" && aws_cloudwatch_metric_alarm.errors.metric_name == "5xx" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ ApiId = "abcdefghij" })
-    error_message = "the alarm is not about the errors of this one"
+    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "demo-dev-core-errors" && aws_cloudwatch_metric_alarm.errors.namespace == "AWS/ApiGateway" && aws_cloudwatch_metric_alarm.errors.metric_name == "5xx" && aws_cloudwatch_metric_alarm.errors.dimensions == tomap({ ApiId = "abcdefghij", Stage = "$default" })
+    error_message = "the alarm is not about the errors of this one, at the stage that everybody calls"
   }
   assert {
     condition     = aws_cloudwatch_metric_alarm.errors.comparison_operator == "GreaterThanOrEqualToThreshold" && aws_cloudwatch_metric_alarm.errors.threshold == 1 && aws_cloudwatch_metric_alarm.errors.statistic == "Sum" && aws_cloudwatch_metric_alarm.errors.period == 300 && aws_cloudwatch_metric_alarm.errors.evaluation_periods == 1 && aws_cloudwatch_metric_alarm.errors.treat_missing_data == "notBreaching"
@@ -1546,7 +1563,7 @@ var httpAPITests = map[string]string{
     error_message = "the settings of the alarm are not used"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 7 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 9 && aws_cloudwatch_log_group.this.retention_in_days == 365
+    condition     = aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_rate_limit == 7 && aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_burst_limit == 9 && aws_cloudwatch_log_group.this.retention_in_days == 365
     error_message = "the settings are not used"
   }
 `),
@@ -1563,7 +1580,7 @@ var httpAPITests = map[string]string{
     error_message = "null turns the alarm off"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100 && aws_cloudwatch_log_group.this.retention_in_days == 30
+    condition     = aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_burst_limit == 100 && aws_cloudwatch_log_group.this.retention_in_days == 30
     error_message = "null turns a limit off"
   }
 `),
@@ -1594,13 +1611,13 @@ var httpAPITests = map[string]string{
     error_message = "another call is open, or one that should be is not"
   }
   assert {
-    condition = { for s in aws_apigatewayv2_stage.this.route_settings : s.route_key => "${s.throttling_rate_limit} ${s.throttling_burst_limit}" } == {
+    condition = { for s in aws_apigatewayv2_stage.this["$default"].route_settings : s.route_key => "${s.throttling_rate_limit} ${s.throttling_burst_limit}" } == {
       "GET /openapi.json" = "1 10", "GET /open/{id}" = "3 20", "GET /more" = "7 20"
     }
     error_message = "an open call has no limit of its own, or another's"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50
+    condition     = aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_rate_limit == 50
     error_message = "the limit of an open call is the API's"
   }
 `),
@@ -1612,7 +1629,7 @@ var httpAPITests = map[string]string{
     open_burst               = null
   }`, `
   assert {
-    condition     = { for s in aws_apigatewayv2_stage.this.route_settings : s.route_key => "${s.throttling_rate_limit} ${s.throttling_burst_limit}" }["GET /open"] == "5 20"
+    condition     = { for s in aws_apigatewayv2_stage.this["$default"].route_settings : s.route_key => "${s.throttling_rate_limit} ${s.throttling_burst_limit}" }["GET /open"] == "5 20"
     error_message = "null turns the limit of an open call off"
   }
 `),
