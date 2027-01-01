@@ -4519,7 +4519,7 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
 ## DD-89 — Schemas are files in one directory, and connections name them
 
 **Decision (the user's, 2027-01-02).** A project can keep a schema for each thing that it sends in `schemas/`, and a connection names it. The design, with all five parts, is
-`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 and 2 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, and using them in an API's document. The others are in the backlog (B50).
+`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 to 3 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, using them in an API's document, and the send function for queues. The others are in the backlog (B50).
 
 **Why.** Each side of a connection described the data by itself: in a Go type, in a schedule's `message`, in a table's `reshape`. When they differed, nobody knew until a message failed.
 
@@ -4552,6 +4552,18 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
   nothing there, and it doesn't say so: a missing `additionalProperties: false` at the top of a file, and anything in a file that a file names. `openapi.sh` puts the project's own file and line in each finding, and refuses a copy that is older than what it is made of.
 - **A document that uses no file is read, published and checked as before.**
 
+**Sending to a queue** (part 3, `internal/kind/queue/sending.go`):
+
+- **Each function has a client of its own for each queue,** in `rdk-managed/lambda/<function>/send/<queue>/`, with a method for each schema that its connection names. So its code can't send a schema that the connection doesn't say. Live updates have
+  one client for all functions, as its channels are the same for each of them.
+- **A connection without schemas gets nothing,** not even the client of SQS in `go.mod`. Its output is as before.
+- **In a function with limits, the client sends with the function's own credentials,** through `lambdalimits`, as a secret is read there. It can send and do nothing else, and doesn't give the credentials away. The credentials of a limit can't reach a queue. To let them
+  would be more in each of their policies, and would narrow nothing: a queue has no part that belongs to one caller.
+- **A queue whose name can't be a Go package gets `queue` after it,** and no error. A new name for a queue that is in use would leave its messages behind.
+- **An error has AWS's code only,** as its text can quote what was sent.
+- **`U+FFFE` and `U+FFFF` are written as escapes.** JSON allows both as they are, and SQS refuses them.
+- **Not there:** several messages in one call, message attributes, and a wait for one message. Nobody needs them yet.
+
 **Not chosen.**
 
 - A kind of definition for a schema: editors and other tools know a plain JSON Schema file.
@@ -4563,7 +4575,8 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
 **Residual risk / still open.**
 
 - **Nothing checks messages.** A required field that is missing comes out empty in Go. The README and the files that rdk makes for a handler say so.
-- **rdk believes what a function or Terraform says that it sends.** Until part 3, a function still sends with AWS's own library, so it can name one schema and send another.
+- **rdk believes what a function or Terraform says that it sends.** A function still has the queue's address, and with AWS's own library it can send anything.
+- **AWS doesn't hold what a function with limits sends to one caller.** The README says so.
 - **A required list that is left `nil` is sent as `null`,** as in an API's answers today. `New` doesn't fill it in.
 - **A change to a schema isn't compared with the last version,** and old messages can wait in a queue.
 - **A second schema on a queue renames the first one's method.** The old file stays, and the code doesn't compile until someone moves it.

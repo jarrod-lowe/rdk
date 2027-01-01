@@ -568,7 +568,7 @@ func (h *Handler) Handle(ctx context.Context, in events.APIGatewayV2HTTPRequest,
   as that is what ends it in the folder's name.
 - **Put a `/`, or another character that no value has, on both sides of a value.** Else the user `1` could reach the files of `12`.
 - **A bucket's `folder` can hold a value, and so can the `rows` of a table**, as [below](#let-each-caller-reach-only-their-own-rows). An `ai-model` that the function connects to is in every limit
-  already, so do not name it. Nor name a `secret`: the function reads it [in another way](#read-it-in-a-function).
+  already, so do not name it. Nor name a `secret`: the function reads it [in another way](#read-it-in-a-function). The same goes for a queue, [with schemas](#send-to-a-queue-from-a-function).
 
 This is for mistakes, and not for code that means harm: the role's credentials are in the same process, though nothing
 gives them to the code. The call that gets the credentials, `sts:GetScopedCredentials`, is recorded in CloudTrail
@@ -1595,7 +1595,7 @@ senders:
   one) or an IAM role (`role`, with its path), in the same account and Region. A name can differ by type of environment. A rule
   that is not named is refused. The role has to exist before you deploy.
 - **A function in the project sends** with `index-mail: [{ profile: send }]` under `connections`. It gets the address in
-  `INDEX_MAIL_QUEUE_URL`, and cannot read or delete messages.
+  `INDEX_MAIL_QUEUE_URL`, and cannot read or delete messages. If the connection names [schemas](#send-to-a-queue-from-a-function), rdk makes the methods that send.
 - **`max_concurrent`, in the connection, is the most copies of the function that the queue runs at once,** 5 if you say nothing.
 - **`messages_per_call`, there too, is 1.** With more, a crash or a timeout repeats all the messages of that call.
 - **Without a connection to a function** a queue only holds messages. It can also connect to event buses, and [get events](#get-events-in-a-queue).
@@ -2588,7 +2588,7 @@ On a connection it is always a list. A schedule's and a table's event have exact
 
 - **What sends has to name a schema that the queue's function takes.** Otherwise `rdk apply` names both. This also holds for an event that reaches the queue over a bus, where the queue's connection to the bus doesn't name the schema again.
 - **If only one side names a schema, nothing is compared,** and nothing warns you.
-- **What `rdk apply` can't see, it can't compare:** what the code of a function sends, what Terraform of your own sends, and what comes from another project or account.
+- **What `rdk apply` can't see, it can't compare:** what the code of a function sends with AWS's own library, what Terraform of your own sends, and what comes from another project or account.
 
 `rdk apply` also compares the data that a definition itself has:
 
@@ -2620,12 +2620,64 @@ order, err := schemas.NewOrderToReview(schemas.OrderToReview{
 })
 ```
 
-- **Call it before you send to a queue.** For live updates and the result of a step, rdk's own code calls it.
+- **rdk's own code calls it** when a function [sends to a queue](#send-to-a-queue-from-a-function) or to live updates, and for the result of a step. Call it yourself in a test, and before you send with AWS's own library.
 - **It returns an error if a fixed value has another value already.** It changes a copy, and adds no optional object that isn't there. It checks nothing else.
 - **A `const` that is `false` or 0 can't be told from one that is not set.** So `false` in a field that is always `true` becomes `true`, with no error. Use a text if that matters.
 - **A `default` is not filled in,** except in a request to an API.
 
 **In a schedule's `message` and a table's `reshape`, rdk fills in the required fixed values too.** So the event above needs only `orderId`, and has `type` all the same. You can write `type` there yourself, if it is the same.
+
+### Send to a queue from a function
+
+If a function's connection to a queue names schemas, rdk makes a client with a method for each. This is `rdk/importer.yaml`, whose function sends to the queue `reviews`:
+
+```yaml
+kind: lambda
+name: importer
+description: Reads orders from a file
+input: { type: File }
+output: { type: Done }
+connections:
+  reviews: [{ profile: send, schemas: [order-to-review] }]
+```
+
+Make the client once, in `New`:
+
+```go
+package importer
+
+import (
+	"context"
+
+	"github.com/aws/aws-sdk-go-v2/config"
+
+	"github.com/acme/notes/rdk-managed/lambda/importer/send/reviews"
+	"github.com/acme/notes/rdk-managed/schemas"
+)
+
+type Handler struct{ reviews *reviews.Client }
+
+func New(ctx context.Context) (*Handler, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	client, err := reviews.NewFromConfig(cfg)
+	return &Handler{client}, err
+}
+
+func (h *Handler) Handle(ctx context.Context, in File) (Done, error) {
+	return Done{}, h.reviews.SendOrderToReview(ctx, schemas.OrderToReview{OrderId: "o-1"})
+}
+```
+
+- **The message goes as the queue's function expects it:** as JSON, with the fixed values, here `type`. Another value in such a field is an error, and nothing is sent. Nothing else is checked.
+- **An error means that the message may not have arrived.** It has nothing of the message in it. AWS's library tries again by itself, and a message can arrive twice.
+- **Each function has clients of its own,** one for each queue, with only the schemas that its connection names.
+- **In a function with [`limits`](#let-each-caller-reach-only-what-is-theirs),** make the client with `reviews.New()`, which takes no `cfg`. It sends with the function's own credentials, as no limit can reach a queue. So AWS doesn't hold what it sends to one caller: take care that the message is about the right one.
+- **The client sends one message at a time,** with no attributes and no wait of its own. The queue's [`delay_policy`](#make-messages-wait-first) holds for it as for any other. rdk has no FIFO queues.
+- **Without `schemas`, there is no client.** The queue's address is in `REVIEWS_QUEUE_URL` in any case, so you can also send with AWS's own library.
+- **If Go can't have the queue's name for a package,** such as `go` or `internal`, the package is in `send/go_queue`, and its name is `goqueue`.
 
 ### Several schemas on one queue
 

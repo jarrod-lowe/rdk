@@ -923,9 +923,9 @@ It is there to find accidents. It is no guarantee against somebody who wants to 
 
 ## B50: Schemas in one place: what is left
 
-Parts 1 and 2 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, and using them in an API's document. Left, in this order, each a pull request of its own:
+Parts 1 to 3 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, using them in an API's document, and sending to queues. Left, in this order. Parts 4 and 5 are each a pull request of their own:
 
-- **Part 3: a send function for queues,** for each schema that a function's connection names, such as `h.work.SendIndexJob(ctx, job)`. Then one live test, which needs the user's approval first.
+- **One live test of parts 1 to 3.** It needs the user's approval first, with a price.
 - **Part 4: `policy/schemas`, and classifying a schema and its fields** (`x-rdk-data-classification`), with the tags in Go. Until then `rdk apply` refuses that keyword. The policy finds a connection that names no schema, also where only the other side does.
 - **Part 5: `external-schemas`,** for those of another repository, through `rdk fetch`.
 
