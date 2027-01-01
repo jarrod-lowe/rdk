@@ -1,0 +1,24 @@
+StartAt: Which
+States:
+  Which:
+    Type: Choice
+    Choices:
+      - Condition: "{% $states.input.event = 'files-erased' %}"
+        Next: Say it is closed
+    Default: Ask for its files
+  Ask for its files:
+    Type: Task
+    x-rdk-connection: news
+    x-rdk-event: erase-files
+    Resource: arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents
+    Arguments:
+      accountId: "{% $states.input.data.accountId %}"
+    End: true
+  Say it is closed:
+    Type: Task
+    x-rdk-connection: news
+    x-rdk-event: account-closed
+    Resource: arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents
+    Arguments: "{% $merge([$states.input.data, { 'because': $states.input.id }]) %}"
+    Output: { closed: "{% $states.input.data.accountId %}", note: done }
+    End: true

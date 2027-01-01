@@ -166,6 +166,11 @@ type Field struct {
 	// StringType setting without Choices may have it, or a ListType of such texts.
 	InLimit bool
 
+	// Placeholders are names that a StringType field may have as ${name}, which rdk fills in for each environment. All
+	// else that Terraform would evaluate is still an error (DD-12). The kind has to keep Terraform from reading
+	// them, as the text is otherwise written as it is.
+	Placeholders []string
+
 	// Planned marks a field that is designed and not built: giving it is a
 	// not-supported-yet error, whatever its value, and no message lists it. The
 	// author who read of it learns that they are early and not mistaken.

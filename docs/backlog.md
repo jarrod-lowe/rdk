@@ -486,18 +486,15 @@ Steps can use the things that a step function connects to, and `extra_permission
 - **Waiting for the end of another step function's job** (`.sync`) with a connection. `.waitForTaskToken` does it, and needs a function that answers.
 - **A `retry_policy` for the connection.** A step can have its own `Retry`.
 
-## B54: Step functions: events, and others who start a job
+## B54: Step functions: what is left
 
-Part 3 of `kind: stepfunction` (DD-80), of the same design. The deploy roles have the permissions already.
-
-- **Event buses,** in both directions: an event starts a job, and a step sends one.
-- **`starters`:** an EventBridge rule or a role outside the project that may start a job, each through a role that rdk makes.
-- The live test has to show whether an event arrives as itself or in a list, and whether a step can send to a bus of AWS's newer kind.
+The three parts of `kind: stepfunction` are built and tested in AWS (DD-80). What the tests did not try is in the [design](superpowers/specs/2027-01-01-stepfunction-design.md#what-part-3s-showed), such as a starter in another account.
 
 In none of the parts:
 
 - **A `Map` that runs each item as a job of its own,** for thousands of items. Its role has to read and stop jobs.
-- **Functions in steps that are in JSONPath.** rdk hands over the input in JSONata.
+- **Functions in steps that are in JSONPath.** rdk hands over the input in JSONata. The same holds for a step that sends an event.
+- **Several events in one step.** A `Map` sends one for each item, and a function can send many.
 - **Stopping the plan that deletes a protected step function,** as the pipeline does for a user pool. The deploy role may not delete it, so the deployment fails.
 - **Versions and aliases,** and moving to new steps bit by bit.
 

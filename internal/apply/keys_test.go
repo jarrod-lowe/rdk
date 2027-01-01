@@ -151,6 +151,28 @@ func TestStepsWithAKeyAndALimitOnRegions(t *testing.T) {
 	}
 }
 
+// A step that sends to a bus with a key needs the use of it, as AWS looks for that in the sender's own leave. A step function
+// that only gets events there needs none: EventBridge calls it with a role that has no use of a key either.
+func TestStepsWithABusWithAKey(t *testing.T) {
+	const steps = "StartAt: A\nStates:\n  A:\n    Type: Task\n    x-rdk-connection: news\n    x-rdk-event: closed\n    Resource: arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents\n    Arguments: { id: x }\n    End: true\n"
+	m := repoOf(t, map[string]string{"go.mod": goModText, "rdk/dev.yaml": devYAML, "rdk/ours.yaml": keyYAML("ours", ""),
+		"rdk/news.yaml":        "kind: event-bus\nname: news\ndescription: d\nencryption_key: ours\n",
+		"rdk/sends.yaml":       "kind: stepfunction\nname: sends\ndescription: d\nsteps: workflows/sends.yaml\nconnections: { news: [ { event: closed } ] }\n",
+		"rdk/gets.yaml":        "kind: stepfunction\nname: gets\ndescription: d\nsteps: workflows/gets.yaml\nconnections: { news: [ { events: [closed] } ] }\n",
+		"workflows/sends.yaml": steps, "workflows/gets.yaml": "StartAt: Done\nStates: { Done: { Type: Succeed } }\n"})
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	modules := modulesOf(t, m)
+	const use = `{"actions":["kms:Decrypt"],"conditions":[{"test":"StringLike","values":["events.*.amazonaws.com"],"variable":"kms:ViaService"}],"effect":"Allow","resources":["${module.news.encryption_key_arn}"]}`
+	if got := toJSON(t, modules["sends"]["policy_statements"]); !strings.Contains(got, use) {
+		t.Errorf("the step that sends may not use the key of the bus: %s", got)
+	}
+	if got := toJSON(t, modules["gets"]); strings.Contains(got, "kms:") || strings.Contains(got, "encryption_key") {
+		t.Errorf("what gets events may use the key: %s", got)
+	}
+}
+
 // The same project with no key has nothing of one.
 func TestAProjectWithNoKeyIsAsItWas(t *testing.T) {
 	files := keyed()

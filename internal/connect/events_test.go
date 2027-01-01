@@ -123,7 +123,7 @@ func TestWhatAQueueAsksOfABus(t *testing.T) {
 		"one name on two buses":       {queue: listening("jobs", eventsFrom("events", 0, nil, "placed"), eventsFrom("other", 0, nil, "joined"))},
 		"nothing sends it":            {listening("jobs", eventsFrom("events", 0, nil, "gone", "place")), diag.CodeEventUnknown, "connections.events[0].events[1]", `"place"`, `did you mean "placed"?`},
 		"it is on another bus":        {listening("jobs", eventsFrom("events", 0, nil, "joined")), diag.CodeEventUnknown, "connections.events[0].events[0]", `"events"`, "gone, placed"},
-		"a bus that nothing sends to": {listening("jobs", eventsFrom("quiet", 0, nil, "placed")), diag.CodeEventUnknown, "connections.quiet[0].events[0]", `"quiet"`, "no table sends anything to quiet"},
+		"a bus that nothing sends to": {listening("jobs", eventsFrom("quiet", 0, nil, "placed")), diag.CodeEventUnknown, "connections.quiet[0].events[0]", `"quiet"`, "nothing sends anything to quiet"},
 		"twice":                       {listening("jobs", eventsFrom("events", 0, nil, "placed"), eventsFrom("events", 1, fields("source", is("shop")), "gone", "placed")), diag.CodeEventTwice, "connections.events[1].events[1]", `"connections.events[0].events"`, "one of them"},
 		"a field that it does not have": {listening("jobs", eventsFrom("events", 0, map[string]any{"who": fields("age", is(1))}, "placed")),
 			diag.CodeEventFieldUnknown, "connections.events[0].filter.who.age", `"orders" in orders.yaml`, "it has name there"},

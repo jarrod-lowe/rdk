@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
+	"github.com/jarrod-lowe/rdk/internal/kind/listening"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 )
 
@@ -88,7 +89,7 @@ func TestTheNamesForEvents(t *testing.T) {
 	var got []string
 	names := map[string]bool{}
 	for _, n := range needs {
-		if entry, ok := strings.CutPrefix(n.Input, eventNames+"/"); ok {
+		if entry, ok := strings.CutPrefix(n.Input, listening.NamesInput+"/"); ok {
 			got = append(got, entry)
 		}
 		if key := n.Namespace + n.Qualifier; names[key] {
@@ -114,11 +115,11 @@ func TestTheNamesForEvents(t *testing.T) {
 
 func TestWhatIsWrongWithAQueuesEntriesTogether(t *testing.T) {
 	var many []emit.Connected
-	for i := range maxHeard + 1 {
+	for i := range listening.MaxEntries + 1 {
 		many = append(many, from("events", i, nil, fmt.Sprint("e", i)))
 	}
 	policy := func(name string) map[string]any { return map[string]any{"alarm_policy": name} }
-	if got := New().CheckReceived(reviews(append([]emit.Connected{from("a", 0, policy("x"), "e"), from("b", 0, policy("x"), "e")}, many[:maxHeard-2]...)...), nil, nil); len(got) > 0 {
+	if got := New().CheckReceived(reviews(append([]emit.Connected{from("a", 0, policy("x"), "e"), from("b", 0, policy("x"), "e")}, many[:listening.MaxEntries-2]...)...), nil, nil); len(got) > 0 {
 		t.Errorf("%+v", got)
 	}
 	for name, c := range map[string]struct {

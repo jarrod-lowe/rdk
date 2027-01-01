@@ -213,6 +213,45 @@ States:
 	}
 }
 
+// A step that sends an event says which, and its output is the caller's to make: AWS can answer that it took none.
+func TestAStepThatSendsAnEvent(t *testing.T) {
+	m, wrong := Parse([]byte(`QueryLanguage: JSONPath
+StartAt: Tell
+States:
+  Tell:
+    Type: Task
+    QueryLanguage: JSONata
+    x-rdk-connection: news
+    x-rdk-event: account-closed
+    Resource: arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents
+    Arguments: { account: "{% $states.input.id %}" }
+    Output: "{% $states.input %}"
+    Next: Again
+  Again: { Type: Task, QueryLanguage: JSONata, x-rdk-connection: news, Resource: "arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents", Arguments: "{% $states.input %}", Next: Old }
+  Old: { Type: Task, x-rdk-connection: news, Resource: "arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents", Parameters: { a: b }, Next: Theirs }
+  Theirs: { Type: Task, QueryLanguage: JSONata, Resource: "arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents", Arguments: { Entries: [] }, End: true }
+`), "steps.yaml", "a", false)
+	if len(wrong) > 0 || len(m.Directs) != 4 {
+		t.Fatalf("%+v, %+v", m, wrong)
+	}
+	if d := m.Directs[0]; d.Event != "account-closed" || d.EventAt != (Spot{8, "States.Tell.x-rdk-event"}) || d.Expression || d.JSONPath {
+		t.Errorf("%+v", d)
+	}
+	if d := m.Directs[1]; d.Event != "" || !d.Expression || !m.Directs[2].JSONPath {
+		t.Errorf("%+v", d)
+	}
+	states := m.Definition["States"].(map[string]any)
+	for name, want := range map[string]any{"Tell": Output{"Tell", "{% $states.input %}", true}, "Again": Output{Step: "Again"}, "Old": nil, "Theirs": nil} {
+		step := states[name].(map[string]any)
+		if got := step["Output"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if _, there := step["x-rdk-event"]; there {
+			t.Errorf("%s: AWS gets rdk's word", name)
+		}
+	}
+}
+
 // Such a step can be in AWS's older language too, where the token and an expression are written otherwise.
 func TestAStepThatCallsNoFunctionInJSONPath(t *testing.T) {
 	m, wrong := Parse([]byte(`{"QueryLanguage": "JSONPath", "StartAt": "A", "States": {
@@ -307,6 +346,11 @@ func TestWhatIsWrongWithSteps(t *testing.T) {
 		{"a role of its own", task(", Credentials: { RoleArn: x }"), RuleNotYet, 3, "States.A.Credentials", "no other"},
 		{"no limit", task(", Resource: arn:aws:states:::lambda:invoke.waitForTaskToken"), RuleWait, 3, "States.A.TimeoutSeconds", "no limit"},
 		{"a silence longer than the limit", task(", TimeoutSeconds: 60, HeartbeatSeconds: 60"), RuleWait, 3, "States.A.HeartbeatSeconds", "less than"},
+		{"an event for a table", one("Type: Task, x-rdk-connection: main, x-rdk-event: e, Resource: " + put + ", Arguments: { TableName: a }, End: true"), RuleAction, 3, "States.A.x-rdk-event", "only for a step that sends"},
+		{"an event for no bus", one("Type: Task, x-rdk-event: e, Resource: arn:aws:states:::" + SendEvent + ", Arguments: { Entries: [] }, End: true"), RuleAction, 3, "States.A.x-rdk-event", "only for a step that sends"},
+		{"an event for a function", task(", x-rdk-event: e"), RuleFunction, 3, "States.A.x-rdk-event", "only for a step that sends"},
+		{"an event for no task", one("Type: Pass, x-rdk-event: e, End: true"), RuleFunction, 3, "States.A.x-rdk-event", "no meaning"},
+		{"an event by an expression", one("Type: Task, x-rdk-connection: news, x-rdk-event: '{% $states.input.e %}', Resource: arn:aws:states:::" + SendEvent + ", Arguments: { a: 1 }, End: true"), RuleAction, 3, "States.A.x-rdk-event", "name of an event"},
 		{"a result without its payload", task(`, Output: { n: "{% $states.result.count %}" }`), RuleFunction, 3, "States.A.Output", "Payload"},
 	} {
 		_, wrong := Parse([]byte(tt.steps), "steps.yaml", "a", false)

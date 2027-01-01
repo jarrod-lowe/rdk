@@ -70,7 +70,7 @@ type Call struct {
 // Machine is what a file says.
 type Machine struct {
 	// Definition is for AWS. Its values are those of encoding/json with UseNumber, but for a FunctionARN, an
-	// Integration, a Retries, a DirectRetries and an Arguments, which the caller has to fill in.
+	// Integration, a Retries, a DirectRetries, an Arguments and an Output, which the caller has to fill in.
 	Definition map[string]any
 	// Calls are the steps that call functions, and Directs those that use something else of AWS, in the file's order.
 	Calls   []Call
@@ -100,6 +100,7 @@ const (
 	inputWord      = "x-rdk-input"
 	outputWord     = "x-rdk-output"
 	connectionWord = "x-rdk-connection"
+	eventWord      = "x-rdk-event"
 	ourWords       = "x-rdk-"
 
 	invoke = "lambda:invoke"
@@ -317,7 +318,7 @@ func (r *reader) elsewhere(name string) bool { _, there := r.names[name]; return
 // unknown reports a field that AWS does not have there.
 func (r *reader) unknown(at place, key, where string, fields map[string]check) {
 	if strings.HasPrefix(key, ourWords) {
-		r.wrong(RuleFunction, at, fmt.Sprintf("%s has no meaning here", key), "rdk's words are "+functionWord+", "+connectionWord+", "+inputWord+" and "+outputWord+", and all belong to a step with Type: Task")
+		r.wrong(RuleFunction, at, fmt.Sprintf("%s has no meaning here", key), "rdk's words are "+functionWord+", "+connectionWord+", "+eventWord+", "+inputWord+" and "+outputWord+", and all belong to a step with Type: Task")
 		return
 	}
 	hint := "it can have " + strings.Join(sortedKeys(fields), ", ")

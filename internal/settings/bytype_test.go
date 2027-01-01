@@ -346,7 +346,12 @@ func TestKindsWithItemsByType(t *testing.T) {
 			if f.Type == schema.ListType && f.Item.Type == schema.ObjectType && f.Item.Fields[0].ByType {
 				lists++ // the rest are too, or none is: a test of parse checks
 				entry := map[string]any{f.Item.Fields[0].Name: "${a reference}"}
-				inputs, err := k.(kind.Module).ModuleCall(map[string]any{"name": "x", "description": "x", f.Name: map[string]any{"0": entry}})
+				attrs := map[string]any{"name": "x", "description": "x"}
+				if reader, ok := k.(kind.DocumentReader); ok {
+					attrs, _ = reader.WithDocument(attrs, []byte("StartAt: A\nStates: { A: { Type: Succeed } }"))
+				}
+				attrs[f.Name] = map[string]any{"0": entry}
+				inputs, err := k.(kind.Module).ModuleCall(attrs)
 				if diff := cmp.Diff(map[string]any{"0": entry}, inputs[f.Name]); err != nil || diff != "" {
 					t.Errorf("%s: %s: %v %s", k.Name(), f.Name, err, diff)
 				}

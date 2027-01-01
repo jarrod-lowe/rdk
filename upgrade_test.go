@@ -53,6 +53,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"stepfunction":             "the kinds `stepfunction` and `policy/stepfunction` are new",
 	"stepfunction-extra":       "the kind `stepfunction` is new, and so are its `extra_permissions`",
 	"stepfunction-connections": "the kind `stepfunction` is new, and so are its connections to anything but a function",
+	"stepfunction-events":      "the kind `stepfunction` is new, and so are its connections to event buses and its `starters`",
 	"queue-events":             "the kinds `event-bus` and `policy/event-bus` are new, and so is a connection of a table or of a queue to a bus",
 	"secret":                   "the kind `secret` is new",
 	"shared-policies":          "the kind `external-policies` is new",

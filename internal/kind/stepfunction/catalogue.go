@@ -1,9 +1,11 @@
 package stepfunction
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/listening"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -51,6 +53,19 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	}
 	if len(uses) > 0 {
 		out = append(out, schema.Fact{Name: "Uses without a function", Value: strings.Join(uses, ", "), Code: true})
+	}
+	if heard := listening.Heard(attrs); len(heard) > 0 {
+		out = append(out, schema.Fact{Name: "Starts a job for", Value: listening.Text(heard)})
+	}
+	var sends []string
+	for _, s := range (Kind{}).SentEvents(attrs) {
+		sends = append(sends, s.Name+" to "+s.Bus)
+	}
+	if len(sends) > 0 {
+		out = append(out, schema.Fact{Name: "Sends", Value: strings.Join(sends, ", ")})
+	}
+	if n := len(StartersOf(attrs)); n > 0 {
+		out = append(out, schema.Fact{Name: "Started from outside the project by", Value: fmt.Sprintf("%d: see \"What starts jobs from outside the project\"", n)})
 	}
 	var extra []string
 	for _, s := range extraOf(attrs) {

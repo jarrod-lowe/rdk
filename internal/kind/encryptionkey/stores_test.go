@@ -84,7 +84,7 @@ func TestWhatAConnectionGetsOfTheKey(t *testing.T) {
 		"to write rows":          {dynamodbtable.New(), map[string]any{"profile": "read-write"}, nil, read, "dynamodb"},
 		"to send a message":      {queue.New(), map[string]any{"profile": "send"}, nil, write, "sqs"},
 		"to send an event":       {eventbus.New(), map[string]any{}, nil, read, "events"},
-		"a queue, which listens": {eventbus.New(), map[string]any{}, []offer.Capability{offer.GetsEvents}, "", ""},
+		"a queue, which listens": {eventbus.New(), map[string]any{"events": []any{"closed"}}, []offer.Capability{offer.GetsEvents}, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			effects := func(attrs map[string]any) (out []offer.Rendered) {

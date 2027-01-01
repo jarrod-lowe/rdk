@@ -727,7 +727,20 @@ func checkString(file string, f schema.Field, v any) error {
 		// them, so a value carrying either would be evaluated, not
 		// kept as text. Terraform's own "$${" escape is rejected too:
 		// accepting it would make authors learn the target's quoting.
-		if strings.Contains(s, "${") || strings.Contains(s, "%{") {
+		rest := s
+		for _, name := range f.Placeholders {
+			rest = strings.ReplaceAll(rest, "${"+name+"}", "")
+		}
+		if len(f.Placeholders) > 0 && strings.Contains(rest, "${") {
+			return diag.New(diag.Diagnostic{
+				Code:    diag.CodeTemplateSyntax,
+				File:    file,
+				Field:   f.Name,
+				Summary: fmt.Sprintf("field %q has a placeholder that rdk does not fill in there: %q", f.Name, s),
+				Hint:    "it can have ${" + strings.Join(f.Placeholders, "}, ${") + "}",
+			})
+		}
+		if strings.Contains(rest, "${") || strings.Contains(rest, "%{") {
 			return diag.New(diag.Diagnostic{
 				Code:    diag.CodeTemplateSyntax,
 				File:    file,

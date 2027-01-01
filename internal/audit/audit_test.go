@@ -315,7 +315,6 @@ func TestACommentInAnAPIDocument(t *testing.T) {
 func TestTheWarningsOfAnApplyAreThere(t *testing.T) {
 	files := with(nil)
 	files["rdk/deployments/github.com/acme-org/demo.yaml"] = strings.Replace(files["rdk/deployments/github.com/acme-org/demo.yaml"], "reviewers: [acme-org/ops], ", "", 1)
-	files["rdk/notes.txt"] = "a note"
 	r := report(t, files)
 	if !slices.ContainsFunc(r.Warnings, func(w Warning) bool { return w.Code == "production-unreviewed" && w.Text != "" }) {
 		t.Errorf("no warning about reviewers: %+v", r.Warnings)
