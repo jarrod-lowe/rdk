@@ -980,7 +980,6 @@ The making of Go types and the library that checks requests, which exist for Ope
 - **Which fields traces may have** ([B12](#b12-a-schema-for-traces-across-a-repository)).
 - **A limit on the history of a standard step function.** AWS keeps it for 90 days, and it can hold what each step got and gave. rdk compares that with no limit, and says so in the README only. It is the same gap as the one that
   `maximum_trace_retention_days` closed for traces.
-- **The log of `scheduled-tests`.** It is always kept for 30 days and follows no policy, as the design left it out. Where a classification allows fewer, that is a finding, and only an exception or another classification helps.
 
 ## B57: A second permissions boundary
 

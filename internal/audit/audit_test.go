@@ -223,9 +223,9 @@ func TestBypasses(t *testing.T) {
 // Those that the golden projects have: they need more files.
 func TestBypassesOfGoldenProjects(t *testing.T) {
 	for name, want := range map[string][]string{
-		"open-call":           {"open-call core api/openapi.yaml An app needs this before anyone can log in", "open-call core api/openapi.yaml An app can break before anyone has logged in"},
-		"typescript":          {"new-package web rdk/web.yaml Fixes a security hole"},
-		"stepfunction-extra":  {ownPermissions},
+		"open-call":          {"open-call core api/openapi.yaml An app needs this before anyone can log in", "open-call core api/openapi.yaml An app can break before anyone has logged in"},
+		"typescript":         {"new-package web rdk/web.yaml Fixes a security hole"},
+		"stepfunction-extra": {ownPermissions},
 		"data-classification": {policy.FindingLowered + "  rdk/our-levels.yaml <null>", policy.FindingException + " scratch rdk/our-levels.yaml Only made-up", schema.ClassificationLowered + " core api/openapi.yaml Only the IDs",
 			schema.ClassificationLowered + " count rdk/count.yaml Only the numbers are logged"},
 	} {

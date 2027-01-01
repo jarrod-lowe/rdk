@@ -4555,5 +4555,5 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **rdk does not look at what the code logs.** A lower classification is as good as the check of whoever wrote the reason.
 - **Lambda also filters other loggers** that write JSON with a `level`, and an alarm on a line below the level goes quiet. rdk sees neither.
 - **What Go's `log` package writes counts as `info`,** so nobody sees it at `warn` or above. That includes `log.Fatal`.
-- **The log of `scheduled-tests`** is always kept for 30 days, and nothing limits the 90 days for which AWS keeps the history of a standard step function.
+- **Nothing limits the history of a standard step function,** which AWS keeps for 90 days.
 - A key of the project's own for logs is part 2, in the [backlog](backlog.md#b52-settings-for-logs-and-traces-what-is-left).

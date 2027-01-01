@@ -377,11 +377,12 @@ connections:
 | `http-api` | Yes, [the log of its requests](#floods-and-the-log) | No: it has one line for each call | No: AWS has none for this sort of API |
 | `stepfunction` of the type `express` | Yes | No: it has errors only | No |
 | `stepfunction` of the type `standard` | No: AWS keeps the history of each job, for 90 days | No | No |
+| `scheduled-tests` | Yes, what the tests print | No: it is text with no levels, and all of it is kept | No |
 | `dynamodb-table` that sends events | Yes, that of rdk's function which sends them | No: it is always `info` | No |
 
 Anywhere else, `$logs` and `$traces` are errors. A default is for all kinds, so its level is no error where there are none.
-rdk's function for [the numbers of CDNs](#change-when-they-go-off) has no definition, and follows the default `keep_days`. The log of
-`scheduled-tests` is always kept for 30 days. Your own Terraform looks after its own logs.
+rdk's function for [the numbers of CDNs](#change-when-they-go-off) has no definition, and follows the default `keep_days`. Your own Terraform
+looks after its own logs.
 
 Know this before you raise `lowest_level`:
 
@@ -3087,7 +3088,7 @@ connections:
 It can also [open a website](#open-a-site-all-the-time). They are Go tests like [those after a deployment](#test-what-was-deployed), with the same connections, [logins](#let-the-tests-log-in) and package. `rdk apply` writes a file for each call, once, to `scheduled-tests/all-day/`.
 What differs:
 
-- **A function in AWS runs them, and not the pipeline.** They stop no deployment. Their output is in the function's log for 30 days.
+- **A function in AWS runs them, and not the pipeline.** They stop no deployment. Their output is in the function's log, for 30 days unless [a policy](#logs-and-traces) says otherwise.
 - **They run every 5 minutes in production and every hour elsewhere.** With a test login it is every hour everywhere, as each login costs money.
 - **The alarm goes off when two runs in a row fail,** and is over when a run passes. If the tests don't run at all, you get a message that says `INSUFFICIENT_DATA`. It can come long after they stopped: with runs every 5 minutes it took about 40 minutes.
 - **In a new environment the alarm waits** until there were as many runs as it takes to go off. So the first run may fail, as when a permission or a route is too new, and sends nothing.

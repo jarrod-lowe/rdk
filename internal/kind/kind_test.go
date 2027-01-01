@@ -381,7 +381,7 @@ func TestTheDefaultPolicyForLogsAndTracesIsTheModules(t *testing.T) {
 		has := r.Records(map[string]any{})
 		check(k.Name(), r.ModuleFS(), has.Levels, has.Traces)
 	}
-	if recorders != 4 {
+	if recorders != 5 {
 		t.Errorf("%d kinds have logs", recorders)
 	}
 	for _, h := range HelpersOf(All()) {

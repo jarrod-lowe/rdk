@@ -849,8 +849,8 @@ test login every 1 hour everywhere. "Settings from policies" has what is differe
   as long as so many take. It is over as soon as one passes.
 - **INSUFFICIENT_DATA** in place of an alarm means that the tests do not run at all, so nothing says whether all is
   well. That is a message too. A new alarm has that state until the first run.
-- **The function's log has what the tests print,** for 30 days. rdk's own code prints no token and no secret there, so
-  print none either.
+- **The function's log has what the tests print,** for as long as `$logs.keep_days` says. rdk's own code
+  prints no token and no secret there, so print none either.
 - **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for
   a call that can change something is skipped until you say what it sends, and always in production.
 - **The first test of a site** asks for the front page, as anybody can, and wants the status 200 and a web page. It
@@ -918,6 +918,7 @@ Connects to:
 - core (http-api)
   - Settings: `calls: ["countNotes"]`
   - Receives: `RDK_API_CORE_URL`
+- `$logs`: the default policy
 
 ### logins (scheduled-tests)
 
@@ -929,6 +930,7 @@ Connects to:
 - people (user-pool)
   - Settings: `test_login: tester`
   - Receives: `RDK_API_PEOPLE_TEST_LOGIN_TESTER`
+- `$logs`: the default policy
 
 ### notes (lambda)
 

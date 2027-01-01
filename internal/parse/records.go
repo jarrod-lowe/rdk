@@ -21,7 +21,7 @@ type Recording struct {
 
 // whatRecords is what has each of the two, for a message. A test over the registry compares it with the kinds.
 var whatRecords = map[string]string{
-	schema.LogsName:   "a lambda, an http-api, a stepfunction of the type express, and a dynamodb-table that sends events",
+	schema.LogsName:   "a lambda, an http-api, a scheduled-tests, a stepfunction of the type express, and a dynamodb-table that sends events",
 	schema.TracesName: "only a lambda",
 }
 

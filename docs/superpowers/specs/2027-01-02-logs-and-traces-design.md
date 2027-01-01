@@ -65,6 +65,7 @@ connections:
 | `http-api` | Yes, its access log | No: one line for each call | No: AWS has no traces for this sort of API |
 | `stepfunction`, express | Yes | No: it records errors only | No |
 | `stepfunction`, standard | No: AWS keeps its history instead |  | No |
+| `scheduled-tests` | Yes, what the tests print | No: it is text with no levels, and all of it is kept | No |
 | `dynamodb-table` that sends events | Yes, of rdk's function that sends them | No: always `info` | No ([B56](../../backlog.md)) |
 
 - **Anything else is refused.** `$logs` on a bucket, or `$traces` on an API, is an error that says which kinds have one.
@@ -192,7 +193,7 @@ Read on 1 January 2027. None of it was tried in an account.
 
 ## What the build added to this
 
-- **The log of `scheduled-tests`** isn't in the table above. It stays at 30 days, `$logs` is refused there, and B52 has it.
+- **The log of `scheduled-tests`** was not in the approved table, as it had been missed. It follows the same rules (the user's: how long logs are kept is for everything that has logs), and is in the table now.
 - **Every function gets a third variable of rdk's,** `RDK_RECORD_TRACES`, which takes 22 of the 4,096 bytes for variables. It is there in every environment, whatever the policy says (DD-9).
 - **Every function's role gets a policy called `traces`.** It allows what the role could do already, or denies `xray:Put*`.
 - **What Go's `log` package writes counts as `info`,** as it has no level. So it isn't written at `warn` or above, and that includes the last words of `log.Fatal`.

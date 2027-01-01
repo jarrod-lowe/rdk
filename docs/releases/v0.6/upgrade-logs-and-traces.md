@@ -2,7 +2,7 @@
 
   A new kind, `policy/logs`, has named entries with `keep_days`, and a default by type of environment. A definition that differs names an entry under `connections`: `$logs: [{ log_policy: brief }]`. Write the same number of days as before, as a lower one deletes the older lines. Functions and APIs now share one default, so if yours had different ones, make two entries and have your APIs name theirs.
 
-  **The default now holds for every log that a definition makes.** So `express` step functions, tables that send events, and rdk's function for the numbers of CDNs follow it too, where they always kept 30 days. If yours is shorter, the next deployment deletes their older lines. The plan in the pull request warns of that.
+  **The default now holds for every log that a definition makes.** So `express` step functions, tables that send events, `scheduled-tests` and rdk's function for the numbers of CDNs follow it too, where they always kept 30 days. If yours is shorter, the next deployment deletes their older lines. The plan in the pull request warns of that.
 
   **You can choose what is logged.** `lowest_level` in the same entry is `debug`, `info`, `warn` or `error`, for functions. Without it a function logs from `info` up, as before. If you raise it, an alarm of your own on a line below that level goes quiet.
 

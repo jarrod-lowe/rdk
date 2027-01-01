@@ -37,17 +37,17 @@ func TestMistakesInLogsAndTraces(t *testing.T) {
 	for name, tc := range map[string]struct {
 		text, conns, code, field, says, hint string
 	}{
-		"not a list":                         {aFunction, "$logs: { log_policy: brief }", diag.CodeBadConnections, "$logs", "a list with one mapping", "$logs: [ { log_policy: brief } ]"},
-		"no entry":                           {aFunction, "$logs: []", diag.CodeConnectionEmpty, "$logs", "no entries", "default policy"},
-		"two entries":                        {aFunction, "$traces: [ { trace_policy: a }, { trace_policy: b } ]", diag.CodeConnectionMultiple, "$traces", "2 entries", "$traces: [ { trace_policy: never } ]"},
-		"an empty entry":                     {aFunction, "$traces: [ {} ]", diag.CodeMissingField, "$traces", "says nothing", "trace_policy"},
-		"the other's field":                  {aFunction, "$logs: [ { trace_policy: never } ]", diag.CodeUnknownField, "$logs[0].trace_policy", "unknown field", "log_policy, data_classification"},
-		"not a name":                         {aFunction, "$logs: [ { log_policy: 7 } ]", "", "$logs[0].log_policy", "", ""},
-		"a statement's field":                {aFunction, "$logs: [ { data_clasification: internal } ]", diag.CodeUnknownField, "$logs[0].data_clasification", "did you mean", ""},
-		"a key, in part 2":                   {aFunction, "$logs: [ { log_policy: brief, encryption_key: ours } ]", diag.CodeUnknownField, "$logs[0].encryption_key", "unknown field", ""},
-		"a bucket":                           {bucket, "$logs: [ { log_policy: brief } ]", diag.CodeBadConnections, "$logs", `the kind "s3-bucket"`, "a lambda, an http-api, a stepfunction of the type express, and a dynamodb-table that sends events"},
-		"a bucket's traces":                  {bucket, "$traces: [ { trace_policy: never } ]", diag.CodeBadConnections, "$traces", `the kind "s3-bucket"`, "only a lambda"},
-		"what has a log that nobody chooses": {"kind: scheduled-tests\nname: health\ndescription: d\n", "$logs: [ { log_policy: brief } ]", diag.CodeBadConnections, "$logs", `the kind "scheduled-tests"`, ""},
+		"not a list":                     {aFunction, "$logs: { log_policy: brief }", diag.CodeBadConnections, "$logs", "a list with one mapping", "$logs: [ { log_policy: brief } ]"},
+		"no entry":                       {aFunction, "$logs: []", diag.CodeConnectionEmpty, "$logs", "no entries", "default policy"},
+		"two entries":                    {aFunction, "$traces: [ { trace_policy: a }, { trace_policy: b } ]", diag.CodeConnectionMultiple, "$traces", "2 entries", "$traces: [ { trace_policy: never } ]"},
+		"an empty entry":                 {aFunction, "$traces: [ {} ]", diag.CodeMissingField, "$traces", "says nothing", "trace_policy"},
+		"the other's field":              {aFunction, "$logs: [ { trace_policy: never } ]", diag.CodeUnknownField, "$logs[0].trace_policy", "unknown field", "log_policy, data_classification"},
+		"not a name":                     {aFunction, "$logs: [ { log_policy: 7 } ]", "", "$logs[0].log_policy", "", ""},
+		"a statement's field":            {aFunction, "$logs: [ { data_clasification: internal } ]", diag.CodeUnknownField, "$logs[0].data_clasification", "did you mean", ""},
+		"a key, in part 2":               {aFunction, "$logs: [ { log_policy: brief, encryption_key: ours } ]", diag.CodeUnknownField, "$logs[0].encryption_key", "unknown field", ""},
+		"a bucket":                       {bucket, "$logs: [ { log_policy: brief } ]", diag.CodeBadConnections, "$logs", `the kind "s3-bucket"`, "a lambda, an http-api, a scheduled-tests, a stepfunction of the type express, and a dynamodb-table that sends events"},
+		"a bucket's traces":              {bucket, "$traces: [ { trace_policy: never } ]", diag.CodeBadConnections, "$traces", `the kind "s3-bucket"`, "only a lambda"},
+		"tests before a deployment ends": {"kind: deploy-tests\nname: smoke\ndescription: d\n", "$logs: [ { log_policy: brief } ]", diag.CodeBadConnections, "$logs", `the kind "deploy-tests"`, "a scheduled-tests"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Text("x.yaml", []byte(tc.text+"connections:\n  "+tc.conns+"\n"))

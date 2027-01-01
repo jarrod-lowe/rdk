@@ -277,6 +277,25 @@ rdk adds this function by itself. It reads the numbers of the project's CDNs for
   - log group for errors: `/demo/prod/totals`
   - alarm for failed jobs: `demo-prod-totals-failed`
 
+### watch
+
+- dev
+  - function: `demo-dev-watch`
+  - tests' role: `demo-dev-watch`
+  - log group: `/demo/dev/watch`
+  - schedule group: `demo-dev-watch`
+  - schedule: `demo-dev-watch`
+  - scheduler role: `demo-dev-watch-scheduler`
+  - alarm for failed runs: `demo-dev-watch-failures`
+- prod
+  - function: `demo-prod-watch`
+  - tests' role: `demo-prod-watch`
+  - log group: `/demo/prod/watch`
+  - schedule group: `demo-prod-watch`
+  - schedule: `demo-prod-watch`
+  - scheduler role: `demo-prod-watch-scheduler`
+  - alarm for failed runs: `demo-prod-watch-failures`
+
 ## Settings from policies
 
 A policy in `rdk/` says what a size, or another name that a definition asks for,
@@ -295,6 +314,8 @@ value in a definition comes before a default.
 - `tidy`: `$logs.lowest_level` is debug in `dev`, info in `prod` (log `normal`, from `rdk/our-logs.yaml`, by a default)
 - `tidy`: `$traces.record` is true in every environment (trace `always`, from `rdk/our-traces.yaml`, by a default)
 - `totals`: `$logs.keep_days` is 7 in `dev`, 30 in `prod` (log `brief`, from `rdk/our-logs.yaml`)
+- `watch`: `schedule.every` is 1 hour in `dev`, 5 minutes in `prod` (rdk's default)
+- `watch`: `$logs.keep_days` is 7 in `dev`, 30 in `prod` (log `brief`, from `rdk/our-logs.yaml`)
 
 ## Data classifications
 
@@ -342,6 +363,7 @@ What each definition says that it is prepared to handle, and where that is:
 - `site-files` (s3-bucket): `public`, in the environment's Region
 - `tidy` (lambda): `protected`, in the environment's Region
 - `totals` (stepfunction): `protected`, in the environment's Region
+- `watch` (scheduled-tests): `protected`, in the environment's Region
 
 These functions and step functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
 their own. Their role denies the rest, also where code asks for it by mistake. It lets a few services through, wherever
@@ -351,12 +373,14 @@ as `us-east-1` and are no place for data. Calls to the open internet are not sto
 - `import-notes`: `ap-southeast-2`
 - `tidy`: `ap-southeast-2`
 - `totals`: `ap-southeast-2`
+- `watch`: `ap-southeast-2`
 
 What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:
 
 - Between `notes` and `changes`: `internal`, lowered from `protected`. Reason: Only the ID of the note
 - What `tidy` logs: `internal`, lowered from `protected`. Reason: Only the IDs and sizes of notes are logged
 - The traces of `tidy`: `internal`, lowered from `protected`. Reason: The traces have the times of calls only
+- What `watch` logs: `internal`, lowered from `protected`. Reason: The tests print only which page did not open
 
 ## Alarms
 
@@ -419,6 +443,7 @@ When each goes off:
 - `site`: `alarm.errors` is 5 in every environment (rdk's default)
 - `tidy`: `alarm.errors` is 1 in every environment (rdk's default)
 - `totals`: `alarm.failed` is 1 in every environment (rdk's default)
+- `watch`: `alarm.failures_in_a_row` is 2 in every environment (rdk's default)
 
 ## Events of tables
 
@@ -892,7 +917,39 @@ deploy again. Its address is then gone for good.
 - Description: The pages about the app, for everyone
 - Bucket: `site-files`
 - A path that is not a file: a 404
-- Connected from: nothing
+- Connected from: `watch`
+
+## Tests that run all the time
+
+AWS runs these tests all the time, in every environment: a schedule starts a function, which runs the
+tests of one definition once. The pipeline builds and checks them like your other code, but it does not run
+them, and no deployment waits for them.
+
+The default policy runs them every 5 minutes in production and every 1 hour elsewhere, and tests that connect to a
+test login every 1 hour everywhere. "Settings from policies" has what is different here, if anything is.
+
+- **A run fails** if a test fails or the tests do not get to their end, if there are no tests, or if all of them were
+  skipped. Only in production may all be skipped. A run that fails is not tried again: the next one is soon.
+- **The alarm goes off** when enough runs in a row failed (`alarm.failures_in_a_row`), which is when none passed for
+  as long as so many take. It is over as soon as one passes.
+- **INSUFFICIENT_DATA** in place of an alarm means that the tests do not run at all, so nothing says whether all is
+  well. That is a message too. A new alarm has that state until the first run.
+- **The function's log has what the tests print,** for as long as `$logs.keep_days` says. rdk's own code
+  prints no token and no secret there, so print none either.
+- **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for
+  a call that can change something is skipped until you say what it sends, and always in production.
+- **The first test of a site** asks for the front page, as anybody can, and wants the status 200 and a web page. It
+  is no browser, and follows no redirect. For a new site it fails until something is published there.
+- **Only the files of a `testdata` directory** beside the tests go to AWS with them. A test can read no others.
+
+To run the tests at once, start the function in AWS's Lambda console with any test event. To stop them, disable the
+schedule in the EventBridge Scheduler console. The next deployment switches it on again.
+
+### watch Tests
+
+- Description: Checks all the time that the pages about the app are there
+- Files: `scheduled-tests/watch/`
+- Longest run: 2 minutes
 
 ## Step functions
 
@@ -957,6 +1014,10 @@ Connects to:
 
 - site-files (s3-bucket)
 
+Connected from:
+
+- watch (scheduled-tests)
+
 Values used by:
 
 - site-files (s3-bucket): `arn`, to let that CDN, and no other, read the files
@@ -986,3 +1047,12 @@ Connects to:
 
 - import-notes (lambda)
 - `$logs`: the policy `brief`
+
+### watch (scheduled-tests)
+
+Connects to:
+
+- site (cdn)
+  - Receives: `RDK_SITE_SITE_URL`
+- `$logs`: the policy `brief`
+  - Data: `internal`

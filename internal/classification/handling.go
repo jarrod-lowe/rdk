@@ -354,9 +354,6 @@ func (h *handler) logs(c Class) {
 		}
 		hint := fmt.Sprintf("name an entry of a %s whose %s is %d or less, with %s under %s in its connections, or change what the policy says. If it logs only what has a lower classification, say so there instead. ",
 			policy.Logs, schema.KeepDays, longest, policy.LogField().Name, schema.LogsName)
-		if k.log.Field == "" {
-			hint = "there is no setting for it. If this log may be kept that long, change " + policy.MaximumLogsField + " of " + c.Name + ". "
-		}
 		h.report(h.levelOf(policy.LogsKeptTooLong, h.r.Name, h.r.Kind), diag.Diagnostic{Code: diag.CodeLogsKeptTooLong, At: h.logsAt.Line, Field: h.logsAt.Field,
 			Summary: fmt.Sprintf("%s, whose logs may be kept for %s at most (%s), and %s is kept for %s%s%s", h.is(c), days(c.MaximumLogDays), c.File, k.log.Name, days(k.log.Days), h.where(by[k], false), says),
 			Hint:    hint + h.anException(policy.LogsKeptTooLong, "")})
