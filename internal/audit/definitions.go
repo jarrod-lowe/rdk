@@ -285,7 +285,8 @@ func lookup(doc map[string]any, at []string) (any, bool) {
 // it, for what rdk keeps in a form of its own.
 func plain(v, written any, typ string) any {
 	switch v := v.(type) {
-	case nil, bool, string, int, []string, []any:
+	case nil, bool, string, []string, []any,
+		int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number:
 		return v
 	case schema.ByType:
 		is, _ := v.In(typ)
@@ -316,6 +317,9 @@ func plain(v, written any, typ string) any {
 			out[i] = plain(inner, w, typ)
 		}
 		return out
+	}
+	if written == nil {
+		return v // rather than lose it
 	}
 	return written // such as a list of perm.Statement
 }

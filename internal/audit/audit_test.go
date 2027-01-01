@@ -329,6 +329,13 @@ func TestTheReasonInAnAPIDocumentCanBeAboveTheKey(t *testing.T) {
 	}
 }
 
+func TestAConnectionsMessageIsThereWhole(t *testing.T) {
+	message := map[string]any{"ratio": 1.5, "big": uint64(1 << 40), "below": int64(-3), "list": []any{2.5, nil, "a"}, "in": map[string]any{"deep": 0.25}}
+	if got := plain(map[string]any{"message": message}, nil, ""); !reflect.DeepEqual(got, map[string]any{"message": message}) {
+		t.Errorf("got %#v", got)
+	}
+}
+
 func TestTheWarningsOfAnApplyAreThere(t *testing.T) {
 	files := with(nil)
 	files["rdk/deployments/github.com/acme-org/demo.yaml"] = strings.Replace(files["rdk/deployments/github.com/acme-org/demo.yaml"], "reviewers: [acme-org/ops], ", "", 1)
