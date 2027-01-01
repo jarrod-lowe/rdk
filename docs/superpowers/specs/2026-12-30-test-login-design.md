@@ -54,7 +54,7 @@ AWS gives the value of an added one once. [It shows only the first, until that i
 | When | What happens | Who has a secret that works |
 | --- | --- | --- |
 | The first deployment | Cognito makes a first secret with the app | Whoever can read Terraform's state |
-| Straight after `terraform apply`, even one that failed | The pipeline adds another, whose value it throws away, and deletes the first | Nobody |
+| Straight after `terraform apply`, even one that failed | The pipeline adds another, whose value it throws away, and deletes the first. If a run has one at that moment, it waits first | Nobody |
 | Between runs | One secret is there | Nobody |
 | A run of the tests | It adds one, gets a token, and deletes it at once | That run, in its memory |
 | A run that dies halfway | Its secret stays until a later run deletes it, after 6 minutes at the earliest | Nobody |
@@ -63,6 +63,10 @@ AWS gives the value of an added one once. [It shows only the first, until that i
   two minutes. If the replacement fails, the deployment fails and says so.
 - **It can be repeated.** `replace-secrets.sh` leaves a login alone that has lost its first secret, and goes on where an earlier run stopped. After an
   apply by hand, the person runs it, as the generated README says.
+- **It waits for a run that logs in at the same moment** (2027-01-01, with DD-82, whose first run is during the deployment). Until then it took the run's secret for its own, so the run could not delete it and failed, or the replacement
+  failed and left the first secret in Terraform's state. Now it deletes the first only when its own is there.
+  - **A secret that stays for 6 minutes is no run's,** so it deletes that one. It counts its own pauses for this, and no clock. So also a replacement that was stopped halfway costs 6 minutes, once.
+  - **All logins wait together,** for up to 15 minutes, and the log says once why. Then the deployment fails, as for any other error.
 - **If the plan fails, nothing is replaced**, as nothing was made. A first secret that an earlier run left is replaced by the next deployment that gets as
   far as the apply.
 - **Two runs at once take turns**, for up to 7 minutes. A run that starts within about two minutes of another waits for Cognito to know its new secret.

@@ -2864,7 +2864,7 @@ each run: its ID changes, and the API's check with it.
 **Residual risk / still open.**
 
 - **The live test in AWS passed** on 2026-12-30, and the design lists what it showed. Not tested: a whole run of the pipeline in GitHub.
-- **For some seconds after the first deployment** a secret that works is in Terraform's state. If somebody uses it then, it works for up to about two minutes after
+- **For some seconds after the first deployment** a secret that works is in Terraform's state, and for up to 15 minutes if tests log in just then (DD-82). If somebody uses it then, it works for up to about two minutes after
   it is replaced, as Cognito keeps what it knows of an app for that long.
 - **A run soon after another takes up to two minutes longer**, for the same reason.
 - **A test login counts as a recent login**, as its token says that the login was when it was made.
@@ -4257,6 +4257,8 @@ connections:
 - **The capability that a `cdn` asks for is `visits-site`,** which was `opens-site`, "in a browser". What a site gives is the same to both, its address, and how they open it is their own business. So there is one offer, and it claims no browser.
 - **A CDN's `url` waits for the DNS record of its own name.** The function gets that address, so the schedule and its first run come after the record. A name that is asked for too early can stay unknown for 15 minutes, by
   [Route 53's default](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/SOA-NSrecords.html), which would fail the second run in production too. No record waits for `url`, so there is no cycle, and nothing that is deployed changes.
+- **The replacement of a test login's first secret waits for a run that logs in.** The first run is during the deployment, and an app has two secrets at most, of which Cognito never deletes the last. So `replace-secrets.sh` (DD-49)
+  deletes the first only when its own is there. A secret that stays for 6 minutes belongs to no run. All logins wait together, for 15 minutes at most.
 - **No role changes,** and `RolesVersion` stays. The function's role can only make the named calls, get the named logins and write its own log. The schedule's can only start the function.
 
 **Not chosen.** A setting on `deploy-tests`: the two differ in whether they may write, in what a failure stops and in what they cost. CloudWatch Synthetics: about US$15 a month for a run every 5 minutes in Sydney, and the tests would have to be written again.

@@ -132,6 +132,8 @@ What a test prints with that byte, past its log, can still pass for a test that 
 - **A run that fails is an error of the function,** so AWS counts it in `Errors`.
 - **The tests stop 10 seconds before the function's time is over,** so that the log says which one was running.
 - **Nothing is left for the next run.** What a test started is stopped with it.
+- **The first run with a test login can meet the pipeline,** which replaces the login's first secret just then. The pipeline waits for the run, as [the design of test logins](2026-12-30-test-login-design.md#the-life-of-a-secret) says. The app is
+  published after that, so a new site can be later by as long as a login takes.
 - **The log has what the tests print,** for 30 days. The package writes no token and no secret there.
 
 ## In AWS
