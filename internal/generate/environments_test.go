@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -277,7 +278,7 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 			}
 			checked++
 			text := strings.ToLower(string(b))
-			if k.Name() == "queue" || k.Name() == "event-bus" || k.Name() == "cdn" || k.Name() == "secret" || k.Name() == "dynamodb-table" { // a tag of its own, which the apply role deletes one by
+			if k.Name() == "queue" || k.Name() == "event-bus" || k.Name() == "cdn" || k.Name() == "secret" || k.Name() == "stepfunction" || k.Name() == "dynamodb-table" { // a tag of its own, which the apply role deletes one by
 				text = strings.ReplaceAll(text, `"rdk:deletable" = "true"`, "")
 			}
 			if k.Name() == "user-pool" { // whose tests may log in too, which the permissions boundary asks
@@ -285,6 +286,7 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 			}
 			if path.Base(p) == "classification.tf" { // which has no part in what the roles may do
 				text = strings.ReplaceAll(text, "rdk:classification", "")
+				text = strings.ReplaceAll(text, policy.Unclassified, "")
 			}
 			if strings.Contains(text, "rdk:") {
 				t.Errorf("%s: %s names an rdk: tag; the provider's default_tags sets them", k.Name(), p)

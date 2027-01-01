@@ -1,0 +1,31 @@
+package {{.Package}}
+
+import (
+	"context"
+
+	"{{.Runtime}}"
+)
+
+// {{.Method}} does the step {{.Quoted}} of the step function {{.StepFunction}}. rdk created this file once; from
+// now on it is yours, and rdk will not touch it again.
+//
+{{- if .Waits}}
+// It asks for an answer, such as by sending someone a link with the token, and returns. The job then waits, until
+// a function that connects to {{.StepFunction}} with the profile answer gives it, or the step's time runs out.
+// Whoever has the token can answer, so treat it as a secret, and never log it.
+//
+// An error means that nobody was asked.
+{{- else}}
+// What it returns is the step's result, as JSON.
+//
+// An error means that the step failed.
+{{- end}} It is then tried again, as the step's Retry or the policy says, and after the
+// last try the job fails. So it must be safe to do twice. AWS keeps what a step gets, what it gives and the text of
+// an error for 90 days: pass IDs, not content.
+func (h *Handler) {{.Method}}(ctx context.Context, input {{.Input}}{{if .Waits}}, token step.Token) error {
+	return step.ErrNotImplemented // so the step fails
+}
+{{- else}}) ({{.Output}}, error) {
+	return {{.Output}}{}, step.ErrNotImplemented // so the step fails
+}
+{{- end}}

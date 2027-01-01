@@ -149,6 +149,14 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - log group: `/demo/dev/core`
   - alarm for errors: `demo-dev-core-errors`
 
+### count
+
+- dev
+  - function: `demo-dev-count`
+  - execution role: `demo-dev-count`
+  - log group: `/demo/dev/count`
+  - alarm for errors: `demo-dev-count-errors`
+
 ### entry-points
 
 - dev
@@ -325,6 +333,14 @@ rdk adds this function by itself. It reads the numbers of the project's CDNs for
   - log group: `/demo/dev/tidy`
   - alarm for errors: `demo-dev-tidy-errors`
 
+### totals
+
+- dev
+  - step function: `demo-dev-totals`
+  - role of the steps: `demo-dev-totals`
+  - log group for errors: `/demo/dev/totals`
+  - alarm for failed jobs: `demo-dev-totals-failed`
+
 ### web-key
 
 - dev
@@ -362,7 +378,7 @@ the Regions, the versions of TLS and the logs of each definition. It cannot chec
   Singapore.
 - Whether code asks AWS for an address without TLS. AWS's own libraries use TLS unless they are told not to.
 
-Traces are kept for 30 days, and nobody can change that. `maximum_log_retention_days` is about logs only.
+Traces are kept for 30 days, and what the steps of a standard step function got for 90. Nobody can change that. `maximum_log_retention_days` is about logs only.
 
 People who log in to see their own data are no connection either. The classifications are:
 
@@ -373,8 +389,9 @@ People who log in to see their own data are no connection either. The classifica
 Everything that rdk makes from the definitions, and that AWS can tag, has the tag `rdk:classification`:
 
 - What belongs to a definition has the tag of that definition, such as its log group and its role.
-- What handles no data has `none`, such as an alarm or a certificate. So does what has no classification.
-- A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it.
+- What handles no data has `rdk:none`, such as an alarm or a certificate. So does what has no classification.
+- A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it. What takes
+  events from a bus to a queue has only the project's own tags, and the queue has this one.
 - A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
   `annotation.rdk_classification = "internal"`, for example.
 
@@ -384,6 +401,7 @@ What each definition says that it is prepared to handle, and where that is:
 - `ask` (lambda): `protected`, in the environment's Region
 - `best-first` (ai-model): `protected`, in `us-west-2`
 - `core` (http-api): `protected`, in the environment's Region
+- `count` (lambda): `protected`, in the environment's Region
 - `events` (event-bus): `internal`, in the environment's Region
 - `exporter` (terraform): `internal`, in the environment's Region, and wherever else its own Terraform says
 - `files` (s3-bucket): `protected`, in the environment's Region
@@ -400,6 +418,7 @@ What each definition says that it is prepared to handle, and where that is:
 - `smoke` (deploy-tests): `internal`, its data goes to GitHub's machines, which can be anywhere
 - `threads` (dynamodb-table): `protected`, in the environment's Region
 - `tidy` (lambda): `internal`, in the environment's Region
+- `totals` (stepfunction): `protected`, in the environment's Region
 - `web-key` (secret): `internal`, in the environment's Region
 - `worker` (lambda): `protected`, in the environment's Region
 
@@ -415,6 +434,7 @@ as `us-east-1` and are no place for data. Calls to the open internet are not sto
 
 - `api`: `ap-southeast-2` and `ap-southeast-4`
 - `ask`: `ap-southeast-2` and `ap-southeast-4`
+- `count`: `ap-southeast-2` and `ap-southeast-4`
 - `may-listen`: `ap-southeast-2` and `ap-southeast-4`
 - `resize`: `ap-southeast-2` and `ap-southeast-4`
 - `worker`: `ap-southeast-2` and `ap-southeast-4`
@@ -449,7 +469,9 @@ rdk makes these by itself, in every environment:
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
-  function or a queue then does with the run has the alarm of that.
+  function, a queue or a step function then does with the run has the alarm of that.
+- A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).
+  A step that goes well at a later try is not one, and neither is a job that someone stops.
 - A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
   of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
@@ -487,6 +509,7 @@ When each goes off:
 - `api`: `alarm.errors` is 1 in every environment (rdk's default)
 - `ask`: `alarm.errors` is 1 in every environment (rdk's default)
 - `core`: `alarm.errors` is 1 in every environment (rdk's default)
+- `count`: `alarm.errors` is 1 in every environment (rdk's default)
 - `jobs`: `alarm.set_aside` is 1 in every environment (rdk's default)
 - `jobs`: `alarm.oldest_minutes` is 15 in every environment (rdk's default)
 - `jobs`: `alarm.undelivered` is 1 in every environment (rdk's default)
@@ -501,6 +524,7 @@ When each goes off:
 - `threads`: `alarm.behind_minutes` is 15 in every environment (rdk's default)
 - `threads`: `alarm.relay_errors` is 1 in every environment (rdk's default)
 - `tidy`: `alarm.errors` is 1 in every environment (rdk's default)
+- `totals`: `alarm.failed` is 1 in every environment (rdk's default)
 - `worker`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Events of tables
@@ -597,7 +621,7 @@ The queue of records goes with the queue's last connection to a bus, and with th
 ## Dashboard
 
 One page shows the project's alarms, those that are on first, and graphs of its CDNs, APIs, functions,
-queues, schedules and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
+queues, schedules, step functions and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
 
 - `dev`: `demo-dev-health`
 
@@ -1063,7 +1087,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules, step functions and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions
@@ -1383,6 +1407,8 @@ starts while the last one still goes on, so what it starts must bear that.
 - **A queue** gets a message. If handling it fails, the queue tries again, and sets it aside at last.
 - **A function** gets a run, with the time that it was due. After an error AWS tries twice more, one and then two
   minutes later. Then the run is lost, and the function's alarm goes off.
+- **A step function** starts a job, with the message as its input. From then on, the step function's retries and
+  alarm count.
 
 If AWS cannot start something at all, the schedule's alarm goes off. AWS keeps trying for 24 hours if the reason can
 pass, such as a limit. If the role may not start it, that run is lost at once. No alarm tells you of a schedule that is switched off, or that AWS never tried to run.
@@ -1424,6 +1450,28 @@ back to Terraform, or deletes it for good. rdk's own README says how.
 - Description: Calls the weather service
 - In Go: `secrets.WebKey(ctx)`
 - Connected from: `api`
+
+## Step functions
+
+Each runs a job in steps, with AWS Step Functions. The steps are in a file of yours, and a step that fails is tried
+again, so what it does must be safe to do twice. After the last try the job fails, and the alarm goes off.
+
+- **Pass IDs, not content.** AWS keeps what each step of a standard job got and gave for 90 days, and sends what the
+  job got and gave to the account's default event bus.
+- **To carry on a failed job** of the type standard, use "Redrive" in the Step Functions console, within 14 days. It
+  goes on from the step that failed, with the steps as they were when the job started.
+- **A running job keeps the steps that it started with,** and calls the newest code of its functions. Before you
+  remove or rename a step, keep its method until the old jobs are over.
+- **Before you delete a step function, or change its type, stop its jobs.** AWS deletes it only when the last one has
+  ended, and a deployment waits 5 minutes for that.
+
+### totals Step function
+
+- Description: Adds up what each folder has
+- Steps: `workflows/totals.json`
+- Runs: for up to 5 minutes, with no history: its log group has the errors
+- Calls: `count`
+- Connected from: nothing
 
 ## User pools
 
@@ -1477,9 +1525,11 @@ project and environment, and tagged for them. Without `permissions` that is only
 - EventBridge's event buses (Custom Event Buses, and not the older kind), with their subscribers. A bus can
   be deleted only while it has the tag `rdk:deletable`, with the value `true`
 - EventBridge Scheduler's groups of schedules, with the schedules in them
-- IAM roles that Lambda, AppSync, EventBridge or its Scheduler uses, with `rdk`'s path and permissions boundary
+- Step Functions' step functions. One can be deleted only while it has the tag `rdk:deletable`, with the
+  value `true`
+- IAM roles that Lambda, AppSync, EventBridge, its Scheduler or Step Functions uses, with `rdk`'s path and permissions boundary
 
-For another service, such as SNS or Step Functions, the module's definition asks, in
+For another service, such as SNS, the module's definition asks, in
 `permissions`, with statements as in an IAM policy. Merging that allows nothing: an
 administrator reads what is asked and deploys the roles with `bootstrap.sh`, and until
 then the apply stops before it changes anything. Do not add and remove permissions in the
@@ -1575,6 +1625,12 @@ Published for other projects:
 
 - `api/arn`, by entry-points
 - `api/url`, by entry-points
+
+### count (lambda)
+
+Connected from:
+
+- totals (stepfunction)
 
 ### entry-points (published-addresses)
 
@@ -1719,6 +1775,12 @@ Connects to:
 Connected from:
 
 - nightly (schedule)
+
+### totals (stepfunction)
+
+Connects to:
+
+- count (lambda)
 
 ### web-key (secret)
 

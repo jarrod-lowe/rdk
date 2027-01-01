@@ -1,0 +1,4 @@
+kind: lambda
+name: count
+description: Counts what is in a folder
+data_classification: protected

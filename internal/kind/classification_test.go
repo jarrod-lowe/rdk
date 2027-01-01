@@ -20,14 +20,16 @@ import (
 const (
 	ownTag    = "classification_tag"
 	noDataTag = "no_data_tag"
-	untagged  = "left out" // AWS can tag it, and rdk does not
+	untagged  = "left out"          // AWS can tag it, and rdk does not
+	inAList   = "never in its list" // the order of which AWS decides, so a change could go to another tag
 	noTags    = "cannot have tags"
 )
 
 // tagOf is which tag each type of resource in rdk's modules gets. What the Cloud Control API makes is there by AWS's
 // name for it. TestTheProviderHasTheSameTypesWithTags, in the root package, checks which of the others can have one.
 //
-// The stage of an API is the one that is left out: AWS judges what may be done to a stage with tags by those alone.
+// Two have none of them. The stage of an API: AWS judges what may be done to a stage with tags by those alone. And the
+// subscriber of an event bus, whose tags are a list: see the queue module's subscriber/main.tf.
 var tagOf = map[string]string{}
 
 //go:embed testdata/tags.json
@@ -82,6 +84,10 @@ func tagProblems(t *testing.T, module fs.FS) []string {
 				out = append(out, name+" has to stay without tags, with the provider aws.untagged")
 			}
 		case want == noTags:
+		case want == inAList:
+			if tags == nil || refersTo(tags.Expr, "local", ownTag) || refersTo(tags.Expr, "local", noDataTag) || refersTo(tags.Expr, "var", InputClassification) {
+				out = append(out, name+" may not have its classification among its tags, which are a list")
+			}
 		case b.Labels[0] == cloudControl:
 			needs = true
 			if tags == nil || !refersTo(tags.Expr, "local", want) {
@@ -196,6 +202,7 @@ func TestAResourceWithoutItsClassificationIsFound(t *testing.T) {
 		"one more of Cloud Control's": {"resource \"aws_cloudcontrolapi_resource\" \"x\" {\n  type_name = \"AWS::SNS::Topic\"\n}\n",
 			"does not say whether AWS can tag a AWS::SNS::Topic"},
 		"a pool with no tag":      {"resource \"aws_cloudcontrolapi_resource\" \"x\" {\n  type_name     = \"AWS::Cognito::UserPool\"\n  desired_state = \"{}\"\n}\n", "in what it asks for"},
+		"a list with the tag":     {"resource \"aws_cloudcontrolapi_resource\" \"x\" {\n  type_name     = \"AWS::EventsV2::Subscriber\"\n  desired_state = jsonencode({ Tags = [local.classification_tag] })\n}\n", "which are a list"},
 		"a stage with tags":       {"resource \"aws_apigatewayv2_stage\" \"x\" {\n  tags = local.classification_tag\n}\n", "without tags"},
 		"a module that gets none": {"module \"x\" {\n  source = \"./x\"\n}\n", "does not get var.classification"},
 	} {

@@ -11,7 +11,7 @@ import (
 // have tags. To find traces by it in X-Ray: annotation.rdk_classification = "protected"
 const classificationKey = "rdk_classification"
 
-// Classified gives each trace of the function an annotation with the classification that the definition has, or none.
+// Classified gives each trace of the function an annotation with the classification that the definition has, or rdk:none.
 // It is on the invocation's span. The second attribute is what makes an annotation of the first: X-Ray's exporter
 // makes metadata of all that it does not name, and X-Ray cannot search that.
 func Classified[In, Out any](classification string, newHandler func(context.Context) (Handler[In, Out], error)) func(context.Context) (Handler[In, Out], error) {

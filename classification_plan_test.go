@@ -151,8 +151,8 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		"site": "public", "site-files": "public",
 		"events": "internal", "jobs": "internal", "live": "internal", "logged-in": "internal", "smoke": "internal", "tidy": "internal", "web-key": "internal",
 		"api": "protected", "ask": "protected", "best-first": "protected", "core": "protected", "files": "protected", "may-listen": "protected", "people": "protected",
-		"resize": "protected", "search": "protected", "threads": "protected", "worker": "protected",
-		"haiku": "none", "scratch": "none", "nightly": "none", "sign-ins": "none", "rdk_cdn_numbers": "none", "rdk_published_addresses": "none",
+		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "worker": "protected",
+		"haiku": "rdk:none", "scratch": "rdk:none", "nightly": "rdk:none", "sign-ins": "rdk:none", "rdk_cdn_numbers": "rdk:none", "rdk_published_addresses": "rdk:none",
 	}
 	got, tagged, pools, limited := map[string]map[string]any{}, map[string]bool{}, 0, map[string]any{}
 	for _, r := range planOf(t, tf, work) {
@@ -179,7 +179,7 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		}
 		want := class[module]
 		if r.Type == "aws_acm_certificate" || r.Type == "aws_cloudwatch_metric_alarm" {
-			want = "none"
+			want = "rdk:none"
 		}
 		if want == "" || tags[kind.TagClassification] != want || tags["rdk:project"] != "demo" || tags["rdk:environment"] != "dev" {
 			t.Errorf("%s has the tags %v, want the classification %q and the provider's own", r.Address, tags, want)

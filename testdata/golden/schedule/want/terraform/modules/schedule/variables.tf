@@ -37,19 +37,25 @@ variable "queue_arns" {
   description = "The queues to send a message to, by their names in the project."
 }
 
+variable "state_machine_arns" {
+  type        = map(string)
+  default     = {}
+  description = "The step functions to start a job of, by their names in the project."
+}
+
 variable "inputs" {
   type        = map(string)
-  description = "The JSON that each function and queue gets, by the same names. AWS fills in its keywords, such as <aws.scheduler.scheduled-time>."
+  description = "The JSON that each function, queue and step function gets, by the same names. AWS fills in its keywords, such as <aws.scheduler.scheduled-time>."
 }
 
 variable "schedule_names" {
   type        = map(string)
-  description = "Name of the schedule for each function and queue, by the same names, as chosen by the naming policy."
+  description = "Name of the schedule for each function, queue and step function, by the same names, as chosen by the naming policy."
 }
 
 variable "role_name" {
   type        = string
-  description = "Name of the role with which AWS starts the functions and sends to the queues, as chosen by the naming policy."
+  description = "Name of the role with which AWS starts the functions and jobs and sends to the queues, as chosen by the naming policy."
 }
 
 variable "role_path" {

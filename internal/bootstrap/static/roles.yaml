@@ -225,14 +225,16 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # None can be held to a name. The last shows the names and descriptions of all
-          # parameters, and no value.
+          # None can be held to a name. DescribeParameters shows the names and descriptions of all
+          # parameters, and no value. The last looks at the steps that it is given, and at nothing in the
+          # account: Terraform asks it in a plan.
           - Sid: ReadToDeploy
             Effect: Allow
             Action:
               - access-analyzer:ValidatePolicy
               - logs:DescribeLogGroups
               - ssm:DescribeParameters
+              - states:ValidateStateMachineDefinition
             Resource: "*"
           # A user pool's ARN has only an id, and an app's settings can hold a secret (in
           # rdk's own, only a test login's first, until the pipeline has replaced it). So a
@@ -549,13 +551,16 @@ Resources:
                   - P: !Join [_, !Split ["-", !Ref Project]]
                     E: !Join [_, !Split ["-", !Ref Environment]]
         # The environment's event buses, and the subscribers that take events from them to queues
-        # (DD-64). And its schedules, with their groups (DD-70). The apply role has the same, in EventsPolicy.
+        # (DD-64). And its schedules, with their groups (DD-70), and its step functions (DD-80). The apply role
+        # has the same, in EventsPolicy.
         - PolicyName: events
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
               # "If exists" as in ReadOwnSettings: Terraform asks for a bus again until it is gone.
-              # These are settings. No call returns an event that a bus keeps.
+              # These are settings. No call returns an event that a bus keeps. Of a step function they show
+              # the steps, and nothing of a job: that takes DescribeExecution and GetExecutionHistory, which
+              # no deploy role has.
               - Sid: ReadEvents
                 Effect: Allow
                 Action:
@@ -565,11 +570,15 @@ Resources:
                   - scheduler:GetSchedule
                   - scheduler:GetScheduleGroup
                   - scheduler:ListTagsForResource
+                  - states:DescribeStateMachine
+                  - states:ListStateMachineVersions
+                  - states:ListTagsForResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
                   - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+                  - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
                 Condition:
                   StringEqualsIfExists:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1068,11 +1077,15 @@ Resources:
               - scheduler:GetSchedule
               - scheduler:GetScheduleGroup
               - scheduler:ListTagsForResource
+              - states:DescribeStateMachine
+              - states:ListStateMachineVersions
+              - states:ListTagsForResource
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+              - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
             Condition:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1088,10 +1101,13 @@ Resources:
               - events:TagResource
               - scheduler:CreateScheduleGroup
               - scheduler:TagResource
+              - states:CreateStateMachine
+              - states:TagResource
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:RequestTag/rdk:project: !Sub ${Project}
@@ -1102,6 +1118,7 @@ Resources:
           # Then both the name and its own tags hold it (measured). AWS checks what makes or changes a
           # subscriber on its bus too, so both have to be this environment's. The ARN of each ends in an
           # id, which the * takes. Never PutResourcePolicy, which could let another account in.
+          # A step function (DD-80) is held the same way.
           - Sid: ChangeOwnEvents
             Effect: Allow
             Action:
@@ -1114,10 +1131,14 @@ Resources:
               - scheduler:DeleteScheduleGroup
               - scheduler:TagResource
               - scheduler:UntagResource
+              - states:TagResource
+              - states:UntagResource
+              - states:UpdateStateMachine
             Resource:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1136,12 +1157,16 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # EventBridge has no protection from deletion, so this is it, as for a queue: a bus goes
-          # only once a deployment has given it this tag.
+          # Neither EventBridge nor Step Functions has protection from deletion, so this is it, as for a
+          # queue: a bus or a step function goes only once a deployment has given it this tag.
           - Sid: DeleteOwnBuses
             Effect: Allow
-            Action: events:DeleteEventBus
-            Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+            Action:
+              - events:DeleteEventBus
+              - states:DeleteStateMachine
+            Resource:
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1398,7 +1423,7 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
                 Condition:
                   StringEquals:
-                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com]
+                    iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com, states.amazonaws.com]
               # Terraform's state and its lock. Terraform lists the project's prefix to find
               # its workspaces, and before the first apply asks for a state that is not there,
               # which S3 answers with "access denied" without s3:ListBucket. That question has
@@ -1636,11 +1661,26 @@ Resources:
           # - Lambda needs to list the streams to read one (DD-64). It shows the names of the streams,
           #   and of their tables, in the account and region.
           # - Traces to X-Ray. These are AWSXRayDaemonWriteAccess's.
+          # - Step Functions has the role of a short job's step function send its errors to its log group
+          #   (DD-80). These are the ones that AWS's guide asks for, and only that role gets them.
+          # - A function that answers a step that waits (DD-80). The token in the call says which step,
+          #   and nothing says whose, so this is any step in the account and region whose token it has.
           - Sid: NoResourceToName
             Effect: Allow
             Action:
               - cloudwatch:GetMetricStatistics
               - dynamodb:ListStreams
+              - logs:CreateLogDelivery
+              - logs:DeleteLogDelivery
+              - logs:DescribeLogGroups
+              - logs:DescribeResourcePolicies
+              - logs:GetLogDelivery
+              - logs:ListLogDeliveries
+              - logs:PutResourcePolicy
+              - logs:UpdateLogDelivery
+              - states:SendTaskFailure
+              - states:SendTaskHeartbeat
+              - states:SendTaskSuccess
               - sts:GetScopedCredentials
               - xray:GetSamplingRules
               - xray:GetSamplingStatisticSummaries
@@ -1698,9 +1738,9 @@ Resources:
               # To send an event to a bus (DD-64). PutEvents is for buses of the older kind (measured).
               # What delivers an event to a queue has a role of its own.
               - events:PutRawEvents
-              # AppSync asks a function if someone may listen, and EventBridge Scheduler starts one (DD-70),
-              # each with a role that rdk's module makes. That role has this boundary, and a policy that
-              # names the functions.
+              # AppSync asks a function if someone may listen, EventBridge Scheduler starts one (DD-70), and a
+              # step of a step function is one (DD-80), each with a role that rdk's module makes. That role
+              # has this boundary, and a policy that names the functions.
               - lambda:InvokeFunction
               # What a function that handles a queue needs, and what connections to queues grant
               # (DD-44). Lambda receives and deletes messages with the function's own role.
@@ -1709,6 +1749,9 @@ Resources:
               - sqs:GetQueueAttributes
               - sqs:ReceiveMessage
               - sqs:SendMessage
+              # To start a job of a step function (DD-80), and for a short one to wait for its result.
+              - states:StartExecution
+              - states:StartSyncExecution
             Resource:
               - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
               - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
@@ -1716,6 +1759,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
               - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
             Condition:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1823,7 +1867,7 @@ Outputs:
   # rdk generates, or must no longer be used; a stack without it is version 1.
   # The pipeline refuses to apply with roles older than the repository needs.
   RolesVersion:
-    Value: "39"
+    Value: "40"
   DnsZoneIds:
     Value: !Ref DnsZoneIds
   PlanRoleArn:

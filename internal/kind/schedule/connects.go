@@ -18,19 +18,23 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// What a schedule does as a consumer: it connects to functions (kind.FunctionConnector) and to queues, whose
-// offer to it is one message (offer.SendsMessage).
+// What a schedule does as a consumer: it connects to functions (kind.FunctionConnector), and to queues and step
+// functions, whose offer to it is one message (offer.SendsMessage).
 
-// queueName is the kind of a queue. That package is not imported, as nothing else of it is needed.
-const queueName = "queue"
+// queueName and jobName are the kinds of a queue and of a step function. Those packages are not imported, as nothing
+// else of them is needed.
+const (
+	queueName = "queue"
+	jobName   = "stepfunction"
+)
 
 // targetsAttr is where WithConnections puts what the schedule starts. No field can have a name with a space.
 const targetsAttr = "targets started"
 
 // target is one thing that the schedule starts.
 type target struct {
-	name string
-	// message is what a queue gets. It is nil for a function.
+	name, kind string
+	// message is what a queue gets, or the input of a step function's job. It is nil for a function.
 	message map[string]any
 }
 
@@ -45,13 +49,13 @@ func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[strin
 	for _, c := range to {
 		switch c.Kind {
 		case lambda.Name:
-			targets = append(targets, target{name: c.Target})
-		case queueName:
+			targets = append(targets, target{name: c.Target, kind: c.Kind})
+		case queueName, jobName:
 			message, _ := c.Settings[offer.MessageSetting].(map[string]any)
 			if message == nil {
 				message = map[string]any{}
 			}
-			targets = append(targets, target{c.Target, message})
+			targets = append(targets, target{c.Target, c.Kind, message})
 		}
 	}
 	if len(targets) == 0 {
@@ -69,7 +73,7 @@ func (Kind) Capabilities() []offer.Capability {
 }
 
 // TargetKinds is what a schedule can connect to.
-func (Kind) TargetKinds() []string { return []string{lambda.Name, queueName} }
+func (Kind) TargetKinds() []string { return []string{lambda.Name, queueName, jobName} }
 
 // NeedsConnection marks a definition without one as a mistake.
 func (Kind) NeedsConnection() {}
@@ -93,7 +97,7 @@ func (Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming.E
 	return out
 }
 
-// DeliveredKey is never asked for: neither a function nor a queue gives a schedule values.
+// DeliveredKey is never asked for: nothing that a schedule starts gives it values.
 func (Kind) DeliveredKey(_, key string) string { return key }
 
 // CheckKey refuses every value, as a schedule has no place for one.
@@ -101,20 +105,26 @@ func (Kind) CheckKey(key string) error {
 	return fmt.Errorf("a schedule takes no values, and got %q", key)
 }
 
-// sendAction is all that the module gives the role for a queue.
-const sendAction = "sqs:SendMessage"
+// inputFor is the module's input for the targets of a connection, by all that the module lets the role do there.
+var inputFor = map[string]string{"sqs:SendMessage": "queue_arns", "states:StartExecution": "state_machine_arns"}
 
-// ConnectionInputs gives the module the ARN of each queue.
+// ConnectionInputs gives the module the ARN of each queue and step function.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
-	queues := map[string]any{}
+	out := map[string]any{"queue_arns": map[string]any{}}
 	for _, r := range effects {
 		p, ok := r.Policy()
-		if !ok || len(p.Resources) != 1 || !slices.Equal(p.Actions, []string{sendAction}) {
+		if !ok || len(p.Resources) != 1 || len(p.Actions) != 1 || inputFor[p.Actions[0]] == "" {
 			return nil, fmt.Errorf("schedule: internal error: %q gives something that a schedule has no use for", r.Source())
 		}
-		queues[r.Source()] = p.Resources[0]
+		in := inputFor[p.Actions[0]]
+		arns, _ := out[in].(map[string]any)
+		if arns == nil {
+			arns = map[string]any{}
+			out[in] = arns
+		}
+		arns[r.Source()] = p.Resources[0]
 	}
-	return map[string]any{"queue_arns": queues}, nil
+	return out, nil
 }
 
 // CallsFunctions is the functions that the schedule starts.
@@ -187,18 +197,18 @@ func filled(v any) any {
 	return v
 }
 
-// CheckLinks checks the message for each queue.
+// CheckLinks checks the message for each queue and step function.
 func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 	for _, l := range links {
 		message, ok := l.Settings[offer.MessageSetting].(map[string]any)
-		if !ok || l.Kind != queueName {
+		if !ok || l.Kind != queueName && l.Kind != jobName {
 			continue
 		}
 		field := lambda.SettingField(l.Target, offer.MessageSetting)
 		if fe := checkText(field, message); fe != nil {
 			return fe
 		}
-		text, err := target{l.Target, message}.input("")
+		text, err := target{l.Target, l.Kind, message}.input("")
 		if err != nil {
 			return &schema.FieldError{Code: diag.CodeScheduleMessage, Field: field,
 				Summary: fmt.Sprintf("%q cannot be written as JSON: %v", field, err), Hint: "JSON has no infinity, and no number that is not one: write it as a text"}

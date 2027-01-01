@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 )
 
 const (
@@ -23,7 +24,8 @@ func TestApplyWithDataClassifications(t *testing.T) {
 		"no name at all":              {ourData, "data_classification: \"\"\n", []string{diag.CodeFieldNotIdentifier}},
 		"no policy":                   {"", "data_classification: protected\n", []string{diag.CodePolicyEntryUnknown}},
 		"neither":                     {"", "", nil},
-		"called none":                 {strings.Replace(ourData, "protected:", "none:", 1), "", []string{diag.CodeReservedName}},
+		"called none":                 {strings.Replace(ourData, "protected:", "none:", 1), "data_classification: none\n", nil},
+		"called as the tag says none": {strings.Replace(ourData, "protected:", policy.Unclassified+":", 1), "", []string{diag.CodeFieldBadFormat}},
 		"a rule that there is not":    {strings.Replace(ourData, "Mail, regions: anywhere }", "Mail, regions: anywhere, colour: red }", 1), "", []string{diag.CodeUnknownField}},
 		"no description":              {strings.Replace(ourData, "description: Mail, ", "", 1), "", []string{diag.CodeMissingField}},
 		"a finding that there is not": {ourData + "findings: { too_slow: warning }\n", "", []string{diag.CodeUnknownField}},

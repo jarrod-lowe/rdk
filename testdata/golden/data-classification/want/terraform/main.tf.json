@@ -193,6 +193,26 @@
       },
       "source": "./modules/http-api"
     },
+    "count": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "Counts what is in a folder",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"count\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"count\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"count\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"count\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/count.zip"
+    },
     "events": {
       "classification": "internal",
       "description": "Which threads changed",
@@ -219,7 +239,7 @@
       "source": "./modules/s3-bucket"
     },
     "haiku": {
-      "classification": "none",
+      "classification": "rdk:none",
       "cross_region": true,
       "description": "Writes short summaries",
       "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0",
@@ -242,6 +262,7 @@
         "api": "${module.api.dashboard}",
         "ask": "${module.ask.dashboard}",
         "core": "${module.core.dashboard}",
+        "count": "${module.count.dashboard}",
         "jobs": "${module.jobs.dashboard}",
         "live": "${module.live.dashboard}",
         "may-listen": "${module.may-listen.dashboard}",
@@ -251,6 +272,7 @@
         "site": "${module.site.dashboard}",
         "threads": "${module.threads.dashboard}",
         "tidy": "${module.tidy.dashboard}",
+        "totals": "${module.totals.dashboard}",
         "worker": "${module.worker.dashboard}"
       },
       "source": "./modules/dashboard"
@@ -390,7 +412,7 @@
     },
     "nightly": {
       "alarm_topic": "${var.deployment.alarm_topic}",
-      "classification": "none",
+      "classification": "rdk:none",
       "description": "Tidies up",
       "errors_alarm_name": "${replace(replace(var.names[\"nightly\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "expression": "cron(30 3 * * ? *)",
@@ -446,7 +468,7 @@
       }
     },
     "rdk_cdn_numbers": {
-      "classification": "none",
+      "classification": "rdk:none",
       "log_group_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_boundary_name": "${var.roles.boundary}",
@@ -455,7 +477,7 @@
       "source": "./modules/cdn-numbers"
     },
     "rdk_published_addresses": {
-      "classification": "none",
+      "classification": "rdk:none",
       "parameters": {
         "api/arn": {
           "definition": "entry-points",
@@ -471,7 +493,6 @@
       "source": "./modules/published-addresses"
     },
     "rdk_subscribe_jobs_events_0": {
-      "classification": "internal",
       "source": "./modules/queue/subscriber",
       "subscription": "${module.jobs.subscriptions[\"events/0\"]}"
     },
@@ -497,7 +518,7 @@
     },
     "scratch": {
       "account_local": true,
-      "classification": "none",
+      "classification": "rdk:none",
       "description": "For trying things out",
       "name": "${replace(replace(var.names[\"scratch\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
@@ -513,7 +534,7 @@
         "refused": "${replace(replace(var.names[\"sign-ins\"][\"alarm_names/refused\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
       },
       "alarm_topic": "${var.deployment.alarm_topic}",
-      "classification": "none",
+      "classification": "rdk:none",
       "environment": "${var.environment.name}",
       "logs": {
         "refused": {
@@ -627,6 +648,55 @@
       "source": "./modules/lambda",
       "timeout_seconds": 10,
       "zip_path": "${path.module}/../../.rdk/build/tidy.zip"
+    },
+    "totals": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "EachFolder",
+        "States": {
+          "EachFolder": {
+            "End": true,
+            "ItemProcessor": {
+              "StartAt": "CountFiles",
+              "States": {
+                "CountFiles": {
+                  "Arguments": {
+                    "FunctionName": "${module.count.arn_by_name}",
+                    "Payload": {
+                      "input": "{% $states.input %}",
+                      "method": "CountFiles",
+                      "step": "CountFiles",
+                      "step_function": "totals"
+                    }
+                  },
+                  "End": true,
+                  "Output": "{% $states.result.Payload %}",
+                  "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
+                  "Retry": "@rdk-retry@count@",
+                  "Type": "Task"
+                }
+              }
+            },
+            "Items": "{% $states.input.folders %}",
+            "MaxConcurrency": 5,
+            "Type": "Map"
+          }
+        }
+      },
+      "description": "Adds up what each folder has",
+      "failed_alarm_name": "${replace(replace(var.names[\"totals\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {
+        "count": "${module.count.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"totals\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"totals\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"totals\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "express"
     },
     "web-key": {
       "classification": "internal",

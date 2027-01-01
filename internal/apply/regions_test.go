@@ -124,17 +124,21 @@ func TestTheRegionsGoToTheModules(t *testing.T) {
 // The limit is one more policy of the function's own role, so it counts there.
 func TestTheLimitOnRegionsCountsInTheRole(t *testing.T) {
 	apply := func(actions int, regions string) error {
-		files := map[string]string{"go.mod": goModText, "rdk/one.yaml": "kind: terraform\nname: one\ndescription: d\ndata_classification: protected\n" + strings.SplitAfterN(manyActions("one", actions), "description: d\n", 2)[1],
-			"rdk/fn.yaml":       lambdaYAMLNamed("fn") + "data_classification: protected\nconnections:\n  one: [{ profile: x }]\n",
+		with := func(name string, n int) string {
+			return strings.Replace(manyActions(name, n), "description: d\n", "description: d\ndata_classification: protected\n", 1)
+		}
+		// Two modules with the same actions, which take room once in the boundary and twice in the role.
+		files := map[string]string{"go.mod": goModText, "rdk/one.yaml": with("one", actions), "rdk/two.yaml": with("two", 20),
+			"rdk/fn.yaml":       lambdaYAMLNamed("fn") + "data_classification: protected\nconnections:\n  one: [{ profile: x }]\n  two: [{ profile: x }]\n",
 			"rdk/our-data.yaml": strings.Replace(theRules, "regions: [ap-southeast-2]", "regions: "+regions, 1), "rdk/dev.yaml": devYAML}
 		_, err := Run(repoOf(t, files), "v")
 		return err
 	}
 	most := 0
-	for n := 30; n < 80 && apply(n, "anywhere") == nil; n++ {
+	for n := 1; n < 38 && apply(n, "anywhere") == nil; n++ {
 		most = n
 	}
-	if most == 0 || most == 79 {
+	if most == 0 || most == 37 { // more would not fit in the boundary
 		t.Fatalf("the most actions that fit is %d", most)
 	}
 	var d *diag.Error
@@ -142,7 +146,7 @@ func TestTheLimitOnRegionsCountsInTheRole(t *testing.T) {
 	if !errors.As(err, &d) || d.Code != diag.CodePermissionsTooLarge || d.File != "fn.yaml" || !strings.Contains(d.Summary, "the Regions of its classification (") {
 		t.Errorf("%d actions and the limit: %+v", most, err)
 	}
-	if err := apply(20, "[ap-southeast-2]"); err != nil {
+	if err := apply(5, "[ap-southeast-2]"); err != nil {
 		t.Error(err)
 	}
 }
