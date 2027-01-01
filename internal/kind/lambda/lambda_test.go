@@ -181,7 +181,7 @@ func TestModuleFSHasExpectedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(got)
-	if want := []string{"classification.tf", "main.tf", "outputs.tf", "variables.tf"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"classification.tf", "main.tf", "outputs.tf", "regions.tf", "variables.tf"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("module files = %v, want %v", got, want)
 	}
 }

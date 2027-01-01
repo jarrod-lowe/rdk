@@ -27,8 +27,22 @@ const (
 
 // The rules of a classification.
 const (
+	RegionsField     = "regions"
 	CanBecomeField   = "can_become"
 	MayBePublicField = "may_be_public"
+	EncryptionField  = "encryption"
+	MinimumTLSField  = "minimum_tls"
+	MaximumLogsField = "maximum_log_retention_days"
+)
+
+// Anywhere is in the place of a list of Regions.
+const Anywhere = "anywhere"
+
+// The least encryption at rest. Every store that rdk makes has the first, so there is nothing to find yet. The second
+// is planned (B51).
+const (
+	EncryptionAWSKey = "aws-key"
+	EncryptionOwnKey = "own-key"
 )
 
 // The fields of an exception.
@@ -37,6 +51,7 @@ const (
 	ExceptionFinding  = "finding"
 	ExceptionLevel    = "level"
 	ExceptionReason   = "reason"
+	ExceptionRegions  = "accepted_regions"
 )
 
 // Unclassified is what the tag says of what handles no data, or has no classification. So no
@@ -69,6 +84,13 @@ const (
 	OpenToEveryone = "open_to_everyone"
 )
 
+// The findings about where a definition's data is, with which TLS someone gets at it, and its logs.
+const (
+	OutsideRegions  = "outside_regions"
+	TLSTooOld       = "tls_too_old"
+	LogsKeptTooLong = "logs_kept_too_long"
+)
+
 // aStatement is where to accept one case of the findings about where data goes. An exception would be for the
 // connections that somebody adds later, too.
 const aStatement = "say which data goes there instead, with " + schema.DataClassification + " and " + schema.LoweredFrom + " on the connection or in the API's document"
@@ -80,6 +102,20 @@ var Findings = []Finding{
 	{NotAllowed, LevelError, "Data goes to a classification that it cannot become.", aStatement},
 	{Upgraded, LevelWarning, "Data is kept under a higher classification.", "say which data goes there instead, with " + schema.DataClassification + " on the connection, or set the level for a kind"},
 	{OpenToEveryone, LevelError, "Something that may not be public is there for everyone, with no login.", "give what is public a classification with " + MayBePublicField + ", or for a call, " + aStatement},
+	{OutsideRegions, LevelError, "Data is stored, processed or sent outside the Regions of its classification.", ""},
+	{TLSTooOld, LevelError, "Something accepts an older version of TLS than the least of its classification.", ""},
+	{LogsKeptTooLong, LevelError, "A log is kept for longer than its classification allows.", ""},
+}
+
+// exceptionNames is the findings that can have an exception for one resource.
+func exceptionNames() []string {
+	var out []string
+	for _, f := range Findings {
+		if f.Instead == "" {
+			out = append(out, f.Name)
+		}
+	}
+	return out
 }
 
 func findingNames() []string {
@@ -122,7 +158,7 @@ func (ClassificationKind) Name() string { return DataClassification }
 // Schema returns the field metadata.
 func (ClassificationKind) Schema() schema.Kind {
 	exceptionFinding := schema.Field{Name: ExceptionFinding, Type: schema.StringType, Required: true, Choices: findingNames(),
-		Description: "Which finding. It is " + NotClassified + ", as an exception for any other would be for later connections too: a statement on the connection is the way.", Example: NotClassified}
+		Description: "Which finding: " + strings.Join(exceptionNames(), ", ") + ". An exception for any other would be for later connections too: a statement on the connection is the way.", Example: NotClassified}
 	exceptionLevel := levelField(ExceptionLevel, "What it is for this resource: an error, a warning, or nothing at all.")
 	exceptionLevel.Required = true
 	const exception = "{ resource: scratch, finding: not_classified, level: ignore, reason: Only made-up data for trying things out }"
@@ -141,9 +177,9 @@ func (ClassificationKind) Schema() schema.Kind {
 				Example:     "The data that this project handles"},
 			{Name: ClassificationsField, Type: schema.MapType, KeyPattern: classificationPattern, KeyPatternHint: classificationHint,
 				Description: "The classifications, by the names that you choose. None can be called " + Unclassified + ".",
-				Example:     "{ protected: { description: Mail and addresses } }",
+				Example:     "{ protected: { description: Mail and addresses, regions: [ap-southeast-2] } }",
 				Item: &schema.Field{Type: schema.ObjectType, Fields: classificationFields(),
-					Description: "One classification.", Example: "{ description: Mail and addresses }"}},
+					Description: "One classification.", Example: "{ description: Mail and addresses, regions: [ap-southeast-2] }"}},
 			{Name: FindingsField, Type: schema.ObjectType, Fields: levelFields(),
 				Description: "How strict rdk is in the whole project: for each finding, whether it is an error, a warning, or nothing at all (ignore).",
 				Example:     "{ not_classified: warning }"},
@@ -164,16 +200,30 @@ func (ClassificationKind) Schema() schema.Kind {
 						{Name: ExceptionReason, Type: schema.StringType, Required: true,
 							Description: fmt.Sprintf("Why it is right for this one, in %d to %d characters. The generated README shows it.", reasons.Min, reasons.Max),
 							Example:     "Only made-up data for trying things out"},
+						regionsField(ExceptionRegions, "Which Regions this is for, with "+OutsideRegions+", which needs it. Any other Region is still a finding. "+Anywhere+" is only for what is in no list of Regions, such as a CDN. "+
+							"For a function, it is also where its role may call AWS. Leave it out if the level is error, which is for every Region.", "[us-west-2]"),
 					}}},
 		},
 	}
 }
+
+func regionsField(name, description, example string) schema.Field {
+	return schema.Field{Name: name, Type: schema.ListType, Words: []string{Anywhere}, Unique: true, NotEmpty: true, Description: description, Example: example,
+		Item: &schema.Field{Type: schema.StringType, Pattern: regionPattern, PatternHint: "the code of an AWS Region, such as ap-southeast-2",
+			Description: "An AWS Region.", Example: "ap-southeast-2"}}
+}
+
+// regionPattern is as in a deployment file (internal/deployment), which a test compares.
+const regionPattern = `^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`
+
+func intp(n int) *int { return &n }
 
 // classificationFields is what one classification says.
 func classificationFields() []schema.Field {
 	return []schema.Field{
 		{Name: "description", Type: schema.StringType, Required: true,
 			Description: "What data this is.", Example: "Mail and addresses"},
+		withRequired(regionsField(RegionsField, "The AWS Regions where this data may be stored, processed and sent, or "+Anywhere+". A function that handles it may call AWS in no others.", "[ap-southeast-2]")),
 		{Name: CanBecomeField, Type: schema.ListType, Unique: true, NotEmpty: true,
 			Description: "The classifications that this data may be upgraded to, such as when a function that handles protected data gets it. Upgrades follow on through others. Without it, the data stays what it is.",
 			Example:     "[protected]",
@@ -181,7 +231,39 @@ func classificationFields() []schema.Field {
 				Description: "The name of a classification.", Example: "protected"}},
 		{Name: MayBePublicField, Type: schema.BoolType,
 			Description: "Whether everyone may get this data, with no login. The default is false.", Example: "true"},
+		{Name: EncryptionField, Type: schema.StringType, Choices: []string{EncryptionAWSKey}, PlannedChoices: []string{EncryptionOwnKey},
+			Description: "The least encryption where this data is kept. " + EncryptionAWSKey + " is with a key of AWS's, which everything that rdk makes has.", Example: EncryptionAWSKey},
+		{Name: MinimumTLSField, Type: schema.StringType, Choices: []string{schema.TLS12, schema.TLS13},
+			Description: "The oldest version of TLS with which this data may go anywhere, in quotes. With \"1.3\" nearly everything is a finding, as AWS accepts 1.2 too.", Example: `"1.2"`},
+		{Name: MaximumLogsField, Type: schema.IntType, Min: intp(1), Max: intp(3653),
+			Description: "The most days that the logs of what handles this data are kept.", Example: "30"},
 	}
+}
+
+func withRequired(f schema.Field) schema.Field {
+	f.Required = true
+	return f
+}
+
+// exceptionRegions is what is wrong with the Regions of the exception at a place.
+func exceptionRegions(field string, e map[string]any) *schema.FieldError {
+	field += "." + ExceptionRegions
+	_, has := e[ExceptionRegions]
+	about, stricter := e[ExceptionFinding] == OutsideRegions, e[ExceptionLevel] == LevelError
+	switch {
+	case has && !about:
+		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field,
+			Summary: fmt.Sprintf("%q is only for the finding %s, and this exception is for %v", field, OutsideRegions, e[ExceptionFinding]), Hint: "remove it"}
+	case has && stricter:
+		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field,
+			Summary: fmt.Sprintf("%q accepts Regions, and the %s of the exception is %s", field, ExceptionLevel, LevelError),
+			Hint:    "remove it, so that every Region outside the classification's is an error for this one, or make the level " + LevelWarning + " or " + LevelIgnore}
+	case !has && about && !stricter:
+		return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
+			Summary: fmt.Sprintf("%q is missing: an exception for %s says which Regions it accepts", field, OutsideRegions),
+			Hint:    "list them, such as " + ExceptionRegions + ": [us-west-2]. For what is in no list of Regions, such as a cdn, write " + Anywhere}
+	}
+	return nil
 }
 
 func validateClassification(attrs map[string]any) *schema.FieldError {
@@ -210,6 +292,9 @@ func validateClassification(attrs map[string]any) *schema.FieldError {
 					Summary: fmt.Sprintf("%q is %s, which cannot have an exception, as that would be for later connections too", field, f.Name), Hint: f.Instead}
 			}
 		}
+		if bad := exceptionRegions(fmt.Sprintf("%s[%d]", ExceptionsField, i), e); bad != nil {
+			return bad
+		}
 		field := fmt.Sprintf("%s[%d].%s", ExceptionsField, i, ExceptionReason)
 		text, _ := e[ExceptionReason].(string)
 		bad := func(problem, hint string) *schema.FieldError {
@@ -235,4 +320,4 @@ func validateClassification(attrs map[string]any) *schema.FieldError {
 }
 
 // ClassificationExample is a block of classifications to copy, for a hint.
-const ClassificationExample = "classifications:\n  internal: { description: IDs and counts that identify nobody, can_become: [protected] }\n  protected: { description: Mail and addresses }"
+const ClassificationExample = "classifications:\n  internal: { description: IDs and counts that identify nobody, regions: anywhere, can_become: [protected] }\n  protected: { description: Mail and addresses, regions: [ap-southeast-2] }"

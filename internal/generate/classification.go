@@ -6,7 +6,10 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
+	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -15,11 +18,19 @@ const classificationText = `
 
 **The goal is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
 rdk believes what the definitions say. It does not look at the data, or at what code does with it. It compares the two
-ends of each connection and of each call of an API, and reports data that would go where it may not be. It cannot check:
+ends of each connection and of each call of an API, and reports data that would go where it may not be. It also looks at
+the Regions, the versions of TLS and the logs of each definition. It cannot check:
 
 - What your own Terraform does inside, with the values that it takes with ` + "`ref`" + ` too, and what hooks do.
 - What a function sends to the internet.
-- What another project does with what it reads here.
+- What another project does with what it reads here, or with what is sent to its API.
+- The login pages of a user pool. They go through CloudFront, all over the world. AWS sets the versions of TLS at its
+  own address for them, and does not say which is the oldest.
+- The email of a user pool, which AWS can send through other Regions. A pool in Melbourne sends it through Sydney and
+  Singapore.
+- Whether code asks AWS for an address without TLS. AWS's own libraries use TLS unless they are told not to.
+
+Traces are kept for 30 days, and nobody can change that. ` + "`" + policy.MaximumLogsField + "`" + ` is about logs only.
 
 People who log in to see their own data are no connection either. The classifications are:
 
@@ -37,7 +48,7 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
 
 // classificationSection says what the project's data classifications are, what has which, and where the project
 // is less strict than rdk. It is empty for a project that has none.
-func classificationSection(classes classification.Table, statements []classification.Statement) string {
+func classificationSection(classes classification.Table, defs []parse.Definition) string {
 	if !classes.Any() {
 		return ""
 	}
@@ -47,19 +58,28 @@ func classificationSection(classes classification.Table, statements []classifica
 		b.WriteString(fmt.Sprintf("- %s: %s%s%s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)), sharedFrom(c.Shared, c.File), rulesOf(c)))
 	}
 	b.WriteString(fmt.Sprintf(classificationTagText, classes.Classes()[0].Name))
+	byName := map[string]parse.Definition{}
+	for _, d := range defs {
+		if d.Kind != "config" { // its name is the project's
+			byName[d.Name] = d
+		}
+	}
 	var has, none strings.Builder
 	for _, r := range classes.Resources() {
 		what := fmt.Sprintf("- %s (%s)", codeSpan(r.Name), r.Kind)
 		if r.Class != "" {
-			has.WriteString(fmt.Sprintf("%s: %s\n", what, codeSpan(r.Class)))
+			has.WriteString(fmt.Sprintf("%s: %s, %s\n", what, codeSpan(r.Class), placesOf(r, byName[r.Name])))
 		} else {
-			none.WriteString(what + "\n")
+			none.WriteString(fmt.Sprintf("%s: %s\n", what, placesOf(r, byName[r.Name])))
 		}
 	}
-	list(&b, "What each definition says that it is prepared to handle:", has.String())
+	list(&b, "What each definition says that it is prepared to handle, and where that is:", has.String())
 	list(&b, "These handle data too, and have no classification:", none.String())
+	if limited := regionLimits(classes); limited != "" {
+		b.WriteString(regionLimitText + limited)
+	}
 	var stated strings.Builder
-	for _, s := range statements {
+	for _, s := range classification.Statements(defs) {
 		stated.WriteString("- " + statementText(s) + "\n")
 	}
 	list(&b, "What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:", stated.String())
@@ -69,6 +89,9 @@ func classificationSection(classes classification.Table, statements []classifica
 		what := codeSpan(l.Finding.Name) + " " + levelText(l.Level)
 		switch {
 		case l.Resource != "":
+			if l.Accepted != "" {
+				what += " for " + codeSpans(strings.Fields(string(l.Accepted)))
+			}
 			exceptions.WriteString(fmt.Sprintf("- %s, %s. Reason: %s\n", codeSpan(l.Resource), what, escapeNewlines(escapeMarkdown(l.Reason))))
 		case !l.Loosened():
 		case l.Kind != "":
@@ -91,19 +114,82 @@ func classificationSection(classes classification.Table, statements []classifica
 	return b.String()
 }
 
+const regionLimitText = `
+These functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
+their own. Their role denies the rest, also where code asks for it by mistake. It lets a few services through, wherever
+they are: the models that a function connects to, which are checked by themselves, and AWS's global services, which count
+as ` + "`us-east-1`" + ` and are no place for data. Calls to the open internet are not stopped.
+
+`
+
+// regionLimits is a line for each function that has such a limit.
+func regionLimits(classes classification.Table) string {
+	out := ""
+	for _, r := range classes.Resources() {
+		if rule, ok := classes.RegionRule(r.Name); ok && r.Kind == lambda.Name {
+			allowed := "only its own"
+			if regions := lambda.RegionsIn(rule); len(regions) > 0 {
+				allowed = codeSpans(regions)
+			}
+			out += fmt.Sprintf("- %s: %s\n", codeSpan(r.Name), allowed)
+		}
+	}
+	return out
+}
+
+// placesOf is where the data of a definition is. The README is the same for every deployment, so it does not name the
+// Region of an environment.
+func placesOf(r classification.Resource, d parse.Definition) string {
+	k, _ := kind.Lookup(r.Kind)
+	teller, ok := k.(kind.DataTeller)
+	if !ok {
+		return "" // a test over the registry shows that all are
+	}
+	does := teller.DataHandled(d.Attrs, schema.DataIn{})
+	var out []string
+	for _, p := range does.Places {
+		switch {
+		case p.Worldwide != "":
+			out = append(out, "its data "+p.Worldwide)
+		case p.Region != "":
+			out = append(out, "in "+codeSpan(p.Region))
+		default:
+			out = append(out, "in the environment's Region")
+		}
+	}
+	if does.MorePlaces {
+		out = append(out, "in others that AWS chooses")
+	}
+	if does.OldestTLS == schema.TLSUnknown {
+		out = append(out, "wherever else its own Terraform says")
+	}
+	return strings.Join(out, ", and ")
+}
+
 // rulesOf is what a classification allows, as the end of its line.
 func rulesOf(c classification.Class) string {
 	var rules []string
+	if c.Regions.Listed() {
+		rules = append(rules, "only in "+codeSpans(c.Regions.List()))
+	} else {
+		rules = append(rules, "anywhere")
+	}
 	if len(c.CanBecome) > 0 {
 		rules = append(rules, "can become "+codeSpans(c.CanBecome))
 	}
 	if c.MayBePublic {
 		rules = append(rules, "may be public")
 	}
-	if len(rules) == 0 {
-		return ""
+	if c.Encryption != "" {
+		rules = append(rules, "encrypted with at least "+codeSpan(c.Encryption))
 	}
-	return " (" + strings.Join(rules, ", and ") + ")"
+	if c.MinimumTLS != "" {
+		rules = append(rules, "TLS "+c.MinimumTLS+" or newer")
+	}
+	if c.MaximumLogDays > 0 {
+		rules = append(rules, "logs for "+c.LogDays()+" at most")
+	}
+	return " (" + strings.Join(rules, "; ") + ")"
 }
 
 func codeSpans(names []string) string {

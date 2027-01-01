@@ -330,11 +330,14 @@ const (
 	CodeEventFieldUnknown      = "event-field-unknown"
 	CodeEventTwice             = "event-twice"
 	CodeEventEntriesTooMany    = "event-entries-too-many"
-	// Of data classifications (DD-78). The first four are findings, whose level the project chooses.
+	// Of data classifications (DD-78). The first seven are findings, whose level the project chooses.
 	CodeNotClassified         = "not-classified"
 	CodeNotAllowed            = "not-allowed"
 	CodeUpgraded              = "upgraded"
 	CodeOpenToEveryone        = "open-to-everyone"
+	CodeOutsideRegions        = "outside-regions"
+	CodeTLSTooOld             = "tls-too-old"
+	CodeLogsKeptTooLong       = "logs-kept-too-long"
 	CodeFindingNoException    = "finding-no-exception"
 	CodeUpgradeCircle         = "upgrade-circle"
 	CodeUpgradeLoosens        = "upgrade-loosens"
@@ -409,7 +412,7 @@ var all = []string{
 	CodeScheduleWhen, CodeScheduleEvery, CodeScheduleTimeZone, CodeScheduleTimeSkipped, CodeScheduleMessage, CodeScheduleFunctionTypes, CodeScheduleStartsFunction,
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
-	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
+	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeOutsideRegions, CodeTLSTooOld, CodeLogsKeptTooLong, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -432,7 +435,8 @@ var warnings = map[string]bool{
 // leveled are the codes whose level the project chooses, in a policy/data-classification: a
 // Diagnostic with one says by itself whether it is a warning (Diagnostic.IsWarning). It must match
 // the Findings section of docs/errors.md (a test checks).
-var leveled = map[string]bool{CodeNotClassified: true, CodeNotAllowed: true, CodeUpgraded: true, CodeOpenToEveryone: true}
+var leveled = map[string]bool{CodeNotClassified: true, CodeNotAllowed: true, CodeUpgraded: true, CodeOpenToEveryone: true,
+	CodeOutsideRegions: true, CodeTLSTooOld: true, CodeLogsKeptTooLong: true}
 
 // HasLevel reports whether the project chooses the level of code.
 func HasLevel(code string) bool { return leveled[code] }

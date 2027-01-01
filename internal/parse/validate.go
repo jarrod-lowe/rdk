@@ -335,13 +335,16 @@ func hasRequired(fields []schema.Field) bool {
 // that declares another sort of item (or no Item) has made a mistake the author cannot fix,
 // reported as internal.
 func checkList(file string, f schema.Field, v any) (any, error) {
+	if s, isStr := v.(string); isStr && slices.Contains(f.Words, s) {
+		return s, nil
+	}
 	list, ok := v.([]any)
 	if !ok {
 		return nil, diag.New(diag.Diagnostic{
 			Code:    diag.CodeFieldNotList,
 			File:    file,
 			Field:   f.Name,
-			Summary: fmt.Sprintf("field %q must be a list, got %s", f.Name, yamlType(v)),
+			Summary: fmt.Sprintf("field %q must be a list%s, got %s", f.Name, orWords(f), yamlType(v)),
 			Hint:    "example: " + f.Example,
 		})
 	}

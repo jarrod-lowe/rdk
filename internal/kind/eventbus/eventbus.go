@@ -123,3 +123,8 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 
 // Outputs lists what other definitions may refer to. Neither gives any access.
 func (Kind) Outputs(map[string]any) []string { return []string{outputARN, "name"} }
+
+// DataHandled says that the events are in the environment's Region.
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+}

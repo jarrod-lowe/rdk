@@ -20,7 +20,7 @@ func data(name string, blocks m) parse.Definition {
 func classes(names ...string) m {
 	out := m{}
 	for _, n := range names {
-		out[n] = m{"description": "What " + n + " is"}
+		out[n] = m{"description": "What " + n + " is", "regions": "anywhere"}
 	}
 	return m{"classifications": out}
 }
@@ -66,7 +66,7 @@ func TestSeveralFilesAddUp(t *testing.T) {
 	if len(ds) > 0 {
 		t.Fatal(said(ds))
 	}
-	if got := table.Classes(); !reflect.DeepEqual(got, []Class{{Name: "internal", Description: "What internal is", File: "one.yaml"}, {Name: "protected", Description: "What protected is", File: "two.yaml"}}) {
+	if got := table.Classes(); !reflect.DeepEqual(got, []Class{{Name: "internal", Description: "What internal is", File: "one.yaml", Regions: "anywhere"}, {Name: "protected", Description: "What protected is", File: "two.yaml", Regions: "anywhere"}}) {
 		t.Errorf("%v", got)
 	}
 	for name, want := range map[string]string{"files": "protected", "api": "internal", "nightly": "none", "what": "none"} {

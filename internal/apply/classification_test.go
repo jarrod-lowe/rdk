@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	ourData    = "kind: policy/data-classification\nname: our-data\ndescription: d\nclassifications:\n  protected: { description: Mail }\n"
+	ourData    = "kind: policy/data-classification\nname: our-data\ndescription: d\nclassifications:\n  protected: { description: Mail, regions: anywhere }\n"
 	plainFiles = "kind: s3-bucket\nname: files\ndescription: d\n"
 )
 
@@ -17,21 +17,21 @@ func TestApplyWithDataClassifications(t *testing.T) {
 		policy, bucket string
 		codes          []string
 	}{
-		"classified":                   {ourData, "data_classification: protected\n", nil},
-		"not classified":               {ourData, "", []string{diag.CodeNotClassified}},
-		"an unknown name":              {ourData, "data_classification: proteced\n", []string{diag.CodePolicyEntryUnknown}},
-		"no name at all":               {ourData, "data_classification: \"\"\n", []string{diag.CodeFieldNotIdentifier}},
-		"no policy":                    {"", "data_classification: protected\n", []string{diag.CodePolicyEntryUnknown}},
-		"neither":                      {"", "", nil},
-		"called none":                  {strings.Replace(ourData, "protected:", "none:", 1), "", []string{diag.CodeReservedName}},
-		"a rule that does nothing yet": {strings.Replace(ourData, "Mail }", "Mail, encryption: aws-key }", 1), "", []string{diag.CodeUnknownField}},
-		"no description":               {strings.Replace(ourData, "description: Mail", "", 1), "", []string{diag.CodeMissingField}},
-		"a finding that nothing finds": {ourData + "findings: { outside_regions: warning }\n", "", []string{diag.CodeUnknownField}},
-		"the same in an exception":     {ourData + "exceptions: [{ resource: files, finding: outside_regions, level: ignore, reason: Only made-up data }]\n", "", []string{diag.CodeFieldNotInChoices}},
-		"one that has no exceptions":   {ourData + "exceptions: [{ resource: files, finding: not_allowed, level: ignore, reason: Only made-up data }]\n", "", []string{diag.CodeFindingNoException}},
-		"a level that there is not":    {ourData + "findings: { not_classified: off }\n", "", []string{diag.CodeFieldNotInChoices}},
-		"an exception with no reason":  {ourData + "exceptions: [{ resource: files, finding: not_classified, level: ignore }]\n", "", []string{diag.CodeMissingField}},
-		"an exception":                 {ourData + "exceptions: [{ resource: files, finding: not_classified, level: ignore, reason: Only made-up data }]\n", "", nil},
+		"classified":                  {ourData, "data_classification: protected\n", nil},
+		"not classified":              {ourData, "", []string{diag.CodeNotClassified}},
+		"an unknown name":             {ourData, "data_classification: proteced\n", []string{diag.CodePolicyEntryUnknown}},
+		"no name at all":              {ourData, "data_classification: \"\"\n", []string{diag.CodeFieldNotIdentifier}},
+		"no policy":                   {"", "data_classification: protected\n", []string{diag.CodePolicyEntryUnknown}},
+		"neither":                     {"", "", nil},
+		"called none":                 {strings.Replace(ourData, "protected:", "none:", 1), "", []string{diag.CodeReservedName}},
+		"a rule that there is not":    {strings.Replace(ourData, "Mail, regions: anywhere }", "Mail, regions: anywhere, colour: red }", 1), "", []string{diag.CodeUnknownField}},
+		"no description":              {strings.Replace(ourData, "description: Mail, ", "", 1), "", []string{diag.CodeMissingField}},
+		"a finding that there is not": {ourData + "findings: { too_slow: warning }\n", "", []string{diag.CodeUnknownField}},
+		"the same in an exception":    {ourData + "exceptions: [{ resource: files, finding: too_slow, level: ignore, reason: Only made-up data }]\n", "", []string{diag.CodeFieldNotInChoices}},
+		"one that has no exceptions":  {ourData + "exceptions: [{ resource: files, finding: not_allowed, level: ignore, reason: Only made-up data }]\n", "", []string{diag.CodeFindingNoException}},
+		"a level that there is not":   {ourData + "findings: { not_classified: off }\n", "", []string{diag.CodeFieldNotInChoices}},
+		"an exception with no reason": {ourData + "exceptions: [{ resource: files, finding: not_classified, level: ignore }]\n", "", []string{diag.CodeMissingField}},
+		"an exception":                {ourData + "exceptions: [{ resource: files, finding: not_classified, level: ignore, reason: Only made-up data }]\n", "", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := movesRepo(t)
