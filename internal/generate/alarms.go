@@ -109,7 +109,11 @@ func alarmsSection(defs []parse.Definition, envs []naming.Environment, given set
 	if send == "" {
 		return ""
 	}
-	out := alarmsText + send + placesText(envs, given)
+	text := alarmsText
+	if heardLines(defs, "", isStepFunction) != "" {
+		text = strings.Replace(text, "\nAn alarm sends one message", jobAlarmsText+"\nAn alarm sends one message", 1)
+	}
+	out := text + send + placesText(envs, given)
 	if limits != "" {
 		out += "\nWhen each goes off:\n\n" + limits
 	}

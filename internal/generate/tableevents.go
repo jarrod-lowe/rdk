@@ -47,6 +47,9 @@ func eventsSection(defs []parse.Definition) string {
 		k, _ := kind.Lookup(d.Kind)
 		if sender, ok := k.(kind.EventSender); ok {
 			for _, e := range sender.SentEvents(d.Attrs) {
+				if e.BySteps() { // see stepEventsSection
+					continue
+				}
 				lines = append(lines, fmt.Sprintf("- %s sends %s to %s, for a row that is %s\n", codeSpan(d.Name), codeSpan(e.Name), codeSpan(e.Bus), strings.Join(e.On, " or ")))
 			}
 		}
