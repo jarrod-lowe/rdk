@@ -44,6 +44,7 @@ func TestOnlyTheLoggerWritesToTheStreams(t *testing.T) {
 		// whose own stdout and stderr are its user interface.
 		// And the program that gets a login's token for browser tests, for the same reason.
 		// And the relay of a table's events, which is a function in Lambda too.
+		// And the program that runs scheduled tests, likewise: their output is the log.
 		// And testkit, which only tests use.
 		if q := filepath.ToSlash(p); strings.HasPrefix(q, "internal/logger/") ||
 			strings.HasPrefix(q, "internal/kind/lambda/lambdaruntime/") ||
@@ -51,6 +52,7 @@ func TestOnlyTheLoggerWritesToTheStreams(t *testing.T) {
 			strings.HasPrefix(q, "internal/kind/lambda/buildtool/") ||
 			strings.HasPrefix(q, "internal/kind/browsertests/login/") ||
 			strings.HasPrefix(q, "internal/kind/dynamodbtable/relay/") ||
+			strings.HasPrefix(q, "internal/kind/scheduledtests/runner/") ||
 			strings.HasPrefix(q, "internal/testkit/") {
 			return nil
 		}

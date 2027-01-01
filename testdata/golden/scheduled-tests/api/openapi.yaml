@@ -1,0 +1,73 @@
+openapi: 3.1.0
+info:
+  title: Core
+  version: "1"
+  description: What the app asks for
+  contact: { name: Acme, url: "https://acme.test/help" }
+  license: { name: MIT, url: "https://opensource.org/license/mit" }
+servers: [{ url: "https://core.acme.test" }]
+x-rdk-function: mail
+security: [{ aws: [] }]
+tags:
+  - { name: app, description: The app itself }
+  - { name: threads, description: Conversations }
+paths:
+  /startup:
+    get:
+      operationId: getStartup
+      tags: [app]
+      summary: What the app needs when it starts
+      responses:
+        "200": { description: The names of the labels, content: { application/json: { schema: { type: array, items: { type: string, pattern: "^[a-z]+$" } }, example: [inbox] } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+  /threads/{id}:
+    get:
+      operationId: getThread
+      tags: [threads]
+      summary: One thread
+      parameters: [{ name: id, in: path, required: true, description: The thread, schema: { type: string, pattern: "^[0-9a-f]+$", maxLength: 64 }, example: "18f" }]
+      responses:
+        "200": { description: That thread, content: { application/json: { schema: { $ref: "#/components/schemas/Thread" }, example: { subject: Lunch } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: There is no such thread }
+        "429": { $ref: "#/components/responses/TooMany" }
+  # rdk and AWS take a verb after a colon, and vacuum's rule for paths does not.
+  /threads:modify:
+    x-lint-ignore: paths-kebab-case
+    post:
+      operationId: modifyThreads
+      tags: [threads]
+      summary: Label threads
+      responses:
+        "204": { description: Done }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+  /threads/{id}/secret:
+    get:
+      operationId: getSecret
+      tags: [threads]
+      summary: What is secret in a thread
+      parameters: [{ name: id, in: path, required: true, description: Whose secret, schema: { type: string, pattern: "^[0-9a-f]+$", maxLength: 64 }, example: "18f" }]
+      responses:
+        "200": { description: Nobody asks for this in a test, content: { application/json: { schema: { type: string, pattern: "^.*$" }, example: hush } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooMany" }
+components:
+  responses:
+    Forbidden: { description: You may not make this call }
+    TooMany: { description: Too many calls at once. Try again later, content: { application/json: { schema: { $ref: "#/components/schemas/Message" }, example: { message: Too Many Requests } } } }
+  schemas:
+    Message:
+      type: object
+      description: What AWS answers by itself
+      required: [message]
+      example: { message: Too Many Requests }
+      properties: { message: { type: string, pattern: "^.*$", example: Too Many Requests } }
+    Thread:
+      type: object
+      description: One conversation
+      required: [subject]
+      example: { subject: Lunch }
+      properties: { subject: { type: string, pattern: "^.*$", example: Lunch } }
+  securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam, description: Signed by a role of AWS } }

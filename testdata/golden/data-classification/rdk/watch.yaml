@@ -1,0 +1,7 @@
+kind: scheduled-tests
+name: watch
+description: Checks all the time that the API answers and the site opens
+data_classification: protected
+connections:
+  core: [{ calls: [listThreads] }]
+  site: [{}]

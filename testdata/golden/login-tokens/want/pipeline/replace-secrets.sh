@@ -101,16 +101,49 @@ secrets() {
     jq -r 'if type == "array" and length > 0 and all(type == "string" and test("^[^\\s]+\\z")) then .[] else error("no answer") end'
 }
 
-# replace <pool> <client> <login> gives one login another secret for its first.
+# A test run that logs in meanwhile has a secret too, and deletes it afterwards (login.go in
+# deploytest). An app has two at most, and Cognito never deletes the last. So this replaces the
+# first only with one of its own, and if there are two it waits for the run. Nothing tells the
+# secret of a run from that of one which died, or from what this left when it was stopped, but
+# that it stays: no run keeps one for 6 minutes. This counts its own pauses for that, as the
+# clock of a laptop can be wrong.
+pause=10
+stale=360
+limit=900
+waited=0
+
+# replace <pool> <client> <login> <since> <other> gives one login another secret for its first.
+# It returns 2 if there is another secret that can be a test run's. Then $other is its ID, and
+# $since is how long this had waited when it first saw it: the last two arguments next time.
 replace() {
-  local pool=$1 client=$2 login=$3 has ids oldest try
+  local pool=$1 client=$2 login=$3 has ids oldest newest said try
+  since=$4 other=$5
   has=$(first_secret "$pool" "$client") || return 1
   [ "$has" = true ] || return 0
   ids=$(secrets "$pool" "$client") || return 1
   oldest=${ids%%$'\n'*}
-  # There are two if an earlier run stopped after the next line.
-  if [ "$ids" = "$oldest" ]; then
-    cognito add-user-pool-client-secret --user-pool-id "$pool" --client-id "$client" --query 'ClientSecretDescriptor.ClientSecretId' >/dev/null || return 1
+  newest=${ids##*$'\n'}
+  if [ "$newest" != "$oldest" ]; then
+    if [ "$newest" != "$other" ]; then
+      since=$waited other=$newest
+      return 2
+    fi
+    [ $((waited - since)) -ge "$stale" ] || return 2
+    if ! cognito delete-user-pool-client-secret --user-pool-id "$pool" --client-id "$client" --client-secret-id "$newest" >/dev/null; then
+      # The next run can have deleted it just before.
+      ids=$(secrets "$pool" "$client") || return 1
+      [ "${ids##*$'\n'}" != "$newest" ] || return 1
+    fi
+  fi
+  if ! said=$(cognito add-user-pool-client-secret --user-pool-id "$pool" --client-id "$client" --query 'ClientSecretDescriptor.ClientSecretId' 2>&1); then
+    case $said in
+      *LimitExceededException*) # a run was faster
+        since=$waited other=-
+        return 2
+        ;;
+    esac
+    printf '%s\n' "$said" >&2
+    return 1
   fi
   # Cognito can take a moment to know of the one, and then of the other being gone.
   for try in 1 2 3 4 5 6; do
@@ -125,8 +158,21 @@ replace() {
   return 1
 }
 
-prefix=rdk-test-login-
+# try_replace <the arguments of replace> keeps what it came to in $bad and $waiting.
+nl=$'\n'
 bad=
+waiting=
+try_replace() {
+  local code=0
+  replace "$@" </dev/null || code=$?
+  case $code in
+    0) ;;
+    2) waiting="$waiting${waiting:+$nl}$1 $2 $since $other $3" ;;
+    *) bad="$bad${bad:+, }$3" ;;
+  esac
+}
+
+prefix=rdk-test-login-
 all=$(every UserPools Id Name list-user-pools) ||
   stop "could not list the user pools of $name, to replace the first secrets of the test logins. What AWS says is above"
 while IFS= read -r pool_name; do
@@ -141,9 +187,27 @@ while IFS= read -r pool_name; do
     while read -r client login; do
       case $login in "$prefix"*) ;; *) continue ;; esac
       login="${login#"$prefix"} of $pool_name"
-      replace "$pool" "$client" "$login" </dev/null || bad="$bad${bad:+, }$login"
+      try_replace "$pool" "$client" "$login" 0 -
     done <<<"$clients"
   done <<<"$ids"
 done <<<"$pools"
+# The others are done by now, and these wait together.
+logins_of() { cut -d ' ' -f 5- <<<"$waiting" | paste -s -d , - | sed 's/,/, /g'; }
+[ -z "$waiting" ] ||
+  echo "waiting for up to $((limit / 60)) minutes, as a test run logs in, or one that stopped early left its secret, which takes $((stale / 60)) minutes to tell: $(logins_of)"
+while [ -n "$waiting" ]; do
+  if [ "$waited" -ge "$limit" ]; then
+    echo "there is still a secret of a test run after $((limit / 60)) minutes" >&2
+    bad="$bad${bad:+, }$(logins_of)"
+    break
+  fi
+  sleep "$pause"
+  waited=$((waited + pause))
+  now=$waiting
+  waiting=
+  while read -r pool client since other login; do
+    try_replace "$pool" "$client" "$login" "$since" "$other"
+  done <<<"$now"
+done
 [ -z "$bad" ] ||
   stop "the first secret of these test logins in $name could not be replaced, and it is in Terraform's state: $bad. What AWS says is above. Deploy again, or run rdk-managed/pipeline/replace-secrets.sh $name"

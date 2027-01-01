@@ -45,6 +45,10 @@ locals {
       { graph = "job_time", stat = "p95", title = "Job time (95% are faster)" },
     ],
     [
+      { graph = "test_runs", stat = "Sum", title = "Runs of scheduled tests" },
+      { graph = "test_failures", stat = "Sum", title = "Runs of scheduled tests that failed" },
+    ],
+    [
       { graph = "table_used", stat = "Sum", title = "Table capacity used by reads and writes" },
       { graph = "table_refused", stat = "Sum", title = "Table reads and writes refused, for lack of capacity" },
     ],

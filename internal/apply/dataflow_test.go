@@ -399,6 +399,27 @@ func TestALoginForTests(t *testing.T) {
 	})
 }
 
+// Tests that run all the time name each call, so their login carries nothing, also beside a site (DD-82).
+func TestTestsThatRunAllTheTime(t *testing.T) {
+	pool := strings.Replace(testedPool, "kind: user-pool\nname: people\ndescription: Everyone\n", "user-pool\ndata_classification: protected\n", 1)
+	project := func(tests, site, call, login, visit string) map[string]string {
+		return map[string]string{
+			"people": pool, "mail": as("lambda", "protected"), "me": as("lambda", "protected"), "core": as("http-api", "protected", "openapi: api/openapi.yaml\n"),
+			"web": as("s3-bucket", "public", "served_by: site\n"), "site": as("cdn", site, to("web", "")),
+			"watch": as("scheduled-tests", tests, "connections: { site: [{"+visit+"}], core: [ { calls: [me]"+call+" } ], people: [ { test_login: tester"+login+" } ] }\n")}
+	}
+	files := map[string]string{"api/openapi.yaml": loginText}
+	const lowered = states + "internal" + from + "protected" + because
+	checkData(t, map[string]dataCase{
+		"they are prepared for it":    {project("protected", "public", "", "", ""), files, nil, nil},
+		"the call goes down":          {project("internal", "public", "", "", ""), files, []string{"not-allowed error watch.yaml connections.core[0]"}, []string{`from "core" (core.yaml, protected) to "watch" (watch.yaml, internal)`}},
+		"the call is stated":          {project("internal", "public", ", "+lowered, "", ""), files, nil, nil},
+		"a statement on the login":    {project("internal", "public", ", "+lowered, ", "+lowered, ""), files, []string{"statement-unused error watch.yaml connections.people[0].data_classification"}, nil},
+		"the site goes down":          {project("public", "internal", ", "+states+"public"+from+"protected"+because, "", ""), files, []string{"open-to-everyone error site.yaml data_classification", "not-allowed error watch.yaml connections.site[0]"}, nil},
+		"they have no classification": {project("", "public", "", "", ""), files, []string{"not-classified error watch.yaml data_classification"}, nil},
+	})
+}
+
 // Nobody here can see the APIs of another project, so its login always needs a statement.
 func TestALoginOfAnotherProject(t *testing.T) {
 	project := func(entry string) map[string]string {

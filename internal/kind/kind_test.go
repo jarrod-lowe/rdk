@@ -137,7 +137,7 @@ func (named) Schema() schema.Kind { return schema.Kind{} }
 func TestTheKindsThatGenerateCode(t *testing.T) {
 	for _, k := range All() {
 		_, isCodeGen := k.(CodeGen)
-		if want := k.Name() == "lambda" || k.Name() == "dynamodb-table" || k.Name() == "deploy-tests" || k.Name() == "browser-tests" || k.Name() == "typescript"; isCodeGen != want {
+		if want := k.Name() == "lambda" || k.Name() == "dynamodb-table" || k.Name() == "deploy-tests" || k.Name() == "scheduled-tests" || k.Name() == "browser-tests" || k.Name() == "typescript"; isCodeGen != want {
 			t.Errorf("%s implements CodeGen = %v, want %v", k.Name(), isCodeGen, want)
 		}
 		_, isCaller := k.(FunctionCaller)
@@ -166,7 +166,7 @@ func TestEnvironmentIsAKindNotAResource(t *testing.T) {
 func TestOnlyModulesAreNamed(t *testing.T) {
 	for _, k := range All() {
 		_, isNamed := k.(Named)
-		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "browser-tests" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "encryption-key" || k.Name() == "event-bus" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "schedule" || k.Name() == "secret" || k.Name() == "stepfunction" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool" || k.Name() == "vector-bucket"; isNamed != want {
+		if want := k.Name() == "ai-model" || k.Name() == "alarms" || k.Name() == "browser-tests" || k.Name() == "cdn" || k.Name() == "dashboard" || k.Name() == "deploy-tests" || k.Name() == "encryption-key" || k.Name() == "event-bus" || k.Name() == "http-api" || k.Name() == "lambda" || k.Name() == "live-updates" || k.Name() == "queue" || k.Name() == "s3-bucket" || k.Name() == "schedule" || k.Name() == "scheduled-tests" || k.Name() == "secret" || k.Name() == "stepfunction" || k.Name() == "dynamodb-table" || k.Name() == "terraform" || k.Name() == "user-pool" || k.Name() == "vector-bucket"; isNamed != want {
 			t.Errorf("%s implements Named = %v, want %v", k.Name(), isNamed, want)
 		}
 	}
@@ -271,6 +271,11 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 			if m[1] == "set_aside" || m[1] == "unsent" || m[1] == "undelivered" || m[1] == "stopped" {
 				missing = "ignore"
 			}
+			// Runs that stop have to be told of, and a new environment has had none yet (DD-82).
+			counts := k.Name() == "scheduled-tests"
+			if counts {
+				missing = "missing"
+			}
 			// An environment has no topic if its alarms send nothing (DD-58).
 			topic := "var." + InputAlarmTopic + ` == "" ? [] : [var.` + InputAlarmTopic + "]"
 			for _, want := range []string{
@@ -281,9 +286,10 @@ func TestEveryAlarmInAModuleSends(t *testing.T) {
 					t.Errorf("%s: want %s in\n%s", k.Name(), want, m[0])
 				}
 			}
-			// One that asks a function has no data when that does not answer, and would say nothing.
-			if asks := strings.Contains(body, "LAMBDA("); asks != strings.Contains(body, "insufficient_data_actions = "+topic) {
-				t.Errorf("%s: an alarm asks a function: %v, and it has to say when that does not answer, and no other alarm has to:\n%s", k.Name(), asks, m[0])
+			// One that asks a function has no data when that does not answer, and would say nothing. Nor would
+			// one that counts runs which passed, when there are none.
+			if asks := strings.Contains(body, "LAMBDA(") || counts; asks != strings.Contains(body, "insufficient_data_actions = "+topic) {
+				t.Errorf("%s: an alarm has to say when it has no data: %v, and no other alarm has to:\n%s", k.Name(), asks, m[0])
 			}
 		}
 	}
@@ -303,6 +309,8 @@ func TestTheDefaultPolicyForAlarmsIsTheModules(t *testing.T) {
 		"schedule":     {"errors": 1},
 		"stepfunction": {"failed": 1},
 		"cdn":          {"errors": 5},
+
+		"scheduled-tests": {"failures_in_a_row": 2},
 	}
 	for _, k := range All() {
 		f, has := k.Schema().Field("alarm_policy")
@@ -432,7 +440,7 @@ func TestEveryKindSaysWhetherItHandlesData(t *testing.T) {
 	}
 	// What the design's table says.
 	want := []string{"ai-model", "browser-tests", "cdn", "deploy-tests", "dynamodb-table", "event-bus", "external-api", "http-api",
-		"lambda", "live-updates", "queue", "s3-bucket", "secret", "stepfunction", "terraform", "user-pool", "vector-bucket"}
+		"lambda", "live-updates", "queue", "s3-bucket", "scheduled-tests", "secret", "stepfunction", "terraform", "user-pool", "vector-bucket"}
 	var got []string
 	for _, k := range All() {
 		if k.Schema().Data == schema.HandlesData {
@@ -552,6 +560,22 @@ func TestAFieldThatDoesNotSayWhatItLinksIsFound(t *testing.T) {
 		if got := linkProblems(fakeFields{"fake", []schema.Field{tc.field}}); len(got) != tc.want {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+}
+
+// A login of tests carries what every API answers, unless a kind says that its calls are connections (DD-78).
+func TestWhichTestsNameTheirCalls(t *testing.T) {
+	var got []string
+	for _, k := range All() {
+		if _, ok := k.(CallNamer); ok {
+			got = append(got, k.Name())
+			if !slices.Contains(k.(CallNamer).TargetKinds(), "http-api") {
+				t.Errorf("%s cannot connect to an API, so it cannot name a call", k.Name())
+			}
+		}
+	}
+	if !slices.Equal(got, []string{"deploy-tests", "scheduled-tests"}) {
+		t.Errorf("%v name their calls", got)
 	}
 }
 

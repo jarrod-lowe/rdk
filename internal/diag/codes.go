@@ -72,7 +72,14 @@ const (
 	CodeOrphanedDeployTest  = "orphaned-deploy-tests"
 	CodeDeployTestOutdated  = "deploy-tests-outdated"
 	CodeOrphanedBrowserTest = "orphaned-browser-tests"
-	CodeOrphanedTypeScript  = "orphaned-typescript"
+
+	CodeBadScheduledTestsName = "bad-scheduled-tests-name"
+	CodeOrphanedScheduledTest = "orphaned-scheduled-tests"
+	CodeScheduledTestOutdated = "scheduled-tests-outdated"
+	CodeScheduledTestsWindow  = "scheduled-tests-window"
+	CodeScheduledTestsLogin   = "scheduled-tests-login-off"
+
+	CodeOrphanedTypeScript = "orphaned-typescript"
 
 	CodeFieldNotInChoices           = "field-not-in-choices"
 	CodeNotSupportedYet             = "not-supported-yet"
@@ -396,6 +403,7 @@ var all = []string{
 	CodeGoModMissing, CodeGoModInvalid, CodeGoModIncomplete, CodeStringTooLong, CodeBadLambdaName,
 	CodeOrphanedHandler, CodeHandlersUnreadable, CodeHandlerOutdated,
 	CodeBadDeployTestsName, CodeOrphanedDeployTest, CodeDeployTestOutdated, CodeOrphanedTypeScript, CodeConnectionTargetRefused, CodeConnectionMissing, CodeOrphanedBrowserTest,
+	CodeBadScheduledTestsName, CodeOrphanedScheduledTest, CodeScheduledTestOutdated, CodeScheduledTestsWindow, CodeScheduledTestsLogin,
 	CodeFieldNotInChoices, CodeNotSupportedYet, CodeConnectionsNotAccepted, CodeBadConnections,
 	CodeConnectionEmpty, CodeConnectionMultiple, CodeConnectionSelf,
 	CodeConnectionTargetUnknown, CodeConnectionTargetNoOffer, CodeConnectionCapabilityMissing, CodeConnectionKeyCollision, CodeConnectionBadKey,
@@ -448,6 +456,7 @@ var all = []string{
 var warnings = map[string]bool{
 	CodeSetAside: true, CodeEditorArtifact: true, CodeIgnoredByGit: true, CodeMachineFile: true,
 	CodeModulePathUnknown: true, CodeGoModIncomplete: true, CodeOrphanedHandler: true, CodeHandlersUnreadable: true, CodeHandlerOutdated: true, CodeOrphanedDeployTest: true, CodeDeployTestOutdated: true, CodeOrphanedBrowserTest: true, CodeOrphanedTypeScript: true,
+	CodeOrphanedScheduledTest: true, CodeScheduledTestOutdated: true, CodeScheduledTestsLogin: true,
 	CodeEnvironmentSizeUnchecked: true, CodeLimitPolicyUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
 	CodeMovesUnchecked:             true,

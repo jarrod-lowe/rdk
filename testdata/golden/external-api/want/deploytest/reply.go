@@ -54,7 +54,7 @@ func (r *Reply) refused() bool {
 // Answered fails the test unless the request got past AWS, and the function did not fail. Any
 // other answer of the function's passes: a 404 of its own, or the 501 of a call that is not
 // written yet. The messages do not show the answer's body, as anyone may be able to read
-// the pipeline's log.
+// the log.
 func (r *Reply) Answered() {
 	r.t.Helper()
 	switch {

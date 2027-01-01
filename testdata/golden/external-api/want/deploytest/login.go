@@ -315,7 +315,7 @@ func (a loginApp) cognito(ctx context.Context, action, secretID string, into any
 }
 
 // do sends a request and reads the answer. No error has any of the answer in it, as that can
-// be a secret or a token, and anyone may be able to read the pipeline's log.
+// be a secret or a token, and anyone may be able to read the log.
 func do(request *http.Request, into any) (int, http.Header, error) {
 	answer, err := client.Do(request)
 	if err != nil {

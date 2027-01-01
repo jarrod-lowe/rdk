@@ -358,6 +358,17 @@ rdk adds this function by itself. It reads the numbers of the project's CDNs for
   - log group for errors: `/demo/dev/totals`
   - alarm for failed jobs: `demo-dev-totals-failed`
 
+### watch
+
+- dev
+  - function: `demo-dev-watch`
+  - tests' role: `demo-dev-watch`
+  - log group: `/demo/dev/watch`
+  - schedule group: `demo-dev-watch`
+  - schedule: `demo-dev-watch`
+  - scheduler role: `demo-dev-watch-scheduler`
+  - alarm for failed runs: `demo-dev-watch-failures`
+
 ### web-key
 
 - dev
@@ -378,6 +389,7 @@ means in each type of environment, and what holds where a definition says nothin
 value in a definition comes before a default.
 
 - `people`: `allow_test_logins` is true in every environment (rdk's default)
+- `watch`: `schedule.every` is 1 hour in every environment (rdk's default)
 
 ## Data classifications
 
@@ -437,6 +449,7 @@ What each definition says that it is prepared to handle, and where that is:
 - `threads` (dynamodb-table): `protected`, in the environment's Region
 - `tidy` (lambda): `internal`, in the environment's Region
 - `totals` (stepfunction): `protected`, in the environment's Region
+- `watch` (scheduled-tests): `protected`, in the environment's Region
 - `web-key` (secret): `internal`, in the environment's Region
 - `worker` (lambda): `protected`, in the environment's Region
 
@@ -456,6 +469,7 @@ as `us-east-1` and are no place for data. Calls to the open internet are not sto
 - `may-listen`: `ap-southeast-2` and `ap-southeast-4`
 - `resize`: `ap-southeast-2` and `ap-southeast-4`
 - `totals`: `ap-southeast-2` and `ap-southeast-4`
+- `watch`: `ap-southeast-2` and `ap-southeast-4`
 - `worker`: `ap-southeast-2` and `ap-southeast-4`
 
 What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:
@@ -491,6 +505,8 @@ rdk makes these by itself, in every environment:
   function, a queue or a step function then does with the run has the alarm of that.
 - A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).
   A step that goes well at a later try is not one, and neither is a job that someone stops.
+- Tests that run all the time have one for runs that fail (`alarm.failures_in_a_row` is how many, one after another).
+  If it says INSUFFICIENT_DATA, the tests do not run at all. That is a message too.
 - A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
   of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
@@ -544,6 +560,7 @@ When each goes off:
 - `threads`: `alarm.relay_errors` is 1 in every environment (rdk's default)
 - `tidy`: `alarm.errors` is 1 in every environment (rdk's default)
 - `totals`: `alarm.failed` is 1 in every environment (rdk's default)
+- `watch`: `alarm.failures_in_a_row` is 2 in every environment (rdk's default)
 - `worker`: `alarm.errors` is 1 in every environment (rdk's default)
 
 ## Events of tables
@@ -640,7 +657,7 @@ The queue of records goes with the queue's last connection to a bus, and with th
 ## Dashboard
 
 One page shows the project's alarms, those that are on first, and graphs of its CDNs, APIs, functions,
-queues, schedules, step functions and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
+queues, schedules, step functions, scheduled tests and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
 
 - `dev`: `demo-dev-health`
 
@@ -1262,7 +1279,7 @@ The pipeline marks the files of a `typescript` app that names the bucket. If you
 `index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.
 
 Each has an alarm for its answers in the 500s: see "Alarms" above. A site that nobody can reach has no visits,
-and so sets nothing off.
+and so sets nothing off. Tests of the kind `scheduled-tests` that connect to the CDN see it.
 
 AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the
 AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its
@@ -1280,7 +1297,7 @@ deploy again. Its address is then gone for good.
 - Description: The web app
 - Bucket: `site-files`
 - A path that is not a file: a 404
-- Connected from: `logged-in`
+- Connected from: `logged-in`, `watch`
 
 ## Domains
 
@@ -1367,7 +1384,7 @@ An API with a domain name answers at AWS's own address too, which its functions 
 - Description: What the app asks for
 - OpenAPI document: `api/openapi.yaml`
 - Call: `listThreads, GET /v1/threads, to api`
-- Connected from: `smoke`
+- Connected from: `smoke`, `watch`
 
 ## Live updates
 
@@ -1481,6 +1498,38 @@ switches them on again, so set `enabled: false` as well.
 - Runs: every day at 03:30, Pacific/Auckland
 - Starts: `tidy`
 - Method: `Nightly`
+
+## Tests that run all the time
+
+AWS runs these tests all the time, in every environment: a schedule starts a function, which runs the
+tests of one definition once. The pipeline builds and checks them like your other code, but it does not run
+them, and no deployment waits for them.
+
+The default policy runs them every 5 minutes in production and every 1 hour elsewhere, and tests that connect to a
+test login every 1 hour everywhere. "Settings from policies" has what is different here, if anything is.
+
+- **A run fails** if a test fails or the tests do not get to their end, if there are no tests, or if all of them were
+  skipped. Only in production may all be skipped. A run that fails is not tried again: the next one is soon.
+- **The alarm goes off** when enough runs in a row failed (`alarm.failures_in_a_row`), which is when none passed for
+  as long as so many take. It is over as soon as one passes.
+- **INSUFFICIENT_DATA** in place of an alarm means that the tests do not run at all, so nothing says whether all is
+  well. That is a message too. A new alarm has that state until the first run.
+- **The function's log has what the tests print,** for 30 days. rdk's own code prints no token and no secret there, so
+  print none either.
+- **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for
+  a call that can change something is skipped until you say what it sends, and always in production.
+- **The first test of a site** asks for the front page, as anybody can, and wants the status 200 and a web page. It
+  is no browser, and follows no redirect. For a new site it fails until something is published there.
+- **Only the files of a `testdata` directory** beside the tests go to AWS with them. A test can read no others.
+
+To run the tests at once, start the function in AWS's Lambda console with any test event. To stop them, disable the
+schedule in the EventBridge Scheduler console. The next deployment switches it on again.
+
+### watch Tests
+
+- Description: Checks all the time that the API answers and the site opens
+- Files: `scheduled-tests/watch/`
+- Longest run: 2 minutes
 
 ## Secrets
 
@@ -1679,6 +1728,8 @@ Connected from:
 
 - smoke (deploy-tests)
   - Settings: `calls: ["listThreads"]`
+- watch (scheduled-tests)
+  - Settings: `calls: ["listThreads"]`
 
 Published for other projects:
 
@@ -1833,6 +1884,7 @@ Connects to:
 Connected from:
 
 - logged-in (browser-tests)
+- watch (scheduled-tests)
 
 Values used by:
 
@@ -1879,6 +1931,16 @@ Connected from:
 Connects to:
 
 - count (lambda)
+
+### watch (scheduled-tests)
+
+Connects to:
+
+- core (http-api)
+  - Settings: `calls: ["listThreads"]`
+  - Receives: `RDK_API_CORE_URL`
+- site (cdn)
+  - Receives: `RDK_SITE_SITE_URL`
 
 ### web-key (secret)
 

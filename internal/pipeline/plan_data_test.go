@@ -117,7 +117,7 @@ func TestPlanSummaryKnowsRdksOwnResources(t *testing.T) {
 	}
 	ofNames := map[string]bool{"aws_route53_record": true, "aws_acm_certificate": true, "aws_acm_certificate_validation": true, "aws_apigatewayv2_domain_name": true, "aws_apigatewayv2_api_mapping": true}
 	var want []string
-	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "encryptionkey", "eventbus", "lambda", "listening", "liveupdates", "publishedaddresses", "queue", "s3bucket", "schedule", "secret", "stepfunction", "userpool", "vectorbucket"} {
+	for _, kind := range []string{"alarms", "cdn", "cdnnumbers", "dashboard", "dnszone", "dynamodbtable", "encryptionkey", "eventbus", "lambda", "listening", "liveupdates", "publishedaddresses", "queue", "s3bucket", "schedule", "scheduledtests", "secret", "stepfunction", "userpool", "vectorbucket"} {
 		files, _ := filepath.Glob("../kind/" + kind + "/module/*.tf")
 		inside, _ := filepath.Glob("../kind/" + kind + "/module/*/*.tf")
 		files = append(files, inside...)

@@ -19,8 +19,11 @@ output "id" {
 
 output "url" {
   value       = "https://${local.host}"
-  description = "Where the CDN is, with no slash at the end: at its own name if it has one."
-  depends_on  = [aws_cloudfront_distribution.this]
+  description = "Where the CDN is, with no slash at the end: at its own name if it has one, once that name has its record."
+
+  # Whoever asks for a name before it has a record can be told for 15 minutes that there is none, as that answer
+  # is kept too. So what gets this address, such as tests that run at once, is only made after the record.
+  depends_on = [aws_cloudfront_distribution.this, var.domain_reached]
 }
 
 # The zone's module makes these records. The first must not wait for the CDN, which waits for it.

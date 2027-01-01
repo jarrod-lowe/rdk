@@ -10,6 +10,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
+	"github.com/jarrod-lowe/rdk/internal/kind/scheduledtests"
 	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -152,7 +153,7 @@ as ` + "`us-east-1`" + ` and are no place for data. Calls to the open internet a
 func regionLimits(classes classification.Table) string {
 	out := ""
 	for _, r := range classes.Resources() {
-		if rule, ok := classes.RegionRule(r.Name); ok && (r.Kind == lambda.Name || r.Kind == stepfunction.Name) {
+		if rule, ok := classes.RegionRule(r.Name); ok && (r.Kind == lambda.Name || r.Kind == scheduledtests.Name || r.Kind == stepfunction.Name) {
 			allowed := "only its own"
 			if regions := lambda.RegionsIn(rule); len(regions) > 0 {
 				allowed = codeSpans(regions)

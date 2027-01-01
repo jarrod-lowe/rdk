@@ -183,7 +183,7 @@ func (Kind) NeedsConnection() {}
 // Capabilities lists what the tests can receive: the address of a site, and a login with the
 // permissions that getting a token of it takes.
 func (Kind) Capabilities() []offer.Capability {
-	return []offer.Capability{offer.KeyValue, offer.OpensSite, offer.Principal, offer.TestLogin}
+	return []offer.Capability{offer.KeyValue, offer.VisitsSite, offer.Principal, offer.TestLogin}
 }
 
 // CreatesRoles marks the module as one that creates an IAM role: the one that gets the token.

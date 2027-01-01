@@ -64,6 +64,9 @@ var notReadByThePreviousRdk = map[string]string{
 	"vector-bucket":            "the kind `vector-bucket` is new",
 	"web-app":                  "the kinds `typescript` and `cdn` are new",
 	"data-classification":      "the kind `policy/data-classification` is new, and so is `data_classification`",
+	"scheduled-tests":          "the kind `scheduled-tests` is new",
+	"scheduled-tests-login":    "the kinds `scheduled-tests` and `policy/scheduled-tests` are new",
+	"scheduled-tests-site":     "the kinds `scheduled-tests`, `cdn` and `dns-zone` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous

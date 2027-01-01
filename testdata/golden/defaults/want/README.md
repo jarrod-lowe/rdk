@@ -263,6 +263,8 @@ rdk makes these by itself, in every environment:
   function, a queue or a step function then does with the run has the alarm of that.
 - A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).
   A step that goes well at a later try is not one, and neither is a job that someone stops.
+- Tests that run all the time have one for runs that fail (`alarm.failures_in_a_row` is how many, one after another).
+  If it says INSUFFICIENT_DATA, the tests do not run at all. That is a message too.
 - A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
   of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that

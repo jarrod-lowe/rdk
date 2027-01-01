@@ -129,6 +129,7 @@
       "description": "The web app for the notes",
       "domain_name": "${module.main.names[\"notes\"]}",
       "domain_proved": "${module.main.proved[\"notes\"]}",
+      "domain_reached": "${module.main.sites}",
       "errors_alarm_name": "${replace(replace(var.names[\"site\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

@@ -39,7 +39,8 @@ cannot both give it for the same type of environment. `rdk explain` shows the nu
 AWS changes a function's settings and its code in two steps, so a call in between could meet new settings with old code. With `live`, callers stay on the old version until the
 new one is complete.
 
-The small functions that rdk makes for itself, for table events and the alarms of CDNs, get no versions. They change only when rdk is upgraded.
+The small functions that rdk makes for itself, for table events and the alarms of CDNs, get no versions. They change only when rdk is upgraded. Nor does the function of `scheduled-tests` (DD-82), as only
+its own schedule calls it: a run that meets a half-finished change fails at worst, and the alarm waits for a second one.
 
 ## What calls the function
 

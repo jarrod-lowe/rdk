@@ -1,0 +1,12 @@
+{
+  "checks": [
+    "go-lint",
+    "go-test",
+    "go-vuln",
+    "hook-check",
+    "markdown",
+    "secrets",
+    "shell",
+    "workflows"
+  ]
+}

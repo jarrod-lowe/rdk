@@ -1,0 +1,100 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "health": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "description": "Checks all the time that everyone can open the site",
+      "environment": "${var.environment}",
+      "failures_alarm_name": "${replace(replace(var.names[\"health\"][\"failures_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"health\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"health\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"health\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "schedule": {
+        "every": "${var.settings[\"health\"][\"schedule.every\"]}"
+      },
+      "schedule_group_name": "${replace(replace(var.names[\"health\"][\"schedule_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "schedule_name": "${replace(replace(var.names[\"health\"][\"schedule_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "scheduler_role_name": "${replace(replace(var.names[\"health\"][\"scheduler_role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/scheduled-tests",
+      "tests": "health",
+      "values": {
+        "RDK_SITE_SITE_URL": "${module.site.url}"
+      },
+      "zip_path": "${path.module}/../../.rdk/build/health.zip"
+    },
+    "public": {
+      "addresses": {},
+      "asked": [
+        "app"
+      ],
+      "ipv6_names": [],
+      "proofs": {
+        "app": "${module.site.domain_proof}"
+      },
+      "providers": {
+        "aws": "aws.dns_public"
+      },
+      "site_addresses": {
+        "app": "${module.site.domain_address}"
+      },
+      "source": "./modules/dns-zone",
+      "zone": "${var.deployment.dns_zones[\"public\"]}"
+    },
+    "rdk_cdn_numbers": {
+      "log_group_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/cdn-numbers"
+    },
+    "site": {
+      "access_name": "${replace(replace(var.names[\"site\"][\"access_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "bucket_domain_name": "${module.site-files.regional_domain_name}",
+      "description": "The web app, for everyone",
+      "domain_name": "${module.public.names[\"app\"]}",
+      "domain_proved": "${module.public.proved[\"app\"]}",
+      "domain_reached": "${module.public.sites}",
+      "errors_alarm_name": "${replace(replace(var.names[\"site\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "helper_function": "${module.rdk_cdn_numbers.function_name}",
+      "source": "./modules/cdn",
+      "unknown_paths": "not-found"
+    },
+    "site-files": {
+      "account_local": true,
+      "cdn_arn": "${module.site.arn}",
+      "description": "The web app's files",
+      "name": "${replace(replace(var.names[\"site-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    }
+  }
+}

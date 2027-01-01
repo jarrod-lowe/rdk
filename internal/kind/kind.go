@@ -784,6 +784,14 @@ type OnlyConnector interface {
 	NeedsConnection()
 }
 
+// CallNamer is an optional capability of a Connector that is tests: each call that they make with a test login is a
+// connection of its own, so the login carries no data (DD-78). The login of any other is taken to show all that the
+// APIs which take it answer, as on a page.
+type CallNamer interface {
+	Connector
+	NamesItsCalls()
+}
+
 // ConnectionReader is an optional capability of a Consumer: what its definitions are, such as whether
 // they have alarms, depends on their connections.
 type ConnectionReader interface {

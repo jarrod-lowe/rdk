@@ -110,9 +110,10 @@ const (
 	// DomainName: the consumer can be reached under a name of the project's own (DD-55). It makes
 	// the certificate for it, and says which records the name needs.
 	DomainName Capability = "domain-name"
-	// OpensSite: the consumer opens a site in a browser, as its tests do (DD-63). What a site
-	// gives is its address, which nothing else needs from a connection.
-	OpensSite Capability = "opens-site"
+	// VisitsSite: the consumer is tests that open a site: in a browser (DD-63), or by asking for its front
+	// page (DD-82). How is the consumer's business. What a site gives is its address, which nothing else
+	// needs from a connection.
+	VisitsSite Capability = "visits-site"
 	// Secret: the consumer's code can read a secret's value itself, while it runs (DD-61). Tests of
 	// a deployment never have it, as they run in the pipeline, and nor does a module of the user's,
 	// which could put the value in Terraform's state.
@@ -143,7 +144,7 @@ const MessageSetting = "message"
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents, WritesEvents, CallsFunctions, SendsMessage, GetsEvents, ServesFiles:
+	case Principal, KeyValue, Service, TestLogin, DomainName, VisitsSite, Secret, SendsEvents, WritesEvents, CallsFunctions, SendsMessage, GetsEvents, ServesFiles:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

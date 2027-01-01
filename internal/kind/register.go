@@ -26,6 +26,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/rawterraform"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/kind/schedule"
+	"github.com/jarrod-lowe/rdk/internal/kind/scheduledtests"
 	"github.com/jarrod-lowe/rdk/internal/kind/secret"
 	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
@@ -65,6 +66,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	externalpolicies.New(),
 	userpool.New(),
 	deploytests.New(),
+	scheduledtests.New(),
 	browsertests.New(),
 	typescript.New(),
 	policy.NewAlarms(),

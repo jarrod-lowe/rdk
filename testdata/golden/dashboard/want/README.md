@@ -304,6 +304,8 @@ rdk makes these by itself, in every environment:
   function, a queue or a step function then does with the run has the alarm of that.
 - A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).
   A step that goes well at a later try is not one, and neither is a job that someone stops.
+- Tests that run all the time have one for runs that fail (`alarm.failures_in_a_row` is how many, one after another).
+  If it says INSUFFICIENT_DATA, the tests do not run at all. That is a message too.
 - A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
   of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
@@ -348,7 +350,7 @@ When each goes off:
 ## Dashboard
 
 One page shows the project's alarms, those that are on first, and graphs of its CDNs, APIs, functions,
-queues, schedules, step functions and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
+queues, schedules, step functions, scheduled tests and tables for the last 24 hours. It has names and numbers only. Its name in each environment:
 
 - `dev`: `demo-dev-health`
 - `prod`: `demo-prod-health`
@@ -806,7 +808,7 @@ The pipeline marks the files of a `typescript` app that names the bucket. If you
 `index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.
 
 Each has an alarm for its answers in the 500s: see "Alarms" above. A site that nobody can reach has no visits,
-and so sets nothing off.
+and so sets nothing off. Tests of the kind `scheduled-tests` that connect to the CDN see it.
 
 AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the
 AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its

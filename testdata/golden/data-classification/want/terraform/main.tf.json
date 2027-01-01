@@ -303,6 +303,7 @@
         "threads": "${module.threads.dashboard}",
         "tidy": "${module.tidy.dashboard}",
         "totals": "${module.totals.dashboard}",
+        "watch": "${module.watch.dashboard}",
         "worker": "${module.worker.dashboard}"
       },
       "source": "./modules/dashboard"
@@ -620,6 +621,7 @@
       "description": "The web app",
       "domain_name": "${module.main.names[\"mail\"]}",
       "domain_proved": "${module.main.proved[\"mail\"]}",
+      "domain_reached": "${module.main.sites}",
       "errors_alarm_name": "${replace(replace(var.names[\"site\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -774,6 +776,46 @@
       "role_path": "${var.roles.path}",
       "source": "./modules/stepfunction",
       "type": "express"
+    },
+    "watch": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "Checks all the time that the API answers and the site opens",
+      "environment": "${var.environment}",
+      "failures_alarm_name": "${replace(replace(var.names[\"watch\"][\"failures_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"watch\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"watch\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "execute-api:Invoke"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.core.execution_arn}/$default/GET/v1/threads"
+          ]
+        }
+      ],
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"watch\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "schedule": {
+        "every": "1 hour"
+      },
+      "schedule_group_name": "${replace(replace(var.names[\"watch\"][\"schedule_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "schedule_name": "${replace(replace(var.names[\"watch\"][\"schedule_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "scheduler_role_name": "${replace(replace(var.names[\"watch\"][\"scheduler_role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/scheduled-tests",
+      "tests": "watch",
+      "values": {
+        "RDK_API_CORE_URL": "${module.core.url}",
+        "RDK_SITE_SITE_URL": "${module.site.url}"
+      },
+      "zip_path": "${path.module}/../../.rdk/build/watch.zip"
     },
     "web-key": {
       "classification": "internal",

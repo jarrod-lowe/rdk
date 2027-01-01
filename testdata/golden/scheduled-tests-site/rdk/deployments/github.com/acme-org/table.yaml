@@ -1,0 +1,22 @@
+github:
+  repository_id: "1508062318"
+  owner_id: "41766555"
+aws:
+  accounts:
+    workloads-dev: "123456789012"
+    workloads-prod: "210987654321"
+environments:
+  dev:
+    region: ap-southeast-2
+    alarm_topic: "arn:aws:sns:ap-southeast-2:555555555555:on-call"
+    dns_zones:
+      public: { type: none }
+  prod:
+    region: ap-southeast-2
+    alarm_topic: "arn:aws:sns:ap-southeast-2:555555555555:on-call"
+    dns_zones:
+      public:
+        type: by-role
+        domain: example.com
+        read_role: arn:aws:iam::111122223333:role/dns-read
+        write_role: arn:aws:iam::111122223333:role/dns-write
