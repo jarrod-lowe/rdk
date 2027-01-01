@@ -1,0 +1,9 @@
+kind: policy/alarms
+name: alarms
+description: Where all our alarms go
+places:
+  on-call:
+    topic: { default: on-call, dev: dev-alarms }
+    account: { default: "555555555555" }
+defaults:
+  place: { default: on-call }

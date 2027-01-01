@@ -118,12 +118,7 @@ func resolveDeployments(defs []parse.Definition, files []deployment.File, zones 
 // in (DD-1).
 func checkDeployment(defs []parse.Definition, deps []deployment.Deployment) []diag.Diagnostic {
 	var ds []diag.Diagnostic
-	types := map[string]string{}
-	for _, d := range defs {
-		if d.Kind == "environment" {
-			types[d.Name] = environment.FromAttrs(d.Attrs).Type
-		}
-	}
+	types := environmentTypes(defs)
 	for _, dep := range deps {
 		ds = append(ds, checkOneDeployment(dep, types)...)
 	}

@@ -631,6 +631,66 @@ log_retention_days is in place of 7 in dev: a default in house-rules/shared v1.2
 	}
 }
 
+// Where alarms go is in a deployment file or a policy, and what it is in place of shows too (DD-85).
+func TestWhereTheAlarmsOfAResourceGo(t *testing.T) {
+	const (
+		places = "kind: policy/alarms\nname: ours\ndescription: d\nplaces:\n  on-call: { topic: { default: on-call, dev: noise }, account: { default: \"555555555555\" } }\n"
+		chosen = places + "defaults: { place: { default: on-call } }\n"
+		topic  = ", alarm_topic: \"arn:aws:sns:eu-west-1:333333333333:mine\""
+		file   = "deployments/github.com/acme/app.yaml"
+		at     = "rdk-fetched/house-rules/alarms.yaml"
+	)
+	deployed := func(dev string) string {
+		return "github: { repository_id: \"1\", owner_id: \"2\" }\naws: { accounts: { a: \"111111111111\" } }\nenvironments:\n  dev: { region: eu-west-1" + dev + " }\n  prod-eu: { region: eu-west-1 }\n"
+	}
+	for name, tt := range map[string]struct {
+		files map[string]string
+		want  string // from alarm.topic on
+	}{
+		"nobody has said": {nil, ""},
+		"a policy": {map[string]string{"ours.yaml": chosen, file: deployed("")}, `
+alarm.topic         noise in 555555555555    on-call in 555555555555  place "on-call" in rdk/ours.yaml, by a default`},
+		"a deployment file, in place of a shared policy": {map[string]string{at: chosen, file: deployed(topic),
+			"house-rules.yaml": "kind: external-policies\nname: house-rules\ndescription: d\nrepository: https://github.com/acme/rules\nversion: v1.2.0\n"}, `
+alarm.topic         mine in 333333333333     on-call in 555555555555  dev: from rdk/` + file + `
+                                                                      prod-eu: place "on-call" in house-rules/ours v1.2.0 at ` + at + `, by a default
+
+alarm.topic is in place of noise in 555555555555 in dev: place "on-call" in house-rules/ours v1.2.0 at ` + at + `, by a default`},
+		"only one environment": {map[string]string{file: deployed(topic)}, `
+alarm.topic         mine in 333333333333  none                  from rdk/` + file + `
+
+alarm.topic has no value for prod-eu: rdk apply will refuse such an environment`},
+		"no messages": {map[string]string{"ours.yaml": chosen + "send: { default: true, dev: false }\n", file: deployed(topic)}, `
+alarm.topic         -                        on-call in 555555555555  dev: not used while alarm.send is false
+                                                                      prod-eu: place "on-call" in rdk/ours.yaml, by a default`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"config.yaml": config, "dev.yaml": dev, "prod.yaml": prod, "api.yaml": function}
+			maps.Copy(files, tt.files)
+			m := repofs.NewMem()
+			for p, text := range files {
+				if p == at {
+					m.Files()[at] = []byte(text)
+					m.Files()["rdk-fetched/house-rules/record.json"] = sharedpolicies.NewRecord(externalpolicies.Source{URL: "https://github.com/acme/rules", Version: "v1.2.0"}, "c", map[string][]byte{"alarms.yaml": []byte(text)}).Bytes()
+					continue
+				}
+				m.Files()["rdk/"+p] = []byte(text)
+			}
+			got, _, err := Resource(m, "rdk", "api", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, text, _ := strings.Cut(got.Text.Summary, "\nalarm.topic ")
+			if text != "" {
+				text = "\nalarm.topic " + text
+			}
+			if diff := cmp.Diff(tt.want, text); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
+
 // What is classified by a shared policy says so, and the name of the definition that brings it lists all.
 func TestSharedClassificationsAreExplained(t *testing.T) {
 	const (
