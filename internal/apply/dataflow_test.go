@@ -417,3 +417,43 @@ func TestStatementsOfTheProjectWithoutClassifications(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// What a job was given goes to the functions of its steps, and what they answer comes back. Who starts an express job can
+// have what comes of it.
+func TestStepFunctions(t *testing.T) {
+	steps := func(starter, job, worker, started, called, output, typ string) dataCase {
+		return dataCase{
+			definitions: map[string]string{
+				"api":    as("lambda", starter, to("job", started)),
+				"job":    as("stepfunction", job, "steps: workflows/job.yaml\ntype: "+typ+"\n", to("worker", called)),
+				"worker": as("lambda", worker, output),
+			},
+			files: map[string]string{"workflows/job.yaml": "StartAt: Tidy\nStates:\n  Tidy: { Type: Task, x-rdk-function: worker, x-rdk-input: TidyJob, x-rdk-output: Tidied, End: true }\n"}}
+	}
+	with := func(c dataCase, want []string, says ...string) dataCase { c.want, c.says = want, says; return c }
+	const (
+		start, answer = "profile: start", "profile: answer"
+		lowered       = states + "internal" + from + "protected" + because
+		starts, calls = "not-allowed error api.yaml connections.job[0]", "not-allowed error job.yaml connections.worker[0]"
+	)
+	output := to("$output", lowered)
+	checkData(t, map[string]dataCase{
+		"all the same":                  steps("internal", "internal", "internal", start, "", "", "standard"),
+		"started from above":            with(steps("protected", "internal", "internal", start, "", "", "standard"), []string{starts}, `from "api" (api.yaml, protected) to "job"`),
+		"started from above, stated":    steps("protected", "internal", "internal", start+", "+lowered, "", "", "standard"),
+		"started from below":            steps("internal", "protected", "protected", start, "", "", "standard"),
+		"an express job answers":        with(steps("internal", "protected", "protected", start, "", "", "express"), []string{starts}, `from "job" (job.yaml, protected) to "api"`),
+		"an express answer, stated":     steps("internal", "protected", "protected", start+", "+lowered, "", "", "express"),
+		"a step answered from above":    with(steps("protected", "internal", "internal", answer, "", "", "standard"), []string{starts}),
+		"a step answered from below":    steps("internal", "protected", "protected", answer, "", "", "standard"),
+		"a function below":              with(steps("internal", "protected", "internal", start, "", "", "standard"), []string{calls}, `from "job" (job.yaml, protected) to "worker"`),
+		"a function below, stated":      steps("internal", "protected", "internal", start, lowered, "", "standard"),
+		"a function above":              with(steps("internal", "internal", "protected", start, "", "", "standard"), []string{calls}, `from "worker" (worker.yaml, protected) to "job"`),
+		"a function above, its $output": steps("internal", "internal", "protected", start, "", output, "standard"),
+	})
+	t.Run("a schedule", func(t *testing.T) { // whose message is text of the repository
+		c := steps("protected", "protected", "protected", start, "", "", "standard")
+		c.definitions["nightly"] = "schedule\ntime: \"03:30\"\ntime_zone: Pacific/Auckland\n" + to("job", "message: { a: b }")
+		checkData(t, map[string]dataCase{"has no data": c})
+	})
+}

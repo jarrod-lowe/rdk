@@ -1,0 +1,386 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
+)
+
+// stepFunctionTest is a test of the stepfunction module. The provider is mocked. The documents are read from the
+// module's own data sources, as the mock makes no policy of them.
+func stepFunctionTest(variables, asserts string) string {
+	return `
+mock_provider "aws" {
+  mock_data "aws_partition" {
+    defaults = { partition = "aws-cn" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "cn-north-1" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws-cn:iam::123456789012:role/rdk/demo/dev/demo-dev-close" }
+  }
+  mock_resource "aws_sfn_state_machine" {
+    defaults = { arn = "arn:aws-cn:states:cn-north-1:123456789012:stateMachine:demo-dev-close" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/close" }
+  }
+}
+
+variables {
+  name               = "demo-dev-close"
+  description        = "Closes, for good!"
+  function_arns      = { erase = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-erase", ask = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-ask" }
+  definition = {
+    StartAt = "Ask"
+    States = {
+      Ask   = { Type = "Task", Resource = "arn:@rdk-partition@:states:::lambda:invoke.waitForTaskToken", Retry = "@rdk-retry@waiting:ask@", Next = "Erase" }
+      Erase = { Type = "Task", Resource = "b", Retry = "@rdk-retry@erase@", Next = "Own" }
+      Own   = { Type = "Task", Resource = "c \"quoted\" $${x} @", Retry = [{ ErrorEquals = ["States.ALL"] }], End = true }
+    }
+  }
+  role_name          = "demo-dev-close"
+  role_path          = "/rdk/demo/dev/"
+  role_boundary_name = "demo-dev-rdk-boundary"
+  log_group_name     = "/demo/dev/close"
+  failed_alarm_name  = "demo-dev-close-failed"
+  alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
+}
+
+run "step_function" {
+  variables {
+    ` + variables + `
+  }
+` + asserts + `
+}
+`
+}
+
+const states = `jsondecode(aws_sfn_state_machine.this.definition).States`
+
+var stepFunctionModuleTests = map[string]string{
+	"standard.tftest.hcl": stepFunctionTest("", `
+  assert {
+    condition     = aws_sfn_state_machine.this.name == "demo-dev-close" && aws_sfn_state_machine.this.type == "STANDARD" && aws_sfn_state_machine.this.tags == tomap({ Purpose = "Closes for good" }) && aws_sfn_state_machine.this.role_arn == aws_iam_role.this.arn
+    error_message = "the step function does not have its name, type, tag and role"
+  }
+  assert {
+    condition     = length(aws_sfn_state_machine.this.logging_configuration) == 0 && length(aws_cloudwatch_log_group.this) == 0
+    error_message = "a standard step function writes a log"
+  }
+  assert {
+    condition     = [for r in `+states+`.Erase.Retry : [r.ErrorEquals[0], r.IntervalSeconds, r.MaxAttempts, r.BackoffRate, try(r.MaxDelaySeconds, 0)]] == [["Lambda.AWSLambdaException", 2, 6, 2, 0], ["States.ALL", 60, 4, 4, 3600]]
+    error_message = "a step does not have rdk's retries: 6 from 2 seconds if AWS was unavailable, and else after 1, 4, 16 and 60 minutes"
+  }
+  assert {
+    condition     = `+states+`.Ask.Retry[0] == { ErrorEquals = ["States.HeartbeatTimeout", "States.Timeout"], MaxAttempts = 0 } && slice(`+states+`.Ask.Retry, 1, 3) == `+states+`.Erase.Retry
+    error_message = "a step that waits asks again after its time ran out"
+  }
+  assert {
+    condition     = `+states+`.Ask.Resource == "arn:aws-cn:states:::lambda:invoke.waitForTaskToken"
+    error_message = "a step's ARN is not one of this partition"
+  }
+  assert {
+    condition     = `+states+`.Own == { Type = "Task", Resource = "c \"quoted\" $${x} @", Retry = [{ ErrorEquals = ["States.ALL"] }], End = true } && `+states+`.Erase.Next == "Own"
+    error_message = "the rest of the steps has changed"
+  }
+  assert {
+    condition     = aws_iam_role.this.name == "demo-dev-close" && aws_iam_role.this.path == "/rdk/demo/dev/" && aws_iam_role.this.permissions_boundary == "arn:aws-cn:iam::123456789012:policy/demo-dev-rdk-boundary"
+    error_message = "the role is not one of this environment's"
+  }
+  assert {
+    condition     = one(one(data.aws_iam_policy_document.assume_role.statement).principals).identifiers == toset(["states.amazonaws.com"]) && { for c in one(data.aws_iam_policy_document.assume_role.statement).condition : "${c.test} ${c.variable}" => one(c.values) } == { "StringEquals aws:SourceAccount" = "123456789012", "ArnLike aws:SourceArn" = aws_sfn_state_machine.this.arn }
+    error_message = "something besides this step function can use the role"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.steps.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.steps.statement).resources == toset(values(var.function_arns))
+    error_message = "the steps may do something else than call their functions"
+  }
+  assert {
+    condition     = output.arn_by_name == aws_sfn_state_machine.this.arn
+    error_message = "the ARN that is made of the name is another one"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.failed.alarm_name == "demo-dev-close-failed" && toset([for q in aws_cloudwatch_metric_alarm.failed.metric_query : one(q.metric).metric_name if length(q.metric) > 0]) == toset(["ExecutionsFailed", "ExecutionsTimedOut"]) && alltrue([for q in aws_cloudwatch_metric_alarm.failed.metric_query : one(q.metric).dimensions == tomap({ StateMachineArn = aws_sfn_state_machine.this.arn }) && one(q.metric).period == 300 if length(q.metric) > 0])
+    error_message = "the alarm is about something else"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.failed.threshold == 1 && aws_cloudwatch_metric_alarm.failed.evaluation_periods == 1 && aws_cloudwatch_metric_alarm.failed.comparison_operator == "GreaterThanOrEqualToThreshold" && aws_cloudwatch_metric_alarm.failed.treat_missing_data == "notBreaching" && aws_cloudwatch_metric_alarm.failed.actions_enabled && aws_cloudwatch_metric_alarm.failed.alarm_actions == toset([var.alarm_topic]) && aws_cloudwatch_metric_alarm.failed.ok_actions == toset([var.alarm_topic])
+    error_message = "the alarm does not go off, and send, at one failed job in 5 minutes"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_metric_alarm.failed.alarm_description, "Within 5 minutes, a job of the step function demo-dev-close failed") && strcontains(aws_cloudwatch_metric_alarm.failed.alarm_description, "redrive")
+    error_message = "the description does not say what is wrong and what to do"
+  }
+`),
+	"express.tftest.hcl": stepFunctionTest(`
+    type                = "express"
+    deletion_protection = false
+    retries             = { erase = { first_wait_seconds = 5, more_tries = 1, longest_wait_seconds = 5 } }
+    alarm_topic         = ""
+    alarm               = { failed = 5, send = false }`, `
+  assert {
+    condition     = aws_sfn_state_machine.this.type == "EXPRESS" && aws_sfn_state_machine.this.tags == tomap({ Purpose = "Closes for good", "rdk:deletable" = "true" })
+    error_message = "the step function is not one of the type express that can be deleted"
+  }
+  assert {
+    condition     = { for c in one(data.aws_iam_policy_document.assume_role.statement).condition : "${c.test} ${c.variable}" => one(c.values) } == { "StringEquals aws:SourceAccount" = "123456789012", "ArnLike aws:SourceArn" = "arn:aws-cn:states:cn-north-1:123456789012:stateMachine:*" }
+    error_message = "AWS cannot use the role for an express job, or more than a step function of this account and Region can"
+  }
+  assert {
+    condition     = one(aws_sfn_state_machine.this.logging_configuration).level == "ERROR" && !one(aws_sfn_state_machine.this.logging_configuration).include_execution_data && one(aws_sfn_state_machine.this.logging_configuration).log_destination == "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/close:*" && one(aws_cloudwatch_log_group.this).name == "/demo/dev/close" && one(aws_cloudwatch_log_group.this).retention_in_days == 30
+    error_message = "errors are not in the log, or with what a job was given"
+  }
+  assert {
+    condition     = [for r in `+states+`.Erase.Retry : [r.ErrorEquals[0], r.IntervalSeconds, r.MaxAttempts, r.BackoffRate]] == [["Lambda.AWSLambdaException", 1, 3, 2], ["States.ALL", 5, 1, 1]] && [for r in `+states+`.Ask.Retry : try([r.IntervalSeconds, r.MaxAttempts, r.MaxDelaySeconds], [])][2] == [1, 3, 60]
+    error_message = "the retries are not the policy's, or rdk's for express"
+  }
+  assert {
+    condition     = length(data.aws_iam_policy_document.steps.statement) == 2 && alltrue([for a in data.aws_iam_policy_document.steps.statement[1].actions : startswith(a, "logs:")]) && !contains(data.aws_iam_policy_document.steps.statement[1].actions, "logs:GetLogEvents")
+    error_message = "the role cannot have its errors written, or can do more"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.failed.threshold == 5 && !aws_cloudwatch_metric_alarm.failed.actions_enabled && length(coalesce(aws_cloudwatch_metric_alarm.failed.alarm_actions, [])) == 0 && strcontains(aws_cloudwatch_metric_alarm.failed.alarm_description, "5 jobs or more") && strcontains(aws_cloudwatch_metric_alarm.failed.alarm_description, "/demo/dev/close")
+    error_message = "the alarm's settings are not used"
+  }
+`),
+	"no-functions.tftest.hcl": stepFunctionTest(`
+    function_arns = {}
+    definition    = { StartAt = "Done", States = { Done = { Type = "Succeed" } } }`, `
+  assert {
+    condition     = length(aws_iam_role_policy.steps) == 0 && jsondecode(aws_sfn_state_machine.this.definition) == var.definition
+    error_message = "steps that call nothing need a policy, or are others"
+  }
+`),
+}
+
+func TestStepFunctionModule(t *testing.T) {
+	t.Parallel()
+	testModule(t, stepfunction.New().ModuleFS(), stepFunctionModuleTests)
+}
+
+// fakeStepFunctions keeps step functions in memory, beside roles, alarms and a log group. As AWS does, it takes
+// one only for a role that is there.
+type fakeStepFunctions struct {
+	fakeSchedules
+	machines map[string]jsonMap // by name
+	logs     map[string]bool
+}
+
+const fakeMachineARN = "arn:aws:states:ap-southeast-2:123456789012:stateMachine:"
+
+func (f *fakeStepFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	service, action, _ := strings.Cut(r.Header.Get("X-Amz-Target"), ".")
+	if action == "" {
+		f.fakeSchedules.ServeHTTP(w, r)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var in jsonMap
+	body, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(body, &in)
+	answer := f.logGroups
+	if service == "AWSStepFunctions" {
+		answer = f.states
+	}
+	status, out := answer(action, in)
+	w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (f *fakeStepFunctions) states(action string, in jsonMap) (int, any) {
+	arn, _ := in["stateMachineArn"].(string)
+	if arn == "" {
+		arn, _ = in["resourceArn"].(string)
+	}
+	name := strings.TrimPrefix(arn, fakeMachineARN)
+	m := f.machines[name]
+	note := func() { f.note("states", action, name) }
+	switch action {
+	case "ValidateStateMachineDefinition":
+		f.used["states:"+action] = true
+		return http.StatusOK, jsonMap{"result": "OK", "diagnostics": []any{}}
+	case "CreateStateMachine":
+		name = in["name"].(string)
+		note()
+		role := in["roleArn"].(string)
+		if f.roles[role[strings.LastIndexByte(role, '/')+1:]] == nil {
+			return http.StatusBadRequest, jsonMap{"__type": "InvalidArn"}
+		}
+		f.machines[name] = in
+		return http.StatusOK, jsonMap{"stateMachineArn": fakeMachineARN + name, "creationDate": 1700000000}
+	}
+	if m == nil {
+		return http.StatusBadRequest, jsonMap{"__type": "StateMachineDoesNotExist"}
+	}
+	switch action {
+	case "DescribeStateMachine":
+		note()
+		out := maps.Clone(m)
+		delete(out, "tags")
+		out["stateMachineArn"], out["status"], out["creationDate"] = arn, "ACTIVE", 1700000000
+		return http.StatusOK, out
+	case "ListTagsForResource":
+		note()
+		return http.StatusOK, jsonMap{"tags": m["tags"]}
+	case "ListStateMachineVersions":
+		note()
+		return http.StatusOK, jsonMap{"stateMachineVersions": []any{}}
+	case "UpdateStateMachine":
+		note()
+		maps.Copy(m, in)
+		return http.StatusOK, jsonMap{"updateDate": 1700000000}
+	case "TagResource":
+		note()
+		have := m["tags"].([]any)
+		m["tags"] = append(have, in["tags"].([]any)...)
+		return http.StatusOK, jsonMap{}
+	case "DeleteStateMachine":
+		note()
+		delete(f.machines, name)
+		return http.StatusOK, jsonMap{}
+	}
+	f.other = append(f.other, "states "+action)
+	return http.StatusBadRequest, jsonMap{"__type": "InvalidAction"}
+}
+
+func (f *fakeStepFunctions) logGroups(action string, in jsonMap) (int, any) {
+	f.note("logs", action, "")
+	name, _ := in["logGroupName"].(string)
+	switch action {
+	case "CreateLogGroup":
+		f.logs[name] = true
+	case "DeleteLogGroup":
+		delete(f.logs, name)
+	case "DescribeLogGroups":
+		groups := []any{}
+		for name := range f.logs {
+			groups = append(groups, jsonMap{"logGroupName": name, "retentionInDays": 30, "logGroupClass": "STANDARD", "arn": "arn:aws:logs:ap-southeast-2:123456789012:log-group:" + name + ":*"})
+		}
+		return http.StatusOK, jsonMap{"logGroups": groups}
+	case "ListTagsForResource":
+		return http.StatusOK, jsonMap{"tags": jsonMap{}}
+	case "PutRetentionPolicy":
+	default:
+		f.other = append(f.other, "logs "+action)
+	}
+	return http.StatusOK, jsonMap{}
+}
+
+// What only the real provider can show: what AWS is sent, in which order things come and go, that nothing is
+// left to change after an apply, that AWS checks the steps before anything is made, and which actions the deploy
+// roles need.
+func TestAStepFunctionThroughItsChanges(t *testing.T) {
+	t.Parallel()
+	tf := terraformBinary(t)
+	fake := &fakeStepFunctions{fakeSchedules: fakeSchedules{roles: map[string]url.Values{}, policies: map[string]string{}, alarms: fakeAlarms{}, used: map[string]bool{}}, machines: map[string]jsonMap{}, logs: map[string]bool{}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "stepfunction"), stepfunction.New().ModuleFS()); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		module = `"module":{"job":{"source": "./stepfunction", "name": "demo-dev-close", "description": "Closes",
+"role_name": "demo-dev-close", "role_path": "/rdk/demo/dev/", "role_boundary_name": "demo-dev-rdk-boundary", "failed_alarm_name": "demo-dev-close-failed", "log_group_name": "/demo/dev/close",
+"function_arns": {"erase": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-erase"}`
+		steps = `, "definition": {"StartAt": "Erase", "States": {"Erase": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Comment": "$${x} & %%{y}", "Retry": "@rdk-retry@erase@", "End": true}}}`
+	)
+	other := strings.Replace(steps, "%%{y}", "z", 1)
+	for i, s := range []struct {
+		name, module string
+		calls        []string // sorted
+		summary      string
+	}{
+		{"new", module + steps + `}},`, []string{"CreateRole", "CreateStateMachine demo-dev-close", "PutMetricAlarm", "PutRolePolicy"}, "4 added, 0 changed, 0 destroyed"},
+		{"another step", module + other + `}},`, []string{"UpdateStateMachine demo-dev-close"}, "0 added, 1 changed, 0 destroyed"},
+		{"may be deleted", module + other + `, "deletion_protection": false}},`, []string{"TagResource demo-dev-close"}, "0 added, 1 changed, 0 destroyed"},
+		{"express", module + other + `, "deletion_protection": false, "type": "express"}},`,
+			[]string{"CreateLogGroup", "CreateStateMachine demo-dev-close", "DeleteStateMachine demo-dev-close", "PutMetricAlarm", "PutRetentionPolicy", "PutRolePolicy", "UpdateAssumeRolePolicy"}, "2 added, 3 changed, 1 destroyed"},
+		{"gone", "", []string{"DeleteAlarms", "DeleteLogGroup", "DeleteRole", "DeleteRolePolicy", "DeleteStateMachine demo-dev-close"}, "0 added, 0 changed, 5 destroyed"},
+	} {
+		writeFiles(t, dir, map[string]string{"main.tf.json": `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},` + s.module + `
+"provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}}}`})
+		if i == 0 {
+			initTerraform(t, tf, dir)
+			out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color")
+			fake.mu.Lock()
+			checked := fake.used["states:ValidateStateMachineDefinition"] && len(fake.calls) == 0
+			fake.mu.Unlock()
+			if err != nil || !checked {
+				t.Fatalf("AWS does not check the steps in the first plan: %v\n%s", err, out)
+			}
+		}
+		out, err := terraformAt(server.URL, tf, dir, "apply", "-input=false", "-no-color", "-auto-approve")
+		fake.mu.Lock()
+		calls, unknown := fake.calls, fake.other
+		fake.calls = nil
+		fake.mu.Unlock()
+		if err != nil || len(unknown) > 0 {
+			t.Fatalf("%s: %v\n%s\n%v\nnot known here: %v", s.name, err, out, calls, unknown)
+		}
+		slices.Sort(calls)
+		if diff := cmp.Diff(s.calls, calls); diff != "" || !strings.Contains(out, s.summary) {
+			t.Errorf("%s: want %s\n%s\n%s", s.name, s.summary, out, diff)
+		}
+		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
+			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
+		}
+		// Nothing changes these until the next apply, but the last call to the server must be seen to be over.
+		fake.mu.Lock()
+		got := fake.machines["demo-dev-close"]
+		fake.mu.Unlock()
+		switch s.name {
+		case "new":
+			definition, _ := got["definition"].(string)
+			if got["type"] != "STANDARD" || got["roleArn"] != "arn:aws:iam::123456789012:role/rdk/demo/dev/demo-dev-close" || !strings.Contains(definition, "${x} ") || !strings.Contains(definition, "%{y}") || !strings.Contains(definition, `"Retry":[{`) || !strings.Contains(definition, `"arn:aws:states:::lambda:invoke"`) || strings.Contains(definition, "@rdk") {
+				t.Errorf("AWS is sent %v", got)
+			}
+			if trust := fake.roles["demo-dev-close"].Get("AssumeRolePolicyDocument"); !strings.Contains(trust, `"`+fakeMachineARN+`demo-dev-close"`) || !strings.Contains(trust, `"states.amazonaws.com"`) {
+				t.Errorf("the role trusts %s", trust)
+			}
+		case "express":
+			log, _ := got["loggingConfiguration"].(jsonMap)
+			if got["type"] != "EXPRESS" || log["level"] != "ERROR" || log["includeExecutionData"] == true {
+				t.Errorf("AWS is sent %v", got)
+			}
+			if trust := fake.roles["demo-dev-close"].Get("AssumeRolePolicyDocument"); !strings.Contains(trust, `"`+fakeMachineARN+`*"`) {
+				t.Errorf("the role trusts %s", trust)
+			}
+		}
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	var got []string
+	for a := range fake.used {
+		if strings.HasPrefix(a, "states:") {
+			got = append(got, a)
+		}
+	}
+	slices.Sort(got)
+	want := []string{"states:CreateStateMachine", "states:DeleteStateMachine", "states:DescribeStateMachine", "states:ListStateMachineVersions", "states:ListTagsForResource", "states:TagResource", "states:UpdateStateMachine", "states:ValidateStateMachineDefinition"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("the actions that it takes, which internal/bootstrap allows: %s", diff)
+	}
+}

@@ -39,6 +39,12 @@ locals {
       { graph = "schedule_failures", stat = "Sum", title = "Tries to start that failed" },
     ],
     [
+      { graph = "job_starts", stat = "Sum", title = "Jobs of step functions started" },
+      { graph = "job_failures", stat = "Sum", title = "Jobs that failed" },
+      { graph = "job_timeouts", stat = "Sum", title = "Jobs that ran out of time" },
+      { graph = "job_time", stat = "p95", title = "Job time (95% are faster)" },
+    ],
+    [
       { graph = "table_used", stat = "Sum", title = "Table capacity used by reads and writes" },
       { graph = "table_refused", stat = "Sum", title = "Table reads and writes refused, for lack of capacity" },
     ],

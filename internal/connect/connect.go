@@ -511,6 +511,12 @@ func resolveConsumer(c parse.Definition, byName map[string]parse.Definition, nam
 			if field == "" {
 				field = "connections"
 			}
+			if fe.File != "" {
+				if fe.Connection == "" || !slices.ContainsFunc(c.Connections, func(cn parse.Connection) bool { return cn.Target == fe.Connection }) {
+					ds = append(ds, diag.Diagnostic{Code: fe.Code, File: fe.File, At: fe.At, Summary: fe.Summary, Hint: fe.Hint})
+				}
+				continue
+			}
 			ds = append(ds, diag.Diagnostic{Code: fe.Code, File: c.File, Field: field, Summary: fe.Summary, Hint: fe.Hint})
 		}
 	}

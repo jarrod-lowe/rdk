@@ -89,7 +89,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "The one scope that a login token needs, by its name in the user pool.",
 				Example:     "api"},
 			{Name: functionField, Type: schema.IdentifierType, Link: schema.LinkData, Required: true,
-				Description: "The function that decides who may listen. Its own definition has no input or output, and nothing else calls it: no other live-updates, http-api, queue or schedule.",
+				Description: "The function that decides who may listen. Its own definition has no input or output, and nothing else calls it: no other live-updates, http-api, queue, schedule or stepfunction.",
 				Example:     "may-listen"},
 			{Name: channelsField, Type: schema.MapType, Required: true,
 				Description: "The kinds of update, by a name for each. At least one.",

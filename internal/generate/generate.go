@@ -96,7 +96,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, classification.Statements(defs))+alarmsSection(defs, envs, given)+eventsSection(defs)+gotEventsSection(defs)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs))+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, classification.Statements(defs))+alarmsSection(defs, envs, given)+eventsSection(defs)+gotEventsSection(defs)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), len(policySources(defs)) > 0)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -170,7 +170,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	}
 	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs)
 	pipe.Fetched, pipe.TestLoginPools, pipe.TypeScript = fetched(defs), testLoginPools(defs), typeScriptApps(defs)
-	pipe.Secrets = secretNames(defs)
+	pipe.PolicySources, pipe.Secrets = policySources(defs), secretNames(defs)
 	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
 	if err := pipeline.Add(set, pipe); err != nil {
 		return nil, err
@@ -362,7 +362,7 @@ func Callers(defs []parse.Definition) map[string][]Caller {
 		}
 	}
 	for _, callers := range out {
-		slices.SortFunc(callers, func(a, b Caller) int { return strings.Compare(a.Name, b.Name) })
+		slices.SortStableFunc(callers, func(a, b Caller) int { return strings.Compare(a.Name, b.Name) })
 	}
 	return out
 }
@@ -421,6 +421,19 @@ func fetched(defs []parse.Definition) []string {
 		}
 	}
 	slices.Sort(out)
+	return out
+}
+
+// policySources is the repositories that policies come from, sorted by the definitions' names.
+func policySources(defs []parse.Definition) []pipeline.PolicySource {
+	var out []pipeline.PolicySource
+	for _, d := range defs {
+		if d.Kind == externalpolicies.Name {
+			source := externalpolicies.FromAttrs(d.Attrs)
+			out = append(out, pipeline.PolicySource{Name: d.Name, File: path.Join("rdk", d.File), Repository: source.Repository(), Version: source.Version})
+		}
+	}
+	slices.SortFunc(out, func(a, b pipeline.PolicySource) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 

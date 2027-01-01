@@ -18,7 +18,7 @@ locals {
     var.name,
   )
 
-  targets = merge(var.function_arns, var.queue_arns)
+  targets = merge(var.function_arns, var.queue_arns, var.state_machine_arns)
 }
 
 # Only a group can have tags, and AWS counts what its schedules do for the group. So each definition has one.
@@ -76,6 +76,14 @@ data "aws_iam_policy_document" "start" {
       resources = values(var.queue_arns)
     }
   }
+
+  dynamic "statement" {
+    for_each = length(var.state_machine_arns) > 0 ? [1] : []
+    content {
+      actions   = ["states:StartExecution"]
+      resources = values(var.state_machine_arns)
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "start" {
@@ -117,14 +125,14 @@ resource "aws_scheduler_schedule" "this" {
   depends_on = [aws_iam_role_policy.start]
 }
 
-# AWS counts each try that fails. What the function or the queue then does with it
+# AWS counts each try that fails. What the function, the queue or the step function then does with it
 # has alarms of its own.
 resource "aws_cloudwatch_metric_alarm" "errors" {
   alarm_name = var.errors_alarm_name
   alarm_description = join(" ", [
     "Within 5 minutes, AWS failed ${var.alarm.errors == 1 ? "" : "${var.alarm.errors} times or more "}to start what the schedule ${var.name} starts.",
     "If the reason can pass, such as a limit, AWS keeps trying for 24 hours. If the role may not start it, that run is lost.",
-    "See whether each function or queue that the schedule connects to is there, and whether the role ${var.role_name} may use it. A deployment puts both right.",
+    "See whether each function, queue or step function that the schedule connects to is there, and whether the role ${var.role_name} may use it. A deployment puts both right.",
   ])
   tags = local.no_data_tag
 

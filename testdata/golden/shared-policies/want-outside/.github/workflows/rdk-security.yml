@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: ./rdk-managed/pipeline/actions/vulnerable-actions
 
-  # The only job here that can write, and only issues. It runs nothing from a download. One
+  # One of the two jobs here that can write, and only issues. It runs nothing from a download. One
   # at a time, so that two runs do not each open an issue.
   rdk-release:
     runs-on: ubuntu-latest
@@ -71,3 +71,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./rdk-managed/pipeline/actions/rdk-release
+
+  # The other one, only for a project that takes policies from other repositories: it keeps
+  # an issue while one of those has a newer version.
+  policy-versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: policy-versions
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./rdk-managed/pipeline/actions/policy-versions

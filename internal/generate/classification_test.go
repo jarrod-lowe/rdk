@@ -99,7 +99,7 @@ func TestTheClassificationGoesToTheModules(t *testing.T) {
 		{Kind: "schedule", Name: "nightly", File: "nightly.yaml", Attrs: map[string]any{"name": "nightly", "description": "d"}},
 	}
 	ours := policyDef("our-data", map[string]any{"classifications": map[string]any{"protected": map[string]any{"description": "Mail"}}})
-	for name, want := range map[string]string{"files": "protected", "scratch": "none", "nightly": "none"} {
+	for name, want := range map[string]string{"files": "protected", "scratch": "rdk:none", "nightly": "rdk:none"} {
 		d := defs[1+map[string]int{"files": 0, "scratch": 1, "nightly": 2}[name]]
 		m, _, err := module(d)
 		if err != nil {
@@ -109,7 +109,7 @@ func TestTheClassificationGoesToTheModules(t *testing.T) {
 		if got := classificationInput(classes, moduleFS(m), classes.Of(name)); len(got) != 1 || got["classification"] != want {
 			t.Errorf("%s gets %v, want %s", name, got, want)
 		}
-		if got := classificationInput(classification.Table{}, moduleFS(m), "none"); got != nil {
+		if got := classificationInput(classification.Table{}, moduleFS(m), "rdk:none"); got != nil {
 			t.Errorf("%s gets %v in a project with no classifications", name, got)
 		}
 	}
@@ -117,7 +117,7 @@ func TestTheClassificationGoesToTheModules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := classificationInput(classesFor(t, ours), moduleFS(zone), "none"); got != nil {
+	if got := classificationInput(classesFor(t, ours), moduleFS(zone), "rdk:none"); got != nil {
 		t.Errorf("a module that has nothing to tag gets %v", got)
 	}
 }

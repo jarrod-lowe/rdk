@@ -265,7 +265,9 @@ rdk makes these by itself, in every environment:
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
-  function or a queue then does with the run has the alarm of that.
+  function, a queue or a step function then does with the run has the alarm of that.
+- A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).
+  A step that goes well at a later try is not one, and neither is a job that someone stops.
 - A CDN has one for its answers in the 500s (`alarm.errors` is how many within 5 minutes). AWS has the numbers
   of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that
@@ -463,7 +465,7 @@ After that day the check fails again. A line without a date or a reason is an er
 ### The weekly run
 
 `.github/workflows/rdk-security.yml` runs every week, early on Tuesday in New Zealand, and
-when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has four
+when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has five
 jobs:
 
 - `go-vuln` is the check of that name. Vulnerabilities become known with no change to the
@@ -478,6 +480,10 @@ jobs:
   to upgrade, and closes it when you have upgraded. If you close it yourself, the next run
   opens another. If issues are switched off, or GitHub does not answer, it says so and
   passes. With a version of rdk that is not a release, it compares nothing.
+- `policy-versions` does the same for the shared policies: it keeps an issue open while there
+  is a newer version than a definition names, with the steps to take it. It cannot look in a
+  private repository, and then only warns, in the run. If you remove the last definition of
+  shared policies, the job goes too, so close its issue yourself.
 
 Two things about it are GitHub's:
 
@@ -627,7 +633,7 @@ variables and no AWS credentials. The plan and apply hooks see
 number), `RDK_ACCOUNT_NAME` and `RDK_REGION`, and the job's AWS credentials
 are active: the plan role's, which is read-only, in `pre-plan`; the apply
 role's in `pre-apply` and `post-apply`. That one can also change this project's
-and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules and roles,
+and environment's own Lambda functions, log groups, buckets, vector buckets, tables, queues, HTTP APIs, live updates, event buses, schedules, step functions and roles,
 make and delete its secrets, but not read or replace their values, and
 nothing else: a hook that writes, say, an SSM parameter gets `AccessDenied`. So
 does one that creates a role without the environment's IAM path, permissions

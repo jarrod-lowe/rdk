@@ -21,6 +21,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/browsertests"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/manifest"
 	"github.com/jarrod-lowe/rdk/internal/naming"
@@ -531,7 +532,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 const HandlersDir = "handlers"
 
 // orphanedHandlers warns about directories directly under handlers/ that no
-// kind: lambda definition names, or live-updates, whose messages have their types there (DD-3: user code is never rewritten or
+// kind: lambda definition names, or live-updates or stepfunction, whose messages and answers have their types there (DD-3: user code is never rewritten or
 // deleted, so the user is told rather than the directory removed). Names
 // starting with "." or "_" are skipped, as Go's tooling skips them and editors
 // create them. Entries come back sorted by name, so output is deterministic.
@@ -544,7 +545,7 @@ const HandlersDir = "handlers"
 // through by the Store, but symlinked entries inside handlers/ are not
 // counted as handler directories.
 func orphanedHandlers(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
-	return orphans(store, defs, HandlersDir, []string{"lambda", liveupdates.Name}, diag.CodeOrphanedHandler, "handler directories")
+	return orphans(store, defs, HandlersDir, []string{"lambda", liveupdates.Name, stepfunction.Name}, diag.CodeOrphanedHandler, "handler directories")
 }
 
 // orphanedDeployTests is the same for the tests of a deployment.
