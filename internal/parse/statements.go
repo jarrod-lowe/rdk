@@ -19,7 +19,7 @@ func withStatements(file string, k schema.Kind, raw []byte, doc map[string]any) 
 	out = doc
 	found := func(problems []perm.Problem) {
 		for _, d := range permissionDiagnostics(file, problems) {
-			if diag.IsWarning(d.Code) {
+			if d.IsWarning() {
 				warnings = append(warnings, d)
 			} else {
 				errs = append(errs, diag.New(d))

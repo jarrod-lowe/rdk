@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B55**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B57**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -531,6 +531,25 @@ In none of the parts:
 - **Functions in steps that are in JSONPath.** rdk hands over the input in JSONata.
 - **Stopping the plan that deletes a protected step function,** as the pipeline does for a user pool. The deploy role may not delete it, so the deployment fails.
 - **Versions and aliases,** and moving to new steps bit by bit.
+
+## B55: A first deployment with an alarm on the log of a new function can fail once
+
+**Why.** In a live test on 1 January 2027, AWS refused `logs:PutMetricFilter` to the apply role for a log group that the same deployment had made seconds
+before. The next run worked, with no change. The likely cause, which is not proven: `ChangeOwn` allows `logs:*` only by the tags `rdk:project` and
+`rdk:environment`, and IAM had not seen those of the new group yet. Until this is done, run the job again.
+
+**What it touches.** The `alarms` module, with a wait or another try. Or `ChangeOwn` in `roles.yaml`, by the log group's name. But the inline policies have hardly
+any room (B4).
+
+## B56: A function that gets a table's events has no traces
+
+**Why.** In the same test, three events went from a table through a bus and a queue to a function. X-Ray had no trace of it, and Lambda's own report of each call had no
+tracing part, as it has for a function that is called directly. So you cannot follow an event, or find those calls by `rdk_classification`. rdk's relay, which sends a table's
+events, has Lambda's default tracing mode, `PassThrough`, and nothing before it gives it a trace to pass on. Most likely it says "not sampled" to the bus, and AWS
+passes that along. That is not proven.
+
+**What it touches.** `tracing_config` of the relay in the `dynamodb-table` module (`relay.tf`). `Active` costs a little for each trace, and the relay's role then needs X-Ray's
+permissions, which the boundary has already. And what the README says about traces.
 
 ## B25: Vector buckets: what is left
 

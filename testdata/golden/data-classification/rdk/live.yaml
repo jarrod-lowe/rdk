@@ -1,0 +1,12 @@
+kind: live-updates
+name: live
+description: Tells open pages which threads changed
+data_classification: internal
+user_pool: people
+scope: api
+function: may-listen
+channels:
+  changes:
+    description: Threads that changed in one account
+    values: [account]
+    message: { type: Changes }

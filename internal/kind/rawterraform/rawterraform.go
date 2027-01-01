@@ -71,6 +71,7 @@ func (Kind) Schema() schema.Kind {
 			"It may declare `connections:` to other resources, as a lambda does: what it starts, reads or writes. " +
 			"Each arrives as one input, named for the target.",
 		Validate: validate,
+		Data:     schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the name the module is given from it, the module is in terraform/<name>/, and it is the Terraform module label always.",
@@ -78,6 +79,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this module is for; feeds generated documentation. rdk cannot see inside the module, so say here what it makes public.",
 				Example:     "Runs the report every night"},
+			schema.DataClassificationField(),
 			{Name: "inputs", Type: schema.MapType,
 				Description: "The module's own variables, by name. Each has a value or a ref.",
 				Example:     "{ retention_days: { value: 14 } }",

@@ -1,6 +1,6 @@
 # Where alarms go, as a policy
 
-**Status:** approved on 1 January 2027 (DD-85), and built. Not tried in AWS yet.
+**Status:** approved on 1 January 2027 (DD-85), and built. The live test passed on the same day.
 
 A `policy/alarms` can name the SNS topic that alarms go to. Repositories that share the policy then need no `alarm_topic` of their
 own, and a move to another topic is one change in the shared policy.
@@ -66,7 +66,8 @@ repository commits. It is no more public than `alarm_topic`, which has it in eac
 3. Each repository raises the version, runs `rdk fetch` and `rdk apply`, and merges. Its alarms then go to the new topic.
 
 The alarms need no new permissions. But the pipeline's check that someone is subscribed may read only the topic that was named when
-`bootstrap.sh` last ran. Until an administrator runs it again, the pipeline says that it could not check.
+`bootstrap.sh` last ran. Until an administrator runs it again, the pipeline says that it could not check, and warns
+that the roles stack is out of date. Neither stops a deployment.
 
 ## How it is built
 

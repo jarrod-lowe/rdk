@@ -1,0 +1,22 @@
+{
+  "partition_key": "PK",
+  "events": [
+    {
+      "event": "thread-changed",
+      "bus": "events",
+      "on": [
+        "changed"
+      ],
+      "reshape": {
+        "fields": {
+          "thread": {
+            "from": [
+              "new",
+              "PK"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

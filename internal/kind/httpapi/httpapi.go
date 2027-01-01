@@ -92,6 +92,7 @@ func (Kind) Schema() schema.Kind {
 			"AWS lets in only requests that are signed by a role which may make that call, or that have a login token with the call's scope, as the document says. Only a call that the document opens by name is for anyone. There is always a limit on requests, and a log. " +
 			"A connection to a dns-zone gives it a domain name of its own, beside AWS's address.",
 		Validate: validate,
+		Data:     schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the names of the API and its log group from it, and it is the Terraform module label always.",
@@ -99,6 +100,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 1024,
 				Description: "What this API is for, at most 1024 characters (API Gateway's limit).",
 				Example:     "Everything that the app asks for"},
+			schema.DataClassificationField(),
 			{Name: documentField, Type: schema.StringType, Required: true, MaxLen: 200,
 				Pattern: documentPattern, PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
 				Description: "The OpenAPI document, 3.0 or 3.1, by its path from the root of the repository. x-rdk-function in it names the function for a call, and x-rdk-auth in a security scheme how AWS checks the caller: iam, or token with x-rdk-user-pool. A scheme with x-rdk-auth: open lets anyone make the calls that name it.",

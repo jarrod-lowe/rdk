@@ -32,5 +32,5 @@ resource "aws_secretsmanager_secret" "this" {
 
   # Secrets Manager cannot protect a secret from being deleted. The apply role does: it may delete
   # only one with this tag. The provider puts the project's own tags beside it.
-  tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" })
+  tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" }, local.classification_tag)
 }

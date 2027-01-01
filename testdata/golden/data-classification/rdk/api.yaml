@@ -1,0 +1,7 @@
+kind: lambda
+name: api
+description: Answers the app
+data_classification: protected
+connections:
+  mailer: [{ calls: [sendLetter] }]
+  web-key: [{}]

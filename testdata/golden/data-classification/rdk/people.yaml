@@ -1,0 +1,17 @@
+kind: user-pool
+name: people
+description: Everyone who reads their mail here
+data_classification: protected
+scopes:
+  api: Read your own mail
+clients:
+  web:
+    description: The web app
+    return_to: [https://mail.example.com/callback]
+    log_out_to: [https://mail.example.com/]
+test_logins:
+  browser:
+    description: The tests in a browser, after a deployment
+    scopes: [api]
+connections:
+  main: [{ name: login }]

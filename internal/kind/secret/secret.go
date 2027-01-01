@@ -62,6 +62,7 @@ func (Kind) Schema() schema.Kind {
 		Name: KindName,
 		Description: "A secret in AWS Secrets Manager, such as a signing key. A deployment makes it empty in each environment, and an administrator sets its value there with rdk-managed/pipeline/secret.sh. " +
 			"The value is never in a definition, in Terraform's state or in a log. Only a function that connects to the secret can read it.",
+		Data: schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the secret's name in AWS from it. In a function that connects to it, its function in Go has it too: secrets.PushKey for push-key. A new name is a new secret, with no value.",
@@ -69,6 +70,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What the secret is for, and never its value. It is also the secret's Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Signs the notifications to phones"},
+			schema.DataClassificationField(),
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the secret is refused. Default true. To delete a secret, set this to false and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which an administrator can restore it.",
 				Example:     "false"},

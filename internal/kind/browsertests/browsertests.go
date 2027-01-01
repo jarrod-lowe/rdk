@@ -137,6 +137,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "Tests in TypeScript that the pipeline runs in a real browser, with Playwright, against each environment after it has deployed it. If they fail in a development or stage environment, production is not deployed. " +
 			"`connections:` to one cdn names the site that they open. Another to a user-pool, or to an external-user-pool, names one of its test_logins: rdk then answers in the place of the login pages, with a token of that login. " +
 			"They run in a container that reaches only the site, and the addresses in settings_allowed_addresses of its app. rdk writes a test that opens the page to browser-tests/<name>/, and one that logs in if there is a login. Each is written once, and yours from then on.",
+		Data: schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true, MaxLen: 32,
 				Description: "Resource name, at most 32 characters; it is the directory browser-tests/<name>/ and the Terraform module label always.",
@@ -144,6 +145,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
 				Description: "What these tests check, at most 256 characters; feeds generated documentation.",
 				Example:     "Checks that the app opens after each deploy"},
+			schema.DataClassificationField(),
 		},
 	}
 }

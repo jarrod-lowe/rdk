@@ -88,6 +88,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "Alarms of your own, on what your functions log. rdk makes alarms for queues, functions and APIs by itself, and this adds to them. " +
 			"A project can have none, one or several of these.",
 		Validate: validate,
+		Data:     schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the names of the alarms in AWS from it.",

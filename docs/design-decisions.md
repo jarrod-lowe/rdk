@@ -4139,8 +4139,10 @@ where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-class
 - **A classification lists what it `can_become`.** A strict ladder can't say that health and payment data are both sensitive, and neither above the other.
 - **A classification changes only on a connection** (the user's), with a reason and what it is lowered from. What a function returns is a connection too, `$output`.
 - **A CDN's bucket becomes a connection** (the user's), as nothing would compare the two otherwise.
-- **Everything that rdk creates is tagged with its classification** (the user's), and with `none` if it handles no data.
+- **Everything that rdk creates is tagged with its classification** (the user's), and with `rdk:none` if it handles no data (the user's). No classification can have that name.
 - **Projects without classifications see no difference,** apart from the CDN's bucket.
+- **Shared policies (DD-79) can carry classifications and levels, but no exceptions.** The narrowest level holds, and for the same scope the project's own
+  comes before a shared one. So nobody undoes a source's rule for one kind by a level for the whole project.
 
 **Not chosen.** A list of allowed Regions for the whole project: it can't tell a public page from private mail. Following data through functions: the
 messages would be about a chain, and not two files. OpenAPI's registered `x-data-classification`, which is about single fields and masking.
@@ -4149,7 +4151,9 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README.
-- **Not built or tried in AWS yet.**
+- **Only the first part is built:** the policy, the field, the tags and `not_classified`. rdk compares nothing yet, and says so in its README. A
+  classification has no rules until rdk checks them, so that nobody trusts one that does nothing.
+- **Not tried in AWS yet.**
 
 ---
 
@@ -4244,7 +4248,7 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 - **`rdk explain` reads the deployment files too, for this only.** It shows the place that holds, and a shared one that it is in place of. The generated README has what policies say, and not what
   a deployment file says instead, as it is the same for every deployment.
 - **`send` is no longer required** in a `policy/alarms`. One that says nothing is still refused.
-- **The roles and `RolesVersion` stay.** They may read the topic that was named at the last bootstrap. After a change, the pipeline says that it could not check for subscribers, until an administrator bootstraps again.
+- **The roles and `RolesVersion` stay.** They may read the topic that was named at the last bootstrap. After a change, the pipeline says that it could not check for subscribers, and warns that the roles stack is out of date, until an administrator bootstraps again. The alarms go to the new topic all the same (measured).
 - **Another policy that names a place,** as an audit report needs (B48 in the backlog), can have `places` and a default of its own in the same way. Nothing general was built for it.
 
 **Not chosen.**

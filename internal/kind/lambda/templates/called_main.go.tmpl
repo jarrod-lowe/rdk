@@ -20,7 +20,7 @@ func main() {
 {{- if .Limits}}
 	lambdalimits.TakeCredentials()
 {{- end}}
-	lambdaruntime.Start(func(ctx context.Context) (handler, error) {
+	lambdaruntime.Start({{with .Classification}}lambdaruntime.Classified({{printf "%q" .}}, {{end}}func(ctx context.Context) (handler, error) {
 {{- if and .Limits (not .Messages)}}
 		reader, err := limits.New[{{.In.Qualified}}]()
 		if err != nil {
@@ -32,5 +32,5 @@ func main() {
 			return nil, err
 		}
 		return caller.New(calls{{if and .Limits (not .Messages)}}, reader{{end}})
-	})
+	}){{if .Classification}}){{end}}
 }

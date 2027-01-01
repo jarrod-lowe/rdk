@@ -63,6 +63,7 @@ func (AlarmsKind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        Alarms,
 		Description: "What holds for every alarm of the project: whether it sends messages, and where to. That is for the alarms that rdk makes by itself, and for those of your own. When an alarm goes off is in the policy of what it is about, such as policy/queue.",
+		Data:        schema.HandlesNoData,
 		Validate:    func(attrs map[string]any) *schema.FieldError { return validateAlarms(attrs, item.Name, place) },
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,

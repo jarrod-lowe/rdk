@@ -1,0 +1,22 @@
+{
+  "checks": [
+    "go-lint",
+    "go-test",
+    "go-vuln",
+    "hook-check",
+    "markdown",
+    "openapi",
+    "secrets",
+    "shell",
+    "terraform",
+    "ts-lint",
+    "ts-vuln",
+    "workflows"
+  ],
+  "openapi": [
+    "api/openapi.yaml"
+  ],
+  "browser_tests": [
+    "logged-in"
+  ]
+}

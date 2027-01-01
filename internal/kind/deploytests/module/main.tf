@@ -60,6 +60,7 @@ resource "aws_iam_role" "this" {
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.assume_role.json
   max_session_duration = 3600
+  tags                 = local.classification_tag
 }
 
 # The calls that the definition names, as a function gets them.

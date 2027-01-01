@@ -56,6 +56,7 @@ func (Kind) Schema() schema.Kind {
 		Name:        "dynamodb-table",
 		Description: "A DynamoDB table that is charged by use, that AWS refuses to delete, and that no function can scan.",
 		Validate:    validate,
+		Data:        schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the table's name in AWS from it, and it is the Terraform module label always.",
@@ -63,6 +64,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this table is for. It is also the table's Purpose tag, where a character that DynamoDB does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Accounts, threads and messages"},
+			schema.DataClassificationField(),
 			{Name: partitionKeyField, Type: schema.StringType, Default: "PK",
 				Description: "The attribute that is the partition key, which is text. Default PK. Another name needs a new table. While the table has deletion protection, the deployment then fails and the table stays.",
 				Example:     "PK"},
