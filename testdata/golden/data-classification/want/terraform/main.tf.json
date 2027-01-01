@@ -88,6 +88,7 @@
         "FILES_BUCKET_ARN": "${module.files.arn}",
         "FILES_BUCKET_NAME": "${module.files.name}",
         "FILES_ENCRYPTION_KEY_ARN": "${module.files.encryption_key_arn}",
+        "FILES_OLD_ENCRYPTION_KEY_1_ARN": "${module.files.old_encryption_key_arns[\"old-mail-key\"]}",
         "HAIKU_PROFILE_ARN": "${module.haiku.arn}",
         "HAIKU_REGION": "${module.haiku.region}",
         "SEARCH_VECTOR_BUCKET_ARN": "${module.search.arn}",
@@ -115,7 +116,8 @@
           ],
           "effect": "Allow",
           "resources": [
-            "${module.files.encryption_key_arn}"
+            "${module.files.encryption_key_arn}",
+            "${module.files.old_encryption_key_arns[\"old-mail-key\"]}"
           ]
         },
         {
@@ -261,6 +263,9 @@
         "arn": "${module.mail-key.arn}"
       },
       "name": "${replace(replace(var.names[\"files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "old_encryption_keys": {
+        "old-mail-key": "${module.old-mail-key.arn}"
+      },
       "source": "./modules/s3-bucket"
     },
     "haiku": {
@@ -466,6 +471,12 @@
       },
       "source": "./modules/schedule",
       "time_zone": "Pacific/Auckland"
+    },
+    "old-mail-key": {
+      "classification": "protected",
+      "description": "What mail-key replaced",
+      "name": "${replace(replace(var.names[\"old-mail-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/encryption-key"
     },
     "people": {
       "allow_test_logins": true,

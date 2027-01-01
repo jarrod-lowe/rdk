@@ -70,7 +70,7 @@ func TestClassification(t *testing.T) {
 
 // A store's leave to use its key is for that key, and only through the store's own service.
 func TestUse(t *testing.T) {
-	if Use(nil, "s3", Decrypt) != nil || Pair(nil) != nil || References(nil) != nil || Inputs(nil) != nil {
+	if Use(nil, "s3", Decrypt) != nil || Pair(nil) != nil || References(nil) != nil || len(Inputs(nil)) != 0 || UseToRead(nil, "s3", Decrypt) != nil || PairsToRead(nil) != nil || CheckOld(nil) != nil {
 		t.Error("a store with no key has something of one")
 	}
 	attrs := map[string]any{"encryption_key": "ours"}

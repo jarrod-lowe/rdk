@@ -386,6 +386,21 @@ func EncryptionKeyField(what, switching string) Field {
 		Example:     "mail-key"}
 }
 
+// OldEncryptionKeys is the name of the field with which a store names the keys that it used before, and that some of what it
+// holds may still need.
+const OldEncryptionKeys = "old_encryption_keys"
+
+// OldEncryptionKeysField is that field, for each kind with EncryptionKeyField whose data keeps the key that it was written
+// with. until is when an entry can go.
+func OldEncryptionKeysField(until string) Field {
+	return Field{Name: OldEncryptionKeys, Type: ListType, Unique: true, NotEmpty: true,
+		Description: "The keys that were the " + EncryptionKey + " before, and that some of what is there may still need. What connects can then still read with them, and never writes with one. " +
+			"When you change or remove " + EncryptionKey + ", put the old key here in the same change. " + until,
+		Example: "[old-mail-key]",
+		Item: &Field{Type: IdentifierType, Link: LinkNoData,
+			Description: "The name of an encryption-key.", Example: "old-mail-key"}}
+}
+
 // The other two fields with which a connection states which data it carries, beside DataClassification.
 const (
 	ClassificationReason = "classification_reason"

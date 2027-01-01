@@ -130,3 +130,9 @@ variable "encryption_key" {
   default     = null
   description = "The KMS key that encrypts the table, its stream and backups, and the relay's queues. Without one they have keys of AWS's."
 }
+
+variable "old_encryption_keys" {
+  type        = map(string)
+  default     = {}
+  description = "ARNs of the KMS keys that were the encryption_key before, by their names in the project. The table needs them while AWS changes it, and the events that wait until they are sent."
+}

@@ -433,6 +433,16 @@ run "with" {
     error_message = "the files do not have the key"
   }
 }
+
+run "before" {
+  command = plan
+  variables {` + oldKeys + `
+  }
+  assert {
+    condition     = length(aws_s3_bucket_server_side_encryption_configuration.this) == 0 && output.old_encryption_key_arns == var.old_encryption_keys
+    error_message = "an old key counts as the bucket's key"
+  }
+}
 `
 
 // TestS3BucketModule applies the module, for both settings of account_local,
@@ -529,6 +539,15 @@ var tableModuleTests = map[string]string{
       "events.*.amazonaws.com"   = "arn:aws-cn:kms:cn-north-1:123456789012:key/bus kms:Decrypt StringLike kms:ViaService"
     }
     error_message = "the relay cannot use the keys that it needs, or can do more with them"
+  }`)),
+	"old-keys.tftest.hcl": applied(relayTest(oldKeys, `
+  assert {
+    condition     = `+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.relay[0]")+` == ["arn:aws-cn:kms:cn-north-1:123456789012:key/b arn:aws-cn:kms:cn-north-1:123456789012:key/c kms:Decrypt StringLike kms:ViaService dynamodb.*.amazonaws.com sqs.*.amazonaws.com"]
+    error_message = "the relay cannot read what is from before, or can do more with the old keys"
+  }
+  assert {
+    condition     = !one(aws_dynamodb_table.this.server_side_encryption).enabled && output.old_encryption_key_arns == var.old_encryption_keys
+    error_message = "an old key counts as the table's key"
   }`)),
 	"events.tftest.hcl": applied(relayTest("", `
   assert {
@@ -1765,7 +1784,27 @@ const someEvents = `
 const aKey = `
     encryption_key = { arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }`
 
+// oldKeys is the input of one that had others before, with or without a key now.
+const oldKeys = `
+    old_encryption_keys = { b = "arn:aws-cn:kms:cn-north-1:123456789012:key/b", c = "arn:aws-cn:kms:cn-north-1:123456789012:key/c" }`
+
+// onlyOldKeys is what a policy has of keys, in a module whose store has none now.
+const onlyOldKeys = `[for s in %s.statement : "${join(" ", sort(s.resources))} ${join(" ", sort(s.actions))} ${one(s.condition).test} ${one(s.condition).variable} ${join(" ", sort(one(s.condition).values))}" if startswith(sort(s.actions)[0], "kms:")]`
+
 var queueModuleTests = map[string]string{
+	"old-keys.tftest.hcl": queueTest(aFunction+someEvents+oldKeys, `
+  assert {
+    condition     = `+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.handle[0]")+` == ["arn:aws-cn:kms:cn-north-1:123456789012:key/b arn:aws-cn:kms:cn-north-1:123456789012:key/c kms:Decrypt StringLike kms:ViaService sqs.*.amazonaws.com"]
+    error_message = "the function cannot read messages from before, or can do more with the old keys"
+  }
+  assert {
+    condition     = length(`+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.delivery[0]")+`) == 0
+    error_message = "EventBridge, which only sends, can use an old key"
+  }
+  assert {
+    condition     = aws_sqs_queue.this.sqs_managed_sse_enabled && output.old_encryption_key_arns == var.old_encryption_keys
+    error_message = "an old key counts as the queue's key"
+  }`),
 	"key.tftest.hcl": queueTest(aFunction+someEvents+aKey+`
     senders = {
       "0" = { rule = "imported", bus = "mail/imports" }

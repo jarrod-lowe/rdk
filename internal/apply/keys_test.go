@@ -2,6 +2,7 @@ package apply
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -125,11 +126,17 @@ func TestTheKeyThatADefinitionNames(t *testing.T) {
 		code  string
 		says  string
 	}{
-		"no such key":     {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: our\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
-		"another kind":    {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: others\n", "rdk/others.yaml": servedYAML("others", "")}, diag.CodeReferenceKind, "it has to be a encryption-key"},
-		"what takes none": {map[string]string{"rdk/files.yaml": "kind: secret\nname: files\ndescription: d\nencryption_key: ours\n"}, diag.CodeUnknownField, "encryption_key"},
-		"too often":       {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  often: { rotate_every_days: { default: 89 } }\n"}, diag.CodeIntOutOfRange, "90"},
-		"too seldom":      {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  seldom: { rotate_every_days: { default: 2561 } }\n"}, diag.CodeIntOutOfRange, "2560"},
+		"no such key":      {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: our\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
+		"another kind":     {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: others\n", "rdk/others.yaml": servedYAML("others", "")}, diag.CodeReferenceKind, "it has to be a encryption-key"},
+		"old and unknown":  {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "old_encryption_keys: [our]\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
+		"old and current":  {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "remove it from old_encryption_keys"},
+		"both, of a queue": {map[string]string{"rdk/files.yaml": "kind: queue\nname: files\ndescription: d\nencryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "old_encryption_keys[0]"},
+		"both, of a table": {map[string]string{"rdk/files.yaml": "kind: dynamodb-table\nname: files\ndescription: d\nencryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "old_encryption_keys[0]"},
+		"old twice":        {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "old_encryption_keys: [ours, ours]\n"}, diag.CodeListDuplicate, "old_encryption_keys"},
+		"old, of a bus":    {map[string]string{"rdk/files.yaml": "kind: event-bus\nname: files\ndescription: d\nold_encryption_keys: [ours]\n"}, diag.CodeUnknownField, "old_encryption_keys"},
+		"what takes none":  {map[string]string{"rdk/files.yaml": "kind: secret\nname: files\ndescription: d\nencryption_key: ours\n"}, diag.CodeUnknownField, "encryption_key"},
+		"too often":        {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  often: { rotate_every_days: { default: 89 } }\n"}, diag.CodeIntOutOfRange, "90"},
+		"too seldom":       {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  seldom: { rotate_every_days: { default: 2561 } }\n"}, diag.CodeIntOutOfRange, "2560"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tt.files["rdk/ours.yaml"] = keyYAML("ours", "")
@@ -213,6 +220,76 @@ func TestLimitsWithAKey(t *testing.T) {
 	got := run("      main: [{ profile: read-only, rows: [\"A#${user}#*\"] }]\n")
 	if !strings.Contains(got, files) || !strings.Contains(strings.ReplaceAll(got, `"Action":"kms:Decrypt"`, `"Action":["kms:Decrypt"]`), rows) {
 		t.Errorf("the limit has %s:\n%s", rows, got)
+	}
+}
+
+// The keys from before are in a limit too, and count for AWS's 2,048 characters.
+func TestLimitsWithOldKeys(t *testing.T) {
+	run := func(old int) (string, error) {
+		files := map[string]string{"rdk/dev.yaml": devYAML, "rdk/ours.yaml": keyYAML("ours", "")}
+		var names []string
+		for i := range old {
+			names = append(names, fmt.Sprintf("old-%d", i))
+			files["rdk/"+names[i]+".yaml"] = keyYAML(names[i], "")
+		}
+		keys := "old_encryption_keys: [" + strings.Join(names, ", ") + "]\n"
+		files["rdk/files.yaml"] = strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  main: [{ rows: [\"A#*\"] }]\n", 1) + "      main: [{ profile: read-only, rows: [\"A#${user}#*\"] }]\n"
+		files["rdk/photos.yaml"], files["rdk/main.yaml"] = photosYAML+keys, "kind: dynamodb-table\nname: main\ndescription: d\nencryption_key: ours\n"+keys
+		m := limitedRepo(t, files)
+		if _, err := applyLimits(m); err != nil {
+			return "", err
+		}
+		b, err := m.ReadFile("rdk-managed/lambda/files/limits/limits.go")
+		return string(b), err
+	}
+	got, err := run(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`{"Effect":"Allow","Action":"kms:Decrypt","Resource":"${env:PHOTOS_OLD_ENCRYPTION_KEY_1_ARN}","Condition":{"StringLike":{"kms:ViaService":"s3.*.amazonaws.com"}}}`,
+		`{"Effect":"Allow","Action":"kms:Decrypt","Resource":["${env:MAIN_ENCRYPTION_KEY_ARN}","${env:MAIN_OLD_ENCRYPTION_KEY_1_ARN}"],"Condition":{"StringLike":{"kms:ViaService":"dynamodb.*.amazonaws.com"}}}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the limit lacks %s:\n%s", want, got)
+		}
+	}
+	_, err = run(8)
+	wantCodes(t, err, diag.CodeLimitPolicyTooLarge)
+}
+
+// A CDN reads files that still need a key from before, so that key lets it in. Nobody who only writes is there.
+func TestThePolicyOfAnOldKey(t *testing.T) {
+	files := keyed()
+	files["rdk/old.yaml"] = keyYAML("old", "")
+	for _, name := range []string{"files", "rows", "jobs"} {
+		files["rdk/"+name+".yaml"] = strings.Replace(files["rdk/"+name+".yaml"], "encryption_key: ours\n", "encryption_key: ours\nold_encryption_keys: [old]\n", 1)
+	}
+	m := repoOf(t, files)
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	modules := modulesOf(t, m)
+	if got := modules["old"]["cdn_arns"]; !reflect.DeepEqual(got, []any{"${module.site.arn}"}) {
+		t.Errorf("the old key lets in %v", got)
+	}
+	if modules["old"]["senders"] != nil || modules["old"]["event_bus_names"] != nil {
+		t.Errorf("the old key lets in what only writes: %v", modules["old"])
+	}
+	for _, name := range []string{"files", "rows", "jobs"} {
+		if got := modules[name]["old_encryption_keys"]; !reflect.DeepEqual(got, map[string]any{"old": "${module.old.arn}"}) {
+			t.Errorf("%s gets the old keys %v", name, got)
+		}
+	}
+	// The function reads files and rows, and only sends messages.
+	policy := toJSON(t, modules["api"])
+	for name, want := range map[string]bool{"files": true, "rows": true, "jobs": false} {
+		if got := strings.Contains(policy, "${module."+name+".old_encryption_key_arns["); got != want {
+			t.Errorf("the function may read %s with the old key: %v", name, got)
+		}
+	}
+	if keys := toJSON(t, modules["daily"]["queue_keys"]); strings.Contains(keys, "old") {
+		t.Errorf("the schedule, which only sends, gets %s", keys)
 	}
 }
 

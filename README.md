@@ -3152,9 +3152,9 @@ encryption_key: mail-key
 
 | Kind | What the key encrypts | If the store exists already |
 | --- | --- | --- |
-| `s3-bucket` | Its files | New files use the key. [Old files keep what they have](#move-old-files-to-the-key) |
-| `dynamodb-table` | Its rows, its stream and its backups, and the queues of what sends its events | AWS changes it in place |
-| `queue` | Its messages, those set aside, and the events that could not be delivered | New messages use the key |
+| `s3-bucket` | Its files | New files use the key. Old files keep what they have, until you [move them](#move-old-files-to-the-key) |
+| `dynamodb-table` | Its rows, its stream and its backups, and the queues of what sends its events | AWS changes it in place. Backups keep what they have |
+| `queue` | Its messages, those set aside, and the events that could not be delivered | New messages use the key. Old ones keep what they have, for 14 days at most |
 | `event-bus` | The events that it keeps | Events from before stay readable |
 
 - **What is connected to a store gets the use of its key with that.** It works only through the store, so a function cannot decrypt anything by itself, and gets no
@@ -3163,6 +3163,11 @@ encryption_key: mail-key
 - **Another project that sends to a queue with a key** needs an `access` entry for the key too, as it has for the queue.
 - **Administrators of the account can use the key,** if their own permissions allow it. A key that shuts them out could shut out everyone.
 - **All logs and Terraform's state keep a key of AWS's.** Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
+
+**If the store has a key already, and you change or remove `encryption_key`,** put the old one in `old_encryption_keys` in the same change, such as
+`old_encryption_keys: [old-mail-key]`. Otherwise nothing that is connected can read what is from before. With an old key it can only read, and never
+write. Remove the entry once nothing needs it: [files](#move-old-files-to-the-key) when they are moved, and messages and events that wait after 14 days. An event bus has no such field, as the new key opens
+its old events too.
 
 AWS replaces the material of a key once a year, and everything stays readable. To change that, write a policy, such as `keys.yaml`:
 
@@ -3203,8 +3208,11 @@ is, and the deploy roles cannot touch it.
 
 ### Move old files to the key
 
-A bucket that gets a key, or another one, uses it for new files only. An administrator can move the old ones too, without a copy. This does it for every version of every
-file, and AWS charges for each as for a `PUT`:
+A bucket that gets a key, or another one, uses it for new files only. To move the old ones too:
+
+1. Name the new key in `encryption_key`. If the bucket had one before, put that in `old_encryption_keys`. Deploy both together.
+2. Let an administrator run the script below. It moves every version of every file, without a copy, and AWS charges for each as for a `PUT`.
+3. When it says of no file that it was not moved, remove `old_encryption_keys`, and deploy again.
 
 ```sh
 bucket=<the bucket's name in AWS>
@@ -3218,13 +3226,16 @@ aws s3api list-object-versions --bucket "$bucket" --query 'Versions[].[VersionId
 
 It needs a version of the AWS CLI from 2026 or later. AWS refuses it for a file that is [locked](#lock-new-files-for-some-days), until the lock ends. For a great many files, let S3 Batch Operations do the same.
 
+It cannot give a file one of AWS's keys again. If you remove `encryption_key`, copy each file onto itself instead, and wait until the old versions are gone. Until then the old key has to stay in `old_encryption_keys`.
+
 ### Delete a key
 
-1. Take `encryption_key` out of all that use it, or name another key there, and deploy. Move the old files of its buckets to another key.
-2. Set `deletion_protection: false` in the key's definition, and deploy.
-3. Remove the definition, and deploy again.
+1. Wherever `encryption_key` names it, remove that or name another key, and put this one in `old_encryption_keys`. Deploy.
+2. [Move the old files](#move-old-files-to-the-key) of its buckets. For a queue, and a table that sends events, wait 14 days. A table's backups need the key for as long as you may restore them.
+3. Take it out of `old_encryption_keys`, set `deletion_protection: false` in the key's definition, and deploy.
+4. Remove the definition, and deploy again.
 
-Without the second step the deployment fails, and the key stays. The plan in the pull request warns of each. AWS then keeps the key for 30 days. Nobody can use it in that time,
+Without `deletion_protection: false` the deployment fails, and the key stays. The plan in the pull request warns of each. AWS then keeps the key for 30 days. Nobody can use it in that time,
 and an administrator can still cancel.
 
 **After that, whatever it encrypted is lost for good, backups too.** rdk cannot see what still uses a key, such as an old file. So look in CloudTrail for uses of it in those 30 days.

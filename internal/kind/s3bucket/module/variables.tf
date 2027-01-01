@@ -72,3 +72,9 @@ variable "encryption_key" {
   default     = null
   description = "The KMS key that encrypts new files. Without one S3 uses a key of its own."
 }
+
+variable "old_encryption_keys" {
+  type        = map(string)
+  default     = {}
+  description = "ARNs of the KMS keys that were the encryption_key before, by their names in the project. Old files can still need them."
+}

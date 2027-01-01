@@ -145,6 +145,7 @@ func (Kind) Schema() schema.Kind {
 							Description: "The name of an IAM role, after its path if it has one. The role must exist before the queue is deployed.", Example: "mailer"},
 					}}},
 			schema.EncryptionKeyField("the queue's messages, those that it sets aside, and its records of events that did not reach it", "New messages use the key. Those that are there already keep what they have."),
+			schema.OldEncryptionKeysField("Once every message from before is gone, which takes 14 days at most, remove it from here."),
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the queue is refused. Default true. To delete a queue, set this to false and deploy, and then remove the definition and deploy again. All messages go with it.",
 				Example:     "false"},
@@ -153,6 +154,9 @@ func (Kind) Schema() schema.Kind {
 }
 
 func validate(attrs map[string]any) *schema.FieldError {
+	if wrong := encryptionkey.CheckOld(attrs); wrong != nil {
+		return wrong
+	}
 	senders, _ := attrs[sendersField].([]map[string]any)
 	for i, s := range senders {
 		at := fmt.Sprintf("%s[%d]", sendersField, i)

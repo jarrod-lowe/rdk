@@ -36,3 +36,9 @@ output "encryption_key_arn" {
   description = "ARN of the key that encrypts the files, or null for one of S3's."
   depends_on  = [aws_s3_bucket_abac.this, aws_s3_bucket_public_access_block.this, aws_s3_bucket_policy.this, aws_s3_bucket_versioning.this, aws_s3_bucket_object_lock_configuration.this, aws_s3_bucket_server_side_encryption_configuration.this]
 }
+
+output "old_encryption_key_arns" {
+  value       = var.old_encryption_keys
+  description = "ARNs of the keys that what is connected may still need to read, by their names."
+  depends_on  = [aws_s3_bucket_abac.this, aws_s3_bucket_public_access_block.this, aws_s3_bucket_policy.this, aws_s3_bucket_versioning.this, aws_s3_bucket_object_lock_configuration.this, aws_s3_bucket_server_side_encryption_configuration.this]
+}

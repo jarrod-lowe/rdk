@@ -245,6 +245,11 @@ Another project makes these, under the names that this project's naming policy g
   - alarm for failed starts: `demo-dev-nightly-errors`
   - schedule for tidy: `demo-dev-nightly-tidy`
 
+### old-mail-key
+
+- dev
+  - key alias: `demo-dev-old-mail-key`
+
 ### people
 
 - dev
@@ -1298,11 +1303,17 @@ archives a table without its key, and an event bus delivers nothing, while its e
 A deployment cannot delete a key while it has deletion protection. To delete one, set `deletion_protection: false`
 and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which nobody can
 use it and an administrator can cancel. **After that, whatever it encrypted is lost for good, backups too.** rdk cannot
-see what still uses it: old files of a bucket keep their key. rdk's own README says how to copy them.
+see what still uses it: old files of a bucket keep their key, and what is connected can read them for as long as
+`old_encryption_keys` of the bucket names it. rdk's own README says how to move them to another key.
 
 ### mail-key Key
 
 - Description: For everything that holds mail
+- Only for data that is: protected
+
+### old-mail-key Key
+
+- Description: What mail-key replaced
 - Only for data that is: protected
 
 ### shared-key Key
@@ -1624,7 +1635,7 @@ Connects to:
 
 - files (s3-bucket)
   - Settings: `folder: people`, `profile: read-only`
-  - Receives: `FILES_BUCKET_ARN`, `FILES_BUCKET_NAME`, `FILES_ENCRYPTION_KEY_ARN`
+  - Receives: `FILES_BUCKET_ARN`, `FILES_BUCKET_NAME`, `FILES_ENCRYPTION_KEY_ARN`, `FILES_OLD_ENCRYPTION_KEY_1_ARN`
 - haiku (ai-model)
   - Receives: `HAIKU_PROFILE_ARN`, `HAIKU_REGION`
 - search (vector-bucket)
@@ -1699,6 +1710,7 @@ Connected from:
 Uses values of:
 
 - mail-key (encryption-key): `arn`, to encrypt its data with that key
+- old-mail-key (encryption-key): `arn`, to read what it encrypted with that key before
 
 ### haiku (ai-model)
 
@@ -1759,6 +1771,12 @@ Connected from:
 Connects to:
 
 - tidy (lambda)
+
+### old-mail-key (encryption-key)
+
+Values used by:
+
+- files (s3-bucket): `arn`, to read what it encrypted with that key before
 
 ### people (user-pool)
 

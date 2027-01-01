@@ -143,6 +143,24 @@ func TestEveryKindThatCanHaveAKeySaysSo(t *testing.T) {
 		}) {
 			t.Errorf("%s does not refer to its key: %+v", k.Name(), refs)
 		}
+		// A bus reads what it has with the new key alone, as AWS encrypts the bus's own key again (DD-84).
+		old := slices.ContainsFunc(k.Schema().Fields, func(f schema.Field) bool { return f.Name == schema.OldEncryptionKeys })
+		if want := k.Name() != "event-bus"; old != want {
+			t.Errorf("%s has %s: %v, want %v", k.Name(), schema.OldEncryptionKeys, old, want)
+		}
+		if old {
+			with := map[string]any{"name": "x", schema.OldEncryptionKeys: []string{"ours"}}
+			inputs, err := k.(Resource).ModuleCall(with)
+			if got := fmt.Sprint(inputs[schema.OldEncryptionKeys]); err != nil || got != "map[ours:${module.ours.arn}]" {
+				t.Errorf("%s gives its module the old keys %s: %v", k.Name(), got, err)
+			}
+			if how := teller.DataHandled(with, schema.DataIn{}).AtRest; how != schema.AtRestAWSKey {
+				t.Errorf("%s says %q with only an old key", k.Name(), how)
+			}
+			if refs := k.(Referrer).References(with); len(refs) != 1 || refs[0].Field != schema.OldEncryptionKeys+"[0]" || refs[0].Carries != offer.CarriesNoData {
+				t.Errorf("%s does not refer to its old key: %+v", k.Name(), refs)
+			}
+		}
 		inputs, err := k.(Resource).ModuleCall(attrs)
 		if key, ok := inputs[schema.EncryptionKey].(map[string]any); err != nil || !ok || !strings.HasPrefix(fmt.Sprint(key["arn"]), "${module.ours.arn") {
 			t.Errorf("%s does not give its module the key: %v, %v", k.Name(), inputs, err)

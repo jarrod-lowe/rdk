@@ -113,6 +113,20 @@ data "aws_iam_policy_document" "handle" {
       }
     }
   }
+
+  # A message keeps the key that it was sent with. What only sends never needs an old one.
+  dynamic "statement" {
+    for_each = length(var.old_encryption_keys) > 0 ? [1] : []
+    content {
+      actions   = ["kms:Decrypt"]
+      resources = values(var.old_encryption_keys)
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["sqs.*.amazonaws.com"]
+      }
+    }
+  }
 }
 
 # Lambda reads the queue with the function's own role.

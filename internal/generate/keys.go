@@ -19,12 +19,16 @@ func keyInputs(key string, defs []parse.Definition) map[string]any {
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
 		user, ok := k.(kind.KeyUser)
-		if !ok || encryptionkey.Of(d.Attrs) != key {
+		if !ok {
 			continue
 		}
-		grants := user.KeyGrants(d.Attrs)
-		if grants.CDN != "" {
+		current, grants := encryptionkey.Of(d.Attrs) == key, user.KeyGrants(d.Attrs)
+		// A CDN also reads the files that still need a key from before. The others only write.
+		if grants.CDN != "" && (current || slices.Contains(encryptionkey.Old(d.Attrs), key)) {
 			cdns = append(cdns, "${module."+grants.CDN+".arn}")
+		}
+		if !current {
+			continue
 		}
 		if grants.EventBus {
 			buses = append(buses, nameExpression(d.Name, "name"))

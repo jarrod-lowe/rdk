@@ -106,6 +106,21 @@ data "aws_iam_policy_document" "relay" {
     }
   }
 
+  # The stream while AWS changes the table's key, and events that have waited since before.
+  dynamic "statement" {
+    for_each = length(var.old_encryption_keys) > 0 ? [1] : []
+    content {
+      sid       = "ReadWithOldKeys"
+      actions   = ["kms:Decrypt"]
+      resources = values(var.old_encryption_keys)
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["dynamodb.*.amazonaws.com", "sqs.*.amazonaws.com"]
+      }
+    }
+  }
+
   dynamic "statement" {
     for_each = length(var.bus_keys) > 0 ? [1] : []
     content {

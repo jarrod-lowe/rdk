@@ -13,6 +13,59 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/offer"
 )
 
+// Who reads gets to decrypt with the keys from before, and can write with none of them.
+func TestWhatAConnectionGetsOfOldKeys(t *testing.T) {
+	const old = `old_encryption_key_arns["a"] old_encryption_key_arns["b"]`
+	for name, tc := range map[string]struct {
+		store   kind.Target
+		profile string
+		with    []string // the actions and keys of each statement, with a key now
+		without []string // and without one
+		pairs   int      // the values that a function gets, with a key now
+	}{
+		"to read files":     {s3bucket.New(), "read-only", []string{"kms:Decrypt: encryption_key_arn " + old}, []string{"kms:Decrypt: " + old}, 3},
+		"to do both":        {s3bucket.New(), "read-write", []string{"kms:Decrypt kms:GenerateDataKey: encryption_key_arn", "kms:Decrypt: " + old}, []string{"kms:Decrypt: " + old}, 3},
+		"to write files":    {s3bucket.New(), "write-only", []string{"kms:Decrypt kms:GenerateDataKey: encryption_key_arn"}, nil, 1},
+		"to add files":      {s3bucket.New(), "add-only", []string{"kms:Decrypt kms:GenerateDataKey: encryption_key_arn"}, nil, 1},
+		"to read rows":      {dynamodbtable.New(), "read-only", []string{"kms:Decrypt: encryption_key_arn " + old}, []string{"kms:Decrypt: " + old}, 3},
+		"to write rows":     {dynamodbtable.New(), "read-write", []string{"kms:Decrypt: encryption_key_arn " + old}, []string{"kms:Decrypt: " + old}, 3},
+		"to send a message": {queue.New(), "send", []string{"kms:Decrypt kms:GenerateDataKey: encryption_key_arn"}, nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			get := func(attrs map[string]any) (statements []string, pairs int) {
+				effects, err := tc.store.Effects("x", attrs, map[string]any{"profile": tc.profile}, nil, []offer.Capability{offer.KeyValue})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range effects {
+					r, err := e.Render(func(output, _ string) string { return output })
+					if err != nil {
+						t.Fatal(err)
+					}
+					if p, ok := r.Policy(); ok && strings.HasPrefix(p.Actions[0], "kms:") {
+						statements = append(statements, strings.Join(p.Actions, " ")+": "+strings.Join(p.Resources, " "))
+						if len(p.Condition) != 1 || p.Condition[0].Keys[0].Name != "kms:ViaService" {
+							t.Errorf("it holds not only through the store: %+v", p.Condition)
+						}
+					}
+					if kv, ok := r.Pair(); ok && strings.Contains(kv.Key, "encryption_key") {
+						pairs++
+					}
+				}
+				return statements, pairs
+			}
+			attrs := map[string]any{"encryption_key": "ours", "old_encryption_keys": []string{"b", "a"}}
+			if got, pairs := get(attrs); !reflect.DeepEqual(got, tc.with) || pairs != tc.pairs {
+				t.Errorf("with a key it gets %q and %d values", got, pairs)
+			}
+			delete(attrs, "encryption_key")
+			if got, _ := get(attrs); !reflect.DeepEqual(got, tc.without) {
+				t.Errorf("without one it gets %q", got)
+			}
+		})
+	}
+}
+
 // What each connection to a store gets of its key. Without a key it is as before there were any.
 func TestWhatAConnectionGetsOfTheKey(t *testing.T) {
 	const read, write = "kms:Decrypt", "kms:Decrypt kms:GenerateDataKey"

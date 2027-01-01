@@ -363,6 +363,8 @@ const (
 	// What an encryption key may be used for (DD-84).
 	CodeKeyNotAllowed             = "encryption-key-not-allowed"
 	CodeKeyClassificationsTooLong = "encryption-key-classifications-too-long"
+	// A key that a store names as its key and as an old one.
+	CodeKeyOldAndCurrent = "encryption-key-old-and-current"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -429,7 +431,7 @@ var all = []string{
 	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsFunctionTypes, CodeStepsName,
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
-	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeOutsideRegions, CodeTLSTooOld, CodeLogsKeptTooLong, CodeEncryptionTooWeak, CodeKeyNotAllowed, CodeKeyClassificationsTooLong, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
+	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeOutsideRegions, CodeTLSTooOld, CodeLogsKeptTooLong, CodeEncryptionTooWeak, CodeKeyNotAllowed, CodeKeyClassificationsTooLong, CodeKeyOldAndCurrent, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an

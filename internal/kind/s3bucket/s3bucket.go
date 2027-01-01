@@ -96,6 +96,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "The cdn that serves the bucket's files to everyone who asks. The CDN has to connect to this bucket too. The bucket itself stays closed. A bucket with storage of glacier-instant cannot have one.",
 				Example:     "site"},
 			schema.EncryptionKeyField("the bucket's files", "New files use the key. Those that are there already keep what they have."),
+			schema.OldEncryptionKeysField("Once every file from before is moved to another key or gone, old versions too, remove it from here."),
 			cors.OriginsField("upload files to the bucket, and read them, with a signed link that a program of yours gives them"),
 		},
 	}
@@ -146,13 +147,13 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 // except name, which the root module fills from the naming policy's answer
 // (kind.Named), account_local, which is always given so that it agrees with
 // NameNeeds, and the names of a policy's entries: internal/settings gives the module
-// what those say, served_by, which is the CDN's ARN, and encryption_key, which is the key's. The module has rdk's own values for what nobody says. It returns a
+// what those say, served_by, which is the CDN's ARN, and encryption_key and old_encryption_keys, which are the keys'. The module has rdk's own values for what nobody says. It returns a
 // fresh map so callers never alias the definition's attrs.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for k, v := range attrs {
 		switch k {
-		case "name", retentionField, storageField, lockField, foldersField, schema.EncryptionKey:
+		case "name", retentionField, storageField, lockField, foldersField, schema.EncryptionKey, schema.OldEncryptionKeys:
 		case ServedByField:
 			inputs["cdn_arn"] = fmt.Sprintf("${module.%s.arn}", v)
 		case cors.Field:
@@ -347,8 +348,11 @@ func condition(operator, key, value string) []perm.Operator {
 // them, so whoever writes has to have both:
 // https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpuAndPermissions
 func useOfKey(attrs map[string]any, profile string) []offer.IdentityPolicy {
-	if profile == ProfileReadOnly {
-		return encryptionkey.Use(attrs, "s3", encryptionkey.Decrypt)
+	switch profile {
+	case ProfileReadOnly:
+		return encryptionkey.UseToRead(attrs, "s3", encryptionkey.Decrypt)
+	case profileReadWrite:
+		return encryptionkey.UseToRead(attrs, "s3", encryptionkey.Decrypt, encryptionkey.GenerateDataKey)
 	}
 	return encryptionkey.Use(attrs, "s3", encryptionkey.Decrypt, encryptionkey.GenerateDataKey)
 }
@@ -377,7 +381,11 @@ func (Kind) Effects(_ string, attrs, settings map[string]any, names []string, co
 			offer.Pair("bucket_name", offer.RefTo("name", ""), nameLen),
 			offer.Pair("bucket_arn", offer.RefTo("arn", ""), arnLen),
 		)
-		effects = append(effects, encryptionkey.Pair(attrs)...)
+		if profile == ProfileReadOnly || profile == profileReadWrite {
+			effects = append(effects, encryptionkey.PairsToRead(attrs)...)
+		} else {
+			effects = append(effects, encryptionkey.Pair(attrs)...)
+		}
 	}
 	return effects, nil
 }

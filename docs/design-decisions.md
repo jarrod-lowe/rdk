@@ -4293,6 +4293,11 @@ The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. Thi
 - **Each store names its key** (the user's). A classification only checks that there is one: `own-key` is stronger than `aws-key`, and a store without a key is then the finding `encryption_too_weak`. Nothing gets a key, and
   its cost, because of a label.
 - **Who connects to a store gets the use of its key with that,** for that key only, and only through the store's service (`kms:ViaService`). The narrower credentials of DD-37 name it too. So nobody can decrypt anything by themselves.
+- **A store can name the keys that it had before,** in `old_encryption_keys`. SQS and S3 keep a message and a file with the key that it was written with, so whoever is connected could otherwise not read them after a change of the key.
+  - **It gives only `kms:Decrypt`, and only to what reads:** functions that read files or rows, the function of a queue, the relay of a table's events, and a CDN in the old key's own policy. What only sends or writes gets nothing, as AWS encrypts with the new key.
+  - **A table has the field too.** AWS encrypts its rows with the new key by itself, and needs the old one until it has finished. The events that wait in the relay's queues keep the old one. A backup needs its key when somebody restores it, which an administrator does.
+  - **An event bus has none.** AWS puts the bus's own key under the new one, and says that old events then stay readable whatever becomes of the old key.
+  - **A person adds and removes the entry,** as rdk sees neither the definition before nor what is left. An old key does not count for `own-key`, and its list of classifications holds.
 - **The key's own policy leaves the decision to the account's IAM policies,** as AWS's usual one does. Without that, a mistake could lock everyone out for good. Beside it stand only those that have no role here: CloudFront for one
   distribution, EventBridge for one bus, and the `senders` of a queue.
 - **That policy is a resource of its own.** It names a CDN, which reads a bucket, which uses the key, and Terraform refuses a circle.
@@ -4314,6 +4319,9 @@ key and the functions would need each other.
 **Residual risk / still open.**
 
 - **Nothing was tried in AWS yet.** The actions and conditions are from AWS's documents. The first thing to see is whether a role may make a key with its tags under a condition on those tags.
+- **A function's `limits` have little room,** as AWS takes 2,048 characters. One that covers a folder of a bucket and rows of a table comes to some 1,940 with a key for both. An old key adds about 210 for a bucket and 90 for a table, so with a bucket's it may not fit. `rdk apply` counts it, and says to make two limits.
+- **Nothing warns of a changed `encryption_key` without `old_encryption_keys`.** Old messages and files are then closed to what is connected, until a deployment adds the entry.
+- **An upload in parts that began before the key changed** may fail for what only writes, as it has no use of the old key. It has to begin again.
 - **rdk can't see what still uses a key,** such as old files and backups. After the 30 days they are lost.
 - **A key that is off for 7 days archives its tables,** and only the documentation says so.
 - **Logs and Terraform's state keep AWS's key,** also for data that needs `own-key`.

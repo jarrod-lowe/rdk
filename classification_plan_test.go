@@ -154,7 +154,7 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		"site": "public", "site-files": "public",
 		"events": "internal", "jobs": "internal", "live": "internal", "logged-in": "internal", "smoke": "internal", "tidy": "internal", "web-key": "internal",
 		"api": "protected", "ask": "protected", "best-first": "protected", "core": "protected", "files": "protected", "may-listen": "protected", "people": "protected",
-		"mail-key": "protected", "shared-key": "rdk:any",
+		"mail-key": "protected", "old-mail-key": "protected", "shared-key": "rdk:any",
 		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "worker": "protected",
 		"haiku": "rdk:none", "scratch": "rdk:none", "nightly": "rdk:none", "sign-ins": "rdk:none", "rdk_cdn_numbers": "rdk:none", "rdk_published_addresses": "rdk:none",
 	}

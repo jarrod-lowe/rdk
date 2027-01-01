@@ -25,8 +25,8 @@ func TestBucketOutputsWaitForAccessByTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocks := regexp.MustCompile(`(?ms)^output "([^"]+)" \{\n(.*?)^\}`).FindAllStringSubmatch(string(b), -1)
-	if len(blocks) != 5 {
-		t.Fatalf("found %d outputs, want 5", len(blocks))
+	if len(blocks) != 6 {
+		t.Fatalf("found %d outputs, want 6", len(blocks))
 	}
 	const forCDN = "regional_domain_name"
 	if slices.Contains(s3bucket.New().Outputs(nil), forCDN) {

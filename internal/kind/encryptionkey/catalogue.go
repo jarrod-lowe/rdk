@@ -9,4 +9,5 @@ const catalogueText = "Each is in AWS KMS. What names one with `encryption_key` 
 	"A deployment cannot delete a key while it has deletion protection. To delete one, set `deletion_protection: false`\n" +
 	"and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which nobody can\n" +
 	"use it and an administrator can cancel. **After that, whatever it encrypted is lost for good, backups too.** rdk cannot\n" +
-	"see what still uses it: old files of a bucket keep their key. rdk's own README says how to copy them."
+	"see what still uses it: old files of a bucket keep their key, and what is connected can read them for as long as\n" +
+	"`old_encryption_keys` of the bucket names it. rdk's own README says how to move them to another key."

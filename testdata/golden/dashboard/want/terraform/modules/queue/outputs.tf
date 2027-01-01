@@ -24,6 +24,11 @@ output "encryption_key_arn" {
   description = "ARN of the key that encrypts the messages, or null for one of SQS's own."
 }
 
+output "old_encryption_key_arns" {
+  value       = var.old_encryption_keys
+  description = "ARNs of the keys that what is connected may still need to read, by their names."
+}
+
 # For the key's policy. From variables only, as the queue needs the key.
 output "outside_senders" {
   value       = { rules = local.rules, roles = local.role_senders }
