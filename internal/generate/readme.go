@@ -717,6 +717,18 @@ func variablesSection(defs []parse.Definition, envs []naming.Environment, given 
 	return b.String()
 }
 
+// entryText is where a value in an entry of a policy came from.
+func entryText(s settings.Source) string {
+	out := s.Field + " " + codeSpan(s.Entry) + ", from " + codeSpan(s.Path("rdk"))
+	if s.Chosen != "" {
+		out += ", by a default"
+	}
+	if s.Chosen != "" && s.Chosen != s.File {
+		out += " in " + codeSpan(s.ChosenPath("rdk"))
+	}
+	return out
+}
+
 // policyText is one setting in each environment, with its source once if all have the
 // same one.
 func policyText(s settings.Setting, envs []naming.Environment) string {
@@ -732,13 +744,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 		source := "rdk's default"
 		switch {
 		case v.Source.Entry != "":
-			source = v.Source.Field + " " + codeSpan(v.Source.Entry) + ", from " + file
-			if v.Source.Chosen != "" {
-				source += ", by a default"
-			}
-			if v.Source.Chosen != "" && v.Source.Chosen != v.Source.File {
-				source += " in " + codeSpan(v.Source.ChosenPath("rdk"))
-			}
+			source = entryText(v.Source)
 		case v.Source.Key != "":
 			source = "a default, from " + file
 		case v.Source.File != "":

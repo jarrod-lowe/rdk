@@ -1472,7 +1472,7 @@ func TestBootstrapCheckTopicForAlarms(t *testing.T) {
 		read  = "rdk-managed/bootstrap/workloads-dev/README.md"
 	)
 	gone := func(name string) string {
-		return "::warning::the topic for alarms, " + name + ", does not exist in ap-southeast-2, so nobody gets the alarms of environment dev: correct alarm_topic in rdk/deployments/github.com/Acme-Org/acme.yaml, or make the topic (\"Who gets the alarms\" in " + read + ")"
+		return "::warning::the topic for alarms, " + name + ", does not exist in ap-southeast-2, so nobody gets the alarms of environment dev: correct alarm_topic in rdk/deployments/github.com/Acme-Org/acme.yaml, or the place in the policy/alarms that names it, or make the topic (\"Who gets the alarms\" in " + read + ")"
 	}
 	nobody := func(name string) string {
 		return "::warning::nobody gets the alarms of environment dev: the topic " + name + " in ap-southeast-2 has no confirmed subscriber. \"Who gets the alarms\" in " + read + " says how to add one"

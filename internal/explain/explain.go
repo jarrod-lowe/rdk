@@ -1,5 +1,5 @@
 // Package explain says what each setting of a resource comes to in each environment, and
-// which file says so (DD-31). It only reads the definitions. The values are those that
+// which file says so (DD-31). It only reads the definitions, and for where alarms go the deployment files too. The values are those that
 // rdk apply uses, as internal/settings decides both.
 package explain
 
@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/connect"
+	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
@@ -63,6 +64,14 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		}
 		t.rows = append(t.rows, r)
 	}
+	if k, _ := kind.Lookup(d.Kind); kind.AlarmsOf(k, d.Attrs) {
+		files, more, err := deployment.Load(store, deployment.DefaultDir)
+		if err != nil {
+			return Explanation{}, warnings, err
+		}
+		warnings = append(warnings, more...)
+		t.rows = append(t.rows, t.alarmTopics(resolved, files)...)
+	}
 	for _, v := range resolved.Variables(d.Name) { // a definition's own, which nothing is behind
 		r := row{setting: v.Name}
 		for _, e := range t.columns {
@@ -84,6 +93,54 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 			Attrs: []diag.Attr{diag.Str("resource", d.Name), diag.Str("kind", d.Kind)}})
 	}
 	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: text}, records}, warnings, nil
+}
+
+// alarmTopics is where the alarms of the resource go (DD-85): a row for each deployment file, as each can name a topic of
+// its own, which comes before any policy. There is none if nothing could name a topic yet.
+func (t table) alarmTopics(resolved settings.Table, files []deployment.File) []row {
+	name := func(deployment.File) string { return "alarm.topic" }
+	if len(files) > 1 {
+		name = func(f deployment.File) string { return "alarm.topic (" + f.Path.Repository() + ")" }
+	}
+	named := len(files) > 0
+	if !named {
+		// It is then the policies' only, and a topic that is missing would be for a deployment file to name.
+		files = []deployment.File{{File: deployment.DefaultDir}}
+	}
+	in := func(topic, account string) string {
+		if account == "" {
+			return topic
+		}
+		return topic + " in " + account
+	}
+	var out []row
+	for _, f := range files {
+		r := row{setting: name(f)}
+		file := strings.TrimPrefix(f.File, t.dir+"/") // as the files of definitions are, in settings.Source
+		for _, e := range t.columns {
+			if !resolved.AlarmsSend(e.Type) {
+				r.cells = append(r.cells, []settings.Value{{Source: settings.Source{Unused: "alarm.send is false"}}})
+				continue
+			}
+			var c []settings.Value
+			if part := strings.Split(f.Environments[e.Name].AlarmTopic, ":"); len(part) == 6 { // arn:<partition>:sns:<region>:<account>:<name>
+				c = append(c, settings.Value{Value: in(part[5], part[4]), Source: settings.Source{File: file}})
+			}
+			for _, p := range resolved.AlarmPlaces(e.Type) {
+				c = append(c, settings.Value{Value: in(p.Topic, p.Account), Source: p.Source})
+			}
+			named = named || len(c) > 0
+			if len(c) == 0 {
+				c = append(c, settings.Value{Source: settings.Source{File: file}})
+			}
+			r.cells = append(r.cells, c)
+		}
+		out = append(out, r)
+	}
+	if !named {
+		return nil
+	}
+	return out
 }
 
 // find is the definition of a resource, or an error that lists all there are.

@@ -39,3 +39,26 @@ func TestTheReadmeSaysWhenAlarmsGoOff(t *testing.T) {
 		t.Errorf("without an alarm there is a section:\n%s", got)
 	}
 }
+
+// The README is the same for every deployment, so it has what policies say and nothing of a deployment file.
+func TestTheReadmeSaysWhereAlarmsGo(t *testing.T) {
+	type m = map[string]any
+	defs := []parse.Definition{
+		envDef("dev", "dev"), envDef("prod", "prod"), envDef("stage", "stage"),
+		{Kind: "lambda", Name: "api", File: "api.yaml", Attrs: m{"name": "api"}},
+		{Kind: "policy/alarms", Name: "ours", File: "ours.yaml", Attrs: m{"send": m{"dev": false},
+			"places": m{"on-call": m{"topic": m{"default": "on-call"}, "account": m{"default": "555555555555"}}, "team": m{"topic": m{"default": "team"}}}}},
+		{Kind: "policy/alarms", Name: "where", File: "where.yaml", Attrs: m{"defaults": m{"place": m{"default": "on-call", "stage": "team"}}}},
+	}
+	envs := environmentsOf(defs)
+	given, ds := settings.Resolve(defs)
+	if len(ds) > 0 {
+		t.Fatal(ds)
+	}
+	want := "then shows both:\n\n" +
+		"- `prod`: the topic `on-call` in the account `555555555555` (place `on-call`, from `rdk/ours.yaml`, by a default in `rdk/where.yaml`)\n" +
+		"- `stage`: the topic `team` in the environment's own account (place `team`, from `rdk/ours.yaml`, by a default in `rdk/where.yaml`)\n"
+	if got := alarmsSection(defs, envs, given); !strings.Contains(got, want) {
+		t.Errorf("%s", got)
+	}
+}

@@ -686,8 +686,8 @@ func (r rules) checkSources() []diag.Diagnostic {
 			}
 			for _, says := range said {
 				field := "defaults." + setting
-				if p == policy.Alarms {
-					field = setting
+				if setting == policy.SendField().Name {
+					field = setting // policy/alarms has it outside its defaults
 				}
 				ds = append(ds, diag.Diagnostic{
 					Code: diag.CodeDefaultDuplicate, File: files[says], Field: field,
@@ -834,8 +834,7 @@ func theKnown(kindName, field string, known []string) string {
 // entriesField is the block of a policy's schema with the entries that definitions ask for
 // under a name, such as retries for retry.
 func entriesField(k schema.Kind, name string) schema.Field {
-	about, _ := kind.Lookup(strings.TrimPrefix(k.Name, policy.Prefix))
-	for _, f := range about.Schema().EntryFields() {
+	for _, f := range entriesOf(k.Name) {
 		if f.EntryBlock() == name {
 			block, _ := k.Field(f.EntriesBlock())
 			return block
@@ -958,17 +957,28 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 // and retention for retention. It is false for a block whose values are not by type of environment, which
 // is any that the kind that the policy is about does not give it (see policy.New).
 func entryName(policyKind, block string) (string, bool) {
-	if about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
-		if block == sizesBlock {
-			return size, true
-		}
-		for _, f := range about.Schema().EntryFields() {
-			if f.EntriesBlock() == block {
-				return f.EntryBlock(), true
-			}
+	if _, about := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); about && block == sizesBlock {
+		return size, true
+	}
+	for _, f := range entriesOf(policyKind) {
+		if f.EntriesBlock() == block {
+			return f.EntryBlock(), true
 		}
 	}
 	return "", false
+}
+
+// entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, and for
+// policy.Alarms the one that it has itself.
+func entriesOf(policyKind string) []schema.Field {
+	if policyKind == policy.Alarms {
+		return []schema.Field{policy.PlaceField()}
+	}
+	about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
+	if !ok {
+		return nil
+	}
+	return about.Schema().EntryFields()
 }
 
 // defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
@@ -984,11 +994,7 @@ func defaultsIn(d parse.Definition) map[string]any {
 // entryFields is the settings of an entry, as the kind that the policy is about has them.
 // There are none for a size.
 func entryFields(policyKind, field string) []schema.Field {
-	k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
-	if !ok {
-		return nil
-	}
-	for _, f := range k.Schema().EntryFields() {
+	for _, f := range entriesOf(policyKind) {
 		if f.EntryBlock() == field {
 			return f.Entry
 		}
@@ -1128,8 +1134,8 @@ func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
 }
 
 // readDefaults collects the defaults of every policy, by its kind and the setting. Several
-// policies can each say something of one setting, but not for the same key. What policy.Alarms
-// says of every alarm is here too, though it has no block of defaults.
+// policies can each say something of one setting, but not for the same key. Whether alarms
+// send (policy.Alarms) is here too, though it is not in the block of defaults.
 func readDefaults(defs []parse.Definition, envs []naming.Environment) (defaultValues, []diag.Diagnostic) {
 	out := defaultValues{}
 	var ds []diag.Diagnostic
@@ -1138,14 +1144,20 @@ func readDefaults(defs []parse.Definition, envs []naming.Environment) (defaultVa
 			continue
 		}
 		bySetting := defaultsIn(d)
-		in := "defaults."
-		if d.Kind == policy.Alarms {
-			send := policy.SendField().Name
-			bySetting, in = map[string]any{send: d.Attrs[send]}, ""
+		send := policy.SendField().Name
+		if sends, given := d.Attrs[send]; given && d.Kind == policy.Alarms {
+			bySetting = maps.Clone(bySetting)
+			if bySetting == nil {
+				bySetting = map[string]any{}
+			}
+			bySetting[send] = sends
 		}
 		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
 			values, _ := bySetting[setting].(map[string]any)
-			field := in + setting
+			field := "defaults." + setting
+			if d.Kind == policy.Alarms && setting == send {
+				field = setting
+			}
 			ds = append(ds, checkKeys(d.File, field, values, envs)...)
 			if out[d.Kind] == nil {
 				out[d.Kind] = map[string]byType{}

@@ -531,8 +531,8 @@ One roles stack for each environment:
 ## Who gets the alarms
 
 rdk makes no topic for them. Each environment that sends alarms names an SNS topic, as `alarm_topic` in the
-deployment file, and one topic can be for many projects. It has to be in the environment's region. If you have one
-already, such as for the people on call, its policy has to let CloudWatch in this account publish to it, also
+deployment file, or takes it from a place in a `policy/alarms`. One topic can be for many projects. It has to be in the
+environment's region. If you have one already, such as for the people on call, its policy has to let CloudWatch in this account publish to it, also
 if it is in another account. If it is encrypted, it needs a key of your own that CloudWatch may use: with
 `alias/aws/sns`, AWS's own key, no alarm arrives.
 

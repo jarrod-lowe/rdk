@@ -376,8 +376,8 @@ if [ -n "$topic" ] && [ "$deployed_roles" -ge "$want_roles" ]; then
   unsure="could not check whether anyone gets the alarms of environment $name"
   if ! attributes=$(aws sns get-topic-attributes --region "$region" --topic-arn "$topic" --output json 2>"$errfile"); then
     case $(<"$errfile") in
-      *NotFound*) warn "the topic for alarms, $topic_name, does not exist in $region, so nobody gets the alarms of environment $name: correct alarm_topic in rdk/deployments/$deployment_name.yaml, or make the topic (\"Who gets the alarms\" in $readme)" ;;
-      *AuthorizationError* | *AccessDenied*) notice "$unsure: AWS does not let this job read the topic $topic_name in $region, which the deployment file names as alarm_topic. See for yourself that someone does. If it is new there, or the roles stack is behind, an administrator can let the job read it by deploying the bootstrap stacks again (see $readme)" ;;
+      *NotFound*) warn "the topic for alarms, $topic_name, does not exist in $region, so nobody gets the alarms of environment $name: correct alarm_topic in rdk/deployments/$deployment_name.yaml, or the place in the policy/alarms that names it, or make the topic (\"Who gets the alarms\" in $readme)" ;;
+      *AuthorizationError* | *AccessDenied*) notice "$unsure: AWS does not let this job read the topic $topic_name in $region, which the deployment file or a policy/alarms names. See for yourself that someone does. If it is new there, or the roles stack is behind, an administrator can let the job read it by deploying the bootstrap stacks again (see $readme)" ;;
       *) notice "$unsure: AWS did not answer for the topic $topic_name in $region" ;;
     esac
   else

@@ -231,6 +231,7 @@ names to `rdk-fetched/`, and `rdk apply` works with the copies. Do not edit them
   - Policy `data-rules/buckets` (`rdk-fetched/data-rules/buckets.yaml`)
 - `house-rules`: What all our repositories share
   - Version `v1.2.0` of `https://github.com/acme/rdk-policies`
+  - Policy `house-rules/alarms` (`rdk-fetched/house-rules/alarms.yaml`)
   - Policy `house-rules/functions` (`rdk-fetched/house-rules/functions.yaml`)
 
 These shared defaults do not hold here, as a policy in `rdk/` gives another value:
@@ -297,6 +298,12 @@ aws sns confirm-subscription --region <region> --topic-arn <topic> --token <toke
 ```
 
 Whether alarms send messages: true in every environment (rdk's default).
+
+Where they go, by policy. An `alarm_topic` in the deployment file comes before this, and `rdk explain` then shows both:
+
+- `dev`: the topic `dev-alarms` in the account `555555555555` (place `on-call`, from `rdk-fetched/house-rules/alarms.yaml`, by a default)
+- `prod`: the topic `on-call` in the account `555555555555` (place `on-call`, from `rdk-fetched/house-rules/alarms.yaml`, by a default)
+- `stage`: the topic `on-call` in the account `555555555555` (place `on-call`, from `rdk-fetched/house-rules/alarms.yaml`, by a default)
 
 When each goes off:
 
