@@ -481,7 +481,11 @@ func TestAStepFunctionWaitsForLive(t *testing.T) {
 			p.root("one", inputs, `, "job": {"source": "./stepfunction", "name": "demo-dev-job", "description": "d", "role_name": "demo-dev-job", "role_path": "/rdk/demo/dev/", "role_boundary_name": "boundary", "failed_alarm_name": "demo-dev-job-failed", "log_group_name": "/demo/dev/job",
 "function_arns": {"api": "${module.api.function_arn}"}, "definition": {"StartAt": "Do", "States": {"Do": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Arguments": {"FunctionName": "${module.api.arn_by_name}"}, "End": true}}}}`)
 			p.init()
-			if out, err := p.terraform("plan"); err != nil || !p.fake.used["states:ValidateStateMachineDefinition"] {
+			out, err := p.terraform("plan")
+			p.fake.mu.Lock()
+			checked := p.fake.used["states:ValidateStateMachineDefinition"]
+			p.fake.mu.Unlock()
+			if err != nil || !checked {
 				t.Errorf("AWS does not check the steps in the first plan: %v\n%s", err, out)
 			}
 			p.apply("new", "function demo-dev-api", "demo-dev-api:live is 1", "CreateStateMachine")
