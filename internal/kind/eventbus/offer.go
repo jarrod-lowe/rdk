@@ -7,6 +7,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -131,10 +132,15 @@ func (Kind) Edge(_, settings map[string]any) offer.Edge {
 }
 
 // Effects is leave to send to this bus only. A queue gets none: it is EventBridge that sends to it, with a role that the
-// queue's own module makes.
-func (Kind) Effects(_ string, _, _ map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
+// queue's own module makes. AWS looks for the use of the bus's key in the sender's own leave, to decrypt only:
+// https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-encryption.html
+func (Kind) Effects(_ string, attrs, _ map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
 	if offer.Has(consumer, offer.GetsEvents) {
 		return nil, nil
 	}
-	return []offer.Effect{offer.Policy("Allow", slices.Clone(SendActions()), []offer.Value{offer.RefTo(outputARN, "")})}, nil
+	out := []offer.Effect{offer.Policy("Allow", slices.Clone(SendActions()), []offer.Value{offer.RefTo(outputARN, "")})}
+	for _, s := range encryptionkey.Use(attrs, "events", encryptionkey.Decrypt) {
+		out = append(out, offer.PolicyWith(s))
+	}
+	return out, nil
 }

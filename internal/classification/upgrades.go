@@ -41,10 +41,10 @@ var rules = []func(from, to Class) string{
 		return ""
 	},
 	func(from, to Class) string {
-		if from.Encryption != "" && to.Encryption == "" { // there is one kind of it, until B51
-			return fmt.Sprintf("%s has %s: %s, and %s has none", from.Name, policy.EncryptionField, from.Encryption, to.Name)
+		if policy.EncryptionStrength(to.Encryption) >= policy.EncryptionStrength(from.Encryption) {
+			return ""
 		}
-		return ""
+		return fmt.Sprintf("%s has %s: %s, and %s has %s", from.Name, policy.EncryptionField, from.Encryption, to.Name, cmp.Or(to.Encryption, "none"))
 	},
 	func(from, to Class) string {
 		if to.MinimumTLS >= from.MinimumTLS { // none is the lowest

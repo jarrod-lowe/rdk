@@ -31,7 +31,7 @@ type Handler[In, Out any] interface {
 
 var limitOwnFiles = lambdalimits.Limit{
 	Name:   "own-files",
-	Policy: `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"${env:FILES_BUCKET_ARN}/people/${user}/*"},{"Effect":"Allow","Action":"s3:ListBucket","Resource":"${env:FILES_BUCKET_ARN}","Condition":{"StringLike":{"s3:prefix":"people/${user}/*"}}},{"Effect":"Allow","Action":["s3vectors:GetIndex","s3vectors:GetVectors","s3vectors:ListVectors","s3vectors:QueryVectors"],"Resource":"${env:SEARCH_VECTOR_BUCKET_ARN}/index/${user}"},{"Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],"Resource":"*"}]}`,
+	Policy: `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"${env:FILES_BUCKET_ARN}/people/${user}/*"},{"Effect":"Allow","Action":"s3:ListBucket","Resource":"${env:FILES_BUCKET_ARN}","Condition":{"StringLike":{"s3:prefix":"people/${user}/*"}}},{"Effect":"Allow","Action":"kms:Decrypt","Resource":"${env:FILES_ENCRYPTION_KEY_ARN}","Condition":{"StringLike":{"kms:ViaService":"s3.*.amazonaws.com"}}},{"Effect":"Allow","Action":["s3vectors:GetIndex","s3vectors:GetVectors","s3vectors:ListVectors","s3vectors:QueryVectors"],"Resource":"${env:SEARCH_VECTOR_BUCKET_ARN}/index/${user}"},{"Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],"Resource":"*"}]}`,
 	Values: []lambdalimits.Value{
 		lambdalimits.JWTClaim("user", "sub"),
 	},

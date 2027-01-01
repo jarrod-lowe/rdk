@@ -751,5 +751,5 @@ func addresses(says string, v any) []schema.Fact {
 // DataHandled says that the people are in the environment's Region. What AWS does elsewhere for the login pages and for email
 // is in the generated README, as there is no choice.
 func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestOnlyAWSKey}
 }

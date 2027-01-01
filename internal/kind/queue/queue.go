@@ -8,10 +8,12 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -142,6 +144,7 @@ func (Kind) Schema() schema.Kind {
 						{Name: "role", Type: schema.StringType, ByType: true, Pattern: `^([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]{1,64}$`, PatternHint: "the name of an IAM role, after its path if it has one, such as services/mailer",
 							Description: "The name of an IAM role, after its path if it has one. The role must exist before the queue is deployed.", Example: "mailer"},
 					}}},
+			schema.EncryptionKeyField("the queue's messages, those that it sets aside, and its records of events that did not reach it", "New messages use the key. Those that are there already keep what they have."),
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the queue is refused. Default true. To delete a queue, set this to false and deploy, and then remove the definition and deploy again. All messages go with it.",
 				Example:     "false"},
@@ -200,7 +203,18 @@ func (k Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	default:
 		return nil, fmt.Errorf("queue: internal error: the senders still have a value for each type of environment")
 	}
+	maps.Copy(inputs, encryptionkey.Inputs(attrs))
 	return inputs, nil
+}
+
+// References is the key that encrypts the messages.
+func (Kind) References(attrs map[string]any) []offer.Reference {
+	return encryptionkey.References(attrs)
+}
+
+// KeyGrants is what outside the project may send: to send to a queue with a key takes the use of that key.
+func (Kind) KeyGrants(attrs map[string]any) schema.KeyGrants {
+	return schema.KeyGrants{Senders: attrs[sendersField] != nil}
 }
 
 // NameInputs lists the inputs NameNeeds fills.
@@ -310,11 +324,16 @@ func (Kind) Edge(_, _ map[string]any) offer.Edge {
 }
 
 // Effects is what a connection gives: sending, to this queue only, and the queue's address.
-func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
+// To send to a queue with a key of the project's own, the sender needs both uses of the key:
+// https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-key-management.html
+func (Kind) Effects(_ string, attrs, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
 	if profile, _ := settings["profile"].(string); profile != profileSend && !offer.Has(consumer, offer.SendsMessage) {
 		return nil, fmt.Errorf("queue: unknown profile %q (parse should have rejected it)", profile)
 	}
 	effects := []offer.Effect{offer.Policy("Allow", []string{"sqs:SendMessage"}, []offer.Value{offer.RefTo(outputARN, "")})}
+	for _, s := range encryptionkey.Use(attrs, "sqs", encryptionkey.Decrypt, encryptionkey.GenerateDataKey) {
+		effects = append(effects, offer.PolicyWith(s))
+	}
 	if offer.Has(consumer, offer.KeyValue) {
 		effects = append(effects, offer.Pair("queue_url", offer.RefTo(outputURL, ""), urlLength(names)))
 	}
@@ -383,6 +402,6 @@ func functionFacts(attrs map[string]any) []schema.Fact {
 }
 
 // DataHandled says that the messages are in the environment's Region, those that were set aside too.
-func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+func (Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.KeyOf(attrs)}
 }

@@ -7,8 +7,11 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"maps"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
@@ -80,6 +83,7 @@ func (Kind) Schema() schema.Kind {
 						Description: fmt.Sprintf("How many days the bus keeps each event, at most %d. An event that it still has can be sent again.", maxDays),
 						Example:     "14"},
 				}},
+			schema.EncryptionKeyField("the events that the bus keeps", "Events that are there already stay readable."),
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the bus is refused. Default true. To delete a bus, set this to false and deploy, and then remove the definition and deploy again. All events that it keeps go with it.",
 				Example:     "false"},
@@ -98,8 +102,17 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	if v, ok := attrs[protectionField]; ok {
 		inputs[protectionField] = v
 	}
+	maps.Copy(inputs, encryptionkey.BusInputs(attrs))
 	return inputs, nil
 }
+
+// References is the key that encrypts the events.
+func (Kind) References(attrs map[string]any) []offer.Reference {
+	return encryptionkey.References(attrs)
+}
+
+// KeyGrants is EventBridge, for this bus.
+func (Kind) KeyGrants(map[string]any) schema.KeyGrants { return schema.KeyGrants{EventBus: true} }
 
 // NameInputs lists the inputs NameNeeds fills.
 func (Kind) NameInputs() []string { return []string{"name"} }
@@ -125,6 +138,6 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 func (Kind) Outputs(map[string]any) []string { return []string{outputARN, "name"} }
 
 // DataHandled says that the events are in the environment's Region.
-func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+func (Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.KeyOf(attrs)}
 }

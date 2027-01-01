@@ -60,7 +60,7 @@ func TestApplyWithTheRulesOfAClassification(t *testing.T) {
 		"a place that is no code":  {plain, rules("regions: [Sydney]"), []string{"field-bad-format error" + field + "regions[0]"}, nil},
 		"the word in a list":       {plain, rules("regions: [anywhere]"), []string{"field-bad-format error" + field + "regions[0]"}, nil},
 		"a Region twice":           {plain, rules("regions: [ap-southeast-2, ap-southeast-2]"), []string{"list-duplicate error" + field + "regions[1]"}, nil},
-		"a key of one's own":       {plain, rules("regions: anywhere, encryption: own-key"), []string{"not-supported-yet error" + field + "encryption"}, nil},
+		"a key of one's own":       {plain, rules("regions: anywhere, encryption: own-key"), []string{"encryption-too-weak error files.yaml encryption_key"}, []string{"which needs encryption: own-key (our-data.yaml), and it has a key of AWS's"}},
 		"an old version of TLS":    {plain, rules("regions: anywhere, minimum_tls: \"1.1\""), []string{"field-not-in-choices error" + field + "minimum_tls"}, nil},
 		"a version with no quotes": {plain, rules("regions: anywhere, minimum_tls: 1.2"), []string{"field-not-string error" + field + "minimum_tls"}, nil},
 		"logs for no time":         {plain, rules("regions: anywhere, maximum_log_retention_days: 0"), []string{"int-out-of-range error" + field + "maximum_log_retention_days"}, nil},

@@ -19,6 +19,41 @@ const (
 	TLSUnknown = "unknown"
 )
 
+// AtRest is what a kind says of the encryption of what it stores (DD-84).
+type AtRest string
+
+const (
+	// AtRestNothing is for what keeps no data of the project's. It only passes data on, or works on it.
+	AtRestNothing AtRest = "stores nothing"
+	// AtRestAWSKey is for what has a key of AWS's, and could have one of the project's (EncryptionKeyField).
+	AtRestAWSKey AtRest = "a key of AWS's"
+	// AtRestOwnKey is for what has one of the project's.
+	AtRestOwnKey AtRest = "a key of the project's"
+	// AtRestOnlyAWSKey is for what has a key of AWS's, and that rdk cannot give another yet.
+	AtRestOnlyAWSKey AtRest = "only a key of AWS's"
+	// AtRestUnknown is for what rdk cannot look into, such as a module of the user's.
+	AtRestUnknown AtRest = "unknown"
+)
+
+// KeyOf is the answer of a kind with EncryptionKeyField.
+func KeyOf(attrs map[string]any) AtRest {
+	if key, _ := attrs[EncryptionKey].(string); key != "" {
+		return AtRestOwnKey
+	}
+	return AtRestAWSKey
+}
+
+// KeyGrants is whom a key's own policy has to let in for one store that uses it, as they have no role of the project's
+// whose policy could say so.
+type KeyGrants struct {
+	// CDN is the definition of the cdn that serves the store's files, or empty.
+	CDN string
+	// EventBus is for an event bus, whose events EventBridge encrypts as itself.
+	EventBus bool
+	// Senders is for a queue to which something outside the project may send. Its module has OutputSenders.
+	Senders bool
+}
+
 // DataPlace is one place where data is stored or processed, or to which it is sent.
 type DataPlace struct {
 	// Region is a Region that the definition names. If it is empty, and Worldwide is too, it is the environment's.
@@ -39,7 +74,7 @@ type DataLog struct {
 }
 
 // DataHandled is what a definition does with its data in one environment. A test over the registry finds a kind
-// that leaves out Places or OldestTLS, or a log that its module makes.
+// that leaves out Places, OldestTLS or AtRest, or a log that its module makes.
 type DataHandled struct {
 	Places []DataPlace
 	// MorePlaces is for what AWS alone knows. The kind's module gets the Regions, as InputRegions, and checks it
@@ -52,7 +87,9 @@ type DataHandled struct {
 	OldestTLS string
 	// TLSHint is what to do about it, if there is something.
 	TLSHint string
-	Logs    []DataLog
+	// AtRest is whose key encrypts what it stores. Logs do not count: theirs is always AWS's.
+	AtRest AtRest
+	Logs   []DataLog
 }
 
 // DataIn is one environment, for the question what a definition does with its data there.

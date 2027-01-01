@@ -12,6 +12,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -101,20 +102,28 @@ func (Kind) CheckKey(key string) error {
 	return fmt.Errorf("a schedule takes no values, and got %q", key)
 }
 
-// sendAction is all that the module gives the role for a queue.
+// sendAction is all that the module gives the role for a queue, but for the use of its key.
 const sendAction = "sqs:SendMessage"
 
-// ConnectionInputs gives the module the ARN of each queue.
+// ConnectionInputs gives the module the ARN of each queue, and of the key of each that has one of the project's own.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
-	queues := map[string]any{}
+	queues, keys := map[string]any{}, map[string]any{}
 	for _, r := range effects {
 		p, ok := r.Policy()
+		if key, is := encryptionkey.KeyIn(p); ok && is {
+			keys[r.Source()] = key
+			continue
+		}
 		if !ok || len(p.Resources) != 1 || !slices.Equal(p.Actions, []string{sendAction}) {
 			return nil, fmt.Errorf("schedule: internal error: %q gives something that a schedule has no use for", r.Source())
 		}
 		queues[r.Source()] = p.Resources[0]
 	}
-	return map[string]any{"queue_arns": queues}, nil
+	out := map[string]any{"queue_arns": queues}
+	if len(keys) > 0 {
+		out["queue_keys"] = keys
+	}
+	return out, nil
 }
 
 // CallsFunctions is the functions that the schedule starts.

@@ -86,7 +86,7 @@ func (f *fakeTables) call(action string, in jsonMap) (jsonMap, string) {
 	}
 	switch action {
 	case "CreateTable":
-		if in["SSESpecification"] != nil {
+		if sse, _ := in["SSESpecification"].(jsonMap); sse["Enabled"] == true {
 			return refuse("a key was asked for")
 		}
 		table = jsonMap{"TableName": name, "TableStatus": "ACTIVE", "TableArn": "arn:aws:dynamodb:ap-southeast-2:123456789012:table/" + name, "TableId": "x", "ItemCount": 0,
@@ -122,6 +122,12 @@ func (f *fakeTables) call(action string, in jsonMap) (jsonMap, string) {
 			delete(table, "LatestStreamArn")
 			if on {
 				table["StreamSpecification"], table["LatestStreamArn"], table["LatestStreamLabel"] = stream, table["TableArn"].(string)+"/stream/2027-01-01T00:00:00.000", "2027-01-01T00:00:00.000"
+			}
+		}
+		if sse, ok := in["SSESpecification"].(jsonMap); ok {
+			delete(table, "SSEDescription")
+			if sse["Enabled"] == true {
+				table["SSEDescription"] = jsonMap{"Status": "ENABLED", "SSEType": "KMS", "KMSMasterKeyArn": sse["KMSMasterKeyId"]}
 			}
 		}
 		if in["BillingMode"] != nil || in["ProvisionedThroughput"] != nil || in["OnDemandThroughput"] != nil {
@@ -270,6 +276,9 @@ func TestATableThroughItsChanges(t *testing.T) {
 		{name: "another name for expiry", capacity: small, input: "expiry", value: `"expires_at"`, refused: "active on a different AttributeName"},
 		{name: "another name for expiry, once someone turned it off", capacity: small, input: "expiry", value: `"expires_at"`, want: `"AttributeName":"expires_at","Enabled":true`},
 		{name: "another partition key", capacity: small, input: "partition_key", value: `"ID"`, refused: "protected against deletion"},
+		{name: "a key of the project's own", capacity: small, input: "encryption_key", value: `{"arn": "arn:aws:kms:ap-southeast-2:123456789012:key/a"}`,
+			want: `{"SSESpecification":{"Enabled":true,"KMSMasterKeyId":"arn:aws:kms:ap-southeast-2:123456789012:key/a","SSEType":"KMS"}}`},
+		{name: "AWS's key again", capacity: small, input: "encryption_key", value: `null`, want: `"SSESpecification":{"Enabled":false`},
 		{name: "events", capacity: small, input: "relay", only: true, value: `{"events": ["events/x"], "filters": [], "zip_path": "${path.module}/relay.zip"}`,
 			want: `{"StreamSpecification":{"StreamEnabled":true,"StreamViewType":"NEW_AND_OLD_IMAGES"}}`},
 		{name: "no events any more", capacity: small, input: "relay", only: true, value: `null`, want: `{"StreamSpecification":{"StreamEnabled":false}}`},

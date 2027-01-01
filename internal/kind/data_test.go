@@ -10,8 +10,10 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/jarrod-lowe/rdk/internal/events"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/zclconf/go-cty/cty"
 )
@@ -21,6 +23,9 @@ import (
 func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.FS, holder bool) []string {
 	t.Helper()
 	var out []string
+	if does.AtRest == "" {
+		out = append(out, name+" does not say whether it stores data, and with whose key: set AtRest in DataHandled")
+	}
 	if len(does.Places) == 0 {
 		out = append(out, name+" does not say where its data is: set Places in DataHandled")
 	}
@@ -36,6 +41,16 @@ func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.
 	var made []string
 	takes := false
 	for _, b := range blocksOf(t, module) {
+		if b.Type == "resource" && stores(b) {
+			switch does.AtRest {
+			case schema.AtRestNothing:
+				out = append(out, fmt.Sprintf("%s says that it stores nothing, and its module makes %s.%s: set AtRest in DataHandled", name, b.Labels[0], b.Labels[1]))
+			case schema.AtRestAWSKey, schema.AtRestOwnKey:
+				if !usesKey(b) {
+					out = append(out, fmt.Sprintf("%s can have a key, and %s.%s of its module does not use var.%s", name, b.Labels[0], b.Labels[1], schema.EncryptionKey))
+				}
+			}
+		}
 		switch {
 		case b.Type == "variable" && b.Labels[0] == InputRegions:
 			takes = true
@@ -75,6 +90,72 @@ func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.
 	return out
 }
 
+// keepers are the resources that keep the project's data, and that encrypt it themselves. A bucket is not one here, as a
+// resource beside it says with which key.
+var keepers = []string{"aws_cognito_user_pool", "aws_dynamodb_table", "aws_eventbridgev2_event_bus", "aws_s3_bucket_server_side_encryption_configuration",
+	"aws_s3vectors_vector_bucket", "aws_secretsmanager_secret", "aws_sfn_state_machine", "aws_sqs_queue"}
+
+func stores(b *hclsyntax.Block) bool {
+	if b.Labels[0] == cloudControl {
+		v, _ := b.Body.Attributes["type_name"].Expr.Value(nil)
+		return v.AsString() == "AWS::Cognito::UserPool"
+	}
+	return slices.Contains(keepers, b.Labels[0])
+}
+
+// usesKey reports whether a resource gets the key that the definition names, in itself or in a block of its own.
+func usesKey(b *hclsyntax.Block) bool {
+	found := false
+	_ = hclsyntax.VisitAll(b.Body, func(n hclsyntax.Node) hcl.Diagnostics {
+		if e, ok := n.(*hclsyntax.ScopeTraversalExpr); ok && refersTo(e, "var", schema.EncryptionKey) {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
+// A kind can take a key if it says so, has the field, and gives the key to its module and to those who connect.
+func TestEveryKindThatCanHaveAKeySaysSo(t *testing.T) {
+	found := 0
+	for _, k := range All() {
+		teller, tells := k.(DataTeller)
+		_, user := k.(KeyUser)
+		field := slices.ContainsFunc(k.Schema().Fields, func(f schema.Field) bool { return f.Name == schema.EncryptionKey })
+		if !tells {
+			if user || field {
+				t.Errorf("%s can have a key, and no data", k.Name())
+			}
+			continue
+		}
+		without := teller.DataHandled(map[string]any{}, schema.DataIn{}).AtRest
+		with := teller.DataHandled(map[string]any{schema.EncryptionKey: "ours"}, schema.DataIn{}).AtRest
+		if can := without == schema.AtRestAWSKey && with == schema.AtRestOwnKey; can != user || can != field || !can && without != with {
+			t.Errorf("%s says %q without a key and %q with one, has the field: %v, and has KeyGrants: %v", k.Name(), without, with, field, user)
+		}
+		if !user {
+			continue
+		}
+		found++
+		attrs := map[string]any{"name": "x", schema.EncryptionKey: "ours"}
+		if refs := k.(Referrer).References(attrs); !slices.ContainsFunc(refs, func(r offer.Reference) bool {
+			return r.Field == schema.EncryptionKey && r.Resource == "ours" && r.Kind == "encryption-key" && r.Carries == offer.CarriesNoData
+		}) {
+			t.Errorf("%s does not refer to its key: %+v", k.Name(), refs)
+		}
+		inputs, err := k.(Resource).ModuleCall(attrs)
+		if key, ok := inputs[schema.EncryptionKey].(map[string]any); err != nil || !ok || !strings.HasPrefix(fmt.Sprint(key["arn"]), "${module.ours.arn") {
+			t.Errorf("%s does not give its module the key: %v, %v", k.Name(), inputs, err)
+		}
+		if inputs, _ := k.(Resource).ModuleCall(map[string]any{"name": "x"}); inputs[schema.EncryptionKey] != nil {
+			t.Errorf("%s has a key with none named: %v", k.Name(), inputs)
+		}
+	}
+	if found != 4 {
+		t.Errorf("%d kinds can have a key", found)
+	}
+}
+
 // Every kind that handles data says where, over which TLS and with which logs. A kind that forgets would otherwise
 // keep data in a place that nobody hears of.
 func TestEveryKindSaysWhereItsDataIs(t *testing.T) {
@@ -104,7 +185,9 @@ func TestEveryKindSaysWhereItsDataIs(t *testing.T) {
 // What the test above is for.
 func TestAKindThatSaysTooLittleIsFound(t *testing.T) {
 	const log, regions = "resource \"aws_cloudwatch_log_group\" \"x\" {\n  retention_in_days = %s\n}\n", "variable \"regions\" {\n  default = null\n}\n"
-	fine := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+	const queue = "resource \"aws_sqs_queue\" \"x\" {\n  kms_master_key_id = %s\n}\n"
+	fine := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing}
+	keeps := func(how schema.AtRest) schema.DataHandled { d := fine; d.AtRest = how; return d }
 	with := func(logs ...schema.DataLog) schema.DataHandled { d := fine; d.Logs = logs; return d }
 	more := func() schema.DataHandled { d := fine; d.MorePlaces = true; return d }
 	for name, tc := range map[string]struct {
@@ -114,8 +197,13 @@ func TestAKindThatSaysTooLittleIsFound(t *testing.T) {
 		want   string
 	}{
 		"fine":                         {fine, "", false, ""},
-		"no place":                     {schema.DataHandled{OldestTLS: schema.TLS12}, "", false, "where its data is"},
-		"no TLS":                       {schema.DataHandled{Places: fine.Places}, "", false, "which TLS"},
+		"no place":                     {schema.DataHandled{OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing}, "", false, "where its data is"},
+		"no TLS":                       {schema.DataHandled{Places: fine.Places, AtRest: schema.AtRestNothing}, "", false, "which TLS"},
+		"no word on what it stores":    {keeps(""), "", false, "whether it stores data"},
+		"a store that says nothing":    {fine, fmt.Sprintf(queue, "null"), false, "makes aws_sqs_queue.x"},
+		"a store that has AWS's key":   {keeps(schema.AtRestOnlyAWSKey), fmt.Sprintf(queue, "null"), false, ""},
+		"a store that forgets its key": {keeps(schema.AtRestAWSKey), fmt.Sprintf(queue, "null"), false, "does not use var.encryption_key"},
+		"a store that uses its key":    {keeps(schema.AtRestAWSKey), fmt.Sprintf(queue, "try(var.encryption_key.arn, null)"), false, ""},
 		"a log that it does not say":   {fine, fmt.Sprintf(log, "30"), false, "makes some for [30]"},
 		"another time":                 {with(schema.DataLog{Name: "a", Days: 7}), fmt.Sprintf(log, "30"), false, "logs for [7]"},
 		"a log for ever":               {with(schema.DataLog{Name: "a", Days: 30}), "resource \"aws_cloudwatch_log_group\" \"x\" {}\n", false, "makes some for []"},

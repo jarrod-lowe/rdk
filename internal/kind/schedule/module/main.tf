@@ -76,6 +76,20 @@ data "aws_iam_policy_document" "start" {
       resources = values(var.queue_arns)
     }
   }
+
+  # Only for what SQS asks of the key as this role.
+  dynamic "statement" {
+    for_each = length(var.queue_keys) > 0 ? [1] : []
+    content {
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources = distinct(values(var.queue_keys))
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["sqs.*.amazonaws.com"]
+      }
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "start" {

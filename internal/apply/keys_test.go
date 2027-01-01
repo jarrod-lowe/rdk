@@ -1,0 +1,262 @@
+package apply
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/repofs"
+)
+
+func keyYAML(name, more string) string {
+	return "kind: encryption-key\nname: " + name + "\ndescription: For what is ours\n" + more
+}
+
+// keyed is a project in which everything that can have a key has the same one, and that has all that gets the use of it.
+func keyed() map[string]string {
+	const key = "encryption_key: ours\n"
+	return map[string]string{"go.mod": goModText, "rdk/dev.yaml": devYAML, "rdk/ours.yaml": keyYAML("ours", ""),
+		"rdk/files.yaml":         servedYAML("files", "site") + key,
+		"rdk/site.yaml":          cdnYAML("site", "files"),
+		"rdk/rows.yaml":          "kind: dynamodb-table\nname: rows\ndescription: d\n" + key + "connections: { events: [ { event: changed, on: [changed], reshape: { id: \"${new.PK}\" } } ] }\n",
+		"rdk/events.yaml":        "kind: event-bus\nname: events\ndescription: d\n" + key,
+		"rdk/jobs.yaml":          "kind: queue\nname: jobs\ndescription: d\n" + key + "senders: [ { rule: arrived } ]\nconnections: { events: [ { events: [changed] } ] }\n",
+		"rdk/daily.yaml":         "kind: schedule\nname: daily\ndescription: d\ntime: \"03:30\"\ntime_zone: Pacific/Auckland\nconnections: { jobs: [ { message: { a: 1 } } ] }\n",
+		"rdk/api.yaml":           "kind: lambda\nname: api\ndescription: d\n" + started + "connections: { files: [ { profile: read-only } ], rows: [ {} ], jobs: [ {} ] }\n",
+		"rdk/mine.yaml":          "kind: terraform\nname: mine\ndescription: d\ninputs: { key: { ref: ours.arn } }\n",
+		"terraform/mine/main.tf": "variable \"key\" {\n  type = string\n}\n",
+	}
+}
+
+func modulesOf(t *testing.T, m *repofs.Mem) map[string]map[string]any {
+	t.Helper()
+	var root struct {
+		Module map[string]map[string]any `json:"module"`
+	}
+	b, err := m.ReadFile("rdk-managed/terraform/main.tf.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &root); err != nil {
+		t.Fatal(err)
+	}
+	return root.Module
+}
+
+func TestAProjectWithAKey(t *testing.T) {
+	m := repoOf(t, keyed())
+	res, err := Run(m, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What a key costs is for rdk costs, and no message here (DD-84).
+	for _, w := range res.Warnings {
+		if text := strings.ToLower(w.Summary + w.Hint); strings.Contains(text, "key") || strings.Contains(text, "cost") {
+			t.Errorf("%+v", w)
+		}
+	}
+	modules := modulesOf(t, m)
+	arn := map[string]any{"arn": "${module.ours.arn}"}
+	for name, want := range map[string]any{"files": arn, "rows": arn, "jobs": arn, "events": map[string]any{"arn": "${module.ours.arn_with_policy}"}, "site": nil} {
+		if got := modules[name]["encryption_key"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s gets the key %v, want %v", name, got, want)
+		}
+	}
+	for input, want := range map[string]any{"cdn_arns": []any{"${module.site.arn}"}, "senders": []any{"${module.jobs.outside_senders}"}} {
+		if got := modules["ours"][input]; !reflect.DeepEqual(got, want) {
+			t.Errorf("the key gets %s: %v, want %v", input, got, want)
+		}
+	}
+	// By its name and not its module, which waits for the key.
+	if got, _ := modules["ours"]["event_bus_names"].([]any); len(got) != 1 || got[0] != modules["events"]["name"] || strings.Contains(got[0].(string), "module.") {
+		t.Errorf("the key gets %v", modules["ours"]["event_bus_names"])
+	}
+	if got := modules["rows"]["bus_keys"]; !reflect.DeepEqual(got, map[string]any{"events": "${module.events.encryption_key_arn}"}) {
+		t.Errorf("the table gets %v", got)
+	}
+	if got := modules["daily"]["queue_keys"]; !reflect.DeepEqual(got, map[string]any{"jobs": "${module.jobs.encryption_key_arn}"}) {
+		t.Errorf("the schedule gets %v", got)
+	}
+	if got := modules["mine"]["key"]; got != "${module.ours.arn}" {
+		t.Errorf("the custom module gets %v", got)
+	}
+	// The function has the use of each store's key, only through that store's service.
+	policy := toJSON(t, modules["api"])
+	for store, want := range map[string]string{"files": "s3", "rows": "dynamodb", "jobs": "sqs"} {
+		if !strings.Contains(policy, "${module."+store+".encryption_key_arn}") || !strings.Contains(policy, want+".*.amazonaws.com") {
+			t.Errorf("the function may not use the key of %s:\n%s", store, policy)
+		}
+	}
+	if n := strings.Count(policy, "kms:ViaService"); n != 3 {
+		t.Errorf("%d conditions on the service, and there are three keys", n)
+	}
+	if _, has := modules["ours"]["classification"]; has {
+		t.Error("the key has a classification, in a project that has none")
+	}
+}
+
+// The same project with no key has nothing of one.
+func TestAProjectWithNoKeyIsAsItWas(t *testing.T) {
+	files := keyed()
+	delete(files, "rdk/ours.yaml")
+	delete(files, "rdk/mine.yaml")
+	delete(files, "terraform/mine/main.tf")
+	for name, text := range files {
+		files[name] = strings.ReplaceAll(text, "encryption_key: ours\n", "")
+	}
+	m := repoOf(t, files)
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	for file, text := range m.Files() {
+		if strings.HasPrefix(file, "rdk-managed/") && !strings.Contains(file, "/terraform/modules/") && !strings.HasPrefix(file, "rdk-managed/pipeline/") && !strings.HasPrefix(file, "rdk-managed/bootstrap/") {
+			if s := string(text); strings.Contains(s, "encryption_key") || strings.Contains(s, "kms:") {
+				t.Errorf("%s has something of a key", file)
+			}
+		}
+	}
+}
+
+func TestTheKeyThatADefinitionNames(t *testing.T) {
+	for name, tt := range map[string]struct {
+		files map[string]string
+		code  string
+		says  string
+	}{
+		"no such key":     {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: our\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
+		"another kind":    {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: others\n", "rdk/others.yaml": servedYAML("others", "")}, diag.CodeReferenceKind, "it has to be a encryption-key"},
+		"what takes none": {map[string]string{"rdk/files.yaml": "kind: secret\nname: files\ndescription: d\nencryption_key: ours\n"}, diag.CodeUnknownField, "encryption_key"},
+		"too often":       {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  often: { rotate_every_days: { default: 89 } }\n"}, diag.CodeIntOutOfRange, "90"},
+		"too seldom":      {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  seldom: { rotate_every_days: { default: 2561 } }\n"}, diag.CodeIntOutOfRange, "2560"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tt.files["rdk/ours.yaml"] = keyYAML("ours", "")
+			_, err := Run(repoOf(t, tt.files), "v")
+			wantCodes(t, err, tt.code)
+			if ds := diagnostics(err); !strings.Contains(ds[0].Summary+ds[0].Hint+ds[0].Field, tt.says) {
+				t.Errorf("%+v\ndoes not say %q", ds, tt.says)
+			}
+		})
+	}
+}
+
+// A policy says how often, for each type of environment.
+func TestHowOftenAKeyIsRotated(t *testing.T) {
+	const policy = "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  yearly: { rotate_every_days: { default: 365 } }\n  no-rotation: { rotate_every_days: { default: never } }\n"
+	for name, tt := range map[string]struct{ key, policy, dev, prod string }{
+		"with no policy the module has its own value": {"", "", "", ""},
+		"by a default": {"", policy + "defaults:\n  rotation: { default: yearly, dev: no-rotation }\n", `"never"`, "365"},
+		"by the key":   {"rotation_policy: no-rotation\n", policy, `"never"`, `"never"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"rdk/ours.yaml": keyYAML("ours", tt.key), "rdk/dev.yaml": devYAML, "rdk/prod.yaml": prodYAML}
+			if tt.policy != "" {
+				files["rdk/keys.yaml"] = tt.policy
+			}
+			m := repoOf(t, files)
+			if _, err := Run(m, "v"); err != nil {
+				t.Fatal(err)
+			}
+			if got := modulesOf(t, m)["ours"]["rotation"]; (got != nil) != (tt.policy != "") {
+				t.Errorf("the module gets %v", got)
+			}
+			for env, want := range map[string]string{"dev": tt.dev, "prod": tt.prod} {
+				if want == "" {
+					continue
+				}
+				found := strings.Contains(toJSON(t, modulesOf(t, m)["ours"]["rotation"]), want) // the same in every type
+				for file, text := range m.Files() {
+					found = found || strings.HasPrefix(file, "rdk-managed/terraform/") && strings.Contains(file, env) && strings.Contains(string(text), `"rotation.rotate_every_days": `+want)
+				}
+				if !found {
+					t.Errorf("no file of %s has %s", env, want)
+				}
+			}
+		})
+	}
+}
+
+func toJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Credentials of a limit have what both the function's role and the limit allow, so the limit has to name the key too.
+func TestLimitsWithAKey(t *testing.T) {
+	const key = "encryption_key: ours\n"
+	run := func(allow string) string {
+		m := limitedRepo(t, map[string]string{"rdk/dev.yaml": devYAML, "rdk/ours.yaml": keyYAML("ours", ""),
+			"rdk/files.yaml":  strings.Replace(limitedYAML, "  photos: [{}]\n", "  photos: [{}]\n  main: [{ rows: [\"A#*\"] }]\n", 1) + allow,
+			"rdk/photos.yaml": photosYAML + key, "rdk/main.yaml": "kind: dynamodb-table\nname: main\ndescription: d\n" + key})
+		if _, err := applyLimits(m); err != nil {
+			t.Fatal(err)
+		}
+		b, err := m.ReadFile("rdk-managed/lambda/files/limits/limits.go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	const (
+		files = `"Action":["kms:Decrypt","kms:GenerateDataKey"],"Resource":"${env:PHOTOS_ENCRYPTION_KEY_ARN}","Condition":{"StringLike":{"kms:ViaService":"s3.*.amazonaws.com"}}`
+		rows  = `"Action":["kms:Decrypt"],"Resource":"${env:MAIN_ENCRYPTION_KEY_ARN}","Condition":{"StringLike":{"kms:ViaService":"dynamodb.*.amazonaws.com"}}`
+	)
+	if got := run(""); !strings.Contains(got, files) || strings.Contains(got, "MAIN_") {
+		t.Errorf("the limit has %s:\n%s", files, got)
+	}
+	got := run("      main: [{ profile: read-only, rows: [\"A#${user}#*\"] }]\n")
+	if !strings.Contains(got, files) || !strings.Contains(strings.ReplaceAll(got, `"Action":"kms:Decrypt"`, `"Action":["kms:Decrypt"]`), rows) {
+		t.Errorf("the limit has %s:\n%s", rows, got)
+	}
+}
+
+// The tag says what the key may be used for.
+func TestTheTagOfAKey(t *testing.T) {
+	for list, want := range map[string]string{"": "rdk:any", "allowed_data_classifications: [protected, internal]\n": "internal+protected", "allowed_data_classifications: [protected]\n": "protected"} {
+		files := dataFiles(map[string]string{"files": as("s3-bucket", "protected", "encryption_key: ours\n")})
+		files["rdk/ours.yaml"] = keyYAML("ours", list)
+		m := repoOf(t, files)
+		if _, err := Run(m, "v"); err != nil {
+			t.Fatal(err)
+		}
+		if got := modulesOf(t, m)["ours"]["classification"]; got != want {
+			t.Errorf("%q: the key gets %v, want %s", list, got, want)
+		}
+	}
+}
+
+// The README says what a key is for, and what never has one.
+func TestTheREADMEOfAProjectWithAKey(t *testing.T) {
+	files := dataFiles(map[string]string{"files": as("s3-bucket", "protected", "encryption_key: ours\n"), "events": as("event-bus", "internal")})
+	files["rdk/ours.yaml"] = keyYAML("ours", "allowed_data_classifications: [protected]\n")
+	files["rdk/our-data.yaml"], files["rdk/dev.yaml"] = strings.Replace(theRules, "encryption: aws-key", "encryption: own-key", 1), devYAML
+	const logs, tag = "**All logs and Terraform's state have a key of AWS's,**", "An encryption key has the classifications that it may be used for"
+	readme := func() string {
+		m := repoOf(t, files)
+		if _, err := Run(m, "v"); err != nil {
+			t.Fatal(err)
+		}
+		b, err := m.ReadFile("rdk-managed/README.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for _, want := range []string{"## Encryption keys", "For what is ours", "Only for data that is: protected", "An administrator turns a key off", logs, tag} {
+		if got := readme(); !strings.Contains(got, want) {
+			t.Errorf("the README lacks %q", want)
+		}
+	}
+	delete(files, "rdk/ours.yaml")
+	files["rdk/our-data.yaml"] = theRules
+	files["rdk/files.yaml"] = strings.Replace(files["rdk/files.yaml"], "encryption_key: ours\n", "", 1)
+	if got := readme(); strings.Contains(got, logs) || strings.Contains(got, tag) || strings.Contains(got, "## Encryption keys") {
+		t.Error("the README of a project with no key has something of one")
+	}
+}

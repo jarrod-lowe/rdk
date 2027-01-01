@@ -375,6 +375,17 @@ func DataClassificationField() Field {
 		Example: "protected"}
 }
 
+// EncryptionKey is the name of the field with which a store names the project's own encryption key that it uses (DD-84).
+const EncryptionKey = "encryption_key"
+
+// EncryptionKeyField is that field, for each kind that can have a key. what is what the key encrypts, and switching is
+// what happens to what is there when the field is added or changed.
+func EncryptionKeyField(what, switching string) Field {
+	return Field{Name: EncryptionKey, Type: IdentifierType, Link: LinkNoData,
+		Description: "The encryption-key that encrypts " + what + ". Without it, the key is one of AWS's. What connects gets the use of the key too. " + switching,
+		Example:     "mail-key"}
+}
+
 // The other two fields with which a connection states which data it carries, beside DataClassification.
 const (
 	ClassificationReason = "classification_reason"
