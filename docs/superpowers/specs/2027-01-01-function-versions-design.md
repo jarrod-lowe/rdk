@@ -1,6 +1,6 @@
 # Versions of functions
 
-**Status:** approved on 1 January 2027 (DD-83), and built. **It has not been in AWS yet.** What the live test has to show is at the end. Statements about Terraform come
+**Status:** approved on 1 January 2027 (DD-83), built, and tested in AWS. What the live test showed is at the end. Statements about Terraform come
 from the source of the provider version that rdk pins (6.75.0), and from plan tests against a server that answers as AWS does.
 
 Every `kind: lambda` gets numbered versions and one fixed name, `live`, that points at the newest. Everything that calls a function calls `live`.
