@@ -37,11 +37,13 @@ type serviceErrors struct {
 }
 
 // errorsOf is by the start of an asl.Direct's Action. The names of the SDK's errors end in Exception here, whatever
-// the service calls them.
+// the service calls them. S3Exception is what AWS writes for all that S3 has no name for in the SDK: that a file with
+// that name is there already (seen in the live test of 2027-01-01), which stays so, but also that S3 is busy. So it is
+// tried again, but only soon, and not with the default policy's waits.
 var errorsOf = map[string]serviceErrors{
 	"dynamodb":               {"DynamoDB", []string{"ConditionalCheckFailedException", "ValidationException"}, []string{"ProvisionedThroughputExceededException", "RequestLimitExceededException"}},
 	"aws-sdk:dynamodb":       {"DynamoDb", []string{"ConditionalCheckFailedException", "ValidationException"}, []string{"ProvisionedThroughputExceededException", "RequestLimitExceededException"}},
-	"aws-sdk:s3":             {"S3", []string{"PreconditionFailedException", "PreconditionFailed"}, []string{"SlowDownException"}},
+	"aws-sdk:s3":             {"S3", nil, []string{"S3Exception"}},
 	"sqs":                    {"SQS", nil, nil},
 	"aws-sdk:s3vectors":      {"S3Vectors", []string{"ValidationException"}, nil},
 	"bedrock":                {"Bedrock", []string{"ValidationException"}, nil},

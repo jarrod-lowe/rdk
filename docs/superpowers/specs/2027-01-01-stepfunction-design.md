@@ -1,6 +1,6 @@
 # The stepfunction kind
 
-**Status:** approved on 1 January 2027 (DD-80). **Part 1 is built, and its live test in AWS passed** on the same day. **Part 2 is built, and has not been in AWS yet.** Part 3 is not built, and is
+**Status:** approved on 1 January 2027 (DD-80). **Parts 1 and 2 are built, and their live tests in AWS passed** on the same day. Part 3 is not built, and is
 B54 in the [backlog](../../backlog.md): what this document says of it is marked. It
 builds on how a queue and an API call their functions (DD-71), policies (`2026-12-27-policies-design.md`), alarms (DD-47) and schedules (`2026-12-31-schedule-design.md`).
 
@@ -156,8 +156,8 @@ retries:
     more_tries: { default: 8 }
 ```
 
-A step without a function has the default policy, and its connection takes no `retry_policy`. What would be the same at each try is not tried again: a condition of a row that is not met, a request that is wrong, a file that is there already, or an API's answer
-such as 403 or 404. A step's own `Retry` replaces all this.
+A step without a function has the default policy, and its connection takes no `retry_policy`. What would be the same at each try is not tried again: a condition of a row that is not met, a request that is wrong, or an API's answer
+such as 403 or 404. A file that is there already is tried again, but only soon: AWS gives it the same name, `S3.S3Exception`, as it gives a busy S3. A step's own `Retry` replaces all this.
 
 AWS takes a first wait and a multiplier, so this cannot list each wait as a queue's policy does. The policy is for the row "any other error". After the last try the job fails, unless the step has a `Catch`.
 An administrator can carry on a failed standard job from that step for 14 days (AWS's "redrive").
@@ -282,6 +282,21 @@ For part 3, AWS's check takes a step that sends to the newer kind of event bus i
 5. A function that a queue starts answers a step that waits, and so does another step function's job.
 6. A step with `extra_permissions` is stopped before they are approved, and works after that. `.sync` works for a step function outside rdk.
 7. What the first plan does with an API or a model whose address is not known yet.
+
+### What part 2's showed
+
+The test ran on 2027-01-01, in the Sandbox account, with the real deploy roles and the real roles of the step functions.
+
+- **All seven passed but for one of the names.** Every kind of step in the table worked, and a row, a file and a call that the connection is not for were refused.
+- **S3's refusal to replace a file is called `S3.S3Exception`,** and not `S3.PreconditionFailedException`. AWS uses that name for whatever S3 has no name for in its SDK, so a step cannot tell it from a busy S3. So it is now tried again, but only soon, which takes a
+  minute or two. There was one version of the file.
+- **AWS calls an API's refusal `ApiGateway.403`,** a row's condition `DynamoDB.ConditionalCheckFailedException`, and a name that a job has already `StepFunctions.ExecutionAlreadyExistsException`, as rdk had them.
+- **A file comes as a text,** also one that is JSON.
+- **Both ways to ask a model work** with the address of rdk's own profile. That was with Nemotron Nano 3 30B, as the account may not use Claude. Changing the model made the profile anew, and the steps got its new address in the same deployment.
+- **The first plan refuses wrong steps if everything in them is known.** With an API or a model that does not exist yet, the plan goes through, and AWS would look at the steps only when it makes them.
+- **The pipeline stops before `extra_permissions` are approved,** and `bootstrap.sh` does nothing without a person who says yes. After that, `.sync` waited for another step function's job. AWS keeps one rule for that in the account, which stays after the project is gone.
+
+Not tried: the pipeline on GitHub, and the errors that AWS has only when it is busy.
 
 ## Sources
 

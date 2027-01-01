@@ -164,16 +164,9 @@
             "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3:putObject",
             "Retry": [
               {
-                "ErrorEquals": [
-                  "S3.PreconditionFailedException",
-                  "S3.PreconditionFailed"
-                ],
-                "MaxAttempts": 0
-              },
-              {
                 "BackoffRate": 2,
                 "ErrorEquals": [
-                  "S3.SlowDownException",
+                  "S3.S3Exception",
                   "S3.InternalServerErrorException",
                   "S3.InternalServerException",
                   "S3.SdkClientException",
@@ -286,16 +279,9 @@
             "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3:putObject",
             "Retry": [
               {
-                "ErrorEquals": [
-                  "S3.PreconditionFailedException",
-                  "S3.PreconditionFailed"
-                ],
-                "MaxAttempts": 0
-              },
-              {
                 "BackoffRate": 2,
                 "ErrorEquals": [
-                  "S3.SlowDownException",
+                  "S3.S3Exception",
                   "S3.InternalServerErrorException",
                   "S3.InternalServerException",
                   "S3.SdkClientException",
@@ -731,16 +717,9 @@
             "ResultPath": null,
             "Retry": [
               {
-                "ErrorEquals": [
-                  "S3.PreconditionFailedException",
-                  "S3.PreconditionFailed"
-                ],
-                "MaxAttempts": 0
-              },
-              {
                 "BackoffRate": 2,
                 "ErrorEquals": [
-                  "S3.SlowDownException",
+                  "S3.S3Exception",
                   "S3.InternalServerErrorException",
                   "S3.InternalServerException",
                   "S3.SdkClientException",

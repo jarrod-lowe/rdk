@@ -4214,7 +4214,7 @@ policy knows where it is from (DD-31).
 - **For things that rdk does not manage the author writes the permissions** (`extra_permissions`), and an administrator approves them, as the `access` of a custom Terraform module. rdk does not guard what they allow beyond that. So such a step may wait for the end of a job
   (`.sync`), which a step with a connection may not: it needs a rule of AWS's that the whole account shares. `iam` stays refused.
 - **A step never reads a secret,** as AWS keeps what each step got. So `http:invoke` is refused too, whose login is in one.
-- **A step without a function is not tried again after an error that cannot get better.** Otherwise it has the default policy, and its connection takes no `retry_policy`. Its own `Retry` replaces both.
+- **A step without a function is not tried again after an error that cannot get better.** S3 is the exception: its refusal to replace a file has the same name as a busy S3, so that is tried again for a minute or two (found in the live test). Otherwise it has the default policy, and its connection takes no `retry_policy`. Its own `Retry` replaces both.
 - **Each step has a method,** and a step that waits gets a `step.Token` as well. The answer comes from a function with the profile `answer`, through a generated package with one Go function for each such step.
 - **The method's name goes to the function with each call.** A job keeps the steps that it started with, and a deployment can take a step's route away while old jobs still need it. rdk's code then finds the method by its name, for as long as it is there.
 - **Every step is tried again unless it says otherwise.** Without that, AWS ends the job at the first error. The waits of a queue are the model: 1, 4, 16 and 60 minutes. A wait for an answer that ran out is not tried again, as that would double the time that the author gave.
@@ -4233,8 +4233,7 @@ check the request, and the reply would have the account's number.
 
 **Residual risk / still open.**
 
-- **Steps without a function have not been in AWS yet.** The design says what their live test has to show. The names of some of AWS's errors are from its rules for such names, and not from a run.
-- **The live test of the first part passed on 2027-01-01,** and the design has what it showed. It was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
+- **The live tests of the first two parts passed on 2027-01-01,** and the design has what they showed. The names of some of AWS's errors are still from its rules for such names, and not from a run. Each was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
 - **AWS keeps what each step got and gave for 90 days,** and sends what a job got and gave to the account's default event bus. rdk cannot turn that off, and only says so.
 - **AWS cannot limit an answer to one step function.** A function that may answer can answer any step in the account whose token it has. The token is the protection.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.

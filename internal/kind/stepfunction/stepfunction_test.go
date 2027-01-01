@@ -230,6 +230,8 @@ func TestHowAStepWithoutAFunctionTriesAgain(t *testing.T) {
 	}{
 		{"dynamodb:putItem", false, false, "DynamoDB.ConditionalCheckFailedException 2/0 <nil>, DynamoDB.ProvisionedThroughputExceededException 8/6 2, @rdk-retry@direct_steps@"},
 		{"aws-sdk:dynamodb:query", false, true, "DynamoDb.ConditionalCheckFailedException 2/0 <nil>, DynamoDb.ProvisionedThroughputExceededException 8/3 1, @rdk-retry@direct_steps@"},
+		// S3's "there already" has the same name as what S3 has for a moment, so it is tried again, and only soon.
+		{"aws-sdk:s3:putObject", false, false, "S3.S3Exception 7/6 2, @rdk-retry@direct_steps@"},
 		{"sqs:sendMessage", true, false, "States.HeartbeatTimeout 2/0 <nil>, SQS.InternalServerErrorException 6/6 2, @rdk-retry@direct_steps@"},
 		{"apigateway:invoke", false, false, "ApiGateway.400 9/0 <nil>, ApiGateway.429 10/6 2, @rdk-retry@direct_steps@"},
 		{"glue:startJobRun", true, false, "States.HeartbeatTimeout 2/0 <nil>, @rdk-retry@direct_steps@"},

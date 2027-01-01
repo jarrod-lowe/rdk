@@ -1888,13 +1888,13 @@ The definition connects to it as a function would, with `answers: [{ profile: re
 | `s3-bucket` | `aws-sdk:s3:getObject` and `aws-sdk:s3:putObject` | `Bucket`, and `IfNoneMatch` where the profile is `add-only`. If other profiles let the step replace files in some folders, and an expression makes the `Key`, you write `IfNoneMatch: "*"` yourself |
 | `queue` | `sqs:sendMessage`, also with `.waitForTaskToken` | `QueueUrl` |
 | `vector-bucket` | `aws-sdk:s3vectors:queryVectors`, `getVectors`, `listVectors`, `putVectors` and `deleteVectors` | `VectorBucketName` |
-| `ai-model`, in the project's own Region | `bedrock:invokeModel`. `aws-sdk:bedrockruntime:converse` is not tried in AWS yet | `ModelId` |
+| `ai-model`, in the project's own Region | `bedrock:invokeModel` and `aws-sdk:bedrockruntime:converse` | `ModelId` |
 | `http-api` | `apigateway:invoke` | `ApiEndpoint` and `AuthType` |
 | `stepfunction` | `states:startExecution`, also with `.waitForTaskToken` | `StateMachineArn` |
 | `terraform` | Whatever the profile lets it do | Nothing. Write `${outputs.<name>}` for a value of the profile's |
 
-- **What the step gets back is AWS's own answer,** with the names that AWS uses. `Output` can change it.
-- **The step is tried again** as under [When a step fails](#when-a-step-fails), but not after an error that would be the same each time, such as a condition of `putItem` that is not met. Its connection takes no `retry_policy`. Write a `Retry` in the step for other waits.
+- **What the step gets back is AWS's own answer,** with the names that AWS uses. `Output` can change it. A file comes as a text, also when it is JSON: `$parse($states.result.Body)` reads that.
+- **The step is tried again** as under [When a step fails](#when-a-step-fails), but not after an error that would be the same each time, such as a condition of `putItem` that is not met. S3 has one name, `S3.S3Exception`, for "there is a file with that name" and for "busy", so with `add-only` such a step fails only after some tries, in a minute or two. To go on at once, give the step a `Retry` of its own and a `Catch` for that name. Its connection takes no `retry_policy`. Write a `Retry` in the step for other waits.
 - **It must be safe to do twice here too.** A second try can put a message in the queue again, or start a second job.
 - **A step that waits for an answer** sends the token itself, as `{% $states.context.Task.Token %}` in the message, and has an `x-rdk-output`. A function answers it in the [same way](#wait-for-an-answer).
 - **A step never reads a secret,** as AWS would keep it in the job's history. That includes calls to other web addresses (`http:invoke`), whose login is in one. Call a function for these.
