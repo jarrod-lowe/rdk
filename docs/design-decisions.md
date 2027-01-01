@@ -2068,7 +2068,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, and 40 since DD-80). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, 40 since DD-80, and 41 since DD-84). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3204,6 +3204,8 @@ The same pages called the API, through an exact call and a catch-all, with the s
 
 ## DD-58 — Each environment names its own topic for alarms
 
+**Changed by DD-85:** a policy can name the topic too, for the environments whose deployment file does not.
+
 **Decision (the user's, 2026-12-30).** rdk no longer makes the topic `rdk-alarms`. An environment whose alarms send messages has to name an SNS topic, as `alarm_topic` in the
 deployment file, and rdk removes the old topic where nothing uses it. This supersedes what DD-47 says of the topic. The alarms stay as they are.
 
@@ -3677,7 +3679,7 @@ it, as each consumer could then set half of what is there.
 
 **Residual risk / still open.**
 
-- **It has not been in AWS yet.** The design lists what its live test has to show.
+- **The live test in AWS passed** on 2026-12-31, and the design has its results.
 - **A schedule has no tags,** only its group. AWS shows the group's tags to the policy (measured), so its name and those tags hold the apply role. New tags take some seconds to count, and until then the name alone does.
 - **AWS's copy of the time zones may be another than rdk's,** for some weeks after a country changes its rules. An rdk release brings the newer one.
 - **Nothing tells of a schedule that AWS never tried to run.**
@@ -4148,7 +4150,7 @@ where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-class
   a module makes and the kind doesn't name. `rdk apply` compares that with the classification for every environment of every deployment file.
 - **Terraform checks what only AWS knows,** the Regions of a cross-Region model. It reads them from the profile that it makes itself, as the deploy roles may not read AWS's own
   profiles. So a new model is found in the deployment, after its profile is made and before a function may use it, and an existing one in the plan.
-- **AWS holds a function to its Regions as well,** by a denial in its own role of every call where `aws:RequestedRegion` is another. A denial also holds against what a connection or an
+- **AWS holds functions and step functions to their Regions as well,** by a denial in its own role of every call where `aws:RequestedRegion` is another. A denial also holds against what a connection or an
   access policy allows, and it takes no room in the permissions boundary. Models are let through, and so are global services, as AWS counts a call to one as a call to us-east-1.
 - **Everything that rdk creates is tagged with its classification** (the user's), and with `rdk:none` if it handles no data (the user's). No classification can have that name.
 - **Projects without classifications see no difference,** apart from the CDN's bucket.
@@ -4163,8 +4165,8 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README. So is what custom Terraform and hooks do.
 - **The limit on a function is for the calls that it makes itself.** `aws:RequestedRegion` is the Region that is asked, and not where a service then sends data, such as a bucket's replication.
-  A function that may take another role by STS isn't held in that one. Only functions have the limit, and the tests of `scheduled-tests` (DD-82): the roles of tests on GitHub and of rdk's own relay have none.
-- **All three parts are built.** Encryption has only one value, which every store has, so nothing can be found until B51.
+  A function that may take another role by STS isn't held in that one. Only functions and step functions have the limit, and the tests of `scheduled-tests` (DD-82): the roles of tests on GitHub and of rdk's own relay have none.
+- **All three parts are built.** Encryption had only one value, so nothing could be found. DD-84 adds `own-key`, and the finding.
 - **What a kind or a statement says of its connections is believed.** Each kind says in its code which connections carry data, and rdk's tests fail if one
   doesn't. A value that custom Terraform takes with `ref` counts as an address, and a test login as reading, though a page can send, too.
 - **Another project's APIs that take this project's logins** aren't seen. They matter only for what `browser-tests` show.
@@ -4212,12 +4214,17 @@ policy knows where it is from (DD-31).
 ## DD-80 — Step functions
 
 **Decision (the user's, 2027-01-01).** `kind: stepfunction` runs a job in steps, with AWS Step Functions. The steps are in a file of the project's, in AWS's own language, as an API's calls are in an OpenAPI document. The design is
-`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job.
+`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job. The second has steps that use other things without a function.
 
 - **`x-rdk-function`, `x-rdk-input` and `x-rdk-output` in a step** say which function it calls and with which Go types, as in an API's document. rdk takes them out, and adds the function's ARN, what is sent and the retries.
 - **A steps file has the whole language,** but for what needs more permissions than a role has yet. rdk names that, and does not let it through.
 - **rdk reads the steps itself, without AWS** (philosophy 2), and names the file and the line. AWS's own check runs in the plan. It runs only if the steps have nothing that is still to be made, so they have each function's ARN made of its name. That
   also lets a function start the jobs whose steps call it, which would else be a loop in Terraform.
+- **A step can use anything that the definition connects to, without a function** (`x-rdk-connection`), and the role gets what a function's would. rdk fills in which table or bucket it is. It knows what a step can do with each kind, and refuses the rest.
+- **For things that rdk does not manage the author writes the permissions** (`extra_permissions`), and an administrator approves them, as the `access` of a custom Terraform module. rdk does not guard what they allow beyond that. So such a step may wait for the end of a job
+  (`.sync`), which a step with a connection may not: it needs a rule of AWS's that the whole account shares. `iam` stays refused.
+- **A step never reads a secret,** as AWS keeps what each step got. So `http:invoke` is refused too, whose login is in one.
+- **A step without a function is not tried again after an error that cannot get better.** S3 is the exception: its refusal to replace a file has the same name as a busy S3, so that is tried again for a minute or two (found in the live test). Otherwise it has the default policy, and its connection takes no `retry_policy`. Its own `Retry` replaces both.
 - **Each step has a method,** and a step that waits gets a `step.Token` as well. The answer comes from a function with the profile `answer`, through a generated package with one Go function for each such step.
 - **The method's name goes to the function with each call.** A job keeps the steps that it started with, and a deployment can take a step's route away while old jobs still need it. rdk's code then finds the method by its name, for as long as it is there.
 - **Every step is tried again unless it says otherwise.** Without that, AWS ends the job at the first error. The waits of a queue are the model: 1, 4, 16 and 60 minutes. A wait for an answer that ran out is not tried again, as that would double the time that the author gave.
@@ -4236,12 +4243,12 @@ check the request, and the reply would have the account's number.
 
 **Residual risk / still open.**
 
-- **Its live test passed on 2027-01-01,** and the design has what it showed. It was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
+- **The live tests of the first two parts passed on 2027-01-01,** and the design has what they showed. The names of some of AWS's errors are still from its rules for such names, and not from a run. Each was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
 - **AWS keeps what each step got and gave for 90 days,** and sends what a job got and gave to the account's default event bus. rdk cannot turn that off, and only says so.
 - **AWS cannot limit an answer to one step function.** A function that may answer can answer any step in the account whose token it has. The token is the protection.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.
 - **A job that waits holds up the deletion of its step function,** and the deployment gives up after 5 minutes (measured). The README says to stop such jobs first.
-- Part 2 is [B53](backlog.md#b53-step-functions-steps-that-use-other-things-directly) in the backlog, and part 3 is [B54](backlog.md#b54-step-functions-events-and-others-who-start-a-job).
+- What a step cannot do without a function is [B53](backlog.md#b53-step-functions-more-steps-without-a-function) in the backlog, and part 3 is [B54](backlog.md#b54-step-functions-events-and-others-who-start-a-job).
 
 ---
 
@@ -4301,6 +4308,7 @@ connections:
 **Why.** The tests after a deployment run once, when something changed. A login or a certificate that expires, a full quota or a broken service of somebody else's breaks a project that nobody touched, and with little traffic nobody notices.
 
 - **A kind of its own, and not a setting on `deploy-tests`** (the user's). One package makes the code for both, and the tests use the same package, so what a project learnt for one holds for the other.
+- **Its function has no versions** (DD-83), as only its own schedule calls it.
 - **The pipeline does not run them, and they stop no deployment.** It still compiles, lints and checks them, as all Go code of the project.
 - **`rdk-managed/build` compiles them,** and a small program of rdk's runs them in Lambda. A run passes and fails by the rules of `deploy-tests.sh`.
 - **How often, and when it is worth a message, are in a policy** (the user's), `policy/scheduled-tests`. The default policy has every 5 minutes in `prod` and every hour elsewhere, and every hour everywhere for tests that log in, as each login costs
@@ -4328,7 +4336,7 @@ A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 
 **Residual risk / still open.**
 
-- **The live test in AWS passed** on 2027-01-01, and the design has its results. Not seen: two runs that hold a secret of the same login at the same moment.
+- **The live test in AWS passed** on 2027-01-01, and so did a second one of the strict trust and the denial of other Regions. Together they cost US$0.76. The design has the results. Not seen: two runs that hold a secret of the same login at the same moment.
 - **That Lambda says for which function it asks is measured, and not documented.** If AWS stopped that, the tests could not run, and the alarm would go off or say `INSUFFICIENT_DATA`.
 - **Runs that stop are reported late,** as AWS looks again at older numbers for a while: 42 minutes after the last run in the live test, with runs every 5 minutes. If they were failing, a message that says OK can come first, when too few runs are left in the alarm's time.
 - **They run in AWS,** in the same account and Region. What breaks between there and a person's computer is not seen.
@@ -4338,3 +4346,127 @@ A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 - **A site is no browser test.** A page whose scripts fail passes. So does a page that the CDN has in its cache, for as long as it says: rdk publishes `index.html` with `no-cache`, and a file that says nothing stays for a day.
 - **A test that writes leaves things behind with each run,** unless it clears up. The first one is skipped until somebody switches it on, and its comment says so.
 - The rest is in the [backlog](backlog.md#b16-in-prod-testing-what-is-left).
+
+---
+
+## DD-83 — Versions of functions
+
+**Decision (the user's, 2027-01-01).** Every `kind: lambda` has numbered versions in AWS, and a name, `live`, that points at the newest. All that calls a function calls `live`. No setting turns it on. The design is
+`docs/superpowers/specs/2027-01-01-function-versions-design.md`.
+
+- **Callers stay on the old version until the new one is complete.** AWS changes a function's settings and its code in two steps, and a call in between could meet one without the other.
+- **The output `function_arn` is the address of `live`,** so custom Terraform and the addresses published for other projects get it with no change of their own. `function_name` stays the bare name.
+- **A permission has the function and `live` apart.** The provider reads the function back without its alias, so the two in one would replace the permission in every deployment.
+- **An upgrade loses no access.** The new permission comes first, and then the API's integration changes. The roles of schedules, live updates and step functions may call both addresses.
+- **The permission for the function itself stays beside the one for `live`,** for an API and for a module of the project's own (`profile: invoke`). An API goes on calling the old address for some seconds after its integration has changed (measured
+  on 2027-01-01: 15 calls were answered with 500 while the old permission went at once). It is for the same source, so it gives nobody else access. It can go in a later release, once every project has been upgraded.
+- **The steps of a step function have `:live` as fixed text,** so AWS still checks them in the plan. The role's policy uses the real alias, and the step function waits for it.
+- **A script deletes old versions,** as Terraform never does, and AWS has one limit on all code in an account and Region. `versions_kept` in a `policy/lambda` is how many stay, 10 if nothing says otherwise and at least 2. It is one number for all
+  functions, by type of environment.
+- **The script never deletes a version that an alias points at, and refuses anything that is not a plain number.** The same AWS command without a number deletes the whole function.
+- **The same script publishes before each plan.** If Terraform changes a function and stops before it publishes, it records the change as done, and would leave `live` on the old code for good.
+- **Alarms and dashboards count the whole function,** as before. The functions that rdk makes for itself have no versions, and nor has that of `scheduled-tests` (DD-82), which only its own schedule calls.
+- **Going back is a commit.** The README has the command that points `live` at an older version in an emergency. The next deployment undoes that.
+- **No role changes,** and `RolesVersion` stays.
+
+**Not chosen.** A setting for each function, as nothing is gained without versions. Jobs of a step function that keep the code that they started with, as a job can run for a year and its version would be gone. Going back
+automatically, which belongs to canary deployments (B17).
+
+**Residual risk / still open.**
+
+- **The live test in AWS passed on 2027-01-01,** and the design has what it showed. AWS judges a function's versions and `live` by the function's own tags, so the roles hold as they are. Not tried: live updates, and the pipeline on GitHub.
+- **AWS can take some seconds to act on a new permission,** so an API may refuse some requests during the first upgrade. None of 654 were refused in the live test, which was one upgrade of one API.
+- **If the first upgrade itself stops before a function's first version,** the next deployment may point `live` at `$LATEST`. The one after it puts that right.
+
+---
+
+## DD-84 — Encryption keys of the project's own
+
+**Decision (the user's, 2027-01-01).** `kind: encryption-key` makes a key in AWS KMS, in every environment. A bucket, a table, a queue and an event bus can name one with `encryption_key`. Without that, nothing about them changes.
+The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. This is its part 1.
+
+**Why.** Some rules ask for a key that the project owns: then it decides who may decrypt, CloudTrail records each use, and to turn the key off closes all the data at once.
+
+- **Each store names its key** (the user's). A classification only checks that there is one: `own-key` is stronger than `aws-key`, and a store without a key is then the finding `encryption_too_weak`. Nothing gets a key, and
+  its cost, because of a label.
+- **Who connects to a store gets the use of its key with that,** for that key only, and only through the store's service (`kms:ViaService`). The narrower credentials of DD-37 name it too. So nobody can decrypt anything by themselves.
+  - **A step function gets it in the same way** for the steps that use a store without a function (DD-80), also of the keys before for what reads. The limit on its Regions (DD-78) leaves that alone: a key, its store and the step function are
+    in one Region, which the limit always lets through, and AWS says that every call has the key `aws:RequestedRegion`.
+- **A store can name the keys that it had before,** in `old_encryption_keys`. SQS and S3 keep a message and a file with the key that it was written with, so whoever is connected could otherwise not read them after a change of the key.
+  - **It gives only `kms:Decrypt`, and only to what reads:** functions that read files or rows, the function of a queue, the relay of a table's events, and a CDN in the old key's own policy. What only sends or writes gets nothing, as AWS encrypts with the new key.
+  - **A table has the field too.** AWS encrypts its rows with the new key by itself, and needs the old one until it has finished. The events that wait in the relay's queues keep the old one. A backup needs its key when somebody restores it, which an administrator does.
+  - **An event bus has none.** AWS puts the bus's own key under the new one, and says that old events then stay readable whatever becomes of the old key.
+  - **A person adds and removes the entry,** as rdk sees neither the definition before nor what is left. An old key does not count for `own-key`, and its list of classifications holds.
+- **Every key lets EventBridge in for every bus of the project,** whichever key the bus names. To put another key in place of a bus's key, or none, EventBridge has to decrypt with the old one. At first a key's policy named only the buses
+  that used it, so Terraform took the bus out first, and AWS refused the change with `KMS_ACCESS_DENIED` (found in the live test). That was a trap: EventBridge then refused to show the bus's subscriber too, so every later plan failed until
+  an administrator put the statement back. With the statement in place, the bus left its key at the first try. A field for the old key could be forgotten, and rdk can't see that it is missing.
+  - **It opens nothing more.** The statement is for EventBridge only, and for the project's own buses. A bus uses only the key that its definition names, which rdk checks as before.
+- **The key's own policy leaves the decision to the account's IAM policies,** as AWS's usual one does. Without that, a mistake could lock everyone out for good. Beside it stand only those that have no role here: CloudFront for one
+  distribution, EventBridge for the project's buses, and the `senders` of a queue.
+- **That policy is a resource of its own.** It names a CDN, which reads a bucket, which uses the key, and Terraform refuses a circle.
+- **The deploy roles cannot use the key directly,** and `NeverDecrypt` (DD-34) is unchanged. DynamoDB and EventBridge ask for some use when a table or a bus is made, which is allowed through those two only. A role manages only keys with the
+  tags of its own project and environment.
+- **The switch of a key belongs to an administrator,** as that of a queue does (DD-73). A deployment doesn't change it.
+  - **With a key off, nothing can be planned or deployed in a project that has an event bus with that key and a subscriber.** AWS then refuses to show the subscriber (found in the live test), and no permission of ours changes that. Turning
+    the key on again is enough.
+- **`ServicesPolicy` has the apply role's permissions, and `SettingsPolicy` what both roles read** (DD-81), and `RolesVersion` is 41. At the longest names the first has 3,295 of 6,144 characters, where it had 1,226, and the second 4,251, where it
+  had 3,837. The boundary has 5,153, where it had 5,062.
+- **The plan role may decrypt too, through EventBridge only.** EventBridge shows the settings of a bus's subscriber only to who may use the bus's key, so without this no plan works once a bus has one (found in the live test). Neither role can get events there.
+  Its inline policies have 1,386 characters, where they had 1,069.
+- **Deletion takes two deployments,** as for a table. The role may delete only a key with the tag `rdk:deletable`, and may ask for no fewer than 30 days of waiting.
+- **Keys rotate once a year** unless a policy says otherwise (the user's).
+- **A key can be kept to some classifications** (the user's), with `allowed_data_classifications`. The list is exact, and no level or exception changes it, as whoever wrote it can add to it. The key's tag has the list, or `rdk:any`.
+- **Each kind says whether it stores data and whether it can take a key,** or rdk's tests fail.
+- **`rdk apply` says nothing about the cost** (the user's): a message that is always there teaches people to ignore the others. The README has the prices.
+- **The bucket of a web app cannot have a key.** The pipeline puts the app there, and would need the use of the key through S3, which the design does not give it. So `rdk apply` refuses it. What is in the app is for all who can open it anyway.
+
+**Not chosen.** One key for a whole environment, or one that a classification brings: nobody would see what has it. A grant for each function, as a role's policy already says it. A key policy with the roles of all functions, as the
+key and the functions would need each other.
+
+**Residual risk / still open.**
+
+- **The live test ran on 1 January 2027,** with the real plan and apply roles, and all its resources are deleted again. Each store got the key, lost it again, and kept all that was in it readable. A role may make a key under a condition on its
+  tags. Changing from one key to another in one deployment was not tried, nor a step without a function that uses such a store, nor a key beside a limit on Regions, nor a queue's `senders` from another project, `own-key` in AWS, or a deployment through GitHub.
+- **After a key is turned off and on, a table can show `INACCESSIBLE_ENCRYPTION_CREDENTIALS` for a long time,** while it works. In the live test that lasted more than 50 minutes, until the table got another key. rdk waits for no such status.
+- **A function's `limits` have little room,** as AWS takes 2,048 characters. One that covers a folder of a bucket and rows of a table comes to some 1,940 with a key for both. An old key adds about 210 for a bucket and 90 for a table, so with a bucket's it may not fit. `rdk apply` counts it, and says to make two limits.
+- **Nothing warns of a changed `encryption_key` without `old_encryption_keys`.** Old messages and files are then closed to what is connected, until a deployment adds the entry.
+- **An upload in parts that began before the key changed** may fail for what only writes, as it has no use of the old key. It has to begin again.
+- **rdk can't see what still uses a key,** such as old files and backups. After the 30 days they are lost.
+- **A key that is off for 7 days archives its tables,** and only the documentation says so.
+- **Logs and Terraform's state keep AWS's key,** also for data that needs `own-key`.
+- Secrets, vector buckets, user pools and step functions are part 2, in the [backlog](backlog.md#b51-encryption-keys-what-is-left).
+
+---
+
+## DD-85 — A policy can say where alarms go
+
+**Decision (the user's, 2027-01-01).** A `policy/alarms` can have `places`, each an SNS topic by its name, and a default that says which one the alarms go to. Several repositories that share
+the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/superpowers/specs/2027-01-01-alarm-places-design.md`.
+
+**Why.** An organisation usually has one place for alarms. When each repository had to name it, a new one could get it wrong or leave it out, and a move was a change in all of them.
+
+- **The first of these holds, for each environment:** `alarm_topic` in the deployment file, a default of the repository's own policies, a shared default. So a repository can choose another place. It
+  could always remove the shared source, so rdk cannot hold it to one.
+- **A place is a topic's name and, if it is not in the environment's own account, an account number.** The Region and the partition are the environment's, as CloudWatch can send only
+  to a topic in the alarm's Region. So one policy is right in every Region.
+- **The topic and the account are one entry with a name,** as a size is, and not two defaults. A repository that replaced only the topic would otherwise get its own topic's name in the organisation's account.
+- **Both need a value for every type of environment that there is,** as in every entry. An `account` for `prod` only is an error, and does not mean the environment's own account elsewhere.
+- **`rdk apply` makes the ARN, once,** before anything is generated (`giveAlarmTopics`). The deployment's JSON, the roles stack, the pipeline and Terraform have it as they had `alarm_topic`, so nothing in them changed.
+- **An environment gets its topic by policy before the project has any alarm,** so that the first alarm changes nothing in the bootstrap. Where alarms do not send, it gets none.
+- **`rdk explain` reads the deployment files too, for this only.** It shows the place that holds, and a shared one that it is in place of. The generated README has what policies say, and not what
+  a deployment file says instead, as it is the same for every deployment.
+- **`send` is no longer required** in a `policy/alarms`. One that says nothing is still refused.
+- **The roles and `RolesVersion` stay.** They may read the topic that was named at the last bootstrap. After a change, the pipeline says that it could not check for subscribers, and warns that the roles stack is out of date, until an administrator bootstraps again. The alarms go to the new topic all the same (measured).
+- **Another policy that names a place,** as an audit report needs (B48 in the backlog), can have `places` and a default of its own in the same way. Nothing general was built for it.
+
+**Not chosen.**
+
+- An ARN in the policy: it has a Region in it, so it would fail in a repository that deploys to another.
+- The name of an account, with its number in each deployment file: each new repository would have something to fill in again. The number is no more public in a policy than in `alarm_topic`.
+- An error when a repository names another place than the shared one: it would also stop a team that has a good reason.
+
+**Residual risk / still open.**
+
+- **The copies of a shared policy are committed,** with the account number if there is one.
+- **rdk does not check that the topic is there.** The pipeline warns if it is not, where it may look.
+- **A topic in a central account has to let CloudWatch in every account send to it.** A new account is something for its owner to add.

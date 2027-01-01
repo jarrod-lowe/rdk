@@ -147,12 +147,12 @@ type Table struct {
 	variables  map[string][]Variable
 }
 
-// Of is what policies give to one definition, sorted by name. The rest is the same in
+// Of is what policies give to the module of one definition, sorted by name. The rest is the same in
 // every environment, and the kind or its module has it.
 func (t Table) Of(resource string) []Setting {
 	var out []Setting
 	for _, s := range t.byResource[resource] {
-		if s.given {
+		if s.given && !s.item.forPipeline {
 			out = append(out, s)
 		}
 	}
@@ -212,9 +212,11 @@ type item struct {
 	// field that names the entry is under, if it is in a map. Both are empty for a setting that is a field.
 	entry, folder string
 	beside        []schema.Field // the settings of the same entry, this one too
-	// from is the kind of policy that gives the setting to the whole project (policy.Alarms). No
-	// definition has a say in it. It is empty for every other setting.
+	// from is the kind of policy that gives the setting to the whole project (policy.Alarms, or the one about the
+	// kind for its ForAll). No definition has a say in it. It is empty for every other setting.
 	from string
+	// forPipeline is for a setting that no module gets, as only the pipeline has a use for it (schema.Kind.ForAll).
+	forPipeline bool
 	// use is for a setting of an entry that a connection asks for. It is nil for every other setting.
 	use *schema.EntryUse
 }
@@ -271,9 +273,10 @@ func itemsOf(d parse.Definition) []item {
 			}
 		}
 	}
-	if c, ok := k.(kind.FunctionConnector); ok && len(c.CallsFunctions(d.Attrs)) > 0 {
+	if c, ok := k.(kind.FunctionConnector); ok {
+		calls := len(c.CallsFunctions(d.Attrs)) > 0
 		for _, f := range k.Schema().CallFields { // kind.ConnectionReader has put their values in the attributes
-			if f.RdkDefault != nil {
+			if f.RdkDefault != nil && calls {
 				out = append(out, item{path: []string{f.Name}, field: f})
 			}
 			use(func(u schema.EntryUse) bool { return u.About == d.Kind && u.Field.Name == f.Name })
@@ -306,6 +309,9 @@ func itemsOf(d parse.Definition) []item {
 	use(func(u schema.EntryUse) bool { return u.About != d.Kind })
 	if kind.AlarmsOf(k, d.Attrs) {
 		out = append(out, item{path: []string{kind.InputAlarm, kind.AlarmSend}, field: policy.SendField(), from: policy.Alarms})
+	}
+	for _, f := range k.Schema().ForAll {
+		out = append(out, item{path: []string{f.Name}, field: f, from: policy.Prefix + d.Kind, forPipeline: true})
 	}
 	return out
 }
@@ -562,6 +568,13 @@ func (r rules) entrySays(d parse.Definition, i item, typ string) []Value {
 	return out
 }
 
+// ForAll is a setting of a kind that holds for all its definitions alike (schema.Kind.ForAll), in environments of one type.
+func (t Table) ForAll(kindName, setting, typ string) Value {
+	k, _ := kind.Lookup(kindName)
+	all := k.Schema().ForAll
+	return t.rules.says(parse.Definition{Kind: kindName}, item{field: fieldIn(all, setting), from: policy.Prefix + kindName}, typ)[0]
+}
+
 // Why is every value that one setting of d could have in environments of one type, for
 // rdk explain. The first is the one it has.
 func (t Table) Why(d parse.Definition, s Setting, typ string) []Value {
@@ -711,7 +724,7 @@ func (r rules) checkSources() []diag.Diagnostic {
 			}
 			for _, says := range said {
 				field := "defaults." + setting
-				if p == policy.Alarms {
+				if slices.Contains(forAllIn(p), setting) {
 					field = setting
 				}
 				ds = append(ds, diag.Diagnostic{
@@ -865,8 +878,7 @@ func theKnown(kindName, field string, known []string) string {
 // entriesField is the block of a policy's schema with the entries that definitions ask for
 // under a name, such as retries for retry.
 func entriesField(k schema.Kind, name string) schema.Field {
-	about, _ := kind.Lookup(strings.TrimPrefix(k.Name, policy.Prefix))
-	for _, f := range about.Schema().EntryFields() {
+	for _, f := range entriesOf(k.Name) {
 		if f.EntryBlock() == name {
 			block, _ := k.Field(f.EntriesBlock())
 			return block
@@ -991,17 +1003,28 @@ func readEntries(defs []parse.Definition, envs []naming.Environment) (map[string
 // and retention for retention. It is false for a block whose values are not by type of environment, which
 // is any that the kind that the policy is about does not give it (see policy.New).
 func entryName(policyKind, block string) (string, bool) {
-	if about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
-		if block == sizesBlock {
-			return size, true
-		}
-		for _, f := range about.Schema().EntryFields() {
-			if f.EntriesBlock() == block {
-				return f.EntryBlock(), true
-			}
+	if _, about := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); about && block == sizesBlock {
+		return size, true
+	}
+	for _, f := range entriesOf(policyKind) {
+		if f.EntriesBlock() == block {
+			return f.EntryBlock(), true
 		}
 	}
 	return "", false
+}
+
+// entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, and for
+// policy.Alarms the one that it has itself.
+func entriesOf(policyKind string) []schema.Field {
+	if policyKind == policy.Alarms {
+		return []schema.Field{policy.PlaceField()}
+	}
+	about, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
+	if !ok {
+		return nil
+	}
+	return about.Schema().EntryFields()
 }
 
 // defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
@@ -1014,14 +1037,24 @@ func defaultsIn(d parse.Definition) map[string]any {
 	return out
 }
 
+// forAllIn is the settings at the top of a kind of policy, which hold for the whole project.
+func forAllIn(policyKind string) []string {
+	if policyKind == policy.Alarms {
+		return []string{policy.SendField().Name}
+	}
+	var out []string
+	if k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
+		for _, f := range k.Schema().ForAll {
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}
+
 // entryFields is the settings of an entry, as the kind that the policy is about has them.
 // There are none for a size.
 func entryFields(policyKind, field string) []schema.Field {
-	k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
-	if !ok {
-		return nil
-	}
-	for _, f := range k.Schema().EntryFields() {
+	for _, f := range entriesOf(policyKind) {
 		if f.EntryBlock() == field {
 			return f.Entry
 		}
@@ -1161,8 +1194,8 @@ func (r rules) checkDefaults(defs []parse.Definition) []diag.Diagnostic {
 }
 
 // readDefaults collects the defaults of every policy, by its kind and the setting. Several
-// policies can each say something of one setting, but not for the same key. What policy.Alarms
-// says of every alarm is here too, though it has no block of defaults.
+// policies can each say something of one setting, but not for the same key. What a policy
+// says of the whole project (forAllIn) is here too, though it is not in the block of defaults.
 func readDefaults(defs []parse.Definition, envs []naming.Environment) (defaultValues, []diag.Diagnostic) {
 	out := defaultValues{}
 	var ds []diag.Diagnostic
@@ -1170,15 +1203,21 @@ func readDefaults(defs []parse.Definition, envs []naming.Environment) (defaultVa
 		if !policy.Is(d.Kind) {
 			continue
 		}
-		bySetting := defaultsIn(d)
-		in := "defaults."
-		if d.Kind == policy.Alarms {
-			send := policy.SendField().Name
-			bySetting, in = map[string]any{send: d.Attrs[send]}, ""
+		bySetting, forAll := maps.Clone(defaultsIn(d)), forAllIn(d.Kind)
+		for _, setting := range forAll {
+			if values, ok := d.Attrs[setting]; ok {
+				if bySetting == nil {
+					bySetting = map[string]any{}
+				}
+				bySetting[setting] = values
+			}
 		}
 		for _, setting := range slices.Sorted(maps.Keys(bySetting)) {
 			values, _ := bySetting[setting].(map[string]any)
-			field := in + setting
+			field := "defaults." + setting
+			if slices.Contains(forAll, setting) {
+				field = setting
+			}
 			ds = append(ds, checkKeys(d.File, field, values, envs)...)
 			if out[d.Kind] == nil {
 				out[d.Kind] = map[string]byType{}

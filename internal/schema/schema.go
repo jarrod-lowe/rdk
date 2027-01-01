@@ -86,7 +86,7 @@ const (
 	StatementsType FieldType = "statements"
 
 	// AccessType is the same for the roles of functions and modules, under the rules
-	// for them. Only a setting of the objects in a kind's own MapType field may be one.
+	// for them. Only a kind's own field, or a setting of the objects in its own MapType field, may be one.
 	AccessType FieldType = "access-statements"
 )
 
@@ -335,6 +335,11 @@ type Kind struct {
 	// ServesEveryone says that everyone gets what a definition of the kind serves, with no login, as from a CDN.
 	ServesEveryone bool
 
+	// ForAll are settings that hold for every definition of the kind alike, and that only a policy about the kind
+	// gives, at its top level: how many versions of a function are kept (DD-83). Each has an RdkDefault. A
+	// definition cannot have them, and no module gets them: they are for the pipeline.
+	ForAll []Field
+
 	// Validate is an optional hook for rules that span fields or depend on the
 	// parsed values (see FieldError). Parse calls it once per definition,
 	// after every field has passed its own validation.
@@ -373,6 +378,32 @@ func DataClassificationField() Field {
 		Description: "Which of the project's data classifications this is prepared to handle. The names are the project's own, in a policy/data-classification. " +
 			"In a project that has some, each definition of this kind needs one, and what it makes in AWS has it as the tag rdk:classification.",
 		Example: "protected"}
+}
+
+// EncryptionKey is the name of the field with which a store names the project's own encryption key that it uses (DD-84).
+const EncryptionKey = "encryption_key"
+
+// EncryptionKeyField is that field, for each kind that can have a key. what is what the key encrypts, and switching is
+// what happens to what is there when the field is added or changed.
+func EncryptionKeyField(what, switching string) Field {
+	return Field{Name: EncryptionKey, Type: IdentifierType, Link: LinkNoData,
+		Description: "The encryption-key that encrypts " + what + ". Without it, the key is one of AWS's. What connects gets the use of the key too. " + switching,
+		Example:     "mail-key"}
+}
+
+// OldEncryptionKeys is the name of the field with which a store names the keys that it used before, and that some of what it
+// holds may still need.
+const OldEncryptionKeys = "old_encryption_keys"
+
+// OldEncryptionKeysField is that field, for each kind with EncryptionKeyField whose data keeps the key that it was written
+// with. until is when an entry can go.
+func OldEncryptionKeysField(until string) Field {
+	return Field{Name: OldEncryptionKeys, Type: ListType, Unique: true, NotEmpty: true,
+		Description: "The keys that were the " + EncryptionKey + " before, and that some of what is there may still need. What connects can then still read with them, and never writes with one. " +
+			"When you change or remove " + EncryptionKey + ", put the old key here in the same change. " + until,
+		Example: "[old-mail-key]",
+		Item: &Field{Type: IdentifierType, Link: LinkNoData,
+			Description: "The name of an encryption-key.", Example: "old-mail-key"}}
 }
 
 // The other two fields with which a connection states which data it carries, beside DataClassification.

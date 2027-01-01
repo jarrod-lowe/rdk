@@ -215,6 +215,11 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - role: `demo-dev-logged-in`
 
+### mail-key
+
+- dev
+  - key alias: `demo-dev-mail-key`
+
 ### mailer
 
 Another project makes these, under the names that this project's naming policy gives them.
@@ -239,6 +244,11 @@ Another project makes these, under the names that this project's naming policy g
   - scheduler role: `demo-dev-nightly`
   - alarm for failed starts: `demo-dev-nightly-errors`
   - schedule for tidy: `demo-dev-nightly-tidy`
+
+### old-mail-key
+
+- dev
+  - key alias: `demo-dev-old-mail-key`
 
 ### people
 
@@ -289,6 +299,11 @@ rdk adds this function by itself. It reads the numbers of the project's CDNs for
 
 - dev
   - vector bucket: `demo-dev-search`
+
+### shared-key
+
+- dev
+  - key alias: `demo-dev-shared-key`
 
 ### sign-ins
 
@@ -408,6 +423,7 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
   events from a bus to a queue has only the project's own tags, and the queue has this one.
 - A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
   `annotation.rdk_classification = "internal"`, for example.
+- An encryption key has the classifications that it may be used for, with a `+` between them, or `rdk:any`.
 
 What each definition says that it is prepared to handle, and where that is:
 
@@ -442,7 +458,7 @@ These handle data too, and have no classification:
 - `haiku` (ai-model): in the environment's Region, and in others that AWS chooses
 - `scratch` (s3-bucket): in the environment's Region
 
-These functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
+These functions and step functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
 their own. Their role denies the rest, also where code asks for it by mistake. It lets a few services through, wherever
 they are: the models that a function connects to, which are checked by themselves, and AWS's global services, which count
 as `us-east-1` and are no place for data. Calls to the open internet are not stopped.
@@ -452,6 +468,7 @@ as `us-east-1` and are no place for data. Calls to the open internet are not sto
 - `count`: `ap-southeast-2` and `ap-southeast-4`
 - `may-listen`: `ap-southeast-2` and `ap-southeast-4`
 - `resize`: `ap-southeast-2` and `ap-southeast-4`
+- `totals`: `ap-southeast-2` and `ap-southeast-4`
 - `watch`: `ap-southeast-2` and `ap-southeast-4`
 - `worker`: `ap-southeast-2` and `ap-southeast-4`
 
@@ -1183,7 +1200,7 @@ terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfback
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
 plans=$(mktemp -d)
-terraform plan "-out=$plans/plan" "-var-file=environments/$env.tfvars.json" "-var-file=$vars" &&
+../pipeline/versions.sh "$env" --publish && terraform plan "-out=$plans/plan" "-var-file=environments/$env.tfvars.json" "-var-file=$vars" &&
   terraform show -json "$plans/plan" >"$plans/plan.json" &&
   ../pipeline/check-dashboards.sh "$env" "$plans/plan.json" && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 rm -r -- "$plans"
@@ -1192,6 +1209,9 @@ rm -r -- "$plans"
 `check-dashboards.sh` stops if AWS already has a dashboard of the name that Terraform would make, as
 Terraform would replace it. The plan is made for that check, and can hold sensitive values, so it is
 deleted at the end. Terraform then makes another, and asks before it applies that one.
+
+`versions.sh` makes the version of a function that an earlier deployment left out, if it stopped
+halfway. It is before the plan, as Terraform has to see the version. Nothing is made otherwise.
 
 When it is done, go back to where you were:
 
@@ -1205,6 +1225,13 @@ replace, so run it after an apply that failed too:
 
 ```sh
 "$(git rev-parse --show-toplevel)/rdk-managed/pipeline/replace-secrets.sh" "$env"
+```
+
+Then delete the old versions of your functions, as the pipeline does, or leave that to its next
+deployment:
+
+```sh
+"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh" "$env"
 ```
 
 ## AI models
@@ -1291,6 +1318,36 @@ records are gone, Terraform needs the definition to delete them, and refuses a p
 
 - Description: Where our names live
 - Connected from: `core`, `people`, `site`
+
+## Encryption keys
+
+Each is in AWS KMS. What names one with `encryption_key` encrypts its data with it. Everything else has a key of
+AWS's, and so do all logs and Terraform's state.
+
+An administrator turns a key off in the KMS console, and can turn it on again. All that use it are then closed,
+after some minutes. A deployment leaves the switch as it is. Do not leave a key off for long: after 7 days AWS
+archives a table without its key, and an event bus delivers nothing, while its events still expire.
+
+A deployment cannot delete a key while it has deletion protection. To delete one, set `deletion_protection: false`
+and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which nobody can
+use it and an administrator can cancel. **After that, whatever it encrypted is lost for good, backups too.** rdk cannot
+see what still uses it: old files of a bucket keep their key, and what is connected can read them for as long as
+`old_encryption_keys` of the bucket names it. rdk's own README says how to move them to another key.
+
+### mail-key Key
+
+- Description: For everything that holds mail
+- Only for data that is: protected
+
+### old-mail-key Key
+
+- Description: What mail-key replaced
+- Only for data that is: protected
+
+### shared-key Key
+
+- Description: For what identifies nobody
+- For: data of any classification
 
 ## APIs of other projects
 
@@ -1388,14 +1445,14 @@ Each message then gets all its tries again. rdk's own roles can do neither.
 
 An administrator can also stop a queue, so that its messages wait, with AWS's own switch on its trigger:
 
-1. In the Lambda console, open the function, then **Configuration** and **Triggers**.
+1. In the Lambda console, open the function, then its alias `live`, then **Configuration** and **Triggers**.
 2. Choose the trigger with the queue's name, and **Edit**.
 3. Switch it off, and save. To start the queue, switch it on again there.
 
 Or with the AWS CLI. The first command shows the trigger's ID, and `--enabled` starts the queue again:
 
 ```sh
-aws lambda list-event-source-mappings --function-name <the function's name> --event-source-arn <the queue's ARN>
+aws lambda list-event-source-mappings --event-source-arn <the queue's ARN>
 aws lambda update-event-source-mapping --uuid <the trigger's ID> --no-enabled
 ```
 
@@ -1638,7 +1695,7 @@ Connects to:
 
 - files (s3-bucket)
   - Settings: `folder: people`, `profile: read-only`
-  - Receives: `FILES_BUCKET_ARN`, `FILES_BUCKET_NAME`
+  - Receives: `FILES_BUCKET_ARN`, `FILES_BUCKET_NAME`, `FILES_ENCRYPTION_KEY_ARN`, `FILES_OLD_ENCRYPTION_KEY_1_ARN`
 - haiku (ai-model)
   - Receives: `HAIKU_PROFILE_ARN`, `HAIKU_REGION`
 - search (vector-bucket)
@@ -1701,12 +1758,21 @@ Connected from:
 - threads (dynamodb-table)
   - Settings: `event: thread-changed`, `on: ["changed"]`, `reshape: {"thread":"${new.PK}"}`
 
+Uses values of:
+
+- shared-key (encryption-key): `arn`, to encrypt its data with that key
+
 ### files (s3-bucket)
 
 Connected from:
 
 - ask (lambda)
   - Settings: `folder: people`, `profile: read-only`
+
+Uses values of:
+
+- mail-key (encryption-key): `arn`, to encrypt its data with that key
+- old-mail-key (encryption-key): `arn`, to read what it encrypted with that key before
 
 ### haiku (ai-model)
 
@@ -1723,6 +1789,10 @@ Connects to:
 - worker (lambda)
   - Settings: `message: { type: ThreadChanged }`
 
+Uses values of:
+
+- shared-key (encryption-key): `arn`, to encrypt its data with that key
+
 ### logged-in (browser-tests)
 
 Connects to:
@@ -1732,6 +1802,13 @@ Connects to:
   - Receives: `RDK_LOGIN`
 - site (cdn)
   - Receives: `RDK_SITE_URL`
+
+### mail-key (encryption-key)
+
+Values used by:
+
+- files (s3-bucket): `arn`, to encrypt its data with that key
+- threads (dynamodb-table): `arn`, to encrypt its data with that key
 
 ### mailer (external-api)
 
@@ -1757,6 +1834,12 @@ Connects to:
 
 - tidy (lambda)
 
+### old-mail-key (encryption-key)
+
+Values used by:
+
+- files (s3-bucket): `arn`, to read what it encrypted with that key before
+
 ### people (user-pool)
 
 Connects to:
@@ -1775,6 +1858,14 @@ Connected from:
 
 - ask (lambda)
   - Settings: `profile: search`
+
+### shared-key (encryption-key)
+
+Values used by:
+
+- events (event-bus): `arn`, to encrypt its data with that key
+- jobs (queue): `arn`, to encrypt its data with that key
+- site-files (s3-bucket): `arn`, to encrypt its data with that key
 
 ### sign-ins (alarms)
 
@@ -1807,6 +1898,7 @@ Connected from:
 
 Uses values of:
 
+- shared-key (encryption-key): `arn`, to encrypt its data with that key
 - site (cdn): `arn`, to let that CDN, and no other, read the files
 
 ### smoke (deploy-tests)
@@ -1823,6 +1915,10 @@ Connects to:
 
 - events (event-bus)
   - Settings: `event: thread-changed`, `on: ["changed"]`, `reshape: {"thread":"${new.PK}"}`
+
+Uses values of:
+
+- mail-key (encryption-key): `arn`, to encrypt its data with that key
 
 ### tidy (lambda)
 

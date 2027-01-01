@@ -2,13 +2,16 @@ package generate
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/kind/scheduledtests"
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
@@ -48,6 +51,13 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
   ` + "`annotation.rdk_classification = \"%s\"`" + `, for example.
 `
 
+// keyTagText is one more of those, for a project with encryption keys (DD-84).
+const keyTagText = "- An encryption key has the classifications that it may be used for, with a `+` between them, or `" + policy.AnyClassification + "`.\n"
+
+// ownKeyText is for a project with a classification that needs a key of the project's own.
+const ownKeyText = "\n**All logs and Terraform's state have a key of AWS's,** also those about data that needs `" + policy.EncryptionOwnKey + "`. What your own\n" +
+	"Terraform encrypts, and with which key, rdk cannot see.\n"
+
 // classificationSection says what the project's data classifications are, what has which, and where the project
 // is less strict than rdk. It is empty for a project that has none.
 func classificationSection(classes classification.Table, defs []parse.Definition) string {
@@ -59,7 +69,13 @@ func classificationSection(classes classification.Table, defs []parse.Definition
 	for _, c := range classes.Classes() {
 		b.WriteString(fmt.Sprintf("- %s: %s%s%s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)), sharedFrom(c.Shared, c.File), rulesOf(c)))
 	}
+	if slices.ContainsFunc(classes.Classes(), func(c classification.Class) bool { return c.Encryption == policy.EncryptionOwnKey }) {
+		b.WriteString(ownKeyText)
+	}
 	b.WriteString(fmt.Sprintf(classificationTagText, classes.Classes()[0].Name))
+	if slices.ContainsFunc(defs, func(d parse.Definition) bool { return d.Kind == encryptionkey.Name }) {
+		b.WriteString(keyTagText)
+	}
 	byName := map[string]parse.Definition{}
 	for _, d := range defs {
 		if d.Kind != "config" { // its name is the project's
@@ -117,18 +133,18 @@ func classificationSection(classes classification.Table, defs []parse.Definition
 }
 
 const regionLimitText = `
-These functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
+These functions and step functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
 their own. Their role denies the rest, also where code asks for it by mistake. It lets a few services through, wherever
 they are: the models that a function connects to, which are checked by themselves, and AWS's global services, which count
 as ` + "`us-east-1`" + ` and are no place for data. Calls to the open internet are not stopped.
 
 `
 
-// regionLimits is a line for each function that has such a limit.
+// regionLimits is a line for each function and step function that has such a limit.
 func regionLimits(classes classification.Table) string {
 	out := ""
 	for _, r := range classes.Resources() {
-		if rule, ok := classes.RegionRule(r.Name); ok && (r.Kind == lambda.Name || r.Kind == scheduledtests.Name) {
+		if rule, ok := classes.RegionRule(r.Name); ok && (r.Kind == lambda.Name || r.Kind == scheduledtests.Name || r.Kind == stepfunction.Name) {
 			allowed := "only its own"
 			if regions := lambda.RegionsIn(rule); len(regions) > 0 {
 				allowed = codeSpans(regions)

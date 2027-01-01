@@ -213,7 +213,7 @@ func (Kind) RegionInputs(_ map[string]any, rule schema.RegionRule) map[string]an
 
 // DataHandled says that the function is in the environment's Region. What it calls is for its role: see RegionInputs.
 func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLSNoWayIn,
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLSNoWayIn, AtRest: schema.AtRestNothing,
 		Logs: []schema.DataLog{{Name: "the tests' log", Days: logDays}}}
 }
 

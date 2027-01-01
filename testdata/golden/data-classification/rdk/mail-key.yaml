@@ -1,0 +1,4 @@
+kind: encryption-key
+name: mail-key
+description: For everything that holds mail
+allowed_data_classifications: [protected]

@@ -700,13 +700,23 @@ terraform init -lockfile=readonly -reconfigure -backend-config=backend.s3.tfback
   "-backend-config=bucket=$(jq -er --arg e "$env" '.environments[$e].state_bucket' "$deployment")" \
   "-backend-config=region=$(jq -er --arg e "$env" '.environments[$e].region' "$deployment")"
 terraform workspace select -or-create "$env"
-terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
+../pipeline/versions.sh "$env" --publish && terraform apply "-var-file=environments/$env.tfvars.json" "-var-file=$vars"
 ```
+
+`versions.sh` makes the version of a function that an earlier deployment left out, if it stopped
+halfway. It is before the plan, as Terraform has to see the version. Nothing is made otherwise.
 
 When it is done, go back to where you were:
 
 ```sh
 cd -
+```
+
+Then delete the old versions of your functions, as the pipeline does, or leave that to its next
+deployment:
+
+```sh
+"$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh" "$env"
 ```
 
 ## Your Terraform modules

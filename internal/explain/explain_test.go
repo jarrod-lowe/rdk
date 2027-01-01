@@ -57,20 +57,23 @@ memory_mb           384   512   size "large" in rdk/sizes.yaml
 timeout_seconds     10    10    rdk's own default
 log_retention_days  7     365   a default in rdk/sizes.yaml
 alarm.errors        1     1     rdk's own default
-alarm.send          true  true  rdk's own default`},
+alarm.send          true  true  rdk's own default
+versions_kept       10    10    rdk's own default`},
 		"one environment": {"prod", map[string]string{"api.yaml": function + "size_policy: large\n", "sizes.yaml": sizes, "dev.yaml": dev, "prod.yaml": live}, `
 memory_mb           512   size "large" in rdk/sizes.yaml, under prod
 timeout_seconds     10    rdk's own default
 log_retention_days  365   a default in rdk/sizes.yaml, under prod
 alarm.errors        1     rdk's own default
-alarm.send          true  rdk's own default`},
+alarm.send          true  rdk's own default
+versions_kept       10    rdk's own default`},
 		"no policy, and a value of its own": {"", map[string]string{"api.yaml": function + "timeout_seconds: 60\n", "dev.yaml": dev}, `
                     dev
 memory_mb           128   rdk's own default
 timeout_seconds     60    from rdk/api.yaml
 log_retention_days  30    rdk's own default
 alarm.errors        1     rdk's own default
-alarm.send          true  rdk's own default`},
+alarm.send          true  rdk's own default
+versions_kept       10    rdk's own default`},
 		"other sources, and a longer name": {"", map[string]string{"api.yaml": function, "a.yaml": strings.Replace(strings.Replace(house, "{ default: 7, prod: 365 }", "{ prod: 365 }", 1), "house", "a", 1),
 			"dev.yaml": dev, "test.yaml": strings.Replace(dev, "name: dev", "name: test", 1), "prod.yaml": prod}, `
                     dev      test     prod-eu
@@ -79,7 +82,8 @@ timeout_seconds     10       10       10       rdk's own default
 log_retention_days  30       30       365      dev, test: rdk's own default
                                                prod-eu: a default in rdk/a.yaml
 alarm.errors        1        1        1        rdk's own default
-alarm.send          true     true     true     rdk's own default`},
+alarm.send          true     true     true     rdk's own default
+versions_kept       10       10       10       rdk's own default`},
 		"environments by type, and then by name": {"", map[string]string{"api.yaml": function,
 			"a.yaml": strings.Replace(prod, "prod-eu", "a-live", 1), "b.yaml": prod, "c.yaml": strings.ReplaceAll(dev, "dev", "stage"),
 			"d.yaml": strings.Replace(dev, "name: dev", "name: z", 1), "e.yaml": strings.Replace(dev, "name: dev", "name: test", 1)}, `
@@ -88,7 +92,8 @@ memory_mb           128      128      128      128      128      rdk's own defau
 timeout_seconds     10       10       10       10       10       rdk's own default
 log_retention_days  30       30       30       30       30       rdk's own default
 alarm.errors        1        1        1        1        1        rdk's own default
-alarm.send          true     true     true     true     true     rdk's own default`},
+alarm.send          true     true     true     true     true     rdk's own default
+versions_kept       10       10       10       10       10       rdk's own default`},
 		"no environments": {"", map[string]string{"api.yaml": function, "house.yaml": house}, `
                     dev    stage  prod
 memory_mb           128    128    128    rdk's own default
@@ -96,6 +101,7 @@ timeout_seconds     10     10     10     rdk's own default
 log_retention_days  7      7      365    a default in rdk/house.yaml
 alarm.errors        1      1      1      rdk's own default
 alarm.send          true   true   true   rdk's own default
+versions_kept       10     10     10     rdk's own default
 
 there are no environments yet, so the columns are the types of environment`},
 		// rdk's own default never takes the place of a size (DD-29).
@@ -107,6 +113,7 @@ timeout_seconds     10     10     10     rdk's own default
 log_retention_days  30     30     30     rdk's own default
 alarm.errors        1      1      1      rdk's own default
 alarm.send          true   true   true   rdk's own default
+versions_kept       10     10     10     rdk's own default
 
 memory_mb has no value for stage and prod: rdk apply will refuse such an environment
 there are no environments yet, so the columns are the types of environment`},
@@ -118,6 +125,7 @@ timeout_seconds       10       10       rdk's own default
 log_retention_days    30       30       rdk's own default
 alarm.errors          1        1        rdk's own default
 alarm.send            true     true     rdk's own default
+versions_kept         10       10       rdk's own default
 variables.EMPTY       ""       "none"   from rdk/api.yaml
 variables.GREETING    Kia ora  Kia ora  from rdk/api.yaml
 variables.LOG_BODIES  false    false    from rdk/api.yaml
@@ -128,6 +136,7 @@ timeout_seconds      10    rdk's own default
 log_retention_days   30    rdk's own default
 alarm.errors         1     rdk's own default
 alarm.send           true  rdk's own default
+versions_kept        10    rdk's own default
 variables.PAGE_SIZE  200   from rdk/api.yaml`},
 		"no environments, and a variable without some types": {"", map[string]string{"api.yaml": function + "variables: { PAGE_SIZE: { prod: 200 } }\n"}, `
                      dev    stage  prod
@@ -136,6 +145,7 @@ timeout_seconds      10     10     10     rdk's own default
 log_retention_days   30     30     30     rdk's own default
 alarm.errors         1      1      1      rdk's own default
 alarm.send           true   true   true   rdk's own default
+versions_kept        10     10     10     rdk's own default
 variables.PAGE_SIZE  none   none   200    from rdk/api.yaml
 
 variables.PAGE_SIZE has no value for dev and stage: rdk apply will refuse such an environment
@@ -230,7 +240,7 @@ func TestABucketsRecords(t *testing.T) {
 // A script gets all that the table says, and what each value is in place of.
 func TestRecords(t *testing.T) {
 	files := map[string]string{"api.yaml": function + "log_retention_days: 14\n", "house.yaml": house, "dev.yaml": dev, "prod.yaml": prod}
-	for env, want := range map[string]int{"": 10, "prod-eu": 5} {
+	for env, want := range map[string]int{"": 12, "prod-eu": 6} {
 		got, _, err := resource(t, "api", env, files)
 		if err != nil {
 			t.Fatal(err)
@@ -238,7 +248,7 @@ func TestRecords(t *testing.T) {
 		if len(got.Records) != want {
 			t.Fatalf("%d records for %q, want %d", len(got.Records), env, want)
 		}
-		last := got.Records[want*3/5-1] // the alarm's two settings are after it
+		last := got.Records[want/2-1] // the alarm's two settings are after it, and how many versions are kept
 		if want := "log_retention_days is 14 in prod-eu: from rdk/api.yaml, in place of 365 (a default in rdk/house.yaml, under prod) and 30 (rdk's own default)"; last.Summary != want {
 			t.Errorf("got  %s\nwant %s", last.Summary, want)
 		}
@@ -526,6 +536,7 @@ func TestAClassificationIsExplained(t *testing.T) {
 	}{
 		"in the table": {"api", map[string]string{"api.yaml": function + "data_classification: protected\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
 alarm.send           true       rdk's own default
+versions_kept        10         rdk's own default
 data_classification  protected  from rdk/api.yaml`},
 		"the only row": {"key", map[string]string{"key.yaml": bucket + "data_classification: internal\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
 data_classification  internal  from rdk/key.yaml`},
@@ -617,6 +628,7 @@ log_retention_days  3        365      dev: a default in rdk/own.yaml
                                       prod-eu: a default in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml
 alarm.errors        1        1        rdk's own default
 alarm.send          true     true     rdk's own default
+versions_kept       10       10       rdk's own default
 
 log_retention_days is in place of 7 in dev: a default in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml`
 	if diff := cmp.Diff(strings.TrimPrefix(want, "\n"), got.Text.Summary); diff != "" {
@@ -628,6 +640,66 @@ log_retention_days is in place of 7 in dev: a default in house-rules/shared v1.2
 			{diag.Int("value", 30)}})}
 	if attrs := got.Records[4].Attrs; !reflect.DeepEqual(attrs, last) {
 		t.Errorf("got %+v, want %+v", attrs, last)
+	}
+}
+
+// Where alarms go is in a deployment file or a policy, and what it is in place of shows too (DD-85).
+func TestWhereTheAlarmsOfAResourceGo(t *testing.T) {
+	const (
+		places = "kind: policy/alarms\nname: ours\ndescription: d\nplaces:\n  on-call: { topic: { default: on-call, dev: noise }, account: { default: \"555555555555\" } }\n"
+		chosen = places + "defaults: { place: { default: on-call } }\n"
+		topic  = ", alarm_topic: \"arn:aws:sns:eu-west-1:333333333333:mine\""
+		file   = "deployments/github.com/acme/app.yaml"
+		at     = "rdk-fetched/house-rules/alarms.yaml"
+	)
+	deployed := func(dev string) string {
+		return "github: { repository_id: \"1\", owner_id: \"2\" }\naws: { accounts: { a: \"111111111111\" } }\nenvironments:\n  dev: { region: eu-west-1" + dev + " }\n  prod-eu: { region: eu-west-1 }\n"
+	}
+	for name, tt := range map[string]struct {
+		files map[string]string
+		want  string // from alarm.topic on
+	}{
+		"nobody has said": {nil, ""},
+		"a policy": {map[string]string{"ours.yaml": chosen, file: deployed("")}, `
+alarm.topic         noise in 555555555555    on-call in 555555555555  place "on-call" in rdk/ours.yaml, by a default`},
+		"a deployment file, in place of a shared policy": {map[string]string{at: chosen, file: deployed(topic),
+			"house-rules.yaml": "kind: external-policies\nname: house-rules\ndescription: d\nrepository: https://github.com/acme/rules\nversion: v1.2.0\n"}, `
+alarm.topic         mine in 333333333333     on-call in 555555555555  dev: from rdk/` + file + `
+                                                                      prod-eu: place "on-call" in house-rules/ours v1.2.0 at ` + at + `, by a default
+
+alarm.topic is in place of noise in 555555555555 in dev: place "on-call" in house-rules/ours v1.2.0 at ` + at + `, by a default`},
+		"only one environment": {map[string]string{file: deployed(topic)}, `
+alarm.topic         mine in 333333333333  none                  from rdk/` + file + `
+
+alarm.topic has no value for prod-eu: rdk apply will refuse such an environment`},
+		"no messages": {map[string]string{"ours.yaml": chosen + "send: { default: true, dev: false }\n", file: deployed(topic)}, `
+alarm.topic         -                        on-call in 555555555555  dev: not used while alarm.send is false
+                                                                      prod-eu: place "on-call" in rdk/ours.yaml, by a default`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"config.yaml": config, "dev.yaml": dev, "prod.yaml": prod, "api.yaml": function}
+			maps.Copy(files, tt.files)
+			m := repofs.NewMem()
+			for p, text := range files {
+				if p == at {
+					m.Files()[at] = []byte(text)
+					m.Files()["rdk-fetched/house-rules/record.json"] = sharedpolicies.NewRecord(externalpolicies.Source{URL: "https://github.com/acme/rules", Version: "v1.2.0"}, "c", map[string][]byte{"alarms.yaml": []byte(text)}).Bytes()
+					continue
+				}
+				m.Files()["rdk/"+p] = []byte(text)
+			}
+			got, _, err := Resource(m, "rdk", "api", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, text, _ := strings.Cut(got.Text.Summary, "\nalarm.topic ")
+			if text != "" {
+				text = "\nalarm.topic " + text
+			}
+			if diff := cmp.Diff(tt.want, text); diff != "" {
+				t.Error(diff)
+			}
+		})
 	}
 }
 

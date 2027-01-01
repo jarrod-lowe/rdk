@@ -22,3 +22,9 @@ variable "deletion_protection" {
   nullable    = false
   description = "Whether the apply role is refused when it deletes the bus."
 }
+
+variable "encryption_key" {
+  type        = object({ arn = string })
+  default     = null
+  description = "The KMS key that encrypts the events. Without one it is a key of AWS's."
+}

@@ -145,9 +145,94 @@ func TestAWaitCanNameAnyPartition(t *testing.T) {
 	}
 }
 
+// A step can use something of AWS itself: what the definition connects to, or something that rdk does not manage.
+func TestStepsThatCallNoFunction(t *testing.T) {
+	m, wrong := Parse([]byte(`StartAt: Put
+States:
+  Put:
+    Type: Task
+    x-rdk-connection: main
+    Resource: arn:aws-cn:states:::dynamodb:putItem
+    Arguments:
+      Item: { id: { S: "{% $states.input.id %}" } }
+      TableName: mine
+    Next: ask someone
+  ask someone:
+    Type: Task
+    x-rdk-connection: questions
+    x-rdk-output: Answer
+    Resource: arn:aws:states:::sqs:sendMessage.waitForTaskToken
+    TimeoutSeconds: 60
+    Retry: [{ ErrorEquals: [States.ALL], MaxAttempts: 1 }]
+    Arguments: { MessageBody: { token: "{% $states.context.Task.Token %}" } }
+    Next: Job
+  Job: { Type: Task, Resource: "arn:aws:states:::glue:startJobRun.sync", Arguments: "{% $states.input %}", Next: Theirs }
+  Theirs: { Type: Task, Resource: "arn:aws:states:::lambda:invoke", Arguments: { FunctionName: theirs }, End: true }
+`), "steps.yaml", "a", false)
+	if len(wrong) > 0 || len(m.Calls) != 0 || len(m.Directs) != 4 {
+		t.Fatalf("%+v, %+v", m, wrong)
+	}
+	type brief struct {
+		Step, Method, Connection, Action, Output string
+		Waits, Syncs, OwnRetry                   bool
+		Line                                     int
+		Field, Resource                          string
+	}
+	for i, want := range []brief{
+		{"Put", "", "main", "dynamodb:putItem", "", false, false, false, 5, "States.Put.x-rdk-connection", "States.Put.Resource"},
+		{"ask someone", "AskSomeone", "questions", "sqs:sendMessage", "Answer", true, false, true, 13, "States.ask someone.x-rdk-connection", "States.ask someone.Resource"},
+		{"Job", "", "", "glue:startJobRun", "", false, true, false, 20, "States.Job.Resource", "States.Job.Resource"},
+		{"Theirs", "", "", "lambda:invoke", "", false, false, false, 21, "States.Theirs.Resource", "States.Theirs.Resource"},
+	} {
+		d := m.Directs[i]
+		if got := (brief{d.Step, d.Method, d.Connection, d.Action, d.Output, d.Waits, d.Syncs, d.OwnRetry, d.At.Line, d.At.Field, d.Resource.Field}); got != want {
+			t.Errorf("got  %+v\nwant %+v", got, want)
+		}
+	}
+	if a, there := m.Directs[0].Argument("TableName"); !there || a != (Argument{Text: "mine", Fixed: true, Spot: Spot{9, "States.Put.Arguments.TableName"}}) {
+		t.Errorf("%+v", a)
+	}
+	if a, there := m.Directs[0].Argument("Item"); !there || a.Fixed {
+		t.Errorf("%+v", a)
+	}
+	if _, there := m.Directs[0].Argument("Key"); there || m.Directs[0].Whole || !m.Directs[2].Whole {
+		t.Error("what the arguments are is read wrongly")
+	}
+	states := m.Definition["States"].(map[string]any)
+	if got, want := states["Put"], map[string]any{
+		"Type": "Task", "Resource": Integration("dynamodb:putItem"), "Next": "ask someone", "Retry": DirectRetries{"dynamodb:putItem", false},
+		"Arguments": Arguments{"Put", map[string]any{"Item": map[string]any{"id": map[string]any{"S": "{% $states.input.id %}"}}, "TableName": "mine"}},
+	}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+	if s := states["ask someone"].(map[string]any); s["Resource"] != Integration("sqs:sendMessage.waitForTaskToken") || reflect.TypeOf(s["Retry"]) != reflect.TypeFor[[]any]() {
+		t.Errorf("%v", s)
+	}
+	if s := states["Job"].(map[string]any); s["Resource"] != Integration("glue:startJobRun.sync") || s["Retry"] != (DirectRetries{"glue:startJobRun", true}) {
+		t.Errorf("%v", s)
+	}
+}
+
+// Such a step can be in AWS's older language too, where the token and an expression are written otherwise.
+func TestAStepThatCallsNoFunctionInJSONPath(t *testing.T) {
+	m, wrong := Parse([]byte(`{"QueryLanguage": "JSONPath", "StartAt": "A", "States": {
+"A": {"Type": "Task", "x-rdk-connection": "q", "x-rdk-output": "Answer", "Resource": "arn:aws:states:::sqs:sendMessage.waitForTaskToken", "TimeoutSeconds": 60,
+"Parameters": {"MessageBody": {"token.$": "$$.Task.Token"}, "QueueUrl.$": "$.url"}, "End": true}}}`), "steps.json", "a", false)
+	if len(wrong) > 0 || len(m.Directs) != 1 {
+		t.Fatalf("%+v, %+v", m, wrong)
+	}
+	if a, there := m.Directs[0].Argument("QueueUrl"); !there || a.Fixed || a.Field != `States.A.Parameters["QueueUrl.$"]` {
+		t.Errorf("%+v", a)
+	}
+	if _, is := m.Definition["States"].(map[string]any)["A"].(map[string]any)["Parameters"].(Arguments); !is {
+		t.Errorf("%v", m.Definition)
+	}
+}
+
 func TestWhatIsWrongWithSteps(t *testing.T) {
 	const call = "x-rdk-function: f, x-rdk-input: In, x-rdk-output: Out"
 	one := func(step string) string { return "StartAt: A\nStates:\n  A: { " + step + " }\n" }
+	const put, sendWait, token = "arn:aws:states:::dynamodb:putItem", "arn:aws:states:::sqs:sendMessage.waitForTaskToken", `"{% $states.context.Task.Token %}"`
 	task := func(more string) string { return one("Type: Task, " + call + ", End: true" + more) }
 	for _, tt := range []struct {
 		name, steps string
@@ -194,8 +279,22 @@ func TestWhatIsWrongWithSteps(t *testing.T) {
 		{"jobs of their own", "StartAt: A\nStates:\n  A:\n    Type: Map\n    End: true\n    ItemProcessor:\n      ProcessorConfig: { Mode: DISTRIBUTED }\n      StartAt: B\n      States:\n        B: { Type: Succeed }", RuleNotYet, 7, "States.A.ItemProcessor.ProcessorConfig.Mode", "job of its own"},
 		{"a field for those", "StartAt: A\nStates:\n  A:\n    Type: Map\n    End: true\n    Label: x\n    ItemProcessor:\n      StartAt: B\n      States:\n        B: { Type: Succeed }", RuleNotYet, 6, "States.A.Label", "job of its own"},
 		{"nothing to do", one("Type: Task, End: true"), RuleFunction, 3, "States.A", "does not say what it does"},
-		{"another connection", one("Type: Task, x-rdk-connection: main, Resource: arn:aws:states:::dynamodb:putItem, End: true"), RuleNotYet, 3, "States.A.x-rdk-connection", "directly yet"},
-		{"another service", one("Type: Task, Resource: arn:aws:states:::sns:publish, End: true"), RuleNotYet, 3, "States.A.Resource", "directly yet"},
+		{"a connection without a resource", one("Type: Task, x-rdk-connection: main, End: true"), RuleAction, 3, "States.A.Resource", "does not say what it does with"},
+		{"a connection that is no name", one("Type: Task, x-rdk-connection: 3, Resource: " + put + ", End: true"), RuleConnection, 3, "States.A.x-rdk-connection", "name"},
+		{"a connection and a function", task(", x-rdk-connection: main"), RuleConnection, 3, "States.A.x-rdk-connection", "both"},
+		{"a connection elsewhere", one("Type: Pass, x-rdk-connection: main, End: true"), RuleFunction, 3, "States.A.x-rdk-connection", "no meaning"},
+		{"a resource that is none", one("Type: Task, Resource: arn:aws:sns:us-east-1:123456789012:x, End: true"), RuleAction, 3, "States.A.Resource", "is not something"},
+		{"an activity", one("Type: Task, Resource: arn:aws:states:us-east-1:123456789012:activity:x, End: true"), RuleAction, 3, "States.A.Resource", "is not something"},
+		{"a secret", one("Type: Task, Resource: arn:aws:states:::aws-sdk:secretsmanager:getSecretValue, End: true"), RuleSecret, 3, "States.A.Resource", "secret"},
+		{"a web address", one("Type: Task, Resource: arn:aws:states:::http:invoke, End: true"), RuleSecret, 3, "States.A.Resource", "secret"},
+		{"the end of a connection's job", one("Type: Task, x-rdk-connection: main, Resource: arn:aws:states:::states:startExecution.sync:2, End: true"), RuleNotYet, 3, "States.A.Resource", "the end"},
+		{"a function outside rdk without its name", one("Type: Task, Resource: arn:aws:states:::lambda:invoke, End: true, Arguments: { Payload: {} }"), RuleFunction, 3, "States.A.Resource", "x-rdk-function"},
+		{"an input's type without a function", one("Type: Task, x-rdk-connection: main, x-rdk-input: In, Resource: " + put + ", End: true"), RuleFunction, 3, "States.A.x-rdk-input", "calls a function"},
+		{"an answer's type without a wait", one("Type: Task, x-rdk-connection: main, x-rdk-output: Out, Resource: " + put + ", End: true"), RuleFunction, 3, "States.A.x-rdk-output", "waits for an answer"},
+		{"a wait without the answer's type", one("Type: Task, x-rdk-connection: q, Resource: " + sendWait + ", TimeoutSeconds: 60, Arguments: { MessageBody: " + token + " }, End: true"), RuleWait, 3, "States.A.x-rdk-output", "type of the answer"},
+		{"a wait without a token", one("Type: Task, x-rdk-connection: q, Resource: " + sendWait + ", TimeoutSeconds: 60, x-rdk-output: Out, Arguments: { MessageBody: x }, End: true"), RuleWait, 3, "States.A.Arguments", "token"},
+		{"a wait without a limit", one("Type: Task, x-rdk-connection: q, Resource: " + sendWait + ", x-rdk-output: Out, Arguments: { MessageBody: " + token + " }, End: true"), RuleWait, 3, "States.A.TimeoutSeconds", "no limit"},
+		{"a wait whose name is no method", "StartAt: 1st\nStates:\n  1st: { Type: Task, x-rdk-connection: q, Resource: " + sendWait + ", TimeoutSeconds: 60, x-rdk-output: Out, Arguments: { MessageBody: " + token + " }, End: true }", RuleWait, 3, "States.1st", "method"},
 		{"a function by its ARN", one("Type: Task, Resource: arn:aws:lambda:us-east-1:123456789012:function:x, End: true"), RuleFunction, 3, "States.A.Resource", "x-rdk-function"},
 		{"another resource beside a function", task(", Resource: arn:aws:states:::sns:publish"), RuleFunction, 3, "States.A.Resource", "cannot have"},
 		{"no input", one("Type: Task, x-rdk-function: f, x-rdk-output: Out, End: true"), RuleFunction, 3, "States.A.x-rdk-input", "does not say the type"},
@@ -220,8 +319,10 @@ func TestWhatIsWrongWithSteps(t *testing.T) {
 		}
 	}
 	for name, steps := range map[string]string{
-		"a wait for an answer": task(", TimeoutSeconds: 60, Resource: arn:aws:states:::lambda:invoke.waitForTaskToken"),
-		"a wait that is long":  one("Type: Wait, Seconds: 300, End: true"),
+		"a wait for an answer":        task(", TimeoutSeconds: 60, Resource: arn:aws:states:::lambda:invoke.waitForTaskToken"),
+		"a wait for another's answer": one("Type: Task, x-rdk-connection: q, x-rdk-output: Out, Resource: arn:aws:states:::sqs:sendMessage.waitForTaskToken, TimeoutSeconds: 60, Arguments: { MessageBody: '{% $states.context.Task.Token %}' }, End: true"),
+		"a wait for an end":           one("Type: Task, Resource: arn:aws:states:::glue:startJobRun.sync, End: true"),
+		"a wait that is long":         one("Type: Wait, Seconds: 300, End: true"),
 	} {
 		if _, wrong := Parse([]byte(steps), "steps.yaml", "a", true); len(wrong) != 1 || wrong[0].Rule != RuleWait || !strings.Contains(wrong[0].Summary, "express") {
 			t.Errorf("%s in an express job: %+v", name, wrong)

@@ -272,7 +272,7 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 // no setting for that: https://repost.aws/knowledge-center/cloudfront-security-protocols-ciphers. With a name of its own
 // it accepts TLS 1.2 (the module says which), and the other address gives no files, but only leads there.
 func (Kind) DataHandled(_ map[string]any, in schema.DataIn) schema.DataHandled {
-	out := schema.DataHandled{Places: []schema.DataPlace{{Worldwide: "is kept all over the world, as CloudFront has copies near its visitors"}}, OldestTLS: schema.TLS12}
+	out := schema.DataHandled{Places: []schema.DataPlace{{Worldwide: "is kept all over the world, as CloudFront has copies near its visitors"}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing}
 	if !in.OwnName {
 		out.OldestTLS = schema.TLS10
 		out.TLSHint = "give it a domain name there, with a connection to a dns-zone: it then accepts TLS 1.2 or newer. CloudFront's own address has no setting for it"

@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// fakeLambda keeps one function's policy, as Lambda's API does, in memory.
+// fakeLambda keeps one function's policy and that of its alias, as Lambda's API does, in memory.
 type fakeLambda struct {
 	mu         sync.Mutex
 	statements map[string]map[string]any
@@ -43,6 +43,7 @@ func (f *fakeLambda) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	at := strings.Index(r.URL.Path, "/policy")
+	resource := strings.TrimSuffix(permissionFunction+":"+r.URL.Query().Get("Qualifier"), ":")
 	switch {
 	case at >= 0 && r.Method == http.MethodPost:
 		var in map[string]string
@@ -67,7 +68,7 @@ func (f *fakeLambda) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if account := in["SourceAccount"]; account != "" {
 			condition["StringEquals"] = map[string]string{"AWS:SourceAccount": account}
 		}
-		s := map[string]any{"Sid": in["StatementId"], "Effect": "Allow", "Action": in["Action"], "Resource": permissionFunction,
+		s := map[string]any{"Sid": in["StatementId"], "Effect": "Allow", "Action": in["Action"], "Resource": resource,
 			"Principal": map[string]string{"Service": in["Principal"]}, "Condition": condition}
 		f.statements[in["StatementId"]] = s
 		f.added++
@@ -78,7 +79,9 @@ func (f *fakeLambda) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case at >= 0 && r.Method == http.MethodGet && len(f.statements) > 0:
 		var all []any
 		for _, s := range f.statements {
-			all = append(all, s)
+			if s["Resource"] == resource {
+				all = append(all, s)
+			}
 		}
 		text, _ := json.Marshal(map[string]any{"Version": "2012-10-17", "Statement": all})
 		_ = json.NewEncoder(w).Encode(map[string]string{"Policy": string(text), "RevisionId": "1"})
@@ -127,7 +130,7 @@ resource "terraform_data" "source" {
 module "permission" {
   source       = "./permission"
   consumer       = "cron"
-  function_arn   = "` + permissionFunction + `"
+  function_arn   = "` + permissionFunction + `:live"
   service        = var.service
   source_account = var.account
   source_arn     = terraform_data.source.output == "null" ? null : terraform_data.source.output
@@ -174,7 +177,7 @@ func TestABadSourceIsRefusedAndCanStillBeDestroyed(t *testing.T) {
 				if out, err := run("apply", good); err != nil {
 					t.Fatalf("apply: %v\n%s", err, out)
 				}
-				if want = 1; api.seen().added != 1 {
+				if want = 2; api.seen().added != 2 { // one for live, and one for the function
 					t.Fatalf("a good source made %d permissions", api.seen().added)
 				}
 			}
@@ -244,12 +247,12 @@ func TestAPermissionCanBeReplacedByANewOneFirst(t *testing.T) {
 	} {
 		vars = change
 		run("apply", "-auto-approve")
-		if api.seen().added != i+1 || len(api.seen().statements) != 1 {
+		if api.seen().added != 2*(i+1) || len(api.seen().statements) != 2 {
 			t.Fatalf("after %v: %d permissions were made, and there are now %v", change, api.seen().added, api.seen().statements)
 		}
 	}
-	if api.seen().most != 2 {
-		t.Errorf("there were at most %d permissions at one time, want 2: the old one was destroyed first, so this test shows nothing", api.seen().most)
+	if api.seen().most != 4 {
+		t.Errorf("there were at most %d permissions at one time, want 4: the old one was destroyed first, so this test shows nothing", api.seen().most)
 	}
 	// Nothing changed, so nothing is replaced.
 	run("plan", "-detailed-exitcode")

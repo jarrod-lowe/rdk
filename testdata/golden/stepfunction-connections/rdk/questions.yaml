@@ -1,0 +1,5 @@
+kind: queue
+name: questions
+description: What someone has to answer
+connections:
+  desk: [{ message: { type: Question } }]

@@ -63,6 +63,28 @@ aws sns confirm-subscription --region <region> --topic-arn <topic> --token <toke
 
 `
 
+// placesText says where a policy sends the alarms of each environment (DD-85). It is empty if none does. What a
+// deployment file says instead is not here, as the README is the same for every deployment.
+func placesText(envs []naming.Environment, given settings.Table) string {
+	var lines string
+	for _, e := range envs {
+		places := given.AlarmPlaces(e.Type)
+		if len(places) == 0 || !given.AlarmsSend(e.Type) {
+			continue
+		}
+		p := places[0]
+		account := "the environment's own account"
+		if p.Account != "" {
+			account = "the account " + codeSpan(p.Account)
+		}
+		lines += fmt.Sprintf("- %s: the topic %s in %s (%s)\n", codeSpan(e.Name), codeSpan(p.Topic), account, entryText(p.Source))
+	}
+	if lines == "" {
+		return ""
+	}
+	return "\nWhere they go, by policy. An " + "`alarm_topic`" + " in the deployment file comes before this, and " + "`rdk explain`" + " then shows both:\n\n" + lines
+}
+
 // alarmsSection says which alarms there are, when they go off, and how to get what they send. It
 // is empty for a project that has none.
 func alarmsSection(defs []parse.Definition, envs []naming.Environment, given settings.Table) string {
@@ -89,7 +111,7 @@ func alarmsSection(defs []parse.Definition, envs []naming.Environment, given set
 	if send == "" {
 		return ""
 	}
-	out := alarmsText + send
+	out := alarmsText + send + placesText(envs, given)
 	if limits != "" {
 		out += "\nWhen each goes off:\n\n" + limits
 	}

@@ -7,15 +7,16 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "4723f1700e62f7a5061a83c71aa22c6ce64e40d2b8c3afc02c43b3880ad4fcb4",
-      "roles_version": 40,
+      "roles_template_sha256": "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512",
+      "roles_version": 41,
       "plan_role": "demo-dev-rdk-plan",
       "apply_role": "demo-dev-rdk-apply",
       "role_path": "/rdk/demo/dev/",
       "role_boundary": "demo-dev-rdk-boundary",
       "parameter_path": "/demo/dev/",
       "published_path": "/published/dev/",
-      "project_published_path": "/published/dev/demo/"
+      "project_published_path": "/published/dev/demo/",
+      "versions_kept": 10
     },
     {
       "name": "prod-eu",
@@ -23,15 +24,16 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod-eu/terraform.tfstate",
       "stack": "demo-prod-eu-rdk-bootstrap",
-      "roles_template_sha256": "4723f1700e62f7a5061a83c71aa22c6ce64e40d2b8c3afc02c43b3880ad4fcb4",
-      "roles_version": 40,
+      "roles_template_sha256": "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512",
+      "roles_version": 41,
       "plan_role": "demo-prod-eu-rdk-plan",
       "apply_role": "demo-prod-eu-rdk-apply",
       "role_path": "/rdk/demo/prod-eu/",
       "role_boundary": "demo-prod-eu-rdk-boundary",
       "parameter_path": "/demo/prod-eu/",
       "published_path": "/published/prod-eu/",
-      "project_published_path": "/published/prod-eu/demo/"
+      "project_published_path": "/published/prod-eu/demo/",
+      "versions_kept": 10
     },
     {
       "name": "prod-us",
@@ -39,15 +41,16 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod-us/terraform.tfstate",
       "stack": "demo-prod-us-rdk-bootstrap",
-      "roles_template_sha256": "4723f1700e62f7a5061a83c71aa22c6ce64e40d2b8c3afc02c43b3880ad4fcb4",
-      "roles_version": 40,
+      "roles_template_sha256": "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512",
+      "roles_version": 41,
       "plan_role": "demo-prod-us-rdk-plan",
       "apply_role": "demo-prod-us-rdk-apply",
       "role_path": "/rdk/demo/prod-us/",
       "role_boundary": "demo-prod-us-rdk-boundary",
       "parameter_path": "/demo/prod-us/",
       "published_path": "/published/prod-us/",
-      "project_published_path": "/published/prod-us/demo/"
+      "project_published_path": "/published/prod-us/demo/",
+      "versions_kept": 10
     }
   ],
   "all": [
@@ -61,5 +64,11 @@
   "production": [
     "prod-eu",
     "prod-us"
+  ],
+  "functions": [
+    "labeller",
+    "reporter",
+    "sweeper",
+    "thumbnailer"
   ]
 }

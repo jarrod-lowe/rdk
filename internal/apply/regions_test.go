@@ -60,7 +60,7 @@ func TestApplyWithTheRulesOfAClassification(t *testing.T) {
 		"a place that is no code":  {plain, rules("regions: [Sydney]"), []string{"field-bad-format error" + field + "regions[0]"}, nil},
 		"the word in a list":       {plain, rules("regions: [anywhere]"), []string{"field-bad-format error" + field + "regions[0]"}, nil},
 		"a Region twice":           {plain, rules("regions: [ap-southeast-2, ap-southeast-2]"), []string{"list-duplicate error" + field + "regions[1]"}, nil},
-		"a key of one's own":       {plain, rules("regions: anywhere, encryption: own-key"), []string{"not-supported-yet error" + field + "encryption"}, nil},
+		"a key of one's own":       {plain, rules("regions: anywhere, encryption: own-key"), []string{"encryption-too-weak error files.yaml encryption_key"}, []string{"which needs encryption: own-key (our-data.yaml), and it has a key of AWS's"}},
 		"an old version of TLS":    {plain, rules("regions: anywhere, minimum_tls: \"1.1\""), []string{"field-not-in-choices error" + field + "minimum_tls"}, nil},
 		"a version with no quotes": {plain, rules("regions: anywhere, minimum_tls: 1.2"), []string{"field-not-string error" + field + "minimum_tls"}, nil},
 		"logs for no time":         {plain, rules("regions: anywhere, maximum_log_retention_days: 0"), []string{"int-out-of-range error" + field + "maximum_log_retention_days"}, nil},
@@ -129,18 +129,34 @@ func TestTheRegionsGoToTheModules(t *testing.T) {
 	}
 }
 
-// The limit is one more policy of the function's own role, so it counts there.
+// The limit is one more policy of the definition's own role, so it counts there.
 func TestTheLimitOnRegionsCountsInTheRole(t *testing.T) {
+	t.Run("a function", func(t *testing.T) { limitCounts(t, lambdaYAMLNamed("fn"), nil) })
+	t.Run("a step function", func(t *testing.T) {
+		limitCounts(t, "kind: stepfunction\nname: fn\ndescription: d\nsteps: workflows/fn.yaml\n", map[string]string{"workflows/fn.yaml": `StartAt: One
+States:
+  One: { Type: Task, x-rdk-connection: one, Resource: "arn:aws:states:::dynamodb:getItem", Arguments: { TableName: a, Key: { PK: { S: b } } }, Next: Two }
+  Two: { Type: Task, x-rdk-connection: two, Resource: "arn:aws:states:::dynamodb:getItem", Arguments: { TableName: a, Key: { PK: { S: b } } }, End: true }
+`})
+	})
+}
+
+func limitCounts(t *testing.T, definition string, more map[string]string) {
+	t.Helper()
 	apply := func(actions int, regions string) error {
 		with := func(name string, n int) string {
 			return strings.Replace(manyActions(name, n), "description: d\n", "description: d\ndata_classification: protected\n", 1)
 		}
 		// Two modules with the same actions, which take room once in the boundary and twice in the role.
 		files := map[string]string{"go.mod": goModText, "rdk/one.yaml": with("one", actions), "rdk/two.yaml": with("two", 20),
-			"rdk/fn.yaml":       lambdaYAMLNamed("fn") + "data_classification: protected\nconnections:\n  one: [{ profile: x }]\n  two: [{ profile: x }]\n",
+			"rdk/fn.yaml":       definition + "data_classification: protected\nconnections:\n  one: [{ profile: x }]\n  two: [{ profile: x }]\n",
 			"rdk/our-data.yaml": strings.Replace(theRules, "regions: [ap-southeast-2]", "regions: "+regions, 1), "rdk/dev.yaml": devYAML}
+		maps.Copy(files, more)
 		_, err := Run(repoOf(t, files), "v")
 		return err
+	}
+	if err := apply(1, "anywhere"); err != nil {
+		t.Fatal(err)
 	}
 	most := 0
 	for n := 1; n < 38 && apply(n, "anywhere") == nil; n++ {

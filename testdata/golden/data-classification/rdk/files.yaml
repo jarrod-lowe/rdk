@@ -2,3 +2,5 @@ kind: s3-bucket
 name: files
 description: Attachments
 data_classification: protected
+encryption_key: mail-key
+old_encryption_keys: [old-mail-key]

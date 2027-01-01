@@ -38,7 +38,7 @@ var (
 
 var types = map[string]stateType{
 	"Task": {
-		both: with(handling, map[string]check{"HeartbeatSeconds": secondsOr, "Resource": text, "TimeoutSeconds": secondsOr, functionWord: nil, inputWord: nil, outputWord: nil}),
+		both: with(handling, map[string]check{"HeartbeatSeconds": secondsOr, "Resource": text, "TimeoutSeconds": secondsOr, functionWord: nil, connectionWord: nil, inputWord: nil, outputWord: nil}),
 		data: map[string]check{"Arguments": nil},
 		path: with(resulting, map[string]check{"HeartbeatSecondsPath": path, "TimeoutSecondsPath": path}),
 	},
@@ -448,17 +448,22 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 	if resource.there() {
 		called = resource.node.Text
 	}
-	if p.at(connectionWord).there() {
-		return // reported already
+	if connection := p.at(connectionWord); connection.there() {
+		if function.there() {
+			r.wrong(RuleConnection, connection, fmt.Sprintf("the step %q has both %s and %s", name, functionWord, connectionWord), "a step does one thing: keep the one that is right, and give the other a step of its own")
+			return
+		}
+		r.direct(p, name, language, out)
+		return
 	}
 	if !function.there() {
 		switch {
-		case strings.Contains(called, ":lambda:"):
-			r.wrong(RuleFunction, resource, "a step says which function it calls with "+functionWord, "write "+functionWord+": and the function's name in the definition, and remove the Resource unless the step waits for an answer")
 		case called == "":
-			r.wrong(RuleFunction, p, fmt.Sprintf("the step %q does not say what it does", name), "write "+functionWord+": and the name of a function in the definition's connections")
+			r.wrong(RuleFunction, p, fmt.Sprintf("the step %q does not say what it does", name), "write "+functionWord+": and the name of a function in the definition's connections, or "+connectionWord+" and a Resource")
+		case strings.Contains(called, ":lambda:") && !(ownInvoke.MatchString(called) && namesFunction(p)):
+			r.wrong(RuleFunction, resource, "a step says which function it calls with "+functionWord, "write "+functionWord+": and the function's name in the definition, and remove the Resource unless the step waits for an answer. For a function that rdk does not manage, write arn:aws:states:::"+invoke+" and its FunctionName in Arguments")
 		default:
-			r.wrong(RuleNotYet, resource, "steps cannot use other services of AWS directly yet: only functions", "call a function with "+functionWord+", which does this. rdk's backlog has the rest")
+			r.direct(p, name, language, out)
 		}
 		return
 	}
@@ -481,16 +486,14 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 		switch {
 		case !at.there():
 			r.wrong(RuleFunction, place{p.node, at.path}, fmt.Sprintf("the step %q does not say the type of %s", name, t.about), "write "+t.word+": and the name of a Go type, such as EraseJob. rdk makes the type's file once, and it is yours")
-		case at.node.Kind != openapi.Text || !goType.MatchString(at.node.Text) || at.node.Text == "Handler" || at.node.Text == "New":
-			r.wrong(RuleFunction, at, fmt.Sprintf("%s has to be the name of a Go type of yours", t.word), "begin it with a capital letter, and use only letters and digits, such as EraseJob. Handler and New are taken")
 		default:
-			*t.to = at.node.Text
+			*t.to = r.goType(at)
 		}
 	}
 	if language == jsonpath {
 		r.wrong(RuleNotYet, function, "a step that calls a function has to be in JSONata, as rdk hands its input over in that", "write QueryLanguage: JSONata in this step; the others can stay as they are")
 	}
-	r.waiting(p, c)
+	r.waiting(p, name, c.Waits)
 	r.results(p, c)
 	if len(r.problems) > before {
 		return
@@ -515,14 +518,23 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 	}
 }
 
+// goType is a name of a type of the user's, or "" if it cannot be one.
+func (r *reader) goType(at place) string {
+	if at.node.Kind != openapi.Text || !goType.MatchString(at.node.Text) || at.node.Text == "Handler" || at.node.Text == "New" {
+		r.wrong(RuleFunction, at, at.path[strings.LastIndex(at.path, ".")+1:]+" has to be the name of a Go type of yours", "begin it with a capital letter, and use only letters and digits, such as EraseJob. Handler and New are taken")
+		return ""
+	}
+	return at.node.Text
+}
+
 // waiting checks the limits of a step that waits for an answer, and that nothing else has them wrong.
-func (r *reader) waiting(p place, c Call) {
+func (r *reader) waiting(p place, name string, waits bool) {
 	limit, beat := p.at("TimeoutSeconds"), p.at("HeartbeatSeconds")
-	if c.Waits {
+	if waits {
 		if r.express {
 			r.wrong(RuleWait, p.at("Resource"), "an express job cannot wait for an answer", "use type: standard in the definition, or a step that does not wait")
 		} else if !limit.there() {
-			r.wrong(RuleWait, place{p.node, limit.path}, fmt.Sprintf("the step %q waits for an answer, and has no limit: without one it could wait for a year", c.Step), "write TimeoutSeconds: and how long someone has to answer, such as 1209600 for two weeks")
+			r.wrong(RuleWait, place{p.node, limit.path}, fmt.Sprintf("the step %q waits for an answer, and has no limit: without one it could wait for a year", name), "write TimeoutSeconds: and how long someone has to answer, such as 1209600 for two weeks")
 		}
 	}
 	if l, b := whole(limit.node), whole(beat.node); l > 0 && b >= l {

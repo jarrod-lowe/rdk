@@ -3,12 +3,19 @@ package stepfunction
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/asl"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/queue"
+	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 )
@@ -124,5 +131,121 @@ func TestTheModuleHasTheSameDefaults(t *testing.T) {
 	}
 	if want := "local.express ? " + line(express) + " : " + line(standard); !strings.Contains(string(b), want) {
 		t.Errorf("the module has no %q", want)
+	}
+}
+
+// What the table of actions says of the other kinds is what their connections give. So a profile that changes there
+// cannot leave a wrong hint, or a step that AWS refuses.
+func TestTheActionsAreThoseOfTheKinds(t *testing.T) {
+	capabilities := New().Capabilities()
+	for name, k := range directKinds {
+		target := map[string]interface {
+			Name() string
+			Offer() offer.Offer
+			Effects(string, map[string]any, map[string]any, []string, []offer.Capability) ([]offer.Effect, error)
+		}{
+			tableKind: dynamodbtable.New(), bucketKind: s3bucket.New(), queueKind: queue.New(), vectorKind: vectorbucket.New(), modelKind: aimodel.New(), Name: New(),
+		}[name]
+		if target == nil {
+			if name != apiKind { // its policy needs a document: see internal/apply
+				t.Errorf("%s is not tested", name)
+			}
+			continue
+		}
+		if target.Name() != name {
+			t.Errorf("%s is called %s", name, target.Name())
+		}
+		profiles := []string{""}
+		for _, f := range target.Offer().Settings {
+			if f.Name == profileSetting {
+				profiles = f.Choices
+			}
+		}
+		for _, profile := range profiles {
+			effects, err := target.Effects("x", map[string]any{"type": standard, "model": "amazon.nova-lite-v1:0"}, map[string]any{profileSetting: profile}, []string{"demo-dev-x"}, capabilities)
+			if err != nil {
+				t.Errorf("%s, %s: %v", name, profile, err)
+				continue
+			}
+			var actions, values []string
+			for _, e := range effects {
+				if p, ok := e.Policy(); ok {
+					actions = append(actions, p.Actions...)
+				}
+				if d, ok := e.Document(); ok {
+					actions = append(actions, d.Actions...)
+				}
+				if p, ok := e.Pair(); ok {
+					values = append(values, p.Key)
+				}
+			}
+			for resource, u := range k.uses {
+				if want := len(u.profiles) == 0 || slices.Contains(u.profiles, profile); slices.Contains(actions, u.action) != want {
+					t.Errorf("%s: that the profile %q is for %s is %v here, and its policy has %v", name, profile, resource, want, actions)
+				}
+			}
+			for _, f := range k.fill {
+				if f.value != "" && !slices.Contains(values, f.value) && profile != profileAnswer {
+					t.Errorf("%s, %s gives %v, and not %s", name, profile, values, f.value)
+				}
+			}
+		}
+	}
+}
+
+func TestTheActionOfAResource(t *testing.T) {
+	for resource, want := range map[string]string{"sns:publish": "sns:Publish", "aws-sdk:bedrockruntime:converse": "bedrock:InvokeModel", "aws-sdk:sfn:describeExecution": "states:DescribeExecution", "apigateway:invoke": "execute-api:Invoke"} {
+		if got := actionOf(resource); got != want {
+			t.Errorf("%s: %s", resource, got)
+		}
+	}
+}
+
+// rdk explain shows the waits too, and it does not read the steps.
+func TestTheWaitsOfStepsThatAreNotRead(t *testing.T) {
+	attrs := New().WithConnections(map[string]any{"type": standard}, []emit.Connected{{Target: "notes", Kind: tableKind}})
+	if uses := New().EntryUses(attrs); len(uses) != 1 || strings.Join(uses[0].To, "/") != "retries/direct_steps" {
+		t.Errorf("%+v", uses)
+	}
+}
+
+func TestHowAStepWithoutAFunctionTriesAgain(t *testing.T) {
+	text := func(action string, waits, express bool) string {
+		var out []string
+		for _, e := range directRetries(asl.DirectRetries{Action: action, Waits: waits}, express) {
+			entry, ok := e.(map[string]any)
+			if !ok {
+				out = append(out, fmt.Sprint(e))
+				continue
+			}
+			errors := entry["ErrorEquals"].([]any)
+			out = append(out, fmt.Sprintf("%v %d/%v %v", errors[0], len(errors), entry["MaxAttempts"], entry["IntervalSeconds"]))
+		}
+		return strings.Join(out, ", ")
+	}
+	for _, tt := range []struct {
+		action         string
+		waits, express bool
+		want           string
+	}{
+		{"dynamodb:putItem", false, false, "DynamoDB.ConditionalCheckFailedException 2/0 <nil>, DynamoDB.ProvisionedThroughputExceededException 8/6 2, @rdk-retry@direct_steps@"},
+		{"aws-sdk:dynamodb:query", false, true, "DynamoDb.ConditionalCheckFailedException 2/0 <nil>, DynamoDb.ProvisionedThroughputExceededException 8/3 1, @rdk-retry@direct_steps@"},
+		// S3's "there already" has the same name as what S3 has for a moment, so it is tried again, and only soon.
+		{"aws-sdk:s3:putObject", false, false, "S3.S3Exception 7/6 2, @rdk-retry@direct_steps@"},
+		{"sqs:sendMessage", true, false, "States.HeartbeatTimeout 2/0 <nil>, SQS.InternalServerErrorException 6/6 2, @rdk-retry@direct_steps@"},
+		{"apigateway:invoke", false, false, "ApiGateway.400 9/0 <nil>, ApiGateway.429 10/6 2, @rdk-retry@direct_steps@"},
+		{"glue:startJobRun", true, false, "States.HeartbeatTimeout 2/0 <nil>, @rdk-retry@direct_steps@"},
+		{"sns:publish", false, false, "@rdk-retry@direct_steps@"},
+	} {
+		if got := text(tt.action, tt.waits, tt.express); got != tt.want {
+			t.Errorf("%s: %s", tt.action, got)
+		}
+	}
+	for name, k := range directKinds {
+		for action := range k.uses {
+			if errorsOf[action[:strings.LastIndex(action, ":")]].prefix == "" {
+				t.Errorf("%s: no errors are known for %s", name, action)
+			}
+		}
 	}
 }

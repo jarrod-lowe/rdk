@@ -1,7 +1,7 @@
 # The stepfunction kind
 
-**Status:** approved on 1 January 2027 (DD-80). **Part 1 is built**, and has not been in AWS yet. Parts 2 and 3 are not built, and are
-B53 and B54 in the [backlog](../../backlog.md): what this document says of them is marked. It
+**Status:** approved on 1 January 2027 (DD-80). **Parts 1 and 2 are built, and their live tests in AWS passed** on the same day. Part 3 is not built, and is
+B54 in the [backlog](../../backlog.md): what this document says of it is marked. It
 builds on how a queue and an API call their functions (DD-71), policies (`2026-12-27-policies-design.md`), alarms (DD-47) and schedules (`2026-12-31-schedule-design.md`).
 
 `kind: stepfunction` runs a job in steps with AWS Step Functions. The author writes the steps in a file, in AWS's own language, and the definition says what they may use. rdk fills in the
@@ -10,7 +10,7 @@ real names, writes the permissions, and adds retries and alarms.
 | Part | What it has |
 | --- | --- |
 | 1, built | The kind, functions as steps, retries, waiting for answers, alarms, and starting from functions and schedules. All the new permissions of the deploy roles |
-| 2 | Direct steps for the other connections, and `extra_permissions` |
+| 2, built | Steps that use the other connections without a function, and `extra_permissions` |
 | 3 | Event buses, in both directions, and `starters` |
 
 ## The definition and the steps file
@@ -52,16 +52,16 @@ States:
 | --- | --- | --- |
 | `steps` | Needed | The steps file, by its path in the repository |
 | `type` | `standard` | `standard` runs for up to a year, `express` for up to 5 minutes. A change replaces the step function |
-| `connections` | None | What the steps may use. In part 1 that is functions, each with a `retry_policy` if it wants one |
+| `connections` | None | What the steps may use: functions, each with a `retry_policy` if it wants one, and other things, each with its `profile` |
 | `alarm_policy` | The default policy's | When the alarm goes off |
 | `deletion_protection` | `true` | Whether a deployment that would delete it is refused |
 | `starters` | None | Part 3: roles and rules outside the project that may start a job |
-| `extra_permissions` | None | Part 2: IAM statements for things that rdk does not manage |
+| `extra_permissions` | None | IAM statements for things that rdk does not manage |
 
 - **The file is the author's.** rdk reads it, and never changes it. What AWS gets is written in the Terraform, without the `x-rdk-*` words.
 - **It can use all of AWS's language,** with its choices, loops, parallel steps and waits. JSONata is the default. What rdk refuses is under [Checks](#what-rdk-apply-checks).
 - **`x-rdk-function` makes a step call a function.** `Resource` can be left out, unless the step waits for an answer.
-- **`x-rdk-connection` makes a step use anything else** (part 2). In part 1 it gets the error `steps-not-yet`.
+- **`x-rdk-connection` makes a step use anything else** that the definition connects to. See [Steps without a function](#steps-without-a-function).
 
 ## The function's code
 
@@ -76,6 +76,50 @@ Each step has a method, named after the step. rdk makes its file once. One funct
 - **An error or a panic goes to Lambda as an error,** so Step Functions tries again, and the function's own alarm sees it too.
 - **A job keeps the steps that it started with.** If a deployment takes a step away, the function still finds that step's method by the name in the call, for as long as the method is there. `rdk apply` warns that no step uses it now (`handler-outdated`).
 
+## Steps without a function
+
+```yaml
+  Remember:
+    Type: Task
+    x-rdk-connection: answers
+    Resource: arn:aws:states:::dynamodb:putItem
+    Arguments: { Item: { id: { S: "{% $account %}" } } }
+```
+
+- **The role gets what a function's would** from the same connection and profile. So nothing new has to be approved.
+- **rdk fills in which table or bucket it is,** and refuses an argument that says it too. It adds `IfNoneMatch` for a file that only a profile `add-only` covers. If an expression makes the `Key`, and other profiles let the step replace files in some folders, rdk cannot know: it warns, and the author writes it.
+- **AWS checks the steps in the plan only if nothing in them is still unknown.** So a queue's address is made of its name, as a function's ARN is. The addresses of an `http-api` and of an AI model have an id of AWS's, so steps with these are checked when they are made.
+- **Some kinds of thing can answer:** a step that waits can send its token to a queue, or to another step function's job. It names the answer's type with `x-rdk-output`.
+- **A custom Terraform module has the values that its profile gives,** as `${outputs.<name>}` in the arguments.
+
+| Kind | What a step can do |
+| --- | --- |
+| `dynamodb-table` | Get, query, put, update and delete rows |
+| `s3-bucket` | Get and put files |
+| `queue` | Send a message, and wait for an answer |
+| `vector-bucket` | Search, get, list, put and delete vectors |
+| `ai-model` | `bedrock:invokeModel` and `converse`, for a model in the project's own Region |
+| `http-api` | Call it |
+| `stepfunction` | Start a job, and wait for an answer |
+| `terraform` | What its profile lets it do |
+
+**Not taken,** each with an error that says what to do in its place:
+
+- **What reads a secret:** Secrets Manager, and `http:invoke`, whose login is in a secret. AWS would keep the value in the job's history.
+- **`startSyncExecution`.** AWS calls the step a success even if the job failed.
+- **Waiting for the end of a job (`.sync`) with a connection.** It needs a rule that the whole account shares. `.waitForTaskToken` does the same.
+- **Deleting and listing files, and batches and transactions of rows.** A function can do them.
+
+### Things that rdk does not manage
+
+A step with neither `x-rdk-function` nor `x-rdk-connection` can use anything. Its author writes what the role may do in `extra_permissions`.
+
+- **An administrator approves them,** as the `access` of a custom Terraform module, with the same checks and in the same room of the boundary. The entry has the name `extra_permissions` of that step function, with its description.
+- **rdk checks only that there is a statement for the step's service.** It is for the author to know what AWS asks for.
+- **`.sync` is allowed here,** as the author writes the statements. For another step function those are `states:StartExecution`, `DescribeExecution` and `StopExecution`, and `events:PutTargets`, `PutRule` and `DescribeRule` on AWS's own rule, which the whole account shares in that Region.
+- **`iam` stays refused,** so what needs `iam:PassRole`, such as a task of ECS, cannot be started.
+- **A statement that no step needs gets a warning** (`steps-permission-unused`).
+
 ## Starting a job
 
 | What starts it | How |
@@ -84,7 +128,7 @@ Each step has a method, named after the step. rdk makes its file once. One funct
 | A schedule | A connection with a `message`, which becomes the job's input |
 | An `http-api` or a queue | Through a function. A direct route of an API would check nothing, and its reply would show the account's number |
 | An event bus | Part 3 |
-| Another step function | Part 2 |
+| Another step function | A step with `x-rdk-connection` and `states:startExecution` |
 | Something outside rdk | Part 3, `starters` |
 
 **A job can start twice,** as schedules and events come at least once. A function can prevent it with a name for the job (`StartOnce`): AWS starts no second standard job of that name until
@@ -111,6 +155,9 @@ retries:
     longest_wait_seconds: { default: 3600 }
     more_tries: { default: 8 }
 ```
+
+A step without a function has the default policy, and its connection takes no `retry_policy`. What would be the same at each try is not tried again: a condition of a row that is not met, a request that is wrong, or an API's answer
+such as 403 or 404. A file that is there already is tried again, but only soon: AWS gives it the same name, `S3.S3Exception`, as it gives a busy S3. A step's own `Retry` replaces all this.
 
 AWS takes a first wait and a multiplier, so this cannot list each wait as a queue's policy does. The policy is for the row "any other error". After the last try the job fails, unless the step has a `Catch`.
 An administrator can carry on a failed standard job from that step for 14 days (AWS's "redrive").
@@ -162,7 +209,7 @@ At the longest names that rdk allows:
 
 - **Deleting takes two steps, as for a queue:** set `deletion_protection: false` and deploy, then remove the definition and deploy.
 - **Running jobs hold up a deletion.** AWS is done only when all have ended. With one that waited, the deployment gave up after 5 minutes (measured). With the job stopped, the same deployment went well. So stop the jobs first.
-- **The steps have each function's ARN made of its name.** Nothing in them is then unknown in the plan, so AWS checks them there, on the first deployment too. It also keeps Terraform from finding a loop when a function both does a step and starts a job.
+- **The steps have each function's ARN made of its name,** and since DD-83 with the name of its alias at the end, `:live`. Nothing in them is then unknown in the plan, so AWS checks them there, on the first deployment too. It also keeps Terraform from finding a loop when a function both does a step and starts a job.
 
 ## What `rdk apply` checks
 
@@ -170,7 +217,10 @@ There is no official checker that works without AWS, so rdk has its own (`intern
 
 - a step that leads nowhere, or that nothing leads to, also inside `Map` and `Parallel`
 - a type or field that AWS does not have
-- a function that is not in the definition's connections, and a connection that no step uses
+- a function or another thing that is not in the definition's connections, and a connection that no step uses
+- something that a step cannot do with the kind of thing, or that the connection's profile does not let it do
+- an argument that rdk fills in, or a fixed text that names a file, an index or a call that the connection is not for
+- a step without a connection for which there is no statement in `extra_permissions`
 - a step that waits for an answer without a time limit, or in an express step function
 - waits of a policy that do not fit the job
 
@@ -221,9 +271,32 @@ The test ran on 2027-01-01, in the Sandbox account, with the real deploy roles.
 - **A redrive goes on from the step that failed,** with the function's new code, and ends well. A job whose step lost its method fails with an error that names the step.
 - **AWS refuses wrong steps in the plan.**
 
-For parts 2 and 3, AWS's check takes a step that sends to the newer kind of event bus in Sydney, and one that writes a file only if there is none. It takes rdk's kind of address of an AI model too, but only a run would show whether that works. Whether an event arrives as itself or in a
-list was not tried. Before the test these were open: AWS's documentation does not settle whether an event that starts a job arrives as itself or in a list, whether a step can send to AWS's newer kind of event bus in
-Sydney, whether a step takes rdk's kind of address of an AI model, and whether a step can write a file only if there is none yet. If one of the last three fails, that step is refused, and a function does the work.
+For part 3, AWS's check takes a step that sends to the newer kind of event bus in Sydney. Whether an event that starts a job arrives as itself or in a list was not tried.
+
+### What part 2's has to show
+
+1. Each `Resource` in the table of kinds works with the real role, and is refused for rows, files and calls that the connection is not for.
+2. With `add-only` a file is written once, and refused the second time without another try. The names of AWS's errors are those in `internal/kind/stepfunction/retries.go`.
+3. An AI model takes rdk's kind of address, with `invokeModel` and with `converse`. AWS's check of the steps takes it, and only a run shows whether it works.
+4. `apigateway:invoke` reaches an `http-api` with the role's signature.
+5. A function that a queue starts answers a step that waits, and so does another step function's job.
+6. A step with `extra_permissions` is stopped before they are approved, and works after that. `.sync` works for a step function outside rdk.
+7. What the first plan does with an API or a model whose address is not known yet.
+
+### What part 2's showed
+
+The test ran on 2027-01-01, in the Sandbox account, with the real deploy roles and the real roles of the step functions.
+
+- **All seven passed but for one of the names.** Every kind of step in the table worked, and a row, a file and a call that the connection is not for were refused.
+- **S3's refusal to replace a file is called `S3.S3Exception`,** and not `S3.PreconditionFailedException`. AWS uses that name for whatever S3 has no name for in its SDK, so a step cannot tell it from a busy S3. So it is now tried again, but only soon, which takes a
+  minute or two. There was one version of the file.
+- **AWS calls an API's refusal `ApiGateway.403`,** a row's condition `DynamoDB.ConditionalCheckFailedException`, and a name that a job has already `StepFunctions.ExecutionAlreadyExistsException`, as rdk had them.
+- **A file comes as a text,** also one that is JSON.
+- **Both ways to ask a model work** with the address of rdk's own profile. That was with Nemotron Nano 3 30B, as the account may not use Claude. Changing the model made the profile anew, and the steps got its new address in the same deployment.
+- **The first plan refuses wrong steps if everything in them is known.** With an API or a model that does not exist yet, the plan goes through, and AWS would look at the steps only when it makes them.
+- **The pipeline stops before `extra_permissions` are approved,** and `bootstrap.sh` does nothing without a person who says yes. After that, `.sync` waited for another step function's job. AWS keeps one rule for that in the account, which stays after the project is gone.
+
+Not tried: the pipeline on GitHub, and the errors that AWS has only when it is busy.
 
 ## Sources
 

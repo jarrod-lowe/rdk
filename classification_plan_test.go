@@ -104,7 +104,7 @@ func planOf(t *testing.T, tf, work string) []planned {
 
 // The lines that say which data something is: of a definition, of a connection, of a call and of a function's result.
 var (
-	classificationLine = regexp.MustCompile(`(?m)^ *(data_classification|classification_reason|classification_lowered_from|x-rdk-data-classification|x-rdk-classification-[a-z-]+): .*\n`)
+	classificationLine = regexp.MustCompile(`(?m)^ *(data_classification|allowed_data_classifications|classification_reason|classification_lowered_from|x-rdk-data-classification|x-rdk-classification-[a-z-]+): .*\n`)
 	classificationItem = regexp.MustCompile(`(?m)^( *- )data_classification: .*$`)
 	resultOfFunction   = regexp.MustCompile(`(?m)^ *\$output:\n *- \{\}\n`)
 )
@@ -114,7 +114,7 @@ func withoutClassifications(text []byte) []byte {
 	return resultOfFunction.ReplaceAll(text, nil)
 }
 
-// The tags are on what AWS would make, beside the provider's own. With the limit on the Regions of a function or of tests they are all that
+// The tags are on what AWS would make, beside the provider's own. With the limit on the Regions of functions, step functions and tests they are all that
 // classifications change there. The
 // project has every kind that makes something, so a plan with the real provider covers each type of resource.
 func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
@@ -154,6 +154,7 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		"site": "public", "site-files": "public",
 		"events": "internal", "jobs": "internal", "live": "internal", "logged-in": "internal", "smoke": "internal", "tidy": "internal", "web-key": "internal",
 		"api": "protected", "ask": "protected", "best-first": "protected", "core": "protected", "files": "protected", "may-listen": "protected", "people": "protected",
+		"mail-key": "protected", "old-mail-key": "protected", "shared-key": "rdk:any",
 		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "watch": "protected", "worker": "protected",
 		"haiku": "rdk:none", "scratch": "rdk:none", "nightly": "rdk:none", "sign-ins": "rdk:none", "rdk_cdn_numbers": "rdk:none", "rdk_published_addresses": "rdk:none",
 	}
@@ -213,9 +214,9 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 	if diff := cmp.Diff(without, got); diff != "" {
 		t.Errorf("classifications change more than the tags and the limit on Regions (-without +with):\n%s", diff)
 	}
-	// And each function with data that may be only in some Regions has the limit, as rdk counts its size.
+	// And each function and step function with data that may be only in some Regions has the limit, as rdk counts its size.
 	limit := jsonOf(t, lambda.RegionsPolicy(schema.RegionRule{Allowed: []string{"ap-southeast-2", "ap-southeast-4"}}, "ap-southeast-2"))
-	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "count": limit, "may-listen": limit, "resize": limit, "watch": limit, "worker": limit}, limited); diff != "" {
+	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "count": limit, "may-listen": limit, "resize": limit, "totals": limit, "watch": limit, "worker": limit}, limited); diff != "" {
 		t.Errorf("the limits on Regions (-want +got):\n%s", diff)
 	}
 

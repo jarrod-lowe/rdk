@@ -10,6 +10,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/dnszone"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/environment"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/externaladdresses"
@@ -53,6 +54,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	schedule.New(),
 	stepfunction.New(),
 	secret.New(),
+	encryptionkey.New(),
 	liveupdates.New(),
 	cdn.New(),
 	dnszone.New(),

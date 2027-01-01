@@ -1,0 +1,5 @@
+# Some files still need it, until somebody has moved them to mail-key.
+kind: encryption-key
+name: old-mail-key
+description: What mail-key replaced
+allowed_data_classifications: [protected]

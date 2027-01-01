@@ -51,13 +51,13 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     "aws_cloudwatch_metric_alarm.waiting", "aws_cognito_managed_login_branding.this", "aws_cognito_resource_server.this",
     "aws_cognito_user_pool_client.test_login", "aws_cognito_user_pool_client.this", "aws_cognito_user_pool_domain.own", "aws_cognito_user_pool_domain.this",
     "aws_dynamodb_table.this", "aws_eventbridgev2_event_bus.this", "aws_iam_role.delivery", "aws_iam_role.relay", "aws_iam_role.scheduler", "aws_iam_role.this",
-    "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections", "aws_iam_role_policy.delivery", "aws_iam_role_policy.handle", "aws_iam_role_policy.log",
+    "aws_iam_role_policy.access", "aws_iam_role_policy.call", "aws_iam_role_policy.connections", "aws_iam_role_policy.delivery", "aws_iam_role_policy.extra", "aws_iam_role_policy.handle", "aws_iam_role_policy.log",
     "aws_iam_role_policy.numbers", "aws_iam_role_policy.regions", "aws_iam_role_policy.relay", "aws_iam_role_policy.start", "aws_iam_role_policy.steps", "aws_iam_role_policy_attachment.basic_execution",
-    "aws_iam_role_policy_attachment.xray",
-    "aws_lambda_event_source_mapping.stream", "aws_lambda_event_source_mapping.this", "aws_lambda_event_source_mapping.waiting", "aws_lambda_function.relay",
+    "aws_iam_role_policy_attachment.xray", "aws_kms_alias.this", "aws_kms_key.this", "aws_kms_key_policy.this",
+    "aws_lambda_alias.live", "aws_lambda_event_source_mapping.stream", "aws_lambda_event_source_mapping.this", "aws_lambda_event_source_mapping.waiting", "aws_lambda_function.relay",
     "aws_lambda_function.this", "aws_lambda_function_event_invoke_config.this", "aws_lambda_permission.alarms", "aws_pricingplanmanager_subscription.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
     "aws_s3_bucket_cors_configuration.this", "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_object_lock_configuration.this",
-    "aws_s3_bucket_policy.this", "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_versioning.this", "aws_s3vectors_vector_bucket.this",
+    "aws_s3_bucket_policy.this", "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_server_side_encryption_configuration.this", "aws_s3_bucket_versioning.this", "aws_s3vectors_vector_bucket.this",
     "aws_scheduler_schedule.this", "aws_scheduler_schedule_group.this", "aws_secretsmanager_secret.this", "aws_sfn_state_machine.this",
     "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue.undelivered", "aws_sqs_queue.unsent", "aws_sqs_queue.waiting",
     "aws_sqs_queue_policy.senders", "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_allow_policy.unsent",
@@ -69,7 +69,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   def holds_nothing: test("_(policy|attachment|association|permission|deployment|target|mapping|rule|record)$") or startswith("random_") or IN(
     "terraform_data", "null_resource", "aws_iam_role", "aws_iam_instance_profile", "aws_lambda_function", "aws_lambda_function_event_invoke_config", "aws_lambda_alias",
     "aws_lambda_layer_version", "aws_cloudwatch_dashboard", "aws_cloudwatch_metric_alarm", "aws_s3_bucket_versioning",
-    "aws_s3_bucket_lifecycle_configuration", "aws_s3_bucket_object_lock_configuration", "aws_s3_bucket_cors_configuration", "aws_apigatewayv2_authorizer", "aws_apigatewayv2_integration",
+    "aws_s3_bucket_lifecycle_configuration", "aws_s3_bucket_object_lock_configuration", "aws_s3_bucket_cors_configuration", "aws_s3_bucket_server_side_encryption_configuration", "aws_kms_alias", "aws_apigatewayv2_authorizer", "aws_apigatewayv2_integration",
     "aws_apigatewayv2_route", "aws_apigatewayv2_stage", "aws_security_group", "aws_vpc", "aws_subnet",
     "aws_route", "aws_route_table", "aws_network_acl", "aws_internet_gateway", "aws_nat_gateway", "aws_vpc_endpoint",
     "aws_cognito_managed_login_branding", "aws_cognito_resource_server", "aws_cognito_user_pool_client",
@@ -216,13 +216,15 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
     [.resource_changes[]? | select(.type == "aws_s3vectors_vector_bucket" and (.change.actions | index("delete"))) | "`\(.address | shown_address)`"];
   # The same for queues. What protects one is that it lacks the tag with which the apply role
   # may delete it. A tag that the plan does not know may be that one.
-  # A CDN, an event bus and a secret have the same.
+  # A CDN, an event bus, a secret and an encryption key have the same.
   def queues: .resource_changes[]? | select(.type == "aws_sqs_queue");
   def cdns: .resource_changes[]? | select(.type == "aws_cloudfront_distribution");
   def buses: .resource_changes[]? | select(.type == "aws_eventbridgev2_event_bus");
   def buses_deleted: [buses | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def secrets: .resource_changes[]? | select(.type == "aws_secretsmanager_secret");
+  def keys_of_kms: .resource_changes[]? | select(.type == "aws_kms_key");
   def secrets_deleted: [secrets | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
+  def keys_deleted: [keys_of_kms | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def cdns_deleted: [cdns | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def queues_deleted: [queues | select(.change.actions | index("delete")) | "`\(.address | shown_address)`"];
   def deletable: [objects | .tags, .tags_all | objects | .["rdk:deletable"]] | index("true") != null;
@@ -236,6 +238,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   def buses_unprotected: loses_protection([buses]);
   def cdns_unprotected: loses_protection([cdns]);
   def secrets_unprotected: loses_protection([secrets]);
+  def keys_unprotected: loses_protection([keys_of_kms]);
   # The names that a CDN loses, whoever made it, and those that a CDN of rdk gets when it is there
   # already. A name that the plan does not know may be another one.
   def names: [objects | .aliases | arrays | .[] | strings | ascii_downcase];
@@ -329,6 +332,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   | cdns_named as $named_cdns
   | secrets_deleted as $secrets
   | secrets_unprotected as $open_secrets
+  | keys_deleted as $keys
+  | keys_unprotected as $open_keys
   | pools_deleted as $pools
   | pools_unprotected as $open_pools
   | logins_deleted as $logins
@@ -340,7 +345,7 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
   # Those of a custom module are in the warning about its resources.
   | ([log_groups | select(.change.actions | index("delete")) | .address] - [$own[].address]
       | map("`\(shown_address)`")) as $logs_deleted
-  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_s3vectors_vector_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_eventbridgev2_event_bus", "aws_cloudfront_distribution", "aws_secretsmanager_secret", "aws_cognito_user_pool_domain", "aws_apigatewayv2_domain_name") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
+  | ([$own[] | select(.pool | not) | .type | select(holds_nothing or IN("aws_s3_bucket", "aws_s3vectors_vector_bucket", "aws_dynamodb_table", "aws_sqs_queue", "aws_eventbridgev2_event_bus", "aws_cloudfront_distribution", "aws_secretsmanager_secret", "aws_kms_key", "aws_cognito_user_pool_domain", "aws_apigatewayv2_domain_name") | not) | gsub("[^A-Za-z0-9_-]"; "") | .[:100]] | unique) as $types
   | [.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])
     | {type: .type, address: (.address | shown_address), action: action, publisher: $publishers[.address]}] as $changes
   | ($changes | map(select(.action == "create" or .action == "replace")) | length) as $add
@@ -374,6 +379,8 @@ jq -r --arg env "$name" --arg first "$first" --argjson settings "$settings" --ar
           (if ($named_cdns | length) > 0 then "**Warning:** this gives a CDN that exists a domain name that it did not have: \($named_cdns | listed). Its CloudFront address then sends visitors to the new name, and does so for about 5 minutes before the name works. For a visitor whose DNS remembers that the name was not there, it takes longer. An API, a bucket or a login client that allows the address of the site has to allow the new one first, in a deployment before this one.\n" else empty end),
           (if ($secrets | length) > 0 then "**Warning:** this deletes or replaces a secret, with its value: \($secrets | listed). AWS keeps it for 30 days, in which an administrator can have it back and nothing else can have its name. While a secret has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
           (if ($open_secrets | length) > 0 then "**Warning:** this turns off the deletion protection of a secret, or may do so. A later deployment can then delete it, with its value: \($open_secrets | listed).\n" else empty end),
+          (if ($keys | length) > 0 then "**Warning:** this deletes or replaces an encryption key: \($keys | listed). Nothing can read what it encrypted from then on. AWS keeps the key for 30 days, in which an administrator can have it back. After that, what it encrypted is lost for good, backups too. While a key has deletion protection, AWS refuses that, and the deployment fails.\n" else empty end),
+          (if ($open_keys | length) > 0 then "**Warning:** this turns off the deletion protection of an encryption key, or may do so. A later deployment can then delete it, and all that it encrypted is lost: \($open_keys | listed).\n" else empty end),
           (if ($pools | length) > 0 then "**Warning:** this deletes or replaces a user pool, with all the users in it: \($pools | listed). Everyone has to be added again. While a pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),
           (if ($open_pools | length) > 0 then "**Warning:** this turns off the deletion protection of a user pool, or may do so. A later deployment can then delete it, with all its users: \($open_pools | listed).\n" else empty end),
           (if ($logins | length) > 0 then "**Warning:** this deletes or replaces a login address. Nobody can log in there afterwards, and a passkey that was made for it works nowhere else: \($logins | listed). While the pool has deletion protection, the pipeline stops that before it changes anything.\n" else empty end),

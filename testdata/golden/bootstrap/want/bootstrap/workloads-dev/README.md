@@ -512,8 +512,8 @@ One roles stack for each environment:
 ## Who gets the alarms
 
 rdk makes no topic for them. Each environment that sends alarms names an SNS topic, as `alarm_topic` in the
-deployment file, and one topic can be for many projects. It has to be in the environment's region. If you have one
-already, such as for the people on call, its policy has to let CloudWatch in this account publish to it, also
+deployment file, or takes it from a place in a `policy/alarms`. One topic can be for many projects. It has to be in the
+environment's region. If you have one already, such as for the people on call, its policy has to let CloudWatch in this account publish to it, also
 if it is in another account. If it is encrypted, it needs a key of your own that CloudWatch may use: with
 `alias/aws/sns`, AWS's own key, no alarm arrives.
 
@@ -640,6 +640,10 @@ A project with an older rdk makes it again when someone runs that project's `boo
     only with those tags and this environment's names. It can neither send an event nor read one;
   - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
     names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
+  - create encryption keys in AWS KMS, only with those tags, and their other names (aliases), only under
+    this environment's. It can change who may use such a key, and can neither turn one on or off nor take
+    back its deletion. It can use one only through DynamoDB and EventBridge, which ask for that when a
+    table or an event bus gets the key;
   - create step functions, only with those tags and this environment's names. It can neither start a job
     nor stop one, and neither it nor the plan role can see what a job was given or what came of it;
   - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
@@ -652,9 +656,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     - `dev`: path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`;
     - `stage`: path `/rdk/acme/stage/`, boundary `acme-stage-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue, a secret, an event bus, a step function or a distribution can be deleted only if it also has the
-    tag `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
-    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
+    boundary. A queue, a secret, an event bus, a step function, a distribution or an encryption key can be deleted only
+    if it also has the tag `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
+    or a key can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
     vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.
     It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;
   - pass such roles to Lambda, AppSync, EventBridge, its Scheduler and Step Functions, and to nothing else.

@@ -8,9 +8,11 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/perm"
@@ -86,6 +88,8 @@ func (Kind) Schema() schema.Kind {
 				Description: "How long the table's backups go back, by a name that a policy of yours defines. The default is a policy's. " +
 					"With the default policy, an administrator can restore the table to any second of the last 35 days, in every environment.",
 				Example: "personal-data"},
+			schema.EncryptionKeyField("the table, its stream and its backups, and the events that wait to be sent", "AWS changes a table that exists in place. Backups that are there already keep what they have."),
+			schema.OldEncryptionKeysField("It is for the minutes in which AWS changes the table, and for events that wait, which takes 14 days at most. Then remove it from here. A backup needs its key for as long as you want to restore it, and not this field."),
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
 				Description: "Whether AWS refuses to delete the table. Default true. To delete a table, set this to false and deploy, and then remove the definition and deploy again. All rows go with it.",
 				Example:     "false"},
@@ -102,6 +106,9 @@ const maxAttribute = 255
 // validate is the kind's schema.Kind.Validate hook. DynamoDB takes any text as the name of
 // an attribute, so only the length can be wrong, and one name for two things.
 func validate(attrs map[string]any) *schema.FieldError {
+	if wrong := encryptionkey.CheckOld(attrs); wrong != nil {
+		return wrong
+	}
 	first := map[string]string{} // name -> the field that has it
 	for _, field := range []string{partitionKeyField, sortKeyField, expiryField} {
 		name, _ := attrs[field].(string)
@@ -125,18 +132,20 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 
 // ModuleCall maps definition attrs to module inputs. The mapping is identity except for
 // the name, which the root module fills from the naming policy's answer (kind.Named), and
-// the names of a policy's entries: internal/settings gives the module what those say. The
+// the names of a policy's entries: internal/settings gives the module what those say. And
+// encryption_key is the key's ARN, and old_encryption_keys those of the keys before it. The
 // module has rdk's own values for what nobody says.
 func (k Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := make(map[string]any, len(attrs))
 	for name, v := range attrs {
-		if name != "name" && name != capacityField && name != backupField && name != sentAttr {
+		if name != "name" && name != capacityField && name != backupField && name != sentAttr && name != schema.EncryptionKey && name != schema.OldEncryptionKeys {
 			inputs[name] = v
 		}
 	}
 	if sent := k.SentEvents(attrs); len(sent) > 0 {
 		inputs["relay"] = relayInput(attrs, sent)
 	}
+	maps.Copy(inputs, encryptionkey.Inputs(attrs))
 	return inputs, nil
 }
 
@@ -208,6 +217,14 @@ func (Kind) Offer() offer.Offer {
 		},
 	}
 }
+
+// References is the key that encrypts the table.
+func (Kind) References(attrs map[string]any) []offer.Reference {
+	return encryptionkey.References(attrs)
+}
+
+// KeyGrants is nobody: DynamoDB uses the key as whoever calls it, and keeps it by a grant that it makes itself.
+func (Kind) KeyGrants(map[string]any) schema.KeyGrants { return schema.KeyGrants{} }
 
 // Outputs lists what other definitions may refer to.
 func (Kind) Outputs(map[string]any) []string { return []string{"arn", "name"} }
@@ -286,7 +303,11 @@ func (Kind) RowTable(attrs map[string]any, partition string) offer.RowTable {
 // Effects turns one connection into an IAM policy for the consumer's principal and, if the
 // consumer can receive key-value data, the table's name and ARN as table_name and
 // table_arn.
-func (Kind) Effects(_ string, _, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
+//
+// Whatever it does, the caller needs leave to decrypt with the table's key, if that is the project's own: DynamoDB
+// decrypts the table's own key as the caller, and that one encrypts and decrypts the rows:
+// https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.usagenotes.html
+func (Kind) Effects(_ string, attrs, settings map[string]any, names []string, consumer []offer.Capability) ([]offer.Effect, error) {
 	profile, _ := settings["profile"].(string)
 	rows, _ := settings[rowsSetting].([]string)
 	statements, err := Statements(profile, rows)
@@ -294,7 +315,7 @@ func (Kind) Effects(_ string, _, settings map[string]any, names []string, consum
 		return nil, err
 	}
 	var effects []offer.Effect
-	for _, s := range statements {
+	for _, s := range append(statements, encryptionkey.UseToRead(attrs, "dynamodb", encryptionkey.Decrypt)...) {
 		effects = append(effects, offer.PolicyWith(s))
 	}
 	if offer.Has(consumer, offer.KeyValue) {
@@ -303,6 +324,7 @@ func (Kind) Effects(_ string, _, settings map[string]any, names []string, consum
 			offer.Pair("table_name", offer.RefTo("name", ""), nameLen),
 			offer.Pair("table_arn", offer.RefTo("arn", ""), arnLen),
 		)
+		effects = append(effects, encryptionkey.PairsToRead(attrs)...)
 	}
 	return effects, nil
 }
@@ -332,7 +354,7 @@ const (
 // DataHandled says that the rows are in the environment's Region. What sends the table's events has a log, whose
 // retention nobody can choose.
 func (k Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
-	out := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+	out := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.KeyOf(attrs)}
 	if k.sends(attrs) {
 		out.Logs = []schema.DataLog{{Name: "the log of what sends its events", Days: relayLogDays}}
 	}

@@ -270,22 +270,6 @@ Policies that several repositories share are built (DD-79). What is left:
 - The weekly run cannot look for newer versions of a private source: it only warns.
 - Sources on other git hosts.
 
-## B15: Where alarms go, as a matter of policy
-
-**Why.** An organisation usually has one place that alarms should go to. If each repository says where for itself, a new one can
-get it wrong or leave it out, and a change of place means a change in all of them.
-
-**What it does.** A policy says where alarms go. An organisation sets it once, and every repository that takes its policies follows.
-
-**What it touches.** `alarm_topic` in the deployment file (DD-58), which each repository has to set for itself: rdk makes no topic to fall back on, and `rdk apply` stops
-without one if something has alarms that send. A place from a policy would do instead. Several repositories can share such a policy now (DD-79).
-
-**Open questions.**
-
-- Whether a repository may choose another place, or only the organisation may.
-- How a policy names the place. It can differ by account and by type of environment, and its address holds an account's number, which
-  policies do not have today.
-
 ## B16: In-prod testing: what is left
 
 `kind: scheduled-tests` (DD-82) calls an API or opens a site all the time in every environment, and an alarm goes off when the tests fail or stop. "In-prod testing" is the name of the technique. Not done:
@@ -295,6 +279,7 @@ without one if something has alarms that send. A place from a policy would do in
 - **Tests in a browser all the time.** `browser-tests` (DD-63) open a site in Chromium, in a GitHub job. A function would need Chromium beside them, and more memory and time.
 - **Checks from outside AWS.** The function runs in the account and Region of what it tests. So it does not see what breaks on the way to a person, such as a name in DNS that only some resolvers have.
 - **A run from a person's own computer,** as `deploy-tests.sh` has. Until then, only the function runs them.
+- **What its live tests did not show:** two runs that hold a secret of the same login at once, and a site, an API or a login page with a name of its own.
 
 ## B17: Canary deployments
 
@@ -308,9 +293,9 @@ for functions.
 **What it touches.** Every kind, each of which would say how it can be changed little by little, or that it cannot. What AWS
 offers differs:
 
-- **Functions:** these wait for [versions of functions](#b47-versions-of-functions). Lambda can split calls between two published versions behind an alias. Everything calls the latest code
-  today, so all that calls a function would have to call the alias: APIs, queues, schedules and live updates, the permissions for each,
-  and raw Terraform that is given a function's ARN.
+- **Functions:** each has numbered versions, and everything that rdk connects to it calls the name `live`, which points at the newest
+  ([DD-83](design-decisions.md#dd-83--versions-of-functions)). Lambda can split the calls to `live` between two versions, so no caller has to change. Each deployment
+  points `live` at the newest version, so that would have to leave it alone while a canary runs. An alarm counts a function as a whole, and would have to tell the two versions apart.
 - **HTTP APIs:** routes, their checks of the caller and their settings change at once. API Gateway's own canary releases are
   for REST APIs only, and rdk makes HTTP APIs. It would take two APIs, or two stages, and something in front that splits the calls.
 - **Web sites** (`kind: cdn`): CloudFront can send a share of the visitors to a second, staging distribution.
@@ -471,8 +456,6 @@ what keeps failing. Not done:
   deletion, but the function is disconnected first (measured).
 - **A delay for each sender,** or one of more than 15 minutes, for which AWS suggests EventBridge Scheduler (DD-72). (Pausing, R25, came with DD-73: an administrator uses the switch of AWS.) For events from a table (R20), see [Events](#b45-events-what-is-left).
 - **Strict order (FIFO):** batches of at most 10, no window, and the function must stop at the first failure.
-- **A KMS key of one's own** ([B51](#b51-encryption-keys-of-the-projects-own)): a sender needs `kms:GenerateDataKey` (older pages of AWS's say `kms:Decrypt` too), a reader
-  `kms:Decrypt`. SQS's default encryption needs neither.
 
 For a queue in custom Terraform, or a change to the kind:
 
@@ -493,15 +476,15 @@ For a queue in custom Terraform, or a change to the kind:
 - **An alarm for a schedule that AWS never tried to run.** A `scheduled-tests` (DD-82) can see that the work was not done, if a call of an API says so.
 - **Newer time zones without a new rdk.** rdk's copy is in `internal/kind/schedule/zoneinfo/`, and someone has to renew it when IANA has a release. Nothing reminds them yet.
 
-## B53: Step functions: steps that use other things directly
+## B53: Step functions: more steps without a function
 
-Part 2 of `kind: stepfunction` (DD-80), whose steps can only call functions now. The design is `docs/superpowers/specs/2027-01-01-stepfunction-design.md`, and
-the deploy roles have the permissions already.
+Steps can use the things that a step function connects to, and `extra_permissions` is for the rest (DD-80). These still need a function. Each is to be built when a project asks for it.
 
-- **`x-rdk-connection` in a step,** for a table, a bucket, a queue, a vector bucket, an AI model, an API, another step function and a project's own Terraform.
-- **The limit on Regions** that a function's role has (DD-78), for the step function's role too, once its steps can do more than call functions.
-- **`extra_permissions`,** for things that rdk does not manage, with `without_tags: <reason>` for those without the project's tags. An administrator approves them with `bootstrap.sh`.
-- The live test has to show whether a step takes rdk's kind of address of an AI model, and whether it can write a file only if there is none.
+- **An AI model in another Region.** AWS's steps call Bedrock in their own Region only.
+- **Batches and transactions of rows, and deleting and listing files.**
+- **An `external-api`,** whose login is a secret that a step would have to read, and live updates.
+- **Waiting for the end of another step function's job** (`.sync`) with a connection. `.waitForTaskToken` does it, and needs a function that answers.
+- **A `retry_policy` for the connection.** A step can have its own `Retry`.
 
 ## B54: Step functions: events, and others who start a job
 
@@ -544,7 +527,7 @@ permissions, which the boundary has already. And what the README says about trac
 - **Indexes in YAML**, for a project that knows them beforehand. Terraform cannot set the fields for text search yet
   (hashicorp/terraform-provider-aws, issue 51094 and pull request 51465). Most of an index's settings cannot be changed, so a changed
   definition would delete it with its vectors, and that needs protection first.
-- **An encryption key of the project's own** ([B51](#b51-encryption-keys-of-the-projects-own)). It has to be chosen when the bucket is made, and the functions, and S3 Vectors itself, need
+- **An encryption key of the project's own** (part 2 of [B51](#b51-encryption-keys-what-is-left)). It has to be chosen when the bucket is made, and the functions, and S3 Vectors itself, need
   to use it.
 - **Access logs**, which say who searched and changed what.
 
@@ -589,7 +572,7 @@ An `http-api` can have a name (DD-69). Not done:
 
 Alarms (DD-47, DD-58, DD-65, DD-82) are for queues, functions, APIs, CDNs, schedules, live updates, tests that run all the time and the events of tables, and for what functions log. Not done:
 
-- **Different places** for urgent and other alarms. An alarm could name where it goes.
+- **Different places** for urgent and other alarms. An alarm could name one of the `places` of a `policy/alarms` (DD-85), with `place_policy`.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
 - **Default alarms for canary deployments.**
 - **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
@@ -865,35 +848,6 @@ are programs of the same sort.
   caller, so IAM can hold it to a kind of row, such as `LOGIN#`, but not to the caller's own.
 - **The definition of live updates,** where such a program would stand in place of `function`. Channels, messages and pages stay as they are.
 
-## B47: Versions of functions
-
-**Why.** Everything calls a function's latest code today. So a deployment changes it for every caller at once, and the code that ran before is
-no longer in AWS. Lambda can keep numbered versions, each with its code and settings as they were, and an alias, which is a name that points at one of them.
-[Canary deployments](#b17-canary-deployments) of functions need both. The user asked for this entry (2027-01-01).
-
-**What it would give.**
-
-- **Canary deployments:** an alias can split the calls between two versions.
-- **Going back fast:** the alias points at the version before, with nothing to build.
-- **Long jobs that end with the code they began with.** With Step Functions, a running job keeps its old steps after a deployment, but the functions that
-  it calls run the newest code, unless its steps name a version.
-
-**What it touches.**
-
-- **The module of `kind: lambda`,** which would publish a version for each change and make the alias.
-- **Everything that calls a function,** which would call the alias: APIs, queues, schedules and live updates, with the permission for each. An alias has an ARN of
-  its own, and a permission for the function alone does not cover it.
-- **Raw Terraform** that is given a function's ARN.
-- **An upgrade of a project that is deployed,** which changes what each caller calls. It should lose no request and no message.
-- **Alarms and the dashboard,** which count a function as a whole. A canary has to tell the two versions apart.
-
-**Open questions.**
-
-- Whether every function has versions, or only one whose definition or policy asks.
-- How long old versions are kept, and what deletes them. They count towards a limit on code for the whole account.
-- What does not go back with the code: a function's role, and the secrets, tables and buckets that it uses, are the same for all versions.
-- Who moves the alias. If something other than Terraform does, Terraform must not see that as a change to undo.
-
 ## B48: Audit report
 
 **Why.** rdk refuses what is unsafe, and lets a project depart from that where it says so. These bypasses are spread over many files, and each is looked at once, in the
@@ -923,7 +877,7 @@ be the answer to rules that no definition may break (DD-7's mandates), which [ac
 - **Production without reviewers** in the deployment file.
 
 **What it touches.** Every kind and check, which would say what counts as a bypass, so that a new one cannot be forgotten. A policy that names the place, as in
-[where alarms go](#b15-where-alarms-go-as-a-matter-of-policy). An organisation can set the place once and share that
+`places` of a `policy/alarms` (DD-85). An organisation can set the place once and share that
 policy with its repositories (DD-79). The deploy roles, which have no permission for such a place today. It is probably in another account.
 Exceptions for where data may be (R32 of jmail-core's requirements), once rdk has them.
 
@@ -995,32 +949,17 @@ The making of Go types and the library that checks requests, which exist for Ope
 - Whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these, or something of its own.
 - What a connection to raw Terraform or to something outside rdk does with a schema, as rdk makes no code there.
 
-## B51: Encryption keys of the project's own
+## B51: Encryption keys: what is left
 
-**Why.** Everything that rdk stores is encrypted with a key of AWS's, at no charge. Some rules ask for a KMS key that the project owns: then it decides who may
-decrypt, each use of the key is in CloudTrail, and to turn the key off closes all the data at once. No kind can use such a key today. Data classification
-(R32 of jmail-core's requirements) is to have a level for this, `own-key`. rdk will refuse that level as not supported yet until this is built. Nothing else
-in R32 waits for it. The user agreed to make it an item of its own (2027-01-01).
+`kind: encryption-key` (DD-84) makes a key, and buckets, tables, queues and event buses can use it. The [design](superpowers/specs/2027-01-01-encryption-keys-design.md) has both parts. Not done:
 
-**What it does.** A project has a key, and its stores use that one in place of AWS's.
-
-**What it touches.**
-
-- **Every kind that stores something:** buckets, tables with their backups, queues, secrets, vector buckets, event buses, user pools and logs, as far as AWS allows it for each.
-  Some, such as a vector bucket, take a key only when they are made.
-- **The permissions of whoever uses a store.** Each function needs the key too, and so do AWS's services that read or write for it, such as a CDN that serves a bucket.
-- **The deploy roles.** They would make and look after the key. They may not decrypt with it, as they may read nothing that is stored (`NeverDecrypt`, DD-34).
-- **Protection.** Data whose key is deleted is gone for good, backups included. AWS waits 7 to 30 days before it deletes one.
-- **Cost:** US$1 a month for each key, up to US$3 once it has been rotated, and a charge for requests (AWS's prices, read 2027-01-01). It is paid in each environment, used or not.
-
-**Open questions.**
-
-- Whether rdk makes the key, or takes one that someone else looks after, perhaps in another account.
-- One key for an environment, or one for each store or each class of data. More keys keep things apart better, and cost more.
-- Where it is chosen: in a definition, in a policy by type of environment, or only by the classification.
-- What happens to a store that exists already. Old files in a bucket keep the key that they were written with.
-- Whether logs, and the bucket for Terraform's state ([secrets in Terraform's state](#b38-secrets-in-terraforms-state)), are included.
-- How another project that reads a store, or sends to a queue, gets to use the key.
+- **Part 2:** secrets, vector buckets, user pools and step functions. Until then, they give the finding `encryption_too_weak` for data that needs `own-key`.
+  - A **vector bucket** takes a key only when it is made, and S3 Vectors itself needs the use of it.
+  - A **secret** needs an exception to `NeverDecryptSecrets`, as AWS asks for `kms:Decrypt` through Secrets Manager to make one. If a test shows that it cannot be kept to that, secrets stay out.
+  - Whether a **user pool** can change its key has to be tried, and so has what a **step function** needs.
+- **A key that someone else looks after,** in this account or another.
+- **The bucket of a web app.** The pipeline's role, which puts the app there, would need the use of the key through S3. Today `rdk apply` refuses it (`app-bucket-key`).
+- **Something that says what still uses a key** before it is deleted, such as old files in a bucket.
 
 ## B52: Settings for logs and traces
 
@@ -1035,7 +974,7 @@ traces hold data too, and nothing can say of which class.
 - **How long they are kept,** for every kind that has logs.
 - **How much is recorded:** the least level of a log line, and which share of the calls is traced.
 - **Hiding personal data** as logs arrive, which CloudWatch can do.
-- **An encryption key** of the project's own ([B51](#b51-encryption-keys-of-the-projects-own)).
+- **An encryption key** of the project's own ([B51](#b51-encryption-keys-what-is-left)).
 - **Where they go,** if a project wants them somewhere other than CloudWatch and X-Ray.
 
 **What it touches.** Every kind that makes a log group or sends traces, and `rdk explain`, the README and the connection graph, which do not show them as places where
@@ -1055,8 +994,8 @@ data goes. The code that rdk makes for a function, for levels and sampling. The 
 ## B57: A second permissions boundary
 
 **Why.** Every role that rdk's modules make has the same permissions boundary (DD-22), and a role can have only one. So the boundary cannot be divided over several policies, as the deploy roles' permissions were (DD-81). It
-has 5,062 of IAM's 6,144 characters, so about 1,082 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own
-([B51](#b51-encryption-keys-of-the-projects-own)) would need some of it too.
+has 5,153 of IAM's 6,144 characters, so 991 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own
+(DD-84) took 91 of it.
 
 **What it does.** Roles that are not a function's get a boundary of their own. Those are the roles with which an AWS service does something for a project, such as EventBridge delivering to a queue, its Scheduler
 starting a function, AppSync asking one, or a step function calling its steps. Each of the two boundaries then leaves out what only the other's roles need.

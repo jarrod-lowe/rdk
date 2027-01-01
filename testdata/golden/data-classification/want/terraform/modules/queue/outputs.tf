@@ -13,10 +13,32 @@ output "url" {
   description = "Queue address, for code that sends."
 }
 
+# From variables only. AWS checks the steps of a step function in the plan, if nothing in them is unknown there.
+output "url_by_name" {
+  value       = "https://sqs.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}/${data.aws_caller_identity.current.account_id}/${var.name}"
+  description = "Queue address, known before the queue is there, for a step function that sends."
+}
+
 # From variables only, as the function gets it, and this module depends on the function.
 output "for_function" {
   value       = { name = var.name, waits_seconds = var.retry.waits_seconds }
   description = "What the function's code has to know of the queue: its name, and the wait after each failed try."
+}
+
+output "encryption_key_arn" {
+  value       = one(var.encryption_key[*].arn)
+  description = "ARN of the key that encrypts the messages, or null for one of SQS's own."
+}
+
+output "old_encryption_key_arns" {
+  value       = var.old_encryption_keys
+  description = "ARNs of the keys that what is connected may still need to read, by their names."
+}
+
+# For the key's policy. From variables only, as the queue needs the key.
+output "outside_senders" {
+  value       = { rules = local.rules, roles = local.role_senders }
+  description = "ARNs of what outside the project may send: EventBridge rules, and IAM roles."
 }
 
 # For subscriber/, which the root module calls for each. They come after the role's policy, so that the first event can be

@@ -571,6 +571,21 @@ type RegionHolder interface {
 	RegionInputs(attrs map[string]any, rule schema.RegionRule) map[string]any
 }
 
+// KeyUser is an optional capability of a Resource: each of its definitions can name an encryption key of the project's, with
+// schema.EncryptionKeyField, and then encrypts what it stores with that (DD-84). Its module has the input
+// encryptionkey.Input and the output encryptionkey.OutputARN. A test over the registry checks that everything in the module that stores data uses it.
+type KeyUser interface {
+	Resource
+	Referrer
+	DataTeller
+	// KeyGrants is whom the key's own policy has to let in for this definition.
+	KeyGrants(attrs map[string]any) schema.KeyGrants
+}
+
+// OutputSenders is the output of a KeyUser's module for schema.KeyGrants.Senders: an object with the lists rules and roles,
+// of ARNs. It depends on nothing that the module makes, as what it makes needs the key.
+const OutputSenders = "outside_senders"
+
 // OutputStater is an optional capability of a kind: what its definitions answer can have a data classification of
 // its own, under $output in their connections (DD-78).
 type OutputStater interface {
@@ -671,6 +686,14 @@ type CodeForConsumer interface {
 	// ConsumerGoRequires is the modules that this code imports directly. A project with no
 	// function that connects to the kind is not asked for them.
 	ConsumerGoRequires() []emit.GoRequire
+}
+
+// CodeForAll is an optional capability of a Module: each definition has code of the user's that belongs to none of
+// the functions that use it, such as the types of what they send.
+type CodeForAll interface {
+	Module
+	// GenerateForAll emits it, once for the definition, in a project that has Go code.
+	GenerateForAll(attrs map[string]any, out emit.Emitter) error
 }
 
 // OfferOf is what a definition of kind k with these attributes offers. ok is false

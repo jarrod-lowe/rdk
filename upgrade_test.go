@@ -35,35 +35,37 @@ const previousRdk = "v0.5.13"
 // (docs/releases/README.md) must say the second. It is better to put something new in a case of its own, as a
 // case here is not tested.
 var notReadByThePreviousRdk = map[string]string{
-	"alarms":                "a queue names its function under `connections`, so its definition had to be edited",
-	"api-names":             "the kind `dns-zone` is new, and so is a name for an `http-api`",
-	"cdn":                   "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
-	"cors":                  "`cors_origins`, of a bucket and of an `http-api`, is new",
-	"dashboard":             "the kind `dashboard` is new",
-	"domain-names":          "the kind `dns-zone` is new, and so is `dns_zones`",
-	"event-bus":             "the kinds `event-bus` and `policy/event-bus` are new",
-	"external-user-pool":    "the kinds `cdn`, `browser-tests` and `external-user-pool` are new",
-	"live-updates":          "the kinds `live-updates` and `policy/live-updates` are new",
-	"locks":                 "`lock` of a `policy/s3-bucket` is new, and so is a bucket's `lock_policy`",
-	"managed-zone":          "the kind `dns-zone` is new, and so is a zone of the type `managed`",
-	"open-call":             "a call that is open to anyone is new",
-	"pool-details":          "a connection's `apps` is new",
-	"queue":                 "a queue names its function under `connections`, so its definition had to be edited",
-	"schedule":              "the kinds `schedule` and `policy/schedule` are new",
-	"scheduled-tests":       "the kind `scheduled-tests` is new",
-	"scheduled-tests-login": "the kinds `scheduled-tests` and `policy/scheduled-tests` are new",
-	"scheduled-tests-site":  "the kinds `scheduled-tests`, `cdn` and `dns-zone` are new",
-	"stepfunction":          "the kinds `stepfunction` and `policy/stepfunction` are new",
-	"queue-events":          "the kinds `event-bus` and `policy/event-bus` are new, and so is a connection of a table or of a queue to a bus",
-	"secret":                "the kind `secret` is new",
-	"shared-policies":       "the kind `external-policies` is new",
-	"shared-test-login":     "a test login's `used_by_projects` is new",
-	"table-backups":         "`backup_policy`, and `backup` in a `policy/dynamodb-table`, are new",
-	"table-events":          "the kinds `event-bus` and `policy/event-bus` are new, and so is a table's connection to a bus",
-	"typescript":            "the kind `typescript` is new",
-	"vector-bucket":         "the kind `vector-bucket` is new",
-	"web-app":               "the kinds `typescript` and `cdn` are new",
-	"data-classification":   "the kind `policy/data-classification` is new, and so is `data_classification`",
+	"alarms":                   "a queue names its function under `connections`, so its definition had to be edited",
+	"api-names":                "the kind `dns-zone` is new, and so is a name for an `http-api`",
+	"cdn":                      "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",
+	"cors":                     "`cors_origins`, of a bucket and of an `http-api`, is new",
+	"dashboard":                "the kind `dashboard` is new",
+	"domain-names":             "the kind `dns-zone` is new, and so is `dns_zones`",
+	"event-bus":                "the kinds `event-bus` and `policy/event-bus` are new",
+	"external-user-pool":       "the kinds `cdn`, `browser-tests` and `external-user-pool` are new",
+	"live-updates":             "the kinds `live-updates` and `policy/live-updates` are new",
+	"locks":                    "`lock` of a `policy/s3-bucket` is new, and so is a bucket's `lock_policy`",
+	"managed-zone":             "the kind `dns-zone` is new, and so is a zone of the type `managed`",
+	"open-call":                "a call that is open to anyone is new",
+	"pool-details":             "a connection's `apps` is new",
+	"queue":                    "a queue names its function under `connections`, so its definition had to be edited",
+	"schedule":                 "the kinds `schedule` and `policy/schedule` are new",
+	"stepfunction":             "the kinds `stepfunction` and `policy/stepfunction` are new",
+	"stepfunction-extra":       "the kind `stepfunction` is new, and so are its `extra_permissions`",
+	"stepfunction-connections": "the kind `stepfunction` is new, and so are its connections to anything but a function",
+	"queue-events":             "the kinds `event-bus` and `policy/event-bus` are new, and so is a connection of a table or of a queue to a bus",
+	"secret":                   "the kind `secret` is new",
+	"shared-policies":          "the kind `external-policies` is new",
+	"shared-test-login":        "a test login's `used_by_projects` is new",
+	"table-backups":            "`backup_policy`, and `backup` in a `policy/dynamodb-table`, are new",
+	"table-events":             "the kinds `event-bus` and `policy/event-bus` are new, and so is a table's connection to a bus",
+	"typescript":               "the kind `typescript` is new",
+	"vector-bucket":            "the kind `vector-bucket` is new",
+	"web-app":                  "the kinds `typescript` and `cdn` are new",
+	"data-classification":      "the kind `policy/data-classification` is new, and so is `data_classification`",
+	"scheduled-tests":          "the kind `scheduled-tests` is new",
+	"scheduled-tests-login":    "the kinds `scheduled-tests` and `policy/scheduled-tests` are new",
+	"scheduled-tests-site":     "the kinds `scheduled-tests`, `cdn` and `dns-zone` are new",
 }
 
 // TestUpgradeFromThePreviousRdk generates each golden project with the previous
@@ -248,7 +250,10 @@ func changedFiles(prefix string, before, after map[string]string) []string {
 // acceptedChanges are problems, as the test prints them, that the next release has on
 // purpose, or that change nothing in AWS, each with the reason. The release notes must
 // say the first. Empty it after a release.
-var acceptedChanges = map[string]string{}
+var acceptedChanges = map[string]string{
+	`terraform/modules/http-api: aws_lambda_permission.this function_name was "each.value" and is "trimsuffix(each.value, \":live\")": Terraform may replace it`:                      "the value is the same, and nothing is replaced: TestAFunctionGetsVersions",
+	`terraform/modules/invoke-permission: aws_lambda_permission.this function_name was "var.function_arn" and is "trimsuffix(var.function_arn, \":live\")": Terraform may replace it`: "the value is the same, and nothing is replaced: TestAConnectionOfAModuleGetsLive",
+}
 
 // replacements says what in one generated tree would make Terraform lose or replace
 // something that an earlier one deployed.

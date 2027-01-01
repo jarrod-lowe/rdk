@@ -575,6 +575,11 @@ kinesisvideo:GetDASHStreamingSessionURL refused
 kinesisvideo:GetHLSStreamingSessionURL refused
 kinesisvideo:GetMedia refused
 kinesisvideo:GetMediaForFragmentList refused
+kms:DescribeKey settings
+kms:GetKeyPolicy settings
+kms:GetKeyRotationStatus settings
+kms:ListAliases settings
+kms:ListResourceTags settings
 lakeformation:GetDataAccess refused
 lakeformation:GetTableObjects refused
 lakeformation:GetTemporaryGlueFunctionCredentials refused

@@ -12,12 +12,14 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -62,6 +64,11 @@ func checkAppBuckets(defs []parse.Definition, graph connect.Graph, given setting
 		}
 		if summary, hint, removes := removesFiles(bucket, given, typesOf(envs)); removes {
 			bad(diag.CodeAppBucketRemoves, summary, hint)
+		}
+		// S3 asks for the use of the key of whoever puts a file there, and the deploy role has that for no bucket (DD-84).
+		if key := encryptionkey.Of(bucket.Attrs); key != "" {
+			bad(diag.CodeAppBucketKey, fmt.Sprintf("the bucket %q has the encryption key %q, and the pipeline, which puts the app's files there, may not use it", app.Bucket, key),
+				fmt.Sprintf("remove %s from %s. What is published there is for everyone who can open the app", schema.EncryptionKey, files[app.Bucket]))
 		}
 	}
 	return ds

@@ -36,12 +36,32 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 		if !slices.Contains(functions, c.Function) {
 			functions = append(functions, c.Function)
 		}
-		if c.Waits {
-			waiting = append(waiting, c.Step)
+	}
+	for _, c := range waitingOf(attrs) {
+		waiting = append(waiting, c.Step)
+	}
+	var uses []string
+	for _, d := range directsOf(attrs) {
+		if d.Connection != "" && !slices.Contains(uses, d.Connection) {
+			uses = append(uses, d.Connection)
 		}
 	}
 	if len(functions) > 0 {
 		out = append(out, schema.Fact{Name: "Calls", Value: strings.Join(functions, ", "), Code: true})
+	}
+	if len(uses) > 0 {
+		out = append(out, schema.Fact{Name: "Uses without a function", Value: strings.Join(uses, ", "), Code: true})
+	}
+	var extra []string
+	for _, s := range extraOf(attrs) {
+		for _, a := range s.Actions {
+			if !slices.Contains(extra, a) {
+				extra = append(extra, a)
+			}
+		}
+	}
+	if len(extra) > 0 {
+		out = append(out, schema.Fact{Name: "May also, outside rdk", Value: strings.Join(extra, ", "), Code: true})
 	}
 	if len(waiting) > 0 {
 		out = append(out, schema.Fact{Name: "Waits for an answer in", Value: strings.Join(waiting, ", "), Code: true})

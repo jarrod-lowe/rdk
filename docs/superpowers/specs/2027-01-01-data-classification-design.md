@@ -332,7 +332,7 @@ Here too, each is the reading that is safer against an accident.
    profile is there by then, and nothing may use it. An accepted Region that such a model doesn't need isn't noticed.
 5. **The limit on a function follows its classification, and not the level of the finding.** The Regions that an exception accepts are added, and so is the function's own, as its log and traces
    are there. An accepted Region of a function is never called unneeded, as only its code knows.
-6. **Only functions get the limit,** and the tests of `scheduled-tests` (DD-82), which are code of the project's in a function with a role. The design names no other role. Those of tests on GitHub, of rdk's relay and of a
+6. **Only functions and step functions get the limit,** and the tests of `scheduled-tests` (DD-82), which are code of the project's in a function with a role. The design names no other role. Those of tests on GitHub, of rdk's relay and of a
    user's own modules don't have it.
 7. **Global services are let through,** as AWS takes each call to them as one to us-east-1: IAM, STS, Organizations, Route 53, CloudFront, Shield, billing and account settings. Every Region has an
    STS too, and STS's old global address counts as us-east-1, so STS is let through everywhere.
@@ -341,7 +341,7 @@ Here too, each is the reading that is safer against an accident.
 10. **An `external-api` counts as in the environment's Region,** as its address is published there, and as a function can call no other.
 11. **Custom Terraform counts as in the environment's Region,** and its TLS isn't checked. The README says so.
 12. **The log of an express step function counts,** at 30 days, with no setting. AWS's own history of a standard job isn't a log, as traces aren't. AWS keeps it for 90 days, and the README says so.
-13. **The role of a step function doesn't have the limit,** as its steps can only call the project's own functions, in the same Region, which have it. Steps that use other things (B53) will need it.
+13. **The role of a step function has the same limit,** since its steps can use other things than functions (DD-80, part 2).
 
 ## Left out
 

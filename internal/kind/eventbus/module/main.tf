@@ -16,7 +16,6 @@ locals {
   )
 }
 
-# With no encryption_configuration, the key is one that AWS owns, which is free.
 resource "aws_eventbridgev2_event_bus" "this" {
   name        = var.name
   description = local.description
@@ -24,6 +23,9 @@ resource "aws_eventbridgev2_event_bus" "this" {
   storage_configuration = {
     retention_period_in_days = var.retention.days
   }
+
+  # Without one of the project's own, the key is one that AWS owns, which is free.
+  encryption_configuration = one([for key in var.encryption_key[*] : { kms_key_identifier = key.arn }])
 
   # EventBridge cannot protect a bus from being deleted. The apply role does: it may delete only a
   # bus with this tag. The provider puts the project's own tags beside it.

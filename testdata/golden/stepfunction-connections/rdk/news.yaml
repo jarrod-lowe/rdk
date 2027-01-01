@@ -1,0 +1,13 @@
+kind: terraform
+name: news
+description: Where announcements go
+outputs:
+  topic: { description: ARN of the topic }
+access:
+  tell:
+    description: Announce something
+    statements:
+      - Effect: Allow
+        Action: sns:Publish
+        Resource: "${outputs.topic}"
+    values: [topic]

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
+	"github.com/jarrod-lowe/rdk/internal/kind/queue"
+	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
+	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
 )
 
 // stepFunctionTest is a test of the stepfunction module. The provider is mocked. The documents are read from the
@@ -49,7 +54,7 @@ mock_provider "aws" {
 variables {
   name               = "demo-dev-close"
   description        = "Closes, for good!"
-  function_arns      = { erase = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-erase", ask = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-ask" }
+  function_arns      = { erase = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-erase:live", ask = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-ask:live" }
   definition = {
     StartAt = "Ask"
     States = {
@@ -58,6 +63,7 @@ variables {
       Own   = { Type = "Task", Resource = "c \"quoted\" $${x} @", Retry = [{ ErrorEquals = ["States.ALL"] }], End = true }
     }
   }
+  project            = "demo"
   role_name          = "demo-dev-close"
   role_path          = "/rdk/demo/dev/"
   role_boundary_name = "demo-dev-rdk-boundary"
@@ -112,7 +118,7 @@ var stepFunctionModuleTests = map[string]string{
     error_message = "something besides this step function can use the role"
   }
   assert {
-    condition     = one(data.aws_iam_policy_document.steps.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.steps.statement).resources == toset(values(var.function_arns))
+    condition     = one(data.aws_iam_policy_document.steps.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.steps.statement).resources == toset(flatten([for arn in values(var.function_arns) : [arn, trimsuffix(arn, ":live")]]))
     error_message = "the steps may do something else than call their functions"
   }
   assert {
@@ -167,8 +173,68 @@ var stepFunctionModuleTests = map[string]string{
     function_arns = {}
     definition    = { StartAt = "Done", States = { Done = { Type = "Succeed" } } }`, `
   assert {
-    condition     = length(aws_iam_role_policy.steps) == 0 && jsondecode(aws_sfn_state_machine.this.definition) == var.definition
+    condition     = length(aws_iam_role_policy.steps) + length(aws_iam_role_policy.access) + length(aws_iam_role_policy.extra) == 0 && jsondecode(aws_sfn_state_machine.this.definition) == var.definition
     error_message = "steps that call nothing need a policy, or are others"
+  }
+`),
+	// The use of a store's key (DD-84) beside the limit on Regions (DD-78). KMS is asked in the store's Region, which is the
+	// step function's own, so the denial must always leave that out, and must not stop at the service that asks.
+	"keys-and-regions.tftest.hcl": stepFunctionTest(`
+    function_arns     = {}
+    regions           = ["eu-west-1"]
+    policy_statements = [{ effect = "Allow", actions = ["kms:Decrypt"], resources = ["arn:key", "arn:old"], conditions = [{ test = "StringLike", variable = "kms:ViaService", values = ["s3.*.amazonaws.com"] }] }]
+    definition        = { StartAt = "Done", States = { Done = { Type = "Succeed" } } }`, `
+  assert {
+    condition     = one(data.aws_iam_policy_document.steps.statement).actions == toset(["kms:Decrypt"]) && one(data.aws_iam_policy_document.steps.statement).resources == toset(["arn:key", "arn:old"]) && one(one(data.aws_iam_policy_document.steps.statement).condition).variable == "kms:ViaService"
+    error_message = "the role may not use the keys, or not only through the store"
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.regions[0].policy).Statement[0].Condition == { StringNotEquals = { "aws:RequestedRegion" = ["cn-north-1", "eu-west-1"] } }
+    error_message = "the limit on Regions denies a key of the step function's own Region, or has another condition"
+  }
+`),
+	"connections.tftest.hcl": stepFunctionTest(`
+    function_arns     = {}
+    retries           = { direct_steps = { first_wait_seconds = 5 } }
+    connection_values = { "notes/table_name" = "demo-dev-notes", "core/url" = "https://abc.execute-api.cn-north-1.amazonaws.com.cn", "news/topic" = "a \"quoted\" \\ topic", "odd/value" = "@rdk-value@notes/table_name@ @rdk-project@ @rdk-" }
+    policy_statements = [{ effect = "Allow", actions = ["dynamodb:PutItem"], resources = ["arn:table"], conditions = [{ test = "Null", variable = "dynamodb:LeadingKeys", values = ["false"] }] }]
+    extra_permissions = "{\"Resource\":\"arn:@rdk-partition@:sns:::@rdk-project@-dev-x\",\"Like\":\"*@rdk-value@@project@\"}"
+    access_policies   = { news = "{\"Statement\":[]}" }
+    definition = {
+      StartAt = "Put"
+      States = {
+        Put  = { Type = "Task", Resource = "arn:@rdk-partition@:states:::dynamodb:putItem", Arguments = { TableName = "@rdk-value@notes/table_name@", Item = { "a@b" = "x" } }, Next = "Call" }
+        Call = { Type = "Task", Resource = "b", Arguments = { ApiEndpoint = "@rdk-host@core/url@" }, Retry = [{ ErrorEquals = ["x"], MaxAttempts = 0 }, "@rdk-retry@direct_steps@"], Next = "Tell" }
+        Tell = { Type = "Task", Resource = "c", Arguments = { TopicArn = "@rdk-value@news/topic@", Message = "to @rdk-value@news/topic@ and @rdk-value@notes/table_name@.", From = "@rdk-project@ in @rdk-partition@", Odd = "@rdk-value@odd/value@", "@rdk-value@@key" = "team@rdk-value@@example.com @rdk-value@@project@ @rdk-value@@retry@x@ @rdk-value@@value@notes/table_name@" }, End = true }
+      }
+    }`, `
+  assert {
+    condition     = `+states+`.Put.Arguments == { TableName = "demo-dev-notes", Item = { "a@b" = "x" } } && `+states+`.Put.Resource == "arn:aws-cn:states:::dynamodb:putItem"
+    error_message = "the table's name is not in the step, or something else has changed"
+  }
+  assert {
+    condition     = `+states+`.Call.Arguments.ApiEndpoint == "abc.execute-api.cn-north-1.amazonaws.com.cn"
+    error_message = "the API's host is not in the step"
+  }
+  assert {
+    condition     = `+states+`.Call.Retry == [{ ErrorEquals = ["x"], MaxAttempts = 0 }, { ErrorEquals = ["States.ALL"], IntervalSeconds = 5, MaxAttempts = 4, BackoffRate = 4, MaxDelaySeconds = 3600 }]
+    error_message = "a step that calls no function does not have the policy's waits after its own entries"
+  }
+  assert {
+    condition     = `+states+`.Tell.Arguments == { TopicArn = "a \"quoted\" \\ topic", Message = "to a \"quoted\" \\ topic and demo-dev-notes.", From = "demo in aws-cn", Odd = "@rdk-value@notes/table_name@ @rdk-project@ @rdk-", "@rdk-key" = "team@rdk-example.com @rdk-project@ @rdk-retry@x@ @rdk-value@notes/table_name@" }
+    error_message = "a value in a longer text, or one with signs, is not right, or something is put in the place of the author's own text"
+  }
+  assert {
+    condition     = one(aws_iam_role_policy.steps).name == "steps-demo-dev-close" && one(data.aws_iam_policy_document.steps.statement).actions == toset(["dynamodb:PutItem"]) && one(one(data.aws_iam_policy_document.steps.statement).condition).variable == "dynamodb:LeadingKeys"
+    error_message = "the role may do something else with the table"
+  }
+  assert {
+    condition     = { for k, p in aws_iam_role_policy.access : p.name => p.policy } == { access-news = "{\"Statement\":[]}" }
+    error_message = "the role does not have the module's policy"
+  }
+  assert {
+    condition     = one(aws_iam_role_policy.extra).name == "extra-demo-dev-close" && one(aws_iam_role_policy.extra).policy == "{\"Resource\":\"arn:aws-cn:sns:::demo-dev-x\",\"Like\":\"*@rdk-project@\"}"
+    error_message = "the role does not have the extra permissions, for this partition and project"
   }
 `),
 }
@@ -288,6 +354,89 @@ func (f *fakeStepFunctions) logGroups(action string, in jsonMap) (int, any) {
 	return http.StatusOK, jsonMap{}
 }
 
+// AWS checks the steps in the first plan only if all in them is known there, and so are the names and the address of
+// what rdk makes beside the step function.
+func TestTheStepsAreKnownInTheFirstPlan(t *testing.T) {
+	t.Parallel()
+	tf, dir := terraformBinary(t), t.TempDir()
+	fake := &fakeStepFunctions{fakeSchedules: fakeSchedules{roles: map[string]url.Values{}, policies: map[string]string{}, alarms: fakeAlarms{}, used: map[string]bool{}}, machines: map[string]jsonMap{}, logs: map[string]bool{}}
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	for name, k := range map[string]interface{ ModuleFS() fs.FS }{"stepfunction": stepfunction.New(), "table": dynamodbtable.New(), "bucket": s3bucket.New(), "vectors": vectorbucket.New(), "queue": queue.New()} {
+		if err := os.CopyFS(filepath.Join(dir, name), k.ModuleFS()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFiles(t, dir, map[string]string{"pin.tf.json": pinnedProvider, "main.tf": `
+provider "aws" {
+  region                      = "ap-southeast-2"
+  access_key                  = "none"
+  secret_key                  = "none"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  max_retries                 = 1
+}
+
+module "table" {
+  source      = "./table"
+  name        = "demo-dev-table"
+  description = "d"
+  partition_key = "id"
+  sort_key      = "at"
+  expiry        = "expires"
+}
+
+module "bucket" {
+  source      = "./bucket"
+  name        = "demo-dev-bucket"
+  description = "d"
+  account_local = false
+}
+
+module "vectors" {
+  source      = "./vectors"
+  name        = "demo-dev-vectors"
+  description = "d"
+}
+
+module "queue" {
+  source      = "./queue"
+  name        = "demo-dev-queue"
+  description = "d"
+  set_aside_name       = "demo-dev-queue-set-aside"
+  set_aside_alarm_name = "a"
+  waiting_alarm_name   = "b"
+  stopped_alarm_name   = "c"
+}
+
+module "job" {
+  source             = "./stepfunction"
+  name               = "demo-dev-close"
+  description        = "Closes"
+  project            = "demo"
+  role_name          = "demo-dev-close"
+  role_path          = "/rdk/demo/dev/"
+  role_boundary_name = "demo-dev-rdk-boundary"
+  failed_alarm_name  = "demo-dev-close-failed"
+  log_group_name     = "/demo/dev/close"
+  connection_values = {
+    table = module.table.name, table_arn = module.table.arn, bucket = module.bucket.name, vectors = module.vectors.name, queue = module.queue.url_by_name
+  }
+  definition = {
+    StartAt = "A"
+    States  = { A = { Type = "Pass", Output = [for k in ["table", "bucket", "vectors", "queue"] : "@rdk-value@${k}@"], End = true } }
+  }
+}
+`})
+	initTerraform(t, tf, dir)
+	out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color")
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if err != nil || !fake.used["states:ValidateStateMachineDefinition"] || !strings.Contains(out, "https://sqs.ap-southeast-2.amazonaws.com/123456789012/demo-dev-queue") {
+		t.Errorf("AWS does not check the steps in the first plan: %v\n%s", err, out)
+	}
+}
+
 // What only the real provider can show: what AWS is sent, in which order things come and go, that nothing is
 // left to change after an apply, that AWS checks the steps before anything is made, and which actions the deploy
 // roles need.
@@ -302,9 +451,9 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	const (
-		module = `"module":{"job":{"source": "./stepfunction", "name": "demo-dev-close", "description": "Closes",
+		module = `"module":{"job":{"source": "./stepfunction", "name": "demo-dev-close", "description": "Closes", "project": "demo",
 "role_name": "demo-dev-close", "role_path": "/rdk/demo/dev/", "role_boundary_name": "demo-dev-rdk-boundary", "failed_alarm_name": "demo-dev-close-failed", "log_group_name": "/demo/dev/close",
-"function_arns": {"erase": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-erase"}`
+"function_arns": {"erase": "arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-erase:live"}`
 		steps = `, "definition": {"StartAt": "Erase", "States": {"Erase": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Comment": "$${x} & %%{y}", "Retry": "@rdk-retry@erase@", "End": true}}}`
 	)
 	other := strings.Replace(steps, "%%{y}", "z", 1)

@@ -20,12 +20,18 @@ locals {
   backups   = var.backup.days != "none"
 }
 
-# With no server_side_encryption, the key is one that AWS owns, which is free.
 resource "aws_dynamodb_table" "this" {
   name                        = var.name
   hash_key                    = var.partition_key
   range_key                   = var.sort_key
   deletion_protection_enabled = var.deletion_protection
+
+  # Without a key of the project's own it is one that AWS owns, which is free. The block is there for that
+  # too: to leave it out would not take a key away again.
+  server_side_encryption {
+    enabled     = var.encryption_key != null
+    kms_key_arn = one(var.encryption_key[*].arn)
+  }
 
   billing_mode   = local.on_demand ? "PAY_PER_REQUEST" : "PROVISIONED"
   read_capacity  = local.on_demand ? null : var.capacity.read_units

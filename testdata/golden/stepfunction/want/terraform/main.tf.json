@@ -169,6 +169,7 @@
       },
       "log_group_name": "${replace(replace(var.names[\"close-account\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "name": "${replace(replace(var.names[\"close-account\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
       "retries": {
         "erase-files": {
           "first_wait_seconds": 300,
@@ -329,6 +330,7 @@
       },
       "log_group_name": "${replace(replace(var.names[\"totals\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "name": "${replace(replace(var.names[\"totals\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"totals\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",

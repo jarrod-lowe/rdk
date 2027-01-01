@@ -232,6 +232,42 @@ Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
 whoever can view the function in AWS sees them. For those there is [`kind: secret`](#keep-a-secret).
 
+### Its versions
+
+Each deployment that changes a function's code or settings makes a new numbered version of it in AWS, and then moves the
+name `live` to that version. Everything that rdk connects to the function calls `live`. So callers stay on the old version until the new one is
+complete. There is nothing to set up, and AWS has no charge for it. The pipeline keeps the newest 10 versions, and deletes the older ones.
+[A policy](#sizes-and-defaults) can change the number.
+
+**To go back, revert the commit,** and deploy that. In an emergency, an administrator can point `live` at an older version at once:
+
+```sh
+aws lambda get-alias --function-name notes-prod-save-note --name live --query FunctionVersion
+aws lambda list-versions-by-function --function-name notes-prod-save-note \
+  --query 'Versions[].[Version,LastModified]' --output text
+aws lambda update-alias --function-name notes-prod-save-note --name live --function-version 41
+```
+
+- **The next deployment moves `live` to the newest version again, even if it changes something else.** So the commit that undoes the
+  fault has to be the next one that is deployed.
+- **Only the function's code and its own settings go back,** such as its memory and variables. Its role, and the tables, buckets and secrets that it
+  uses, are the same for all versions. Old code can fail if what it needs is gone.
+- **A version that `live` points at is never deleted,** however old it is.
+- **After an apply by hand,** `rdk-managed/pipeline/versions.sh <environment>` deletes the old versions, as the pipeline does. Before the plan, the same with
+  `--publish` repairs what a deployment that stopped halfway left. The README in `rdk-managed` has both, in their place.
+
+**If a module of your own calls a function,** `function_arn` is the address of `live`, and is what to use. `function_name` is the bare name, and
+a call to that runs whatever was deployed last, also in the middle of a deployment. If the module makes an `aws_lambda_permission` itself, in place of
+connecting to the function with `profile: invoke`, it has to give the two parts separately, or Terraform replaces the permission in every deployment:
+
+```hcl
+function_name = trimsuffix(var.save_note.function_arn, ":live")
+qualifier     = "live"
+```
+
+In a project from before functions had versions, keep the permission that is there, with only `function_name` changed as above, and add a second one
+with `qualifier`. What calls the function can go on using the old address for some seconds.
+
 ## Sizes and defaults
 
 A function can ask for its memory by the name of a size, such as `size_policy: large`, and
@@ -260,15 +296,19 @@ name: house
 description: What holds unless a definition says otherwise
 defaults:
   log_retention_days: { default: 7, prod: 365 }
+versions_kept: { default: 10, prod: 20 }
 ```
+
+`versions_kept` is how many [versions](#its-versions) of each function stay in AWS. It counts the live one, so the least is 2. It is
+for every function alike, and rdk's own number is 10.
 
 `memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
 logs that are older. Removing a default can shorten it as well, back to 30 days. The
 plan in the pull request warns of both.
 
 `rdk explain save-note` says what each of these settings is in each environment, and
-which file says so. A function's own variables are there too. It only reads the
-definitions. `rdk explain save-note prod` is for one environment. For a script, add `--log-format=jsonl`:
+which file says so. A function's own variables are there too, and where its alarms go. It only reads the
+definitions and the deployment files. `rdk explain save-note prod` is for one environment. For a script, add `--log-format=jsonl`:
 
 ```sh
 rdk explain save-note prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
@@ -1651,14 +1691,14 @@ delays:
 An administrator can stop a queue, so that its messages wait and the function gets none, such as while something that the function needs is
 down. No definition changes. The switch is AWS's own, on the trigger that gives the function its messages:
 
-1. Open the function in the Lambda console, and then **Configuration** and **Triggers**.
+1. Open the function in the Lambda console, then its alias `live` under **Aliases**, and then **Configuration** and **Triggers**.
 2. Choose the trigger with the queue's name, and **Edit**.
 3. Switch the trigger off, and save. To start the queue, switch it on again there.
 
 Or with the AWS CLI. The first command shows the trigger's ID:
 
 ```sh
-aws lambda list-event-source-mappings --function-name <the function's name> --event-source-arn <the queue's ARN> \
+aws lambda list-event-source-mappings --event-source-arn <the queue's ARN> \
   --query 'EventSourceMappings[].[UUID,State]' --output text
 aws lambda update-event-source-mapping --uuid <the trigger's ID> --no-enabled   # stops the queue
 aws lambda update-event-source-mapping --uuid <the trigger's ID> --enabled      # starts it again
@@ -1824,7 +1864,7 @@ States:
   top. Its steps that call functions still have to be in JSONata, so each says `QueryLanguage: JSONata`. That counts for the step alone: a step inside a `Map` or `Parallel` has the language of the file, or its own.
 - **`rdk apply` checks the file,** and names the line of a mistake. AWS checks it again in the plan. **Neither knows what is wrong inside an expression,** so a wrong one
   fails the job when it runs.
-- **A step can only call a function,** for now. A function can do the rest, such as use a table.
+- **A step can also use a table, a queue and other things [without a function](#use-a-table-or-a-queue-in-a-step).**
 - **`type: express`** is for jobs of up to 5 minutes that come often. They keep no history and cannot wait for an answer, and AWS charges for their time in place of their
   steps. A change of the type replaces the step function, so first stop the jobs that still run, as when you delete one.
 
@@ -1864,6 +1904,88 @@ type EraseJob struct {
   are over. `rdk apply` warns of such a method.
 
 A project with a step function that a function starts or answers needs one more Go module, which `rdk apply` names.
+
+### Use a table or a queue in a step
+
+A step can use something that the definition connects to without a function, which saves the function's code. This step keeps a note in a table that the owner said no, if `Decide` has `Default: Remember`:
+
+```yaml
+  Remember:
+    Type: Task
+    x-rdk-connection: answers
+    Resource: arn:aws:states:::dynamodb:putItem
+    Arguments:
+      Item: { id: { S: "{% $account %}" }, kept: { BOOL: true } }
+    Next: Kept
+```
+
+The definition connects to it as a function would, with `answers: [{ profile: read-write }]`, and the role gets what a function's would. `x-rdk-connection` names the connection, `Resource` says what to do, and
+`Arguments` is what AWS asks for that. rdk fills in which table it is.
+
+| Kind | `Resource`, after `arn:aws:states:::` | rdk fills in |
+| --- | --- | --- |
+| `dynamodb-table` | `dynamodb:getItem`, `putItem`, `updateItem` and `deleteItem`, and `aws-sdk:dynamodb:query` | `TableName` |
+| `s3-bucket` | `aws-sdk:s3:getObject` and `aws-sdk:s3:putObject` | `Bucket`, and `IfNoneMatch` where the profile is `add-only`. If other profiles let the step replace files in some folders, and an expression makes the `Key`, you write `IfNoneMatch: "*"` yourself |
+| `queue` | `sqs:sendMessage`, also with `.waitForTaskToken` | `QueueUrl` |
+| `vector-bucket` | `aws-sdk:s3vectors:queryVectors`, `getVectors`, `listVectors`, `putVectors` and `deleteVectors` | `VectorBucketName` |
+| `ai-model`, in the project's own Region | `bedrock:invokeModel` and `aws-sdk:bedrockruntime:converse` | `ModelId` |
+| `http-api` | `apigateway:invoke` | `ApiEndpoint` and `AuthType` |
+| `stepfunction` | `states:startExecution`, also with `.waitForTaskToken` | `StateMachineArn` |
+| `terraform` | Whatever the profile lets it do | Nothing. Write `${outputs.<name>}` for a value of the profile's |
+
+- **What the step gets back is AWS's own answer,** with the names that AWS uses. `Output` can change it. A file comes as a text, also when it is JSON: `$parse($states.result.Body)` reads that.
+- **The step is tried again** as under [When a step fails](#when-a-step-fails), but not after an error that would be the same each time, such as a condition of `putItem` that is not met. S3 has one name, `S3.S3Exception`, for "there is a file with that name" and for "busy", so with `add-only` such a step fails only after some tries, in a minute or two. To go on at once, give the step a `Retry` of its own and a `Catch` for that name. Its connection takes no `retry_policy`. Write a `Retry` in the step for other waits.
+- **It must be safe to do twice here too.** A second try can put a message in the queue again, or start a second job.
+- **A step that waits for an answer** sends the token itself, as `{% $states.context.Task.Token %}` in the message, and has an `x-rdk-output`. A function answers it in the [same way](#wait-for-an-answer).
+- **A step never reads a secret,** as AWS would keep it in the job's history. That includes calls to other web addresses (`http:invoke`), whose login is in one. Call a function for these.
+- **Anything that is not in the table is for a function,** such as deleting a file or listing them.
+
+### Use something that rdk does not manage
+
+A step without `x-rdk-connection` can use whatever else is in the account. You write what AWS has to allow for it, in `extra_permissions`, as in `rdk/night-report.yaml`:
+
+```yaml
+kind: stepfunction
+name: night-report
+description: Tells the other team that the night's work is done
+steps: workflows/night-report.yaml
+extra_permissions:
+  - Effect: Allow
+    Action: sns:Publish
+    Resource: "arn:${partition}:sns:${region}:${account}:reports"
+    without_tags: Another team's topic
+```
+
+And the step, the only one in `workflows/night-report.yaml`:
+
+```yaml
+  Tell:
+    Type: Task
+    Resource: arn:aws:states:::sns:publish
+    Arguments:
+      TopicArn: "arn:${partition}:sns:${region}:${account}:reports"
+      Message: "The work of ${project} is done in ${environment}"
+    End: true
+```
+
+- **An administrator approves these statements,** by running `bootstrap.sh` again. Until then a deployment stops before it changes anything. The approval shows the definition's `description`, so say what the job is for.
+- **rdk holds each statement to things with the tags of this project and environment,** unless `without_tags` says why they cannot have them. The whole project has room for about 1,000 characters of them.
+- **`${account}`, `${region}`, `${partition}`, `${environment}`, `${project}` and `${prefix}`** work in the statements and in the `Arguments` of such a step.
+- **To call a function outside rdk,** use `arn:aws:states:::lambda:invoke` with its `FunctionName`.
+
+**Such a step can wait for the end of what it starts,** with a `Resource` that ends in `.sync`, or in `.sync:2` for another step function. AWS then needs more than the right to start it. For another step function that is:
+
+| Action | Resource |
+| --- | --- |
+| `states:StartExecution` | The step function |
+| `states:DescribeExecution`, `states:StopExecution` | Its jobs, `…:execution:<name>:*` |
+| `events:PutTargets`, `events:PutRule`, `events:DescribeRule` | AWS's own rule, `…:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule` |
+
+For other services, AWS's page on each has [the list](https://docs.aws.amazon.com/step-functions/latest/dg/integrate-optimized.html).
+
+- **The whole account shares that rule,** in each Region: every step function there that waits in this way uses it. So a role that may change it could stop the others from hearing that a job ended.
+- **Rights over `iam` are refused,** as they are everywhere in rdk. So a step cannot start what needs `iam:PassRole`, such as a task of ECS. Something that has that right has to start it.
+- **A step with an `x-rdk-connection` cannot wait in this way.** For a step function of the project's, use `.waitForTaskToken`, give the job the token in its `Input`, and let a function answer at its end.
 
 ### Start a job
 
@@ -3202,6 +3324,120 @@ such as `notes-test-push-key`:
 
 Then run the deployment again.
 
+## Encrypt with a key of your own
+
+AWS encrypts all that rdk stores, with a key of AWS's that costs nothing. Some rules ask for a key that is yours. Then you decide who may use it, CloudTrail
+records its use, and to turn it off closes all the data at once. In `mail-key.yaml`:
+
+```yaml
+kind: encryption-key
+name: mail-key
+description: For everything that holds mail
+```
+
+Each store says which key it uses. One key can serve any number of them. In `mail-files.yaml`:
+
+```yaml
+kind: s3-bucket
+name: mail-files
+description: What came with the mail
+encryption_key: mail-key
+```
+
+| Kind | What the key encrypts | If the store exists already |
+| --- | --- | --- |
+| `s3-bucket` | Its files | New files use the key. Old files keep what they have, until you [move them](#move-old-files-to-the-key) |
+| `dynamodb-table` | Its rows, its stream and its backups, and the queues of what sends its events | AWS changes it in place. Backups keep what they have |
+| `queue` | Its messages, those set aside, and the events that could not be delivered | New messages use the key. Old ones keep what they have, for 14 days at most |
+| `event-bus` | The events that it keeps | Events from before stay readable |
+
+- **What is connected to a store gets the use of its key with that.** It works only through the store, so a function cannot decrypt anything by itself, and gets no
+  more files, rows or messages than before.
+- **Your own Terraform can use the key** with `{ ref: mail-key.arn }`, and looks after its own permissions.
+- **Another project that sends to a queue with a key** needs an `access` entry for the key too, as it has for the queue.
+- **Administrators of the account can use the key,** if their own permissions allow it. A key that shuts them out could shut out everyone.
+- **All logs and Terraform's state keep a key of AWS's.** Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
+
+**If the store has a key already, and you change or remove `encryption_key`,** put the old one in `old_encryption_keys` in the same change, such as
+`old_encryption_keys: [old-mail-key]`. Otherwise nothing that is connected can read what is from before. With an old key it can only read, and never
+write. Remove the entry once nothing needs it: [files](#move-old-files-to-the-key) when they are moved, and messages and events that wait after 14 days. An event bus needs nothing: it can change
+its key or lose it in one deployment, and AWS says that its old events stay readable.
+
+AWS replaces the material of a key once a year, and everything stays readable. To change that, write a policy, such as `keys.yaml`:
+
+```yaml
+kind: policy/encryption-key
+name: keys
+description: How often keys are rotated
+rotation:
+  yearly:
+    rotate_every_days: { default: 365 }
+  no-rotation:
+    rotate_every_days: { default: never }
+defaults:
+  rotation: { default: yearly, dev: no-rotation }
+```
+
+`rotate_every_days` is from 90 to 2560, or `never`. One key can choose another with `rotation_policy`.
+
+### What a key costs
+
+| What | Price |
+| --- | --- |
+| A key | US$1 a month in each environment |
+| The same key after its first rotation | US$2 a month |
+| After its second rotation, and from then on | US$3 a month |
+| A key that waits to be deleted | Nothing |
+| Requests | 20,000 a month free, then US$0.03 for each 10,000 |
+
+These are [AWS's prices](https://aws.amazon.com/kms/pricing/), read on 1 January 2027. A bucket asks for the key far less than once for each file, so CloudTrail does not show each
+file either. A queue makes the most requests: about 27,000 a month for one sender and one receiver.
+
+### Turn a key off
+
+An administrator can turn a key off in the KMS console, and on again. All that use it are then closed within about two minutes, and a CDN
+answers 400 for a file that it does not have in its cache. A deployment leaves the switch as it is, and the deploy roles cannot touch it.
+
+**While the key of an event bus is off, you cannot plan or deploy a project in which something gets events from that bus.** AWS refuses to show who gets them, and the plan ends with `KMS_KEY_DISABLED`. Turn the key on first.
+
+Once the key is on again, all works within some minutes. DynamoDB can go on saying `INACCESSIBLE_ENCRYPTION_CREDENTIALS` of a table for an hour or more, though it reads and writes.
+
+**Do not leave a key off for long.** After 7 days, AWS archives a table that cannot use its key. An event bus delivers nothing, while its events still expire.
+
+### Move old files to the key
+
+A bucket that gets a key, or another one, uses it for new files only. To move the old ones too:
+
+1. Name the new key in `encryption_key`. If the bucket had one before, put that in `old_encryption_keys`. Deploy both together.
+2. Let an administrator run the script below. It moves every version of every file, without a copy, and AWS charges for each as for a `PUT`.
+3. When it says of no file that it was not moved, remove `old_encryption_keys`, and deploy again.
+
+```sh
+bucket=<the bucket's name in AWS>
+key=$(aws kms describe-key --key-id alias/notes-test-mail-key --query KeyMetadata.Arn --output text)
+aws s3api list-object-versions --bucket "$bucket" --query 'Versions[].[VersionId,Key]' --output text |
+  while IFS=$'\t' read -r version file; do
+    aws s3api update-object-encryption --bucket "$bucket" --key "$file" --version-id "$version" \
+      --object-encryption "{\"SSEKMS\": {\"KMSKeyArn\": \"$key\", \"BucketKeyEnabled\": true}}" || echo "not moved: $file" >&2
+  done
+```
+
+It needs a version of the AWS CLI from 2026 or later. AWS refuses it for a file that is [locked](#lock-new-files-for-some-days), until the lock ends. For a great many files, let S3 Batch Operations do the same.
+
+It cannot give a file one of AWS's keys again. If you remove `encryption_key`, copy each file onto itself instead, and wait until the old versions are gone. Until then the old key has to stay in `old_encryption_keys`.
+
+### Delete a key
+
+1. Wherever `encryption_key` names it, remove that or name another key, and put this one in `old_encryption_keys`. Deploy.
+2. [Move the old files](#move-old-files-to-the-key) of its buckets. For a queue, and a table that sends events, wait 14 days. A table's backups need the key for as long as you may restore them.
+3. Take it out of `old_encryption_keys`, set `deletion_protection: false` in the key's definition, and deploy.
+4. Remove the definition, and deploy again.
+
+Without `deletion_protection: false` the deployment fails, and the key stays. The plan in the pull request warns of each. AWS then keeps the key for 30 days. Nobody can use it in that time,
+and an administrator can still cancel.
+
+**After that, whatever it encrypted is lost for good, backups too.** rdk cannot see what still uses a key, such as an old file. So look in CloudTrail for uses of it in those 30 days.
+
 ## Classify your data
 
 You can say which sort of data each thing handles. rdk then sees to it that nothing is left out, and that data
@@ -3239,11 +3475,12 @@ classifications:
   become protected, through internal. Nothing here can become less than it is. Of two that
   cannot be compared, such as health and payment data, neither names the other.
 - **`may_be_public`** lets everyone have it, with no login.
-- **`encryption`** is the least where it is kept. There is only `aws-key` so far, a key of AWS's, which everything that rdk makes has.
+- **`encryption`** is the least where it is kept: `aws-key`, a key of AWS's, which everything that rdk makes has, or `own-key`,
+  [a key of your own](#encrypt-with-a-key-of-your-own), which is stronger.
 - **`minimum_tls`** is the oldest version of TLS with which it may go anywhere. Write `"1.2"` or `"1.3"`, with the quotes.
 - **`maximum_log_retention_days`** is the longest that logs of what handles it are kept. `log_retention_days` of a function or an API may not be more.
 
-An upgrade may not loosen any of these. So what internal data can become may not allow more Regions, older TLS or longer logs, or have no such
+An upgrade may not loosen any of these. So what internal data can become may not allow more Regions, weaker encryption, older TLS or longer logs, or have no such
 rule where internal data has one.
 
 Then give one to each thing that handles data. It says what that thing is prepared to handle. In
@@ -3361,18 +3598,24 @@ classification, `rdk apply` refuses it, as `outside_regions`.
 **Only AWS knows the Regions of a cross-Region profile,** so Terraform checks them, and not `rdk apply`. A model that is new fails in the
 deployment, after its own profile is made and before any function may use it. For a model that is there already, the plan says it.
 
-**A function is held to the Regions in AWS too.** If its classification lists some, its role is denied every call to AWS in any other. That
+**Functions and step functions are held to the Regions in AWS too.** If the classification of one lists some, its role is denied every call to AWS in any other. That
 also stops a mistake in your code, such as a client for the wrong Region. Two things are let through: the models that it connects to, which
 have the check above, and AWS's global services, such as IAM and CloudFront. It does not stop calls to the open internet. Nor does it stop an
 AWS service that sends data on by itself, if you set that up outside rdk. The function of `scheduled-tests` is held in the same way.
 
-**TLS and logs** are checked in the same way:
+**Encryption, TLS and logs** are checked in the same way:
 
+- `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket, a user pool and a step function cannot name one yet. Logs and
+  Terraform's state always have a key of AWS's, and are no finding.
 - `tls_too_old` is for what accepts a version older than `minimum_tls`. As far as AWS says, everything that rdk makes needs TLS 1.2, but for a `cdn`
   with no domain name of its own, which accepts 1.0. AWS accepts 1.2 everywhere, so with `"1.3"` nearly everything is a finding.
 - `logs_kept_too_long` is for a log that is kept for longer than `maximum_log_retention_days`, whether the definition says so, a policy or rdk. The
   log of what sends a table's events is always kept for 30 days. So is the log of an `express`
   step function. Traces are too, and AWS keeps what each step of a `standard` job got for 90 days. Nobody checks those two.
+
+**A key can be kept to some classifications,** with `allowed_data_classifications: [protected]` in its definition. Anything else that names the key is then an error, and so is what has no
+classification. The list is exact: what can become `protected` is not in it. No level or exception changes that, so add the classification to the list. The key's tag has the
+list, with a `+` between the names, or `rdk:any` if there is none.
 
 One definition can have an exception, with a reason. For `outside_regions` it lists the Regions that it accepts, and any other is still an
 error. Write `anywhere` for a `cdn` and for tests. In `our-exceptions.yaml`:
@@ -3389,7 +3632,7 @@ exceptions:
     reason: No model of this sort runs in Australia
 ```
 
-For a function, the exception also lets its role call AWS in those Regions.
+For a function or a step function, the exception also lets its role call AWS in those Regions.
 
 rdk cannot check all of it. The generated README has the list: the login pages and the email of a user pool, what a function sends to the
 internet, and what your own Terraform and hooks do.
@@ -3447,7 +3690,7 @@ The generated README and `rdk explain` say which are shared, and which shared le
 The first deployment after you add classifications changes the tags of everything, once, and the code
 of every function. Nothing is made again. The plan can show the policies and trust of a few roles as "known after
 apply", as it also does when a classification changes: those of a queue that gets events, of a table that sends some,
-of a schedule and of the numbers of CDNs. They name something whose tags change, and come out as they were. Each function whose classification lists Regions gets one more policy in its role.
+of a schedule and of the numbers of CDNs. They name something whose tags change, and come out as they were. Each function and step function whose classification lists Regions gets one more policy in its role.
 
 ## Know when something goes wrong
 
@@ -3493,7 +3736,7 @@ environments:
 ```
 
 `rdk apply` stops if an environment has alarms and no topic, as nobody would get them. If that is what you want,
-[make them silent](#change-when-they-go-off).
+[make them silent](#change-when-they-go-off). To say it once for several environments or repositories, [use a policy](#say-where-alarms-go-once).
 
 - It has to be in the environment's Region. It can be in another account, and many projects can use it.
 - Its own policy has to let CloudWatch in the environment's account publish to it.
@@ -3516,6 +3759,36 @@ aws sns create-topic --region "$region" --name "$name" --attributes "$attributes
 The last line shows its ARN. **Nobody gets the alarms until someone subscribes.** `rdk-managed/bootstrap/<account name>/README.md` says how, under
 "Who gets the alarms": by email, or in another way. Use its commands and not the link in AWS's email, and nobody who is sent an alarm can end your
 subscription. Until someone does, the pipeline warns.
+
+### Say where alarms go once
+
+A `policy/alarms` can name the topic instead. Then no environment needs an `alarm_topic`, and if the policy is
+[shared](#share-policies-between-repositories), no repository does. This is `rdk/alarms.yaml` in the shared repository:
+
+```yaml
+kind: policy/alarms
+name: alarms
+description: Where all our alarms go
+places:
+  on-call:
+    topic: { default: on-call, dev: dev-alarms }
+    account: { default: "111111111111" }
+defaults:
+  place: { default: on-call }
+```
+
+- **`topic` is the name of an SNS topic, and not its ARN.** It is always in the environment's own Region, as CloudWatch can only send to a topic there. So
+  if you have environments in two Regions, make a topic of that name in each.
+- **`account` is for a topic in another account.** Without it, the topic is in the environment's own, and the policy has no account number. Each of the two
+  needs a value for every type of environment that you have. For a central account for `prod` only, define two places.
+- **rdk does not make the topic.** What [Get the alarms](#get-the-alarms) says of its policy, its key and who subscribes holds here too.
+
+For each environment, the first of these holds: its `alarm_topic` in the deployment file, the default place in a policy of the repository's own, the
+default place in a shared one. `rdk explain <a function, or anything else with alarms>` says where its alarms go, which file says so, and which shared place that is in place of.
+
+To change the place for everyone, change the shared policy and push a new tag. Each repository goes to the new topic when it
+takes that version and deploys. Until an administrator has run `bootstrap.sh` there again, the pipeline cannot check that someone is subscribed to it. It says so, and
+warns that the bootstrap is out of date, and the deployment goes on.
 
 ### Change when they go off
 
@@ -3904,6 +4177,8 @@ that you had. If the commit is a merge, git needs `git revert -m 1 <commit>`. If
 `rdk apply --allow-older`. A version from before the flag existed says `unknown flag`: leave
 the flag out, as those versions do not refuse. Then read the difference and the plan, as for
 an upgrade. The older version may need its own bootstrap.
+
+That is about rdk itself. To go back with one function, see [its versions](#its-versions).
 
 v0.1.0 has no check called `rdk-checks`. If you go back to it and `main` is protected,
 nothing can be merged: first switch off the ruleset `rdk: main`, in the repository's

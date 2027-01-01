@@ -480,6 +480,23 @@ func TestStepFunctions(t *testing.T) {
 		"a function above":              with(steps("internal", "internal", "protected", start, "", "", "standard"), []string{calls}, `from "worker" (worker.yaml, protected) to "job"`),
 		"a function above, its $output": steps("internal", "internal", "protected", start, "", output, "standard"),
 	})
+	t.Run("a table that a step uses without a function", func(t *testing.T) {
+		uses := func(job, table, profile, stated string) dataCase {
+			return dataCase{
+				definitions: map[string]string{
+					"job":  as("stepfunction", job, "steps: workflows/job.yaml\n", to("rows", "profile: "+profile+stated)),
+					"rows": as("dynamodb-table", table, ""),
+				},
+				files: map[string]string{"workflows/job.yaml": "StartAt: Look\nStates:\n  Look: { Type: Task, x-rdk-connection: rows, Resource: 'arn:aws:states:::dynamodb:getItem', Arguments: { Key: { PK: { S: a } } }, End: true }\n"}}
+		}
+		const rows = "not-allowed error job.yaml connections.rows[0]"
+		checkData(t, map[string]dataCase{
+			"all the same":         uses("internal", "internal", "read-write", ""),
+			"reads from above":     with(uses("internal", "protected", "read-only", ""), []string{rows}, `from "rows" (rows.yaml, protected) to "job"`),
+			"reads, stated":        uses("internal", "protected", "read-only", ", "+lowered),
+			"writes what is above": with(uses("protected", "internal", "read-write", ""), []string{rows}, `from "job" (job.yaml, protected) to "rows"`),
+		})
+	})
 	t.Run("a schedule", func(t *testing.T) { // whose message is text of the repository
 		c := steps("protected", "protected", "protected", start, "", "", "standard")
 		c.definitions["nightly"] = "schedule\ntime: \"03:30\"\ntime_zone: Pacific/Auckland\n" + to("job", "message: { a: b }")

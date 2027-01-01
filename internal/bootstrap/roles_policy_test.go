@@ -115,6 +115,10 @@ func conditions(t *testing.T, s map[string]any, r request) bool {
 				ok = present && slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
 			case "ArnNotLike": // true when the key is missing
 				ok = !present || !slices.ContainsFunc(want, func(w string) bool { return glob(w, have[0]) })
+			case "Bool":
+				ok = present && slices.Contains(want, have[0])
+			case "BoolIfExists":
+				ok = !present || slices.Contains(want, have[0])
 			case "Null":
 				ok = want[0] == map[bool]string{true: "false", false: "true"}[present]
 			case "ForAnyValue:StringEquals":
@@ -387,6 +391,9 @@ const (
 	// The ARN of a schedule has its group's name before its own. Only a group has tags.
 	scheduleGroupARN = "arn:aws:scheduler:us-east-1:111111111111:schedule-group/"
 	scheduleARN      = "arn:aws:scheduler:us-east-1:111111111111:schedule/"
+	// The ARN of a key has only an id. Its alias has the name.
+	keyARN   = "arn:aws:kms:us-east-1:111111111111:key/"
+	aliasARN = "arn:aws:kms:us-east-1:111111111111:alias/"
 	// machineARN is a step function's. That of a job that runs has another word, and the names of both.
 	machineARN = "arn:aws:states:us-east-1:111111111111:stateMachine:"
 	jobARN     = "arn:aws:states:us-east-1:111111111111:execution:"
@@ -530,6 +537,13 @@ const queueChanges = "sqs:SetQueueAttributes"
 const (
 	busChanges        = "events:UpdateEventBus events:UntagResource"
 	subscriberChanges = "events:UpdateSubscriber events:DeleteSubscriber events:UntagResource"
+)
+
+// keyChanges is what the apply role may do to an encryption key that is there, but for deleting it. keyUse is every use of
+// one to encrypt or decrypt.
+const (
+	keyChanges = "kms:CreateAlias kms:DeleteAlias kms:UpdateAlias kms:EnableKeyRotation kms:DisableKeyRotation kms:PutKeyPolicy kms:UpdateKeyDescription kms:TagResource kms:UntagResource"
+	keyUse     = "kms:Decrypt kms:Encrypt kms:GenerateDataKey kms:GenerateDataKeyWithoutPlaintext kms:ReEncryptFrom kms:ReEncryptTo"
 )
 
 // scheduleChanges is what the apply role may do to a schedule, which has no tags.
@@ -708,6 +722,13 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"take that back", true, "sqs:UntagQueue", queueARN + "acme-dev-jobs", merge(own, deletable, keys{"aws:TagKeys": {"rdk:deletable"}})},
 		{"delete a queue that may go", true, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(own, deletable)},
 		// The trial (DD-64) showed the tags in the request. If AWS counts them as the new thing's too, that is fine.
+		{"create an encryption key", true, "kms:CreateKey", noARN, send},
+		{"change an encryption key", true, keyChanges, keyARN + "k", own},
+		{"name an encryption key", true, "kms:CreateAlias kms:UpdateAlias kms:DeleteAlias", aliasARN + "acme-dev-mail-key", none},
+		{"delete an encryption key that may go, in 30 days", true, "kms:ScheduleKeyDeletion", keyARN + "k", merge(own, deletable, keys{"kms:ScheduleKeyDeletionPendingWindowInDays": {"30"}})},
+		{"use an encryption key through DynamoDB", true, keyUse, keyARN + "k", merge(own, keys{"kms:ViaService": {"dynamodb.us-east-1.amazonaws.com"}})},
+		{"use an encryption key through EventBridge", true, keyUse, keyARN + "k", merge(own, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
+		{"let DynamoDB keep the use of an encryption key", true, "kms:CreateGrant", keyARN + "k", merge(own, keys{"kms:ViaService": {"dynamodb.us-east-1.amazonaws.com"}, "kms:GrantIsForAWSResource": {"true"}})},
 		{"create an event bus", true, "events:CreateEventBus events:TagResource", busARN + "acme-dev-events/*", send},
 		{"create an event bus, if its tags count already", true, "events:CreateEventBus events:TagResource", busARN + "acme-dev-events/*", made},
 		{"change an event bus", true, busChanges, busARN + "acme-dev-events/a1", own},
@@ -1084,6 +1105,30 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"delete another environment's queue that may go", false, "sqs:DeleteQueue", queueARN + "acme-dev-jobs", merge(sibling, deletable)},
 		{"delete a queue by its tags alone", false, "sqs:DeleteQueue " + queueChanges, queueARN + "payroll", merge(own, deletable)},
 		// Event buses, likewise: never an event.
+		{"create an encryption key untagged, or with one of the tags", false, "kms:CreateKey", noARN, keys{"aws:RequestTag/rdk:project": {"acme"}}},
+		{"create an encryption key with the other tag", false, "kms:CreateKey", noARN, keys{"aws:RequestTag/rdk:environment": {"dev"}}},
+		{"create an encryption key for another environment", false, "kms:CreateKey", noARN, tags("RequestTag", "acme", "prod")},
+		{"create an encryption key that nobody could manage", false, "kms:CreateKey", noARN, merge(send, keys{"kms:BypassPolicyLockoutSafetyCheck": {"true"}})},
+		{"make one that nobody can manage", false, "kms:PutKeyPolicy", keyARN + "k", merge(own, keys{"kms:BypassPolicyLockoutSafetyCheck": {"true"}})},
+		{"take an encryption key with no tags", false, keyChanges, keyARN + "k", send},
+		{"change an encryption key with only one of the tags", false, keyChanges, keyARN + "k", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"change an encryption key with only the other tag", false, keyChanges, keyARN + "k", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"change another project's encryption key", false, keyChanges, keyARN + "k", merge(other, send)},
+		{"change another environment's encryption key", false, keyChanges, keyARN + "k", sibling},
+		{"give an encryption key to another project", false, "kms:TagResource", keyARN + "k", merge(own, tags("RequestTag", "other", "dev"))},
+		{"use another environment's name for a key", false, "kms:CreateAlias kms:UpdateAlias kms:DeleteAlias", aliasARN + "acme-prod-mail-key", none},
+		{"turn a key on or off, or bring one back", false, "kms:EnableKey kms:DisableKey kms:CancelKeyDeletion kms:ImportKeyMaterial kms:DeleteImportedKeyMaterial kms:ReplicateKey kms:UpdatePrimaryRegion", keyARN + "k", merge(own, deletable)},
+		{"delete an encryption key that does not say it may go", false, "kms:ScheduleKeyDeletion", keyARN + "k", merge(own, keys{"kms:ScheduleKeyDeletionPendingWindowInDays": {"30"}})},
+		{"delete an encryption key sooner", false, "kms:ScheduleKeyDeletion", keyARN + "k", merge(own, deletable, keys{"kms:ScheduleKeyDeletionPendingWindowInDays": {"7"}})},
+		{"delete an encryption key and not say when", false, "kms:ScheduleKeyDeletion", keyARN + "k", merge(own, deletable)},
+		{"delete another project's encryption key", false, "kms:ScheduleKeyDeletion", keyARN + "k", merge(other, deletable, keys{"kms:ScheduleKeyDeletionPendingWindowInDays": {"30"}})},
+		{"use an encryption key itself", false, keyUse, keyARN + "k", own},
+		{"use an encryption key through S3, SQS or Secrets Manager", false, keyUse, keyARN + "k", merge(own, keys{"kms:ViaService": {"s3.us-east-1.amazonaws.com"}})},
+		{"use an encryption key in another Region", false, keyUse, keyARN + "k", merge(own, keys{"kms:ViaService": {"dynamodb.eu-west-1.amazonaws.com"}})},
+		{"use another project's encryption key", false, keyUse, keyARN + "k", merge(other, keys{"kms:ViaService": {"dynamodb.us-east-1.amazonaws.com"}})},
+		{"give someone the use of an encryption key", false, "kms:CreateGrant", keyARN + "k", merge(own, keys{"kms:ViaService": {"dynamodb.us-east-1.amazonaws.com"}})},
+		{"do so itself", false, "kms:CreateGrant", keyARN + "k", merge(own, keys{"kms:GrantIsForAWSResource": {"true"}})},
+		{"do so through EventBridge", false, "kms:CreateGrant", keyARN + "k", merge(own, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}, "kms:GrantIsForAWSResource": {"true"}})},
 		{"send an event", false, "events:PutEvents events:PutRawEvents", busARN + "acme-dev-events/a1", merge(own, deletable)},
 		{"let someone into an event bus or a subscriber, or do more with EventBridge", false, "events:PutResourcePolicy events:DeleteResourcePolicy events:RevokeResource events:CreateEventSource events:PutPermission events:PutRule events:PutTargets events:StartReplay events:CreateArchive", busARN + "acme-dev-events/a1", merge(own, deletable)},
 		{"delete an event bus that does not say it may go", false, "events:DeleteEventBus", busARN + "acme-dev-events/a1", own},
@@ -1553,6 +1598,8 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"ChangeOwnNames":       "records have no tags; the exact names hold these",
 		"ProveOwnNames":        "the same",
 		"LetCognitoServeNames": "the distribution is AWS's own, without tags, and it works only through Cognito; guard-rdk denies those with another's",
+		"ReadKeyNames":         "AWS has no resource for it",
+		"NameOwnKeys":          "an alias has no tags, and AWS asks ChangeOwnKeys about its key too",
 		"ReachZones":           "the roles that the deployment file names, each of which has to trust this one",
 	}
 	seen := map[string]bool{}
@@ -1576,7 +1623,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 			t.Errorf("%s is a %v; denials belong in guard-rdk", sid, s["Effect"])
 		}
 		for _, r := range list(s["Resource"]) {
-			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateLiveUpdates", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts", "RequestCertificates", "LetCognitoServeNames"}, sid) {
+			if r == "*" && !slices.Contains([]string{"LogsOfStages", "CloudControl", "CreatePools", "CreateLiveUpdates", "CreateCdns", "ReadUntaggedParts", "ChangeUntaggedParts", "RequestCertificates", "LetCognitoServeNames", "ReadKeyNames", "CreateKeys"}, sid) {
 				t.Errorf("%s allows its actions on everything", sid)
 			}
 		}
@@ -1591,7 +1638,7 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 				continue // that a tag is not there: this limits further, and compares nothing
 			}
 			for key, v := range block.(map[string]any) {
-				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues, DeleteOwnSecrets, DeleteOwnBuses and DeleteOwnCdns ask for that beside them
+				if _, tag, ok := strings.Cut(key, "Tag/"); ok && tag != "rdk:deletable" { // DeleteOwnQueues, DeleteOwnSecrets, DeleteOwnBuses, DeleteOwnKeys and DeleteOwnCdns ask for that beside them
 					both[tag]++
 					if want := map[string]string{TagProject: "${Project}", TagEnvironment: "${Environment}"}[tag]; v != want {
 						t.Errorf("%s compares %s with %v, want %s", sid, key, v, want)
@@ -1652,8 +1699,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	total := size(t, inlineStatements(t, rolesDoc(t), "ApplyRole", longest()))
 	plan := size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest()))
 	t.Logf("apply role %d, plan role %d, read policy %d", total, plan, ReadOwn)
-	// It was 4,868 before SettingsPolicy. What is left is its state, and the zones of domain names.
-	if plan > 1100 {
+	// It was 4,868 before SettingsPolicy. What is left is its state, the zones of domain names, and what it may do less than the apply role.
+	if plan > 1400 {
 		t.Errorf("the plan role's inline policies are %d characters, of IAM's 10,240: what it reads of a kind goes in SettingsPolicy", plan)
 	}
 	// This is far below the limit so that growth is noticed: a kind should cost an
@@ -1720,16 +1767,18 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses, the backups of tables, schedules and step functions should need", events)
 	}
 	// What both roles read beside ReadPolicy, once for both (DD-81). It began at 3,837, of which the longest topic for
-	// alarms is some 300. What both roles read of a new kind goes there.
+	// alarms is some 300. What both roles read of a new kind goes there. Encryption keys (DD-84) took it to 4,251.
 	settings := size(t, settingsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("settings policy %d", settings)
-	if settings > 3900 {
+	if settings > 4300 {
 		t.Errorf("the settings policy is %d characters, of IAM's 6,144: more than a kind or two should add", settings)
 	}
 	// It began at 1,226 (DD-81), with the statements of APIs, which were inline. A new kind's own statements go there.
+	// Encryption keys (DD-84) took it to 3,295: what makes one, changes it, names it, deletes it, uses it and lets DynamoDB keep
+	// it is each held by something else, so each is a statement.
 	services := size(t, servicesStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("services policy %d", services)
-	if services > 1300 {
+	if services > 3400 {
 		t.Errorf("the services policy is %d characters, of IAM's 6,144: more than a kind or two should add", services)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
@@ -1741,6 +1790,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Locked files (DD-74) took it to 49,886, and names for APIs (DD-69) to 50,504.
 	// The CDN's names (DD-66) and the backups of tables (DD-75) took it to 50,883, and schedules (DD-70) to 52,458.
 	// Step functions (DD-80) took it to 54,064. SettingsPolicy (DD-81) took it to 50,289, as what both roles have is there once.
+	// Encryption keys (DD-84) took it to 53,483.
 	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
 		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 50,000: is that meant?", n)
@@ -1755,7 +1805,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 40, "4723f1700e62f7a5061a83c71aa22c6ce64e40d2b8c3afc02c43b3880ad4fcb4"
+	const version, hash = 41, "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1840,6 +1890,14 @@ func boundaryCases() []policyCase {
 		{"read another environment's secret", false, "secretsmanager:GetSecretValue", secretARN + "acme-prod-push-key-AbCdEf", labelled(sibling, "AWSCURRENT")},
 		{"read a secret with another name, by its tags alone", false, "secretsmanager:GetSecretValue", secretARN + "payroll-AbCdEf", labelled(own, "AWSCURRENT")},
 		{"set a secret, or say who may read it", false, strings.TrimPrefix(secretValues, "secretsmanager:GetSecretValue ") + " secretsmanager:DeleteSecret secretsmanager:TagResource", secretARN + "acme-dev-push-key-AbCdEf", labelled(own, "AWSCURRENT")},
+
+		// What holds it to a service is the role's own policy, as the boundary has no room for that.
+		{"use its encryption keys", true, "kms:Decrypt kms:GenerateDataKey", keyARN + "k", own},
+		{"use an encryption key with no tags", false, "kms:Decrypt kms:GenerateDataKey", keyARN + "k", none},
+		{"use an encryption key with one of the tags", false, "kms:Decrypt kms:GenerateDataKey", keyARN + "k", keys{"aws:ResourceTag/rdk:project": {"acme"}}},
+		{"use an encryption key with the other tag", false, "kms:Decrypt kms:GenerateDataKey", keyARN + "k", keys{"aws:ResourceTag/rdk:environment": {"dev"}}},
+		{"use another project's encryption key", false, "kms:Decrypt kms:GenerateDataKey", keyARN + "k", other},
+		{"change an encryption key, or let someone use it", false, keyChanges + " kms:CreateKey kms:CreateGrant kms:ScheduleKeyDeletion kms:DisableKey kms:EnableKey", keyARN + "k", merge(own, keys{"aws:ResourceTag/rdk:deletable": {"true"}})},
 
 		// AWS ignores tags for this one (measured), so the name alone holds it.
 		{"send live updates", true, "appsync:EventPublish", namespaceARN + "acme-dev-changes", none},
@@ -2122,6 +2180,9 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 			}
 		}
 		for _, settings := range everySetting(t, o.Offer().Settings) {
+			if _, ok := k.(kind.KeyUser); ok {
+				attrs = map[string]any{schema.EncryptionKey: "ours"}
+			}
 			effects, err := o.Effects("photos", attrs, settings, []string{"acme-dev-photos"}, []offer.Capability{offer.Principal, offer.KeyValue})
 			if err != nil {
 				t.Fatal(err)
@@ -2153,6 +2214,9 @@ func TestBoundaryAllowsWhatConnectionsGrant(t *testing.T) {
 						granted++
 						on := res.Render(func(_, suffix string) string { return arn + suffix })
 						calls := []request{{action: action, resource: on, keys: tags[k.Name()]}}
+						if strings.HasPrefix(action, "kms:") { // on the store's key
+							calls = []request{{action: action, resource: keyARN + "k", keys: own}}
+						}
 						if k.Name() == "secret" { // the boundary asks for the label that the connection's condition has
 							calls = nil
 							for _, label := range p.Condition[0].Keys[0].Values {
@@ -2250,6 +2314,7 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 // one statement since, UseOwnTagged. That took it to 4,535. Step functions (DD-80) took it from 4,632 to 5,062: 204 is what AWS's
 // guide asks of the role whose errors go to a log group, written out, as a wildcard would match more than those. The limit here
 // went from 5,000 to 5,100 for that. It leaves 1,082 for the `access` of a repository.
+// Encryption keys (DD-84) took it to 5,153, and the limit here to 5,200.
 func TestBoundaryFits(t *testing.T) {
 	t.Parallel()
 	b, err := json.Marshal(boundaryStatements(t, longest()))
@@ -2257,7 +2322,7 @@ func TestBoundaryFits(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
-	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5100 {
+	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5200 {
 		t.Errorf("the boundary is %d characters, close to IAM's 6,144", n)
 	}
 }

@@ -93,6 +93,8 @@ type Environment struct {
 	// PublishedPath and ProjectPublishedPath are the paths of the addresses that projects publish
 	// for each other, and of those that this one does. The roles stack was deployed with them too.
 	PublishedPath, ProjectPublishedPath string
+	// VersionsKept is how many versions of each function versions.sh leaves, and 0 without any function.
+	VersionsKept int
 }
 
 // Spec is everything Add needs, as plain values.
@@ -123,6 +125,9 @@ type Spec struct {
 	// TestLoginPools is the names of the definitions of user pools that have test logins, sorted
 	// (DD-49): replace-secrets.sh looks in those.
 	TestLoginPools []string
+	// Functions is the names of the definitions of functions, sorted (DD-83): versions.sh looks after
+	// their versions.
+	Functions []string
 	// Secrets is the names of the definitions of secrets, sorted (DD-61): secret.sh and
 	// check-secrets.sh look at those.
 	Secrets []string
@@ -293,6 +298,8 @@ type document struct {
 	PolicySources []PolicySource `json:"policy_sources,omitempty"`
 	// TestLoginPools too.
 	TestLoginPools []string `json:"test_login_pools,omitempty"`
+	// Functions too.
+	Functions []string `json:"functions,omitempty"`
 	// Secrets too.
 	Secrets []string `json:"secrets,omitempty"`
 	// PublishedApps too.
@@ -325,6 +332,8 @@ type environmentJSON struct {
 	// publish addresses (DD-43).
 	PublishedPath        string `json:"published_path"`
 	ProjectPublishedPath string `json:"project_published_path"`
+	// VersionsKept is left out where there is no function.
+	VersionsKept int `json:"versions_kept,omitempty"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -333,7 +342,7 @@ type environmentJSON struct {
 func environmentsDoc(spec Spec) (document, error) {
 	envs := slices.Clone(spec.Environments)
 	slices.SortFunc(envs, func(a, b Environment) int { return strings.Compare(a.Name, b.Name) })
-	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, PolicySources: spec.PolicySources, TestLoginPools: spec.TestLoginPools, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
+	doc := document{Project: spec.Project, Environments: []environmentJSON{}, All: []string{}, FirstWave: []string{}, Production: []string{}, Permissions: spec.Permissions, DeployTests: spec.DeployTests, Fetched: spec.Fetched, PolicySources: spec.PolicySources, TestLoginPools: spec.TestLoginPools, Functions: spec.Functions, Secrets: spec.Secrets, PublishedApps: spec.PublishedApps, BrowserTests: spec.BrowserTests}
 	for _, e := range envs {
 		switch e.Type {
 		case naming.TypeDev, naming.TypeStage:
@@ -348,7 +357,7 @@ func environmentsDoc(spec Spec) (document, error) {
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
-			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath,
+			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept,
 		})
 	}
 	return doc, nil

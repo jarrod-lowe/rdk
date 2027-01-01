@@ -402,12 +402,56 @@ run "global" {
 `,
 }
 
+// keyedBucketTest is a bucket with a key, and one without.
+const keyedBucketTest = `
+mock_provider "aws" {}
+
+variables {
+  name          = "demo-dev-photos-123456789012"
+  account_local = false
+  description   = "d"
+}
+
+run "without" {
+  command = plan
+  assert {
+    condition     = length(aws_s3_bucket_server_side_encryption_configuration.this) == 0 && output.encryption_key_arn == null
+    error_message = "a bucket with no key has one"
+  }
+}
+
+run "with" {
+  command = plan
+  variables {` + aKey + `
+  }
+  assert {
+    condition     = one(aws_s3_bucket_server_side_encryption_configuration.this[0].rule).bucket_key_enabled && one(one(aws_s3_bucket_server_side_encryption_configuration.this[0].rule).apply_server_side_encryption_by_default).sse_algorithm == "aws:kms"
+    error_message = "the files are not encrypted with KMS and a Bucket Key"
+  }
+  assert {
+    condition     = one(one(aws_s3_bucket_server_side_encryption_configuration.this[0].rule).apply_server_side_encryption_by_default).kms_master_key_id == var.encryption_key.arn && output.encryption_key_arn == var.encryption_key.arn
+    error_message = "the files do not have the key"
+  }
+}
+
+run "before" {
+  command = plan
+  variables {` + oldKeys + `
+  }
+  assert {
+    condition     = length(aws_s3_bucket_server_side_encryption_configuration.this) == 0 && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
+    error_message = "an old key counts as the bucket's key"
+  }
+}
+`
+
 // TestS3BucketModule applies the module, for both settings of account_local,
 // with the real terraform (or tofu) and a mocked provider: the name and
 // namespace are right, access control by tag is on, and the public access block
 // is kept on destroy.
 func TestS3BucketModule(t *testing.T) {
 	t.Parallel()
+	s3ModuleTests["key.tftest.hcl"] = keyedBucketTest
 	testModule(t, s3bucket.New().ModuleFS(), s3ModuleTests)
 }
 
@@ -470,10 +514,41 @@ var tableModuleTests = map[string]string{
   }`),
 	"silent.tftest.hcl": tableTest(`description = "Rows"`, `
   assert {
+    condition     = !one(aws_dynamodb_table.this.server_side_encryption).enabled && output.encryption_key_arn == null
+    error_message = "a table with no key has one"
+  }
+  assert {
     condition     = aws_dynamodb_table.this.stream_enabled == false && length(aws_lambda_function.relay) + length(aws_sqs_queue.waiting) + length(aws_iam_role.relay) + length(output.dashboard.alarms) == 0
     error_message = "a table that sends nothing has a stream or a relay"
   }`),
 	"relay.zip": "not really a zip",
+	"key.tftest.hcl": applied(relayTest(aKey+`
+    bus_keys = { events = "arn:aws-cn:kms:cn-north-1:123456789012:key/bus" }`, `
+  assert {
+    condition     = one(aws_dynamodb_table.this.server_side_encryption).enabled && one(aws_dynamodb_table.this.server_side_encryption).kms_key_arn == var.encryption_key.arn && output.encryption_key_arn == var.encryption_key.arn
+    error_message = "the table does not have the key"
+  }
+  assert {
+    condition     = aws_sqs_queue.waiting[0].kms_master_key_id == var.encryption_key.arn && aws_sqs_queue.unsent[0].kms_master_key_id == var.encryption_key.arn
+    error_message = "a queue of the relay does not have the key"
+  }
+  assert {
+    condition = { for s in data.aws_iam_policy_document.relay[0].statement : one(one(s.condition).values) => "${one(s.resources)} ${join(" ", sort(s.actions))} ${one(s.condition).test} ${one(s.condition).variable}" if startswith(sort(s.actions)[0], "kms:") } == {
+      "dynamodb.*.amazonaws.com" = "${var.encryption_key.arn} kms:Decrypt StringLike kms:ViaService"
+      "sqs.*.amazonaws.com"      = "${var.encryption_key.arn} kms:Decrypt kms:GenerateDataKey StringLike kms:ViaService"
+      "events.*.amazonaws.com"   = "arn:aws-cn:kms:cn-north-1:123456789012:key/bus kms:Decrypt StringLike kms:ViaService"
+    }
+    error_message = "the relay cannot use the keys that it needs, or can do more with them"
+  }`)),
+	"old-keys.tftest.hcl": applied(relayTest(oldKeys, `
+  assert {
+    condition     = `+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.relay[0]")+` == ["arn:aws-cn:kms:cn-north-1:123456789012:key/b arn:aws-cn:kms:cn-north-1:123456789012:key/c kms:Decrypt StringLike kms:ViaService dynamodb.*.amazonaws.com sqs.*.amazonaws.com"]
+    error_message = "the relay cannot read what is from before, or can do more with the old keys"
+  }
+  assert {
+    condition     = !one(aws_dynamodb_table.this.server_side_encryption).enabled && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
+    error_message = "an old key counts as the table's key"
+  }`)),
 	"events.tftest.hcl": applied(relayTest("", `
   assert {
     condition     = aws_dynamodb_table.this.stream_enabled && aws_dynamodb_table.this.stream_view_type == "NEW_AND_OLD_IMAGES"
@@ -707,6 +782,9 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws-cn:iam::123456789012:role/teams/dev/demo-dev-api" }
   }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-api", version = "7" }
+  }
 }
 
 run "role" {
@@ -739,6 +817,14 @@ run "role" {
   assert {
     condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod" })
     error_message = "the function does not know its environment"
+  }
+  assert {
+    condition     = aws_lambda_function.this.publish && aws_lambda_alias.live.name == "live" && aws_lambda_alias.live.function_name == "demo-dev-api" && aws_lambda_alias.live.function_version == "7"
+    error_message = "live is not the function's newest version"
+  }
+  assert {
+    condition     = output.function_arn == "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-api:live" && output.arn_by_name == output.function_arn && output.function_name == "demo-dev-api"
+    error_message = "what calls the function does not get live"
   }
   assert {
     condition     = output.log_group_name == "/demo/dev/api"
@@ -1194,7 +1280,7 @@ variables {
   errors_alarm_name = "demo-dev-core-errors"
   alarm_topic       = "arn:aws:sns:ap-southeast-2:123456789012:on-call"
 
-  functions      = { mail = "arn:aws:lambda:ap-southeast-2:123456789012:function:mail", old = "arn:aws:lambda:ap-southeast-2:123456789012:function:old" }
+  functions      = { mail = "arn:aws:lambda:ap-southeast-2:123456789012:function:mail:live", old = "arn:aws:lambda:ap-southeast-2:123456789012:function:old:live" }
   routes = {
     "GET /threads"      = { function = "mail", authorization = "AWS_IAM" }
     "GET /threads/{id}" = { function = "mail", authorization = "AWS_IAM" }
@@ -1319,12 +1405,12 @@ var httpAPITests = map[string]string{
     error_message = "a route is not the call's"
   }
   assert {
-    condition     = length(aws_apigatewayv2_integration.this) == 2 && aws_apigatewayv2_integration.this["old"].integration_uri == "arn:aws:lambda:ap-southeast-2:123456789012:function:old" && aws_apigatewayv2_integration.this["old"].payload_format_version == "2.0"
+    condition     = length(aws_apigatewayv2_integration.this) == 2 && aws_apigatewayv2_integration.this["old"].integration_uri == "arn:aws:lambda:ap-southeast-2:123456789012:function:old:live" && aws_apigatewayv2_integration.this["old"].payload_format_version == "2.0"
     error_message = "there is not one integration for each function"
   }
   assert {
-    condition     = length(aws_lambda_permission.this) == 2 && alltrue([for p in aws_lambda_permission.this : p.principal == "apigateway.amazonaws.com" && p.source_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij/*" && p.action == "lambda:InvokeFunction"])
-    error_message = "another API could call a function"
+    condition     = length(aws_lambda_permission.this) == 2 && length(aws_lambda_permission.live) == 2 && alltrue([for p in concat(values(aws_lambda_permission.this), values(aws_lambda_permission.live)) : p.principal == "apigateway.amazonaws.com" && p.source_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij/*" && p.action == "lambda:InvokeFunction"]) && alltrue([for k, arn in var.functions : aws_lambda_permission.live[k].function_name == trimsuffix(arn, ":live") && aws_lambda_permission.live[k].qualifier == "live" && aws_lambda_permission.this[k].function_name == trimsuffix(arn, ":live") && aws_lambda_permission.this[k].qualifier == null])
+    error_message = "another API could call a function, or this one may not call live and the function itself"
   }
   assert {
     condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100
@@ -1683,7 +1769,7 @@ run "queue" {
 }
 
 const aFunction = `
-    function_arn             = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-worker"
+    function_arn             = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-worker:live"
     function_role_name       = "demo-dev-worker"
     function_timeout_seconds = 60`
 
@@ -1705,7 +1791,51 @@ const someEvents = `
     role_path          = "/teams/dev/"
     role_boundary_name = "limits-of-dev"`
 
+// aKey is the input of a module whose store has a key of the project's own.
+const aKey = `
+    encryption_key = { arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }`
+
+// oldKeys is the input of one that had others before, with or without a key now.
+const oldKeys = `
+    old_encryption_keys = { b = "arn:aws-cn:kms:cn-north-1:123456789012:key/b", c = "arn:aws-cn:kms:cn-north-1:123456789012:key/c" }`
+
+// onlyOldKeys is what a policy has of keys, in a module whose store has none now.
+const onlyOldKeys = `[for s in %s.statement : "${join(" ", sort(s.resources))} ${join(" ", sort(s.actions))} ${one(s.condition).test} ${one(s.condition).variable} ${join(" ", sort(one(s.condition).values))}" if startswith(sort(s.actions)[0], "kms:")]`
+
 var queueModuleTests = map[string]string{
+	"old-keys.tftest.hcl": queueTest(aFunction+someEvents+oldKeys, `
+  assert {
+    condition     = `+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.handle[0]")+` == ["arn:aws-cn:kms:cn-north-1:123456789012:key/b arn:aws-cn:kms:cn-north-1:123456789012:key/c kms:Decrypt StringLike kms:ViaService sqs.*.amazonaws.com"]
+    error_message = "the function cannot read messages from before, or can do more with the old keys"
+  }
+  assert {
+    condition     = length(`+fmt.Sprintf(onlyOldKeys, "data.aws_iam_policy_document.delivery[0]")+`) == 0
+    error_message = "EventBridge, which only sends, can use an old key"
+  }
+  assert {
+    condition     = aws_sqs_queue.this.sqs_managed_sse_enabled && output.old_encryption_key_arns == tomap(var.old_encryption_keys)
+    error_message = "an old key counts as the queue's key"
+  }`),
+	"key.tftest.hcl": queueTest(aFunction+someEvents+aKey+`
+    senders = {
+      "0" = { rule = "imported", bus = "mail/imports" }
+      "1" = { role = "services/mailer" }
+    }`, `
+  assert {
+    condition     = alltrue([for q in [aws_sqs_queue.this, aws_sqs_queue.set_aside[0], aws_sqs_queue.undelivered[0]] : q.kms_master_key_id == var.encryption_key.arn]) && output.encryption_key_arn == var.encryption_key.arn
+    error_message = "one of the three queues does not have the key"
+  }
+  assert {
+    condition = [for d in [data.aws_iam_policy_document.handle[0], data.aws_iam_policy_document.delivery[0]] : "${one(d.statement[1].resources)} ${join(" ", sort(d.statement[1].actions))} ${one(d.statement[1].condition).test} ${one(d.statement[1].condition).variable} ${one(one(d.statement[1].condition).values)}"] == [
+      "${var.encryption_key.arn} kms:Decrypt StringLike kms:ViaService sqs.*.amazonaws.com",
+      "${var.encryption_key.arn} kms:Decrypt kms:GenerateDataKey StringLike kms:ViaService sqs.*.amazonaws.com",
+    ]
+    error_message = "the function or EventBridge cannot use the key, or can do more with it"
+  }
+  assert {
+    condition     = jsonencode(output.outside_senders) == jsonencode({ roles = ["arn:aws-cn:iam::123456789012:role/services/mailer"], rules = ["arn:aws-cn:events:cn-north-1:123456789012:rule/mail/imports/imported"] })
+    error_message = "the key's policy gets ${jsonencode(output.outside_senders)}"
+  }`),
 	"events.tftest.hcl": queueTest(someEvents, `
   assert {
     condition     = aws_iam_role.delivery[0].permissions_boundary == "arn:aws-cn:iam::123456789012:policy/limits-of-dev" && aws_iam_role.delivery[0].path == "/teams/dev/" && aws_iam_role.delivery[0].name == "demo-dev-jobs-delivery"
@@ -2046,7 +2176,7 @@ variables {
   pool_id            = "cn-north-1_pool"
   issuer             = "https://issuer.example.com/pool"
   scope              = "demo/api"
-  function_arn       = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-may-listen"
+  function_arn       = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-may-listen:live"
   role_name          = "demo-dev-live-role"
   role_path          = "/rdk/demo/dev/"
   role_boundary_name = "demo-dev-boundary"
@@ -2096,7 +2226,7 @@ var liveUpdatesModuleTests = map[string]string{
     error_message = "the role is not in the environment's path, with its boundary"
   }
   assert {
-    condition     = one(one(data.aws_iam_policy_document.assume_role.statement).principals).identifiers == toset(["appsync.amazonaws.com"]) && one(data.aws_iam_policy_document.call.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.call.statement).resources == toset([var.function_arn])
+    condition     = one(one(data.aws_iam_policy_document.assume_role.statement).principals).identifiers == toset(["appsync.amazonaws.com"]) && one(data.aws_iam_policy_document.call.statement).actions == toset(["lambda:InvokeFunction"]) && one(data.aws_iam_policy_document.call.statement).resources == toset([var.function_arn, "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-may-listen"])
     error_message = "the role is for something else"
   }
   assert {

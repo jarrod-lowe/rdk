@@ -140,7 +140,7 @@ What a test prints with that byte, past its log, can still pass for a test that 
 
 For each definition in each environment:
 
-- **One function**, `provided.al2023` on arm64 with 256 MB, for 2 minutes, or 8 with a test login, as a login can have to wait for another run. It has no tracing.
+- **One function**, `provided.al2023` on arm64 with 256 MB, for 2 minutes, or 8 with a test login, as a login can have to wait for another run. It has no tracing, and no versions (DD-83), as only its own schedule calls it.
 - **Its role**, which has what the role of `deploy-tests` has, and its own log. It trusts Lambda, and only for this function. AWS doesn't document that Lambda says which one it asks for, but [the live test](#the-live-test)
   showed it. If its classification lists Regions, it is denied calls to AWS in any other, as a function of `lambda` is (DD-78). That stops nothing that the tests need, as the APIs and the user pool are in its own Region.
 - **Its log group.**
@@ -233,11 +233,22 @@ It was on 1 January 2027, in an account for tests, with the real deploy roles. `
 | Does Lambda say for which function it takes a role? | Yes: `aws:SourceArn` is the function's ARN, and `aws:SourceAccount` the account. A role that asks for both works |
 | Can an app lose its last secret? | No. Cognito refuses that with `InvalidParameterException` |
 | Does the pipeline wait for a run with a login? | Yes. `replace-secrets.sh` waited for the run's secret, and then replaced the first one |
-| What does a run take? | 0.7 to 3.9 seconds, and 39 to 41 MB |
+| What does a run take? | 0.6 to 4 seconds, and 39 to 43 MB. One run with a login took 228 seconds, at about the time that `deploy-tests.sh` ran twice with the same login |
 
-**Found and fixed after it:** the plan of a change to the tests also listed the policy of the schedule's role, though nothing changes there.
+**Found, and then fixed:** the plan of a change to the tests also listed the policy of the schedule's role, though nothing changes there.
+
+A second test, on the same day, put three changes over what was there, in both environments: the role's strict trust, its denial of other Regions, and that plan. A third definition was new, with a login.
+
+| Question | Answer |
+| --- | --- |
+| Does the change deploy? | At the first try, in 26 seconds. It touched only the scheduled tests and deleted nothing, and the plan after it was empty |
+| Do tests work with the strict trust? | Yes. The first run of the new definition passed, and so did the next runs of the other two |
+| Does the denial stop anything that they need? | No. By IAM's simulation, the same call is denied in `us-east-1` and not in the environment's Region |
+| What does the plan of a change to the tests list? | The function that changed, and the alarms and the schedule whose policy changed with it. No role's policy |
+
+Both tests together cost US$0.76, most of it for 231 changes that AWS Config recorded. All of it is deleted again.
 
 **Not shown:**
 
-- Two runs that hold a secret of the same login at the same moment.
+- Two runs that hold a secret of the same login at the same moment. The run of 228 seconds may have waited for the other's, but its log was not kept.
 - A site, an API or a login page with a name of its own, and how long such a login page holds up the publishing.
