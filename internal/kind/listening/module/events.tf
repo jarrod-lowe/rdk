@@ -1,6 +1,36 @@
-# The events that the queue gets from event buses (DD-64): the role with which EventBridge delivers them, a queue for
+# The events that this gets from event buses (DD-64): the role with which EventBridge delivers them, a queue for
 # the records of those that it could not deliver, and two alarms. All of it is only there while a definition connects
-# the queue to a bus. The subscribers themselves are in subscriber/, and the root module makes them one after another.
+# this to a bus. The subscribers themselves are in subscriber/, and the root module makes them one after another.
+#
+# This file is the same for a queue and for a step function. The module beside it has what is not:
+# - local.events_to, what gets them in words, such as "the queue demo-dev-reviews";
+# - local.events_target, its ARN as target, and its sort, which is queue or step_function;
+# - local.events_allowed, what the role may do, as statements with actions and resources;
+# - local.events_retries, how long AWS tries, for each key of events;
+# - var.alarm, var.alarm_topic, var.role_path and var.role_boundary_name.
+
+variable "events" {
+  type = map(object({
+    bus   = string
+    names = string
+    data  = optional(string)
+  }))
+  default     = {}
+  nullable    = false
+  description = "The events that this gets, by <bus>/<which entry>: the ARN of the bus, and AWS's filters of the names and of what is in the events."
+}
+
+variable "event_names" {
+  type        = map(string)
+  default     = {}
+  description = "Names of what there is besides, if this gets events: the role, the queue undelivered, two alarms, and a subscriber for each key of events."
+}
+
+variable "subscribers" {
+  type        = map(string)
+  default     = {}
+  description = "ARN of the subscriber for each key of events, which the root module makes with subscriber/. Only the alarm may depend on it."
+}
 
 locals {
   gets_events = length(var.events) > 0 ? 1 : 0
@@ -42,9 +72,12 @@ resource "aws_iam_role" "delivery" {
 
 data "aws_iam_policy_document" "delivery" {
   count = local.gets_events
-  statement {
-    actions   = ["sqs:SendMessage"]
-    resources = [aws_sqs_queue.this.arn, aws_sqs_queue.undelivered[0].arn]
+  dynamic "statement" {
+    for_each = local.events_allowed
+    content {
+      actions   = statement.value.actions
+      resources = statement.value.resources
+    }
   }
 }
 
@@ -55,23 +88,24 @@ resource "aws_iam_role_policy" "delivery" {
   policy = data.aws_iam_policy_document.delivery[0].json
 }
 
-# AWS's records of events that did not reach the queue. A record has the event's id, and not what is in the event.
+# AWS's records of events that were not delivered. A record has the event's id, and not what is in the event.
 # Whoever takes the queue's last connection away takes this away too, so the apply role has to be let delete it. It
 # may delete only a queue with this tag.
 resource "aws_sqs_queue" "undelivered" {
   count                     = local.gets_events
   name                      = var.event_names.undelivered
-  message_retention_seconds = local.fourteen_days
+  message_retention_seconds = 14 * 24 * 60 * 60
   sqs_managed_sse_enabled   = true
-  tags                      = merge({ Purpose = "Records of events that did not reach the queue ${var.name}", "rdk:deletable" = "true" }, local.classification_tag)
+  tags                      = merge({ Purpose = "Records of events that did not reach ${local.events_to}", "rdk:deletable" = "true" }, local.classification_tag)
 }
 
-# As the alarm for set-aside messages does, it stays as it is while SQS gives no numbers.
+# It stays as it is while SQS gives no numbers. Five good minutes end it, as a look at the queue hides its records for a
+# moment.
 resource "aws_cloudwatch_metric_alarm" "undelivered" {
   count      = local.gets_events
   alarm_name = var.event_names.undelivered_alarm
   alarm_description = join(" ", [
-    "${var.alarm.undelivered == 1 ? "An event" : "${var.alarm.undelivered} events or more"} did not reach the queue ${var.name}, and AWS does not try again.",
+    "${var.alarm.undelivered == 1 ? "An event" : "${var.alarm.undelivered} events or more"} did not reach ${local.events_to}, and AWS does not try again.",
     "The records in ${var.event_names.undelivered} say why, and which events. The bus still has them until its retention ends.",
     "To send them again, see rdk-managed/README.md.",
   ])
@@ -85,7 +119,7 @@ resource "aws_cloudwatch_metric_alarm" "undelivered" {
 
   comparison_operator = "GreaterThanOrEqualToThreshold"
   threshold           = var.alarm.undelivered
-  evaluation_periods  = local.alarm_minutes
+  evaluation_periods  = 5
   datapoints_to_alarm = 1
   treat_missing_data  = "ignore"
 
@@ -107,7 +141,7 @@ resource "aws_cloudwatch_metric_alarm" "unrecorded" {
   count      = local.gets_events
   alarm_name = var.event_names.unrecorded_alarm
   alarm_description = join(" ", [
-    "${var.alarm.unrecorded == 1 ? "An event" : "${var.alarm.unrecorded} events or more"} in 5 minutes did not reach the queue ${var.name}, and AWS could not put a record in ${var.event_names.undelivered} either.",
+    "${var.alarm.unrecorded == 1 ? "An event" : "${var.alarm.unrecorded} events or more"} in 5 minutes did not reach ${local.events_to}, and AWS could not put a record in ${var.event_names.undelivered} either.",
     "So nothing says which events they were. The bus still has them until its retention ends.",
     "See that ${var.event_names.undelivered} and the role ${var.event_names.role} are as the last deployment made them.",
   ])
@@ -142,4 +176,21 @@ resource "aws_cloudwatch_metric_alarm" "unrecorded" {
   actions_enabled = var.alarm.send
   alarm_actions   = var.alarm_topic == "" ? [] : [var.alarm_topic]
   ok_actions      = var.alarm_topic == "" ? [] : [var.alarm_topic]
+}
+
+# For subscriber/, which the root module calls for each. They come after the role's policy, so that the first event can be
+# delivered.
+output "subscriptions" {
+  value = { for key, e in var.events : key => merge(local.events_target, {
+    name                = var.event_names[key]
+    bus                 = e.bus
+    names               = e.names
+    data                = e.data
+    undelivered         = aws_sqs_queue.undelivered[0].arn
+    role                = aws_iam_role.delivery[0].arn
+    keep_trying_minutes = try(local.events_retries[key].keep_trying_minutes, 1440)
+  }) }
+  description = "What each subscriber has to be, for each key of events."
+
+  depends_on = [aws_iam_role_policy.delivery]
 }

@@ -1744,7 +1744,7 @@ var queueModuleTests = map[string]string{
   assert {
     condition = output.subscriptions["events/0"] == {
       name  = "demo-dev-jobs-events-0", bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-events/b1", names = "N0", data = "D0"
-      queue = aws_sqs_queue.this.arn, undelivered = aws_sqs_queue.undelivered[0].arn, role = aws_iam_role.delivery[0].arn, keep_trying_minutes = 60
+      sort  = "queue", target = aws_sqs_queue.this.arn, undelivered = aws_sqs_queue.undelivered[0].arn, role = aws_iam_role.delivery[0].arn, keep_trying_minutes = 60
     } && output.subscriptions["events/1"].keep_trying_minutes == 1440 && output.subscriptions["events/1"].data == null
     error_message = "a subscriber is not told what it needs: ${jsonencode(output.subscriptions)}"
   }

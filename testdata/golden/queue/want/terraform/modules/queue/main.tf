@@ -37,6 +37,12 @@ locals {
   # EventBridge leaves the name of the default bus out of a rule's ARN.
   rules        = [for s in values(var.senders) : join("", [local.events, contains(["default", ""], coalesce(s.bus, "default")) ? "" : "${s.bus}/", s.rule]) if s.rule != null]
   role_senders = [for s in values(var.senders) : "${local.roles}${s.role}" if s.role != null]
+
+  # For events.tf.
+  events_to      = "the queue ${var.name}"
+  events_target  = { sort = "queue", target = aws_sqs_queue.this.arn }
+  events_allowed = [{ actions = ["sqs:SendMessage"], resources = concat([aws_sqs_queue.this.arn], aws_sqs_queue.undelivered[*].arn) }]
+  events_retries = var.retries
 }
 
 resource "aws_sqs_queue" "this" {

@@ -201,7 +201,7 @@ func subscribersOf(t *testing.T, queues map[string][]string, classification stri
 		entry := root.Module[queue]["events"].(jsonMap)[key].(jsonMap)
 		calls[name] = jsonMap{"source": "./subscriber", "subscription": jsonMap{
 			"name": "demo-dev-" + queue + "-" + strings.ReplaceAll(key, "/", "-"), "bus": "arn:aws:events:ap-southeast-2:123456789012:event-busv2/demo-dev-events/1",
-			"names": entry["names"], "data": entry["data"], "queue": "arn:q", "undelivered": "arn:u", "role": "arn:r", "keep_trying_minutes": 1440}}
+			"names": entry["names"], "data": entry["data"], "sort": "queue", "target": "arn:q", "undelivered": "arn:u", "role": "arn:r", "keep_trying_minutes": 1440}}
 		if _, ok := call["classification"]; ok {
 			t.Errorf("%s gets a classification, which cannot be among its tags", name)
 		}
@@ -231,7 +231,7 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 	server := httptest.NewServer(fake)
 	defer server.Close()
 	dir := t.TempDir()
-	if err := os.CopyFS(filepath.Join(dir, "subscriber"), os.DirFS("internal/kind/queue/module/subscriber")); err != nil {
+	if err := os.CopyFS(filepath.Join(dir, "subscriber"), os.DirFS("internal/kind/listening/module/subscriber")); err != nil {
 		t.Fatal(err)
 	}
 	const a, b0, b1, c, d = "demo-dev-a-events-0", "demo-dev-b-events-0", "demo-dev-b-events-1", "demo-dev-c-events-0", "demo-dev-d-events-0"

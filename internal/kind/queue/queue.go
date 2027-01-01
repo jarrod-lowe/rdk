@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/listening"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -66,7 +67,7 @@ func New() Kind {
 	if err != nil {
 		panic(err) // unreachable: "module" is a valid path and //go:embed guarantees the subtree at compile time
 	}
-	return Kind{module: sub}
+	return Kind{module: listening.Module(sub)}
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
@@ -191,7 +192,7 @@ func (k Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		inputs["function_timeout_seconds"] = "${module." + f + ".timeout_seconds}"
 	}
 	if heard := k.HeardEvents(attrs); len(heard) > 0 {
-		inputs["events"] = eventsInput(heard)
+		inputs["events"] = listening.Input(heard)
 	}
 	switch senders := attrs[sendersField].(type) {
 	case nil:
@@ -223,7 +224,7 @@ const maxQueueName = 80
 
 // NameNeeds is the queue's name, that of the queue for the messages that are set aside, and those
 // of the alarms. All but the first are asked for without a function too, so that one can be added
-// without a surprise. A queue that gets events has more (eventNeeds).
+// without a surprise. A queue that gets events has more (package listening).
 func (k Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Need, error) {
 	ns, err := naming.AWS("sqs-queue", env.Account, env.Region)
 	if err != nil {
@@ -246,7 +247,7 @@ func (k Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.
 	if err != nil {
 		return nil, err
 	}
-	forEvents, err := k.eventNeeds(attrs, env)
+	forEvents, err := listening.Needs(k.HeardEvents(attrs), env)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +371,7 @@ func (Kind) Catalogue() (title, item, text string) {
 func (k Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	facts := functionFacts(attrs)
 	if heard := k.HeardEvents(attrs); len(heard) > 0 {
-		facts = append(facts, schema.Fact{Name: "Events", Value: eventsText(heard)})
+		facts = append(facts, schema.Fact{Name: "Events", Value: listening.Text(heard)})
 	}
 	return facts
 }

@@ -114,28 +114,6 @@ variable "alarm_topic" {
   description = "ARN of the SNS topic that gets a message when an alarm goes off, and when it is over. Empty if there is none, and then an alarm tells nobody. A queue without a function and without events has no alarms, and no use for it."
 }
 
-variable "events" {
-  type = map(object({
-    bus   = string
-    names = string
-    data  = optional(string)
-  }))
-  default     = {}
-  description = "The events that the queue gets, by <bus>/<which entry>: the ARN of the bus, and AWS's filters of the names and of what is in the events."
-}
-
-variable "event_names" {
-  type        = map(string)
-  default     = {}
-  description = "Names of what a queue that gets events has besides: the role, the queue undelivered, two alarms, and a subscriber for each key of events."
-}
-
-variable "subscribers" {
-  type        = map(string)
-  default     = {}
-  description = "ARN of the subscriber for each key of events, which the root module makes with subscriber/. Only the alarm may depend on it."
-}
-
 variable "retries" {
   type = map(object({
     keep_trying_minutes = optional(number, 1440)
