@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"github.com/goccy/go-yaml"
+
+	"github.com/jarrod-lowe/rdk/internal/openapi"
 )
 
 // Each standard check, with the real tools: something bad fails, and something good
@@ -685,6 +688,170 @@ func TestEveryOpenAPIRuleFindsItsMistake(t *testing.T) {
 	if t.Failed() {
 		t.Log(out)
 	}
+}
+
+// takenByRdk is the good document without what the check takes and rdk itself does not.
+func takenByRdk(t *testing.T) string {
+	t.Helper()
+	document := openAPIDocument(t)
+	for _, change := range [][2]string{
+		{"        from: { oneOf: [{ type: string, format: email }, { type: integer }], example: 1 }\n", ""},
+		{`type: [string, "null"]`, "type: string"},
+		{"      security: [{ login: [api] }]\n", "      x-rdk-function: people\n      security: [{ login: [api] }]\n"},
+		{"      security: []\n", "      x-rdk-function: open\n      security: [{ anyone: [] }]\n"},
+		{"      security: [{ anyone: [] }]\n      parameters", "      x-rdk-function: open\n      security: [{ anyone: [] }]\n      parameters"},
+		{"{ operationId: other }", `{ operationId: other, summary: Whatever is left, tags: [others], responses: { "204": { description: Fine }, "429": { $ref: "#/components/responses/Problem" }, "403": { $ref: "#/components/responses/Problem" } } }`},
+	} {
+		document = replaceOnce(t, document, change[0], change[1])
+	}
+	return document
+}
+
+// inFiles is a document with each schema of its components in a file of its own, whose names begin with the given letters.
+func inFiles(t *testing.T, document, prefix string) (string, []openapi.SchemaFile) {
+	t.Helper()
+	head, rest, ok := strings.Cut(document, "\n  schemas:\n")
+	schemas, tail, ends := strings.Cut(rest, "\n  securitySchemes:")
+	if !ok || !ends {
+		t.Fatal("the document has no schemas")
+	}
+	schemas += "\n"
+	lead := regexp.MustCompile(`"#/components/schemas/(\w+)"`)
+	to := func(text, dir string) string {
+		return lead.ReplaceAllStringFunc(text, func(s string) string {
+			return dir + prefix + "-" + strings.ToLower(lead.FindStringSubmatch(s)[1]) + ".yaml"
+		})
+	}
+	var files []openapi.SchemaFile
+	starts := regexp.MustCompile(`(?m)^    (\w+):`).FindAllStringSubmatchIndex(schemas, -1)
+	for i, at := range starts {
+		end := len(schemas)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		text := strings.TrimPrefix(strings.ReplaceAll(schemas[at[1]:end], "\n      ", "\n"), "\n")
+		files = append(files, openapi.SchemaFile{Path: "schemas/" + prefix + "-" + strings.ToLower(schemas[at[2]:at[3]]) + ".yaml", Raw: []byte(to(strings.TrimLeft(text, " "), ""))})
+	}
+	return to(head, "../schemas/") + "\n  securitySchemes:" + tail, files
+}
+
+// A schema in a file of its own gets the same rules, in a document of each version, and the finding names that file. Some of
+// the mistakes rdk itself refuses, before any check.
+func TestTheRulesFindAMistakeInASchemasFile(t *testing.T) {
+	t.Parallel()
+	needTools(t, "vacuum")
+	good := takenByRdk(t)
+	_, goodFiles := inFiles(t, good, "x")
+	type mistake struct {
+		rule string
+		openAPIMistake
+	}
+	mistakes := []mistake{{}}
+	for _, rule := range slices.Sorted(maps.Keys(openAPIMistakes)) {
+		mistakes = append(mistakes, mistake{rule, openAPIMistakes[rule]})
+	}
+	for _, m := range moreOpenAPIMistakes {
+		mistakes = append(mistakes, mistake(m))
+	}
+	files, wants := map[string]string{}, map[string]string{}
+	found := map[string]bool{}
+	var documents []string
+	for i, m := range mistakes {
+		if m.v30 || m.rule == "rdk-used-component" || !strings.Contains(good, m.from) {
+			continue // a file is in one version, and one that nobody uses is in no document
+		}
+		for _, version := range []string{"3.1.0", "3.0.3"} {
+			prefix := fmt.Sprintf("s%02d%s", i, version[2:3])
+			document := good
+			if m.from != "" {
+				document = replaceOnce(t, good, m.from, m.to)
+			}
+			document, parts := inFiles(t, document, prefix)
+			_, same := inFiles(t, good, prefix)
+			if m.rule != "" && reflect.DeepEqual(parts, same) {
+				continue // the mistake is not in a schema
+			}
+			if version == "3.0.3" {
+				document = replaceOnce(t, document, "openapi: 3.1.0", "openapi: 3.0.3")
+			}
+			if _, err := openapi.ReadSchemas(parts); err != nil {
+				continue
+			}
+			name := "api/" + prefix + ".yaml"
+			doc, err := openapi.ParseWith([]byte(document), name, parts)
+			if err != nil {
+				if m.rule == "" {
+					t.Fatal(err)
+				}
+				continue
+			}
+			files[name], files["rdk-managed/pipeline/openapi/"+name+".json"], files["rdk-managed/pipeline/openapi/"+name+".places"] = document, string(doc.Lint.Copy), string(doc.Lint.Places)
+			for _, f := range parts {
+				files[f.Path] = string(f.Raw)
+			}
+			documents = append(documents, name)
+			wants[prefix] = m.rule
+			found[m.rule] = true
+		}
+	}
+	for _, rule := range []string{"owasp-no-additionalProperties", "owasp-string-limit", "owasp-array-limit", "owasp-string-restricted", "rdk-request-integer-limit", "rdk-request-closed-allof", "oas3-missing-example", "camel-case-properties"} {
+		if !found[rule] {
+			t.Errorf("no file breaks the rule %s", rule)
+		}
+	}
+	if len(goodFiles) != 4 || len(documents) < 30 {
+		t.Errorf("only %d documents, each with %d files", len(documents), len(goodFiles))
+	}
+	s := realRepo(t, nil)
+	list, err := json.Marshal(map[string]any{"checks": []string{"openapi"}, "openapi": documents})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["rdk-managed/pipeline/checks.json"] = string(list)
+	s.commit(files)
+	_, out := s.run("code-checks.sh", "openapi")
+	got := map[string][]string{}
+	for _, m := range regexp.MustCompile(`(?m)^schemas/(s\w+)-\w+\.yaml:\d+:1 +\S+ .*\n.*\nrule: (\S+)`).FindAllStringSubmatch(out, -1) {
+		got[m[1]] = append(got[m[1]], m[2])
+	}
+	for prefix, rule := range wants {
+		if rule == "" && len(got[prefix]) > 0 || rule != "" && !slices.Contains(got[prefix], rule) {
+			t.Errorf("%s: vacuum found %v, want %q", prefix, got[prefix], rule)
+		}
+	}
+	if strings.Contains(out, "rdk-managed/pipeline/openapi") {
+		t.Error("a finding names rdk's copy")
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+// The check looks at what rdk apply wrote, so it stops when that is of another time.
+func TestTheCopyOfADocumentIsOfTheSameTime(t *testing.T) {
+	t.Parallel()
+	needTools(t, "vacuum")
+	document, parts := inFiles(t, takenByRdk(t), "my")
+	const name = "api/openapi.yaml"
+	doc, err := openapi.ParseWith([]byte(document), name, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	places := "rdk-managed/pipeline/openapi/" + name + ".places"
+	files := map[string]string{name: document, "rdk-managed/pipeline/openapi/" + name + ".json": string(doc.Lint.Copy), places: string(doc.Lint.Places),
+		"rdk-managed/pipeline/checks.json": `{"checks": ["openapi"], "openapi": ["api/openapi.yaml"]}`}
+	for _, f := range parts {
+		files[f.Path] = string(f.Raw)
+	}
+	s := realRepo(t, files)
+	s.wants("openapi", true, "1 OpenAPI documents are correct")
+	s.commit(map[string]string{parts[0].Path: files[parts[0].Path] + "# more\n"})
+	s.wants("openapi", false, parts[0].Path+" has changed since the last rdk apply", "run rdk apply and commit the result")
+	s.commit(map[string]string{parts[0].Path: files[parts[0].Path], name: document + "# more\n"})
+	s.wants("openapi", false, name+" has changed since the last rdk apply")
+	s.commit(map[string]string{name: document, places: ""})
+	s.commit(map[string]string{places: "= x schemas/gone.yaml\n"})
+	s.wants("openapi", false, "cannot read schemas/gone.yaml", "run rdk apply")
 }
 
 // asOpenAPI30 is the good document as OpenAPI 3.0 has it.

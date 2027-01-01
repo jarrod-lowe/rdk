@@ -8,6 +8,7 @@
 package openapi
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -21,6 +22,11 @@ type Document struct {
 	// Schemas are those of components/schemas that a call uses, by name. A Schema's Ref
 	// leads here, so that schemas can contain each other.
 	Schemas map[string]*Schema
+	// Shared are the schemas among those that have files of their own, and the name of the file of each. SchemaFiles are all
+	// those files that the document uses, and Lint is nil if there are none.
+	Shared      map[string]string
+	SchemaFiles []string
+	Lint        *Lint
 
 	// Published is the document that the API gives to anyone, at PublishedPath: standard OpenAPI,
 	// as JSON, without the document's x- keys. PublishedBy is the function that answers there,
@@ -227,12 +233,12 @@ const maxCalls = 300 - 1
 // Parse reads a document. File is its name, for the errors, and says by .json whether it
 // is JSON. The error is always Problems, with everything that is wrong, and there is no
 // Document then.
-func Parse(raw []byte, file string) (*Document, error) { return parse(raw, file, false) }
+func Parse(raw []byte, file string) (*Document, error) { return parse(raw, file, false, nil) }
 
 // ParsePublished reads a document that an API publishes, which has none of rdk's own keys. So a
 // Call has no Function, and its Auth is what OpenAPI's own words say: see publishedAuth. Such a
 // document can also be somebody else's, and nothing of it is a promise of this project's.
-func ParsePublished(raw []byte, file string) (*Document, error) { return parse(raw, file, true) }
+func ParsePublished(raw []byte, file string) (*Document, error) { return parse(raw, file, true, nil) }
 
 // Canonical reads the document of somebody else's API, and writes it in one way: the same bytes
 // for the same content, without x- keys, as an API of rdk's publishes its own. The Document is
@@ -276,15 +282,19 @@ func syntaxProblem(err error, file string) Problems {
 	return Problems{p}
 }
 
-func parse(raw []byte, file string, published bool) (*Document, error) {
+func parse(raw []byte, file string, published bool, shared map[string]sharedFile) (*Document, error) {
 	root, err := readNodes(raw, file)
 	if err != nil {
 		return nil, syntaxProblem(err, file)
 	}
 	r := newReader(file, root, published)
+	r.shared = shared
 	doc := r.read()
 	if len(r.found) == 0 && !published {
 		doc.Published, doc.PublishedBy = r.publish(), r.first
+		if len(r.sharedFiles) > 0 {
+			doc.SchemaFiles, doc.Lint = r.sharedFiles, r.lint(raw)
+		}
 	}
 	if len(r.found) > 0 {
 		return nil, r.problems()
@@ -293,7 +303,7 @@ func parse(raw []byte, file string, published bool) (*Document, error) {
 }
 
 func newReader(file string, root *node, published bool) *reader {
-	r := &reader{file: file, root: root, schemas: map[string]*Schema{}, budget: maxSchemas, published: published}
+	r := &reader{file: file, root: root, schemas: map[string]*Schema{}, sharedNames: map[string]string{}, budget: maxSchemas, published: published}
 	if published {
 		r.budget *= len(Methods) // a call with any method is there once for each
 	}
@@ -320,6 +330,12 @@ type reader struct {
 
 	// files are the tops of the schemas' own files, by name. They are nil for an OpenAPI document.
 	files map[string]*node
+
+	// shared are the schemas' own files that an OpenAPI document can name, by path. sharedNames and sharedFiles are those
+	// that it does name: see Document.
+	shared      map[string]sharedFile
+	sharedNames map[string]string
+	sharedFiles []string
 }
 
 type finding struct {
@@ -339,12 +355,10 @@ func (r *reader) reportShape(n *node, summary string) {
 }
 
 func (r *reader) add(n *node, rule Rule, summary, hint string, shape bool) {
-	p := Problem{Rule: rule, File: r.file, Field: n.path(), Summary: summary, Hint: hint}
+	p := Problem{Rule: rule, File: r.file, Field: n.source().path(), Summary: summary, Hint: hint}
 	if n != nil {
-		p.Line = n.line
-		if r.files != nil {
-			p.File = n.top().file
-		}
+		p.Line = n.source().line
+		p.File = cmp.Or(n.source().top().file, p.File)
 	}
 	r.found = append(r.found, finding{p, n, shape})
 }
@@ -381,15 +395,19 @@ func (r *reader) read() *Document {
 		r.report(version, RuleStructure, "rdk reads OpenAPI 3.0 and 3.1, and this document is of another version", "write openapi: 3.1.0 or 3.0.3, with all three numbers")
 		return nil
 	}
+	r.bundle()
 	r.structure()
 	r.walk(r.root, objectFields)
-	doc := &Document{File: r.file, Version: version.text, Schemas: r.schemas, Calls: r.calls()}
+	doc := &Document{File: r.file, Version: version.text, Schemas: r.schemas, Shared: r.sharedNames, Calls: r.calls()}
 	r.checkRefCycles()
 	return doc
 }
 
 // place is n for the model.
-func place(n *node) Place { return Place{File: n.top().file, Line: n.line, Field: n.path()} }
+func place(n *node) Place {
+	n = n.source()
+	return Place{File: n.top().file, Line: n.line, Field: n.path()}
+}
 
 // text is the text of a field, or "".
 func (n *node) textOf(key string) string {

@@ -48,10 +48,10 @@ func theSchemasWork(t *testing.T, readme string) string {
 	for _, m := range regexp.MustCompile("(?ms)^```(?:yaml|go)\n(.*?)^```$").FindAllStringSubmatch(part, -1) {
 		blocks = append(blocks, m[1])
 	}
-	if !found || !ends || len(blocks) != 5 {
-		t.Fatalf("found %d examples of schemas, want 5: they are not where this test looks", len(blocks))
+	if !found || !ends || len(blocks) != 6 {
+		t.Fatalf("found %d examples of schemas, want 6: they are not where this test looks", len(blocks))
 	}
-	order, address, method, call, several := blocks[0], blocks[1], blocks[2], blocks[3], blocks[4]
+	order, address, method, call, several, document := blocks[0], blocks[1], blocks[2], blocks[3], blocks[4], blocks[5]
 	job := func(task string) string {
 		return "description: d\ntype: object\nrequired: [task]\nproperties: { task: { const: " + task + " } }\n"
 	}
@@ -70,6 +70,11 @@ func theSchemasWork(t *testing.T, readme string) string {
 		"rdk/review.yaml":  "kind: lambda\nname: review\ndescription: d\n",
 		"rdk/work.yaml":    "kind: queue\nname: work\ndescription: d\n" + several,
 		"rdk/indexer.yaml": "kind: lambda\nname: indexer\ndescription: d\n",
+		"rdk/shop.yaml":    "kind: http-api\nname: shop\ndescription: d\nopenapi: api/openapi.yaml\n",
+		"rdk/buy.yaml":     "kind: lambda\nname: buy\ndescription: d\n",
+		"api/openapi.yaml": "openapi: 3.1.0\ninfo: { title: t, version: '1' }\nx-rdk-function: buy\nsecurity: [{ aws: [] }]\npaths:\n  /customers:\n    post: { operationId: addCustomer, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Customer' } } } }, responses: { '204': { description: d } } }\n" +
+			document + "  securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } }\n",
+		"handlers/buy/home.go": "package buy\n\nimport (\n\tapi \"github.com/acme/notes/rdk-managed/api/buy\"\n\t\"github.com/acme/notes/rdk-managed/schemas\"\n)\n\nfunc home(c api.Customer) *schemas.Address { return c.Home }\n\nvar _ = home\n",
 		"handlers/review/reviews_queue.go": "package review\n\nimport (\n\t\"context\"\n\n\t\"github.com/acme/notes/rdk-managed/queue\"\n\t\"github.com/acme/notes/rdk-managed/schemas\"\n)\n\n" +
 			strings.TrimSuffix(method, "\n") + " {\n\treturn nil\n}\n",
 		"handlers/review/order.go": "package review\n\nimport \"github.com/acme/notes/rdk-managed/schemas\"\n\nfunc order(id string) (schemas.OrderToReview, error) {\n" + call + "\treturn order, err\n}\n",

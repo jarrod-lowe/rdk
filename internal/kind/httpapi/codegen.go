@@ -33,7 +33,7 @@ func packageOf(function string) string { return path.Join(apigen.PackageName, fu
 func checkTypes(doc *openapi.Document) (openapi.Problems, error) {
 	var all openapi.Problems
 	for _, function := range doc.Functions() {
-		_, err := apigen.Package(doc, function, apigen.Options{Runtime: "m/httpapi", API: "m/api", Handler: "handler",
+		_, err := apigen.Package(doc, function, apigen.Options{Runtime: "m/httpapi", API: "m/api", Schemas: "m/schemas", Handler: "handler",
 			Scope: func(_, scope string) string { return scope }})
 		var problems openapi.Problems
 		if errors.As(err, &problems) {
@@ -79,7 +79,7 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 		}
 	}
 	managed := func(dir string) string { return path.Join(ctx.ModulePath, "rdk-managed", dir) }
-	o := apigen.Options{Runtime: managed(runtimeDir), API: managed(packageOf(function)), Handler: strings.ReplaceAll(function, "-", ""),
+	o := apigen.Options{Runtime: managed(runtimeDir), API: managed(packageOf(function)), Schemas: managed(apigen.SharedPackage), Handler: strings.ReplaceAll(function, "-", ""),
 		Scope: func(pool, scope string) string { return ctx.TokenScopes[pool][scope] }}
 	if ctx.Limited[function] {
 		o.Limits, o.LimitsRuntime = managed("lambda/"+function+"/limits"), managed("lambdalimits")

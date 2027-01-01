@@ -89,6 +89,9 @@ func (b *builder) comments() error {
 		if r, ok := k.(kind.DocumentReader); ok {
 			file, _ := r.DocumentPath(d.Attrs)
 			documents[path.Clean(file)] = true
+			for _, more := range schemaFiles(k, d.Attrs) {
+				documents[more] = true
+			}
 		}
 	}
 	for _, file := range b.files {

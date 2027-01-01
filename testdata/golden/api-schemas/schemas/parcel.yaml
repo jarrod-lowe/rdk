@@ -1,0 +1,26 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: A parcel to pack and send
+type: object
+required: [type, to, weight]
+additionalProperties: false
+examples: [{ type: parcel, to: { country: NZ }, weight: 2 }]
+properties:
+  type: { const: parcel, examples: [parcel] }
+  to: { $ref: address.yaml, description: Who gets it }
+  from: { $ref: address.yaml }
+  weight: { $ref: "#/$defs/kilos" }
+  limit: { $ref: "#/$defs/kilos" }
+  speed: { type: string, enum: [slow, fast], default: slow, examples: [fast] }
+  note: { type: [string, "null"], pattern: "^[^\\n]*$", maxLength: 200, examples: [Fragile] }
+  returnTo:
+    description: Where it goes if nobody takes it, or null to throw it away
+    anyOf: [{ $ref: address.yaml }, { type: "null" }]
+    examples: [{ country: AU }]
+  with:
+    description: What goes in the same box
+    type: array
+    maxItems: 5
+    items: { $ref: parcel.yaml }
+    examples: [[]]
+$defs:
+  kilos: { type: number, description: A weight in kilograms, exclusiveMinimum: 0, maximum: 30, examples: [2.5] }

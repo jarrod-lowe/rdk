@@ -62,6 +62,8 @@ type Options struct {
 	// Limits is the import path of the package with the function's own limits (DD-37), and
 	// LimitsRuntime that of the package it uses. Both are empty for a function without.
 	Limits, LimitsRuntime string
+	// Schemas is the import path of the package that Schemas makes, for a document that uses the schemas in it.
+	Schemas string
 	// Scope is a user pool's scope as a login token has it, such as demo/api for api, or "" if
 	// there is none. It is needed for a document with calls that take login tokens.
 	Scope func(pool, scope string) string
@@ -264,7 +266,7 @@ func packageFile(pkg, about, name, body string, o Options) ([]byte, error) {
 		b.WriteString("_ \"embed\"\n")
 	}
 	b.WriteString("\n")
-	others := map[string]string{"github.com/aws/aws-lambda-go/events": "events", o.Runtime: "httpapi", o.Limits: "limits", o.LimitsRuntime: "lambdalimits"}
+	others := map[string]string{"github.com/aws/aws-lambda-go/events": "events", o.Runtime: "httpapi", o.Limits: "limits", o.LimitsRuntime: "lambdalimits", o.Schemas: SharedPackage}
 	for _, p := range sortedKeys(others) {
 		if p != "" && used[others[p]] {
 			b.addf("%q\n", p)
@@ -328,7 +330,7 @@ func (g *generator) dispatchFile(calls []openapi.Call, publishes bool) string {
 	if g.options.Limits != "" {
 		reader, limiter = ", reader *limits.Reader[events.APIGatewayV2HTTPRequest]", "limiter(reader)"
 	}
-	b.addf("func New(calls Calls%s) (*httpapi.Dispatcher, error) {\nreturn httpapi.New(calls, schemas, map[string]httpapi.Route{\n", reader)
+	b.addf("func New(calls Calls%s) (*httpapi.Dispatcher, error) {\nreturn httpapi.New(calls, %s, map[string]httpapi.Route{\n", reader, g.checksName())
 	for _, c := range calls {
 		b.WriteString(g.routes[c.GoName])
 	}
@@ -350,11 +352,20 @@ return caller, err
 
 `)
 	}
-	b.addf("// schemas are what the requests and replies have to fit.\n//\n//go:embed %s\nvar schemas []byte\n", SchemasName)
+	b.addf("// "+g.checksName()+" are what the requests and replies have to fit.\n//\n//go:embed %s\nvar %s []byte\n", SchemasName, g.checksName())
 	if publishes {
 		b.addf("\n// document is what the API publishes: its calls, and nothing of how rdk makes them.\n//\n//go:embed %s\nvar document []byte\n", DocumentName)
 	}
 	return b.String()
+}
+
+// checksName is the variable with the schemas that the code embeds. Its usual name is that of the package with the types of the
+// schemas that have files of their own, and a package that imports that can't have it.
+func (g *generator) checksName() string {
+	if g.importsShared {
+		return "checks"
+	}
+	return "schemas"
 }
 
 func (g *generator) typesFile() string {
