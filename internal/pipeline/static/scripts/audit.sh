@@ -135,6 +135,7 @@ fetch() {
     63) status=large && return 0 ;;
     6) fault="its name is not known" ;;
     7) fault="nothing answers there" ;;
+    8) fault="its answer breaks the rules of HTTP, such as one with two Location headers" ;;
     28) fault="there was no answer in $seconds seconds" ;;
     35 | 51 | 58 | 60 | 77 | 83) fault="there is no safe connection, as its certificate or TLS is not right" ;;
     *) fault="the connection failed, with error $code of curl" ;;

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/goccy/go-yaml"
@@ -189,6 +190,8 @@ type request struct{ method, path, token, expect, body string }
 // receiver is a fake audit system, and the part of GitHub that gives a job its tokens.
 type receiver struct {
 	*httptest.Server
+	// mu is for what follows. asked takes it too, before and after, so a test may then read without it.
+	mu             sync.Mutex
 	submit, result []answer // the last one is for every later request too
 	requests       []request
 	tokens         int
@@ -203,6 +206,9 @@ func newReceiver(t *testing.T) *receiver {
 }
 
 func (r *receiver) ServeHTTP(w http.ResponseWriter, q *http.Request) {
+	body, _ := io.ReadAll(q.Body)
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if q.URL.Path == "/github" {
 		if q.Header.Get("Authorization") != "bearer request-token" || q.URL.Query().Get("audience") != r.URL+"/rdk" || q.URL.Query().Get("v") != "2" || r.noTokens {
 			w.WriteHeader(http.StatusForbidden)
@@ -212,7 +218,6 @@ func (r *receiver) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"count": 1, "value": "signed.token-%d_x"}`, r.tokens)
 		return
 	}
-	body, _ := io.ReadAll(q.Body)
 	r.requests = append(r.requests, request{q.Method, q.RequestURI, q.Header.Get("Authorization"), q.Header.Get("Expect"), string(body)})
 	from := &r.result
 	if q.Method == http.MethodPost {
@@ -223,13 +228,15 @@ func (r *receiver) ServeHTTP(w http.ResponseWriter, q *http.Request) {
 		*from = (*from)[1:]
 	}
 	if a.hangs {
+		r.mu.Unlock()
 		<-q.Context().Done()
+		r.mu.Lock()
 		return
 	}
 	for _, status := range a.early {
-		w.Header().Set("Location", "https://early.example/")
+		w.Header().Set("Retry-After", "300") // not a Location, as newer versions of curl refuse an answer with two
 		w.WriteHeader(status)
-		w.Header().Del("Location")
+		w.Header().Del("Retry-After")
 	}
 	for k, v := range a.headers {
 		w.Header().Set(k, v)
@@ -285,11 +292,15 @@ func auditSandbox(t *testing.T, r *receiver) *sandbox {
 // asked runs the script, after which the receiver has forgotten nothing of this run and all of the one before.
 func (s *sandbox) asked(r *receiver, submit, result []answer, args ...string) (int, string) {
 	s.t.Helper()
+	r.mu.Lock()
 	r.submit, r.result, r.requests = slices.Clone(submit), slices.Clone(result), nil
+	r.mu.Unlock()
 	for _, f := range []string{s.calls, s.calls + ".clock", filepath.Join(s.tmp, "summary")} {
 		_ = os.Remove(f)
 	}
 	code, out := s.run("audit.sh", args...)
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	// The one line that may have a token is the one that hides it.
 	var rest []string
 	for line := range strings.Lines(out) {
