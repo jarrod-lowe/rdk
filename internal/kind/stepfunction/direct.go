@@ -11,6 +11,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -178,24 +179,46 @@ func directsOf(attrs map[string]any) []asl.Direct {
 // fills are the arguments that rdk gives the step.
 func fills(d asl.Direct, to []emit.Connected) []fill {
 	out := slices.Clone(directKinds[to[0].Kind].fill)
-	if d.Action == putObject && addsOnly(to) {
+	if adds, _ := addsFile(d, to); adds {
 		out = append(out, fill{argument: ifNoneMatch, text: "*"})
 	}
 	return out
 }
 
-// addsOnly says whether the step function can put files in the bucket in no other way than as new ones.
-func addsOnly(to []emit.Connected) bool {
-	puts := directKinds[bucketKind].uses[putObject].profiles
-	adds := false
-	for _, c := range to {
-		profile := textOf(c.Settings, profileSetting)
-		if profile != addOnly && slices.Contains(puts, profile) {
-			return false
-		}
-		adds = adds || profile == addOnly
+// addsFile says whether S3 takes the step's file only as a new one, so with the header ifNoneMatch. It is unsure if the
+// connection has profiles for both, and an expression makes the file's name: then it is for the author to say.
+func addsFile(d asl.Direct, to []emit.Connected) (adds, unsure bool) {
+	if d.Action != putObject {
+		return false, false
 	}
-	return adds
+	var only bool          // there is a profile that lets it only add files
+	var replaces []string  // the ends of the ARNs of the files that it may also replace
+	for _, c := range to { // the same statements as in the role
+		statements, err := s3bucket.Statements(textOf(c.Settings, profileSetting), textOf(c.Settings, "folder"))
+		if err != nil {
+			continue // the resolver says so
+		}
+		for _, s := range statements {
+			if !slices.Contains(s.Actions, "s3:PutObject") {
+				continue
+			}
+			if len(s.Condition) > 0 {
+				only = true
+				continue
+			}
+			for _, r := range s.Resources {
+				_, end, _ := r.Ref()
+				replaces = append(replaces, end)
+			}
+		}
+	}
+	if !only {
+		return false, false
+	}
+	if key := fixed(d, "Key"); key != "" {
+		return !slices.ContainsFunc(replaces, func(end string) bool { return endsSo(end, "/"+key) }), false
+	}
+	return len(replaces) == 0, len(replaces) > 0 && !slices.Contains(replaces, "/*")
 }
 
 // checkDirect says what is wrong with the steps that use a connection, and with the connections that no step uses.
@@ -278,6 +301,16 @@ func checkUse(d asl.Direct, to []emit.Connected, received []offer.Rendered, wron
 		return
 	}
 	checkArguments(d, k, fills(d, to), wrong)
+	if _, unsure := addsFile(d, to); unsure {
+		if _, said := d.Argument(ifNoneMatch); !said {
+			at := d.Resource
+			if key, there := d.Argument("Key"); there {
+				at = key.Spot
+			}
+			wrong(diag.CodeStepsUploadUnsure, at, fmt.Sprintf("the connection to %q lets the step %q replace files in some folders and only add them in others, and rdk does not know which folder this is", d.Connection, d.Step),
+				"if it can be a folder with the profile "+addOnly+", write "+ifNoneMatch+`: "*" in the step's arguments: AWS refuses the file without it`)
+		}
+	}
 	if k.within == nil {
 		return
 	}
@@ -395,7 +428,12 @@ func covers(resource, ending string) bool {
 	if !ref {
 		return true
 	}
-	pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(after), `\*`, "(?s:.*)") + "$"
+	return endsSo(after, ending)
+}
+
+// endsSo says whether the end of a policy's resource, which can have a *, is for what ends so.
+func endsSo(end, ending string) bool {
+	pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(end), `\*`, "(?s:.*)") + "$"
 	return regexp.MustCompile(pattern).MatchString(ending)
 }
 

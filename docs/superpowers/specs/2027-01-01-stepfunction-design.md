@@ -87,7 +87,7 @@ Each step has a method, named after the step. rdk makes its file once. One funct
 ```
 
 - **The role gets what a function's would** from the same connection and profile. So nothing new has to be approved.
-- **rdk fills in which table or bucket it is,** and refuses an argument that says it too. It adds `IfNoneMatch` for a bucket whose profile is `add-only`.
+- **rdk fills in which table or bucket it is,** and refuses an argument that says it too. It adds `IfNoneMatch` for a file that only a profile `add-only` covers. If an expression makes the `Key`, and other profiles let the step replace files in some folders, rdk cannot know: it warns, and the author writes it.
 - **AWS checks the steps in the plan only if nothing in them is still unknown.** So a queue's address is made of its name, as a function's ARN is. The addresses of an `http-api` and of an AI model have an id of AWS's, so steps with these are checked when they are made.
 - **Some kinds of thing can answer:** a step that waits can send its token to a queue, or to another step function's job. It names the answer's type with `x-rdk-output`.
 - **A custom Terraform module has the values that its profile gives,** as `${outputs.<name>}` in the arguments.

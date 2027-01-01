@@ -1885,7 +1885,7 @@ The definition connects to it as a function would, with `answers: [{ profile: re
 | Kind | `Resource`, after `arn:aws:states:::` | rdk fills in |
 | --- | --- | --- |
 | `dynamodb-table` | `dynamodb:getItem`, `putItem`, `updateItem` and `deleteItem`, and `aws-sdk:dynamodb:query` | `TableName` |
-| `s3-bucket` | `aws-sdk:s3:getObject` and `aws-sdk:s3:putObject` | `Bucket`, and `IfNoneMatch` if the profile is `add-only` |
+| `s3-bucket` | `aws-sdk:s3:getObject` and `aws-sdk:s3:putObject` | `Bucket`, and `IfNoneMatch` where the profile is `add-only`. If other profiles let the step replace files in some folders, and an expression makes the `Key`, you write `IfNoneMatch: "*"` yourself |
 | `queue` | `sqs:sendMessage`, also with `.waitForTaskToken` | `QueueUrl` |
 | `vector-bucket` | `aws-sdk:s3vectors:queryVectors`, `getVectors`, `listVectors`, `putVectors` and `deleteVectors` | `VectorBucketName` |
 | `ai-model`, in the project's own Region | `bedrock:invokeModel`. `aws-sdk:bedrockruntime:converse` is not tried in AWS yet | `ModelId` |
