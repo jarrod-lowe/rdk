@@ -84,7 +84,8 @@ is empty, make one, with a `README.md` for example, and push it.
    `jq`. It makes GitHub's environments, with who approves production. It also protects
    `main`, so that it changes only by pull requests whose checks passed, and switches on
    GitHub's security features. For these two it shows what it will change, and asks; with
-   `--yes` it goes on without asking.
+   `--yes` it goes on without asking. Until then, the pull request warns that production
+   will be refused, if you have a production environment with `reviewers`.
 8. Merge. The pipeline deploys to `dev` and `stage` environments, and then to production,
    [when someone approves](#approve-production).
 
@@ -4234,6 +4235,29 @@ An environment of type `prod` waits for one of the `reviewers` in your deploymen
 
 GitHub knows only the account: any person or program that acts with a reviewer's account, an
 AI agent included, can approve.
+
+GitHub has its own list of reviewers, which `rdk-managed/bootstrap/github.sh` sets from the deployment file. The pipeline
+refuses to deploy to production if the file lists reviewers and GitHub has none. So each pull request looks first, and its
+comment says at the top:
+
+- **if production will be refused,** because GitHub has no such environment or no reviewers for it
+- **if GitHub has other people than the file,** and who they are
+- **if it could not look.** That is always a warning.
+
+An administrator of the repository runs `github.sh` from the pull request's branch, and then you run its plan again. The first
+two are warnings, and you can merge. To have them fail the pull request, say so in a policy, such as `rdk/pull-requests.yaml`:
+
+```yaml
+kind: policy/pull-request
+name: pull-requests
+description: No merge while production has no reviewers
+missing_reviewers: { prod: fail }
+different_reviewers: { prod: warn }
+```
+
+If [`main` is protected](#start-a-project), a pull request that fails for this can't be merged, even if its change is only for
+`dev`, until an administrator has corrected GitHub and the plan has run again. Pull requests from forks and Dependabot have no
+plan, and so nothing looks. Whatever the policy says, the pipeline still refuses to deploy to production without the reviewers.
 
 ## If a deployment fails
 

@@ -19,6 +19,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
@@ -176,6 +177,11 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		for i := range pipe.Environments {
 			e := &pipe.Environments[i]
 			e.VersionsKept, _ = given.ForAll(lambda.Name, lambda.VersionsKept, e.Type).Value.(int)
+		}
+	}
+	for i := range pipe.Environments {
+		if e := &pipe.Environments[i]; e.Type == naming.TypeProd {
+			e.MissingReviewers, e.DifferentReviewers = given.PullRequest(policy.MissingReviewers, e.Type), given.PullRequest(policy.DifferentReviewers, e.Type)
 		}
 	}
 	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
