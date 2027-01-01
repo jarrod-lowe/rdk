@@ -1,6 +1,6 @@
 # Audit report
 
-**Status:** approved on 2 January 2027 (DD-88). It comes from B48 in the backlog. Both parts are built, and the live test is still to come.
+**Status:** approved on 2 January 2027 (DD-88). It comes from B48 in the backlog. Both parts are built, and the live test passed for a development environment.
 
 Each project sends a full report about itself to an address that a policy names, and that address can refuse a deployment before anything changes. rdk sends everything that it knows about the project, and the receiver decides what matters.
 
@@ -262,6 +262,21 @@ Two pull requests:
 Tests cover each bypass, each answer, and the policy's order. Nothing has been tried against a real address yet.
 
 The second pull request needs a live test on GitHub, as only GitHub can sign the token. A small receiver in the Sandbox account would allow, refuse and stay silent in turn. It also shows whether AWS's API Gateway accepts GitHub's token. AWS says that it takes [RSA-signed tokens with a matching issuer and audience](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html), and [requests of up to 10 MB](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html). I will ask for approval with a price before that test.
+
+### The live test
+
+It ran on 2 January 2027 in a private repository, with a development environment and a receiver that was a small Lambda function behind an API Gateway JWT authorizer. The
+authorizer took GitHub's address as the issuer and the receiver's own address as the audience, and needed nothing more.
+
+| What was tried | What happened |
+|---|---|
+| A pull request that the receiver allows | The real token was accepted (without one the answer is `401`), and the plan was shown |
+| Its deployment | Asked first, then deployed, then reported as `succeeded` |
+| A pull request that it refuses | The plan stayed, the job failed, and the receiver's message was on the definition's file |
+| A deployment that it refuses | Stopped before AWS credentials: nothing changed, and there was no report afterwards |
+| A deployment whose `post-apply` hook fails | Reported as `failed` |
+
+**Not tried on GitHub:** production, so who approved it, and `when_unanswered: stop`.
 
 ## Three choices
 

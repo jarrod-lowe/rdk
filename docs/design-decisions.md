@@ -4488,7 +4488,7 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 
 **Decision (the user's, 2027-01-02).** rdk makes a full report of a project, and a system that a policy names can refuse a deployment by it. The design is
 `docs/superpowers/specs/2027-01-02-audit-report-design.md`. **Both parts are built:** the report, the marks on
-every field and `rdk audit`, and then `policy/audit` and sending the report from the pipeline. **The live test is still to come,** as only GitHub can sign the token. Until then, nobody has tried it against a real address.
+every field and `rdk audit`, and then `policy/audit` and sending the report from the pipeline. **The live test passed on 2027-01-02** for a development environment, in a private repository. An API Gateway JWT authorizer accepted GitHub's token, and the design has what it showed. Not tried on GitHub: production, and so who approved it.
 
 **Why.** Each bypass was looked at once, in the review that let it in, and nothing showed all of them together.
 
