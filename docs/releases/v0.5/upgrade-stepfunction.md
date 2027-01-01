@@ -6,6 +6,4 @@
 
   **AWS keeps what each step got and gave for 90 days,** and sends what the job got and gave to the account's default event bus. So pass IDs, not content.
 
-  Steps that use a table, a queue or an event bus directly come later. Until then a function does that.
-
   There is less room in the permissions boundary for the `access` of a module of your own: 1,082 characters for the whole project, where it was 1,512. A project that needs more is told by `rdk apply`.

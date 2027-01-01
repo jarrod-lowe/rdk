@@ -1824,7 +1824,7 @@ States:
   top. Its steps that call functions still have to be in JSONata, so each says `QueryLanguage: JSONata`. That counts for the step alone: a step inside a `Map` or `Parallel` has the language of the file, or its own.
 - **`rdk apply` checks the file,** and names the line of a mistake. AWS checks it again in the plan. **Neither knows what is wrong inside an expression,** so a wrong one
   fails the job when it runs.
-- **A step can only call a function,** for now. A function can do the rest, such as use a table.
+- **A step can also use a table, a queue and other things [without a function](#use-a-table-or-a-queue-in-a-step).**
 - **`type: express`** is for jobs of up to 5 minutes that come often. They keep no history and cannot wait for an answer, and AWS charges for their time in place of their
   steps. A change of the type replaces the step function, so first stop the jobs that still run, as when you delete one.
 
@@ -1864,6 +1864,88 @@ type EraseJob struct {
   are over. `rdk apply` warns of such a method.
 
 A project with a step function that a function starts or answers needs one more Go module, which `rdk apply` names.
+
+### Use a table or a queue in a step
+
+A step can use something that the definition connects to without a function, which saves the function's code. This step keeps a note of the answer in a table:
+
+```yaml
+  Remember:
+    Type: Task
+    x-rdk-connection: answers
+    Resource: arn:aws:states:::dynamodb:putItem
+    Arguments:
+      Item: { id: { S: "{% $account %}" }, kept: { BOOL: true } }
+    Next: Kept
+```
+
+The definition connects to it as a function would, with `answers: [{ profile: read-write }]`, and the role gets what a function's would. `x-rdk-connection` names the connection, `Resource` says what to do, and
+`Arguments` is what AWS asks for that. rdk fills in which table it is.
+
+| Kind | `Resource`, after `arn:aws:states:::` | rdk fills in |
+| --- | --- | --- |
+| `dynamodb-table` | `dynamodb:getItem`, `putItem`, `updateItem` and `deleteItem`, and `aws-sdk:dynamodb:query` | `TableName` |
+| `s3-bucket` | `aws-sdk:s3:getObject` and `aws-sdk:s3:putObject` | `Bucket`, and `IfNoneMatch` if the profile is `add-only` |
+| `queue` | `sqs:sendMessage`, also with `.waitForTaskToken` | `QueueUrl` |
+| `vector-bucket` | `aws-sdk:s3vectors:queryVectors`, `getVectors`, `listVectors`, `putVectors` and `deleteVectors` | `VectorBucketName` |
+| `ai-model`, in the project's own Region | `bedrock:invokeModel`. `aws-sdk:bedrockruntime:converse` is not tried in AWS yet | `ModelId` |
+| `http-api` | `apigateway:invoke` | `ApiEndpoint` and `AuthType` |
+| `stepfunction` | `states:startExecution`, also with `.waitForTaskToken` | `StateMachineArn` |
+| `terraform` | Whatever the profile lets it do | Nothing. Write `${outputs.<name>}` for a value of the profile's |
+
+- **What the step gets back is AWS's own answer,** with the names that AWS uses. `Output` can change it.
+- **The step is tried again** as under [When a step fails](#when-a-step-fails), but not after an error that would be the same each time, such as a condition of `putItem` that is not met. Its connection takes no `retry_policy`. Write a `Retry` in the step for other waits.
+- **It must be safe to do twice here too.** A second try can put a message in the queue again, or start a second job.
+- **A step that waits for an answer** sends the token itself, as `{% $states.context.Task.Token %}` in the message, and has an `x-rdk-output`. A function answers it in the [same way](#wait-for-an-answer).
+- **A step never reads a secret,** as AWS would keep it in the job's history. That includes calls to other web addresses (`http:invoke`), whose login is in one. Call a function for these.
+- **Anything that is not in the table is for a function,** such as deleting a file or listing them.
+
+### Use something that rdk does not manage
+
+A step without `x-rdk-connection` can use whatever else is in the account. You write what AWS has to allow for it, in `extra_permissions`, as in `rdk/nightly.yaml`:
+
+```yaml
+kind: stepfunction
+name: nightly
+description: Tells the other team that the night's work is done
+steps: workflows/nightly.yaml
+extra_permissions:
+  - Effect: Allow
+    Action: sns:Publish
+    Resource: "arn:${partition}:sns:${region}:${account}:reports"
+    without_tags: Another team's topic
+```
+
+And the step:
+
+```yaml
+  Tell:
+    Type: Task
+    Resource: arn:aws:states:::sns:publish
+    Arguments:
+      TopicArn: "arn:${partition}:sns:${region}:${account}:reports"
+      Message: "The work of ${project} is done in ${environment}"
+    End: true
+```
+
+- **An administrator approves these statements,** by running `bootstrap.sh` again. Until then a deployment stops before it changes anything. The approval shows the definition's `description`, so say what the job is for.
+- **rdk holds each statement to things with the tags of this project and environment,** unless `without_tags` says why they cannot have them. The whole project has room for about 1,000 characters of them.
+- **`${account}`, `${region}`, `${partition}`, `${environment}`, `${project}` and `${prefix}`** work in the statements and in the `Arguments` of such a step.
+- **To call a function outside rdk,** use `arn:aws:states:::lambda:invoke` with its `FunctionName`.
+
+**Such a step can wait for the end of what it starts,** with a `Resource` that ends in `.sync`, or in `.sync:2` for another step function. AWS then needs more than the right to start it. For another step function that is:
+
+| Action | Resource |
+| --- | --- |
+| `states:StartExecution` | The step function |
+| `states:DescribeExecution`, `states:StopExecution` | Its jobs, `…:execution:<name>:*` |
+| `events:PutTargets`, `events:PutRule`, `events:DescribeRule` | AWS's own rule, `…:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule` |
+
+For other services, AWS's page on each has [the list](https://docs.aws.amazon.com/step-functions/latest/dg/integrate-optimized.html).
+
+- **The whole account shares that rule,** in each Region: every step function there that waits in this way uses it. So a role that may change it could stop the others from hearing that a job ended.
+- **Rights over `iam` are refused,** as they are everywhere in rdk. So a step cannot start what needs `iam:PassRole`, such as a task of ECS. Something that has that right has to start it.
+- **A step with an `x-rdk-connection` cannot wait in this way.** For a step function of the project's, use `.waitForTaskToken`, give the job the token in its `Input`, and let a function answer at its end.
 
 ### Start a job
 

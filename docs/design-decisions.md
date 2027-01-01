@@ -4191,12 +4191,17 @@ policy knows where it is from (DD-31).
 ## DD-80 — Step functions
 
 **Decision (the user's, 2027-01-01).** `kind: stepfunction` runs a job in steps, with AWS Step Functions. The steps are in a file of the project's, in AWS's own language, as an API's calls are in an OpenAPI document. The design is
-`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job.
+`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job. The second has steps that use other things without a function.
 
 - **`x-rdk-function`, `x-rdk-input` and `x-rdk-output` in a step** say which function it calls and with which Go types, as in an API's document. rdk takes them out, and adds the function's ARN, what is sent and the retries.
 - **A steps file has the whole language,** but for what needs more permissions than a role has yet. rdk names that, and does not let it through.
 - **rdk reads the steps itself, without AWS** (philosophy 2), and names the file and the line. AWS's own check runs in the plan. It runs only if the steps have nothing that is still to be made, so they have each function's ARN made of its name. That
   also lets a function start the jobs whose steps call it, which would else be a loop in Terraform.
+- **A step can use anything that the definition connects to, without a function** (`x-rdk-connection`), and the role gets what a function's would. rdk fills in which table or bucket it is. It knows what a step can do with each kind, and refuses the rest.
+- **For things that rdk does not manage the author writes the permissions** (`extra_permissions`), and an administrator approves them, as the `access` of a custom Terraform module. rdk does not guard what they allow beyond that. So such a step may wait for the end of a job
+  (`.sync`), which a step with a connection may not: it needs a rule of AWS's that the whole account shares. `iam` stays refused.
+- **A step never reads a secret,** as AWS keeps what each step got. So `http:invoke` is refused too, whose login is in one.
+- **A step without a function is not tried again after an error that cannot get better.** Otherwise it has the default policy, and its connection takes no `retry_policy`. Its own `Retry` replaces both.
 - **Each step has a method,** and a step that waits gets a `step.Token` as well. The answer comes from a function with the profile `answer`, through a generated package with one Go function for each such step.
 - **The method's name goes to the function with each call.** A job keeps the steps that it started with, and a deployment can take a step's route away while old jobs still need it. rdk's code then finds the method by its name, for as long as it is there.
 - **Every step is tried again unless it says otherwise.** Without that, AWS ends the job at the first error. The waits of a queue are the model: 1, 4, 16 and 60 minutes. A wait for an answer that ran out is not tried again, as that would double the time that the author gave.
@@ -4215,9 +4220,10 @@ check the request, and the reply would have the account's number.
 
 **Residual risk / still open.**
 
-- **Its live test passed on 2027-01-01,** and the design has what it showed. It was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
+- **Steps without a function have not been in AWS yet.** The design says what their live test has to show. The names of some of AWS's errors are from its rules for such names, and not from a run.
+- **The live test of the first part passed on 2027-01-01,** and the design has what it showed. It was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
 - **AWS keeps what each step got and gave for 90 days,** and sends what a job got and gave to the account's default event bus. rdk cannot turn that off, and only says so.
 - **AWS cannot limit an answer to one step function.** A function that may answer can answer any step in the account whose token it has. The token is the protection.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.
 - **A job that waits holds up the deletion of its step function,** and the deployment gives up after 5 minutes (measured). The README says to stop such jobs first.
-- Part 2 is [B53](backlog.md#b53-step-functions-steps-that-use-other-things-directly) in the backlog, and part 3 is [B54](backlog.md#b54-step-functions-events-and-others-who-start-a-job).
+- What a step cannot do without a function is [B53](backlog.md#b53-step-functions-more-steps-without-a-function) in the backlog, and part 3 is [B54](backlog.md#b54-step-functions-events-and-others-who-start-a-job).
