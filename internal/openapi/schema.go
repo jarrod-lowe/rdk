@@ -334,7 +334,7 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 		switch {
 		case item.key == versionKey && r.isFile(n):
 		case item.key == key, item.key == "nullable", item.key == "default", item.key == "$defs", notes[item.key], strings.HasPrefix(item.key, "x-"):
-		case item.key == "type":
+		case item.key == "type", item.key == versionKey && r.isFile(n):
 		case merges && slices.Contains([]string{"properties", "required", "additionalProperties"}, item.key):
 		default:
 			return refuse(item, fmt.Sprintf("rdk does not follow %q beside %s", item.key, key), "move it into the parts of "+key)

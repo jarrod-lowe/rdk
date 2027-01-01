@@ -257,7 +257,7 @@ func checkCode(m asl.Machine) []asl.Problem {
 			if b.Method == c.Method {
 				add(c, fmt.Sprintf("the steps %q and %q would both be %s in Go", b.Step, c.Step, c.Method), "rename one of them")
 			}
-			if b.Output != c.Output && lambda.TypeFileName(b.Output.Type) == lambda.TypeFileName(c.Output.Type) {
+			if b.Output != c.Output && b.Output.Type != "" && c.Output.Type != "" && lambda.TypeFileName(b.Output.Type) == lambda.TypeFileName(c.Output.Type) {
 				add(c, fmt.Sprintf("the types %q and %q would both be in %s", b.Output.Type, c.Output.Type, lambda.TypeFileName(c.Output.Type)), "rename one of them, or use one for both")
 			}
 		}
