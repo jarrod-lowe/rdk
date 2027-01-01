@@ -1,0 +1,12 @@
+kind: policy/stepfunction
+name: jobs
+description: How jobs try again, and when they alarm
+retries:
+  patient:
+    first_wait_seconds: { default: 300 }
+    times_longer: { default: 2 }
+    longest_wait_seconds: { default: 3600 }
+    more_tries: { default: 8, dev: 1 }
+alarms:
+  relaxed:
+    failed: { default: 5, prod: 1 }

@@ -1,0 +1,49 @@
+# Closes an account: a week's grace, the owner's answer, and then all of it at once.
+StartAt: Grace
+States:
+  Grace:
+    Type: Wait
+    Seconds: 604800
+    Next: AskOwner
+  AskOwner:
+    Type: Task
+    Resource: arn:aws:states:::lambda:invoke.waitForTaskToken
+    x-rdk-function: ask-owner
+    x-rdk-input: Question
+    x-rdk-output: Answer
+    TimeoutSeconds: 1209600 # two weeks to answer
+    Assign: { job: "{% $states.input.job %}" }
+    Next: Decide
+  Decide:
+    Type: Choice
+    Choices:
+      - Condition: "{% $states.input.yes %}"
+        Next: EraseAll
+    Default: Kept
+  EraseAll:
+    Type: Parallel
+    Branches:
+      - StartAt: EraseFiles
+        States:
+          EraseFiles:
+            Type: Task
+            x-rdk-function: erase-files
+            x-rdk-input: EraseJob
+            x-rdk-output: Erased
+            Arguments: { job: "{% $job %}", note: "${not Terraform's} %{nor this}" }
+            End: true
+      - StartAt: EraseThumbnails
+        States:
+          EraseThumbnails:
+            Type: Task
+            x-rdk-function: erase-files
+            x-rdk-input: EraseJob
+            x-rdk-output: Erased
+            Arguments: { job: "{% $job %}" }
+            Retry: [{ ErrorEquals: [States.ALL], IntervalSeconds: 5, MaxAttempts: 1 }]
+            Catch: [{ ErrorEquals: [States.ALL], Next: NoMatter }]
+            End: true
+          NoMatter: { Type: Pass, End: true }
+    End: true
+  Kept:
+    Type: Succeed

@@ -26,6 +26,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/kind/schedule"
 	"github.com/jarrod-lowe/rdk/internal/kind/secret"
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/kind/typescript"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
@@ -49,6 +50,7 @@ var registry, regErr = buildRegistry(withPolicies(
 	queue.New(),
 	eventbus.New(),
 	schedule.New(),
+	stepfunction.New(),
 	secret.New(),
 	liveupdates.New(),
 	cdn.New(),

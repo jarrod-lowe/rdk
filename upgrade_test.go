@@ -50,6 +50,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"pool-details":       "a connection's `apps` is new",
 	"queue":              "a queue names its function under `connections`, so its definition had to be edited",
 	"schedule":           "the kinds `schedule` and `policy/schedule` are new",
+	"stepfunction":       "the kinds `stepfunction` and `policy/stepfunction` are new",
 	"queue-events":       "the kinds `event-bus` and `policy/event-bus` are new, and so is a connection of a table or of a queue to a bus",
 	"secret":             "the kind `secret` is new",
 	"shared-policies":    "the kind `external-policies` is new",

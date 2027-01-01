@@ -730,9 +730,12 @@ ssm:ListDocuments named
 ssm:ListResourceDataSync named
 ssm:ListTagsForResource named
 states:DescribeExecution refused
+states:DescribeStateMachine settings
 states:GetActivityTask refused
 states:GetExecutionHistory refused
 states:ListExecutions open names and times of runs
+states:ListStateMachineVersions settings
+states:ListTagsForResource settings
 states:RevealSecrets refused
 states:ValidateStateMachineDefinition named
 sts:AssumeRole refused

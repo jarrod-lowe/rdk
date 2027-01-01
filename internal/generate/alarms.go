@@ -26,7 +26,9 @@ rdk makes these by itself, in every environment:
   those: the API's alarm, or the queue's, is about that.
 - An API has one for its answers in the 500s (` + "`alarm.errors`" + ` is how many in 5 minutes).
 - A schedule has one for starts that AWS could not make (` + "`alarm.errors`" + ` is how many in 5 minutes). What a
-  function or a queue then does with the run has the alarm of that.
+  function, a queue or a step function then does with the run has the alarm of that.
+- A step function has one for jobs that failed or ran out of time (` + "`alarm.failed`" + ` is how many in 5 minutes).
+  A step that goes well at a later try is not one, and neither is a job that someone stops.
 - A CDN has one for its answers in the 500s (` + "`alarm.errors`" + ` is how many within 5 minutes). AWS has the numbers
   of CDNs in one Region only, some minutes late. So a function of rdk's own reads them, once a minute for each CDN,
   and the alarm goes on for about 15 minutes after the last such answer. If it says INSUFFICIENT_DATA, that

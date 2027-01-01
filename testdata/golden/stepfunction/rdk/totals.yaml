@@ -1,0 +1,8 @@
+kind: stepfunction
+name: totals
+description: Adds up what an account has
+type: express
+steps: workflows/totals.json
+deletion_protection: false
+connections:
+  erase-files: [{}]
