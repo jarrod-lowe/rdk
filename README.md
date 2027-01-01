@@ -2512,6 +2512,8 @@ States:
 - **`rdk apply` cannot compare a filter with the fields of an event that a step sends,** as expressions make them.
 - **Two step functions can start each other.** Nothing stops them if they never end, so give the events a condition that does.
 
+**An event of more than about 256 KiB can't start a job,** as that is the most that AWS lets a job begin with. A queue can get it.
+
 **If an event can't start a job,** it is as for a queue: AWS tries for `keep_trying_minutes`, a record goes to `<step function>-undelivered`, and an alarm goes off. A job that started and then failed is not tried again by the bus.
 Its own alarm goes off. An entry with `events` costs what it costs for a queue, and each event that a step sends counts as a step and an event.
 
