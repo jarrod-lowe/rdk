@@ -172,9 +172,9 @@ order, err := schemas.NewOrderToReview(schemas.OrderToReview{OrderId: id})
 - **Checks can go there later** (B58). It returns an error from the start, so that adding them changes no code that calls it.
 - **Every schema has one,** also without a fixed value, for the same reason.
 
-* **rdk fills in a required fixed value,** so nobody writes it twice. It adds it to a table's event, to a schedule's message, and in the send functions.
-* **Writing it yourself is allowed,** in `reshape` or a schedule's `message`. Another value is then an error.
-* **The name in `event` stays.** AWS carries it beside the event, and queues choose their events by it. It doesn't have to be the same as the fixed value.
+- **rdk fills in a required fixed value,** so nobody writes it twice. It adds it to a table's event, to a schedule's message, and in the send functions.
+- **Writing it yourself is allowed,** in `reshape` or a schedule's `message`. Another value is then an error.
+- **The name in `event` stays.** AWS carries it beside the event, and queues choose their events by it. It doesn't have to be the same as the fixed value.
 
 ### In an API's document
 
