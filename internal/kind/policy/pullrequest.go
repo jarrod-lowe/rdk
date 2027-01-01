@@ -30,9 +30,9 @@ const (
 func PullRequestFields() []schema.Field {
 	choices := []string{PullRequestWarn, PullRequestFail}
 	return []schema.Field{
-		{Name: MissingReviewers, Type: schema.StringType, Choices: choices, RdkDefault: PullRequestWarn, Example: PullRequestFail,
+		{Name: MissingReviewers, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: choices, RdkDefault: PullRequestWarn, Example: PullRequestFail,
 			Description: "What a pull request does if the deployment file lists reviewers for a production environment, and GitHub has no such environment or no required reviewers for it. A deployment to production is then refused, whatever this says."},
-		{Name: DifferentReviewers, Type: schema.StringType, Choices: choices, RdkDefault: PullRequestWarn, Example: PullRequestFail,
+		{Name: DifferentReviewers, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: choices, RdkDefault: PullRequestWarn, Example: PullRequestFail,
 			Description: "What a pull request does if GitHub asks other people to approve a production environment than the deployment file lists. A deployment to production then waits for one of GitHub's."},
 	}
 }
@@ -59,7 +59,7 @@ func (PullRequestKind) Schema() schema.Kind {
 	for _, f := range PullRequestFields() {
 		item := f
 		item.RdkDefault = nil
-		fields = append(fields, schema.Field{Name: f.Name, Type: schema.MapType, Item: &item,
+		fields = append(fields, schema.Field{Name: f.Name, Type: schema.MapType, LessSafe: schema.NoneLessSafe, Item: &item,
 			Description: f.Description + " It is " + PullRequestWarn + " or " + PullRequestFail + ", for the type " + naming.TypeProd + ", the only one with reviewers. Where nothing is said it is " + PullRequestWarn + ".",
 			Example:     pullRequestExample})
 	}

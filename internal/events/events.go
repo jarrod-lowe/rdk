@@ -48,19 +48,19 @@ func Settings(connection []schema.Field) []schema.Field {
 		{Name: nameField, Type: schema.IdentifierType, Required: true, MaxLen: maxName,
 			Description: "The event's name. No other entry for the bus can have it, of this table or another.",
 			Example:     "order-placed"},
-		{Name: onField, Type: schema.ListType, Unique: true, NotEmpty: true, Default: []any{rows.Added},
+		{Name: onField, Type: schema.ListType, LessSafe: schema.NoneLessSafe, Unique: true, NotEmpty: true, Default: []any{rows.Added},
 			Item: &schema.Field{Type: schema.StringType, Choices: []string{rows.Added, rows.Changed, rows.Removed, rows.Expired}},
 			Description: "What has to happen to a row: any of added, changed, removed, and expired, which is DynamoDB's own removal of a row whose time is over. Default added. " +
 				"AWS can take a few days to remove an expired row.",
 			Example: "[added, changed]"},
-		{Name: filterField, Type: schema.FreeType,
+		{Name: filterField, Type: schema.FreeType, LessSafe: schema.NoneLessSafe,
 			Description: "Simple tests of the row, in new (the row after the change) and old (the row before it). AWS does them, so a row that they stop costs nothing. " +
 				"Each field has a list, where one test is enough: a value, or starts_with, ends_with, not, has_item or exists. Without a filter rdk's relay runs for every change of the sort in on.",
 			Example: "{ new: { country: [NZ] } }"},
-		{Name: refineField, Type: schema.FreeType,
+		{Name: refineField, Type: schema.FreeType, LessSafe: schema.NoneLessSafe,
 			Description: "More tests, for rows that pass filter. It takes those of filter, and also changed, which lists fields of which one has to have changed, and above, at_least, below, at_most, contains_text and matches.",
 			Example:     "{ changed: [total], new: { total: [{ above: 100 }] } }"},
-		{Name: reshapeField, Type: schema.FreeType, Required: true,
+		{Name: reshapeField, Type: schema.FreeType, LessSafe: schema.NoneLessSafe, Required: true,
 			Description: "What the event has in it, as it should look. ${new.field} and ${old.field} take a value from the row, and anything else is a fixed value. Nothing else leaves the table.",
 			Example:     "{ orderId: \"${new.orderId}\" }"},
 	}, connection...)

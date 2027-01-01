@@ -62,7 +62,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: projectField, Type: schema.IdentifierType, Link: schema.LinkNone, Required: true,
 				Description: "The other project's name, as in its rdk/config.yaml. One definition has all that is read from one project.",
 				Example:     "jmail-core"},
-			{Name: addressesField, Type: schema.MapType, Required: true,
+			{Name: addressesField, Type: schema.MapType, LessSafe: schema.NoneLessSafe, Required: true,
 				Description: "What to read: the values wanted of each address, by the names that the other project gave them.",
 				Example:     "{ api: [url, arn] }",
 				KeyPattern:  naming.FlatPattern, KeyPatternHint: nameHint,

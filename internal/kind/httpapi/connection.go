@@ -75,11 +75,11 @@ func ConnectionOffer(description string) offer.Offer {
 		Description: description,
 		Requires:    []offer.Capability{offer.Principal},
 		Settings: []schema.Field{
-			{Name: callsSetting, Type: schema.ListType, Required: true, Unique: true, NotEmpty: true,
+			{Name: callsSetting, Type: schema.ListType, LessSafe: schema.NoneLessSafe, Required: true, Unique: true, NotEmpty: true,
 				Description: "The calls, by the operationId that each has in the API's OpenAPI document.",
 				Example:     "[listThreads, modifyThreads]",
 				Item:        &schema.Field{Type: schema.StringType, Description: "The operationId of one call.", Example: "listThreads"}},
-			{Name: whereSetting, Type: schema.MapType,
+			{Name: whereSetting, Type: schema.MapType, LessSafe: schema.NoneLessSafe,
 				Description: "The one value that a variable in the calls' paths may have, by the variable's name: AWS refuses a request with another. Every call that is named must have the variable. The default is any value.",
 				Example:     "{ type: email }",
 				KeyPattern:  `^[A-Za-z0-9._-]+$`, KeyPatternHint: "the name of a variable in a path, without its braces",

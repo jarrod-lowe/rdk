@@ -86,13 +86,13 @@ func waits(typ string) []schema.Field {
 		first, times, longest, more = 1, 2, 60, 3
 	}
 	return []schema.Field{
-		{Name: firstWait, Type: schema.IntType, Min: intp(1), Max: intp(maxWait), RdkDefault: first,
+		{Name: firstWait, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(maxWait), RdkDefault: first,
 			Description: "How long to wait after the first failed try, in seconds. An express job starts with 1.", Example: "300"},
-		{Name: timesLonger, Type: schema.IntType, Min: intp(1), Max: intp(10), RdkDefault: times,
+		{Name: timesLonger, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(10), RdkDefault: times,
 			Description: "How many times longer each wait is than the one before. For an express job it is 2.", Example: "2"},
-		{Name: longestWait, Type: schema.IntType, Min: intp(1), Max: intp(maxWait), RdkDefault: longest,
+		{Name: longestWait, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(maxWait), RdkDefault: longest,
 			Description: "What no wait is longer than, in seconds. For an express job it is 60.", Example: "3600"},
-		{Name: moreTries, Type: schema.IntType, Min: intp(0), Max: intp(100), RdkDefault: more,
+		{Name: moreTries, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(0), Max: intp(100), RdkDefault: more,
 			Description: "How many tries there are after the first one. For an express job it is 3.", Example: "8"},
 	}
 }
@@ -126,21 +126,21 @@ func (Kind) Schema() schema.Kind {
 				Description: "What the job is. It is also the Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Erases an account after a week"},
 			schema.DataClassificationField(),
-			{Name: stepsField, Type: schema.StringType, Required: true, Pattern: stepsPattern,
+			{Name: stepsField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true, Pattern: stepsPattern,
 				PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
 				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. x-rdk-connection names anything else that the definition connects to, and x-rdk-event the event that the step sends to an event bus. Expressions are in JSONata unless the file says otherwise.",
 				Example:     "workflows/close-account.yaml"},
-			{Name: typeField, Type: schema.StringType, Choices: []string{standard, express}, Default: standard,
+			{Name: typeField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{standard, express}, Default: standard,
 				Description: "standard, whose jobs run for up to a year, or express, whose jobs run for up to 5 minutes, cannot wait for an answer, and have no history. Changing it replaces the step function, so stop its jobs first. Default standard.",
 				Example:     standard},
 			startersSchema(),
-			{Name: extraField, Type: schema.AccessType,
+			{Name: extraField, Type: schema.AccessType, LessSafe: schema.LessSafeIfGiven("own-permissions"),
 				Description: "What the steps may do with things that rdk does not manage, as IAM policy statements: what AWS asks for the Resource of each step without an x-rdk-connection. An administrator approves them when the roles are deployed. " +
 					"rdk holds each to resources with this project's and environment's tags, unless without_tags says why it cannot. iam, and what reads secrets, is refused.",
 				Example: `[{ Effect: Allow, Action: "sns:Publish", Resource: "arn:${partition}:sns:${region}:${account}:on-call", without_tags: Another team's topic }]`},
 			alarm.PolicyField("a step function", fmt.Sprintf("%d job that failed or ran out of time", defaultFailed),
 				alarm.Count("failed", defaultFailed, "jobs that failed or ran out of time, in 5 minutes,")),
-			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
+			{Name: protectionField, Type: schema.BoolType, LessSafe: schema.LessSafeIf("deletion-protection-off", false), RdkDefault: defaultProtection,
 				Description: "Whether a deployment that would delete the step function is refused. Default true. To delete it, set this to false and deploy, and then remove the definition and deploy again. Stop its jobs first, as AWS waits for them.",
 				Example:     "false"},
 		},

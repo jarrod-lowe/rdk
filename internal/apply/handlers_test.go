@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,9 +25,16 @@ func again(t *testing.T, m *repofs.Mem, change map[string]string) []diag.Diagnos
 			before["handlers/"+dir+"/"+e.Name] = string(b)
 		}
 	}
+	examined, err := Examine(m, "v")
+	if err != nil {
+		t.Fatal(err)
+	}
 	res, err := Run(m, "v")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(examined.Warnings, res.Warnings) {
+		t.Errorf("Examine warns of %+v, and apply of %+v", examined.Warnings, res.Warnings)
 	}
 	for name, text := range before {
 		if b, err := m.ReadFile(name); err != nil || string(b) != text {

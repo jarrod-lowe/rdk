@@ -68,13 +68,13 @@ func (Kind) Schema() schema.Kind {
 				Description: "What this table is for. It is also the table's Purpose tag, where a character that DynamoDB does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Accounts, threads and messages"},
 			schema.DataClassificationField(),
-			{Name: partitionKeyField, Type: schema.StringType, Default: "PK",
+			{Name: partitionKeyField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Default: "PK",
 				Description: "The attribute that is the partition key, which is text. Default PK. Another name needs a new table. While the table has deletion protection, the deployment then fails and the table stays.",
 				Example:     "PK"},
-			{Name: sortKeyField, Type: schema.StringType, Default: "SK",
+			{Name: sortKeyField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Default: "SK",
 				Description: "The attribute that is the sort key, which is text. Every table has one. Default SK. Another name needs a new table, as for the partition key.",
 				Example:     "SK"},
-			{Name: expiryField, Type: schema.StringType, Default: "ttl",
+			{Name: expiryField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Default: "ttl",
 				Description: "The attribute that says when a row expires, as a number: the seconds since 1970. A row without it is kept. Default ttl. " +
 					"DynamoDB deletes a row some time after it expired, typically within two days, so code that cares must look at the time itself. " +
 					"Choose the name before the first deployment: DynamoDB refuses to change it in one step, and the deployment fails. " +
@@ -90,7 +90,7 @@ func (Kind) Schema() schema.Kind {
 				Example: "personal-data"},
 			schema.EncryptionKeyField("the table, its stream and its backups, and the events that wait to be sent", "AWS changes a table that exists in place. Backups that are there already keep what they have."),
 			schema.OldEncryptionKeysField("It is for the minutes in which AWS changes the table, and for events that wait, which takes 14 days at most. Then remove it from here. A backup needs its key for as long as you want to restore it, and not this field."),
-			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
+			{Name: protectionField, Type: schema.BoolType, LessSafe: schema.LessSafeIf("deletion-protection-off", false), RdkDefault: defaultProtection,
 				Description: "Whether AWS refuses to delete the table. Default true. To delete a table, set this to false and deploy, and then remove the definition and deploy again. All rows go with it.",
 				Example:     "false"},
 		},
@@ -203,13 +203,13 @@ func (Kind) Offer() offer.Offer {
 		Requires:    []offer.Capability{offer.Principal},
 		Several:     true,
 		Settings: []schema.Field{
-			{Name: "profile", Type: schema.StringType,
+			{Name: "profile", Type: schema.StringType, LessSafe: schema.NoneLessSafe,
 				Choices: []string{profileReadOnly, profileReadWrite},
 				Default: profileReadWrite,
 				Description: "What the consumer may do: read-only (get and query rows), or read-write (also put, update and delete them), one at a time, in batches and in transactions. " +
 					"Neither can scan the table or use PartiQL. Default read-write.",
 				Example: "read-only"},
-			{Name: rowsSetting, Type: schema.ListType, Unique: true, NotEmpty: true, InLimit: true,
+			{Name: rowsSetting, Type: schema.ListType, LessSafe: schema.NoneLessSafe, Unique: true, NotEmpty: true, InLimit: true,
 				Item: &schema.Field{Type: schema.StringType, RejectNumber: true, Pattern: rowsPattern, PatternHint: rowsHint, MaxLen: maxPartitionKey},
 				Description: "The partition keys that the profile is for: each a whole key, or the start of some with a * at the end. A#1#* is for A#1#x and not for A#12#x. " +
 					"Every row of one batch must be in the rows of one entry. Without it the profile is for the whole table.",

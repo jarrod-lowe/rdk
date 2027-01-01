@@ -24,10 +24,10 @@ var maxLock = 36500
 // lock is what an entry under `lock` in a policy can set (DD-74). An entry must say its mode to lock
 // anything, so that one with only days is an error and not a bucket without a lock.
 var lock = []schema.Field{
-	{Name: lockMode, Type: schema.StringType, Choices: []string{disabled, governance, compliance}, RdkDefault: disabled,
+	{Name: lockMode, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{disabled, governance, compliance}, RdkDefault: disabled,
 		Description: "How strict the lock is. disabled: none. governance: only someone who may bypass it, and asks to, can delete a file early. The S3 console asks by itself. compliance: nobody can, not even the root user.",
 		Example:     governance},
-	{Name: lockDays, Type: schema.IntType, Required: true, Min: &oneDay, Max: &maxLock,
+	{Name: lockDays, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Required: true, Min: &oneDay, Max: &maxLock,
 		When:        &schema.When{Setting: lockMode, Not: disabled},
 		Description: "How many days after it was written a file stays locked. It is for files written from then on: a file keeps the lock that it got.",
 		Example:     "30"},

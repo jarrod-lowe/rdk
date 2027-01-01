@@ -48,17 +48,17 @@ var oneDay, maxDays = 1, math.MaxInt32 // S3's own limits
 
 // retention is what an entry under `retention` in a policy can set.
 var retention = []schema.Field{
-	{Name: RemoveAfter, Type: schema.IntType, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveAfter,
+	{Name: RemoveAfter, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveAfter,
 		Description: "How many days after it was written a file is removed, or never. In a bucket with versions it is then an old version, and really gone when that is removed too.",
 		Example:     "90"},
-	{Name: removeVersions, Type: schema.IntType, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveVersions,
+	{Name: removeVersions, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: &oneDay, Max: &maxDays, Words: []string{never}, RdkDefault: defaultRemoveVersions,
 		Description: "How many days after it was replaced or deleted an old version is removed, or never.",
 		Example:     "30"},
 }
 
 // storage is what an entry under `storage` in a policy can set.
 var storage = []schema.Field{
-	{Name: class, Type: schema.StringType, Choices: []string{intelligentTiering, glacierInstant}, RdkDefault: defaultClass,
+	{Name: class, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{intelligentTiering, glacierInstant}, RdkDefault: defaultClass,
 		Description: "Where files of 128 KB or more go from the first day: intelligent-tiering, or glacier-instant, which S3 cannot move them back from.",
 		Example:     glacierInstant},
 }
