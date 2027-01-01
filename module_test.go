@@ -1167,8 +1167,8 @@ var httpAPITests = map[string]string{
     error_message = "there is not one integration for each function"
   }
   assert {
-    condition     = length(aws_lambda_permission.this) == 2 && alltrue([for p in aws_lambda_permission.this : p.principal == "apigateway.amazonaws.com" && p.source_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij/*" && p.action == "lambda:InvokeFunction"]) && { for k, p in aws_lambda_permission.this : k => [p.function_name, p.qualifier] } == { for k, arn in var.functions : k => [trimsuffix(arn, ":live"), "live"] }
-    error_message = "another API could call a function, or this one may not call live"
+    condition     = length(aws_lambda_permission.this) == 2 && length(aws_lambda_permission.live) == 2 && alltrue([for p in concat(values(aws_lambda_permission.this), values(aws_lambda_permission.live)) : p.principal == "apigateway.amazonaws.com" && p.source_arn == "arn:aws:execute-api:ap-southeast-2:123456789012:abcdefghij/*" && p.action == "lambda:InvokeFunction"]) && alltrue([for k, arn in var.functions : aws_lambda_permission.live[k].function_name == trimsuffix(arn, ":live") && aws_lambda_permission.live[k].qualifier == "live" && aws_lambda_permission.this[k].function_name == trimsuffix(arn, ":live") && aws_lambda_permission.this[k].qualifier == null])
+    error_message = "another API could call a function, or this one may not call live and the function itself"
   }
   assert {
     condition     = aws_apigatewayv2_stage.this.default_route_settings[0].throttling_rate_limit == 50 && aws_apigatewayv2_stage.this.default_route_settings[0].throttling_burst_limit == 100

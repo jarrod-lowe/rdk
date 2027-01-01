@@ -106,9 +106,9 @@ resource "aws_apigatewayv2_integration" "this" {
   integration_uri        = each.value
   payload_format_version = "2.0"
 
-  # So the API may already call what this leads to. And when the permission is replaced, the old one goes only after
+  # So the API may already call what this leads to. And when that permission is replaced, the old one goes only after
   # this has changed.
-  depends_on = [aws_lambda_permission.this]
+  depends_on = [aws_lambda_permission.live]
 
   # AWS refuses to delete one that a route still goes to. So when a function is taken out, its
   # routes change first.
@@ -172,19 +172,36 @@ resource "aws_apigatewayv2_route" "document" {
 
 # This API may call the function, and no other may. It covers every call of the API: which
 # function a call goes to is the routes' to say.
-resource "aws_lambda_permission" "this" {
+resource "aws_lambda_permission" "live" {
   for_each = var.functions
 
   # The provider makes the id different each time, so that a new permission can be there
   # before the one that it replaces goes.
   statement_id_prefix = "rdk-api-"
   action              = "lambda:InvokeFunction"
-  # Apart, as the provider reads them back so: with both in the name, each apply would replace it. A permission for the
-  # function alone is none for live.
+  # Apart, as the provider reads them back so: with both in the name, each apply would replace it.
   function_name = trimsuffix(each.value, ":live")
   qualifier     = "live"
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.this.execution_arn}/*"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# The same for the function itself, as it was before functions had versions (DD-83). A permission for the one is none
+# for the other. When an integration changes from the function to live, AWS goes on calling the function for some seconds
+# (measured), and would answer 500 without this. It is for the same API, so it lets nobody else in. It can go in a later
+# release, once every project has been upgraded.
+resource "aws_lambda_permission" "this" {
+  for_each = var.functions
+
+  statement_id_prefix = "rdk-api-"
+  action              = "lambda:InvokeFunction"
+  function_name       = trimsuffix(each.value, ":live")
+  principal           = "apigateway.amazonaws.com"
+  source_arn          = "${aws_apigatewayv2_api.this.execution_arn}/*"
 
   lifecycle {
     create_before_destroy = true
@@ -286,7 +303,7 @@ resource "aws_apigatewayv2_stage" "this" {
   }
 
   # So the API answers nothing until every call is there and may reach its function.
-  depends_on = [aws_apigatewayv2_route.this, aws_apigatewayv2_route.document, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]
+  depends_on = [aws_apigatewayv2_route.this, aws_apigatewayv2_route.document, aws_lambda_permission.live, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]
 }
 
 # A name of our own (DD-69). AWS's address stays beside it, with the same checks, limits and log, so that

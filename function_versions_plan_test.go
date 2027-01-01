@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -338,6 +339,7 @@ func moduleFiles(t *testing.T, module fs.FS) map[string]string {
 func (p *versionsProject) modules(before bool) {
 	p.t.Helper()
 	fn, api := moduleFiles(p.t, lambda.New().ModuleFS()), moduleFiles(p.t, httpapi.New().ModuleFS())
+	permission := moduleFiles(p.t, os.DirFS("internal/generate/static/invoke-permission"))
 	if before {
 		cut := func(files map[string]string, name, old, now string) {
 			p.t.Helper()
@@ -351,10 +353,22 @@ func (p *versionsProject) modules(before bool) {
 		end := start + strings.Index(fn["main.tf"][start:], "\n}\n") + 3
 		fn["main.tf"] = fn["main.tf"][:start] + fn["main.tf"][end:]
 		cut(fn, "outputs.tf", `"${aws_lambda_function.this.arn}:${aws_lambda_alias.live.name}"`, "aws_lambda_function.this.arn")
-		cut(api, "main.tf", "  depends_on = [aws_lambda_permission.this]\n", "")
-		cut(api, "main.tf", "  qualifier     = \"live\"\n", "")
+		withoutLive := func(files map[string]string) {
+			start := strings.Index(files["main.tf"], `resource "aws_lambda_permission" "live" {`)
+			if start < 0 {
+				p.t.Fatal("there is no permission for live")
+			}
+			end := start + strings.Index(files["main.tf"][start:], "\n}\n") + 3
+			files["main.tf"] = files["main.tf"][:start] + files["main.tf"][end:]
+		}
+		withoutLive(api)
+		cut(api, "main.tf", "  depends_on = [aws_lambda_permission.live]\n", "")
+		cut(api, "main.tf", "aws_lambda_permission.live, aws_lambda_permission.this,", "aws_lambda_permission.this,")
+		withoutLive(permission)
+		cut(permission, "main.tf", "  depends_on = [aws_lambda_permission.live]\n", "")
+		cut(permission, "outputs.tf", "[aws_lambda_permission.live, aws_lambda_permission.this]", "[aws_lambda_permission.this]")
 	}
-	for module, files := range map[string]map[string]string{"lambda": fn, "http-api": api, "stepfunction": moduleFiles(p.t, stepfunction.New().ModuleFS())} {
+	for module, files := range map[string]map[string]string{"lambda": fn, "http-api": api, "invoke-permission": permission, "stepfunction": moduleFiles(p.t, stepfunction.New().ModuleFS())} {
 		for name, text := range files {
 			writeFiles(p.t, p.dir, map[string]string{filepath.Join(module, name): text})
 		}
@@ -414,7 +428,7 @@ func (p *versionsProject) init() {
 }
 
 // An API and its function from before functions had versions are upgraded, and the function changes. At each moment the
-// API may call what it leads to. A deployment that stops before it publishes is put right by the next one, once the
+// API may call what it leads to, and what it led to, which AWS still calls for some seconds after. A deployment that stops before it publishes is put right by the next one, once the
 // pipeline has published what was left (versions.sh): without that, Terraform sees nothing to do.
 func TestAFunctionGetsVersions(t *testing.T) {
 	t.Parallel()
@@ -432,7 +446,7 @@ func TestAFunctionGetsVersions(t *testing.T) {
 	if err != nil || !strings.Contains(plan, `-> "`+fakeFunctionARN+`demo-dev-api:live"`) {
 		t.Errorf("the plan of an upgrade does not say where the API will lead: %v\n%s", err, plan)
 	}
-	p.apply("the upgrade", "version 1 of demo-dev-api", "demo-dev-api:live is 1", "may call demo-dev-api:live", "integration to demo-dev-api:live", "may not call demo-dev-api")
+	p.apply("the upgrade", "version 1 of demo-dev-api", "demo-dev-api:live is 1", "may call demo-dev-api:live", "integration to demo-dev-api:live")
 
 	p.root("two", "", versionsAPI)
 	p.apply("other settings", "settings demo-dev-api", "version 2 of demo-dev-api", "demo-dev-api:live is 2")
@@ -464,6 +478,24 @@ func TestAFunctionGetsVersions(t *testing.T) {
 	if out, err := p.terraform("destroy", "-auto-approve"); err != nil || len(p.fake.functions) != 0 {
 		t.Errorf("%v, still %v\n%s", err, p.fake.functions, out)
 	}
+}
+
+// What a module of the project's own makes keeps its permission too, when the function gets versions.
+func TestAConnectionOfAModuleGetsLive(t *testing.T) {
+	t.Parallel()
+	p := newVersionsProject(t)
+	const connection = `, "on_upload": {"source": "./invoke-permission", "consumer": "on-upload", "function_arn": "${module.api.function_arn}", "service": "events.amazonaws.com", "source_arn": "arn:aws:events:ap-southeast-2:123456789012:rule/x"}`
+	p.modules(true)
+	p.root("one", "", connection)
+	p.init()
+	if out, err := p.terraform("apply", "-auto-approve"); err != nil {
+		t.Fatalf("%v\n%s\n%v", err, out, p.took())
+	}
+	if got := p.took(); !slices.Contains(got, "may call demo-dev-api") {
+		t.Fatalf("before the upgrade, nothing may call the function: %v", got)
+	}
+	p.modules(false)
+	p.apply("the upgrade", "version 1 of demo-dev-api", "demo-dev-api:live is 1", "may call demo-dev-api:live")
 }
 
 // On a first deployment the step function waits for the alias, though its steps name it without that: AWS checks them

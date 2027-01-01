@@ -45,18 +45,18 @@ The small functions that rdk makes for itself, for table events and the alarms o
 
 | Caller | What changes |
 | --- | --- |
-| `http-api` | The route's target, and a permission that is for `live` only |
+| `http-api` | The route's target, and a second permission, which is for `live` |
 | `queue` | The trigger is changed in place, so messages wait and none are lost. A queue that was stopped by hand stays stopped |
 | `schedule`, `live-updates` | The target, and the policy of the role that calls |
 | `stepfunction` | The ARN in the steps, and the policy of its role. rdk makes that ARN of names, so AWS can still check the steps in the plan |
-| Custom Terraform | The output `function_arn` becomes the address of `live`, and the permission that rdk makes for `profile: invoke` is for `live`. `function_name` stays as it is |
+| Custom Terraform | The output `function_arn` becomes the address of `live`, and rdk makes a second permission for `profile: invoke`, which is for `live`. `function_name` stays as it is |
 | Addresses published for other projects | A published `function_arn` changes too, so the project that calls it has to deploy after this one |
 
 Two details of Terraform decide how the permission is written:
 
 - **The function and `live` are given apart,** as `function_name` and `qualifier`. The provider reads a permission's function back without its alias. Given in one, it looks changed in every plan, and is
   replaced each time. So custom Terraform that makes its own `aws_lambda_permission` from `function_arn` has to take the two apart.
-- **An API's integration waits for its permission.** Then `create_before_destroy` gives the order below.
+- **An API's integration waits for its permission for `live`,** which gives the order below.
 
 A step function needs the alias before its first deployment makes it, though its steps don't refer to it in Terraform. So the output that gives the steps their ARNs ends in
 `live` as fixed text, and is known in the plan, while the policy of its role uses the real alias. The step function is made after that policy. No loop comes of it where a function both does a step and starts the job.
@@ -68,12 +68,12 @@ The order is made so that no request and no message is lost:
 1. Terraform publishes the first version, and makes `live`.
 2. It adds the permission for `live` beside the old one. A permission for the function alone does not cover `live`.
 3. It points each caller at `live`.
-4. It removes the old permission.
 
 The roles of schedules, live updates and step functions may call both addresses, so there is no moment without access. AWS can take some seconds to act on a new permission.
 
-**A module of the project's own that connects to a function with `profile: invoke` does not get this order.** Terraform removes the old permission of such a connection first, and then adds the new one. So calls can be refused for
-some seconds, in that one upgrade. To make the new one first would force the same order on the module's own resources, and one with a fixed name cannot be there twice.
+**The permission for the function itself stays, beside the one for `live`.** At first this upgrade removed it as its last step. The live test then showed that an API goes on calling the old address for some seconds
+after its integration has changed: with the permission gone, it answered 15 calls with 500. It is for the same API, or the same source of a module of the project's own (`profile: invoke`), so it gives nobody else
+access. It can go in a later release, once every project has been upgraded.
 
 ## Deleting old versions
 

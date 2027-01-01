@@ -4232,7 +4232,9 @@ check the request, and the reply would have the account's number.
 - **Callers stay on the old version until the new one is complete.** AWS changes a function's settings and its code in two steps, and a call in between could meet one without the other.
 - **The output `function_arn` is the address of `live`,** so custom Terraform and the addresses published for other projects get it with no change of their own. `function_name` stays the bare name.
 - **A permission has the function and `live` apart.** The provider reads the function back without its alias, so the two in one would replace the permission in every deployment.
-- **An upgrade loses no access.** The new permission comes first, then the API's integration changes, and then the old permission goes. The roles of schedules, live updates and step functions may call both addresses.
+- **An upgrade loses no access.** The new permission comes first, and then the API's integration changes. The roles of schedules, live updates and step functions may call both addresses.
+- **The permission for the function itself stays beside the one for `live`,** for an API and for a module of the project's own (`profile: invoke`). An API goes on calling the old address for some seconds after its integration has changed (measured
+  on 2027-01-01: 15 calls were answered with 500 while the old permission went at once). It is for the same source, so it gives nobody else access. It can go in a later release, once every project has been upgraded.
 - **The steps of a step function have `:live` as fixed text,** so AWS still checks them in the plan. The role's policy uses the real alias, and the step function waits for it.
 - **A script deletes old versions,** as Terraform never does, and AWS has one limit on all code in an account and Region. `versions_kept` in a `policy/lambda` is how many stay, 10 if nothing says otherwise and at least 2. It is one number for all
   functions, by type of environment.
@@ -4250,5 +4252,4 @@ automatically, which belongs to canary deployments (B17).
 - **It has not been tried in AWS yet.** Plan tests cover the order and the repair, against a server that answers as AWS does. The design lists what the live test has to show.
 - **AWS puts tags on a function, and not on its versions or aliases.** Its documentation does not say how it judges the tags that rdk's roles ask for. If it refuses, the roles have to change.
 - **AWS can take some seconds to act on a new permission,** so an API may refuse some requests during the first upgrade. The live test measures it.
-- **A project's own module that connects to a function has a gap of some seconds in the first upgrade.** The old permission goes before the new one is there. The other order would force itself on the module's own resources.
 - **If the first upgrade itself stops before a function's first version,** the next deployment may point `live` at `$LATEST`. The one after it puts that right.
