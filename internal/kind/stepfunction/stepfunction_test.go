@@ -49,6 +49,14 @@ func TestStepsForWhichThereCannotBeCode(t *testing.T) {
 	if _, ds := read(standard, "StartAt: Ask\nStates:\n"+waiting("Ask", "ask", "Answer", "Next: Again")+waiting("Again", "ask", "Answer", "End: true")); len(ds) > 0 {
 		t.Errorf("one type for two answers: %+v", ds)
 	}
+	// A schema's type has no file in handlers/, so two of them, or one and a type, share none (DD-89).
+	for _, again := range []string{"x-rdk-output-schema: other", "x-rdk-output: Answer"} {
+		second := strings.Replace(waiting("Again", "ask", "Answer", "End: true"), "x-rdk-output: Answer", again, 1)
+		first := strings.Replace(waiting("Ask", "ask", "Answer", "Next: Again"), "x-rdk-output: Answer", "x-rdk-output-schema: answer", 1)
+		if _, ds := read(standard, "StartAt: Ask\nStates:\n"+first+second); len(ds) > 0 {
+			t.Errorf("a schema, and %s: %+v", again, ds)
+		}
+	}
 }
 
 func TestWhatAConnectionGives(t *testing.T) {
