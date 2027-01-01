@@ -13,6 +13,12 @@ output "url" {
   description = "Queue address, for code that sends."
 }
 
+# From variables only. AWS checks the steps of a step function in the plan, if nothing in them is unknown there.
+output "url_by_name" {
+  value       = "https://sqs.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}/${data.aws_caller_identity.current.account_id}/${var.name}"
+  description = "Queue address, known before the queue is there, for a step function that sends."
+}
+
 # From variables only, as the function gets it, and this module depends on the function.
 output "for_function" {
   value       = { name = var.name, waits_seconds = var.retry.waits_seconds }

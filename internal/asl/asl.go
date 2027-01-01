@@ -1,5 +1,5 @@
 // Package asl reads the steps of a step function: a file of the user's in the Amazon States Language, with
-// words of rdk's own that say which function a step calls (DD-80). AWS has no checker that works without an
+// words of rdk's own that say which function a step calls, or which connection it uses (DD-80). AWS has no checker that works without an
 // account, so this has rdk's. It gives back the steps as AWS takes them, without rdk's words.
 //
 // The language: https://states-language.net and
@@ -33,6 +33,12 @@ const (
 	RuleFunction Rule = "function"
 	// RuleWait is for a step that waits for an answer, and must not or has no limit.
 	RuleWait Rule = "wait"
+	// RuleConnection is for a step that does not say rightly which connection it uses.
+	RuleConnection Rule = "connection"
+	// RuleAction is for a step that does not say rightly what it does with AWS.
+	RuleAction Rule = "action"
+	// RuleSecret is for a step that would read a secret.
+	RuleSecret Rule = "secret"
 	// RuleNotYet is for what is right for AWS, and rdk does not have yet.
 	RuleNotYet Rule = "not-yet"
 )
@@ -64,10 +70,11 @@ type Call struct {
 // Machine is what a file says.
 type Machine struct {
 	// Definition is for AWS. Its values are those of encoding/json with UseNumber, but for a FunctionARN, an
-	// Integration and a Retries, which the caller has to fill in.
+	// Integration, a Retries, a DirectRetries and an Arguments, which the caller has to fill in.
 	Definition map[string]any
-	// Calls are the steps that call functions, in the file's order.
-	Calls []Call
+	// Calls are the steps that call functions, and Directs those that use something else of AWS, in the file's order.
+	Calls   []Call
+	Directs []Direct
 }
 
 // FunctionARN is in a Definition where AWS wants the ARN of this function.
@@ -133,7 +140,7 @@ func Parse(raw []byte, file, name string, express bool) (Machine, []Problem) {
 	if _, has := definition["QueryLanguage"]; !has {
 		definition["QueryLanguage"] = jsonata
 	}
-	return Machine{definition, r.calls}, nil
+	return Machine{definition, r.calls, r.directs}, nil
 }
 
 // place is a node and where it is.
@@ -161,6 +168,7 @@ type reader struct {
 	express  bool
 	names    map[string]int // the line of each step, by its name
 	calls    []Call
+	directs  []Direct
 	problems []Problem
 	language string // of the whole file
 }
@@ -309,11 +317,7 @@ func (r *reader) elsewhere(name string) bool { _, there := r.names[name]; return
 // unknown reports a field that AWS does not have there.
 func (r *reader) unknown(at place, key, where string, fields map[string]check) {
 	if strings.HasPrefix(key, ourWords) {
-		if key == connectionWord {
-			r.wrong(RuleNotYet, at, "steps cannot use a table, a queue or anything else directly yet: only functions", "call a function with x-rdk-function, which has the connection. rdk's backlog has the rest")
-			return
-		}
-		r.wrong(RuleFunction, at, fmt.Sprintf("%s has no meaning here", key), "rdk's words are "+functionWord+", "+inputWord+" and "+outputWord+", and all three belong to a step with Type: Task")
+		r.wrong(RuleFunction, at, fmt.Sprintf("%s has no meaning here", key), "rdk's words are "+functionWord+", "+connectionWord+", "+inputWord+" and "+outputWord+", and all belong to a step with Type: Task")
 		return
 	}
 	hint := "it can have " + strings.Join(sortedKeys(fields), ", ")

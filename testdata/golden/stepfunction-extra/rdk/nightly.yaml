@@ -1,0 +1,22 @@
+kind: stepfunction
+name: nightly
+description: Runs the other team's report each night, and says so
+steps: workflows/nightly.yaml
+# What the two steps need for things that rdk does not manage.
+extra_permissions:
+  - Effect: Allow
+    Action: sns:Publish
+    Resource: "arn:${partition}:sns:${region}:${account}:reports"
+    without_tags: Another team's topic
+  - Effect: Allow
+    Action: [states:StartExecution]
+    Resource: "arn:${partition}:states:${region}:${account}:stateMachine:report"
+    without_tags: Another team's step function
+  - Effect: Allow
+    Action: [states:DescribeExecution, states:StopExecution]
+    Resource: "arn:${partition}:states:${region}:${account}:execution:report:*"
+    without_tags: Another team's jobs
+  - Effect: Allow
+    Action: [events:PutTargets, events:PutRule, events:DescribeRule]
+    Resource: "arn:${partition}:events:${region}:${account}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule"
+    without_tags: AWS's own rule, which the whole account shares

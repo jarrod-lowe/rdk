@@ -1,0 +1,127 @@
+{
+  "grants": [
+    {
+      "id": "AccessEvents027a9c6a6f551bfbd108f03d4d57bb8b0f0885bb4f1ee64a8efb3e4a30088693",
+      "label": "AccessEvents027a9c6a",
+      "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
+      "lines": [
+        "events:PutRule   (NOT tried by rdk)",
+        "on arn:${partition}:events:${region}:${account}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule",
+        "NOT LIMITED TO THIS PROJECT",
+        "for nightly, extra_permissions: \"Runs the other team's report each night, and says so\"",
+        "without the tags, because: \"AWS's own rule, which the whole account shares\""
+      ]
+    },
+    {
+      "id": "AccessEvents06a0cc5cc09a266dbebd6a08d7b7e0ad1e498ae20a4f835ca466bfb429ca600b",
+      "label": "AccessEvents06a0cc5c",
+      "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
+      "lines": [
+        "events:DescribeRule   (NOT tried by rdk)",
+        "on arn:${partition}:events:${region}:${account}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule",
+        "NOT LIMITED TO THIS PROJECT",
+        "for nightly, extra_permissions: \"Runs the other team's report each night, and says so\"",
+        "without the tags, because: \"AWS's own rule, which the whole account shares\""
+      ]
+    },
+    {
+      "id": "AccessEvents4e7bc77965bdaf5154d981746c67ae7f9d5b7c3611e38318c3d5fb3d283efc78",
+      "label": "AccessEvents4e7bc779",
+      "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
+      "lines": [
+        "events:PutTargets   (NOT tried by rdk)",
+        "on arn:${partition}:events:${region}:${account}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule",
+        "NOT LIMITED TO THIS PROJECT",
+        "for nightly, extra_permissions: \"Runs the other team's report each night, and says so\"",
+        "without the tags, because: \"AWS's own rule, which the whole account shares\""
+      ]
+    },
+    {
+      "id": "AccessSns448b1f3abcda16ac8c527ea7eff14813e191efdfc23b03af2c04999765c07014",
+      "label": "AccessSns448b1f3a",
+      "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
+      "lines": [
+        "sns:Publish   (NOT tried by rdk)",
+        "on arn:${partition}:sns:${region}:${account}:reports",
+        "NOT LIMITED TO THIS PROJECT",
+        "for nightly, extra_permissions: \"Runs the other team's report each night, and says so\"",
+        "without the tags, because: \"Another team's topic\""
+      ]
+    },
+    {
+      "id": "AccessStatesecde70536e3d7cefd1d82539a5c6ef7178922aa158ab69d2caa5002ad41434b5",
+      "label": "AccessStatesecde7053",
+      "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
+      "lines": [
+        "states:DescribeExecution   (NOT tried by rdk)",
+        "on arn:${partition}:states:${region}:${account}:execution:report:*",
+        "NOT LIMITED TO THIS PROJECT",
+        "for nightly, extra_permissions: \"Runs the other team's report each night, and says so\"",
+        "without the tags, because: \"Another team's jobs\""
+      ]
+    },
+    {
+      "id": "AccessStatesf6782b21d5d655039039325639c2e9890386acf756a9c00bc12a4d69ab1b9f77",
+      "label": "AccessStatesf6782b21",
+      "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
+      "lines": [
+        "states:StartExecution   (NOT tried by rdk)",
+        "on arn:${partition}:states:${region}:${account}:stateMachine:report",
+        "NOT LIMITED TO THIS PROJECT",
+        "for nightly, extra_permissions: \"Runs the other team's report each night, and says so\"",
+        "without the tags, because: \"Another team's step function\""
+      ]
+    },
+    {
+      "id": "AccessStatesfa0434bc6b407060adb66249e87e08153c8dafa9082bf06d6bf751351eb38e95",
+      "label": "AccessStatesfa0434bc",
+      "group": "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON",
+      "lines": [
+        "states:StopExecution   (NOT tried by rdk)",
+        "on arn:${partition}:states:${region}:${account}:execution:report:*",
+        "NOT LIMITED TO THIS PROJECT",
+        "for nightly, extra_permissions: \"Runs the other team's report each night, and says so\"",
+        "without the tags, because: \"Another team's jobs\""
+      ]
+    }
+  ],
+  "about": {
+    "WHAT ANY ROLE DEPLOYED IN THIS ENVIRONMENT MAY BE GIVEN, FROM NOW ON": "Later merges can use this without asking you: for other functions, or for a role that someone outside this account may use. Where an entry says NOT LIMITED TO THIS PROJECT, or that it may reach past this project: anyone who can merge here may be able to use it on other projects' things in this account, without asking you again. If it can run code, change code or give credentials, they may get the rights of anything else in the account, an administrator's included. If it can set tags, they can mark other projects' things as this project's, and then every other line here reaches those too."
+  },
+  "boundary": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "AccessEvents027a9c6a",
+        "Effect": "Allow",
+        "Action": [
+          "events:DescribeRule",
+          "events:PutRule",
+          "events:PutTargets"
+        ],
+        "Resource": "arn:${partition}:events:${region}:${account}:rule/StepFunctionsGetEventsForStepFunctionsExecutionRule"
+      },
+      {
+        "Sid": "AccessSns448b1f3a",
+        "Effect": "Allow",
+        "Action": "sns:Publish",
+        "Resource": "arn:${partition}:sns:${region}:${account}:reports"
+      },
+      {
+        "Sid": "AccessStatesecde7053",
+        "Effect": "Allow",
+        "Action": [
+          "states:DescribeExecution",
+          "states:StopExecution"
+        ],
+        "Resource": "arn:${partition}:states:${region}:${account}:execution:report:*"
+      },
+      {
+        "Sid": "AccessStatesf6782b21",
+        "Effect": "Allow",
+        "Action": "states:StartExecution",
+        "Resource": "arn:${partition}:states:${region}:${account}:stateMachine:report"
+      }
+    ]
+  }
+}

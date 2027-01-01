@@ -1,0 +1,69 @@
+# Takes in a note without a function: each step uses something of the definition's connections.
+StartAt: Find
+States:
+  Find:
+    Type: Task
+    x-rdk-connection: notes
+    Resource: arn:aws:states:::dynamodb:getItem
+    Arguments: { Key: { id: { S: "{% 'NOTE#' & $states.input.id %}" } } }
+    Assign: { id: "{% $states.input.id %}", text: "{% $states.input.text %}" }
+    Next: Keep
+  Keep:
+    Type: Task
+    x-rdk-connection: notes
+    Resource: arn:aws:states:::dynamodb:putItem
+    Arguments:
+      Item: { id: { S: "{% 'NOTE#' & $id %}" }, note: { S: "${not Terraform's}" } }
+      ConditionExpression: attribute_not_exists(id)
+    Next: KeepText
+  KeepText:
+    Type: Task
+    x-rdk-connection: texts
+    Resource: arn:aws:states:::aws-sdk:s3:putObject
+    Arguments: { Key: "{% 'notes/' & $id %}", Body: "{% $text %}" }
+    Next: Copy
+  Copy:
+    Type: Task
+    x-rdk-connection: archive
+    Resource: arn:aws:states:::aws-sdk:s3:putObject
+    Arguments: { Key: latest, Body: "{% $text %}" }
+    Next: Summarise
+  Summarise:
+    Type: Task
+    x-rdk-connection: summary
+    Resource: arn:aws:states:::aws-sdk:bedrockruntime:converse
+    Arguments: { Messages: [{ Role: user, Content: [{ Text: "{% $text %}" }] }] }
+    Next: Similar
+  Similar:
+    Type: Task
+    x-rdk-connection: similar
+    Resource: arn:aws:states:::aws-sdk:s3vectors:queryVectors
+    Arguments: { IndexName: notes-1, TopK: 3, QueryVector: { Float32: [0.1, 0.2] } }
+    Next: Label
+  Label:
+    Type: Task
+    x-rdk-connection: core
+    Resource: arn:aws:states:::apigateway:invoke
+    Arguments: { Method: POST, Path: "{% '/notes/' & $id & '/labels' %}", RequestBody: { label: new } }
+    Retry: [{ ErrorEquals: [States.ALL], MaxAttempts: 1 }]
+    Next: Ask
+  Ask:
+    Type: Task
+    x-rdk-connection: questions
+    x-rdk-output: Answer
+    Resource: arn:aws:states:::sqs:sendMessage.waitForTaskToken
+    TimeoutSeconds: 86400
+    Arguments: { MessageBody: { token: "{% $states.context.Task.Token %}", note: "{% $id %}" } }
+    Next: Publish
+  Publish:
+    Type: Task
+    x-rdk-connection: publish
+    Resource: arn:aws:states:::states:startExecution
+    Arguments: { Input: { id: "{% $id %}" } }
+    Next: Tell
+  Tell:
+    Type: Task
+    x-rdk-connection: news
+    Resource: arn:aws:states:::sns:publish
+    Arguments: { TopicArn: "${outputs.topic}", Message: "A note, for ${someone}" }
+    End: true

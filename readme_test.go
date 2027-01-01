@@ -156,6 +156,24 @@ paths:
 			}
 			continue
 		}
+		if strings.HasPrefix(text, "  Remember:\n") { // a step more, before the last, and what the README has in words of it
+			const last, connections = "  Kept:\n", "\nconnections:\n"
+			steps, definition := files["workflows/close-account.yaml"], files["rdk/close-account.yaml"]
+			if strings.Count(steps, "\n"+last) != 1 || strings.Count(steps, "Default: Kept\n") != 1 || strings.Count(definition, connections) != 1 || !strings.Contains(string(b), "`answers: [{ profile: read-write }]`") || !strings.Contains(string(b), "`Default: Remember`") {
+				t.Fatal("the example of a step that uses a table does not fit the steps")
+			}
+			files["workflows/close-account.yaml"] = strings.Replace(strings.Replace(steps, "\n"+last, "\n"+text+last, 1), "Default: Kept\n", "Default: Remember\n", 1)
+			files["rdk/close-account.yaml"] = strings.Replace(definition, connections, connections+"  answers: [{ profile: read-write }]\n", 1)
+			files["rdk/answers.yaml"] = "kind: dynamodb-table\nname: answers\ndescription: d\n"
+			continue
+		}
+		if strings.HasPrefix(text, "  Tell:\n") { // the only step of night-report.yaml
+			if !strings.Contains(files["rdk/night-report.yaml"], "\nsteps: workflows/night-report.yaml\n") {
+				t.Fatal("the example of a step that uses what rdk does not manage has no definition")
+			}
+			files["workflows/night-report.yaml"] = "StartAt: Tell\nStates:\n" + text
+			continue
+		}
 		if strings.HasPrefix(text, "openapi:") {
 			file = "api/openapi.yaml"
 		} else if strings.HasPrefix(text, "StartAt:") {
@@ -182,8 +200,8 @@ paths:
 		}
 		files[file] = text
 	}
-	if len(files) != 105 {
-		t.Fatalf("found %d files, want 105: the README's examples are not where this test looks", len(files))
+	if len(files) != 108 {
+		t.Fatalf("found %d files, want 108: the README's examples are not where this test looks", len(files))
 	}
 	theClassificationsWork(t, string(b), classified)
 	// Two types and the calls of ingest, which the README gives in words.

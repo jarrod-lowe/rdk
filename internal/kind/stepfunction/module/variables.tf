@@ -16,13 +16,55 @@ variable "type" {
 
 variable "definition" {
   type        = any
-  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there. In a Resource, arn:@rdk-partition@: becomes an ARN of this partition."
+  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there. An entry of a Retry can be @rdk-retry@direct_steps@. In any text, @rdk-partition@ becomes this partition, @rdk-project@ the project's name, @rdk-value@<name>@ becomes what var.connection_values has under that name, and @rdk-host@<name>@ the host of the address there. For @rdk- itself, write @rdk-value@@."
 }
 
 variable "function_arns" {
   type        = map(string)
   default     = {}
   description = "The functions that the steps call, by their names in the project."
+}
+
+variable "policy_statements" {
+  type = list(object({
+    effect    = string
+    actions   = list(string)
+    resources = list(string)
+    conditions = optional(list(object({
+      test     = string
+      variable = string
+      values   = list(string)
+    })), [])
+  }))
+  default     = []
+  nullable    = false
+  description = "What the steps may do with the other things that the definition connects to, as IAM policy statements."
+}
+
+variable "access_policies" {
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  description = "Whole IAM policies for the steps, as JSON, by whose they are: an AI model's, or a module of the user's."
+}
+
+variable "extra_permissions" {
+  type        = string
+  default     = ""
+  nullable    = false
+  description = "An IAM policy, as JSON, for what the steps do with things that rdk does not manage. In it too, @rdk-partition@ becomes this partition, @rdk-project@ the project's name, and @rdk-value@@ the text @rdk-."
+}
+
+variable "project" {
+  type        = string
+  description = "Name of the project."
+}
+
+variable "connection_values" {
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  description = "What those things give the steps, such as a table's name, by <their name>/<what it is>."
 }
 
 variable "retries" {
@@ -34,7 +76,7 @@ variable "retries" {
   }))
   default     = {}
   nullable    = false
-  description = "How a step tries again after an error, for each function. What is left out is rdk's, which is not the same for the two types."
+  description = "How a step tries again after an error, for each function, and as direct_steps for the steps that call none. What is left out is rdk's, which is not the same for the two types."
 }
 
 variable "deletion_protection" {

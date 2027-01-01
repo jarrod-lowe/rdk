@@ -1,0 +1,17 @@
+openapi: 3.1.0
+info: { title: Notes, version: "1" }
+x-rdk-function: mail
+security: [{ aws: [] }]
+components: { securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } } }
+paths:
+  /notes:
+    get: { operationId: listNotes, responses: { "200": { description: The notes } } }
+  /notes/{id}/labels:
+    post:
+      operationId: addLabel
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: Done } }
+    delete:
+      operationId: removeLabels
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: Done } }

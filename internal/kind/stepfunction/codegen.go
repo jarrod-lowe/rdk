@@ -149,33 +149,26 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 				return err
 			}
 			if c.Waits {
-				continue // see seedAnswers
+				continue // see GenerateForAll
 			}
 			if err := seedType(function, typeData{c.Output, "the result of a step", f.Package, c.Step, name}); err != nil {
 				return err
 			}
 		}
 		f.Machines = append(f.Machines, m)
-		if err := seedAnswers(attrs, function, out); err != nil {
-			return err
-		}
 	}
 	return emitGo(out.Managed, path.Join(packageOf(function), "steps.go"), "steps.go.tmpl", f)
 }
 
-// seedAnswers makes the types of the definition's answers. It does so for one function only: that of the first
-// step that has the type.
-func seedAnswers(attrs map[string]any, function string, out emit.Emitter) error {
+// GenerateForAll makes the types of the answers that the definition's steps wait for.
+func (Kind) GenerateForAll(attrs map[string]any, out emit.Emitter) error {
 	name := textOf(attrs, "name")
 	var done []string
-	for _, c := range callsOf(attrs) {
-		if !c.Waits || slices.Contains(done, c.Output) {
+	for _, c := range waitingOf(attrs) {
+		if slices.Contains(done, c.Output) {
 			continue
 		}
 		done = append(done, c.Output)
-		if c.Function != function {
-			continue
-		}
 		t := typeData{c.Output, "the answer that a step waits for", packageName(name), c.Step, name}
 		if err := emitGo(out.Seed, path.Join("handlers", name, lambda.TypeFileName(c.Output)), "type.go.tmpl", t); err != nil {
 			return err
@@ -202,10 +195,7 @@ func (Kind) GenerateForConsumer(_ string, targets []emit.Connected, ctx emit.Con
 		}{Name: t.Target, Description: strings.Join(strings.Fields(textOf(t.Attrs, "description")), " "), Package: packageName(t.Target),
 			Prefix:  strings.TrimSuffix(lambda.New().DeliveredKey(t.Target, arnKey), "_"+strings.ToUpper(arnKey)),
 			Runtime: path.Join(ctx.ModulePath, "rdk-managed", startDir), Answers: path.Join(ctx.ModulePath, "handlers", t.Target), Express: isExpress(t.Attrs)}
-		for _, c := range callsOf(t.Attrs) {
-			if !c.Waits {
-				continue
-			}
+		for _, c := range waitingOf(t.Attrs) {
 			data.Waiting = append(data.Waiting, c)
 			if !slices.Contains(data.Types, c.Output) {
 				data.Types = append(data.Types, c.Output)

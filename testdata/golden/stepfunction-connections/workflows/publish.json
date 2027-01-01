@@ -1,0 +1,14 @@
+{
+  "QueryLanguage": "JSONPath",
+  "StartAt": "Read",
+  "States": {
+    "Read": {
+      "Type": "Task",
+      "x-rdk-connection": "archive",
+      "Resource": "arn:aws:states:::aws-sdk:s3:getObject",
+      "Parameters": { "Key.$": "$.id" },
+      "ResultPath": null,
+      "End": true
+    }
+  }
+}

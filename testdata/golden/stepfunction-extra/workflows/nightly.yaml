@@ -1,0 +1,17 @@
+StartAt: Report
+States:
+  Report:
+    Type: Task
+    Resource: arn:aws:states:::states:startExecution.sync:2
+    Arguments:
+      StateMachineArn: "arn:${partition}:states:${region}:${account}:stateMachine:report"
+      Input: { for: "${prefix}" }
+    TimeoutSeconds: 3600
+    Next: Tell
+  Tell:
+    Type: Task
+    Resource: arn:aws:states:::sns:publish
+    Arguments:
+      TopicArn: "arn:${partition}:sns:${region}:${account}:reports"
+      Message: "The report of ${project} is ready in ${environment}"
+    End: true

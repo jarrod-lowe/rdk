@@ -1,0 +1,14 @@
+kind: stepfunction
+name: intake
+description: Takes in a note, and tells of it
+steps: workflows/intake.yaml
+connections:
+  notes: [{ profile: read-only }, { profile: read-write, rows: ["NOTE#*"] }]
+  texts: [{ profile: add-only, folder: notes }, { profile: read-only, folder: notes }]
+  archive: [{ profile: read-write }]
+  questions: [{ profile: send }]
+  similar: [{ profile: search, index: "notes-*" }, { profile: fill, index: "notes-*" }]
+  summary: [{}]
+  core: [{ calls: [listNotes, addLabel] }]
+  publish: [{ profile: start }]
+  news: [{ profile: tell }]

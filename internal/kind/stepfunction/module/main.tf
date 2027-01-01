@@ -32,7 +32,9 @@ locals {
   # What nobody says is rdk's: 1, 4, 16 and 60 minutes, or for an express job, which has only 5 minutes,
   # 1, 2 and 4 seconds.
   rdks = local.express ? { first = 1, times = 2, longest = 60, tries = 3 } : { first = 60, times = 4, longest = 3600, tries = 4 }
-  given = { for f in keys(var.function_arns) : f => {
+  # The entry direct_steps is for steps that call no function. rdk writes the rest of their Retry, as it depends on
+  # what they use.
+  given = { for f in concat(keys(var.function_arns), ["direct_steps"]) : f => {
     first   = coalesce(try(var.retries[f].first_wait_seconds, null), local.rdks.first)
     times   = coalesce(try(var.retries[f].times_longer, null), local.rdks.times)
     longest = coalesce(try(var.retries[f].longest_wait_seconds, null), local.rdks.longest)
@@ -60,15 +62,31 @@ locals {
   retries = merge(
     { for f, r in local.any_error : f => jsonencode([local.briefly, r]) },
     { for f, r in local.any_error : "waiting:${f}" => jsonencode([local.unanswered, local.briefly, r]) },
+    { direct_steps = jsonencode(local.any_error["direct_steps"]) },
   )
 
   # A step without a Retry of its own has the text "@rdk-retry@<which>@" in the place of one. After the split,
   # each part but the first starts with <which>@".
-  # What a step does with AWS has an ARN with this partition in it, for which rdk writes "arn:@rdk-partition@:".
-  parts = split("\"@rdk-retry@", replace(jsonencode(var.definition), "\"arn:@rdk-partition@:", "\"arn:${data.aws_partition.current.partition}:"))
-  definition = join("", concat(
+  # What a step does with AWS has an ARN with this partition in it, for which rdk writes "arn:@rdk-partition@:". The
+  # project's name can be in what a step sends.
+  parts = split("\"@rdk-retry@", replace(replace(jsonencode(var.definition), "@rdk-partition@", data.aws_partition.current.partition), "@rdk-project@", var.project))
+  with_retries = join("", concat(
     [local.parts[0]],
     [for p in slice(local.parts, 1, length(local.parts)) : "${local.retries[regex("^[^@]*", p)]}${replace(p, "/^[^@]*@\"/", "")}"],
+  ))
+
+  # A step that uses a table, a queue or another thing has "@rdk-value@<which>@" in a text where a value of that
+  # goes, and "@rdk-host@<which>@" for the host in an address. The ends of jsonencode's texts are quotes.
+  # Where the author's own text has "@rdk-", rdk writes "@rdk-value@@". Nothing in what is put in is replaced again.
+  values = merge(
+    { "value@" = "@rdk-" },
+    { for name, v in var.connection_values : "value@${name}" => v },
+    { for name, v in var.connection_values : "host@${name}" => replace(v, "/^https://([^/]*).*$/", "$1") },
+  )
+  texts = split("@rdk-", local.with_retries)
+  definition = join("", concat(
+    [local.texts[0]],
+    [for t in slice(local.texts, 1, length(local.texts)) : "${replace(jsonencode(local.values[regex("^[a-z]+@[^@]*", t)]), "/^\"|\"$/", "")}${replace(t, "/^[a-z]+@[^@]*@/", "")}"],
   ))
 }
 
@@ -117,6 +135,25 @@ data "aws_iam_policy_document" "steps" {
     }
   }
 
+  # What the steps do with other things that the definition connects to.
+  dynamic "statement" {
+    for_each = var.policy_statements
+    content {
+      effect    = statement.value.effect
+      actions   = statement.value.actions
+      resources = statement.value.resources
+
+      dynamic "condition" {
+        for_each = statement.value.conditions
+        content {
+          test     = condition.value.test
+          variable = condition.value.variable
+          values   = condition.value.values
+        }
+      }
+    }
+  }
+
   # How AWS delivers logs for it. AWS has no resource to name for these:
   # https://docs.aws.amazon.com/step-functions/latest/dg/cw-logs.html
   dynamic "statement" {
@@ -132,10 +169,28 @@ data "aws_iam_policy_document" "steps" {
 }
 
 resource "aws_iam_role_policy" "steps" {
-  count  = length(var.function_arns) > 0 || local.express ? 1 : 0
+  count  = length(var.function_arns) > 0 || length(var.policy_statements) > 0 || local.express ? 1 : 0
   name   = "steps-${var.name}"
   role   = aws_iam_role.this.name
   policy = data.aws_iam_policy_document.steps.json
+}
+
+# Whole policies, by whose they are: an AI model's, and those that modules of the user's give, which rdk writes. The
+# boundary allows of the latter only what an administrator approved.
+resource "aws_iam_role_policy" "access" {
+  for_each = var.access_policies
+  name     = "access-${each.key}"
+  role     = aws_iam_role.this.name
+  policy   = each.value
+}
+
+# What the definition's extra_permissions say: the steps' use of things that rdk does not manage. The boundary allows
+# it once an administrator has approved it.
+resource "aws_iam_role_policy" "extra" {
+  count  = var.extra_permissions == "" ? 0 : 1
+  name   = "extra-${var.name}"
+  role   = aws_iam_role.this.name
+  policy = replace(replace(replace(var.extra_permissions, "@rdk-partition@", data.aws_partition.current.partition), "@rdk-project@", var.project), "@rdk-value@@", "@rdk-")
 }
 
 # Only for express: AWS keeps no history of those jobs, so nothing else would say which step failed. That of
@@ -152,7 +207,9 @@ resource "aws_sfn_state_machine" "this" {
   type     = local.express ? "EXPRESS" : "STANDARD"
   role_arn = aws_iam_role.this.arn
 
-  # Nothing in it waits for anything to be made, so AWS checks the steps in the plan that a person reads.
+  # Nothing in it waits for anything to be made, so AWS checks the steps in the plan that a person reads. But the
+  # address of an API and that of an AI model have an ID that AWS chooses: with one, AWS checks the steps for the
+  # first time when the step function is made.
   definition = local.definition
 
   # Never what a job was given or what came of it.
@@ -167,8 +224,9 @@ resource "aws_sfn_state_machine" "this" {
 
   tags = local.tags
 
-  # The policy has the functions' own ARNs, each with live. So both are there before the first job, and go after the last.
-  depends_on = [aws_iam_role_policy.steps]
+  # The policies have the ARNs of what the steps use, a function's with live. So that is there before the first job, and
+  # goes after the last.
+  depends_on = [aws_iam_role_policy.steps, aws_iam_role_policy.access, aws_iam_role_policy.extra, aws_iam_role_policy.regions]
 }
 
 # AWS counts these apart. A job that someone stops is in neither. The ARN is the one made of the name: with one that
