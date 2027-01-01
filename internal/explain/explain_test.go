@@ -52,101 +52,131 @@ func TestTable(t *testing.T) {
 		want  string
 	}{
 		"every environment": {"", map[string]string{"api.yaml": function + "size_policy: large\n", "sizes.yaml": sizes, "dev.yaml": dev, "prod.yaml": live}, `
-                    dev   prod
-memory_mb           384   512   size "large" in rdk/sizes.yaml
-timeout_seconds     10    10    rdk's own default
-log_retention_days  7     365   a default in rdk/sizes.yaml
-alarm.errors        1     1     rdk's own default
-alarm.send          true  true  rdk's own default
-versions_kept       10    10    rdk's own default`},
+                    dev           prod
+memory_mb           384           512           size "large" in rdk/sizes.yaml
+timeout_seconds     10            10            rdk's own default
+log_retention_days  7             365           a default in rdk/sizes.yaml
+alarm.errors        1             1             rdk's own default
+alarm.send          true          true          rdk's own default
+versions_kept       10            10            rdk's own default
+rollout             quick         careful       rdk's own default
+rollout.strategy    canary        canary        rdk's own default
+rollout.steps       0%            0%, 10%, 50%  rdk's own default`},
 		"one environment": {"prod", map[string]string{"api.yaml": function + "size_policy: large\n", "sizes.yaml": sizes, "dev.yaml": dev, "prod.yaml": live}, `
-memory_mb           512   size "large" in rdk/sizes.yaml, under prod
-timeout_seconds     10    rdk's own default
-log_retention_days  365   a default in rdk/sizes.yaml, under prod
-alarm.errors        1     rdk's own default
-alarm.send          true  rdk's own default
-versions_kept       10    rdk's own default`},
+memory_mb           512           size "large" in rdk/sizes.yaml, under prod
+timeout_seconds     10            rdk's own default
+log_retention_days  365           a default in rdk/sizes.yaml, under prod
+alarm.errors        1             rdk's own default
+alarm.send          true          rdk's own default
+versions_kept       10            rdk's own default
+rollout             careful       rdk's own default
+rollout.strategy    canary        rdk's own default
+rollout.steps       0%, 10%, 50%  rdk's own default`},
 		"no policy, and a value of its own": {"", map[string]string{"api.yaml": function + "timeout_seconds: 60\n", "dev.yaml": dev}, `
                     dev
-memory_mb           128   rdk's own default
-timeout_seconds     60    from rdk/api.yaml
-log_retention_days  30    rdk's own default
-alarm.errors        1     rdk's own default
-alarm.send          true  rdk's own default
-versions_kept       10    rdk's own default`},
+memory_mb           128     rdk's own default
+timeout_seconds     60      from rdk/api.yaml
+log_retention_days  30      rdk's own default
+alarm.errors        1       rdk's own default
+alarm.send          true    rdk's own default
+versions_kept       10      rdk's own default
+rollout             quick   rdk's own default
+rollout.strategy    canary  rdk's own default
+rollout.steps       0%      rdk's own default`},
 		"other sources, and a longer name": {"", map[string]string{"api.yaml": function, "a.yaml": strings.Replace(strings.Replace(house, "{ default: 7, prod: 365 }", "{ prod: 365 }", 1), "house", "a", 1),
 			"dev.yaml": dev, "test.yaml": strings.Replace(dev, "name: dev", "name: test", 1), "prod.yaml": prod}, `
-                    dev      test     prod-eu
-memory_mb           128      128      128      rdk's own default
-timeout_seconds     10       10       10       rdk's own default
-log_retention_days  30       30       365      dev, test: rdk's own default
-                                               prod-eu: a default in rdk/a.yaml
-alarm.errors        1        1        1        rdk's own default
-alarm.send          true     true     true     rdk's own default
-versions_kept       10       10       10       rdk's own default`},
+                    dev           test          prod-eu
+memory_mb           128           128           128           rdk's own default
+timeout_seconds     10            10            10            rdk's own default
+log_retention_days  30            30            365           dev, test: rdk's own default
+                                                              prod-eu: a default in rdk/a.yaml
+alarm.errors        1             1             1             rdk's own default
+alarm.send          true          true          true          rdk's own default
+versions_kept       10            10            10            rdk's own default
+rollout             quick         quick         careful       rdk's own default
+rollout.strategy    canary        canary        canary        rdk's own default
+rollout.steps       0%            0%            0%, 10%, 50%  rdk's own default`},
 		"environments by type, and then by name": {"", map[string]string{"api.yaml": function,
 			"a.yaml": strings.Replace(prod, "prod-eu", "a-live", 1), "b.yaml": prod, "c.yaml": strings.ReplaceAll(dev, "dev", "stage"),
 			"d.yaml": strings.Replace(dev, "name: dev", "name: z", 1), "e.yaml": strings.Replace(dev, "name: dev", "name: test", 1)}, `
-                    test     z        stage    a-live   prod-eu
-memory_mb           128      128      128      128      128      rdk's own default
-timeout_seconds     10       10       10       10       10       rdk's own default
-log_retention_days  30       30       30       30       30       rdk's own default
-alarm.errors        1        1        1        1        1        rdk's own default
-alarm.send          true     true     true     true     true     rdk's own default
-versions_kept       10       10       10       10       10       rdk's own default`},
+                    test          z             stage         a-live        prod-eu
+memory_mb           128           128           128           128           128           rdk's own default
+timeout_seconds     10            10            10            10            10            rdk's own default
+log_retention_days  30            30            30            30            30            rdk's own default
+alarm.errors        1             1             1             1             1             rdk's own default
+alarm.send          true          true          true          true          true          rdk's own default
+versions_kept       10            10            10            10            10            rdk's own default
+rollout             quick         quick         careful       careful       careful       rdk's own default
+rollout.strategy    canary        canary        canary        canary        canary        rdk's own default
+rollout.steps       0%            0%            0%, 10%, 50%  0%, 10%, 50%  0%, 10%, 50%  rdk's own default`},
 		"no environments": {"", map[string]string{"api.yaml": function, "house.yaml": house}, `
-                    dev    stage  prod
-memory_mb           128    128    128    rdk's own default
-timeout_seconds     10     10     10     rdk's own default
-log_retention_days  7      7      365    a default in rdk/house.yaml
-alarm.errors        1      1      1      rdk's own default
-alarm.send          true   true   true   rdk's own default
-versions_kept       10     10     10     rdk's own default
+                    dev           stage         prod
+memory_mb           128           128           128           rdk's own default
+timeout_seconds     10            10            10            rdk's own default
+log_retention_days  7             7             365           a default in rdk/house.yaml
+alarm.errors        1             1             1             rdk's own default
+alarm.send          true          true          true          rdk's own default
+versions_kept       10            10            10            rdk's own default
+rollout             quick         careful       careful       rdk's own default
+rollout.strategy    canary        canary        canary        rdk's own default
+rollout.steps       0%            0%, 10%, 50%  0%, 10%, 50%  rdk's own default
 
 there are no environments yet, so the columns are the types of environment`},
 		// rdk's own default never takes the place of a size (DD-29).
 		"no environments, and a size without some types": {"", map[string]string{"api.yaml": function + "size_policy: large\n",
 			"sizes.yaml": "kind: policy/lambda\nname: sizes\ndescription: d\nsizes:\n  large: { memory_mb: { dev: 256 } }\ndefaults:\n  memory_mb: { default: 512 }\n"}, `
-                    dev    stage  prod
-memory_mb           256    none   none   size "large" in rdk/sizes.yaml
-timeout_seconds     10     10     10     rdk's own default
-log_retention_days  30     30     30     rdk's own default
-alarm.errors        1      1      1      rdk's own default
-alarm.send          true   true   true   rdk's own default
-versions_kept       10     10     10     rdk's own default
+                    dev           stage         prod
+memory_mb           256           none          none          size "large" in rdk/sizes.yaml
+timeout_seconds     10            10            10            rdk's own default
+log_retention_days  30            30            30            rdk's own default
+alarm.errors        1             1             1             rdk's own default
+alarm.send          true          true          true          rdk's own default
+versions_kept       10            10            10            rdk's own default
+rollout             quick         careful       careful       rdk's own default
+rollout.strategy    canary        canary        canary        rdk's own default
+rollout.steps       0%            0%, 10%, 50%  0%, 10%, 50%  rdk's own default
 
 memory_mb has no value for stage and prod: rdk apply will refuse such an environment
 there are no environments yet, so the columns are the types of environment`},
 		"variables, by name, after the rest": {"", map[string]string{"api.yaml": function +
 			"variables:\n  PAGE_SIZE: { default: 50, prod: 200 }\n  LOG_BODIES: false\n  GREETING: Kia ora\n  EMPTY: { default: \"\", prod: none }\n", "dev.yaml": dev, "prod.yaml": live}, `
-                      dev      prod
-memory_mb             128      128      rdk's own default
-timeout_seconds       10       10       rdk's own default
-log_retention_days    30       30       rdk's own default
-alarm.errors          1        1        rdk's own default
-alarm.send            true     true     rdk's own default
-versions_kept         10       10       rdk's own default
-variables.EMPTY       ""       "none"   from rdk/api.yaml
-variables.GREETING    Kia ora  Kia ora  from rdk/api.yaml
-variables.LOG_BODIES  false    false    from rdk/api.yaml
-variables.PAGE_SIZE   50       200      from rdk/api.yaml`},
+                      dev           prod
+memory_mb             128           128           rdk's own default
+timeout_seconds       10            10            rdk's own default
+log_retention_days    30            30            rdk's own default
+alarm.errors          1             1             rdk's own default
+alarm.send            true          true          rdk's own default
+versions_kept         10            10            rdk's own default
+rollout               quick         careful       rdk's own default
+rollout.strategy      canary        canary        rdk's own default
+rollout.steps         0%            0%, 10%, 50%  rdk's own default
+variables.EMPTY       ""            "none"        from rdk/api.yaml
+variables.GREETING    Kia ora       Kia ora       from rdk/api.yaml
+variables.LOG_BODIES  false         false         from rdk/api.yaml
+variables.PAGE_SIZE   50            200           from rdk/api.yaml`},
 		"a variable, in one environment": {"prod", map[string]string{"api.yaml": function + "variables: { PAGE_SIZE: { default: 50, prod: 200 } }\n", "dev.yaml": dev, "prod.yaml": live}, `
-memory_mb            128   rdk's own default
-timeout_seconds      10    rdk's own default
-log_retention_days   30    rdk's own default
-alarm.errors         1     rdk's own default
-alarm.send           true  rdk's own default
-versions_kept        10    rdk's own default
-variables.PAGE_SIZE  200   from rdk/api.yaml`},
+memory_mb            128           rdk's own default
+timeout_seconds      10            rdk's own default
+log_retention_days   30            rdk's own default
+alarm.errors         1             rdk's own default
+alarm.send           true          rdk's own default
+versions_kept        10            rdk's own default
+rollout              careful       rdk's own default
+rollout.strategy     canary        rdk's own default
+rollout.steps        0%, 10%, 50%  rdk's own default
+variables.PAGE_SIZE  200           from rdk/api.yaml`},
 		"no environments, and a variable without some types": {"", map[string]string{"api.yaml": function + "variables: { PAGE_SIZE: { prod: 200 } }\n"}, `
-                     dev    stage  prod
-memory_mb            128    128    128    rdk's own default
-timeout_seconds      10     10     10     rdk's own default
-log_retention_days   30     30     30     rdk's own default
-alarm.errors         1      1      1      rdk's own default
-alarm.send           true   true   true   rdk's own default
-versions_kept        10     10     10     rdk's own default
-variables.PAGE_SIZE  none   none   200    from rdk/api.yaml
+                     dev           stage         prod
+memory_mb            128           128           128           rdk's own default
+timeout_seconds      10            10            10            rdk's own default
+log_retention_days   30            30            30            rdk's own default
+alarm.errors         1             1             1             rdk's own default
+alarm.send           true          true          true          rdk's own default
+versions_kept        10            10            10            rdk's own default
+rollout              quick         careful       careful       rdk's own default
+rollout.strategy     canary        canary        canary        rdk's own default
+rollout.steps        0%            0%, 10%, 50%  0%, 10%, 50%  rdk's own default
+variables.PAGE_SIZE  none          none          200           from rdk/api.yaml
 
 variables.PAGE_SIZE has no value for dev and stage: rdk apply will refuse such an environment
 there are no environments yet, so the columns are the types of environment`},
@@ -240,7 +270,7 @@ func TestABucketsRecords(t *testing.T) {
 // A script gets all that the table says, and what each value is in place of.
 func TestRecords(t *testing.T) {
 	files := map[string]string{"api.yaml": function + "log_retention_days: 14\n", "house.yaml": house, "dev.yaml": dev, "prod.yaml": prod}
-	for env, want := range map[string]int{"": 12, "prod-eu": 6} {
+	for env, want := range map[string]int{"": 18, "prod-eu": 9} {
 		got, _, err := resource(t, "api", env, files)
 		if err != nil {
 			t.Fatal(err)
@@ -248,7 +278,7 @@ func TestRecords(t *testing.T) {
 		if len(got.Records) != want {
 			t.Fatalf("%d records for %q, want %d", len(got.Records), env, want)
 		}
-		last := got.Records[want/2-1] // the alarm's two settings are after it, and how many versions are kept
+		last := got.Records[want/3-1] // six are after it: the alarm's two, how many versions are kept, and the rollout's three
 		if want := "log_retention_days is 14 in prod-eu: from rdk/api.yaml, in place of 365 (a default in rdk/house.yaml, under prod) and 30 (rdk's own default)"; last.Summary != want {
 			t.Errorf("got  %s\nwant %s", last.Summary, want)
 		}
@@ -537,6 +567,9 @@ func TestAClassificationIsExplained(t *testing.T) {
 		"in the table": {"api", map[string]string{"api.yaml": function + "data_classification: protected\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
 alarm.send           true       rdk's own default
 versions_kept        10         rdk's own default
+rollout              quick      rdk's own default
+rollout.strategy     canary     rdk's own default
+rollout.steps        0%         rdk's own default
 data_classification  protected  from rdk/api.yaml`},
 		"the only row": {"key", map[string]string{"key.yaml": bucket + "data_classification: internal\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
 data_classification  internal  from rdk/key.yaml`},
@@ -621,14 +654,17 @@ func TestSharedPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `
-                    dev      prod-eu
-memory_mb           384      384      size "large" in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml
-timeout_seconds     10       10       rdk's own default
-log_retention_days  3        365      dev: a default in rdk/own.yaml
-                                      prod-eu: a default in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml
-alarm.errors        1        1        rdk's own default
-alarm.send          true     true     rdk's own default
-versions_kept       10       10       rdk's own default
+                    dev           prod-eu
+memory_mb           384           384           size "large" in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml
+timeout_seconds     10            10            rdk's own default
+log_retention_days  3             365           dev: a default in rdk/own.yaml
+                                                prod-eu: a default in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml
+alarm.errors        1             1             rdk's own default
+alarm.send          true          true          rdk's own default
+versions_kept       10            10            rdk's own default
+rollout             quick         careful       rdk's own default
+rollout.strategy    canary        canary        rdk's own default
+rollout.steps       0%            0%, 10%, 50%  rdk's own default
 
 log_retention_days is in place of 7 in dev: a default in house-rules/shared v1.2.0 at rdk-fetched/house-rules/shared.yaml`
 	if diff := cmp.Diff(strings.TrimPrefix(want, "\n"), got.Text.Summary); diff != "" {

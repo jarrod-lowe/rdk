@@ -315,6 +315,10 @@ const (
 	CodeAlarmTooSoon = "alarm-too-soon"
 	CodeAlarmLimit   = "alarm-limit"
 
+	CodeRolloutShares   = "rollout-shares"
+	CodeRolloutTooLong  = "rollout-too-long"
+	CodeRolloutTooShort = "rollout-too-short"
+
 	CodeDashboardSecond = "dashboard-second"
 	CodeDashboardEmpty  = "dashboard-empty"
 
@@ -444,6 +448,7 @@ var all = []string{
 	CodeAppBucketShared, CodeAppBucketWritten, CodeAppBucketRemoves, CodeAppBucketKey, CodeAppAddress, CodeAppSampleMissing,
 	CodeCORSOrigin,
 	CodeAlarmTooSoon, CodeAlarmLimit,
+	CodeRolloutShares, CodeRolloutTooLong, CodeRolloutTooShort,
 	CodeDashboardSecond, CodeDashboardEmpty,
 	CodeScheduleWhen, CodeScheduleEvery, CodeScheduleTimeZone, CodeScheduleTimeSkipped, CodeScheduleMessage, CodeScheduleFunctionTypes, CodeScheduleStartsFunction,
 	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsConnection, CodeStepsAction, CodeStepsArgument, CodeStepsSecret, CodeStepsPermission, CodeStepsPermissionUnused, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsUploadUnsure, CodeStepsFunctionTypes, CodeStepsName,
@@ -460,6 +465,7 @@ var warnings = map[string]bool{
 	CodeOrphanedScheduledTest: true, CodeScheduledTestOutdated: true, CodeScheduledTestsLogin: true,
 	CodeEnvironmentSizeUnchecked: true, CodeLimitPolicyUnchecked: true, CodeNoEnvironments: true, CodePipelineRemoved: true,
 	CodeProductionUnreviewed:       true,
+	CodeRolloutTooShort:            true,
 	CodeMovesUnchecked:             true,
 	CodeDeploymentMissingForOrigin: true,
 	CodeDeploymentZoneNone:         true,

@@ -58,6 +58,9 @@ log_retention_days  7                        7                        365       
 alarm.errors        1                        1                        1                        rdk's own default
 alarm.send          true                     true                     true                     rdk's own default
 versions_kept       10                       10                       10                       rdk's own default
+rollout             quick                    careful                  careful                  rdk's own default
+rollout.strategy    canary                   canary                   canary                   rdk's own default
+rollout.steps       0%                       0%, 10%, 50%             0%, 10%, 50%             rdk's own default
 alarm.topic         on-call in 555555555555  on-call in 555555555555  on-call in 555555555555  from rdk/deployments/github.com/acme-org/defaults.yaml
 `
 	if out != want {
@@ -91,11 +94,11 @@ func explainRecords(t *testing.T, dir string, args ...string) map[string]map[str
 
 func TestExplainForAScript(t *testing.T) {
 	dir := explainRepo(t)
-	if got := explainRecords(t, dir, "thumbnailer"); len(got) != 21 {
+	if got := explainRecords(t, dir, "thumbnailer"); len(got) != 30 {
 		t.Errorf("%d records, want one for each setting in each environment", len(got))
 	}
 	got := explainRecords(t, dir, "thumbnailer", "prod")
-	if len(got) != 7 {
+	if len(got) != 10 {
 		t.Errorf("%d records, want one for each setting", len(got))
 	}
 	want := map[string]any{"code": "explained", "resource": "thumbnailer", "setting": "memory_mb", "environment": "prod", "type": "prod",

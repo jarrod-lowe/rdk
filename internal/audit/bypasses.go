@@ -62,7 +62,7 @@ var groups = []struct {
 	{"Accepted findings", []string{acceptedFound, acceptedSecret}},
 	{"Checks changed", []string{checkSettings}},
 	{"Comments", []string{ruleOff}},
-	{"Deployment", []string{noReviewers}},
+	{"Deployment", []string{noReviewers, policy.RolloutAtOnce}},
 }
 
 func groupOf(bypass string) int {

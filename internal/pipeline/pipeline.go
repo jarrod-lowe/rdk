@@ -95,6 +95,24 @@ type Environment struct {
 	PublishedPath, ProjectPublishedPath string
 	// VersionsKept is how many versions of each function versions.sh leaves, and 0 without any function.
 	VersionsKept int
+	// Rollout is how new code of the functions gets its share of the calls, for canary.sh. It is nil without any function.
+	Rollout *Rollout
+}
+
+// Rollout is one rollout of a policy/rollout, or of rdk's own (DD-86).
+type Rollout struct {
+	Name     string `json:"name"`
+	Strategy string `json:"strategy"`
+	// Steps and AlarmsAlreadyOn are left out for a strategy that has none.
+	Steps           []RolloutStep `json:"steps,omitempty"`
+	AlarmsAlreadyOn string        `json:"alarms_already_on,omitempty"`
+}
+
+// RolloutStep is one step: the share is in percent, and the wait is after each run of the tests.
+type RolloutStep struct {
+	Share       int `json:"share"`
+	TestRuns    int `json:"test_runs"`
+	WaitSeconds int `json:"wait_seconds"`
 }
 
 // Spec is everything Add needs, as plain values.
@@ -334,6 +352,8 @@ type environmentJSON struct {
 	ProjectPublishedPath string `json:"project_published_path"`
 	// VersionsKept is left out where there is no function.
 	VersionsKept int `json:"versions_kept,omitempty"`
+	// Rollout too.
+	Rollout *Rollout `json:"rollout,omitempty"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -357,7 +377,7 @@ func environmentsDoc(spec Spec) (document, error) {
 			Name: e.Name, Type: e.Type, AccountName: e.AccountName, StateKey: e.StateKey,
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
-			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept,
+			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept, Rollout: e.Rollout,
 		})
 	}
 	return doc, nil

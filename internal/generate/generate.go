@@ -176,6 +176,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		for i := range pipe.Environments {
 			e := &pipe.Environments[i]
 			e.VersionsKept, _ = given.ForAll(lambda.Name, lambda.VersionsKept, e.Type).Value.(int)
+			e.Rollout = rolloutOf(given.Rollout(e.Type))
 		}
 	}
 	pipe.PublishedApps, pipe.BrowserTests = publishedApps(defs), browserTests(defs, graph)
@@ -647,4 +648,13 @@ func vendorModule(name string, fsys fs.FS, set *repofs.FileSet) error {
 		}
 		return set.Bytes(repofs.Managed(path.Join("terraform/modules", name, p)), content)
 	})
+}
+
+// rolloutOf is a rollout for the pipeline's own list.
+func rolloutOf(r settings.Rollout) *pipeline.Rollout {
+	out := &pipeline.Rollout{Name: r.Name, Strategy: r.Strategy, AlarmsAlreadyOn: r.AlarmsAlreadyOn}
+	for _, s := range r.Steps {
+		out.Steps = append(out.Steps, pipeline.RolloutStep(s))
+	}
+	return out
 }

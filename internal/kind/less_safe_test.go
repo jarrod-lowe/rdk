@@ -23,7 +23,7 @@ func TestEveryFieldSaysWhichValuesAreLessSafe(t *testing.T) {
 			t.Error(k.Name() + ": " + p)
 		}
 	}
-	for _, p := range lessSafeProblems(append(schema.DataStatementFields(), policy.SendField(), policy.PlaceField())) {
+	for _, p := range lessSafeProblems(append(schema.DataStatementFields(), policy.SendField(), policy.PlaceField(), policy.RolloutField())) {
 		t.Error(p)
 	}
 }
