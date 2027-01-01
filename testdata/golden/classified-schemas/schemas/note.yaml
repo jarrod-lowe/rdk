@@ -1,0 +1,10 @@
+# Only its fields say of which classification they are, so there is none for the whole.
+$schema: https://json-schema.org/draft/2020-12/schema
+description: What another system says of a customer
+type: object
+required: [customerId, tags]
+properties:
+  customerId: { type: string, x-rdk-data-classification: internal }
+  text: { type: [string, "null"], x-rdk-data-classification: protected }
+  tags: { $ref: tags.yaml }
+  language: { type: string }

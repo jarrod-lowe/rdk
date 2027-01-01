@@ -1,0 +1,7 @@
+kind: queue
+name: returns
+description: Parcels that came back
+data_classification: protected
+connections:
+  warehouse:
+    - message: { type: Return }

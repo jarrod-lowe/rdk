@@ -1,0 +1,10 @@
+# Without a policy like this, rdk says nothing of what names no schema.
+kind: policy/schemas
+name: our-schemas
+description: Every message has a schema
+findings:
+  no_schema: error
+findings_by_kind:
+  lambda: { no_schema: warning }
+exceptions:
+  - { resource: returns, finding: no_schema, level: ignore, reason: The warehouse replaces it next month }

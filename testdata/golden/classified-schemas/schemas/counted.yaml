@@ -1,0 +1,8 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: How many orders there were on a day
+x-rdk-data-classification: internal
+type: object
+required: [day, orders]
+properties:
+  day: { type: string, format: date }
+  orders: { type: integer }
