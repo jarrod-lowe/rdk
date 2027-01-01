@@ -198,10 +198,19 @@ const (
 	timeoutLoginSeconds = 480
 	// slackSeconds is how late a run may start, and its numbers come.
 	slackSeconds = 120
+	// logDays is how long the log is kept, which nobody can choose. It is also in the module.
+	logDays = 30
 	// maxWindowSeconds is the most that one period of an alarm can be:
 	// https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_MetricStat.html
 	maxWindowSeconds = 24 * 60 * 60
 )
+
+// DataHandled says that the function is in the environment's Region, as all that it can call is. Its role gets only the
+// calls and logins that its connections name, so it has no limit of its own, like that of a function (DD-78).
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLSNoWayIn,
+		Logs: []schema.DataLog{{Name: "the tests' log", Days: logDays}}}
+}
 
 // seconds is what one of the two settings comes to. The schema has checked it.
 func seconds(every string) int {

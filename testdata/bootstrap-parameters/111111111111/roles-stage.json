@@ -96,6 +96,14 @@
     "ParameterValue": "/rdk/acme/stage/"
   },
   {
+    "ParameterKey": "ServicesPolicyName",
+    "ParameterValue": "acme-stage-rdk-services"
+  },
+  {
+    "ParameterKey": "SettingsPolicyName",
+    "ParameterValue": "acme-stage-rdk-settings"
+  },
+  {
     "ParameterKey": "StateBucket",
     "ParameterValue": "rdk-terraform-state-111111111111-ap-southeast-2-an"
   },

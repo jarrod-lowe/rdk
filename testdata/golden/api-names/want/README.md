@@ -179,6 +179,8 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - deploy policy: `demo-dev-rdk-deploy`
   - web policy: `demo-dev-rdk-web`
   - events policy: `demo-dev-rdk-events`
+  - settings policy: `demo-dev-rdk-settings`
+  - services policy: `demo-dev-rdk-services`
   - bootstrap stack: `demo-dev-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/dev/`
   - path of its SSM parameters: `/demo/dev/`
@@ -192,6 +194,8 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - deploy policy: `demo-prod-rdk-deploy`
   - web policy: `demo-prod-rdk-web`
   - events policy: `demo-prod-rdk-events`
+  - settings policy: `demo-prod-rdk-settings`
+  - services policy: `demo-prod-rdk-services`
   - bootstrap stack: `demo-prod-rdk-bootstrap`
   - path of the roles it deploys: `/rdk/demo/prod/`
   - path of its SSM parameters: `/demo/prod/`

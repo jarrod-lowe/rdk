@@ -163,3 +163,8 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	name, _ := attrs["name"].(string)
 	return []schema.Fact{{Name: "In Go", Value: fmt.Sprintf("secrets.%s(ctx)", schema.GoName(name)), Code: true}}
 }
+
+// DataHandled says that the values are in the environment's Region.
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+}

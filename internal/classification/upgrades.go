@@ -1,6 +1,7 @@
 package classification
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
 // rules are what an upgrade may not loosen. Each compares two classifications, and says how the second is looser
@@ -19,6 +21,45 @@ var rules = []func(from, to Class) string{
 			return fmt.Sprintf("%s has %s: true, and %s has not", to.Name, policy.MayBePublicField, from.Name)
 		}
 		return ""
+	},
+	func(from, to Class) string {
+		if !from.Regions.Listed() {
+			return ""
+		}
+		if !to.Regions.Listed() {
+			return fmt.Sprintf("%s may be %s, and %s only in %s", to.Name, policy.Anywhere, from.Name, from.Regions)
+		}
+		var more []string
+		for _, r := range to.Regions.List() {
+			if !from.Regions.Has(r) {
+				more = append(more, r)
+			}
+		}
+		if len(more) > 0 {
+			return fmt.Sprintf("%s may be in %s, and %s may not", to.Name, settings.And(more), from.Name)
+		}
+		return ""
+	},
+	func(from, to Class) string {
+		if from.Encryption != "" && to.Encryption == "" { // there is one kind of it, until B51
+			return fmt.Sprintf("%s has %s: %s, and %s has none", from.Name, policy.EncryptionField, from.Encryption, to.Name)
+		}
+		return ""
+	},
+	func(from, to Class) string {
+		if to.MinimumTLS >= from.MinimumTLS { // none is the lowest
+			return ""
+		}
+		return fmt.Sprintf("%s has %s: %q, and %s has %s", from.Name, policy.MinimumTLSField, from.MinimumTLS, to.Name, cmp.Or(to.MinimumTLS, "none"))
+	},
+	func(from, to Class) string {
+		switch {
+		case from.MaximumLogDays == 0 || to.MaximumLogDays > 0 && to.MaximumLogDays <= from.MaximumLogDays:
+			return ""
+		case to.MaximumLogDays == 0:
+			return fmt.Sprintf("%s has %s: %d, and %s has none", from.Name, policy.MaximumLogsField, from.MaximumLogDays, to.Name)
+		}
+		return fmt.Sprintf("the logs of %s may be kept for %s, and those of %s for %d", to.Name, days(to.MaximumLogDays), from.Name, from.MaximumLogDays)
 	},
 }
 

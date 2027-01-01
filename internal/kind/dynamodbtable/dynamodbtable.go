@@ -328,3 +328,16 @@ const (
 	shortestARN = len("arn:aws:dynamodb:us-east-1:123456789012:table/")
 	longestARN  = len("arn:aws-us-gov:dynamodb::123456789012:table/") + naming.MaxRegionLength
 )
+
+// DataHandled says that the rows are in the environment's Region. What sends the table's events has a log, whose
+// retention nobody can choose.
+func (k Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
+	out := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+	if k.sends(attrs) {
+		out.Logs = []schema.DataLog{{Name: "the log of what sends its events", Days: relayLogDays}}
+	}
+	return out
+}
+
+// relayLogDays is as in the module. A test over the registry compares them.
+const relayLogDays = 30

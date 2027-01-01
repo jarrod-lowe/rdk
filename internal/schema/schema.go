@@ -128,7 +128,8 @@ type Field struct {
 	Min, Max *int
 
 	// Words are what an IntType field takes in place of a number, such as never. The
-	// parsed value is then a string.
+	// parsed value is then a string. A ListType field of strings can have them too, in place of the whole
+	// list, such as anywhere for a list of Regions.
 	Words []string
 
 	// MaxLen bounds a StringType or IdentifierType field in characters (not bytes); 0 means
@@ -459,6 +460,8 @@ type Fact struct {
 // policies have had their say, for the rules that a kind has for them together.
 type Settings struct {
 	Where string // "in prod", for a message
+	// Environment is the environment's name. It is empty while the project has none.
+	Environment string
 	// Type is the type of the environment. It is empty while the project has none, when these are
 	// the settings for each type that there could be.
 	Type string

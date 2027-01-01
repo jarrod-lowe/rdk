@@ -3,3 +3,5 @@ name: worker
 description: Asks a model for a summary of each thread
 data_classification: protected
 timeout_seconds: 60
+connections:
+  best-first: [{}]

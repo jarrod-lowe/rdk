@@ -296,8 +296,9 @@ func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 	}
 }
 
-// It is written twice in the template, also when a definition opens a path.
-func TestBothRolesHaveTheSameForAddresses(t *testing.T) {
+// What both roles read beside ReadPolicy is written once, in SettingsPolicy, also when a definition
+// opens a path. So both have to have that policy, and none of it may be anywhere else.
+func TestBothRolesHaveSettingsPolicy(t *testing.T) {
 	t.Parallel()
 	for _, policy := range []perm.Policy{{}, policyOf(t, parameterGrant)} {
 		text, err := RolesTemplate(policy)
@@ -305,44 +306,64 @@ func TestBothRolesHaveTheSameForAddresses(t *testing.T) {
 			t.Fatal(err)
 		}
 		doc, f := parseYAML(t, string(text)), byDefault(t, "acme", "dev")
-		plan, apply := publishedStatements(t, doc, "PlanRole", f), publishedStatements(t, doc, "ApplyRole", f)
-		if len(plan) != 3 || !reflect.DeepEqual(plan, apply) {
-			t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+		settings := map[string]bool{}
+		for _, s := range settingsStatements(t, doc, f) {
+			settings[s["Sid"].(string)] = true
+		}
+		for _, sid := range []string{"ReadAlarms", "ReadWebsites", "ReadUntaggedParts", "ReadLiveUpdates", "ReadEvents", "ReadPublished", "ReadPublishedTags", "NeverReadUnpublished"} {
+			if !settings[sid] {
+				t.Errorf("SettingsPolicy has no %s", sid)
+			}
+		}
+		for _, role := range []string{"PlanRole", "ApplyRole"} {
+			if has := list(at(t, doc, "Resources."+role+".Properties.ManagedPolicyArns")); !slices.Contains(has, "SettingsPolicy") {
+				t.Errorf("%s has the policies %v, and not SettingsPolicy", role, has)
+			}
+			times := map[string]int{}
+			for _, s := range roleStatements(t, doc, role, f) {
+				times[s["Sid"].(string)]++
+			}
+			for sid := range settings {
+				if times[sid] != 1 {
+					t.Errorf("%s has the statement %s %d times", role, sid, times[sid])
+				}
+			}
 		}
 	}
 }
 
-// It is written twice too, in the plan role and in the apply role's managed policy.
-func TestBothRolesReadTheSameOfAlarms(t *testing.T) {
+// Without a topic there is none to read, and the alarms are as before.
+func TestWithoutATopicThereIsNoneToRead(t *testing.T) {
 	t.Parallel()
 	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
-	plan := inlinePolicy(t, doc, "PlanRole", "alarms", f)
-	apply := slices.DeleteFunc(deployStatements(t, doc, f), func(s map[string]any) bool { return s["Sid"] != "ReadAlarms" })
-	if len(plan) != 1 || !reflect.DeepEqual(plan, apply) {
-		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
-	}
-	// Without a topic there is none to read, and the alarms are as before.
 	f.topic = ""
-	for _, s := range inlinePolicy(t, doc, "PlanRole", "alarms", f) {
+	found := false
+	for _, s := range settingsStatements(t, doc, f) {
+		if s["Sid"] != "ReadAlarms" {
+			continue
+		}
+		found = true
 		if on := list(s["Resource"]); !slices.Equal(on, []string{dashboardARN + "acme-dev-*", alarmARN + "acme-dev-*"}) {
 			t.Errorf("without a topic, the roles read %v", on)
 		}
+	}
+	if !found {
+		t.Error("there is no ReadAlarms")
 	}
 	if got := fmt.Sprint(at(t, doc, "Conditions.HasAlarmTopic")); got != "[[AlarmTopic ]]" {
 		t.Errorf("there is a topic if %s", got)
 	}
 }
 
-// And so is this, in the plan role and in WebPolicy, for CDNs and for domain names.
-func TestBothRolesReadTheSameOfWebsites(t *testing.T) {
+// This is written twice, in the plan role and in WebPolicy, as it has a list of the deployment's.
+func TestBothRolesReadTheSameOfZones(t *testing.T) {
 	t.Parallel()
 	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
 	reads := func(statements []map[string]any) []map[string]any {
 		return slices.DeleteFunc(statements, func(s map[string]any) bool { return !strings.HasPrefix(s["Sid"].(string), "Read") })
 	}
-	plan := reads(append(inlinePolicy(t, doc, "PlanRole", "websites", f), inlinePolicy(t, doc, "PlanRole", "domain-names", f)...))
-	apply := reads(webStatements(t, doc, f))
-	if len(plan) != 3 || !reflect.DeepEqual(plan, apply) {
+	plan, apply := reads(inlinePolicy(t, doc, "PlanRole", "domain-names", f)), reads(webStatements(t, doc, f))
+	if len(plan) != 1 || !reflect.DeepEqual(plan, apply) {
 		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
 	}
 }
@@ -415,26 +436,14 @@ func TestWithoutNamesNothingIsAllowed(t *testing.T) {
 	}
 }
 
-// And this, in the plan role and in DeployPolicy.
-func TestBothRolesReadTheSameOfLiveUpdates(t *testing.T) {
+// The apply role may change what AppSync asks a function through, and the plan role only read it. So each
+// has a statement of its own, in DeployPolicy and in the plan role, on the same resource.
+func TestBothRolesReadTheSameOfLiveSources(t *testing.T) {
 	t.Parallel()
 	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
 	plan := inlinePolicy(t, doc, "PlanRole", "live-updates", f)
-	apply := slices.DeleteFunc(deployStatements(t, doc, f), func(s map[string]any) bool {
-		return !strings.HasSuffix(s["Sid"].(string), "LiveSources") && s["Sid"] != "ReadLiveUpdates"
-	})
-	if len(plan) != 2 || len(apply) != 2 || !reflect.DeepEqual(plan[0], apply[0]) || !reflect.DeepEqual(plan[1]["Resource"], apply[1]["Resource"]) || !slices.Contains(actions(apply[1]), fmt.Sprint(plan[1]["Action"])) {
-		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
-	}
-}
-
-// And this, in the plan role and in EventsPolicy.
-func TestBothRolesReadTheSameOfEvents(t *testing.T) {
-	t.Parallel()
-	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
-	plan := inlinePolicy(t, doc, "PlanRole", "events", f)
-	apply := slices.DeleteFunc(eventsStatements(t, doc, f), func(s map[string]any) bool { return s["Sid"] != "ReadEvents" })
-	if len(plan) != 1 || !reflect.DeepEqual(plan, apply) {
+	apply := slices.DeleteFunc(deployStatements(t, doc, f), func(s map[string]any) bool { return !strings.HasSuffix(s["Sid"].(string), "LiveSources") })
+	if len(plan) != 1 || len(apply) != 1 || !reflect.DeepEqual(plan[0]["Resource"], apply[0]["Resource"]) || !slices.Contains(actions(apply[0]), fmt.Sprint(plan[0]["Action"])) {
 		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
 	}
 }
@@ -454,11 +463,8 @@ func TestTheNamesOfDataSourcesFollowTheProject(t *testing.T) {
 func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	t.Parallel()
 	f := byDefault(t, "acme", "dev")
-	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "alarms", f)...)
-	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "websites", f)...)
-	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "domain-names", f)...)
+	statements := append(readStatements(t, rolesDoc(t), f), inlinePolicy(t, rolesDoc(t), "PlanRole", "domain-names", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "live-updates", f)...)
-	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "events", f)...)
 	refused := readRefused()
 	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil})
 	everyActionMatters(t, statements, func() bool {

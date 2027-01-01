@@ -267,3 +267,15 @@ func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
 	}
 	return []schema.Fact{{Name: "Bucket", Value: BucketOf(attrs), Code: true}, {Name: "A path that is not a file", Value: unknown}}
 }
+
+// DataHandled says that copies are kept all over the world. At CloudFront's own address it accepts TLS 1.0, and AWS has
+// no setting for that: https://repost.aws/knowledge-center/cloudfront-security-protocols-ciphers. With a name of its own
+// it accepts TLS 1.2 (the module says which), and the other address gives no files, but only leads there.
+func (Kind) DataHandled(_ map[string]any, in schema.DataIn) schema.DataHandled {
+	out := schema.DataHandled{Places: []schema.DataPlace{{Worldwide: "is kept all over the world, as CloudFront has copies near its visitors"}}, OldestTLS: schema.TLS12}
+	if !in.OwnName {
+		out.OldestTLS = schema.TLS10
+		out.TLSHint = "give it a domain name there, with a connection to a dns-zone: it then accepts TLS 1.2 or newer. CloudFront's own address has no setting for it"
+	}
+	return out
+}

@@ -159,6 +159,8 @@ resource "aws_lambda_function" "this" {
     # So the first invocation already has the access its connections grant.
     aws_iam_role_policy.connections,
     aws_iam_role_policy.access,
+    # And the limit on them.
+    aws_iam_role_policy.regions,
   ]
 }
 

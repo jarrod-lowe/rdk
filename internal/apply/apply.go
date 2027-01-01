@@ -214,6 +214,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, sds...)
 	classes, clds := classification.Resolve(defs)
 	clds = append(clds, classes.Connections(defs, graph)...)
+	clds = append(clds, classes.Handling(defs, given, deps)...)
 	all = append(all, clds...)
 	all = append(all, tds...)
 	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
@@ -236,7 +237,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		return Result{}, err
 	}
 	all = append(all, pds...)
-	ids, err := checkInlinePolicies(defs, graph)
+	ids, err := checkInlinePolicies(defs, graph, classes)
 	if err != nil {
 		return Result{}, err
 	}
