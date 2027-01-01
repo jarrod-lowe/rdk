@@ -1867,7 +1867,7 @@ A project with a step function that a function starts or answers needs one more 
 
 ### Use a table or a queue in a step
 
-A step can use something that the definition connects to without a function, which saves the function's code. This step keeps a note of the answer in a table:
+A step can use something that the definition connects to without a function, which saves the function's code. This step keeps a note in a table that the owner said no, if `Decide` has `Default: Remember`:
 
 ```yaml
   Remember:
@@ -1902,13 +1902,13 @@ The definition connects to it as a function would, with `answers: [{ profile: re
 
 ### Use something that rdk does not manage
 
-A step without `x-rdk-connection` can use whatever else is in the account. You write what AWS has to allow for it, in `extra_permissions`, as in `rdk/nightly.yaml`:
+A step without `x-rdk-connection` can use whatever else is in the account. You write what AWS has to allow for it, in `extra_permissions`, as in `rdk/night-report.yaml`:
 
 ```yaml
 kind: stepfunction
-name: nightly
+name: night-report
 description: Tells the other team that the night's work is done
-steps: workflows/nightly.yaml
+steps: workflows/night-report.yaml
 extra_permissions:
   - Effect: Allow
     Action: sns:Publish
@@ -1916,7 +1916,7 @@ extra_permissions:
     without_tags: Another team's topic
 ```
 
-And the step:
+And the step, the only one in `workflows/night-report.yaml`:
 
 ```yaml
   Tell:
