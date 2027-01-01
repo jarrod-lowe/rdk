@@ -2604,7 +2604,7 @@ On a connection it is always a list. A schedule's and a table's event have exact
 func (h *Handler) Reviews(ctx context.Context, m queue.Message[schemas.OrderToReview]) error
 ```
 
-- **An optional field is a pointer,** and `nil` means that it isn't there. An optional list is `nil` by itself. An optional field that can also be `null` has the type `schemas.Optional`.
+- **An optional field is a pointer,** and `nil` means that it isn't there. From Go 1.26, `new("Nelson")` makes one. An optional list is `nil` by itself. An optional field that can also be `null` has the type `schemas.Optional`.
 - **Each `rdk apply` writes the types again,** so don't edit them. After a change to a schema, code that no longer fits it doesn't compile.
 - **To move from a type of your own,** name the schema in the definition, and change the type in your handler yourself. Then delete the old one.
 
@@ -2613,7 +2613,7 @@ Each schema has a function too, which takes the struct and fills in its fixed va
 ```go
 order, err := schemas.NewOrderToReview(schemas.OrderToReview{
 	OrderId:  id,
-	Delivery: &schemas.Address{Country: "NZ", City: new("Nelson")},
+	Delivery: &schemas.Address{Country: "NZ"},
 })
 ```
 
