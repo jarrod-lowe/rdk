@@ -133,7 +133,13 @@ func (r *reader) checkFile(n *node) {
 func (r *reader) checkFileExtension(ext *node) {
 	switch name := strings.ToLower(ext.key); {
 	case slices.Contains([]string{dataKey, reasonKey, loweredKey}, name):
-		r.report(ext, RuleNotYet, ext.key+" in a schema is not supported yet", "remove it; it is planned for a later version of rdk")
+		if owner := ext.parent; ext.key != name {
+			r.report(ext, RuleExtension, fmt.Sprintf("rdk has no field %q in a schema", ext.key), "write "+name+", in small letters")
+		} else if owner.parent == nil || isSchemaPlace(owner) {
+			r.checkClassified(ext)
+		} else {
+			r.report(ext, RuleExtension, ext.key+" does nothing here", "put it in a schema, or in a field of one")
+		}
 	case strings.HasPrefix(name, "x-rdk"):
 		r.report(ext, RuleExtension, fmt.Sprintf("rdk has no field %q in a schema", ext.key), "remove it")
 	case strings.HasPrefix(name, "x-go-"), strings.HasPrefix(name, "x-oapi-codegen-"):

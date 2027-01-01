@@ -41,7 +41,6 @@ var codes = map[openapi.Rule]string{
 	openapi.RuleExtension:   diag.CodeSchemaInvalid,
 	openapi.RuleUnsupported: diag.CodeSchemaUnsupported,
 	openapi.RuleName:        diag.CodeSchemaName,
-	openapi.RuleNotYet:      diag.CodeNotSupportedYet,
 }
 
 // Load reads the schemas of a project. Without the directory there are none. It returns warnings of the files there that are
