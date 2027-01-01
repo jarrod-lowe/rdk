@@ -4502,4 +4502,4 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
 - **The deployment file's fields have no marks.** Only production without reviewers is looked for.
 - **A tool can have a form of comment that rdk doesn't know.** It is then not in the report.
 - **It says nothing of files that git ignores,** nor of what a command in the project's own workflows or hooks does. It names those in `not_seen`.
-- **The largest golden project, of 39 files in one environment, makes some 70 KB.** Three environments make the settings about three times as large.
+- **The largest golden project, of 39 files in one environment, makes 65 KB.** Three environments make the settings about three times as large.
