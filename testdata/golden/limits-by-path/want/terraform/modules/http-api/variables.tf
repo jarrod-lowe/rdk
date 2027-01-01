@@ -29,7 +29,7 @@ variable "domain_proved" {
 
 variable "functions" {
   type        = map(string)
-  description = "The ARN of each function that answers calls, by its name in the definitions."
+  description = "The ARN of each function that answers calls, with the name live at its end, by its name in the definitions."
 }
 
 variable "routes" {

@@ -186,14 +186,14 @@ Each message then gets all its tries again. rdk's own roles can do neither.
 
 An administrator can also stop a queue, so that its messages wait, with AWS's own switch on its trigger:
 
-1. In the Lambda console, open the function, then **Configuration** and **Triggers**.
+1. In the Lambda console, open the function, then its alias `live`, then **Configuration** and **Triggers**.
 2. Choose the trigger with the queue's name, and **Edit**.
 3. Switch it off, and save. To start the queue, switch it on again there.
 
 Or with the AWS CLI. The first command shows the trigger's ID, and `--enabled` starts the queue again:
 
 ```sh
-aws lambda list-event-source-mappings --function-name <the function's name> --event-source-arn <the queue's ARN>
+aws lambda list-event-source-mappings --event-source-arn <the queue's ARN>
 aws lambda update-event-source-mapping --uuid <the trigger's ID> --no-enabled
 ```
 

@@ -147,8 +147,8 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 				if err != nil || len(other) != 0 {
 					t.Fatalf("%s: %v, unexpected requests %v\n%s", s.name, err, other, out)
 				}
-				if strings.Contains(out, "must be replaced") || before != (deployed{}) && before != want && !strings.Contains(out, "0 added, 1 changed, 0 destroyed") {
-					t.Errorf("%s: it should only change the function\n%s", s.name, out)
+				if strings.Contains(out, "must be replaced") || before != (deployed{}) && before != want && !strings.Contains(out, "0 added, 2 changed, 0 destroyed") {
+					t.Errorf("%s: it should only change the function, and move live\n%s", s.name, out)
 				}
 				function := api.functions["demo-"+env+"-thumbnailer"]
 				if got := (deployed{function["MemorySize"], fmt.Sprint(function["Environment"].(map[string]any)["Variables"])}); got != want {
