@@ -575,7 +575,7 @@ func TestMistakesWithAStepFunction(t *testing.T) {
 		"a function that no step calls":  {map[string]string{"rdk/close.yaml": closeYAML + "  idle: [{}]\n", "rdk/idle.yaml": behindAnAPI("idle")}, diag.CodeStepsFunction, "close.yaml", 0, "connections.idle", "no step", ""},
 		"its own input":                  {map[string]string{"rdk/erase.yaml": behindAnAPI("erase") + "input: { type: In }\n"}, diag.CodeStepsFunctionTypes, "erase.yaml", 0, "input", "", "each step has a method"},
 		"limits":                         {map[string]string{"rdk/erase.yaml": strings.Replace(limitedMail("caller.role"), "name: mail", "name: erase", 1), "rdk/photos.yaml": photosYAML}, diag.CodeLimitsNotAccepted, "erase.yaml", 0, "limits", "", "remove limits"},
-		"a queue as well":                {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "erase", "Job")}, diag.CodeFunctionCallersMixed, "jobs.yaml", 0, "connections.erase", "", "a function of its own"},
+		"a queue as well":                {map[string]string{"rdk/jobs.yaml": queueYAML("jobs", "erase", "Job")}, diag.CodeFunctionCallersMixed, "jobs.yaml", 0, "connections.erase", "", `let a step send to the queue "jobs"`},
 		"a second step of the same name": {quick("EraseRows"), diag.CodeStepsFunction, "workflows/quick.yaml", 3, "", `"EraseRows"`, "rename"},
 		"two types for one file":         {map[string]string{"rdk/quick.yaml": quickYAML, "workflows/quick.yaml": strings.Replace(quickText, "Tidied", "ERASED", 1)}, diag.CodeStepsFunction, "workflows/quick.yaml", 3, "", "erased_type.go", "rename"},
 		"a type of the client's":         {steps("x-rdk-output: Answer", "x-rdk-output: Answers"), diag.CodeStepsFunction, "workflows/close.yaml", 6, "", "Answers", "rename"},
