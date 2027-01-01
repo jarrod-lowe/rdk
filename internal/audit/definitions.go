@@ -107,7 +107,7 @@ func (b *builder) read(d parse.Definition) (map[string]any, error) {
 func withoutKeys(v any) any {
 	switch v := v.(type) {
 	case string:
-		if strings.HasPrefix(v, "https://") {
+		if address := strings.ToLower(strings.TrimSpace(v)); strings.HasPrefix(address, "https:") { // rdk takes HTTPS:// too
 			return schema.FetchedFile{Address: v}.Shown()
 		}
 	case map[string]any:

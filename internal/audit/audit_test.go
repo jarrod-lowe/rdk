@@ -3,6 +3,7 @@ package audit
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -360,6 +361,15 @@ func TestAConnectionsMessageIsThereWhole(t *testing.T) {
 	message := map[string]any{"ratio": 1.5, "big": uint64(1 << 40), "below": int64(-3), "list": []any{2.5, nil, "a"}, "in": map[string]any{"deep": 0.25}}
 	if got := plain(map[string]any{"message": message}, nil, ""); !reflect.DeepEqual(got, map[string]any{"message": message}) {
 		t.Errorf("got %#v", got)
+	}
+}
+
+func TestAnAddressIsCutHoweverItIsWritten(t *testing.T) {
+	for _, address := range []string{"https://a.example.com/x?key=abc", "HTTPS://a.example.com/x?key=abc", "HttpS://a.example.com/x?key=abc"} {
+		got, _ := withoutKeys(map[string]any{"openapi": []any{address}}).(map[string]any)
+		if text := fmt.Sprint(got); strings.Contains(text, "abc") || !strings.Contains(text, "a.example.com/x") {
+			t.Errorf("%s: %s", address, text)
+		}
 	}
 }
 
