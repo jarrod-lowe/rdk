@@ -98,6 +98,59 @@ func TestAProjectWithAKey(t *testing.T) {
 	}
 }
 
+// A step that uses a store without a function does so as the step function's role, which needs the use of the key as a
+// function's does (DD-80, DD-84). Of an old key that is only for what reads.
+func TestStepsThatUseAStoreWithAKey(t *testing.T) {
+	const keys = "encryption_key: ours\nold_encryption_keys: [before]\n"
+	files := directFiles(map[string]string{"rdk/ours.yaml": keyYAML("ours", ""), "rdk/before.yaml": keyYAML("before", "")})
+	for _, store := range []string{"main", "photos", "jobs"} {
+		files["rdk/"+store+".yaml"] += keys
+	}
+	m := repoOf(t, files)
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, s := range modulesOf(t, m)["direct"]["policy_statements"].([]any) {
+		if text := toJSON(t, s); strings.Contains(text, "kms:") {
+			for _, store := range []string{"main", "photos", "jobs"} {
+				if strings.Contains(text, "module."+store+".") {
+					got[store] = append(got[store], text)
+				}
+			}
+		}
+	}
+	statement := func(service, resources string, actions ...string) string {
+		return `{"actions":` + toJSON(t, actions) + `,"conditions":[{"test":"StringLike","values":["` + service + `.*.amazonaws.com"],"variable":"kms:ViaService"}],"effect":"Allow","resources":[` + resources + `]}`
+	}
+	want := map[string][]string{
+		"main":   {statement("dynamodb", `"${module.main.encryption_key_arn}","${module.main.old_encryption_key_arns[\"before\"]}"`, "kms:Decrypt")},
+		"photos": {statement("s3", `"${module.photos.encryption_key_arn}"`, "kms:Decrypt", "kms:GenerateDataKey")},
+		"jobs":   {statement("sqs", `"${module.jobs.encryption_key_arn}"`, "kms:Decrypt", "kms:GenerateDataKey")},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the step function may use the keys so:\n%s\nwant\n%s", toJSON(t, got), toJSON(t, want))
+	}
+}
+
+// A step function with a limit on its Regions (DD-78) still has the use of its stores' keys.
+func TestStepsWithAKeyAndALimitOnRegions(t *testing.T) {
+	m := repoOf(t, map[string]string{"go.mod": goModText, "rdk/dev.yaml": devYAML, "rdk/our-data.yaml": theRules, "rdk/ours.yaml": keyYAML("ours", ""),
+		"rdk/rows.yaml":      "kind: dynamodb-table\nname: rows\ndescription: d\ndata_classification: protected\nencryption_key: ours\n",
+		"rdk/job.yaml":       "kind: stepfunction\nname: job\ndescription: d\ndata_classification: protected\nsteps: workflows/job.yaml\nconnections: { rows: [ { profile: read-only } ] }\n",
+		"workflows/job.yaml": "StartAt: Get\nStates:\n  Get:\n    Type: Task\n    x-rdk-connection: rows\n    Resource: arn:aws:states:::dynamodb:getItem\n    Arguments:\n      Key: { PK: { S: x } }\n    End: true\n"})
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	job := modulesOf(t, m)["job"]
+	if got := toJSON(t, job["regions"]); got != `["ap-southeast-2"]` {
+		t.Errorf("the steps may call AWS in %s", got)
+	}
+	if got := toJSON(t, job["policy_statements"]); !strings.Contains(got, `"resources":["${module.rows.encryption_key_arn}"]`) {
+		t.Errorf("the steps may not use the table's key: %s", got)
+	}
+}
+
 // The same project with no key has nothing of one.
 func TestAProjectWithNoKeyIsAsItWas(t *testing.T) {
 	files := keyed()

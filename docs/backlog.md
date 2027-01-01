@@ -977,7 +977,6 @@ The making of Go types and the library that checks requests, which exist for Ope
   - A **vector bucket** takes a key only when it is made, and S3 Vectors itself needs the use of it.
   - A **secret** needs an exception to `NeverDecryptSecrets`, as AWS asks for `kms:Decrypt` through Secrets Manager to make one. If a test shows that it cannot be kept to that, secrets stay out.
   - Whether a **user pool** can change its key has to be tried, and so has what a **step function** needs.
-- **Steps that use a store directly** ([B53](#b53-step-functions-steps-that-use-other-things-directly)). The step function's role then needs the use of the store's key too. A test of rdk's fails until somebody has looked at that.
 - **A key that someone else looks after,** in this account or another.
 - **The bucket of a web app.** The pipeline's role, which puts the app there, would need the use of the key through S3. Today `rdk apply` refuses it (`app-bucket-key`).
 - **Something that says what still uses a key** before it is deleted, such as old files in a bucket.

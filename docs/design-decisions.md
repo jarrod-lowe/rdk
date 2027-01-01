@@ -4331,6 +4331,8 @@ The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. Thi
 - **Each store names its key** (the user's). A classification only checks that there is one: `own-key` is stronger than `aws-key`, and a store without a key is then the finding `encryption_too_weak`. Nothing gets a key, and
   its cost, because of a label.
 - **Who connects to a store gets the use of its key with that,** for that key only, and only through the store's service (`kms:ViaService`). The narrower credentials of DD-37 name it too. So nobody can decrypt anything by themselves.
+  - **A step function gets it in the same way** for the steps that use a store without a function (DD-80), also of the keys before for what reads. The limit on its Regions (DD-78) leaves that alone: a key, its store and the step function are
+    in one Region, which the limit always lets through, and AWS says that every call has the key `aws:RequestedRegion`.
 - **A store can name the keys that it had before,** in `old_encryption_keys`. SQS and S3 keep a message and a file with the key that it was written with, so whoever is connected could otherwise not read them after a change of the key.
   - **It gives only `kms:Decrypt`, and only to what reads:** functions that read files or rows, the function of a queue, the relay of a table's events, and a CDN in the old key's own policy. What only sends or writes gets nothing, as AWS encrypts with the new key.
   - **A table has the field too.** AWS encrypts its rows with the new key by itself, and needs the old one until it has finished. The events that wait in the relay's queues keep the old one. A backup needs its key when somebody restores it, which an administrator does.
@@ -4365,7 +4367,7 @@ key and the functions would need each other.
 **Residual risk / still open.**
 
 - **The live test ran on 1 January 2027,** with the real plan and apply roles, and all its resources are deleted again. Each store got the key, lost it again, and kept all that was in it readable. A role may make a key under a condition on its
-  tags. Changing from one key to another in one deployment was not tried, nor a queue's `senders` from another project, `own-key` in AWS, or a deployment through GitHub.
+  tags. Changing from one key to another in one deployment was not tried, nor a step without a function that uses such a store, nor a key beside a limit on Regions, nor a queue's `senders` from another project, `own-key` in AWS, or a deployment through GitHub.
 - **After a key is turned off and on, a table can show `INACCESSIBLE_ENCRYPTION_CREDENTIALS` for a long time,** while it works. In the live test that lasted more than 50 minutes, until the table got another key. rdk waits for no such status.
 - **A function's `limits` have little room,** as AWS takes 2,048 characters. One that covers a folder of a bucket and rows of a table comes to some 1,940 with a key for both. An old key adds about 210 for a bucket and 90 for a table, so with a bucket's it may not fit. `rdk apply` counts it, and says to make two limits.
 - **Nothing warns of a changed `encryption_key` without `old_encryption_keys`.** Old messages and files are then closed to what is connected, until a deployment adds the entry.
