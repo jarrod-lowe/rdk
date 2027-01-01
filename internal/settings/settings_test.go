@@ -659,16 +659,20 @@ func TestKindsWithDefaults(t *testing.T) {
 	}
 }
 
-// read is what rdk apply does for a kind that needs a file: an API with one call.
+// read is what rdk apply does for a kind that needs a file: an API with one call, or steps.
 func read(t *testing.T, k kind.Kind, attrs map[string]any) map[string]any {
 	t.Helper()
 	r, ok := k.(kind.DocumentReader)
 	if !ok {
 		return attrs
 	}
-	out, ds := r.WithDocument(attrs, []byte(`{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "x-rdk-function": "api", "security": [{"aws": []}],
+	text := []byte(`{"openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "x-rdk-function": "api", "security": [{"aws": []}],
 "components": {"securitySchemes": {"aws": {"type": "http", "scheme": "aws4-hmac-sha256", "x-rdk-auth": "iam"}}},
-"paths": {"/a": {"get": {"operationId": "a", "responses": {"200": {"description": "d"}}}}}}`))
+"paths": {"/a": {"get": {"operationId": "a", "responses": {"200": {"description": "d"}}}}}}`)
+	if k.Name() == "stepfunction" {
+		text = []byte("StartAt: Done\nStates: { Done: { Type: Succeed } }\n")
+	}
+	out, ds := r.WithDocument(attrs, text)
 	if len(ds) > 0 {
 		t.Fatalf("%s: %v", k.Name(), ds)
 	}

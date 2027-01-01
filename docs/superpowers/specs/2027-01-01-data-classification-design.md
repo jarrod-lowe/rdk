@@ -80,7 +80,7 @@ data_classification: protected
 | Kinds | Field |
 | --- | --- |
 | `s3-bucket`, `dynamodb-table`, `vector-bucket`, `secret`, `queue`, `event-bus` | Yes |
-| `lambda`, `ai-model`, `http-api`, `live-updates`, `cdn`, `user-pool` | Yes |
+| `lambda`, `stepfunction`, `ai-model`, `http-api`, `live-updates`, `cdn`, `user-pool` | Yes |
 | `external-api` | Yes. It says what this project takes the other one to be prepared for |
 | `deploy-tests`, `browser-tests` | Yes. They run on GitHub's machines |
 | `terraform` | Yes, as its author says. rdk can't check inside it |
@@ -88,7 +88,7 @@ data_classification: protected
 | `typescript`, `dns-zone`, `alarms`, `dashboard`, `config`, `environment`, policies | No |
 | `published-addresses`, `external-addresses`, `external-user-pool` | No. They carry addresses only |
 
-A new kind has to say which it is, or rdk's own tests fail. The state machine kind (R30) will need the field.
+A new kind has to say which it is, or rdk's own tests fail.
 
 ## Connections
 
@@ -244,7 +244,10 @@ Everything rdk creates and AWS can tag gets `rdk:classification`, in a project w
 - **What belongs to a resource is tagged like it:** its log group, its role and its queue of failed messages.
 - **What handles no data gets `rdk:none`,** such as an alarm or a certificate. A name can't have a colon, so no classification can be called that.
 - **Traces can't have tags,** so rdk's code in each function adds `rdk_classification` to each trace as an annotation. X-Ray can search those.
-- **Not tagged:** a single schedule and an API's stage, as today; what `bootstrap.sh` makes; and custom Terraform, which its author tags.
+  A step function has no trace of its own, and rdk's own functions (the relay of a table's events, and the numbers of CDNs) say nothing. A function that gets a table's
+  events is in no trace at all (B56).
+- **Not tagged:** a single schedule and an API's stage, as today; what takes events from a bus to a queue (a subscriber), as AWS keeps its tags as a list in an
+  order of its own, so that a change of this tag could go to another one. The queue has the tag. Also what `bootstrap.sh` makes; and custom Terraform, which its author tags.
 - **Logs and traces always have their resource's classification,** until they have settings of their own (B52).
 
 Each module gets the tag as an input. A second AWS provider for each classification would be less code, but Terraform then fails when a classification
@@ -291,7 +294,8 @@ alone and each a draft until it is tested:
   classifications whose output doesn't change, and a check that every resource AWS can tag has the tag.
 - **Live tests:** deploy with the real roles, add classifications to a project that exists, read the tags back, and delete as the apply role. The
   third also shows that a function is refused in another Region. Each needs the user's approval first, with a price.
-- **Existing projects:** nothing changes until they add classifications. Adding them changes the tags of every resource once.
+- **Existing projects:** nothing changes until they add classifications. Adding them changes the tags of every resource once. The plan then shows the
+  policies of a few roles as known after apply, as they name something whose tags change. Their text stays.
 
 ## Left out
 

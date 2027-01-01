@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B53**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B57**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -67,7 +67,7 @@ change nothing outside rdk's kinds.
 
 The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
 names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,762,
-and `EventsPolicy` what event buses (DD-64), the backups of tables (DD-75) and schedules (DD-70) need, with 3,238. The inline policies have 9,568 of 10,240. A test fails as any of them grows.
+and `EventsPolicy` what event buses (DD-64), the backups of tables (DD-75), schedules (DD-70) and step functions (DD-80) need, with 3,852. The inline policies have 9,591 of 10,240. A test fails as any of them grows.
 
 **What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
 `ApiTags`, `LogsOfStages` and `CreateApiNames`, about 1,190 characters), which are still inline. A new managed policy has its ARN in
@@ -277,9 +277,7 @@ project's module, so a library works today wherever it is. What is missing is th
 
 Policies that several repositories share are built (DD-79). What is left:
 
-- **The weekly run opens an issue when a source has a newer version,** with the steps to take it, and closes it afterwards. For a
-  private source it can only warn that it cannot look. This is agreed, and part of the design
-  (`docs/superpowers/specs/2027-01-01-external-policies-design.md`).
+- The weekly run cannot look for newer versions of a private source: it only warns.
 - Sources on other git hosts.
 
 ## B15: Where alarms go, as a matter of policy
@@ -525,6 +523,49 @@ For a queue in custom Terraform, or a change to the kind:
 - **Pausing by hand** that a deployment does not undo. `enabled: false` in the definition is the lasting way.
 - **An alarm for a schedule that AWS never tried to run.** That belongs with the [tests in production](#b16-in-prod-testing-tests-that-run-all-the-time), which would see that the work was not done.
 - **Newer time zones without a new rdk.** rdk's copy is in `internal/kind/schedule/zoneinfo/`, and someone has to renew it when IANA has a release. Nothing reminds them yet.
+
+## B53: Step functions: steps that use other things directly
+
+Part 2 of `kind: stepfunction` (DD-80), whose steps can only call functions now. The design is `docs/superpowers/specs/2027-01-01-stepfunction-design.md`, and
+the deploy roles have the permissions already.
+
+- **`x-rdk-connection` in a step,** for a table, a bucket, a queue, a vector bucket, an AI model, an API, another step function and a project's own Terraform.
+- **`extra_permissions`,** for things that rdk does not manage, with `without_tags: <reason>` for those without the project's tags. An administrator approves them with `bootstrap.sh`.
+- The live test has to show whether a step takes rdk's kind of address of an AI model, and whether it can write a file only if there is none.
+
+## B54: Step functions: events, and others who start a job
+
+Part 3 of `kind: stepfunction` (DD-80), of the same design. The deploy roles have the permissions already.
+
+- **Event buses,** in both directions: an event starts a job, and a step sends one.
+- **`starters`:** an EventBridge rule or a role outside the project that may start a job, each through a role that rdk makes.
+- The live test has to show whether an event arrives as itself or in a list, and whether a step can send to a bus of AWS's newer kind.
+
+In none of the parts:
+
+- **A `Map` that runs each item as a job of its own,** for thousands of items. Its role has to read and stop jobs.
+- **Functions in steps that are in JSONPath.** rdk hands over the input in JSONata.
+- **Stopping the plan that deletes a protected step function,** as the pipeline does for a user pool. The deploy role may not delete it, so the deployment fails.
+- **Versions and aliases,** and moving to new steps bit by bit.
+
+## B55: A first deployment with an alarm on the log of a new function can fail once
+
+**Why.** In a live test on 1 January 2027, AWS refused `logs:PutMetricFilter` to the apply role for a log group that the same deployment had made seconds
+before. The next run worked, with no change. The likely cause, which is not proven: `ChangeOwn` allows `logs:*` only by the tags `rdk:project` and
+`rdk:environment`, and IAM had not seen those of the new group yet. Until this is done, run the job again.
+
+**What it touches.** The `alarms` module, with a wait or another try. Or `ChangeOwn` in `roles.yaml`, by the log group's name. But the inline policies have hardly
+any room (B4).
+
+## B56: A function that gets a table's events has no traces
+
+**Why.** In the same test, three events went from a table through a bus and a queue to a function. X-Ray had no trace of it, and Lambda's own report of each call had no
+tracing part, as it has for a function that is called directly. So you cannot follow an event, or find those calls by `rdk_classification`. rdk's relay, which sends a table's
+events, has Lambda's default tracing mode, `PassThrough`, and nothing before it gives it a trace to pass on. Most likely it says "not sampled" to the bus, and AWS
+passes that along. That is not proven.
+
+**What it touches.** `tracing_config` of the relay in the `dynamodb-table` module (`relay.tf`). `Active` costs a little for each trace, and the relay's role then needs X-Ray's
+permissions, which the boundary has already. And what the README says about traces.
 
 ## B25: Vector buckets: what is left
 

@@ -71,3 +71,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./rdk-managed/pipeline/actions/rdk-release
+
+  # @SHARED_POLICIES@
+  # The other one, only for a project that takes policies from other repositories: it keeps
+  # an issue while one of those has a newer version.
+  policy-versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: policy-versions
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./rdk-managed/pipeline/actions/policy-versions

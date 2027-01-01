@@ -183,6 +183,7 @@ Resources:
       - access-analyzer:ValidatePolicy
       - logs:DescribeLogGroups
       - ssm:DescribeParameters
+      - states:ValidateStateMachineDefinition
       Resource: "*"
     - Sid: ReadOwnPools
       Effect: Allow
@@ -444,11 +445,15 @@ Resources:
         - scheduler:GetSchedule
         - scheduler:GetScheduleGroup
         - scheduler:ListTagsForResource
+        - states:DescribeStateMachine
+        - states:ListStateMachineVersions
+        - states:ListTagsForResource
         Resource:
         - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
         - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+        - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
         Condition:
          StringEqualsIfExists:
           aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -836,11 +841,15 @@ Resources:
       - scheduler:GetSchedule
       - scheduler:GetScheduleGroup
       - scheduler:ListTagsForResource
+      - states:DescribeStateMachine
+      - states:ListStateMachineVersions
+      - states:ListTagsForResource
       Resource:
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEqualsIfExists:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -853,10 +862,13 @@ Resources:
       - events:TagResource
       - scheduler:CreateScheduleGroup
       - scheduler:TagResource
+      - states:CreateStateMachine
+      - states:TagResource
       Resource:
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:RequestTag/rdk:project: !Sub ${Project}
@@ -876,10 +888,14 @@ Resources:
       - scheduler:DeleteScheduleGroup
       - scheduler:TagResource
       - scheduler:UntagResource
+      - states:TagResource
+      - states:UntagResource
+      - states:UpdateStateMachine
       Resource:
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -897,8 +913,12 @@ Resources:
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
     - Sid: DeleteOwnBuses
       Effect: Allow
-      Action: events:DeleteEventBus
-      Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      Action:
+      - events:DeleteEventBus
+      - states:DeleteStateMachine
+      Resource:
+      - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1057,7 +1077,7 @@ Resources:
         Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role${RolePath}${Project}-${Environment}-*
         Condition:
          StringEquals:
-          iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com]
+          iam:PassedToService: [appsync.amazonaws.com, events.amazonaws.com, lambda.amazonaws.com, scheduler.amazonaws.com, states.amazonaws.com]
       - Sid: State
         Effect: Allow
         Action:
@@ -1236,6 +1256,17 @@ Resources:
       Action:
       - cloudwatch:GetMetricStatistics
       - dynamodb:ListStreams
+      - logs:CreateLogDelivery
+      - logs:DeleteLogDelivery
+      - logs:DescribeLogGroups
+      - logs:DescribeResourcePolicies
+      - logs:GetLogDelivery
+      - logs:ListLogDeliveries
+      - logs:PutResourcePolicy
+      - logs:UpdateLogDelivery
+      - states:SendTaskFailure
+      - states:SendTaskHeartbeat
+      - states:SendTaskSuccess
       - sts:GetScopedCredentials
       - xray:GetSamplingRules
       - xray:GetSamplingStatisticSummaries
@@ -1281,6 +1312,8 @@ Resources:
       - sqs:GetQueueAttributes
       - sqs:ReceiveMessage
       - sqs:SendMessage
+      - states:StartExecution
+      - states:StartSyncExecution
       Resource:
       - !Sub arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*
       - !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
@@ -1288,6 +1321,7 @@ Resources:
       - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${Project}-${Environment}-*
       - !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
+      - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
       Condition:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
@@ -1365,7 +1399,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "39"
+  Value: "40"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1379,4 +1413,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "f6077dcaec01307fc32113ecb62440d02a895e633db2f1e56620b8a58cf58553"
+  Value: "a6c0627534a32d2716663b270085d8f6389bb6b77d7212eb6ac758fcafd9f13c"
