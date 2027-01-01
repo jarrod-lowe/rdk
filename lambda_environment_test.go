@@ -24,7 +24,7 @@ type fakeFunctions struct {
 	mu        sync.Mutex
 	functions map[string]map[string]any
 	published map[string][]map[string]any // the versions of each function, the oldest first
-	live      map[string]map[string]any   // the alias of each function, which is its only one
+	aliases   map[string]map[string]any   // the aliases, each by "<function>:<its name>"
 	calls     []string                    // each change, and the variables that it left
 	other     []string                    // requests it does not know
 }
@@ -100,13 +100,17 @@ func (f *fakeFunctions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(f.publish(name))
 	case r.Method == http.MethodPost && what == "aliases", r.Method == http.MethodPut && what == "aliases":
-		if f.live == nil {
-			f.live = map[string]map[string]any{}
+		if f.aliases == nil {
+			f.aliases = map[string]map[string]any{}
 		}
-		f.live[name] = map[string]any{"Name": "live", "AliasArn": fmt.Sprint(function["FunctionArn"], ":live"), "FunctionVersion": in["FunctionVersion"], "Description": in["Description"]}
-		_ = json.NewEncoder(w).Encode(f.live[name])
-	case r.Method == http.MethodGet && what == "aliases" && f.live[name] != nil:
-		_ = json.NewEncoder(w).Encode(f.live[name])
+		alias, _ := in["Name"].(string)
+		if r.Method == http.MethodPut {
+			alias = parts[4]
+		}
+		f.aliases[name+":"+alias] = map[string]any{"Name": alias, "AliasArn": fmt.Sprint(function["FunctionArn"], ":", alias), "FunctionVersion": in["FunctionVersion"], "Description": in["Description"]}
+		_ = json.NewEncoder(w).Encode(f.aliases[name+":"+alias])
+	case r.Method == http.MethodGet && what == "aliases" && len(parts) > 4 && f.aliases[name+":"+parts[4]] != nil:
+		_ = json.NewEncoder(w).Encode(f.aliases[name+":"+parts[4]])
 	case r.Method == http.MethodGet && what == "code-signing-config":
 		_ = json.NewEncoder(w).Encode(map[string]string{"FunctionName": name})
 	case r.Method == http.MethodPut && what == "configuration":
@@ -227,7 +231,7 @@ func lambdaState(provider string, f deployedFunction) string {
 		attachment("xray", "AWSXRayDaemonWriteAccess"),
 		resource("aws_cloudwatch_metric_alarm", "errors", 1, map[string]any{"id": f.name + "-errors", "alarm_name": f.name + "-errors", "arn": "arn:aws:cloudwatch:ap-southeast-2:123456789012:alarm:" + f.name + "-errors",
 			"alarm_description": "The function " + f.name + " crashed, ran out of time or returned an error to AWS in 5 minutes. See its log, " + f.logs + ".",
-			"region":            "ap-southeast-2", "namespace": "AWS/Lambda", "metric_name": "Errors", "dimensions": map[string]any{"FunctionName": f.name}, "statistic": "Sum", "period": 300,
+			"region":            "ap-southeast-2", "namespace": "AWS/Lambda", "metric_name": "Errors", "dimensions": map[string]any{"FunctionName": f.name, "Resource": f.name + ":live"}, "statistic": "Sum", "period": 300,
 			"comparison_operator": "GreaterThanOrEqualToThreshold", "threshold": 1, "evaluation_periods": 1, "treat_missing_data": "notBreaching", "actions_enabled": true,
 			"alarm_actions": []any{"arn:aws:sns:ap-southeast-2:123456789012:on-call"}, "ok_actions": []any{"arn:aws:sns:ap-southeast-2:123456789012:on-call"}, "tags_all": f.tags}),
 	}})

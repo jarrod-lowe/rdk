@@ -238,7 +238,7 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 		files[name] = string(b)
 	}
 	// The permissions, the log and the stage have no part in the order.
-	routes, _, found := strings.Cut(strings.Replace(files["main.tf"], "  depends_on = [aws_lambda_permission.live]\n", "", 1), "# This API may call the function")
+	routes, _, found := strings.Cut(strings.Replace(files["main.tf"], "  depends_on = [aws_lambda_permission.live, aws_lambda_permission.canary]\n", "", 1), "# This API may call the function")
 	if !found {
 		t.Fatal("the module's routes do not end where they did")
 	}
@@ -292,7 +292,8 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 			if r["routeKey"] == "GET /openapi.json" {
 				target, _ := r["target"].(string)
 				integration := fake.parts["integrations"][strings.TrimPrefix(target, "integrations/")]
-				if r["authorizationType"] != "NONE" || integration["integrationUri"] != s.functions[s.document] {
+				uri := fmt.Sprintf("arn:aws:apigateway:ap-southeast-2:lambda:path/2015-03-31/functions/%s:${stageVariables.rdk_alias}/invocations", s.functions[s.document])
+				if r["authorizationType"] != "NONE" || integration["integrationUri"] != uri {
 					t.Errorf("%s: the document is %v, from %v", s.name, r, integration)
 				}
 				open++

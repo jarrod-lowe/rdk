@@ -194,8 +194,9 @@ fns=()
 olds=()
 news=()
 while IFS= read -r function; do
-  live=$(version_of "$function" live) && new=$(version_of "$function" canary) ||
+  if ! live=$(version_of "$function" live) || ! new=$(version_of "$function" canary); then
     stop "could not see which versions of $function there are in $name. What AWS says is above. Callers still get the old code of every function. Deploy again"
+  fi
   live=${live%%$'\n'*}
   new=${new%%$'\n'*}
   [ -n "$live" ] && [ -n "$new" ] ||
@@ -262,6 +263,7 @@ move() {
 }
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  # shellcheck disable=SC2016 # the backticks are markdown
   printf '### New code in `%s`\n\nThe rollout is `%s`. The functions: %s.\n\n' "$name" "$called" "$(versions)" >>"$GITHUB_STEP_SUMMARY"
 fi
 

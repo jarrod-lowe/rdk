@@ -33,7 +33,7 @@ environment's rollout says:
 			all, _ := r.Waits()
 			steps, waits = r.Shares()+", and then all", policy.Duration(all)
 		}
-		fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s |\n", e.Name, r.Name, steps, waits)
+		b.WriteString(fmt.Sprintf("| `%s` | `%s` | %s | %s |\n", e.Name, r.Name, steps, waits))
 	}
 	b.WriteString(`
 Where it goes step by step, the pipeline looks at this environment's alarms after each wait. If one goes off, if the steps take more

@@ -252,6 +252,7 @@ func changedFiles(prefix string, before, after map[string]string) []string {
 // purpose, or that change nothing in AWS, each with the reason. The release notes must
 // say the first. Empty it after a release.
 var acceptedChanges = map[string]string{
+	`terraform/modules/http-api: aws_apigatewayv2_stage.this name was "\"$default\"" and is "each.key": Terraform may replace it`:                                                     "the stage that there was moves to the key $default, which is its name, and nothing is replaced: TestAFunctionGetsVersions",
 	`terraform/modules/http-api: aws_lambda_permission.this function_name was "each.value" and is "trimsuffix(each.value, \":live\")": Terraform may replace it`:                      "the value is the same, and nothing is replaced: TestAFunctionGetsVersions",
 	`terraform/modules/invoke-permission: aws_lambda_permission.this function_name was "var.function_arn" and is "trimsuffix(var.function_arn, \":live\")": Terraform may replace it`: "the value is the same, and nothing is replaced: TestAConnectionOfAModuleGetsLive",
 }
