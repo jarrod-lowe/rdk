@@ -207,6 +207,11 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
 - dev
   - role: `demo-dev-logged-in`
 
+### mail-key
+
+- dev
+  - key alias: `demo-dev-mail-key`
+
 ### mailer
 
 Another project makes these, under the names that this project's naming policy gives them.
@@ -279,6 +284,11 @@ rdk adds this function by itself. It reads the numbers of the project's CDNs for
 
 - dev
   - vector bucket: `demo-dev-search`
+
+### shared-key
+
+- dev
+  - key alias: `demo-dev-shared-key`
 
 ### sign-ins
 
@@ -377,6 +387,7 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
 - A single schedule and the stage of an API have no tags. Nor does your own Terraform, unless you tag it.
 - A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
   `annotation.rdk_classification = "internal"`, for example.
+- An encryption key has the classifications that it may be used for, with a `+` between them, or `rdk:any`.
 
 What each definition says that it is prepared to handle, and where that is:
 
@@ -1249,6 +1260,30 @@ records are gone, Terraform needs the definition to delete them, and refuses a p
 - Description: Where our names live
 - Connected from: `core`, `people`, `site`
 
+## Encryption keys
+
+Each is in AWS KMS. What names one with `encryption_key` encrypts its data with it. Everything else has a key of
+AWS's, and so do all logs and Terraform's state.
+
+An administrator turns a key off in the KMS console, and can turn it on again. All that use it are then closed,
+after some minutes. A deployment leaves the switch as it is. Do not leave a key off for long: after 7 days AWS
+archives a table without its key, and an event bus delivers nothing, while its events still expire.
+
+A deployment cannot delete a key while it has deletion protection. To delete one, set `deletion_protection: false`
+and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which nobody can
+use it and an administrator can cancel. **After that, whatever it encrypted is lost for good, backups too.** rdk cannot
+see what still uses it: old files of a bucket keep their key. rdk's own README says how to copy them.
+
+### mail-key Key
+
+- Description: For everything that holds mail
+- Only for data that is: protected
+
+### shared-key Key
+
+- Description: For what identifies nobody
+- For: data of any classification
+
 ## APIs of other projects
 
 Each deployment reads where the API is from the other project's environment with the same name, in SSM
@@ -1537,7 +1572,7 @@ Connects to:
 
 - files (s3-bucket)
   - Settings: `folder: people`, `profile: read-only`
-  - Receives: `FILES_BUCKET_ARN`, `FILES_BUCKET_NAME`
+  - Receives: `FILES_BUCKET_ARN`, `FILES_BUCKET_NAME`, `FILES_ENCRYPTION_KEY_ARN`
 - haiku (ai-model)
   - Receives: `HAIKU_PROFILE_ARN`, `HAIKU_REGION`
 - search (vector-bucket)
@@ -1592,12 +1627,20 @@ Connected from:
 - threads (dynamodb-table)
   - Settings: `event: thread-changed`, `on: ["changed"]`, `reshape: {"thread":"${new.PK}"}`
 
+Uses values of:
+
+- shared-key (encryption-key): `arn`, to encrypt its data with that key
+
 ### files (s3-bucket)
 
 Connected from:
 
 - ask (lambda)
   - Settings: `folder: people`, `profile: read-only`
+
+Uses values of:
+
+- mail-key (encryption-key): `arn`, to encrypt its data with that key
 
 ### haiku (ai-model)
 
@@ -1614,6 +1657,10 @@ Connects to:
 - worker (lambda)
   - Settings: `message: { type: ThreadChanged }`
 
+Uses values of:
+
+- shared-key (encryption-key): `arn`, to encrypt its data with that key
+
 ### logged-in (browser-tests)
 
 Connects to:
@@ -1623,6 +1670,13 @@ Connects to:
   - Receives: `RDK_LOGIN`
 - site (cdn)
   - Receives: `RDK_SITE_URL`
+
+### mail-key (encryption-key)
+
+Values used by:
+
+- files (s3-bucket): `arn`, to encrypt its data with that key
+- threads (dynamodb-table): `arn`, to encrypt its data with that key
 
 ### mailer (external-api)
 
@@ -1667,6 +1721,14 @@ Connected from:
 - ask (lambda)
   - Settings: `profile: search`
 
+### shared-key (encryption-key)
+
+Values used by:
+
+- events (event-bus): `arn`, to encrypt its data with that key
+- jobs (queue): `arn`, to encrypt its data with that key
+- site-files (s3-bucket): `arn`, to encrypt its data with that key
+
 ### sign-ins (alarms)
 
 Uses values of:
@@ -1697,6 +1759,7 @@ Connected from:
 
 Uses values of:
 
+- shared-key (encryption-key): `arn`, to encrypt its data with that key
 - site (cdn): `arn`, to let that CDN, and no other, read the files
 
 ### smoke (deploy-tests)
@@ -1713,6 +1776,10 @@ Connects to:
 
 - events (event-bus)
   - Settings: `event: thread-changed`, `on: ["changed"]`, `reshape: {"thread":"${new.PK}"}`
+
+Uses values of:
+
+- mail-key (encryption-key): `arn`, to encrypt its data with that key
 
 ### tidy (lambda)
 

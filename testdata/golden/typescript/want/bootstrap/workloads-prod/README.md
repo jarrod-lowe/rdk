@@ -571,6 +571,10 @@ A project with an older rdk makes it again when someone runs that project's `boo
     only with those tags and this environment's names. It can neither send an event nor read one;
   - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
     names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
+  - create encryption keys in AWS KMS, only with those tags, and their other names (aliases), only under
+    this environment's. It can change who may use such a key, and can neither turn one on or off nor take
+    back its deletion. It can use one only through DynamoDB and EventBridge, which ask for that when a
+    table or an event bus gets the key;
   - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
     each change by what this role may do itself, so this adds nothing to this list;
   - make, change, delete and read the account's settings for where AWS sends logs, only
@@ -580,9 +584,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     the environment's IAM path and with its permissions boundary:
     - `prod`: path `/rdk/acme/prod/`, boundary `acme-prod-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag
+    boundary. A queue, a secret, an event bus, a distribution or an encryption key can be deleted only if it also has the tag
     `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
-    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
+    or a key can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
     vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.
     It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;
   - pass such roles to Lambda, AppSync, EventBridge and its Scheduler, and to nothing else.

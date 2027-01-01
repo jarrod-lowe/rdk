@@ -8,6 +8,11 @@ output "name" {
   description = "Table name."
 }
 
+output "encryption_key_arn" {
+  value       = one(var.encryption_key[*].arn)
+  description = "ARN of the key that encrypts the table, or null for one of AWS's."
+}
+
 locals {
   shown = {
     namespace  = "AWS/DynamoDB"

@@ -66,3 +66,9 @@ variable "cors_origins" {
   default     = []
   description = "The origins of the web pages elsewhere that may upload and read files with a signed link, such as https://app.example.com. None if it is empty."
 }
+
+variable "encryption_key" {
+  type        = object({ arn = string })
+  default     = null
+  description = "The KMS key that encrypts new files. Without one S3 uses a key of its own."
+}

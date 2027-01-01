@@ -37,6 +37,12 @@ variable "queue_arns" {
   description = "The queues to send a message to, by their names in the project."
 }
 
+variable "queue_keys" {
+  type        = map(string)
+  default     = {}
+  description = "ARN of the KMS key of each of those queues that has one of the project's own, by the same names."
+}
+
 variable "inputs" {
   type        = map(string)
   description = "The JSON that each function and queue gets, by the same names. AWS fills in its keywords, such as <aws.scheduler.scheduled-time>."

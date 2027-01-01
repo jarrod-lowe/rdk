@@ -46,6 +46,20 @@ data "aws_iam_policy_document" "delivery" {
     actions   = ["sqs:SendMessage"]
     resources = [aws_sqs_queue.this.arn, aws_sqs_queue.undelivered[0].arn]
   }
+
+  # Only for what SQS asks of the queues' key as this role.
+  dynamic "statement" {
+    for_each = var.encryption_key == null ? [] : [1]
+    content {
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+      resources = [var.encryption_key.arn]
+      condition {
+        test     = "StringLike"
+        variable = "kms:ViaService"
+        values   = ["sqs.*.amazonaws.com"]
+      }
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "delivery" {
@@ -62,7 +76,8 @@ resource "aws_sqs_queue" "undelivered" {
   count                     = local.gets_events
   name                      = var.event_names.undelivered
   message_retention_seconds = local.fourteen_days
-  sqs_managed_sse_enabled   = true
+  sqs_managed_sse_enabled   = var.encryption_key == null ? true : null
+  kms_master_key_id         = one(var.encryption_key[*].arn)
   tags                      = merge({ Purpose = "Records of events that did not reach the queue ${var.name}", "rdk:deletable" = "true" }, local.classification_tag)
 }
 

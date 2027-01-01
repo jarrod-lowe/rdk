@@ -2,6 +2,7 @@ kind: dynamodb-table
 name: threads
 description: Threads and messages
 data_classification: protected
+encryption_key: mail-key
 connections:
   events:
     - event: thread-changed
