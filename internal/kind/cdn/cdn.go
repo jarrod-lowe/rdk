@@ -1,6 +1,6 @@
 // Package cdn is the cdn resource kind: a CloudFront distribution that serves the files of one
 // bucket over HTTPS, on CloudFront's Free plan unless a policy says otherwise (DD-54), at a name of
-// its own if a dns-zone gives it one (DD-66).
+// its own if a dns-zone gives it one (DD-66). It connects to both: see connects.go.
 package cdn
 
 import (
@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/jarrod-lowe/rdk/internal/diag"
-	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/cdnnumbers"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
@@ -22,9 +20,6 @@ import (
 var moduleFS embed.FS
 
 const (
-	// BucketField names the bucket. The bucket's served_by has to name the CDN back, which
-	// internal/apply checks.
-	BucketField     = "bucket"
 	unknownField    = "unknown_paths"
 	planField       = "plan"
 	requestsField   = "requests_per_address"
@@ -69,7 +64,8 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: "cdn",
 		Description: "A CDN: it serves the files of one bucket to everyone, over HTTPS, from an address of its own (a CloudFront distribution). " +
-			"A connection to a dns-zone gives it a domain name. The bucket has to name the CDN too, with served_by.",
+			"A connection to an s3-bucket says which, and the bucket has to name the CDN too, with served_by. Another to a dns-zone gives the CDN a domain name.",
+		Moved: moved,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name. AWS gives a CDN no name: the naming policy builds those of its parts from this.",
@@ -77,9 +73,6 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this CDN is for. CloudFront's list shows its first 128 characters. It is also the Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "The web app"},
-			{Name: BucketField, Type: schema.IdentifierType, Required: true,
-				Description: "The bucket whose files are served, all of them, to everyone who asks. Its own definition has to have served_by, with this CDN's name.",
-				Example:     "site-files"},
 			{Name: unknownField, Type: schema.StringType, Choices: []string{notFound, startPage}, Default: notFound,
 				Description: "What a path gets that is not a file. not-found is a 404. start-page is index.html, for an app that has pages of its own: a path whose last part has a dot, such as a missing script, is still a 404. Default not-found.",
 				Example:     startPage},
@@ -118,7 +111,7 @@ func (k Kind) ModuleFS() fs.FS { return k.module }
 // the others it does not wait for the bucket's policy, which names this CDN and so waits for it.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	inputs := map[string]any{}
-	if bucket, _ := attrs[BucketField].(string); bucket != "" {
+	if bucket := BucketOf(attrs); bucket != "" {
 		inputs["bucket_domain_name"] = "${module." + bucket + ".regional_domain_name}"
 	}
 	for _, name := range []string{"description", unknownField, planField, requestsField, protectionField} {
@@ -129,15 +122,6 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	return inputs, nil
 }
 
-// References is the bucket. The Output is one that every bucket has: see ModuleCall.
-func (Kind) References(attrs map[string]any) []offer.Reference {
-	bucket, _ := attrs[BucketField].(string)
-	return []offer.Reference{{Field: BucketField, Resource: bucket, Output: "name", Kind: "s3-bucket", Purpose: "to serve its files"}}
-}
-
-// Capabilities lists what a CDN can receive: a domain name (DD-66).
-func (Kind) Capabilities() []offer.Capability { return []offer.Capability{offer.DomainName} }
-
 // maxName is the longest name that a certificate takes as its main one:
 // https://docs.aws.amazon.com/cli/v1/reference/acm/request-certificate.html
 const maxName = 64
@@ -146,16 +130,6 @@ const maxName = 64
 // partition has.
 func (Kind) DomainUse() offer.DomainUse {
 	return offer.DomainUse{What: "a site's name", MaxLength: maxName, Partition: "aws", Site: true}
-}
-
-// CheckLinks refuses a second name: a CDN has one of its own, and its other address redirects to it.
-func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
-	if len(links) < 2 {
-		return nil
-	}
-	return &schema.FieldError{Code: diag.CodeConnectionMultiple, Field: "connections." + links[1].Target,
-		Summary: fmt.Sprintf("the CDN asks for names in %q and in %q, and a site has one name", links[0].Target, links[1].Target),
-		Hint:    "keep one. rdk cannot make a second name that redirects to it yet"}
 }
 
 // CheckReceived finds nothing wrong: the deployment file has the names, and is checked by itself.
@@ -284,10 +258,9 @@ const catalogueText = "Each CDN serves the files of one bucket to everyone, over
 
 // CatalogueItem is what the README says of one CDN.
 func (Kind) CatalogueItem(attrs map[string]any) []schema.Fact {
-	bucket, _ := attrs[BucketField].(string)
 	unknown := "a 404"
 	if attrs[unknownField] == startPage {
 		unknown = "index.html, unless the last part has a dot in it: that is a 404"
 	}
-	return []schema.Fact{{Name: "Bucket", Value: bucket, Code: true}, {Name: "A path that is not a file", Value: unknown}}
+	return []schema.Fact{{Name: "Bucket", Value: BucketOf(attrs), Code: true}, {Name: "A path that is not a file", Value: unknown}}
 }

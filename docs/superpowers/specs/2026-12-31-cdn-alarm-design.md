@@ -28,6 +28,8 @@ bucket: docs-files
 alarm_policy: patient
 ```
 
+The bucket has been a connection since later on 31 December 2026, `docs-files: [{}]`, and `bucket` is refused. See `2026-12-30-cdn-design.md`.
+
 `defaults: { alarm: { default: patient } }` in the policy is for all that do not ask.
 
 ## Why it needs a function

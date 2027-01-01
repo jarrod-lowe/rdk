@@ -16,7 +16,8 @@ const catalogueText = "Each runs a job in steps, with AWS Step Functions. The st
 	"  goes on from the step that failed, with the steps as they were when the job started.\n" +
 	"- **A running job keeps the steps that it started with,** and calls the newest code of its functions. Before you\n" +
 	"  remove or rename a step, keep its method until the old jobs are over.\n" +
-	"- **Deleting a step function ends its jobs.** AWS is done only when the last one is. So stop those that wait first."
+	"- **Before you delete a step function, or change its type, stop its jobs.** AWS deletes it only when the last one has\n" +
+	"  ended, and a deployment waits 5 minutes for that."
 
 // Catalogue is the README's list of step functions.
 func (Kind) Catalogue() (title, item, text string) {

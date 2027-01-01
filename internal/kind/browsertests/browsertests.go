@@ -158,8 +158,7 @@ func (Kind) ModuleCall(map[string]any) (map[string]any, error) { return map[stri
 func (Kind) SiteBucket(links []emit.Connected) string {
 	for _, l := range links {
 		if l.Kind == siteKind {
-			bucket, _ := l.Attrs[cdn.BucketField].(string)
-			return bucket
+			return cdn.BucketOf(l.Attrs)
 		}
 	}
 	return ""

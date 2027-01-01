@@ -101,6 +101,7 @@ type Grant struct {
 type Incoming struct {
 	Consumer, ConsumerKind string
 	Settings               map[string]any
+	Edge                   offer.Edge // the Link's
 }
 
 // Use is one value taken by reference (DD-12).
@@ -266,7 +267,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		node(c).Out, node(c).Limits, node(c).ForLimits = links, limits, needed
 		for _, l := range links {
 			t := node(byName[l.Target])
-			t.In = append(t.In, Incoming{Consumer: c.Name, ConsumerKind: c.Kind, Settings: maps.Clone(l.Settings)})
+			t.In = append(t.In, Incoming{Consumer: c.Name, ConsumerKind: c.Kind, Settings: maps.Clone(l.Settings), Edge: l.Edge})
 		}
 	}
 
@@ -645,10 +646,14 @@ func resolveTarget(c parse.Definition, entries []parse.Connection, caps []offer.
 		}
 	}
 	if len(entries) > 1 && !o.Several {
+		hint := "keep one; a bucket, a table, a vector bucket or an event bus can have several, and so can a module with access"
+		if _, others, _ := kind.OfferOf(tk, t.Attrs); others.Several { // it takes several from another kind
+			hint = fmt.Sprintf("keep one, which is all that a %s can have", c.Kind)
+		}
 		return fail(diag.Diagnostic{
 			Code: diag.CodeConnectionMultiple, File: c.File, Field: field,
 			Summary: fmt.Sprintf("%q has %d entries, and %q (kind %q) takes one", field, len(entries), cn.Target, t.Kind),
-			Hint:    "keep one; a bucket, a table, a vector bucket or an event bus can have several, and so can a module with access",
+			Hint:    hint,
 		})
 	}
 	return offered{t, off, o}, diag.Diagnostic{}, false
@@ -793,7 +798,11 @@ func forAnotherKind(d diag.Diagnostic, entry string, c parse.Definition, t offer
 			takes = append(takes, f.Name)
 		}
 		d.Summary = fmt.Sprintf("%q is a setting of a connection to the kind %s, and %q is of the kind %s", d.Field, name, t.Definition.Name, t.Kind)
-		d.Hint = fmt.Sprintf("move it to such a connection, or remove it; a connection to the kind %s takes %s", t.Kind, strings.Join(takes, ", "))
+		can := "takes " + strings.Join(takes, ", ")
+		if len(takes) == 0 {
+			can = "has no settings"
+		}
+		d.Hint = fmt.Sprintf("move it to such a connection, or remove it; a connection to the kind %s %s", t.Kind, can)
 		return d
 	}
 	return d

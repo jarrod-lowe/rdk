@@ -1,7 +1,8 @@
 kind: cdn
 name: site
 description: The web app for the notes
-bucket: site-files
 connections:
   main:
     - name: notes
+  site-files:
+    - {}

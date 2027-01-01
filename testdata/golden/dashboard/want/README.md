@@ -917,9 +917,9 @@ Uses values of:
 
 ### site (cdn)
 
-Uses values of:
+Connects to:
 
-- site-files (s3-bucket): `name`, to serve its files
+- site-files (s3-bucket)
 
 Values used by:
 
@@ -927,13 +927,13 @@ Values used by:
 
 ### site-files (s3-bucket)
 
+Connected from:
+
+- site (cdn)
+
 Uses values of:
 
 - site (cdn): `arn`, to let that CDN, and no other, read the files
-
-Values used by:
-
-- site (cdn): `name`, to serve its files
 
 ### worker (lambda)
 

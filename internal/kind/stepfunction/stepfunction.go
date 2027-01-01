@@ -127,7 +127,7 @@ func (Kind) Schema() schema.Kind {
 				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. Expressions are in JSONata unless the file says otherwise.",
 				Example:     "workflows/close-account.yaml"},
 			{Name: typeField, Type: schema.StringType, Choices: []string{standard, express}, Default: standard,
-				Description: "standard, whose jobs run for up to a year, or express, whose jobs run for up to 5 minutes, cannot wait for an answer, and have no history. Changing it replaces the step function, and ends its jobs. Default standard.",
+				Description: "standard, whose jobs run for up to a year, or express, whose jobs run for up to 5 minutes, cannot wait for an answer, and have no history. Changing it replaces the step function, so stop its jobs first. Default standard.",
 				Example:     standard},
 			{Name: "starters", Type: schema.ListType, Item: &schema.Field{Type: schema.StringType, Description: "One starter.", Example: "a"}, Planned: true,
 				Description: "What outside this project may start jobs.", Example: "[]"},
@@ -136,7 +136,7 @@ func (Kind) Schema() schema.Kind {
 			alarm.PolicyField("a step function", fmt.Sprintf("%d job that failed or ran out of time", defaultFailed),
 				alarm.Count("failed", defaultFailed, "jobs that failed or ran out of time, in 5 minutes,")),
 			{Name: protectionField, Type: schema.BoolType, RdkDefault: defaultProtection,
-				Description: "Whether a deployment that would delete the step function is refused. Default true. To delete it, set this to false and deploy, and then remove the definition and deploy again. That ends its running jobs.",
+				Description: "Whether a deployment that would delete the step function is refused. Default true. To delete it, set this to false and deploy, and then remove the definition and deploy again. Stop its jobs first, as AWS waits for them.",
 				Example:     "false"},
 		},
 	}

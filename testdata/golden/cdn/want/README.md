@@ -719,9 +719,9 @@ it find them, and not call them.
 
 ### docs (cdn)
 
-Uses values of:
+Connects to:
 
-- docs-files (s3-bucket): `name`, to serve its files
+- docs-files (s3-bucket)
 
 Values used by:
 
@@ -729,13 +729,13 @@ Values used by:
 
 ### docs-files (s3-bucket)
 
+Connected from:
+
+- docs (cdn)
+
 Uses values of:
 
 - docs (cdn): `arn`, to let that CDN, and no other, read the files
-
-Values used by:
-
-- docs (cdn): `name`, to serve its files
 
 ### entry-points (published-addresses)
 
@@ -745,9 +745,9 @@ Publishes for other projects:
 
 ### site (cdn)
 
-Uses values of:
+Connects to:
 
-- site-files (s3-bucket): `name`, to serve its files
+- site-files (s3-bucket)
 
 Values used by:
 
@@ -759,10 +759,10 @@ Published for other projects:
 
 ### site-files (s3-bucket)
 
+Connected from:
+
+- site (cdn)
+
 Uses values of:
 
 - site (cdn): `arn`, to let that CDN, and no other, read the files
-
-Values used by:
-
-- site (cdn): `name`, to serve its files

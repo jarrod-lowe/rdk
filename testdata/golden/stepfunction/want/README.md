@@ -767,7 +767,8 @@ again, so what it does must be safe to do twice. After the last try the job fail
   goes on from the step that failed, with the steps as they were when the job started.
 - **A running job keeps the steps that it started with,** and calls the newest code of its functions. Before you
   remove or rename a step, keep its method until the old jobs are over.
-- **Deleting a step function ends its jobs.** AWS is done only when the last one is. So stop those that wait first.
+- **Before you delete a step function, or change its type, stop its jobs.** AWS deletes it only when the last one has
+  ended, and a deployment waits 5 minutes for that.
 
 ### close-account Step function
 

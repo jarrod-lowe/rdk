@@ -1,6 +1,8 @@
 kind: cdn
 name: site
 description: The web app, for everyone
-bucket: site-files
+connections:
+  site-files:
+    - {}
 unknown_paths: start-page
 requests_per_address: 5000

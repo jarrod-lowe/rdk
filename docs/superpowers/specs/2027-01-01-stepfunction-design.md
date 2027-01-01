@@ -161,7 +161,7 @@ At the longest names that rdk allows:
 ## Deploying and deleting
 
 - **Deleting takes two steps, as for a queue:** set `deletion_protection: false` and deploy, then remove the definition and deploy.
-- **Deleting ends the running jobs.** AWS is done only when all have ended. One in a long wait could hold up the deployment, so stop those first.
+- **Running jobs hold up a deletion.** AWS is done only when all have ended. With one that waited, the deployment gave up after 5 minutes (measured). With the job stopped, the same deployment went well. So stop the jobs first.
 - **The steps have each function's ARN made of its name.** Nothing in them is then unknown in the plan, so AWS checks them there, on the first deployment too. It also keeps Terraform from finding a loop when a function both does a step and starts a job.
 
 ## What `rdk apply` checks

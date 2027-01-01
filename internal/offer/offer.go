@@ -127,6 +127,9 @@ const (
 	SendsMessage Capability = "sends-message"
 	// GetsEvents: the consumer can be what a bus puts events in, as a queue can (DD-64).
 	GetsEvents Capability = "gets-events"
+	// ServesFiles: the consumer shows a bucket's files to everyone, as a CDN does. It has no IAM principal: the
+	// bucket's own policy lets it in.
+	ServesFiles Capability = "serves-files"
 )
 
 // MessageSetting is the setting of an offer to a consumer that SendsMessage. It is of the type FreeType. What may
@@ -136,7 +139,7 @@ const MessageSetting = "message"
 // Valid reports an error unless c is one of the defined capabilities.
 func (c Capability) Valid() error {
 	switch c {
-	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents, CallsFunctions, SendsMessage, GetsEvents:
+	case Principal, KeyValue, Service, TestLogin, DomainName, OpensSite, Secret, SendsEvents, CallsFunctions, SendsMessage, GetsEvents, ServesFiles:
 		return nil
 	}
 	return fmt.Errorf("unknown capability %q", string(c))

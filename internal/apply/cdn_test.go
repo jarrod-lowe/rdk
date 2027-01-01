@@ -9,14 +9,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 )
 
 func cdnYAML(name, bucket string) string {
-	return "kind: cdn\nname: " + name + "\ndescription: d\nbucket: " + bucket + "\n"
+	return "kind: cdn\nname: " + name + "\ndescription: d\nconnections: { " + bucket + ": [{}] }\n"
 }
+
+// aCDN is one with no connections yet.
+const aCDN = "kind: cdn\nname: site\ndescription: d\n"
 
 func servedYAML(name, cdn string) string {
 	text := "kind: s3-bucket\nname: " + name + "\ndescription: d\n"
@@ -121,23 +126,35 @@ func TestACDNAndItsBucketHaveToAgree(t *testing.T) {
 		more              int      // errors beside that one
 	}{
 		"the bucket does not say so": {map[string]string{"rdk/files.yaml": servedYAML("files", "")},
-			diag.CodeCDNBucket, "site.yaml", "bucket", []string{`"files" does not name`, "everyone", "served_by: site", "rdk/files.yaml"}, 0},
+			diag.CodeCDNBucket, "site.yaml", "connections.files", []string{`"files" does not name`, "everyone", "served_by: site", "rdk/files.yaml"}, 0},
 		"the CDN names another bucket": {map[string]string{"rdk/site.yaml": cdnYAML("site", "other"), "rdk/other.yaml": servedYAML("other", "site")},
-			diag.CodeCDNBucket, "files.yaml", "served_by", []string{`"site" serves the files of "other"`, "remove served_by", "rdk/site.yaml"}, 0},
+			diag.CodeCDNBucket, "files.yaml", "served_by", []string{`"site" serves the files of "other"`, "remove served_by", "files: [{}] under connections in rdk/site.yaml"}, 0},
 		"each names something else": {map[string]string{"rdk/site.yaml": cdnYAML("site", "other"), "rdk/other.yaml": servedYAML("other", "")},
 			diag.CodeCDNBucket, "files.yaml", "served_by", []string{`"site" serves the files of "other"`}, 1},
 		"two CDNs, of which the bucket names one": {map[string]string{"rdk/second.yaml": cdnYAML("second", "files")},
-			diag.CodeCDNBucket, "second.yaml", "bucket", []string{`already the bucket of the CDN "site"`, "a bucket has one CDN"}, 0},
+			diag.CodeCDNBucket, "second.yaml", "connections.files", []string{`already the bucket of the CDN "site"`, "a bucket has one CDN"}, 0},
 		"two CDNs, of which the bucket names none": {map[string]string{"rdk/second.yaml": cdnYAML("second", "files"), "rdk/files.yaml": servedYAML("files", "")},
-			diag.CodeCDNBucket, "second.yaml", "bucket", []string{`also the bucket of the CDN "site"`, "a bucket has one CDN"}, 1},
+			diag.CodeCDNBucket, "second.yaml", "connections.files", []string{`also the bucket of the CDN "site"`, "a bucket has one CDN"}, 1},
 		"a bucket that names no definition": {map[string]string{"rdk/files.yaml": servedYAML("files", "sit")},
 			diag.CodeReferenceResourceUnknown, "files.yaml", "served_by", []string{`did you mean "site"?`}, 1},
 		"a bucket that names no CDN": {map[string]string{"rdk/files.yaml": servedYAML("files", "other"), "rdk/other.yaml": servedYAML("other", "")},
 			diag.CodeReferenceKind, "files.yaml", "served_by", []string{"it has to be a cdn"}, 1},
 		"a CDN that names no definition": {map[string]string{"rdk/site.yaml": cdnYAML("site", "file")},
-			diag.CodeReferenceResourceUnknown, "site.yaml", "bucket", []string{`did you mean "files"?`}, 1},
-		"a CDN that names no bucket": {map[string]string{"rdk/site.yaml": cdnYAML("site", "second"), "rdk/second.yaml": cdnYAML("second", "files")},
-			diag.CodeReferenceKind, "site.yaml", "bucket", []string{"it has to be a s3-bucket"}, 2},
+			diag.CodeConnectionTargetUnknown, "site.yaml", "connections.file", []string{`did you mean "files"?`}, 0},
+		"a CDN that names another CDN": {map[string]string{"rdk/site.yaml": cdnYAML("site", "second"), "rdk/second.yaml": cdnYAML("second", "files")},
+			diag.CodeConnectionTargetRefused, "site.yaml", "connections.second", []string{`only to the kind dns-zone or s3-bucket`}, 1},
+		"a CDN with no connection": {map[string]string{"rdk/site.yaml": aCDN},
+			diag.CodeConnectionMissing, "site.yaml", "connections", []string{"no bucket", "[{}]", "served_by"}, 0},
+		"a CDN with a domain name and no bucket": {map[string]string{"rdk/site.yaml": aCDN + "connections: { main: [{ name: app }] }\n", "rdk/main.yaml": aZone},
+			diag.CodeConnectionMissing, "site.yaml", "connections", []string{"no bucket"}, 2},
+		"a CDN with two buckets": {map[string]string{"rdk/site.yaml": aCDN + "connections: { files: [{}], other: [{}] }\n", "rdk/other.yaml": servedYAML("other", "site")},
+			diag.CodeConnectionMultiple, "site.yaml", "connections.other", []string{`"files" and "other"`, "a CDN of its own"}, 0},
+		"a bucket twice": {map[string]string{"rdk/site.yaml": aCDN + "connections: { files: [{}, {}] }\n"},
+			diag.CodeConnectionMultiple, "site.yaml", "connections.files", []string{"keep one"}, 0},
+		"a profile": {map[string]string{"rdk/site.yaml": aCDN + "connections: { files: [{ profile: read-only }] }\n"},
+			diag.CodeUnknownField, "site.yaml", "connections.files[0].profile", nil, 0},
+		"a domain name in the wrong connection": {map[string]string{"rdk/site.yaml": aCDN + "connections: { files: [{ name: app }] }\n"},
+			diag.CodeUnknownField, "site.yaml", "connections.files[0].name", []string{"to the kind dns-zone", "to the kind s3-bucket has no settings"}, 0},
 		"glacier-instant in one type": {map[string]string{"rdk/buckets.yaml": glacier, "rdk/files.yaml": servedYAML("files", "site") + "storage_policy: cold\n"},
 			diag.CodeCDNStorage, "files.yaml", "served_by", []string{"glacier-instant in prod", "intelligent-tiering"}, 0},
 		"glacier-instant by a default": {map[string]string{"rdk/buckets.yaml": glacier + "defaults:\n  storage: { default: colder }\n"},
@@ -177,5 +194,56 @@ func TestACDNAndItsBucketHaveToAgree(t *testing.T) {
 	// The storage is only wrong with a CDN.
 	if _, err := Run(repoOf(t, map[string]string{"rdk/buckets.yaml": glacier, "rdk/files.yaml": servedYAML("files", "") + "storage_policy: colder\n"}), "v"); err != nil {
 		t.Error(err)
+	}
+}
+
+// The field that named the bucket before is refused, and the hint has the connection to copy. Every CDN is told in one run.
+func TestTheOldFormOfACDN(t *testing.T) {
+	old := aCDN + "bucket: files\n"
+	_, err := Run(repoOf(t, cdnFiles(map[string]string{"rdk/site.yaml": old, "rdk/second.yaml": strings.Replace(old, "name: site", "name: second", 1)})), "v")
+	ds := diagsOf(err)
+	if len(ds) != 2 || ds[0].File != "second.yaml" || ds[1].File != "site.yaml" {
+		t.Fatalf("%+v", err)
+	}
+	const want = "write it there, beside the one to a dns-zone if there is one:\n  connections:\n    files:\n      - {}"
+	if d := ds[1]; d.Code != diag.CodeFieldMoved || d.Field != "bucket" || !strings.Contains(d.Summary, "a connection of the CDN") || d.Hint != want {
+		t.Errorf("%+v", d)
+	}
+	// What the hint shows is right.
+	_, shown, _ := strings.Cut(want, "\n")
+	m := repoOf(t, cdnFiles(map[string]string{"rdk/site.yaml": aCDN + strings.ReplaceAll(strings.TrimPrefix(shown, "  "), "\n  ", "\n") + "\n"}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if got := moduleInputs(t, m.ReadFile, "site"); got["bucket_domain_name"] != "${module.files.regional_domain_name}" {
+		t.Errorf("%v", got)
+	}
+}
+
+// The README has the connection at both ends. It gives the CDN no permission: the bucket's policy does.
+func TestTheConnectionOfACDNToItsBucketIsShown(t *testing.T) {
+	m := repoOf(t, cdnFiles(nil))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	readme, err := m.ReadFile("rdk-managed/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"### site (cdn)\n\nConnects to:\n\n- files (s3-bucket)\n", "### files (s3-bucket)\n\nConnected from:\n\n- site (cdn)\n"} {
+		if !strings.Contains(string(readme), want) {
+			t.Errorf("the README has no %q", want)
+		}
+	}
+	defs := withUses(defsOf(t, cdnFiles(nil)))
+	graph, ds := connect.Resolve(defs, connect.Names{})
+	site, _ := graph.Node("site")
+	files, _ := graph.Node("files")
+	if len(ds) != 0 || len(site.Out) != 1 || len(files.In) != 1 {
+		t.Fatalf("%+v, %+v, %+v", ds, site, files)
+	}
+	want := offer.Edge{Type: "serve", Description: "serves to everyone the objects in", Data: offer.DataToConsumer}
+	if l := site.Out[0]; l.Edge != want || files.In[0].Edge != want || len(l.Effects) != 0 || len(l.Grants) != 0 {
+		t.Errorf("%+v, %+v", l, files.In[0])
 	}
 }

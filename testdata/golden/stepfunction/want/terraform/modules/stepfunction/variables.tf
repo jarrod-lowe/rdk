@@ -1,6 +1,6 @@
 variable "name" {
   type        = string
-  description = "Name of the step function, as chosen by the naming policy. Changing it replaces the step function, and ends its jobs."
+  description = "Name of the step function, as chosen by the naming policy. Changing it replaces the step function, so stop its jobs first."
 }
 
 variable "description" {
