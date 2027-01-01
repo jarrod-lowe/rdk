@@ -465,7 +465,7 @@ After that day the check fails again. A line without a date or a reason is an er
 ### The weekly run
 
 `.github/workflows/rdk-security.yml` runs every week, early on Tuesday in New Zealand, and
-when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has four
+when you start it in the **Actions** tab. rdk owns the file, like `rdk.yml`. It has five
 jobs:
 
 - `go-vuln` is the check of that name. Vulnerabilities become known with no change to the
@@ -480,6 +480,10 @@ jobs:
   to upgrade, and closes it when you have upgraded. If you close it yourself, the next run
   opens another. If issues are switched off, or GitHub does not answer, it says so and
   passes. With a version of rdk that is not a release, it compares nothing.
+- `policy-versions` does the same for the shared policies: it keeps an issue open while there
+  is a newer version than a definition names, with the steps to take it. It cannot look in a
+  private repository, and then only warns, in the run. If you remove the last definition of
+  shared policies, the job goes too, so close its issue yourself.
 
 Two things about it are GitHub's:
 

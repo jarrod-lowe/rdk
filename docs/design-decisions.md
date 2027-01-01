@@ -4171,12 +4171,17 @@ policy knows where it is from (DD-31).
 - **The check of a pull request compares the copies with the tag.** Only it can see that a tag was moved. A source that it cannot read is a warning, as the pipeline has no login of anybody's.
 - **What a repository replaced is one function's answer** (`settings.Table.Replaced`), so that the README and a later audit report say the same.
 - **No role changes,** and `RolesVersion` stays.
+- **The weekly run keeps one issue while a source has a newer version,** with the steps to take it (`policy-versions` in `rdk-security.yml`). Versions are tags, so it reads those and not GitHub's releases, and passes over any that is not
+  exactly of the form `v1.2.0`. One issue for all sources is simpler than one for each, and nothing would close that of a definition that was removed or renamed.
+- **It warns, and never fails, if GitHub does not answer,** and then does not close the issue. A repository that GitHub does not show it (a 404) is left out instead: a private source is always so, and would keep the issue open for ever.
+- **The job, its action and its script are only in a project with such a definition,** so nothing changes in the others.
 
 **Not chosen.** Branches, whose content changes. Rules that a repository cannot override: it can always remove its source, so rdk cannot hold it to them. An order between sources. A lock file for all sources, which would conflict in git.
 
 **Residual risk / still open.**
 
-- **A repository takes a new version only when somebody changes the number.** Nothing says yet that there is one.
+- **A repository takes a new version only when somebody changes the number.** The weekly run says that there is one, but not for a private source.
+- **When the last definition goes, its job goes too, and an open issue stays.** The issue asks for it to be closed by hand. Any other way would put the job in every project.
 - **The record can be forged with the copy.** For a private source, the pipeline cannot see that, and only the review of the pull request stands before it.
 - **The copies are public in a public repository,** also those of a private source.
 - Other git hosts, and sharing anything but policies.
