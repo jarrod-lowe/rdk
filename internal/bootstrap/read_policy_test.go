@@ -162,6 +162,12 @@ func readCalls() []policyCase {
 		policyCase{"how a CDN is paid for", true, "pricingplanmanager:GetSubscription", noARN, nil},
 		policyCase{"what else CloudFront and its firewalls have", false, "cloudfront:ListDistributions cloudfront:GetPublicKey cloudfront:GetRealtimeLogConfig wafv2:ListWebACLs wafv2:GetIPSet wafv2:GetSampledRequests pricingplanmanager:ListSubscriptions", "*", nil},
 		policyCase{"what else EventBridge has", false, "events:ListEventBuses events:ListSubscribers events:ListEventSources events:GetResourcePolicy events:DescribeEventSource events:ListRules events:DescribeReplay", busARN + "acme-dev-events/a1", ownTags},
+		policyCase{"its encryption key", true, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", ownTags},
+		policyCase{"an encryption key whose tags do not count yet", true, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", nil},
+		policyCase{"another project's encryption key", false, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", otherTags},
+		policyCase{"another environment's encryption key", false, "kms:DescribeKey", keyARN + "k", keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"prod"}}},
+		policyCase{"which names of keys there are", true, "kms:ListAliases", noARN, nil},
+		policyCase{"what else there is of keys", false, "kms:ListKeys kms:ListGrants kms:ListRetirableGrants kms:GetPublicKey kms:GetParametersForImport kms:ListKeyRotations", keyARN + "k", ownTags},
 		policyCase{"what else there is of schedules", false, "scheduler:ListSchedules scheduler:ListScheduleGroups", "*", nil},
 		// A zone (DD-55). AWS cannot limit reading one to some of its names.
 		policyCase{"its zone", true, "route53:GetHostedZone route53:ListResourceRecordSets", zoneID, nil},
@@ -433,6 +439,17 @@ func TestBothRolesReadTheSameOfEvents(t *testing.T) {
 	}
 }
 
+// And this, in the plan role and in EventsPolicy.
+func TestBothRolesReadTheSameOfKeys(t *testing.T) {
+	t.Parallel()
+	doc, f := rolesDoc(t), byDefault(t, "acme", "dev")
+	plan := inlinePolicy(t, doc, "PlanRole", "keys", f)
+	apply := slices.DeleteFunc(eventsStatements(t, doc, f), func(s map[string]any) bool { return s["Sid"] != "ReadKeys" && s["Sid"] != "ReadKeyNames" })
+	if len(plan) != 2 || !reflect.DeepEqual(plan, apply) {
+		t.Errorf("the plan role has\n%v\nand the apply role\n%v", plan, apply)
+	}
+}
+
 // AppSync takes no dash in a data source's name, so the names there have _ for each.
 func TestTheNamesOfDataSourcesFollowTheProject(t *testing.T) {
 	t.Parallel()
@@ -453,6 +470,7 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "domain-names", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "live-updates", f)...)
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "events", f)...)
+	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "keys", f)...)
 	refused := readRefused()
 	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil})
 	everyActionMatters(t, statements, func() bool {

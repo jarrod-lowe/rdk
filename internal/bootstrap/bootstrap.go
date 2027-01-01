@@ -141,8 +141,9 @@ func hashOf(b []byte) string {
 // Version 35's cannot give an API a name of its own (DD-69). Version 36's let the proof of one name
 // reach those of the names inside it, which can be another environment's now (DD-66). Version 37's
 // cannot turn on a table's backups (DD-75). Version 38's can neither make a schedule nor read one, nor
-// give EventBridge Scheduler a role (DD-70). Nothing here has the numbers from 18 to 22, 24, 27, 28 and 31.
-const RolesVersion = 39
+// give EventBridge Scheduler a role (DD-70). Version 39's can neither make an encryption key nor read one, and its
+// boundary refuses what connects to a store that has one (DD-84). Nothing here has the numbers from 18 to 22, 24, 27, 28 and 31.
+const RolesVersion = 40
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes
 // for the named profile.

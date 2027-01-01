@@ -485,6 +485,10 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("    only with those tags and this environment's names. It can neither send an event nor read one;\n")
 	w("  - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's\n")
 	w("    names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;\n")
+	w("  - create encryption keys in AWS KMS, only with those tags, and their other names (aliases), only under\n")
+	w("    this environment's. It can change who may use such a key, and can neither turn one on or off nor take\n")
+	w("    back its deletion. It can use one only through DynamoDB and EventBridge, which ask for that when a\n")
+	w("    table or an event bus gets the key;\n")
 	w("  - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges\n")
 	w("    each change by what this role may do itself, so this adds nothing to this list;\n")
 	w("  - make, change, delete and read the account's settings for where AWS sends logs, only\n")
@@ -496,9 +500,9 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 		w("    - `%s`: path `%s`, boundary `%s`;\n", e.Name, e.RolePath, e.Boundary)
 	}
 	w("  - change and delete those that already carry both tags and, for roles, the\n")
-	w("    boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag\n")
+	w("    boundary. A queue, a secret, an event bus, a distribution or an encryption key can be deleted only if it also has the tag\n")
 	w("    `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret\n")
-	w("    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a\n")
+	w("    or a key can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a\n")
 	w("    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.\n")
 	w("    It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;\n")
 	if len(spec.Permissions.Grants) == 0 {
