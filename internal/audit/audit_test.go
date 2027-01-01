@@ -313,6 +313,30 @@ func TestACommentInAnAPIDocument(t *testing.T) {
 	}
 }
 
+// A schema with a file of its own is part of each API's document that uses it, and the code check looks at it there.
+func TestASchemasFileIsPartOfADocument(t *testing.T) {
+	files := project(t, "api-schemas")
+	files["schemas/address.yaml"] += "x-lint-ignore: owasp-no-additionalProperties # asked for\n"
+	files["schemas/unused.yaml"] = "description: Nobody's\ntype: string\nx-lint-ignore: info-contact\n"
+	r := report(t, files)
+	var documents, ignored []string
+	for _, d := range r.Documents {
+		documents = append(documents, d.File)
+	}
+	for _, c := range r.Checks {
+		if c.Form == "x-lint-ignore" {
+			ignored = append(ignored, fmt.Sprintf("%s:%d %s", c.File, c.Line, said(c.Reason)))
+		}
+	}
+	slices.Sort(documents)
+	if want := []string{"api/desk.yaml", "api/v1/kiosk.yaml", "schemas/address.yaml", "schemas/parcel.yaml"}; !slices.Equal(slices.Compact(documents), want) {
+		t.Errorf("the documents are %q, want %q", documents, want)
+	}
+	if want := []string{"schemas/address.yaml:10 asked for"}; !slices.Equal(ignored, want) {
+		t.Errorf("what is accepted is %q, want %q", ignored, want)
+	}
+}
+
 func TestTheReasonInAnAPIDocumentCanBeAboveTheKey(t *testing.T) {
 	f := forms[slices.IndexFunc(forms, func(f form) bool { return f.name == "x-lint-ignore" })]
 	for name, tc := range map[string]struct{ text, want string }{

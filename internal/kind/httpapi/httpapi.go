@@ -4,10 +4,12 @@
 package httpapi
 
 import (
+	"cmp"
 	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -200,7 +202,7 @@ func Diagnostics(file string, problems openapi.Problems) []diag.Diagnostic {
 		if p.Field != "" {
 			summary = p.Field + ": " + summary
 		}
-		out = append(out, diag.Diagnostic{Code: code, File: file, At: p.Line, Field: p.Field, Summary: summary, Hint: p.Hint})
+		out = append(out, diag.Diagnostic{Code: code, File: cmp.Or(p.File, file), At: p.Line, Field: p.Field, Summary: summary, Hint: p.Hint})
 	}
 	return out
 }
@@ -208,8 +210,18 @@ func Diagnostics(file string, problems openapi.Problems) []diag.Diagnostic {
 // WithDocument reads the OpenAPI document. It also refuses one that no Go types can be made
 // of, so that Generate only fails on a mistake of rdk's.
 func (k Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic) {
+	return k.WithDocumentAndSchemas(attrs, raw, nil)
+}
+
+// WithDocumentAndSchemas is WithDocument for a document that can use the project's schemas. It implements kind.SchemaUser, as
+// the two methods after it do.
+func (k Kind) WithDocumentAndSchemas(attrs map[string]any, raw []byte, schemas map[string][]byte) (map[string]any, []diag.Diagnostic) {
 	file, _ := k.DocumentPath(attrs)
-	doc, err := openapi.Parse(raw, file)
+	var files []openapi.SchemaFile
+	for _, name := range slices.Sorted(maps.Keys(schemas)) {
+		files = append(files, openapi.SchemaFile{Path: name, Raw: schemas[name]})
+	}
+	doc, err := openapi.ParseWith(raw, file, files)
 	if err != nil {
 		var problems openapi.Problems
 		if !errors.As(err, &problems) || len(problems) == 0 {
@@ -233,6 +245,24 @@ func (k Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []
 	}
 	out[document] = doc
 	return out, nil
+}
+
+// SchemaFiles are the files of the schemas that the document uses.
+func (Kind) SchemaFiles(attrs map[string]any) []string {
+	doc, err := documentOf(attrs)
+	if err != nil {
+		return nil // ModuleCall fails
+	}
+	return doc.SchemaFiles
+}
+
+// LintCopy is the document with those schemas in it, and where each of its lines is from.
+func (Kind) LintCopy(attrs map[string]any) (document, places []byte) {
+	doc, err := documentOf(attrs)
+	if err != nil || doc.Lint == nil {
+		return nil, nil
+	}
+	return doc.Lint.Copy, doc.Lint.Places
 }
 
 // documentOf is the document, which rdk apply has read. Without it nothing can be made: an

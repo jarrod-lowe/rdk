@@ -1,0 +1,5 @@
+# The same in OpenAPI 3.0, which has no const and no list of types.
+kind: http-api
+name: kiosk
+description: Takes parcels at the kiosk
+openapi: api/v1/kiosk.yaml

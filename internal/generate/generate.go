@@ -170,6 +170,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 	pipe.Checks, pipe.OpenAPI, pipe.DeployTests = codeChecks(defs), openAPIDocuments(defs), namesOf[kind.DeployTester](defs)
+	pipe.OpenAPICopies = openAPICopies(defs)
 	pipe.Fetched, pipe.TestLoginPools, pipe.TypeScript = fetched(defs), testLoginPools(defs), typeScriptApps(defs)
 	pipe.PolicySources, pipe.Secrets, pipe.Functions = policySources(defs), namesOfKind(defs, "secret"), namesOfKind(defs, lambda.Name)
 	if len(pipe.Functions) > 0 {
