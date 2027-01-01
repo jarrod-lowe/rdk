@@ -313,6 +313,8 @@ func (f *fakeSchedules) iam(w http.ResponseWriter, form url.Values) {
 			return
 		}
 		result = role()
+	case "UpdateAssumeRolePolicy":
+		f.roles[name].Set("AssumeRolePolicyDocument", form.Get("PolicyDocument"))
 	case "DeleteRole":
 		delete(f.roles, name)
 	case "ListRolePolicies":

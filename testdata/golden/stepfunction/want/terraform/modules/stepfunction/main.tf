@@ -74,6 +74,9 @@ locals {
 
 # AWS asks for both, so that no other account's step function and no other of this account can use the role:
 # https://docs.aws.amazon.com/step-functions/latest/dg/procedure-create-iam-role.html
+# For an express job AWS gives an ARN that does not have the step function's name, and with the name here it refuses
+# each step (measured on 2027-01-01). So any step function of this account and Region can use an express one's role,
+# if whoever makes it may pass that role on, as the deploy roles may for their own environment only.
 data "aws_iam_policy_document" "assume_role" {
   statement {
     effect  = "Allow"
@@ -90,7 +93,7 @@ data "aws_iam_policy_document" "assume_role" {
     condition {
       test     = "ArnLike"
       variable = "aws:SourceArn"
-      values   = [local.arn]
+      values   = [local.express ? "${trimsuffix(local.arn, var.name)}*" : local.arn]
     }
   }
 }

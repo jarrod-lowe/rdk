@@ -143,6 +143,10 @@ var stepFunctionModuleTests = map[string]string{
     error_message = "the step function is not one of the type express that can be deleted"
   }
   assert {
+    condition     = { for c in one(data.aws_iam_policy_document.assume_role.statement).condition : "${c.test} ${c.variable}" => one(c.values) } == { "StringEquals aws:SourceAccount" = "123456789012", "ArnLike aws:SourceArn" = "arn:aws-cn:states:cn-north-1:123456789012:stateMachine:*" }
+    error_message = "AWS cannot use the role for an express job, or more than a step function of this account and Region can"
+  }
+  assert {
     condition     = one(aws_sfn_state_machine.this.logging_configuration).level == "ERROR" && !one(aws_sfn_state_machine.this.logging_configuration).include_execution_data && one(aws_sfn_state_machine.this.logging_configuration).log_destination == "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/close:*" && one(aws_cloudwatch_log_group.this).name == "/demo/dev/close" && one(aws_cloudwatch_log_group.this).retention_in_days == 30
     error_message = "errors are not in the log, or with what a job was given"
   }
@@ -313,7 +317,7 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 		{"another step", module + other + `}},`, []string{"UpdateStateMachine demo-dev-close"}, "0 added, 1 changed, 0 destroyed"},
 		{"may be deleted", module + other + `, "deletion_protection": false}},`, []string{"TagResource demo-dev-close"}, "0 added, 1 changed, 0 destroyed"},
 		{"express", module + other + `, "deletion_protection": false, "type": "express"}},`,
-			[]string{"CreateLogGroup", "CreateStateMachine demo-dev-close", "DeleteStateMachine demo-dev-close", "PutMetricAlarm", "PutRetentionPolicy", "PutRolePolicy"}, "2 added, 2 changed, 1 destroyed"},
+			[]string{"CreateLogGroup", "CreateStateMachine demo-dev-close", "DeleteStateMachine demo-dev-close", "PutMetricAlarm", "PutRetentionPolicy", "PutRolePolicy", "UpdateAssumeRolePolicy"}, "2 added, 3 changed, 1 destroyed"},
 		{"gone", "", []string{"DeleteAlarms", "DeleteLogGroup", "DeleteRole", "DeleteRolePolicy", "DeleteStateMachine demo-dev-close"}, "0 added, 0 changed, 5 destroyed"},
 	} {
 		writeFiles(t, dir, map[string]string{"main.tf.json": `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},` + s.module + `
@@ -360,6 +364,9 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 			log, _ := got["loggingConfiguration"].(jsonMap)
 			if got["type"] != "EXPRESS" || log["level"] != "ERROR" || log["includeExecutionData"] == true {
 				t.Errorf("AWS is sent %v", got)
+			}
+			if trust := fake.roles["demo-dev-close"].Get("AssumeRolePolicyDocument"); !strings.Contains(trust, `"`+fakeMachineARN+`*"`) {
+				t.Errorf("the role trusts %s", trust)
 			}
 		}
 	}

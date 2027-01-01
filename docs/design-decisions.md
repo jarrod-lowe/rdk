@@ -4172,6 +4172,8 @@ policy knows where it is from (DD-31).
 - **A step that waits for an answer needs a time limit.** Without one AWS waits for a year.
 - **One alarm for each step function,** for jobs that failed or ran out of time. A job that someone stops is in neither number.
 - **An express step function logs its errors, without what a step got or gave,** as AWS keeps no history of its jobs. A standard one has no log.
+- **A standard step function's role can be used by that step function only. An express one's can be used by any of the same account and Region,** as AWS refuses each step of an express job if the role's trust has the name: what it gives as
+  `aws:SourceArn` then has no name in it (measured on 2027-01-01). Whoever makes a step function with that role still needs `iam:PassRole` for it, which a deploy role has for its own environment only.
 - **It can be deleted only with the tag `rdk:deletable`,** as AWS has no protection of its own.
 - **`EventsPolicy` has the permissions,** and `RolesVersion` is 40. It has 3,852 of 6,144 characters at the longest names, where it had 3,238. The apply role's own policies have 9,591 of 10,240, where they had 9,568, and the plan role's 4,868, where
   they had 4,683. They cover all three parts, so that nobody has to bootstrap for the next two. No role can read a job, its history or what it was given.

@@ -132,7 +132,7 @@ One failed or timed-out job in 5 minutes sets off the alarm. `policy/stepfunctio
 
 ## Permissions and privacy
 
-Each step function has a role, which may do what its connections allow and no more. Only that step function can use it (`aws:SourceArn`).
+Each step function has a role, which may do what its connections allow and no more. Only that step function can use it (`aws:SourceArn`). For an express one, any step function of the same account and Region can, as AWS does not give the name there (the live test found that).
 
 - **A standard job's history has every input and output,** for 90 days after it ends. AWS also sends the job's input and output to the account's default event bus. rdk cannot turn either off, so the README and the comments in new files say to pass IDs, and not content.
 - **rdk's deploy roles cannot read any of it.**
