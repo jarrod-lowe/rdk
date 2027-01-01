@@ -57,7 +57,7 @@ resource "aws_cloudcontrolapi_resource" "pool" {
   desired_state = jsonencode(merge({ for name in local.domain : "WebAuthnRelyingPartyID" => name }, {
     UserPoolName       = var.name
     UserPoolTier       = "ESSENTIALS"
-    UserPoolTags       = merge(data.aws_default_tags.this.tags, { Purpose = local.purpose }, local.project_tag)
+    UserPoolTags       = merge(data.aws_default_tags.this.tags, { Purpose = local.purpose }, local.project_tag, local.classification_tag)
     DeletionProtection = var.deletion_protection ? "ACTIVE" : "INACTIVE"
 
     # Neither of these two can be changed later.
@@ -121,9 +121,9 @@ resource "aws_acm_certificate" "login" {
   domain_name       = var.domain_name
   validation_method = "DNS"
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.no_data_tag)
 
   lifecycle {
     create_before_destroy = true

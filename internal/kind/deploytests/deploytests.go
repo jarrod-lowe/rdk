@@ -61,6 +61,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "Tests in Go that the pipeline runs against each environment after it has deployed it. If they fail in a development or stage environment, production is not deployed. " +
 			"`connections:` to an http-api, or an external-api, names the calls that they may make. For calls that take a login token, another to a user-pool names one of its test_logins. A call that is open to anyone needs no leave, and its test sends a request that nobody signed. rdk writes a file with working tests for each call to deploy-tests/<name>/, once, and it is yours from then on.",
 		Validate: validate,
+		Data:     schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the name of the tests' role from it, and it is the directory deploy-tests/<name>/ and the Terraform module label always.",
@@ -68,6 +69,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
 				Description: "What these tests check, at most 256 characters; feeds generated documentation.",
 				Example:     "Checks that the API answers after each deploy"},
+			schema.DataClassificationField(),
 		},
 	}
 }

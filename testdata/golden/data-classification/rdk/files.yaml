@@ -1,0 +1,4 @@
+kind: s3-bucket
+name: files
+description: Attachments
+data_classification: protected

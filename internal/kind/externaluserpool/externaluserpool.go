@@ -58,6 +58,7 @@ func (Kind) Schema() schema.Kind {
 		Name: Name,
 		Description: "A user pool of another project in the same AWS account, for this project's tests in a browser. `connections:` of a browser-tests to it name one of its test_logins, as for a user-pool. " +
 			"The other project has to name this one in the login's used_by_projects, and to publish the pool. A deployment stops if it does not publish the login.",
+		Data: schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name, which connections use. It is also the Terraform module label.",

@@ -29,6 +29,7 @@ locals {
 resource "aws_cloudwatch_log_group" "this" {
   name              = var.log_group_name
   retention_in_days = var.log_retention_days
+  tags              = local.classification_tag
 }
 
 # A policy document rather than an encoded literal: the data source checks the
@@ -53,6 +54,7 @@ resource "aws_iam_role" "this" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  tags                 = local.classification_tag
 }
 
 # This policy also allows logs:CreateLogGroup, on every group. The boundary does
@@ -114,6 +116,7 @@ resource "aws_lambda_function" "this" {
   function_name = var.name
   description   = var.description
   role          = aws_iam_role.this.arn
+  tags          = local.classification_tag
 
   runtime       = "provided.al2023"
   architectures = ["arm64"]
@@ -168,6 +171,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
     "The function ${var.name} crashed, ran out of time or returned an error to AWS${var.alarm.errors == 1 ? "" : ", ${var.alarm.errors} times or more"} in 5 minutes.",
     "See its log, ${var.log_group_name}.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/Lambda"
   metric_name = "Errors"

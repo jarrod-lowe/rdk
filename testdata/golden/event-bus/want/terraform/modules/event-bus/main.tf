@@ -27,5 +27,5 @@ resource "aws_eventbridgev2_event_bus" "this" {
 
   # EventBridge cannot protect a bus from being deleted. The apply role does: it may delete only a
   # bus with this tag. The provider puts the project's own tags beside it.
-  tags = var.deletion_protection ? {} : { "rdk:deletable" = "true" }
+  tags = merge(var.deletion_protection ? {} : { "rdk:deletable" = "true" }, local.classification_tag)
 }

@@ -23,13 +23,14 @@ locals {
 
   # Whoever takes the table's last event away takes the queues away too, so the apply role has to be let
   # delete them. It may delete only a queue with this tag.
-  relay_tags = { Purpose = "Events of the table ${var.name} that no bus has taken", "rdk:deletable" = "true" }
+  relay_tags = merge({ Purpose = "Events of the table ${var.name} that no bus has taken", "rdk:deletable" = "true" }, local.classification_tag)
 }
 
 resource "aws_cloudwatch_log_group" "relay" {
   count             = local.sends
   name              = var.relay_names.log_group
   retention_in_days = 30
+  tags              = local.classification_tag
 }
 
 data "aws_iam_policy_document" "relay_assume_role" {
@@ -49,6 +50,7 @@ resource "aws_iam_role" "relay" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current[0].partition}:iam::${data.aws_caller_identity.current[0].account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.relay_assume_role[0].json
+  tags                 = local.classification_tag
 }
 
 # All that the relay may do. It cannot read or write the table itself.
@@ -153,6 +155,7 @@ resource "aws_lambda_function" "relay" {
   function_name = var.relay_names.function
   description   = "rdk's own: sends the events of the table ${var.name} to event buses"
   role          = aws_iam_role.relay[0].arn
+  tags          = local.classification_tag
 
   runtime       = "provided.al2023"
   architectures = ["arm64"]
@@ -187,6 +190,7 @@ resource "aws_lambda_event_source_mapping" "stream" {
   event_source_arn  = aws_dynamodb_table.this.stream_arn
   function_name     = aws_lambda_function.relay[0].arn
   starting_position = "TRIM_HORIZON" # all that the stream has, so that no change is lost while this is made
+  tags              = local.classification_tag
 
   # A short wait makes the calls fewer and fuller.
   batch_size                         = 100
@@ -224,6 +228,7 @@ resource "aws_lambda_event_source_mapping" "waiting" {
   batch_size                         = 100
   maximum_batching_window_in_seconds = 1
   function_response_types            = ["ReportBatchItemFailures"]
+  tags                               = local.classification_tag
 
   scaling_config {
     maximum_concurrency = 5
@@ -247,6 +252,7 @@ resource "aws_cloudwatch_metric_alarm" "unsent" {
     "The relay's log, ${var.relay_names.log_group}, says why.",
     "Once that is fixed, send the events again from ${var.relay_names.unsent}, as rdk-managed/README.md says.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/SQS"
   metric_name = "ApproximateNumberOfMessagesVisible"
@@ -274,6 +280,7 @@ resource "aws_cloudwatch_metric_alarm" "waiting" {
     "For ${var.alarm.waiting_minutes} ${var.alarm.waiting_minutes == 1 ? "minute" : "minutes"}, events of the table ${var.name} have waited for the event bus to take them.",
     "The relay tries again by itself, and its log, ${var.relay_names.log_group}, says what the bus answers.",
   ])
+  tags = local.no_data_tag
 
   metric_query {
     id          = "waiting"
@@ -314,6 +321,7 @@ resource "aws_cloudwatch_metric_alarm" "behind" {
     "A change that it has not read after 24 hours gives no event, and is lost.",
     "See its log, ${var.relay_names.log_group}. If it only has too much to do, a filter for each event helps most.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/Lambda"
   metric_name = "IteratorAge"
@@ -339,6 +347,7 @@ resource "aws_cloudwatch_metric_alarm" "relay_errors" {
     "The relay of the table ${var.name} crashed or ran out of time${var.alarm.relay_errors == 1 ? "" : ", ${var.alarm.relay_errors} times or more"} in 5 minutes.",
     "AWS tries the same changes again, for up to 24 hours. See its log, ${var.relay_names.log_group}.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/Lambda"
   metric_name = "Errors"

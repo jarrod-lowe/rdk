@@ -100,6 +100,7 @@ func (Kind) Schema() schema.Kind {
 		Name:        "user-pool",
 		Description: "The people who can log in, and the apps that they log in to, as an Amazon Cognito user pool.",
 		Validate:    validate,
+		Data:        schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the pool's name in AWS and its login address from it, and it is the Terraform module label always. " +
@@ -108,6 +109,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "Who the pool is for. It is also the pool's Purpose tag, where a character that Cognito does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Everyone who can use the app"},
+			schema.DataClassificationField(),
 			{Name: scopesField, Type: schema.MapType, Required: true,
 				KeyPattern: `^[A-Za-z0-9][A-Za-z0-9._:-]*$`, KeyPatternHint: "letters, digits and . _ : - only, starting with a letter or a digit",
 				Description: "What a token can be for: a name for each, and what it allows. In a token the name is <project>/<scope>, such as demo/api, the same in every environment. At least one.",

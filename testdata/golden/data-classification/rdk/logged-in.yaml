@@ -1,0 +1,7 @@
+kind: browser-tests
+name: logged-in
+description: Checks what the web app shows to someone who logs in
+data_classification: internal
+connections:
+  site: [{}]
+  people: [{ test_login: browser }]

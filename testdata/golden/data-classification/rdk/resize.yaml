@@ -1,0 +1,6 @@
+kind: lambda
+name: resize
+description: Makes small pictures
+data_classification: protected
+input: { type: ResizeRequest }
+output: { type: ResizeResult }

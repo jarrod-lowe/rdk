@@ -44,6 +44,8 @@ const (
 	buildOut = "build"
 	// versionsFile is the file of the build program that a template makes.
 	versionsFile = "versions.go"
+	// classificationFile is the file of the runtime that is only for projects with data classifications.
+	classificationFile = "classification.go"
 	// handlerAlias is how main.go refers to the user's handler package.
 	handlerAlias = "userhandler"
 	// callerAlias is how it refers to the package of the kind that calls the function.
@@ -64,6 +66,8 @@ type codeData struct {
 	// guarantees the result is a valid package name and not a keyword.
 	Package string
 	In, Out typeData
+	// Classification is that of the function's data, or empty in a project with none.
+	Classification string
 	// Imports are the import specs after the standard-library group, sorted.
 	Imports []string
 }
@@ -106,7 +110,7 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	in, _ := attrs["input"].(schema.TypeRef)
 	output, _ := attrs["output"].(schema.TypeRef)
 
-	d := codeData{ModulePath: ctx.ModulePath, Name: name, Package: strings.ReplaceAll(name, "-", "")}
+	d := codeData{ModulePath: ctx.ModulePath, Name: name, Package: strings.ReplaceAll(name, "-", ""), Classification: ctx.Classification}
 	// The one package that AWS's types of the input and output are in, or "" if they have none.
 	var awsImport string
 	var err error
@@ -137,7 +141,11 @@ func (Kind) Generate(attrs map[string]any, ctx emit.Context, out emit.Emitter) e
 	handler := d
 	handler.Imports = sorted(base)
 
-	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir); err != nil {
+	var except []string
+	if ctx.Classification == "" {
+		except = append(except, classificationFile)
+	}
+	if err := emitSource(out, runtimeFS, runtimeDir, runtimeDir, except...); err != nil {
 		return err
 	}
 	if err := ShareBuild(ctx, out); err != nil {

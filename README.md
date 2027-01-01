@@ -3130,6 +3130,102 @@ such as `notes-test-push-key`:
 
 Then run the deployment again.
 
+## Classify your data
+
+You can say which sort of data each thing handles, and rdk sees to it that nothing is left out. **The goal
+is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
+rdk believes what your definitions say. It does not look at the data, or at what your code does with it.
+And so far it does not compare what a thing sends with who gets it.
+
+First name your classifications, as you like, in a file such as `our-data.yaml`:
+
+```yaml
+kind: policy/data-classification
+name: our-data
+description: The data that this project handles
+classifications:
+  public:
+    description: Anyone may see it
+  internal:
+    description: IDs and counts that identify nobody
+  protected:
+    description: Notes, addresses and logins
+```
+
+Then give one to each thing that handles data. It says what that thing is prepared to handle. In
+`diary.yaml`:
+
+```yaml
+kind: s3-bucket
+name: diary
+description: What people write each day
+data_classification: protected
+```
+
+`rdk apply` refuses a definition that handles data and has no `data_classification`, and a name
+that no policy has. Buckets, tables, functions, step functions, queues, APIs, websites and everything else that holds
+or passes on data has the field, tests and your own Terraform too. A schedule, an alarm or a zone of
+names has none, as it handles no data. `rdk explain our-data` lists what has which.
+
+**What rdk makes in AWS gets the tag `rdk:classification`,** so you can find and count it there. The
+log and the role of a function have the function's. What handles no data has `rdk:none`,
+such as an alarm, and so does what has no classification. In X-Ray,
+you find a function's traces with `annotation.rdk_classification = "protected"`. Three sorts of code are in no
+trace that says so: a function that gets a table's events, a step function itself, and rdk's own functions for
+those events and for the numbers of CDNs. The stage of an API and a
+single schedule have no tags, and what takes events from a bus to a queue has only the project's own. Tag your own Terraform yourself: rdk cannot look into it.
+
+Without a policy of this kind, nothing changes, and rdk says nothing.
+
+### Begin with a project that exists
+
+You need not classify everything at once. A policy can make the finding `not_classified` an `error`, which it is
+by itself, a `warning`, or nothing at all with `ignore`. It can do so for the whole project, for one kind, and for
+one definition, which needs a reason. The narrowest of them counts. In `our-levels.yaml`:
+
+```yaml
+kind: policy/data-classification
+name: our-levels
+description: How strict this project is about its data
+findings:
+  not_classified: warning
+findings_by_kind:
+  dynamodb-table: { not_classified: error }
+exceptions:
+  - resource: scratch
+    finding: not_classified
+    level: ignore
+    reason: Only made-up data, for trying things out
+```
+
+An exception that is no longer needed is an error, so none is left behind. The generated README lists
+the exceptions with their reasons, each level that is less strict than rdk's own, and what still has no
+classification.
+
+### Share them between repositories
+
+[Shared policies](#share-policies-between-repositories) can have classifications and levels too. Your definitions name a shared
+classification like one of your own.
+
+- **A name can be defined only once,** in your policies and all the sources. A second one is an error that names both files.
+- **The narrowest level counts, whoever set it.** For the same scope, which is the whole project or the same kind, your
+  own comes before a shared one. So a shared level for `cdn` holds even if yours for the whole project says something
+  else. To replace it, set yours for `cdn`.
+- **Two sources that set the same level are an error,** unless your own policy sets it.
+- **A source cannot have `exceptions`,** as each names one resource. Keep them in a policy of your own.
+- **A source with classifications makes everything that handles data need one.** So the first version that has any is
+  a big change for each project that takes it. Levels alone do nothing in a project that has no classifications.
+
+The generated README and `rdk explain` say which are shared, and which shared levels yours are in place of.
+`rdk explain house-rules` lists all from that source.
+
+### What changes in AWS
+
+The first deployment after you add classifications changes the tags of everything, once, and the code
+of every function. Nothing is made again. The plan can show the policies and trust of a few roles as "known after
+apply", as it also does when a classification changes: those of a queue that gets events, of a table that sends some,
+of a schedule and of the numbers of CDNs. They name something whose tags change, and come out as they were.
+
 ## Know when something goes wrong
 
 rdk makes alarms for every function, API, queue, schedule, step function, CDN, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
