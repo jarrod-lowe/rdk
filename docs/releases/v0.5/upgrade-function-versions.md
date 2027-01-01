@@ -4,7 +4,7 @@
 
   **Two things can need your hands:**
 
-  - **Custom Terraform that makes its own `aws_lambda_permission`.** The output `function_arn` now ends in `:live`. Give the permission the two parts separately, or Terraform replaces it in every deployment: `function_name = trimsuffix(var.save_note.function_arn, ":live")` and `qualifier = "live"`. The same goes for anything else there that needs the ARN of the function itself. If the module connects to the function with `profile: invoke`, rdk makes the permission, and there is nothing to do.
+  - **Custom Terraform that makes its own `aws_lambda_permission`.** The output `function_arn` now ends in `:live`. Keep your permission, with `function_name = trimsuffix(var.save_note.function_arn, ":live")`, and add a second one that has that and `qualifier = "live"`. With only one of them, calls are refused: for some seconds in the upgrade, or from then on. Anything else there that needs the ARN of the function itself has to take `:live` off in the same way. If the module connects to the function with `profile: invoke`, rdk makes the permission, and there is nothing to do.
   - **Other projects that use a `function_arn` that you publish.** It changes too. Deploy this project first, and then those.
 
   To stop a queue by hand, look for its trigger at the alias `live` in the Lambda console. The commands in the README no longer name the function.

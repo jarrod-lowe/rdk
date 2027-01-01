@@ -265,6 +265,9 @@ function_name = trimsuffix(var.save_note.function_arn, ":live")
 qualifier     = "live"
 ```
 
+In a project from before functions had versions, keep the permission that is there, with only `function_name` changed as above, and add a second one
+with `qualifier`. What calls the function can go on using the old address for some seconds.
+
 ## Sizes and defaults
 
 A function can ask for its memory by the name of a size, such as `size_policy: large`, and
