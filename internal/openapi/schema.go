@@ -47,6 +47,9 @@ type Schema struct {
 	// them. OpenAPI 3.0's own forms are converted.
 	Keywords map[string]any
 
+	// Const says that the one value of Enum is a const. Code can then fill it in.
+	Const bool
+
 	// Default is the value, in JSON, that a value has if it is not there, or "".
 	Default string
 	// Example is the first example of the value, in JSON, or "". Nothing checks that it fits.
@@ -131,7 +134,11 @@ var known = map[string][]Type{
 func (r *reader) schema(n *node) *Schema {
 	if r.budget--; r.budget < 0 {
 		if !r.spent {
-			r.report(n, RuleUnsupported, fmt.Sprintf("the calls use more than %d schemas, with those that each $ref stands for", maxSchemas), "split the API into several documents")
+			who, hint := "the calls use", "split the API into several documents"
+			if r.files != nil {
+				who, hint = "the files have", "write less in $defs, and more in files of their own"
+			}
+			r.report(n, RuleUnsupported, fmt.Sprintf("%s more than %d schemas, with those that each $ref stands for", who, maxSchemas), hint)
 		}
 		r.spent = true
 		return nil
@@ -161,13 +168,16 @@ func (r *reader) schema(n *node) *Schema {
 		if item.key == "nullable" && r.v31 {
 			follow = false
 		}
-		if follow || notes[item.key] || strings.HasPrefix(item.key, "x-") {
+		if follow || notes[item.key] || strings.HasPrefix(item.key, "x-") || item.key == versionKey && r.isFile(n) {
 			continue
 		}
 		if (item.key == "readOnly" || item.key == "writeOnly" || item.key == "nullable") && item.is(boolNode) && !item.truth {
 			continue // it says what is so without it
 		}
 		hint := instead[item.key]
+		if in := insteadInFile[item.key]; in != "" && r.files != nil {
+			hint = in
+		}
 		if hint == "" {
 			hint = "correct the name, or remove it"
 		}
@@ -216,24 +226,42 @@ func (r *reader) schemaRef(n, ref *node) *Schema {
 	if !found {
 		return nil // walk has reported it
 	}
-	if parent := r.root.get("components").get("schemas"); parent != nil && target.parent == parent {
-		name := target.key
-		if _, begun := r.schemas[name]; !begun {
-			if !componentName.MatchString(name) {
-				r.reportOnce(target, RuleStructure, fmt.Sprintf("the name %q is not allowed here", name), "use letters, digits, dots, dashes and underscores")
-			}
-			r.schemas[name] = nil // so that a schema that contains itself ends here
-			r.schemas[name] = r.schema(target)
-		}
+	if name, named := r.nameOf(target); named {
+		r.readNamed(name, target)
 		return &Schema{Ref: name, Description: n.textOf("description"), At: place(n)}
 	}
 	if slices.Contains(r.inside, target) {
-		r.reportOnce(target, RuleUnsupported, "the schema contains itself, and has no name", "move it to components.schemas")
+		hint := "move it to components.schemas"
+		if r.files != nil {
+			hint = "give it a file of its own"
+		}
+		r.reportOnce(target, RuleUnsupported, "the schema contains itself, and has no name", hint)
 		return nil
 	}
 	r.inside = append(r.inside, target)
 	defer func() { r.inside = r.inside[:len(r.inside)-1] }()
 	return r.schema(target)
+}
+
+// nameOf is the name of a schema that has one: in components.schemas, or as a file.
+func (r *reader) nameOf(n *node) (string, bool) {
+	if r.isFile(n) {
+		return schemaName(n.file), true
+	}
+	parent := r.root.get("components").get("schemas")
+	return n.key, parent != nil && n.parent == parent
+}
+
+// readNamed reads a schema that has a name, once.
+func (r *reader) readNamed(name string, n *node) {
+	if _, begun := r.schemas[name]; begun {
+		return
+	}
+	if !componentName.MatchString(name) {
+		r.reportOnce(n, RuleStructure, fmt.Sprintf("the name %q is not allowed here", name), "use letters, digits, dots, dashes and underscores")
+	}
+	r.schemas[name] = nil // so that a schema that contains itself ends here
+	r.schemas[name] = r.schema(n)
 }
 
 var componentName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -242,12 +270,16 @@ var componentName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 func (r *reader) checkRefCycles() {
 	schemas := r.root.get("components").get("schemas")
 	for name, s := range r.schemas {
+		at := schemas.get(name)
+		if r.files != nil {
+			at = r.files[name]
+		}
 		for range len(r.schemas) + 1 {
 			if s == nil || s.Ref == "" {
 				break
 			}
 			if s.Ref == name {
-				r.report(schemas.get(name), RuleReference, "this $ref leads back to itself", "write the schema out")
+				r.report(at, RuleReference, "this $ref leads back to itself", "write the schema out")
 				break
 			}
 			s = r.schemas[s.Ref]
@@ -370,7 +402,11 @@ func (r *reader) composed(n *node, key string, s *Schema) *Schema {
 		}
 		return wrap(inner, s, nullable)
 	}
-	return refuse(list, "rdk makes no type for a choice between schemas", "use a call for each kind, or one object with a field for each. A choice of fixed values, each with const, is allowed, and so is a schema or null")
+	each := "a call"
+	if r.files != nil {
+		each = "a schema"
+	}
+	return refuse(list, "rdk makes no type for a choice between schemas", "use "+each+" for each kind, or one object with a field for each. A choice of fixed values, each with const, is allowed, and so is a schema or null")
 }
 
 // wrap is inner with what the schema around it says.
@@ -670,6 +706,7 @@ func (r *reader) simple(n *node, s *Schema) *Schema {
 		if list != nil {
 			return refuse(c, "the schema has both const and enum", "keep one")
 		}
+		s.Const = true
 		list = &node{kind: listNode, parent: c.parent, key: c.key, line: c.line, items: []*node{c}}
 	}
 	if list == nil {
