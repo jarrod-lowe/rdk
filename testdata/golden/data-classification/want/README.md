@@ -137,6 +137,11 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - log group: `/demo/dev/ask`
   - alarm for errors: `demo-dev-ask-errors`
 
+### best-first
+
+- dev
+  - inference profile: `demo-dev-best-first`
+
 ### core
 
 - dev
@@ -345,17 +350,25 @@ value in a definition comes before a default.
 
 **The goal is to stop people from leaking data by accident. It is not a guarantee against a determined bad actor.**
 rdk believes what the definitions say. It does not look at the data, or at what code does with it. It compares the two
-ends of each connection and of each call of an API, and reports data that would go where it may not be. It cannot check:
+ends of each connection and of each call of an API, and reports data that would go where it may not be. It also looks at
+the Regions, the versions of TLS and the logs of each definition. It cannot check:
 
 - What your own Terraform does inside, with the values that it takes with `ref` too, and what hooks do.
 - What a function sends to the internet.
-- What another project does with what it reads here.
+- What another project does with what it reads here, or with what is sent to its API.
+- The login pages of a user pool. They go through CloudFront, all over the world. AWS sets the versions of TLS at its
+  own address for them, and does not say which is the oldest.
+- The email of a user pool, which AWS can send through other Regions. A pool in Melbourne sends it through Sydney and
+  Singapore.
+- Whether code asks AWS for an address without TLS. AWS's own libraries use TLS unless they are told not to.
+
+Traces are kept for 30 days, and nobody can change that. `maximum_log_retention_days` is about logs only.
 
 People who log in to see their own data are no connection either. The classifications are:
 
-- `internal`: IDs, counts and settings that identify nobody (can become `protected`)
-- `protected`: Mail, addresses and logins
-- `public`: Anyone may see it (can become `internal`, and may be public)
+- `internal`: IDs, counts and settings that identify nobody (anywhere; can become `protected`; TLS 1.2 or newer)
+- `protected`: Mail, addresses and logins (only in `ap-southeast-2` and `ap-southeast-4`; encrypted with at least `aws-key`; TLS 1.2 or newer; logs for 30 days at most)
+- `public`: Anyone may see it (anywhere; can become `internal`; may be public; TLS 1.2 or newer)
 
 Everything that rdk makes from the definitions, and that AWS can tag, has the tag `rdk:classification`:
 
@@ -365,34 +378,46 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
 - A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
   `annotation.rdk_classification = "internal"`, for example.
 
-What each definition says that it is prepared to handle:
+What each definition says that it is prepared to handle, and where that is:
 
-- `api` (lambda): `protected`
-- `ask` (lambda): `protected`
-- `core` (http-api): `protected`
-- `events` (event-bus): `internal`
-- `exporter` (terraform): `internal`
-- `files` (s3-bucket): `protected`
-- `jobs` (queue): `internal`
-- `live` (live-updates): `internal`
-- `logged-in` (browser-tests): `internal`
-- `mailer` (external-api): `protected`
-- `may-listen` (lambda): `protected`
-- `people` (user-pool): `protected`
-- `resize` (lambda): `protected`
-- `search` (vector-bucket): `protected`
-- `site` (cdn): `public`
-- `site-files` (s3-bucket): `public`
-- `smoke` (deploy-tests): `internal`
-- `threads` (dynamodb-table): `protected`
-- `tidy` (lambda): `internal`
-- `web-key` (secret): `internal`
-- `worker` (lambda): `protected`
+- `api` (lambda): `protected`, in the environment's Region
+- `ask` (lambda): `protected`, in the environment's Region
+- `best-first` (ai-model): `protected`, in `us-west-2`
+- `core` (http-api): `protected`, in the environment's Region
+- `events` (event-bus): `internal`, in the environment's Region
+- `exporter` (terraform): `internal`, in the environment's Region, and wherever else its own Terraform says
+- `files` (s3-bucket): `protected`, in the environment's Region
+- `jobs` (queue): `internal`, in the environment's Region
+- `live` (live-updates): `internal`, in the environment's Region
+- `logged-in` (browser-tests): `internal`, its data goes to GitHub's machines, which can be anywhere
+- `mailer` (external-api): `protected`, in the environment's Region
+- `may-listen` (lambda): `protected`, in the environment's Region
+- `people` (user-pool): `protected`, in the environment's Region
+- `resize` (lambda): `protected`, in the environment's Region
+- `search` (vector-bucket): `protected`, in the environment's Region
+- `site` (cdn): `public`, its data is kept all over the world, as CloudFront has copies near its visitors
+- `site-files` (s3-bucket): `public`, in the environment's Region
+- `smoke` (deploy-tests): `internal`, its data goes to GitHub's machines, which can be anywhere
+- `threads` (dynamodb-table): `protected`, in the environment's Region
+- `tidy` (lambda): `internal`, in the environment's Region
+- `web-key` (secret): `internal`, in the environment's Region
+- `worker` (lambda): `protected`, in the environment's Region
 
 These handle data too, and have no classification:
 
-- `haiku` (ai-model)
-- `scratch` (s3-bucket)
+- `haiku` (ai-model): in the environment's Region, and in others that AWS chooses
+- `scratch` (s3-bucket): in the environment's Region
+
+These functions may call AWS only in the Regions of their classification, in those that an exception accepts, and in
+their own. Their role denies the rest, also where code asks for it by mistake. It lets a few services through, wherever
+they are: the models that a function connects to, which are checked by themselves, and AWS's global services, which count
+as `us-east-1` and are no place for data. Calls to the open internet are not stopped.
+
+- `api`: `ap-southeast-2` and `ap-southeast-4`
+- `ask`: `ap-southeast-2` and `ap-southeast-4`
+- `may-listen`: `ap-southeast-2` and `ap-southeast-4`
+- `resize`: `ap-southeast-2` and `ap-southeast-4`
+- `worker`: `ap-southeast-2` and `ap-southeast-4`
 
 What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:
 
@@ -408,6 +433,7 @@ This project is less strict here than rdk is by itself:
 
 Exceptions, each for one definition:
 
+- `best-first`, `outside_regions` is only a warning for `us-west-2`. Reason: Sydney has no such model, and AWS keeps nothing of what it gets
 - `scratch`, `not_classified` is ignored. Reason: Only made-up data, for trying \*new\* things out
 
 ## Alarms
@@ -1143,6 +1169,13 @@ replace, so run it after an apply that failed too:
 Each is a Bedrock inference profile. A function can use only the models that it
 connects to. A cross-Region profile of AWS's runs each call in one of several Regions, which AWS chooses.
 
+### best-first model
+
+- Description: Puts the best answer first
+- Model: `amazon.rerank-v1:0`
+- Region: `us-west-2`
+- Connected from: `worker`
+
 ### haiku model
 
 - Description: Writes short summaries
@@ -1520,6 +1553,12 @@ invocation, and never those of its role, which can do all of the above:
   - Allows, as every limit here does, the use of: haiku
   - `${user}` is the claim `sub` of the login token, which the API has checked
 
+### best-first (ai-model)
+
+Connected from:
+
+- worker (lambda)
+
 ### core (http-api)
 
 Connects to:
@@ -1688,6 +1727,11 @@ Connected from:
 - api (lambda)
 
 ### worker (lambda)
+
+Connects to:
+
+- best-first (ai-model)
+  - Receives: `BEST_FIRST_PROFILE_ARN`, `BEST_FIRST_REGION`
 
 Connected from:
 

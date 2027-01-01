@@ -8,3 +8,8 @@ exceptions:
     finding: not_classified
     level: ignore
     reason: Only made-up data, for trying *new* things out
+  - resource: best-first
+    finding: outside_regions
+    level: warning
+    accepted_regions: [us-west-2]
+    reason: Sydney has no such model, and AWS keeps nothing of what it gets

@@ -1,0 +1,7 @@
+# The model is in another Region, which has an exception.
+kind: ai-model
+name: best-first
+description: Puts the best answer first
+data_classification: protected
+model: amazon.rerank-v1:0
+region: us-west-2

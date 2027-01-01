@@ -194,7 +194,7 @@ func subscribersOf(t *testing.T, queues map[string][]string, classification stri
 	classified := ""
 	if classification != "" {
 		classified = "data_classification: " + classification + "\n"
-		files["rdk/data.yaml"] = "kind: policy/data-classification\nname: data\ndescription: d\nclassifications: { " + classification + ": { description: d } }\n"
+		files["rdk/data.yaml"] = "kind: policy/data-classification\nname: data\ndescription: d\nclassifications: { " + classification + ": { description: d, regions: anywhere } }\n"
 		files["rdk/events.yaml"] += classified
 	}
 	sends := "kind: dynamodb-table\nname: orders\ndescription: d\n" + classified + "connections:\n  events:\n"
