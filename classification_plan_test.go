@@ -215,7 +215,7 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 	}
 	// And each function of data that may be only in some Regions has the limit, as rdk counts its size.
 	limit := jsonOf(t, lambda.RegionsPolicy(schema.RegionRule{Allowed: []string{"ap-southeast-2", "ap-southeast-4"}}, "ap-southeast-2"))
-	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "may-listen": limit, "resize": limit, "worker": limit}, limited); diff != "" {
+	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "count": limit, "may-listen": limit, "resize": limit, "worker": limit}, limited); diff != "" {
 		t.Errorf("the limits on Regions (-want +got):\n%s", diff)
 	}
 
