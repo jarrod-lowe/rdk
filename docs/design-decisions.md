@@ -4479,3 +4479,29 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 - **The copies of a shared policy are committed,** with the account number if there is one.
 - **rdk does not check that the topic is there.** The pipeline warns if it is not, where it may look.
 - **A topic in a central account has to let CloudWatch in every account send to it.** A new account is something for its owner to add.
+
+---
+
+## DD-87 — A pull request says that production will be refused
+
+**Decision (the user's, 2027-01-02).** The plan of a pull request asks GitHub who approves each production environment, and its comment says at the top if a deployment would be refused. Whether that is a warning or fails the pull request is a policy's to say.
+It also says if GitHub has other people than the deployment file. Before, only the deployment looked, after `dev` and `stage` had been deployed.
+
+- **The same script looks in both places,** `check-reviewers.sh` with `plan` or `apply`. The check before a deployment to production is as it was, and no policy changes it.
+- **`policy/pull-request` has `missing_reviewers` and `different_reviewers`,** each `warn` or `fail`. The default policy has `warn` for both: only an administrator can put it right, and a failure also stops changes that are only for `dev`. The values are by type of
+  environment, as in every policy, so they can be shared and give way in the same way (DD-79). A value for `dev` or `stage` is refused, as it would do nothing.
+- **It is a kind in itself, and about no kind of resource,** as `policy/alarms` is. What it says goes to the pipeline's `environments.json`.
+- **It looks before the job signs in to AWS,** so the comment has it even if the plan fails. With `fail`, the plan is still made and shown, and the last step fails the job.
+- **If it cannot look, or cannot read the answer, it says that, and never that all is well.** That is always a warning, so that a fault at GitHub does not stop every merge.
+- **The names that it shows have only the characters of a name.** With any other, rdk says that it cannot read the answer.
+- **The plan job can read more of GitHub: `actions: read`.** GitHub asks for it in a private repository. With it the job can also read the repository's runs, logs and artifacts, and change none.
+- **No role changes,** and `RolesVersion` stays.
+
+**Not chosen.** A job of its own, which would not need the plan job to have the permission: what it found would be in a comment of its own, apart from the plan for production. A check in `rdk apply`, as it asks no network for anything.
+
+**Residual risk / still open.**
+
+- **Not tried on GitHub yet:** the job's token in a pull request's run. That a team is a reviewer is from GitHub's description of its API.
+- **Pull requests from forks and Dependabot have no plan,** so they say nothing of this.
+- **GitHub's settings can change after the check.** Only the one before the deployment sees that.
+- **The comment stays as it was until the job runs again,** as GitHub starts no run when an environment changes.

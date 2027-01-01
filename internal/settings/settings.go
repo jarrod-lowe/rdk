@@ -1042,6 +1042,9 @@ func forAllIn(policyKind string) []string {
 	if policyKind == policy.Alarms {
 		return []string{policy.SendField().Name}
 	}
+	if policyKind == policy.PullRequest {
+		return []string{policy.MissingReviewers, policy.DifferentReviewers}
+	}
 	var out []string
 	if k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
 		for _, f := range k.Schema().ForAll {
