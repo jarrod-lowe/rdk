@@ -43,6 +43,9 @@ func planOf(t *testing.T, tf, work string) []planned {
 			w.Header().Set("Content-Type", "text/xml")
 			fmt.Fprintf(w, `<DescribeTypeResponse xmlns="http://cloudformation.amazonaws.com/doc/2010-05-15/"><DescribeTypeResult><Schema>%s</Schema></DescribeTypeResult></DescribeTypeResponse>`,
 				strings.ReplaceAll(fmt.Sprintf(anyType, "AWS::Any::X"), `"`, "&quot;"))
+		case strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".ValidateStateMachineDefinition"):
+			w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+			fmt.Fprint(w, `{"result": "OK", "diagnostics": []}`)
 		case strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".GetParametersByPath"): // the one API of another project
 			fmt.Fprint(w, `{"Parameters": [{"Name": "/published/dev/acme-mailer/letters/arn", "Type": "String", "Value": "arn:aws:execute-api:ap-southeast-2:123456789012:a1b2c3d4e5"},
 {"Name": "/published/dev/acme-mailer/letters/url", "Type": "String", "Value": "https://a1b2c3d4e5.execute-api.ap-southeast-2.amazonaws.com"}]}`)
