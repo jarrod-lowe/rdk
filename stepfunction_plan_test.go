@@ -180,16 +180,16 @@ var stepFunctionModuleTests = map[string]string{
 	"connections.tftest.hcl": stepFunctionTest(`
     function_arns     = {}
     retries           = { direct_steps = { first_wait_seconds = 5 } }
-    connection_values = { "notes/table_name" = "demo-dev-notes", "core/url" = "https://abc.execute-api.cn-north-1.amazonaws.com.cn", "news/topic" = "a \"quoted\" \\ topic" }
+    connection_values = { "notes/table_name" = "demo-dev-notes", "core/url" = "https://abc.execute-api.cn-north-1.amazonaws.com.cn", "news/topic" = "a \"quoted\" \\ topic", "odd/value" = "@rdk-value@notes/table_name@ @rdk-project@ @rdk-" }
     policy_statements = [{ effect = "Allow", actions = ["dynamodb:PutItem"], resources = ["arn:table"], conditions = [{ test = "Null", variable = "dynamodb:LeadingKeys", values = ["false"] }] }]
-    extra_permissions = "{\"Resource\":\"arn:@rdk-partition@:sns:::@rdk-project@-dev-x\"}"
+    extra_permissions = "{\"Resource\":\"arn:@rdk-partition@:sns:::@rdk-project@-dev-x\",\"Like\":\"*@rdk-value@@project@\"}"
     access_policies   = { news = "{\"Statement\":[]}" }
     definition = {
       StartAt = "Put"
       States = {
         Put  = { Type = "Task", Resource = "arn:@rdk-partition@:states:::dynamodb:putItem", Arguments = { TableName = "@rdk-value@notes/table_name@", Item = { "a@b" = "x" } }, Next = "Call" }
         Call = { Type = "Task", Resource = "b", Arguments = { ApiEndpoint = "@rdk-host@core/url@" }, Retry = [{ ErrorEquals = ["x"], MaxAttempts = 0 }, "@rdk-retry@direct_steps@"], Next = "Tell" }
-        Tell = { Type = "Task", Resource = "c", Arguments = { TopicArn = "@rdk-value@news/topic@", Message = "to @rdk-value@news/topic@ and @rdk-value@notes/table_name@.", From = "@rdk-project@ in @rdk-partition@" }, End = true }
+        Tell = { Type = "Task", Resource = "c", Arguments = { TopicArn = "@rdk-value@news/topic@", Message = "to @rdk-value@news/topic@ and @rdk-value@notes/table_name@.", From = "@rdk-project@ in @rdk-partition@", Odd = "@rdk-value@odd/value@", "@rdk-value@@key" = "team@rdk-value@@example.com @rdk-value@@project@ @rdk-value@@retry@x@ @rdk-value@@value@notes/table_name@" }, End = true }
       }
     }`, `
   assert {
@@ -205,8 +205,8 @@ var stepFunctionModuleTests = map[string]string{
     error_message = "a step that calls no function does not have the policy's waits after its own entries"
   }
   assert {
-    condition     = `+states+`.Tell.Arguments == { TopicArn = "a \"quoted\" \\ topic", Message = "to a \"quoted\" \\ topic and demo-dev-notes.", From = "demo in aws-cn" }
-    error_message = "a value in a longer text, or one with signs, is not right"
+    condition     = `+states+`.Tell.Arguments == { TopicArn = "a \"quoted\" \\ topic", Message = "to a \"quoted\" \\ topic and demo-dev-notes.", From = "demo in aws-cn", Odd = "@rdk-value@notes/table_name@ @rdk-project@ @rdk-", "@rdk-key" = "team@rdk-example.com @rdk-project@ @rdk-retry@x@ @rdk-value@notes/table_name@" }
+    error_message = "a value in a longer text, or one with signs, is not right, or something is put in the place of the author's own text"
   }
   assert {
     condition     = one(aws_iam_role_policy.steps).name == "steps-demo-dev-close" && one(data.aws_iam_policy_document.steps.statement).actions == toset(["dynamodb:PutItem"]) && one(one(data.aws_iam_policy_document.steps.statement).condition).variable == "dynamodb:LeadingKeys"
@@ -217,7 +217,7 @@ var stepFunctionModuleTests = map[string]string{
     error_message = "the role does not have the module's policy"
   }
   assert {
-    condition     = one(aws_iam_role_policy.extra).name == "extra-demo-dev-close" && one(aws_iam_role_policy.extra).policy == "{\"Resource\":\"arn:aws-cn:sns:::demo-dev-x\"}"
+    condition     = one(aws_iam_role_policy.extra).name == "extra-demo-dev-close" && one(aws_iam_role_policy.extra).policy == "{\"Resource\":\"arn:aws-cn:sns:::demo-dev-x\",\"Like\":\"*@rdk-project@\"}"
     error_message = "the role does not have the extra permissions, for this partition and project"
   }
 `),

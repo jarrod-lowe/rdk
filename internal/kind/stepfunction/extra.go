@@ -72,10 +72,13 @@ func extraPolicy(attrs map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text, err := perm.Terraform(policy, "", projectText)
+	// No YAML file can have noText, so what the author wrote is known from the mark.
+	const noText = "\x00"
+	text, err := perm.Terraform(policy, "", noText)
 	if err != nil {
 		return "", err
 	}
+	text = strings.ReplaceAll(strings.ReplaceAll(text, markStart, ownText), noText, projectText)
 	// The root module has the partition only where there is a module of the user's.
 	return "${" + strings.ReplaceAll(text, "${data.aws_partition.current.partition}", partitionText) + "}", nil
 }

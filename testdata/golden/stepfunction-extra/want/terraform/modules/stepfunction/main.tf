@@ -77,7 +77,9 @@ locals {
 
   # A step that uses a table, a queue or another thing has "@rdk-value@<which>@" in a text where a value of that
   # goes, and "@rdk-host@<which>@" for the host in an address. The ends of jsonencode's texts are quotes.
+  # Where the author's own text has "@rdk-", rdk writes "@rdk-value@@". Nothing in what is put in is replaced again.
   values = merge(
+    { "value@" = "@rdk-" },
     { for name, v in var.connection_values : "value@${name}" => v },
     { for name, v in var.connection_values : "host@${name}" => replace(v, "/^https://([^/]*).*$/", "$1") },
   )
@@ -185,7 +187,7 @@ resource "aws_iam_role_policy" "extra" {
   count  = var.extra_permissions == "" ? 0 : 1
   name   = "extra-${var.name}"
   role   = aws_iam_role.this.name
-  policy = replace(replace(var.extra_permissions, "@rdk-partition@", data.aws_partition.current.partition), "@rdk-project@", var.project)
+  policy = replace(replace(replace(var.extra_permissions, "@rdk-partition@", data.aws_partition.current.partition), "@rdk-project@", var.project), "@rdk-value@@", "@rdk-")
 }
 
 # Only for express: AWS keeps no history of those jobs, so nothing else would say which step failed. That of

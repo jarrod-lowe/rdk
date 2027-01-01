@@ -346,6 +346,31 @@ func TestStepsThatUseWhatRdkDoesNotManage(t *testing.T) {
 	}
 }
 
+// The module puts something in the place of rdk's own marks, which start with "@rdk-". Where the author's text has that,
+// rdk writes a mark for which the module puts it back: see the module's main.tf.
+func TestStepsWithTextThatLooksLikeAMark(t *testing.T) {
+	m := rawRepo(t, "", outsideFiles(map[string]string{
+		"workflows/outside.yaml": strings.Replace(outsideText, `Message: "`, `"@rdk-key": "@rdk-project@"
+      Message: "team@rdk-example.com `, 1),
+		"rdk/outside.yaml": outsideYAML + "    Condition: { StringLike: { \"aws:userid\": \"*@rdk-project@${project}\" } }\n",
+	}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	got := moduleInputs(t, m.ReadFile, "outside")
+	step := got["definition"].(map[string]any)["States"].(map[string]any)["Tell"].(map[string]any)
+	tell := step["Arguments"].(map[string]any)
+	if retry := step["Retry"].([]any); retry[len(retry)-1] != "@rdk-retry@direct_steps@" {
+		t.Errorf("rdk's own mark is not as it was: %v", retry)
+	}
+	if tell["@rdk-value@@key"] != "@rdk-value@@project@" || tell["Message"] != "team@rdk-value@@example.com @rdk-project@ in ${var.environment.name}: $${else} {% $x %}" {
+		t.Errorf("%v", tell)
+	}
+	if policy, _ := got["extra_permissions"].(string); !strings.Contains(policy, `"*@rdk-value@@project@@rdk-project@"`) {
+		t.Error(policy)
+	}
+}
+
 func TestMistakesWithExtraPermissions(t *testing.T) {
 	replaced := func(file, text, old, now string) map[string]string {
 		if !strings.Contains(text, old) {

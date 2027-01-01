@@ -399,6 +399,13 @@ func covers(resource, ending string) bool {
 	return regexp.MustCompile(pattern).MatchString(ending)
 }
 
+const (
+	// markStart starts each mark for which the module puts something else. Where the author's own text has it, rdk
+	// writes ownText, which is the value with no name: for that the module puts markStart.
+	markStart = "@rdk-"
+	ownText   = "@rdk-value@@"
+)
+
 // What the module puts in the place of these is in its main.tf.
 func valueText(target, value string) string {
 	return "@rdk-value@" + (Kind{}).DeliveredKey(target, value) + "@"

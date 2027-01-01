@@ -298,8 +298,9 @@ func callsOf(attrs map[string]any) []asl.Call {
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
 func (k Kind) ModuleFS() fs.FS { return k.module }
 
-// asText keeps Terraform from reading what the file says as an expression.
-var asText = strings.NewReplacer("${", "$${", "%{", "%%{")
+// asText keeps Terraform from reading what the file says as an expression, and the module from reading it as a mark
+// of rdk's.
+var asText = strings.NewReplacer("${", "$${", "%{", "%%{", markStart, ownText)
 
 // ModuleCall maps definition attrs to module inputs. What a policy gives comes from internal/settings.
 func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
@@ -342,7 +343,7 @@ func (w writer) part(v any) any {
 		}
 		return "@rdk-retry@" + v.Function + "@"
 	case asl.DirectRetries:
-		return w.part(directRetries(v, w.express))
+		return directRetries(v, w.express) // rdk's own, with a mark in it
 	case asl.Arguments:
 		return w.arguments(v)
 	case []any:
