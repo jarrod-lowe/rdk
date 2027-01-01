@@ -433,7 +433,7 @@ What each definition says that it is prepared to handle, and where that is:
 - `threads` (dynamodb-table): `protected`, in the environment's Region
 - `tidy` (lambda): `internal`, in the environment's Region
 - `totals` (stepfunction): `protected`, in the environment's Region
-- `watch` (scheduled-tests): `internal`, in the environment's Region
+- `watch` (scheduled-tests): `protected`, in the environment's Region
 - `web-key` (secret): `internal`, in the environment's Region
 - `worker` (lambda): `protected`, in the environment's Region
 
@@ -452,6 +452,7 @@ as `us-east-1` and are no place for data. Calls to the open internet are not sto
 - `count`: `ap-southeast-2` and `ap-southeast-4`
 - `may-listen`: `ap-southeast-2` and `ap-southeast-4`
 - `resize`: `ap-southeast-2` and `ap-southeast-4`
+- `watch`: `ap-southeast-2` and `ap-southeast-4`
 - `worker`: `ap-southeast-2` and `ap-southeast-4`
 
 What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:
@@ -461,7 +462,6 @@ What goes here is of the classification that a person gave it, and not what its 
 - Between `core` and `api`, the call listThreads: `internal`, lowered from `protected`. Reason: Only the IDs of threads are asked for and answered
 - Between `smoke` and `core`: `internal`, lowered from `protected`. Reason: The tests see only threads that they made up
 - Between `threads` and `events`: `internal`, lowered from `protected`. Reason: Only the ID of the thread that changed
-- Between `watch` and `core`: `internal`, lowered from `protected`. Reason: The tests see only threads that they made up
 
 This project is less strict here than rdk is by itself:
 

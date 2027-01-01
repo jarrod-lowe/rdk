@@ -227,7 +227,7 @@ exceptions:
 | `live-updates` | AWS documents 1.2 and 1.3 only for names of one's own ([AWS](https://docs.aws.amazon.com/appsync/latest/eventapi/event-api-custom-domains.html)). `"1.3"` is a finding |
 | `lambda`, `http-api` logs | How long they are kept. rdk's other logs are kept 30 days |
 
-**Functions get a limit in AWS too.** If a function's classification lists Regions, its own role is denied calls to AWS in any other. This also
+**Functions get a limit in AWS too.** If a function's classification lists Regions, its own role is denied calls to AWS in any other. So is that of `scheduled-tests`. This also
 catches a mistake in code. Models are left out, as their connection already limits them. It doesn't stop calls to the open internet.
 
 The README lists these, as rdk can't check them or offers no choice:
@@ -332,8 +332,8 @@ Here too, each is the reading that is safer against an accident.
    profile is there by then, and nothing may use it. An accepted Region that such a model doesn't need isn't noticed.
 5. **The limit on a function follows its classification, and not the level of the finding.** The Regions that an exception accepts are added, and so is the function's own, as its log and traces
    are there. An accepted Region of a function is never called unneeded, as only its code knows.
-6. **Only functions get the limit.** The design names no other role. Those of tests, of rdk's relay and of a user's own modules don't have it. Nor has the function of `scheduled-tests` (DD-82), whose
-   role can only make the calls, and get the logins, that its connections name. All of those are in its own Region.
+6. **Only functions get the limit,** and the tests of `scheduled-tests` (DD-82), which are code of the project's in a function with a role. The design names no other role. Those of tests on GitHub, of rdk's relay and of a
+   user's own modules don't have it.
 7. **Global services are let through,** as AWS takes each call to them as one to us-east-1: IAM, STS, Organizations, Route 53, CloudFront, Shield, billing and account settings. Every Region has an
    STS too, and STS's old global address counts as us-east-1, so STS is let through everywhere.
 8. **A CDN's TLS counts for each environment.** Where a zone has the type `none`, the CDN has no name of its own, and accepts TLS 1.0.

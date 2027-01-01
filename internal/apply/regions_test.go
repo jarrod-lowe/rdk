@@ -79,6 +79,12 @@ func TestTheRegionsGoToTheModules(t *testing.T) {
 	accept := func(name, l string) string {
 		return "exceptions: [ { resource: " + name + ", finding: outside_regions, level: " + l + ", accepted_regions: [us-west-2], reason: Nothing else has this one thing } ]\n"
 	}
+	allDay := as("scheduled-tests", "protected", to("core", "calls: [listThreads]"))
+	anAPI := func(rules string) map[string]string {
+		out := dataFiles(map[string]string{"mail": as("lambda", "protected"), "core": as("http-api", "protected", "openapi: api/openapi.yaml\n")})
+		out["api/openapi.yaml"], out["rdk/our-data.yaml"] = apiText, rules
+		return out
+	}
 	for name, tc := range map[string]struct {
 		definition string // called api
 		more       map[string]string
@@ -98,6 +104,8 @@ func TestTheRegionsGoToTheModules(t *testing.T) {
 		"with an exception":                {as("ai-model", "protected", profile), level("error", accept("api", "ignore")), `{"accepted":[],"allowed":["ap-southeast-2","us-west-2"],"level":"error"}`},
 		"with one that warns":              {as("ai-model", "protected", profile), level("ignore", accept("api", "warning")), `{"accepted":["us-west-2"],"allowed":["ap-southeast-2"],"level":"ignore"}`},
 		"another kind":                     {as("s3-bucket", "protected"), nil, ""},
+		"tests that run all the time":      {allDay, anAPI(theRules), `["ap-southeast-2"]`},
+		"those with data of anywhere":      {allDay, anAPI(strings.Replace(theRules, "regions: [ap-southeast-2]", "regions: anywhere", 1)), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := dataFiles(map[string]string{"api": tc.definition})

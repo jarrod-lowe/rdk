@@ -42,8 +42,8 @@ resource "aws_cloudwatch_log_group" "this" {
   tags              = local.classification_tag
 }
 
-# Only Lambda, and where AWS says for which function it asks, only for this one in this account. AWS does not
-# document that it always says so, and a role that asked for it would then not work. Hence "if it exists".
+# Only Lambda, and only for this function in this account. AWS does not document that Lambda says for which one it
+# asks. It does, for the first run of a new function and for later ones (measured on 2027-01-01).
 data "aws_iam_policy_document" "assume_role" {
   statement {
     effect  = "Allow"
@@ -53,12 +53,12 @@ data "aws_iam_policy_document" "assume_role" {
       identifiers = ["lambda.amazonaws.com"]
     }
     condition {
-      test     = "StringEqualsIfExists"
+      test     = "StringEquals"
       variable = "aws:SourceAccount"
       values   = [local.account]
     }
     condition {
-      test     = "ArnLikeIfExists"
+      test     = "ArnLike"
       variable = "aws:SourceArn"
       values   = [local.function_arn, "${local.function_arn}:*"]
     }
@@ -147,6 +147,7 @@ resource "aws_lambda_function" "this" {
     aws_cloudwatch_log_group.this,
     aws_iam_role_policy.log,
     aws_iam_role_policy.connections,
+    aws_iam_role_policy.regions,
   ]
 }
 
@@ -197,10 +198,12 @@ resource "aws_iam_role" "scheduler" {
   tags                 = local.classification_tag
 }
 
+# The ARN is not the function's own attribute: Terraform would read this again whenever the function changes, and the
+# plan would list the policy as changed.
 data "aws_iam_policy_document" "start" {
   statement {
     actions   = ["lambda:InvokeFunction"]
-    resources = [aws_lambda_function.this.arn]
+    resources = [local.function_arn]
   }
 }
 

@@ -1,11 +1,7 @@
 kind: scheduled-tests
 name: watch
 description: Checks all the time that the API answers and the site opens
-data_classification: internal
+data_classification: protected
 connections:
-  core:
-    - calls: [listThreads]
-      data_classification: internal
-      classification_lowered_from: protected
-      classification_reason: The tests see only threads that they made up
+  core: [{ calls: [listThreads] }]
   site: [{}]

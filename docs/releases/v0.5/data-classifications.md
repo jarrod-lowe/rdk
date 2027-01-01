@@ -10,7 +10,7 @@
 
   The same policy can make each finding an error, a warning or nothing, for the project, for a kind, or for one definition with a reason. An exception for `outside_regions` lists the Regions that it accepts. Shared policies (`external-policies`) can have classifications and levels too, but no exceptions. For the same scope, your own level comes before a shared one.
 
-  AWS holds functions to it too. If the classification of a function lists Regions, its role is denied calls to AWS in any other, apart from its models and AWS's global services. Terraform checks the Regions of a cross-Region model, as only AWS knows them. Calls to the open internet are not stopped.
+  AWS holds functions to it too. If the classification of a function lists Regions, its role is denied calls to AWS in any other, apart from its models and AWS's global services. The function of `scheduled-tests` is held in the same way. Terraform checks the Regions of a cross-Region model, as only AWS knows them. Calls to the open internet are not stopped.
 
   The generated README lists what has which classification, where its data is, each statement and exception with its reason, where you are less strict, and what rdk cannot check. `rdk explain` shows the classifications too.
 

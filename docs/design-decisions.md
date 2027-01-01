@@ -4163,7 +4163,7 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README. So is what custom Terraform and hooks do.
 - **The limit on a function is for the calls that it makes itself.** `aws:RequestedRegion` is the Region that is asked, and not where a service then sends data, such as a bucket's replication.
-  A function that may take another role by STS isn't held in that one. Only functions have the limit: the roles of tests and of rdk's own relay have none.
+  A function that may take another role by STS isn't held in that one. Only functions have the limit, and the tests of `scheduled-tests` (DD-82): the roles of tests on GitHub and of rdk's own relay have none.
 - **All three parts are built.** Encryption has only one value, which every store has, so nothing can be found until B51.
 - **What a kind or a statement says of its connections is believed.** Each kind says in its code which connections carry data, and rdk's tests fail if one
   doesn't. A value that custom Terraform takes with `ref` counts as an address, and a test login as reading, though a page can send, too.
@@ -4319,19 +4319,19 @@ connections:
 - **The replacement of a test login's first secret waits for a run that logs in.** The first run is during the deployment, and an app has two secrets at most, of which Cognito never deletes the last. So `replace-secrets.sh` (DD-49)
   deletes the first only when its own is there. A secret that stays for 6 minutes belongs to no run. All logins wait together, for 15 minutes at most.
 - **It handles data** (DD-78), so it has `data_classification`, and its function, log, roles and schedule group have the tag. What each call and the site give is compared with that. Its test login carries no data, also beside a site, as each call is a connection.
-- **No role changes,** and `RolesVersion` stays. The function's role can only make the named calls, get the named logins and write its own log. The schedule's can only start the function.
+- **No role of a deployment changes,** and `RolesVersion` stays. The function's role can only make the named calls, get the named logins and write its own log. The schedule's can only start the function.
+- **The function's role is denied other Regions** where its classification lists some, as that of a function is (DD-78). Unlike the role of tests on GitHub, it is used in the account all the time.
+- **Only Lambda can use that role, and only for this function.** AWS does not document that Lambda says for which one it asks. The live test showed that it does: `aws:SourceArn` is the function's ARN, and `aws:SourceAccount` the account.
 
 **Not chosen.** A setting on `deploy-tests`: the two differ in whether they may write, in what a failure stops and in what they cost. CloudWatch Synthetics: about US$15 a month for a run every 5 minutes in Sydney, and the tests would have to be written again.
 A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 
 **Residual risk / still open.**
 
-- **It has not been in AWS yet.** The design lists what its live test has to show.
-- **AWS's documentation does not say outright that `runs < 2` has no value where `runs` has none.** It says that `IF` is worked out for each time in the series, and has no value where its condition has none. If that were wrong, runs that
-  stop would look fine, so the live test has to show it.
-- **Runs that stop are reported late,** as AWS looks again at older numbers for a while. If they were failing, a message that says OK can come first, when too few runs are left in the alarm's time.
+- **The live test in AWS passed** on 2027-01-01, and the design has its results. Not seen: two runs that hold a secret of the same login at the same moment.
+- **That Lambda says for which function it asks is measured, and not documented.** If AWS stopped that, the tests could not run, and the alarm would go off or say `INSUFFICIENT_DATA`.
+- **Runs that stop are reported late,** as AWS looks again at older numbers for a while: 42 minutes after the last run in the live test, with runs every 5 minutes. If they were failing, a message that says OK can come first, when too few runs are left in the alarm's time.
 - **They run in AWS,** in the same account and Region. What breaks between there and a person's computer is not seen.
-- **AWS does not document that Lambda says for which function it asks for a role.** So the role's trust has that condition only where AWS says it.
 - **The first runs for a new site fail until the app is published,** which the pipeline does straight after Terraform (DD-59). The first run comes as soon as its function is made, and the second 5 minutes later in production, so Terraform and
   the publishing have about that long. A login page with a name of its own takes 3 to 4 minutes of it. If they take longer, or nobody publishes anything, there is a false alarm, until the site is there. Elsewhere there is an hour.
 - **A new name of an API has no such order.** The first runs can come before its record.

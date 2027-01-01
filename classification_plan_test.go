@@ -114,7 +114,7 @@ func withoutClassifications(text []byte) []byte {
 	return resultOfFunction.ReplaceAll(text, nil)
 }
 
-// The tags are on what AWS would make, beside the provider's own. With the limit on a function's Regions they are all that
+// The tags are on what AWS would make, beside the provider's own. With the limit on the Regions of a function or of tests they are all that
 // classifications change there. The
 // project has every kind that makes something, so a plan with the real provider covers each type of resource.
 func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
@@ -152,9 +152,9 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 
 	class := map[string]string{ // of each call of a module
 		"site": "public", "site-files": "public",
-		"events": "internal", "jobs": "internal", "live": "internal", "logged-in": "internal", "smoke": "internal", "tidy": "internal", "watch": "internal", "web-key": "internal",
+		"events": "internal", "jobs": "internal", "live": "internal", "logged-in": "internal", "smoke": "internal", "tidy": "internal", "web-key": "internal",
 		"api": "protected", "ask": "protected", "best-first": "protected", "core": "protected", "files": "protected", "may-listen": "protected", "people": "protected",
-		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "worker": "protected",
+		"count": "protected", "totals": "protected", "resize": "protected", "search": "protected", "threads": "protected", "watch": "protected", "worker": "protected",
 		"haiku": "rdk:none", "scratch": "rdk:none", "nightly": "rdk:none", "sign-ins": "rdk:none", "rdk_cdn_numbers": "rdk:none", "rdk_published_addresses": "rdk:none",
 	}
 	got, tagged, pools, limited := map[string]map[string]any{}, map[string]bool{}, 0, map[string]any{}
@@ -213,9 +213,9 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 	if diff := cmp.Diff(without, got); diff != "" {
 		t.Errorf("classifications change more than the tags and the limit on Regions (-without +with):\n%s", diff)
 	}
-	// And each function of data that may be only in some Regions has the limit, as rdk counts its size.
+	// And each function with data that may be only in some Regions has the limit, as rdk counts its size.
 	limit := jsonOf(t, lambda.RegionsPolicy(schema.RegionRule{Allowed: []string{"ap-southeast-2", "ap-southeast-4"}}, "ap-southeast-2"))
-	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "count": limit, "may-listen": limit, "resize": limit, "worker": limit}, limited); diff != "" {
+	if diff := cmp.Diff(map[string]any{"api": limit, "ask": limit, "count": limit, "may-listen": limit, "resize": limit, "watch": limit, "worker": limit}, limited); diff != "" {
 		t.Errorf("the limits on Regions (-want +got):\n%s", diff)
 	}
 

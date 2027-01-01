@@ -205,10 +205,15 @@ const (
 	maxWindowSeconds = 24 * 60 * 60
 )
 
-// DataHandled says that the function is in the environment's Region, as all that it can call is. Its role gets only the
-// calls and logins that its connections name, so it has no limit of its own, like that of a function (DD-78).
+// RegionInputs is the Regions in which the tests may call AWS, as a function's are: they are code of the project's, with a
+// role that is there all the time.
+func (Kind) RegionInputs(_ map[string]any, rule schema.RegionRule) map[string]any {
+	return map[string]any{"regions": lambda.RegionsIn(rule)} // kind.InputRegions, whose package imports this one
+}
+
+// DataHandled says that the function is in the environment's Region. What it calls is for its role: see RegionInputs.
 func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
-	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLSNoWayIn,
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLSNoWayIn,
 		Logs: []schema.DataLog{{Name: "the tests' log", Days: logDays}}}
 }
 

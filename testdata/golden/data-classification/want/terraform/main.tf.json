@@ -702,7 +702,7 @@
     },
     "watch": {
       "alarm_topic": "${var.deployment.alarm_topic}",
-      "classification": "internal",
+      "classification": "protected",
       "description": "Checks all the time that the API answers and the site opens",
       "environment": "${var.environment}",
       "failures_alarm_name": "${replace(replace(var.names[\"watch\"][\"failures_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -718,6 +718,10 @@
             "${module.core.execution_arn}/$default/GET/v1/threads"
           ]
         }
+      ],
+      "regions": [
+        "ap-southeast-2",
+        "ap-southeast-4"
       ],
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"watch\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -103,7 +104,7 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "a role is not one of this environment's"
   }
   assert {
-    condition     = one(one(data.aws_iam_policy_document.assume_role.statement).principals).identifiers == toset(["lambda.amazonaws.com"]) && { for c in one(data.aws_iam_policy_document.assume_role.statement).condition : "${c.test} ${c.variable}" => join(" ", c.values) } == { "StringEqualsIfExists aws:SourceAccount" = "123456789012", "ArnLikeIfExists aws:SourceArn" = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-health arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-health:*" }
+    condition     = one(one(data.aws_iam_policy_document.assume_role.statement).principals).identifiers == toset(["lambda.amazonaws.com"]) && { for c in one(data.aws_iam_policy_document.assume_role.statement).condition : "${c.test} ${c.variable}" => join(" ", c.values) } == { "StringEquals aws:SourceAccount" = "123456789012", "ArnLike aws:SourceArn" = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-health arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-health:*" }
     error_message = "something besides this function can use the tests' role"
   }
   assert {
@@ -111,8 +112,12 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "something besides this group can use the scheduler's role"
   }
   assert {
-    condition     = one(one(data.aws_iam_policy_document.start.statement).actions) == "lambda:InvokeFunction" && one(one(data.aws_iam_policy_document.start.statement).resources) == aws_lambda_function.this.arn && aws_iam_role_policy.start.role == "demo-dev-health-scheduler"
+    condition     = one(one(data.aws_iam_policy_document.start.statement).actions) == "lambda:InvokeFunction" && one(one(data.aws_iam_policy_document.start.statement).resources) == "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-health" && aws_iam_role_policy.start.role == "demo-dev-health-scheduler"
     error_message = "the scheduler may do something else"
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.regions) == 0
+    error_message = "tests with data that may be anywhere have a limit"
   }
   assert {
     condition     = one(data.aws_iam_policy_document.log.statement).actions == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && one(one(data.aws_iam_policy_document.log.statement).resources) == "${aws_cloudwatch_log_group.this.arn}:*" && one(aws_iam_role_policy.connections).role == "demo-dev-health" && one(one(data.aws_iam_policy_document.connections.statement).resources) == "arn:aws-cn:execute-api:x/*"
@@ -179,6 +184,13 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "the alarm sends"
   }
 `),
+	"regions.tftest.hcl": scheduledTest(`
+    regions = ["cn-northwest-1"]`, `
+  assert {
+    condition     = jsondecode(one(aws_iam_role_policy.regions).policy).Statement[0].Condition == { StringNotEquals = { "aws:RequestedRegion" = ["cn-north-1", "cn-northwest-1"] } } && jsondecode(one(aws_iam_role_policy.regions).policy).Statement[0].Effect == "Deny" && one(aws_iam_role_policy.regions).role == "demo-dev-health"
+    error_message = "the tests' role is not held to the Regions"
+  }
+`),
 	"patient.tftest.hcl": scheduledTest(`
     alarm = { failures_in_a_row = 3 }`, `
   assert {
@@ -221,6 +233,9 @@ func (f *fakeTests) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		action := map[string]string{"POST": "CreateFunction", "GET": "GetFunction", "PUT": "UpdateFunctionConfiguration", "DELETE": "DeleteFunction"}[r.Method]
 		if len(parts) > 3 && r.Method == http.MethodGet {
 			action = map[string]string{"configuration": "GetFunctionConfiguration", "versions": "ListVersionsByFunction", "code-signing-config": "GetFunctionCodeSigningConfig"}[parts[3]]
+		}
+		if len(parts) > 3 && r.Method == http.MethodPut && parts[3] == "code" {
+			action = "UpdateFunctionCode"
 		}
 		f.note("lambda", action)
 		f.functions.ServeHTTP(w, r)
@@ -297,6 +312,8 @@ func (f *fakeTests) onEvents(w http.ResponseWriter, method, function string, bod
 	_ = json.NewEncoder(w).Encode(config)
 }
 
+var updatedInPlace = regexp.MustCompile(`# module\.health\.(\S+) will be updated in-place`)
+
 // What only the real provider can show: what AWS is sent, in which order things come, that nothing is left to
 // change after an apply, and which actions the deploy roles need.
 func TestScheduledTestsThroughTheirChanges(t *testing.T) {
@@ -322,20 +339,43 @@ func TestScheduledTestsThroughTheirChanges(t *testing.T) {
 		name, module string
 		calls        []string // sorted
 		summary      string
+		updates      []string // what the plan before it says that it changes, sorted
 	}{
 		{"new", health + nothing + `}},`, []string{"CreateFunction", "CreateLogGroup", "CreateRole", "CreateRole", "CreateSchedule demo-dev-health", "CreateScheduleGroup demo-dev-health",
-			"PutFunctionEventInvokeConfig", "PutMetricAlarm", "PutRetentionPolicy", "PutRolePolicy", "PutRolePolicy"}, "10 added, 0 changed, 0 destroyed"},
-		{"a call for roles", health + calls + `}},`, []string{"PutRolePolicy"}, "1 added, 0 changed, 0 destroyed"},
-		{"another policy", health + calls + `, "schedule": {"every": "5 minutes"}, "alarm": {"failures_in_a_row": 3}}},`, []string{"PutMetricAlarm", "UpdateSchedule demo-dev-health"}, "0 added, 2 changed, 0 destroyed"},
-		{"a login", health + calls + `, "logs_in": true}},`, []string{"PutMetricAlarm", "UpdateFunctionConfiguration", "UpdateSchedule demo-dev-health"}, "0 added, 3 changed, 0 destroyed"},
+			"PutFunctionEventInvokeConfig", "PutMetricAlarm", "PutRetentionPolicy", "PutRolePolicy", "PutRolePolicy"}, "10 added, 0 changed, 0 destroyed", nil},
+		{"a call for roles", health + calls + `}},`, []string{"PutRolePolicy"}, "1 added, 0 changed, 0 destroyed", nil},
+		{"another test", health + calls + `}},`, []string{"UpdateFunctionCode"}, "0 added, 1 changed, 0 destroyed", []string{"aws_lambda_function.this"}},
+		{"only some Regions", health + calls + `, "regions": ["ap-southeast-4"]}},`, []string{"PutRolePolicy"}, "1 added, 0 changed, 0 destroyed", nil},
+		{"any Region again", health + calls + `}},`, []string{"DeleteRolePolicy"}, "0 added, 0 changed, 1 destroyed", nil},
+		{"another policy", health + calls + `, "schedule": {"every": "5 minutes"}, "alarm": {"failures_in_a_row": 3}}},`, []string{"PutMetricAlarm", "UpdateSchedule demo-dev-health"}, "0 added, 2 changed, 0 destroyed", []string{"aws_cloudwatch_metric_alarm.failures", "aws_scheduler_schedule.this"}},
+		{"a login", health + calls + `, "logs_in": true}},`, []string{"PutMetricAlarm", "UpdateFunctionConfiguration", "UpdateSchedule demo-dev-health"}, "0 added, 3 changed, 0 destroyed",
+			[]string{"aws_cloudwatch_metric_alarm.failures", "aws_lambda_function.this", "aws_scheduler_schedule.this"}},
 		{"gone", "", []string{"DeleteAlarms", "DeleteFunction", "DeleteFunctionEventInvokeConfig", "DeleteLogGroup", "DeleteRole", "DeleteRole", "DeleteRolePolicy", "DeleteRolePolicy", "DeleteRolePolicy",
-			"DeleteSchedule demo-dev-health", "DeleteScheduleGroup demo-dev-health"}, "0 added, 0 changed, 11 destroyed"},
+			"DeleteSchedule demo-dev-health", "DeleteScheduleGroup demo-dev-health"}, "0 added, 0 changed, 11 destroyed", nil},
 	} {
-		writeFiles(t, dir, map[string]string{"health.zip": "not really a zip", "main.tf.json": `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},` + s.module + `
+		if i == 0 || s.name == "another test" {
+			writeFiles(t, dir, map[string]string{"health.zip": "not really a zip: " + s.name})
+		}
+		writeFiles(t, dir, map[string]string{"main.tf.json": `{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},` + s.module + `
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}}}`})
 		if i == 0 {
 			initTerraform(t, tf, dir)
 		}
+		// A plan that lists more than AWS gets would have people look for a change that there is not.
+		plan, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color")
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", s.name, err, plan)
+		}
+		var updates []string
+		for _, m := range updatedInPlace.FindAllStringSubmatch(plan, -1) {
+			updates = append(updates, m[1])
+		}
+		if diff := cmp.Diff(s.updates, updates); diff != "" {
+			t.Errorf("%s: the plan changes something else: %s\n%s", s.name, diff, plan)
+		}
+		schedules.mu.Lock()
+		schedules.calls = nil
+		schedules.mu.Unlock()
 		out, err := terraformAt(server.URL, tf, dir, "apply", "-input=false", "-no-color", "-auto-approve")
 		schedules.mu.Lock()
 		calls, other := schedules.calls, schedules.other
@@ -367,7 +407,7 @@ func TestScheduledTestsThroughTheirChanges(t *testing.T) {
 	want := []string{
 		"cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:PutMetricAlarm",
 		"lambda:CreateFunction", "lambda:DeleteFunction", "lambda:DeleteFunctionEventInvokeConfig", "lambda:GetFunction", "lambda:GetFunctionCodeSigningConfig", "lambda:GetFunctionEventInvokeConfig",
-		"lambda:ListVersionsByFunction", "lambda:PutFunctionEventInvokeConfig", "lambda:UpdateFunctionConfiguration",
+		"lambda:ListVersionsByFunction", "lambda:PutFunctionEventInvokeConfig", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
 		"logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DescribeLogGroups", "logs:ListTagsForResource", "logs:PutRetentionPolicy",
 		"scheduler:CreateSchedule", "scheduler:CreateScheduleGroup", "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup", "scheduler:GetSchedule", "scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "scheduler:UpdateSchedule",
 	}
@@ -396,7 +436,7 @@ func checkNewTests(t *testing.T, fake *fakeTests) {
 		t.Errorf("Lambda tries a failed run again: %v", invoke)
 	}
 	trust := fake.schedules.roles["demo-dev-health"].Get("AssumeRolePolicyDocument")
-	for _, want := range []string{`"lambda.amazonaws.com"`, `"ArnLikeIfExists"`, `"arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-health"`, `"StringEqualsIfExists"`} {
+	for _, want := range []string{`"lambda.amazonaws.com"`, `"ArnLike"`, `"arn:aws:lambda:ap-southeast-2:123456789012:function:demo-dev-health"`, `"StringEquals"`} {
 		if !strings.Contains(trust, want) {
 			t.Errorf("the tests' role trusts %s", trust)
 		}

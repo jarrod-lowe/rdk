@@ -2820,7 +2820,7 @@ What differs:
 
 - **A function in AWS runs them, and not the pipeline.** They stop no deployment. Their output is in the function's log for 30 days.
 - **They run every 5 minutes in production and every hour elsewhere.** With a test login it is every hour everywhere, as each login costs money.
-- **The alarm goes off when two runs in a row fail,** and is over when a run passes. If the tests don't run at all, you get a message that says `INSUFFICIENT_DATA`. It can come some time after they stopped.
+- **The alarm goes off when two runs in a row fail,** and is over when a run passes. If the tests don't run at all, you get a message that says `INSUFFICIENT_DATA`. It can come long after they stopped: with runs every 5 minutes it took about 40 minutes.
 - **In a new environment the alarm waits** until there were as many runs as it takes to go off. So the first run may fail, as when a permission or a route is too new, and sends nothing.
 - **A test that writes needs more care here.** rdk writes it switched off, and never runs it in production. If you switch it on, make it clear up after itself, as it runs all the time.
 - **Nothing waits for new permissions.** If AWS refuses a request, the test fails at once.
@@ -3364,8 +3364,7 @@ deployment, after its own profile is made and before any function may use it. Fo
 **A function is held to the Regions in AWS too.** If its classification lists some, its role is denied every call to AWS in any other. That
 also stops a mistake in your code, such as a client for the wrong Region. Two things are let through: the models that it connects to, which
 have the check above, and AWS's global services, such as IAM and CloudFront. It does not stop calls to the open internet. Nor does it stop an
-AWS service that sends data on by itself, if you set that up outside rdk. The function of `scheduled-tests` has no such denial. Its role gets only what its connections
-name, which is all in its own Region.
+AWS service that sends data on by itself, if you set that up outside rdk. The function of `scheduled-tests` is held in the same way.
 
 **TLS and logs** are checked in the same way:
 

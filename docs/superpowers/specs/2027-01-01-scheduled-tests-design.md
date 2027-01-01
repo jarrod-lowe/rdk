@@ -1,6 +1,6 @@
 # The scheduled-tests kind
 
-**Status:** approved on 1 January 2027 (DD-82), and built. It has not been in AWS yet: what its live test has to show is at the end. It builds on the tests
+**Status:** approved on 1 January 2027 (DD-82), and built. It was tested in AWS on the same day: [the results](#the-live-test) are at the end. It builds on the tests
 after a deployment (DD-45, DD-49), schedules (DD-70), policies (DD-36) and alarms (DD-47). It has two parts, the calls of an API and the visit to a site, and both are built. What is left is in the
 [backlog](../../backlog.md#b16-in-prod-testing-what-is-left).
 
@@ -141,8 +141,8 @@ What a test prints with that byte, past its log, can still pass for a test that 
 For each definition in each environment:
 
 - **One function**, `provided.al2023` on arm64 with 256 MB, for 2 minutes, or 8 with a test login, as a login can have to wait for another run. It has no tracing.
-- **Its role**, which has what the role of `deploy-tests` has, and its own log. It trusts Lambda, and only for this function where Lambda says which one it asks for. AWS doesn't document that it always does,
-  hence "if exists".
+- **Its role**, which has what the role of `deploy-tests` has, and its own log. It trusts Lambda, and only for this function. AWS doesn't document that Lambda says which one it asks for, but [the live test](#the-live-test)
+  showed it. If its classification lists Regions, it is denied calls to AWS in any other, as a function of `lambda` is (DD-78). That stops nothing that the tests need, as the APIs and the user pool are in its own Region.
 - **Its log group.**
 - **One schedule, in a group of its own, with a role** that can only start this function. It is a rate, so AWS starts the first run at once.
 - **No second try.** Lambda doesn't run it again after an error, and AWS drops a start that is a minute late. The next run is soon.
@@ -172,8 +172,7 @@ For the default policy that is 14 minutes in `prod`, and 2 hours and 4 minutes e
 | A new environment, with fewer runs than the policy's number | Says OK, also if they failed |
 
 - **Missing numbers are not taken for a failure.** That would send a false alarm in each new environment.
-- **[AWS's documentation of `IF`](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/using-metric-math.html)** allows a comparison with a number, a number if it is true and a series if it is false. Where the condition has no value, its
-  tables show none in the result. It does not say outright that a comparison has no value where the series has none.
+- **The expression has no value where there are no runs,** which the live test showed. [AWS's documentation of `IF`](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/using-metric-math.html) doesn't say so outright.
 - **If failing tests stop running,** too few runs are left in that time at some point. So a message that says OK can come before the one that says `INSUFFICIENT_DATA`.
 - **AWS can't look back more than a day** in one such alarm, so `rdk apply` refuses a policy that would need it (`scheduled-tests-window`).
 - **`policy/alarms` can make it silent,** as the others.
@@ -218,15 +217,27 @@ A visit to a site every 5 minutes is about 8,640 requests to CloudFront in a mon
 - **CloudWatch Synthetics.** It costs about US$15 a month for a run every 5 minutes in Sydney, and the tests would have to be written again.
 - **A GitHub job on a timer.** GitHub starts those late or not at all when it is busy, and it uses up the project's minutes.
 
-## What the live test has to show
+## The live test
 
-1. The first deployment works at the first try, and the first run comes at once.
-2. Whether the first run passes, though the roles and the API are new. If it fails, the alarm stays quiet.
-3. Whether Lambda says which function it asks for when it takes the role.
-4. A failure that lasts sets the alarm off after two runs, and a good run ends it. One failure alone sends nothing.
-5. That the alarm says `INSUFFICIENT_DATA` after the runs stop, and not OK for good, which AWS's documentation leaves open. How long that takes, and that the message arrives.
-6. A definition with a login, beside `deploy-tests` with the same one.
-7. What a run takes and costs, and that the log has no secret.
-8. The real deploy roles can make, change and delete all of it, and a plan role reads it.
-9. A definition with a site: the first deployment of a new one, with a name of its own and an app. Whether the alarm stays quiet, and how long Terraform and the publishing take after the first run.
-10. That the test fails with a 403 when the CDN may not read its bucket, and how soon.
+It was on 1 January 2027, in an account for tests, with the real deploy roles. `dev` and `prod` each had an API and a site, a definition for both that ran every 5 minutes, and one with a test login, beside `deploy-tests` with the same login.
+
+| Question | Answer |
+| --- | --- |
+| Does a deployment from nothing work? | At the first try in both environments: 72 resources in 193 seconds. The plan after it was empty |
+| When is the first run? | 40 to 41 seconds after the schedule was made. The calls passed, though the roles and the API were new, and so did the login |
+| And for a new site? | The first run failed with a 404, as nothing was published yet. The page was there 63 seconds after the schedule was made, so the next run passed, and the alarm stayed quiet |
+| Is one failure between good runs quiet? | Yes |
+| When does the alarm go off? | 308 seconds after the second failure in a row, and 908 after the last good run. It was over 68 seconds after the next good run |
+| What if the CDN may not read its bucket? | The site gave 403 within 5 seconds, and the next run failed for it |
+| What if the runs stop? | The expression has no value then, and the alarm said `INSUFFICIENT_DATA` 42 minutes after the last run |
+| Does Lambda say for which function it takes a role? | Yes: `aws:SourceArn` is the function's ARN, and `aws:SourceAccount` the account. A role that asks for both works |
+| Can an app lose its last secret? | No. Cognito refuses that with `InvalidParameterException` |
+| Does the pipeline wait for a run with a login? | Yes. `replace-secrets.sh` waited for the run's secret, and then replaced the first one |
+| What does a run take? | 0.7 to 3.9 seconds, and 39 to 41 MB |
+
+**Found and fixed after it:** the plan of a change to the tests also listed the policy of the schedule's role, though nothing changes there.
+
+**Not shown:**
+
+- Two runs that hold a secret of the same login at the same moment.
+- A site, an API or a login page with a name of its own, and how long such a login page holds up the publishing.
