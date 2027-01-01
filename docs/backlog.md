@@ -63,16 +63,6 @@ rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for th
 one template every repository shares). Until then a hook in the apply job can
 change nothing outside rdk's kinds.
 
-## B4: Managed policies for the apply role: what is left
-
-The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
-names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,762,
-and `EventsPolicy` what event buses (DD-64), the backups of tables (DD-75), schedules (DD-70) and step functions (DD-80) need, with 3,852. The inline policies have 9,591 of 10,240. A test fails as any of them grows.
-
-**What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
-`ApiTags`, `LogsOfStages` and `CreateApiNames`, about 1,190 characters), which are still inline. A new managed policy has its ARN in
-`KeepRdk`, as these three have.
-
 ## B5: Resource name prefixes from the naming policy
 
 **Why.** The naming policy decides every name, and the IAM path of roles, but the
@@ -1028,11 +1018,11 @@ The making of Go types and the library that checks requests, which exist for Ope
 
 `kind: encryption-key` (DD-84) makes a key, and buckets, tables, queues and event buses can use it. The [design](superpowers/specs/2027-01-01-encryption-keys-design.md) has both parts. Not done:
 
-- **Part 2:** secrets, vector buckets, user pools and step functions. Until then, the first three give the finding `encryption_too_weak` for data that needs `own-key`.
+- **Part 2:** secrets, vector buckets, user pools and step functions. Until then, they give the finding `encryption_too_weak` for data that needs `own-key`.
   - A **vector bucket** takes a key only when it is made, and S3 Vectors itself needs the use of it.
   - A **secret** needs an exception to `NeverDecryptSecrets`, as AWS asks for `kms:Decrypt` through Secrets Manager to make one. If a test shows that it cannot be kept to that, secrets stay out.
-  - Whether a **user pool** can change its key has to be tried.
-- **Room for part 2 in `EventsPolicy`:** 423 characters are left of 6,144 with the longest names.
+  - Whether a **user pool** can change its key has to be tried, and so has what a **step function** needs.
+- **Steps that use a store directly** ([B53](#b53-step-functions-steps-that-use-other-things-directly)). The step function's role then needs the use of the store's key too. A test of rdk's fails until somebody has looked at that.
 - **A key that someone else looks after,** in this account or another.
 - **The bucket of a web app.** The pipeline's role, which puts the app there, would need the use of the key through S3. Today `rdk apply` refuses it (`app-bucket-key`).
 - **Something that says what still uses a key** before it is deleted, such as old files in a bucket.
@@ -1066,3 +1056,25 @@ data goes. The code that rdk makes for a function, for levels and sampling. The 
 - Whether R32 needs all of this first, or only the place for a classification.
 - Whether [the schema for traces](#b12-a-schema-for-traces-across-a-repository) belongs to the same place. It says which fields there may be, and this says how they are kept.
 - What to do for logs that rdk cannot set, such as those of raw Terraform.
+
+## B55: A second permissions boundary
+
+**Why.** Every role that rdk's modules make has the same permissions boundary (DD-22), and a role can have only one. So the boundary cannot be divided over several policies, as the deploy roles' permissions were (DD-81). It
+has 5,153 of IAM's 6,144 characters, so 991 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own
+(DD-84) took 91 of it.
+
+**What it does.** Roles that are not a function's get a boundary of their own. Those are the roles with which an AWS service does something for a project, such as EventBridge delivering to a queue, its Scheduler
+starting a function, AppSync asking one, or a step function calling its steps. Each of the two boundaries then leaves out what only the other's roles need.
+
+**What it touches.**
+
+- **The roles stack:** the second policy, its name from the naming policy, and `KeepRdk`, which has to protect it. `ChangeOwnRoles` asks for the one boundary by name, and would have to take either. `RolesVersion` goes up.
+- **Every module that makes such a role,** and what gives the boundary to them.
+- **`access`:** whether it goes in the functions' boundary only, or in both, and how `rdk apply` counts the room.
+- **The checks that compare:** the test of the boundary against every connection, and the pipeline's check of the deployed boundary.
+
+**Open questions.**
+
+- How much it would free. Most of the boundary is for functions, so this has to be measured first.
+- Whether the apply role could then give a role the wrong one of the two. IAM can ask that a role has one of them, and not which kind of role it is, unless the names say so.
+- How roles that are deployed already get the other boundary. The apply role may not change the boundary of a role today (`Never`), so they would have to be made again.

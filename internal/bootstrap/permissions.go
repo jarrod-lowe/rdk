@@ -63,19 +63,19 @@ func RolesTemplateSHA256(policy perm.Policy) (string, error) {
 func BaseTemplateSHA256() string { return hashOf(indentLess(rolesTemplate)) }
 
 // The places in roles.yaml where a repository's own part goes. A test checks that
-// each is there once, or for everyParameter twice.
+// each is there once.
 const (
 	beforeBoundary  = "\n  Boundary:\n    Type: AWS::IAM::ManagedPolicy\n"
 	boundaryDepends = "    DependsOn:\n      - PlanRole\n      - ApplyRole\n"
 	// afterBoundary is what follows the boundary's last statement.
 	afterBoundary = "\n\nOutputs:\n"
-	// afterRead is what follows the last statement of the policy that both roles have.
-	afterRead = "\n  PlanRole:\n"
-	// everyParameter is the denial in each role of reading any parameter that is not published.
-	// Its last line goes when a path is opened, as an Allow cannot undo it, and a denial of all
-	// others comes, in the policy that both have.
-	everyParameter  = parameterDenial + "                  - ssm:GetParameter\n"
-	parameterDenial = "              - Sid: NeverReadUnpublished\n                Effect: Deny\n                Action:\n"
+	// afterRead is what follows the last statement of ReadPolicy, which both roles have.
+	afterRead = "\n  SettingsPolicy:\n"
+	// everyParameter is the denial to both roles of reading any parameter that is not published,
+	// in SettingsPolicy. Its last line goes when a path is opened, as an Allow cannot undo it, and a
+	// denial of all others comes, in ReadPolicy.
+	everyParameter  = parameterDenial + "              - ssm:GetParameter\n"
+	parameterDenial = "          - Sid: NeverReadUnpublished\n            Effect: Deny\n            Action:\n"
 	// onlyToOurs, the services that rdk's kinds give a role to, goes from PassOwnRoles when there are permissions: whichever service a
 	// module gives a role to, making the thing that uses it takes a statement that an
 	// administrator approved. The role has the boundary as before.
@@ -151,13 +151,10 @@ func wideRoles(policy perm.Policy) ([]byte, error) {
 		return rolesTemplate, nil
 	}
 	text := string(rolesTemplate)
-	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToOurs, afterRead} {
+	for _, at := range []string{beforeBoundary, boundaryDepends, afterBoundary, onlyToOurs, afterRead, everyParameter} {
 		if strings.Count(text, at) != 1 {
 			return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once", at)
 		}
-	}
-	if strings.Count(text, everyParameter) != 2 {
-		return nil, fmt.Errorf("bootstrap: roles.yaml does not have %q once for each role", everyParameter)
 	}
 	if len(policy.Grants) > 0 {
 		own, err := permissionsPolicy(policy)
@@ -176,7 +173,7 @@ func wideRoles(policy perm.Policy) ([]byte, error) {
 		}
 		text = strings.Replace(text, afterRead, reads+afterRead, 1)
 		if policy.OpensParameters() {
-			text = strings.ReplaceAll(text, everyParameter, parameterDenial)
+			text = strings.Replace(text, everyParameter, parameterDenial, 1)
 		}
 		text = strings.Replace(text, boundaryDepends, boundaryDepends+"      - "+perm.PolicyName+"\n", 1)
 	}

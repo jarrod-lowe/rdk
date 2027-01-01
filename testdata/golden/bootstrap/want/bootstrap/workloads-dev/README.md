@@ -265,6 +265,8 @@ Roles stack `acme-dev-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.dev.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.dev.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/acme/dev/` |
+| `ServicesPolicyName` | `acme-dev-rdk-services` |
+| `SettingsPolicyName` | `acme-dev-rdk-settings` |
 | `StateBucket` | from `environments.dev.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `acme-dev-rdk-web` |
 
@@ -301,6 +303,8 @@ Roles stack `acme-stage-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.stage.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.stage.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/acme/stage/` |
+| `ServicesPolicyName` | `acme-stage-rdk-services` |
+| `SettingsPolicyName` | `acme-stage-rdk-settings` |
 | `StateBucket` | from `environments.stage.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `acme-stage-rdk-web` |
 
@@ -482,9 +486,11 @@ One roles stack for each environment:
   - apply role: `acme-dev-rdk-apply`
   - permissions boundary (a managed policy): `acme-dev-rdk-boundary`
   - what both roles may read (a managed policy): `acme-dev-rdk-read`
+  - the rest of what both may read (a managed policy): `acme-dev-rdk-settings`
   - part of what the apply role may do (a managed policy): `acme-dev-rdk-deploy`
   - what it may do for websites (a managed policy): `acme-dev-rdk-web`
   - what it may do for events (a managed policy): `acme-dev-rdk-events`
+  - what it may do with single services (a managed policy): `acme-dev-rdk-services`
   - path of its own SSM parameters: `/acme/dev/`
   - path of the addresses that projects publish for each other: `/published/dev/`
   - path of those that this project publishes: `/published/dev/acme/`
@@ -494,9 +500,11 @@ One roles stack for each environment:
   - apply role: `acme-stage-rdk-apply`
   - permissions boundary (a managed policy): `acme-stage-rdk-boundary`
   - what both roles may read (a managed policy): `acme-stage-rdk-read`
+  - the rest of what both may read (a managed policy): `acme-stage-rdk-settings`
   - part of what the apply role may do (a managed policy): `acme-stage-rdk-deploy`
   - what it may do for websites (a managed policy): `acme-stage-rdk-web`
   - what it may do for events (a managed policy): `acme-stage-rdk-events`
+  - what it may do with single services (a managed policy): `acme-stage-rdk-services`
   - path of its own SSM parameters: `/acme/stage/`
   - path of the addresses that projects publish for each other: `/published/stage/`
   - path of those that this project publishes: `/published/stage/acme/`
@@ -632,6 +640,10 @@ A project with an older rdk makes it again when someone runs that project's `boo
     only with those tags and this environment's names. It can neither send an event nor read one;
   - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
     names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
+  - create encryption keys in AWS KMS, only with those tags, and their other names (aliases), only under
+    this environment's. It can change who may use such a key, and can neither turn one on or off nor take
+    back its deletion. It can use one only through DynamoDB and EventBridge, which ask for that when a
+    table or an event bus gets the key;
   - create step functions, only with those tags and this environment's names. It can neither start a job
     nor stop one, and neither it nor the plan role can see what a job was given or what came of it;
   - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
@@ -644,9 +656,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     - `dev`: path `/rdk/acme/dev/`, boundary `acme-dev-rdk-boundary`;
     - `stage`: path `/rdk/acme/stage/`, boundary `acme-stage-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue, a secret, an event bus, a step function or a distribution can be deleted only if it also has the
-    tag `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
-    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
+    boundary. A queue, a secret, an event bus, a step function, a distribution or an encryption key can be deleted only
+    if it also has the tag `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
+    or a key can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
     vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.
     It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;
   - pass such roles to Lambda, AppSync, EventBridge, its Scheduler and Step Functions, and to nothing else.

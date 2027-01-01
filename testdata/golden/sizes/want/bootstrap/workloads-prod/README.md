@@ -265,6 +265,8 @@ Roles stack `demo-prod-eu-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.prod-eu.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.prod-eu.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/demo/prod-eu/` |
+| `ServicesPolicyName` | `demo-prod-eu-rdk-services` |
+| `SettingsPolicyName` | `demo-prod-eu-rdk-settings` |
 | `StateBucket` | from `environments.prod-eu.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `demo-prod-eu-rdk-web` |
 
@@ -301,6 +303,8 @@ Roles stack `demo-prod-us-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.prod-us.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.prod-us.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/demo/prod-us/` |
+| `ServicesPolicyName` | `demo-prod-us-rdk-services` |
+| `SettingsPolicyName` | `demo-prod-us-rdk-settings` |
 | `StateBucket` | from `environments.prod-us.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `demo-prod-us-rdk-web` |
 
@@ -482,9 +486,11 @@ One roles stack for each environment:
   - apply role: `demo-prod-eu-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-eu-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-eu-rdk-read`
+  - the rest of what both may read (a managed policy): `demo-prod-eu-rdk-settings`
   - part of what the apply role may do (a managed policy): `demo-prod-eu-rdk-deploy`
   - what it may do for websites (a managed policy): `demo-prod-eu-rdk-web`
   - what it may do for events (a managed policy): `demo-prod-eu-rdk-events`
+  - what it may do with single services (a managed policy): `demo-prod-eu-rdk-services`
   - path of its own SSM parameters: `/demo/prod-eu/`
   - path of the addresses that projects publish for each other: `/published/prod-eu/`
   - path of those that this project publishes: `/published/prod-eu/demo/`
@@ -494,9 +500,11 @@ One roles stack for each environment:
   - apply role: `demo-prod-us-rdk-apply`
   - permissions boundary (a managed policy): `demo-prod-us-rdk-boundary`
   - what both roles may read (a managed policy): `demo-prod-us-rdk-read`
+  - the rest of what both may read (a managed policy): `demo-prod-us-rdk-settings`
   - part of what the apply role may do (a managed policy): `demo-prod-us-rdk-deploy`
   - what it may do for websites (a managed policy): `demo-prod-us-rdk-web`
   - what it may do for events (a managed policy): `demo-prod-us-rdk-events`
+  - what it may do with single services (a managed policy): `demo-prod-us-rdk-services`
   - path of its own SSM parameters: `/demo/prod-us/`
   - path of the addresses that projects publish for each other: `/published/prod-us/`
   - path of those that this project publishes: `/published/prod-us/demo/`
@@ -632,6 +640,10 @@ A project with an older rdk makes it again when someone runs that project's `boo
     only with those tags and this environment's names. It can neither send an event nor read one;
   - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
     names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
+  - create encryption keys in AWS KMS, only with those tags, and their other names (aliases), only under
+    this environment's. It can change who may use such a key, and can neither turn one on or off nor take
+    back its deletion. It can use one only through DynamoDB and EventBridge, which ask for that when a
+    table or an event bus gets the key;
   - create step functions, only with those tags and this environment's names. It can neither start a job
     nor stop one, and neither it nor the plan role can see what a job was given or what came of it;
   - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges
@@ -644,9 +656,9 @@ A project with an older rdk makes it again when someone runs that project's `boo
     - `prod-eu`: path `/rdk/demo/prod-eu/`, boundary `demo-prod-eu-rdk-boundary`;
     - `prod-us`: path `/rdk/demo/prod-us/`, boundary `demo-prod-us-rdk-boundary`;
   - change and delete those that already carry both tags and, for roles, the
-    boundary. A queue, a secret, an event bus, a step function or a distribution can be deleted only if it also has the
-    tag `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
-    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
+    boundary. A queue, a secret, an event bus, a step function, a distribution or an encryption key can be deleted only
+    if it also has the tag `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret
+    or a key can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a
     vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.
     It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;
   - pass such roles to Lambda, AppSync, EventBridge, its Scheduler and Step Functions, and to nothing else.

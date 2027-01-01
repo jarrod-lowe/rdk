@@ -1535,6 +1535,8 @@ come. `KeepRdk` names it too. This one does raise `RolesVersion`, to 17, as the 
 subscribers is in `EventsPolicy` (`<project>-<environment>-rdk-events` by the default), as `DeployPolicy` has no room left.
 It has 1,938 of 6,144 at the longest names. `KeepRdk` names it too. It raises `RolesVersion`, to 34 (DD-64).
 
+**Since DD-81 there are two more:** `SettingsPolicy`, which both roles have, and `ServicesPolicy`. That decision has the sizes now, and where a new kind's statements go.
+
 **Decision — the boundary is deleted before the roles.** It depends on them, so
 deleting the stack too early fails while the plan and apply roles still exist.
 
@@ -2066,7 +2068,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, and 40 since DD-80). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, 40 since DD-80, and 41 since DD-84). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -3275,6 +3277,7 @@ variable that everyone who can see the function can see.
 - **AWS's own key** (`aws/secretsmanager`) encrypts it, which costs nothing and needs no permission.
 - **The permissions of both roles changed, so `RolesVersion` is 30.** The numbers up to 29 are taken. Reading the settings of a secret is in the policy that both roles have, in the statement for the other kinds.
   `DeleteOwnSecrets` is in the apply role's inline policy, as live updates (DD-60) and the dashboard (DD-62) left no room in `DeployPolicy`, and `WebPolicy`'s is for domain names.
+  (Since DD-81 there is room, and it is in `DeployPolicy`.)
 - **Sizes at the longest names:** the apply role's inline policies have 8,801 of 10,240 characters, where they had 8,200. The plan role's own and `DeployPolicy` are as they were.
   The policy for reading has 5,245 of 6,144, where it had 5,079, so what definitions add to it has 899 left. rdk's own part of the boundary has 4,476 of 6,144, where it had 4,095, so a
   repository's own `access` has 1,668 left. rdk's own `roles.yaml` has 45,415 of 51,200 bytes, where it had 44,045, so 5,785 are left for all that definitions ask for (until DD-68, which made the limit 1 MB).
@@ -3805,7 +3808,7 @@ fill, search and delete the indexes in it. The design is `docs/superpowers/specs
 - **`RolesVersion` is 33,** for every repository, as they share one template. At the longest names the boundary's own part is 560 characters longer (5,011 of 6,144), so a repository's own `access` has
   1,133 left. The inline policies of the apply role are 201 longer (9,002 of 10,240). `roles.yaml` is at 46,709 bytes, and CloudFormation takes 1 MB (DD-68).
 - **What both roles read of a vector bucket is beside live updates,** in the plan role and in `DeployPolicy` (5,975 of 6,144), and not in `ReadPolicy`. There, one `permissions` statement for a path of plain parameters
-  would no longer have fitted. The next kind has no room in `DeployPolicy`.
+  would no longer have fitted. The next kind has no room in `DeployPolicy`. (Since DD-81 it is once, in `SettingsPolicy`, for both roles, and there is room again.)
 
 **Not chosen.** Indexes in YAML: Terraform cannot set the fields for text search yet, and most changes to an index would replace it. OpenSearch Serverless, which is charged while nobody searches. Deletion
 protection by a tag, as for a queue: AWS refuses to delete a bucket with an index anyway.
@@ -4224,7 +4227,7 @@ policy knows where it is from (DD-31).
   `aws:SourceArn` then has no name in it (measured on 2027-01-01). Whoever makes a step function with that role still needs `iam:PassRole` for it, which a deploy role has for its own environment only.
 - **It can be deleted only with the tag `rdk:deletable`,** as AWS has no protection of its own.
 - **`EventsPolicy` has the permissions,** and `RolesVersion` is 40. It has 3,852 of 6,144 characters at the longest names, where it had 3,238. The apply role's own policies have 9,591 of 10,240, where they had 9,568, and the plan role's 4,868, where
-  they had 4,683. They cover all three parts, so that nobody has to bootstrap for the next two. No role can read a job, its history or what it was given.
+  they had 4,683. (DD-81 has the sizes since.) They cover all three parts, so that nobody has to bootstrap for the next two. No role can read a job, its history or what it was given.
 - **The boundary has 5,062 of 6,144 characters,** where it had 4,632. So 1,082 are left for a repository's own statements (`access`).
 
 **Not chosen.** Steps in the definition, in words of rdk's own: a second language to learn, that would always lack something. Steps in Go, which would be a program that rdk has to run to know the graph. An `http-api` that starts a job directly, as nothing would
@@ -4238,6 +4241,45 @@ check the request, and the reply would have the account's number.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.
 - **A job that waits holds up the deletion of its step function,** and the deployment gives up after 5 minutes (measured). The README says to stop such jobs first.
 - Part 2 is [B53](backlog.md#b53-step-functions-steps-that-use-other-things-directly) in the backlog, and part 3 is [B54](backlog.md#b54-step-functions-events-and-others-who-start-a-job).
+
+---
+
+## DD-81 — Room in the deploy roles' policies
+
+**Decision (the user's, 2027-01-01).** Two more managed policies hold part of what the deploy roles may do, and the roles may do exactly what they could before. The design is `docs/superpowers/specs/2027-01-01-room-in-role-policies-design.md`. It goes on
+from DD-22, which made the first three.
+
+**Why.** The apply role's policies were almost full, so the next kind might not have fitted. And what both roles read of most kinds was written twice, once in each role.
+
+- **`SettingsPolicy` has what both roles read beside `ReadPolicy`, once for both:** the settings of alarms, CDNs, live updates, events, schedules and step functions, and what projects publish for each other. It has the denial of every other
+  parameter too. Both roles attach it, which a test checks in place of comparing two copies. What is read of a new kind goes there.
+- **`ServicesPolicy` has the statements of HTTP APIs,** which were inline. Only the apply role has it. A new kind's own statements go there, whatever the service.
+- **`DeleteOwnSecrets` is in `DeployPolicy`** now that it has room.
+- **Each statement moved as it was.** The one other change is that `KeepRdk` names the two policies, so the apply role can neither change them nor detach them. The statements of each role were compared with those of the template before, and that was
+  the only difference.
+- **The naming policy names them,** `<project>-<environment>-rdk-settings` and `<project>-<environment>-rdk-services` by the default.
+
+| Characters, at the longest names and without a domain name | Before | Now | Limit |
+| --- | --- | --- | --- |
+| The apply role's inline policies | 9,591 | 7,655 | 10,240 |
+| The plan role's inline policies | 4,868 | 1,069 | 10,240 |
+| `DeployPolicy` | 5,975 | 5,117 | 6,144 |
+| `WebPolicy` | 4,762 | 3,834 | 6,144 |
+| `EventsPolicy` | 3,852 | 2,929 | 6,144 |
+| `SettingsPolicy` | None | 3,837 | 6,144 |
+| `ServicesPolicy` | None | 1,226 | 6,144 |
+
+- **Some statements stay inline:** the apply role's other denials, each role's own use of the state, and the zones of domain names, which hold lists of the deployment's. So does `ReadLiveSources` in the plan role, as the apply role may change
+  what the plan role only reads there.
+- **`RolesVersion` stays at 40.** Roles from the older template can deploy the same Terraform, so an apply goes on. The pipeline warns until an administrator bootstraps again.
+
+**Not done.** The permissions boundary cannot be split this way, as a role can have only one. It has 1,082 of its 6,144 characters left, and [B55](backlog.md#b55-a-second-permissions-boundary) in the backlog has an idea for more.
+
+**Residual risk / still open.**
+
+- **It has not been tried in AWS yet.** CloudFormation changes the policies that are there before it attaches the new ones to the apply role, so that role may be refused some reading for a moment during the update. The release note says to run it while no
+  deployment is running.
+- **The descriptions of the two policies can never change,** as with the others (DD-22), so they are broad.
 
 ---
 
@@ -4257,6 +4299,8 @@ The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. Thi
 - **The deploy roles cannot use the key directly,** and `NeverDecrypt` (DD-34) is unchanged. DynamoDB and EventBridge ask for some use when a table or a bus is made, which is allowed through those two only. A role manages only keys with the
   tags of its own project and environment.
 - **The switch of a key belongs to an administrator,** as that of a queue does (DD-73). A deployment neither sees nor changes it.
+- **`ServicesPolicy` has the apply role's permissions, and `SettingsPolicy` what both roles read** (DD-81), and `RolesVersion` is 41. At the longest names the first has 3,295 of 6,144 characters, where it had 1,226, and the second 4,251, where it
+  had 3,837. The boundary has 5,153, where it had 5,062.
 - **Deletion takes two deployments,** as for a table. The role may delete only a key with the tag `rdk:deletable`, and may ask for no fewer than 30 days of waiting.
 - **Keys rotate once a year** unless a policy says otherwise (the user's).
 - **A key can be kept to some classifications** (the user's), with `allowed_data_classifications`. The list is exact, and no level or exception changes it, as whoever wrote it can add to it. The key's tag has the list, or `rdk:any`.
@@ -4273,5 +4317,4 @@ key and the functions would need each other.
 - **rdk can't see what still uses a key,** such as old files and backups. After the 30 days they are lost.
 - **A key that is off for 7 days archives its tables,** and only the documentation says so.
 - **Logs and Terraform's state keep AWS's key,** also for data that needs `own-key`.
-- **`EventsPolicy` has 423 characters left** of 6,144 with the longest names.
 - Secrets, vector buckets, user pools and step functions are part 2, in the [backlog](backlog.md#b51-encryption-keys-what-is-left).
