@@ -27,6 +27,7 @@ type Project struct {
 	Connections connect.Graph
 	Settings    settings.Table
 	Classes     classification.Table
+	SchemaRules classification.SchemaRules
 	Warnings    []diag.Diagnostic
 
 	names   naming.Table
@@ -128,6 +129,8 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 	clds = append(clds, classes.Schemas(defs, graph, set)...)
 	clds = append(clds, classes.Handling(defs, given, deps)...)
 	clds = append(clds, classes.Keys(defs)...)
+	rules, rds := classification.ResolveSchemaRules(defs)
+	clds = append(append(clds, rds...), rules.Missing(withoutSchemas(defs))...)
 	all = append(all, clds...)
 	all = append(all, tds...)
 	all = append(all, schemaDiags...)
@@ -212,6 +215,6 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 	}
 
 	gctx.Schemas, gctx.ToldApart = set.GoFiles(), set.ToldApart
-	return Project{Definitions: defs, Files: files, Deployments: deps, Connections: graph, Settings: given, Classes: classes,
+	return Project{Definitions: defs, Files: files, Deployments: deps, Connections: graph, Settings: given, Classes: classes, SchemaRules: rules,
 		Warnings: warnings, names: names, context: gctx, created: created}, nil
 }

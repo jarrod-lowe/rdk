@@ -525,17 +525,23 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 // whether it has either, right or wrong.
 func (r *reader) typeRef(p place, word string) (ref schema.TypeRef, there bool) {
 	typ, named := p.at(word), p.at(word+schemaEnd)
+	function := ""
+	if at := p.at(functionWord); at.there() {
+		function = at.node.Text
+	}
 	switch {
 	case typ.there() && named.there():
 		r.wrong(RuleFunction, named, "the step has both "+word+" and "+word+schemaEnd, "keep the one that is right")
 	case typ.there():
-		return schema.TypeRef{Type: r.goType(typ)}, true
+		name := r.goType(typ)
+		r.named = append(r.named, schema.SchemaUse{Type: name, Line: typ.node.Line, Field: typ.path, Function: function, Back: word == outputWord})
+		return schema.TypeRef{Type: name}, true
 	case !named.there():
 		return schema.TypeRef{}, false
 	case named.node.Kind != openapi.Text || !schemaName.MatchString(named.node.Text):
 		r.wrong(RuleFunction, named, word+schemaEnd+" has to be the name of a schema", "write that of its file in "+schema.SchemasDir+"/, without .yaml, such as erase-job")
 	default:
-		r.schemas = append(r.schemas, schema.SchemaUse{Name: named.node.Text, Line: named.node.Line, Field: named.path, Function: p.at(functionWord).node.Text, Back: word == outputWord})
+		r.schemas = append(r.schemas, schema.SchemaUse{Name: named.node.Text, Line: named.node.Line, Field: named.path, Function: function, Back: word == outputWord})
 		return schema.TypeRef{Schema: named.node.Text}, true
 	}
 	return schema.TypeRef{}, true

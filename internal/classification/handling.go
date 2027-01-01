@@ -311,7 +311,7 @@ func (h *handler) logs(c Class) {
 
 // exceptions finds those of the definition that are not needed, or not all of them, so that none is left behind.
 func (h *handler) exceptions() {
-	for _, l := range h.levels {
+	for _, l := range h.held {
 		if l.Resource != h.r.Name {
 			continue
 		}

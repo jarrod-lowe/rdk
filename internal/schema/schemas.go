@@ -17,9 +17,10 @@ func NamesSchemas(description, example string, most int) Field {
 		Description: description, Example: example}
 }
 
-// SchemaUse is a place, other than the schemas of a connection, where a definition names one.
+// SchemaUse is a place, other than the schemas of a connection, where a definition names one, or could.
 type SchemaUse struct {
-	Name string
+	// Name is the schema's. Where it names none, Type is the Go type that it names instead.
+	Name, Type string
 	// File and Line are for a place in a file that the definition names, and Field is the place.
 	File  string
 	Line  int
