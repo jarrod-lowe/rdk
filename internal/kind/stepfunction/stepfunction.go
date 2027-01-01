@@ -339,6 +339,8 @@ func (w writer) part(v any) any {
 			return "@rdk-retry@waiting:" + v.Function + "@"
 		}
 		return "@rdk-retry@" + v.Function + "@"
+	case asl.DirectRetries:
+		return w.part(directRetries(v, w.express))
 	case asl.Arguments:
 		return w.arguments(v)
 	case []any:
@@ -350,9 +352,6 @@ func (w writer) part(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k := range v {
-			if _, later := v[k].(asl.DirectRetries); later {
-				continue
-			}
 			out[w.text(k)] = w.part(v[k])
 		}
 		return out
@@ -428,14 +427,14 @@ func (Kind) Outputs(map[string]any) []string { return []string{outputARN, output
 func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.FieldError {
 	var out []schema.FieldError
 	done := map[string]bool{}
-	for _, c := range callsOf(attrs) {
-		if c.OwnRetry || done[c.Function] {
-			continue
+	check := func(entry, field, steps string) {
+		if done[entry] {
+			return
 		}
-		done[c.Function] = true
+		done[entry] = true
 		for _, s := range in {
 			get := func(name string) int {
-				v, _ := s.Get(retriesBlock, c.Function, name)
+				v, _ := s.Get(retriesBlock, entry, name)
 				n, _ := v.(int)
 				return n
 			}
@@ -444,8 +443,8 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 				continue // nothing waits
 			}
 			wrong := func(summary, hint string) {
-				out = append(out, schema.FieldError{Code: diag.CodeStepsRetry, Field: lambda.SettingField(c.Function, retryField),
-					Summary: fmt.Sprintf("the waits for %q %s: %s", c.Function, s.Where, summary), Hint: hint})
+				out = append(out, schema.FieldError{Code: diag.CodeStepsRetry, Field: field,
+					Summary: fmt.Sprintf("the waits for %s %s: %s", steps, s.Where, summary), Hint: hint})
 			}
 			if longest < first {
 				wrong(fmt.Sprintf("%s is %d, and %s is %d, which is more", longestWait, longest, firstWait, first), "raise "+longestWait+" in the policy, or lower "+firstWait)
@@ -464,6 +463,14 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 				break
 			}
 		}
+	}
+	for _, c := range callsOf(attrs) {
+		if !c.OwnRetry {
+			check(c.Function, lambda.SettingField(c.Function, retryField), fmt.Sprintf("%q", c.Function))
+		}
+	}
+	if retriesDirectly(attrs) {
+		check(directSteps, stepsField, "the steps that call no function")
 	}
 	return out
 }

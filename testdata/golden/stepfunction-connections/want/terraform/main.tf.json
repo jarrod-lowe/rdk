@@ -127,6 +127,30 @@
             },
             "Next": "Publish",
             "Resource": "arn:@rdk-partition@:states:::sqs:sendMessage.waitForTaskToken",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "States.HeartbeatTimeout",
+                  "States.Timeout"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "SQS.InternalServerErrorException",
+                  "SQS.InternalServerException",
+                  "SQS.SdkClientException",
+                  "SQS.ServiceUnavailableException",
+                  "SQS.ThrottlingException",
+                  "SQS.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "TimeoutSeconds": 86400,
             "Type": "Task"
           },
@@ -138,6 +162,31 @@
             },
             "Next": "Summarise",
             "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3:putObject",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "S3.PreconditionFailedException",
+                  "S3.PreconditionFailed"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "S3.SlowDownException",
+                  "S3.InternalServerErrorException",
+                  "S3.InternalServerException",
+                  "S3.SdkClientException",
+                  "S3.ServiceUnavailableException",
+                  "S3.ThrottlingException",
+                  "S3.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           },
           "Find": {
@@ -155,6 +204,32 @@
             },
             "Next": "Keep",
             "Resource": "arn:@rdk-partition@:states:::dynamodb:getItem",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "DynamoDB.ConditionalCheckFailedException",
+                  "DynamoDB.ValidationException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "DynamoDB.ProvisionedThroughputExceededException",
+                  "DynamoDB.RequestLimitExceededException",
+                  "DynamoDB.InternalServerErrorException",
+                  "DynamoDB.InternalServerException",
+                  "DynamoDB.SdkClientException",
+                  "DynamoDB.ServiceUnavailableException",
+                  "DynamoDB.ThrottlingException",
+                  "DynamoDB.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           },
           "Keep": {
@@ -172,6 +247,32 @@
             },
             "Next": "KeepText",
             "Resource": "arn:@rdk-partition@:states:::dynamodb:putItem",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "DynamoDB.ConditionalCheckFailedException",
+                  "DynamoDB.ValidationException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "DynamoDB.ProvisionedThroughputExceededException",
+                  "DynamoDB.RequestLimitExceededException",
+                  "DynamoDB.InternalServerErrorException",
+                  "DynamoDB.InternalServerException",
+                  "DynamoDB.SdkClientException",
+                  "DynamoDB.ServiceUnavailableException",
+                  "DynamoDB.ThrottlingException",
+                  "DynamoDB.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           },
           "KeepText": {
@@ -183,6 +284,31 @@
             },
             "Next": "Copy",
             "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3:putObject",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "S3.PreconditionFailedException",
+                  "S3.PreconditionFailed"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "S3.SlowDownException",
+                  "S3.InternalServerErrorException",
+                  "S3.InternalServerException",
+                  "S3.SdkClientException",
+                  "S3.ServiceUnavailableException",
+                  "S3.ThrottlingException",
+                  "S3.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           },
           "Label": {
@@ -216,6 +342,29 @@
             },
             "Next": "Tell",
             "Resource": "arn:@rdk-partition@:states:::states:startExecution",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "StepFunctions.ExecutionAlreadyExistsException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "StepFunctions.InternalServerErrorException",
+                  "StepFunctions.InternalServerException",
+                  "StepFunctions.SdkClientException",
+                  "StepFunctions.ServiceUnavailableException",
+                  "StepFunctions.ThrottlingException",
+                  "StepFunctions.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           },
           "Similar": {
@@ -232,6 +381,29 @@
             },
             "Next": "Label",
             "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3vectors:queryVectors",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "S3Vectors.ValidationException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "S3Vectors.InternalServerErrorException",
+                  "S3Vectors.InternalServerException",
+                  "S3Vectors.SdkClientException",
+                  "S3Vectors.ServiceUnavailableException",
+                  "S3Vectors.ThrottlingException",
+                  "S3Vectors.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           },
           "Summarise": {
@@ -250,6 +422,29 @@
             },
             "Next": "Similar",
             "Resource": "arn:@rdk-partition@:states:::aws-sdk:bedrockruntime:converse",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "BedrockRuntime.ValidationException"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "BedrockRuntime.InternalServerErrorException",
+                  "BedrockRuntime.InternalServerException",
+                  "BedrockRuntime.SdkClientException",
+                  "BedrockRuntime.ServiceUnavailableException",
+                  "BedrockRuntime.ThrottlingException",
+                  "BedrockRuntime.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 6
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           },
           "Tell": {
@@ -259,6 +454,9 @@
             },
             "End": true,
             "Resource": "arn:@rdk-partition@:states:::sns:publish",
+            "Retry": [
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           }
         }
@@ -530,6 +728,31 @@
             },
             "Resource": "arn:@rdk-partition@:states:::aws-sdk:s3:getObject",
             "ResultPath": null,
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "S3.PreconditionFailedException",
+                  "S3.PreconditionFailed"
+                ],
+                "MaxAttempts": 0
+              },
+              {
+                "BackoffRate": 2,
+                "ErrorEquals": [
+                  "S3.SlowDownException",
+                  "S3.InternalServerErrorException",
+                  "S3.InternalServerException",
+                  "S3.SdkClientException",
+                  "S3.ServiceUnavailableException",
+                  "S3.ThrottlingException",
+                  "S3.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 1,
+                "JitterStrategy": "FULL",
+                "MaxAttempts": 3
+              },
+              "@rdk-retry@direct_steps@"
+            ],
             "Type": "Task"
           }
         }

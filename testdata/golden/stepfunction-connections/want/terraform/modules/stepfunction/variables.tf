@@ -16,7 +16,7 @@ variable "type" {
 
 variable "definition" {
   type        = any
-  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there. In a Resource, arn:@rdk-partition@: becomes an ARN of this partition. In any text, @rdk-value@<name>@ becomes what var.connection_values has under that name, and @rdk-host@<name>@ the host of the address there."
+  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there. An entry of a Retry can be @rdk-retry@direct_steps@. In a Resource, arn:@rdk-partition@: becomes an ARN of this partition. In any text, @rdk-value@<name>@ becomes what var.connection_values has under that name, and @rdk-host@<name>@ the host of the address there."
 }
 
 variable "function_arns" {
@@ -64,7 +64,7 @@ variable "retries" {
   }))
   default     = {}
   nullable    = false
-  description = "How a step tries again after an error, for each function. What is left out is rdk's, which is not the same for the two types."
+  description = "How a step tries again after an error, for each function, and as direct_steps for the steps that call none. What is left out is rdk's, which is not the same for the two types."
 }
 
 variable "deletion_protection" {

@@ -269,9 +269,10 @@ func itemsOf(d parse.Definition) []item {
 			}
 		}
 	}
-	if c, ok := k.(kind.FunctionConnector); ok && len(c.CallsFunctions(d.Attrs)) > 0 {
+	if c, ok := k.(kind.FunctionConnector); ok {
+		calls := len(c.CallsFunctions(d.Attrs)) > 0
 		for _, f := range k.Schema().CallFields { // kind.ConnectionReader has put their values in the attributes
-			if f.RdkDefault != nil {
+			if f.RdkDefault != nil && calls {
 				out = append(out, item{path: []string{f.Name}, field: f})
 			}
 			use(func(u schema.EntryUse) bool { return u.About == d.Kind && u.Field.Name == f.Name })

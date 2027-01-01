@@ -2,6 +2,7 @@ package apply
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"strings"
@@ -256,6 +257,23 @@ func TestStepsThatUseConnections(t *testing.T) {
 	keep := moduleInputs(t, m.ReadFile, "direct")["definition"].(map[string]any)["States"].(map[string]any)["Keep"].(map[string]any)["Arguments"].(map[string]any)
 	if _, there := keep["IfNoneMatch"]; there {
 		t.Errorf("%v", keep)
+	}
+}
+
+// A policy of the project's that is the default is for the steps too that call no function, also where no step calls one.
+func TestTheDefaultWaitsAreForEveryStep(t *testing.T) {
+	policy := patientYAML + "defaults: { retry: { default: patient } }\n"
+	m := repoOf(t, directFiles(map[string]string{"rdk/policies.yaml": policy}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(moduleInputs(t, m.ReadFile, "direct")["retries"]); got != "map[direct_steps:map[first_wait_seconds:300 longest_wait_seconds:3600 more_tries:8 times_longer:2]]" {
+		t.Error(got)
+	}
+	_, err := Run(repoOf(t, directFiles(map[string]string{"rdk/policies.yaml": strings.Replace(policy, "{ default: 3600 }", "{ default: 60 }", 1)})), "v")
+	var d *diag.Error
+	if !errors.As(err, &d) || d.Code != diag.CodeStepsRetry || !strings.Contains(err.Error(), "the steps that call no function") {
+		t.Errorf("%v", err)
 	}
 }
 

@@ -32,7 +32,9 @@ locals {
   # What nobody says is rdk's: 1, 4, 16 and 60 minutes, or for an express job, which has only 5 minutes,
   # 1, 2 and 4 seconds.
   rdks = local.express ? { first = 1, times = 2, longest = 60, tries = 3 } : { first = 60, times = 4, longest = 3600, tries = 4 }
-  given = { for f in keys(var.function_arns) : f => {
+  # The entry direct_steps is for steps that call no function. rdk writes the rest of their Retry, as it depends on
+  # what they use.
+  given = { for f in concat(keys(var.function_arns), ["direct_steps"]) : f => {
     first   = coalesce(try(var.retries[f].first_wait_seconds, null), local.rdks.first)
     times   = coalesce(try(var.retries[f].times_longer, null), local.rdks.times)
     longest = coalesce(try(var.retries[f].longest_wait_seconds, null), local.rdks.longest)
@@ -60,6 +62,7 @@ locals {
   retries = merge(
     { for f, r in local.any_error : f => jsonencode([local.briefly, r]) },
     { for f, r in local.any_error : "waiting:${f}" => jsonencode([local.unanswered, local.briefly, r]) },
+    { direct_steps = jsonencode(local.any_error["direct_steps"]) },
   )
 
   # A step without a Retry of its own has the text "@rdk-retry@<which>@" in the place of one. After the split,

@@ -106,13 +106,17 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 	return lambda.New().ConnectionInputs(effects)
 }
 
-// EntryUses says which retries each connection asks for. It implements kind.EntryUser.
+// EntryUses says which retries each connection to a function asks for, and that the steps which call none have the
+// default ones. It implements kind.EntryUser.
 func (k Kind) EntryUses(attrs map[string]any) []schema.EntryUse {
 	var out []schema.EntryUse
 	used := usedOf(attrs)
 	for _, f := range slices.Sorted(maps.Keys(used)) {
 		name, _ := used[f][retryField].(string)
 		out = append(out, schema.EntryUse{About: k.Name(), Field: retryPolicy(textOf(attrs, typeField)), Name: name, At: lambda.SettingField(f, retryField), To: []string{retriesBlock, f}})
+	}
+	if retriesDirectly(attrs) {
+		out = append(out, schema.EntryUse{About: k.Name(), Field: retryPolicy(textOf(attrs, typeField)), To: []string{retriesBlock, directSteps}})
 	}
 	return out
 }

@@ -178,6 +178,7 @@ var stepFunctionModuleTests = map[string]string{
 `),
 	"connections.tftest.hcl": stepFunctionTest(`
     function_arns     = {}
+    retries           = { direct_steps = { first_wait_seconds = 5 } }
     connection_values = { "notes/table_name" = "demo-dev-notes", "core/url" = "https://abc.execute-api.cn-north-1.amazonaws.com.cn", "news/topic" = "a \"quoted\" \\ topic" }
     policy_statements = [{ effect = "Allow", actions = ["dynamodb:PutItem"], resources = ["arn:table"], conditions = [{ test = "Null", variable = "dynamodb:LeadingKeys", values = ["false"] }] }]
     access_policies   = { news = "{\"Statement\":[]}" }
@@ -185,7 +186,7 @@ var stepFunctionModuleTests = map[string]string{
       StartAt = "Put"
       States = {
         Put  = { Type = "Task", Resource = "arn:@rdk-partition@:states:::dynamodb:putItem", Arguments = { TableName = "@rdk-value@notes/table_name@", Item = { "a@b" = "x" } }, Next = "Call" }
-        Call = { Type = "Task", Resource = "b", Arguments = { ApiEndpoint = "@rdk-host@core/url@" }, Next = "Tell" }
+        Call = { Type = "Task", Resource = "b", Arguments = { ApiEndpoint = "@rdk-host@core/url@" }, Retry = [{ ErrorEquals = ["x"], MaxAttempts = 0 }, "@rdk-retry@direct_steps@"], Next = "Tell" }
         Tell = { Type = "Task", Resource = "c", Arguments = { TopicArn = "@rdk-value@news/topic@", Message = "to @rdk-value@news/topic@ and @rdk-value@notes/table_name@." }, End = true }
       }
     }`, `
@@ -196,6 +197,10 @@ var stepFunctionModuleTests = map[string]string{
   assert {
     condition     = `+states+`.Call.Arguments.ApiEndpoint == "abc.execute-api.cn-north-1.amazonaws.com.cn"
     error_message = "the API's host is not in the step"
+  }
+  assert {
+    condition     = `+states+`.Call.Retry == [{ ErrorEquals = ["x"], MaxAttempts = 0 }, { ErrorEquals = ["States.ALL"], IntervalSeconds = 5, MaxAttempts = 4, BackoffRate = 4, MaxDelaySeconds = 3600 }]
+    error_message = "a step that calls no function does not have the policy's waits after its own entries"
   }
   assert {
     condition     = `+states+`.Tell.Arguments == { TopicArn = "a \"quoted\" \\ topic", Message = "to a \"quoted\" \\ topic and demo-dev-notes." }

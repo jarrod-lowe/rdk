@@ -405,12 +405,13 @@ func hostText(target, value string) string {
 type writer struct {
 	things  map[string][]emit.Connected
 	directs map[string]asl.Direct // by the step
+	express bool
 	// text is for the texts of the part that it writes.
 	text func(string) string
 }
 
 func newWriter(attrs map[string]any) writer {
-	w := writer{thingsOf(attrs), map[string]asl.Direct{}, asText.Replace}
+	w := writer{thingsOf(attrs), map[string]asl.Direct{}, isExpress(attrs), asText.Replace}
 	for _, d := range directsOf(attrs) {
 		w.directs[d.Step] = d
 	}

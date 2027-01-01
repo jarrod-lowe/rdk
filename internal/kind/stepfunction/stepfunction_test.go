@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jarrod-lowe/rdk/internal/asl"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
@@ -196,6 +197,53 @@ func TestTheActionOfAResource(t *testing.T) {
 	for resource, want := range map[string]string{"sns:publish": "sns:Publish", "aws-sdk:bedrockruntime:converse": "bedrock:Converse", "aws-sdk:sfn:describeExecution": "states:DescribeExecution", "apigateway:invoke": "execute-api:Invoke"} {
 		if got := actionOf(resource); got != want {
 			t.Errorf("%s: %s", resource, got)
+		}
+	}
+}
+
+// rdk explain shows the waits too, and it does not read the steps.
+func TestTheWaitsOfStepsThatAreNotRead(t *testing.T) {
+	attrs := New().WithConnections(map[string]any{"type": standard}, []emit.Connected{{Target: "notes", Kind: tableKind}})
+	if uses := New().EntryUses(attrs); len(uses) != 1 || strings.Join(uses[0].To, "/") != "retries/direct_steps" {
+		t.Errorf("%+v", uses)
+	}
+}
+
+func TestHowAStepWithoutAFunctionTriesAgain(t *testing.T) {
+	text := func(action string, waits, express bool) string {
+		var out []string
+		for _, e := range directRetries(asl.DirectRetries{Action: action, Waits: waits}, express) {
+			entry, ok := e.(map[string]any)
+			if !ok {
+				out = append(out, fmt.Sprint(e))
+				continue
+			}
+			errors := entry["ErrorEquals"].([]any)
+			out = append(out, fmt.Sprintf("%v %d/%v %v", errors[0], len(errors), entry["MaxAttempts"], entry["IntervalSeconds"]))
+		}
+		return strings.Join(out, ", ")
+	}
+	for _, tt := range []struct {
+		action         string
+		waits, express bool
+		want           string
+	}{
+		{"dynamodb:putItem", false, false, "DynamoDB.ConditionalCheckFailedException 2/0 <nil>, DynamoDB.ProvisionedThroughputExceededException 8/6 2, @rdk-retry@direct_steps@"},
+		{"aws-sdk:dynamodb:query", false, true, "DynamoDb.ConditionalCheckFailedException 2/0 <nil>, DynamoDb.ProvisionedThroughputExceededException 8/3 1, @rdk-retry@direct_steps@"},
+		{"sqs:sendMessage", true, false, "States.HeartbeatTimeout 2/0 <nil>, SQS.InternalServerErrorException 6/6 2, @rdk-retry@direct_steps@"},
+		{"apigateway:invoke", false, false, "ApiGateway.400 9/0 <nil>, ApiGateway.429 10/6 2, @rdk-retry@direct_steps@"},
+		{"glue:startJobRun", true, false, "States.HeartbeatTimeout 2/0 <nil>, @rdk-retry@direct_steps@"},
+		{"sns:publish", false, false, "@rdk-retry@direct_steps@"},
+	} {
+		if got := text(tt.action, tt.waits, tt.express); got != tt.want {
+			t.Errorf("%s: %s", tt.action, got)
+		}
+	}
+	for name, k := range directKinds {
+		for action := range k.uses {
+			if errorsOf[action[:strings.LastIndex(action, ":")]].prefix == "" {
+				t.Errorf("%s: no errors are known for %s", name, action)
+			}
 		}
 	}
 }
