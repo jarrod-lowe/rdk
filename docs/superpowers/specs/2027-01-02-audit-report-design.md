@@ -1,6 +1,6 @@
 # Audit report
 
-**Status:** approved on 2 January 2027 (DD-88). It comes from B48 in the backlog, and is being built in two parts.
+**Status:** approved on 2 January 2027 (DD-88). It comes from B48 in the backlog. Both parts are built, and the live test is still to come.
 
 Each project sends a full report about itself to an address that a policy names, and that address can refuse a deployment before anything changes. rdk sends everything that it knows about the project, and the receiver decides what matters.
 
@@ -60,7 +60,7 @@ It is one JSON document, with a version number for its format:
     "commit_url": "https://github.com/acme/shop/tree/…",
     "pull_request": null
   },
-  "deployment": { "rdk_version": "v0.6.0", "approved_by": ["some-login"] },
+  "deployment": { "rdk_version": "v0.6.0", "approved_by": ["some-login"], "result": "succeeded" },
   "definitions": [
     { "name": "worker", "kind": "lambda", "file": "rdk/worker.yaml",
       "as_written": {},
@@ -83,6 +83,8 @@ It is one JSON document, with a version number for its format:
 ```
 
 **`source` points at the exact code,** so that the receiver can fetch and read it. On a pull request, `commit` is GitHub's trial merge, which is what the pipeline checks, and `pull_request` has the number, the address and the branch's own last commit. For a private repository the receiver needs its own right to read, as rdk sends no login for it.
+
+**`deployment`** has `approved_by` for production only, and `result` only in the report after a deployment: `succeeded`, `failed` or `cancelled`.
 
 | Part | What it has |
 | --- | --- |
@@ -151,6 +153,7 @@ GET /rdk/results/8f2c         after 60 more seconds
 2. **rdk asks that address for the result,** until there is one or the time is up. `202` means still deciding, `200` is go, and `403` is stop.
 
 `Location` and `Retry-After` are standard HTTP headers. `Retry-After` says how many seconds to wait before asking, and the receiver can change it each time. Without it, rdk asks after 2 seconds, then 5, then 10, then every 20.
+The header's other form, a date, counts as none. If it is longer than what is left of the time, rdk gives up at once.
 
 **`Location` has to be on the same host as the address in the policy.** rdk sends GitHub's token with every request, and it mustn't go to anyone else. The path can be anything.
 
@@ -226,7 +229,7 @@ Anything but the answers above is an error. The pipeline says what probably went
 - **It gives a result only to the repository that submitted the report.** The requests for the result have the token too, so it can check that.
 - **It knows who is asking from GitHub's signed token,** sent in the `Authorization` header and made for this address only. It must check the signature, the issuer and the audience, and take the repository from the token and not from the report.
 - **Only reports of deployments are a record.** A pull request can change its own pipeline, and so what it sends. Its report is only a question.
-- **Rules that no project may break live here.** So [B1](../../backlog.md#b1-requiring-account-local-buckets-by-policy) and DD-7's mandates need nothing more in rdk, and B1 leaves the backlog.
+- **Rules that no project may break live here.** So account-local buckets by policy (B1, which has left the backlog) and DD-7's mandates need nothing more in rdk.
 - **It keeps the reports, and notices when one is missing.** Whoever can merge can also take out the policy, and rdk can't prevent that.
 - **Messages are public in a public repository,** as they show in the pipeline's log.
 

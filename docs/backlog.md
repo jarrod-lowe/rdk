@@ -7,16 +7,6 @@ picked up.
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
 order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B58**.
 
-## B1: Requiring account-local buckets by policy
-
-**Why.** Buckets are account-local by default (DD-20), but any definition can opt
-out. An organisation can enforce the namespace in AWS with the
-`s3:x-amz-bucket-namespace` condition key; `account_local: false` then fails at
-apply with `AccessDenied`. A policy (DD-7) could refuse it in `rdk apply`.
-
-**What it touches.** Policies (DD-29, DD-36) exist. What is missing is the rules that no definition may
-break: DD-7's mandates. Section 3 of `docs/superpowers/specs/2026-12-27-policies-design.md` has what is decided.
-
 ## B2: ISO-partition regions
 
 **Why.** The deployment file's `region` pattern (`^[a-z]{2}(-gov)?-[a-z]+-[0-9]$`)
@@ -845,54 +835,19 @@ are programs of the same sort.
   caller, so IAM can hold it to a kind of row, such as `LOGIN#`, but not to the caller's own.
 - **The definition of live updates,** where such a program would stand in place of `function`. Channels, messages and pages stay as they are.
 
-## B48: Audit report
+## B48: What is left of the audit report
 
-**Why.** rdk refuses what is unsafe, and lets a project depart from that where it says so. These bypasses are spread over many files, and each is looked at once, in the
-review that lets it in. Nothing shows all of them together, or which are still there a year later. Someone who answers for several
-projects has to read each repository. The user asked for this entry (2027-01-01).
+**Why.** The audit report is built (DD-88): `rdk audit`, and a `policy/audit` that names a system which can refuse a deployment. Its design,
+`docs/superpowers/specs/2027-01-02-audit-report-design.md`, left these for later:
 
-**What it does.** Each project sends a report about itself to one place. It serves compliance, and also shows what is deployed and what infrastructure there is:
+- **Showing on a pull request which bypasses it adds or takes away.** The report lists all of them, and not what is new.
+- **A weekly report from projects that nobody deploys.** An accepted vulnerability has a last day, and nobody hears that it passed. Until then, the receiver has each one's last day.
+- **Required reasons for the bypasses that have none,** such as `deletion_protection: false`. The report says that no reason is given.
+- **A ready-made receiver.** Each organisation has to write its own, from "Write a receiver" in the README.
 
-- **Every bypass**, with its reason, where one is written. This matters most.
-- **The deployment:** the commit, the version of rdk, the environment, when it was, and who approved it.
-- **The infrastructure:** the definitions, the settings that hold in each environment, as `rdk explain` shows them, and the connections.
-
-**Maybe it can also refuse.** The report goes out at the start of the pipeline, to an endpoint and not only a store. If that answers "don't do that", the
-pipeline fails before it changes anything. The decision is then made outside the repository, where nobody who writes the definitions can override it. That could also
-be the answer to rules that no definition may break (DD-7's mandates), which [account-local buckets by policy](#b1-requiring-account-local-buckets-by-policy) waits for.
-
-**The bypasses that exist today:**
-
-- **Permissions:** a statement of raw Terraform that is not held to the project's tags (`without_tags`, which has a reason), and the `permissions` and `access` of its
-  modules as a whole. Raw Terraform is itself a way around the kinds.
-- **Open to anyone:** the calls of an API that need no login (`x-rdk-auth: open`).
-- **Protection turned off:** `deletion_protection: false`, in a definition or as a policy's default, and a bucket that is not `account_local`.
-- **Checks:** vulnerabilities that are accepted until a day, with a reason (`.govulncheck-accept`, `.osv-accept`), secrets that are accepted (`.betterleaksignore`,
-  `.betterleaks.toml`), packages that are used before they are 7 days old (`new_packages`, with a reason), rules that an OpenAPI document leaves out
-  (`x-lint-ignore`), and comments and settings files that switch off rules of the other checks.
-- **Policies that loosen a default,** such as test logins in production (`allow_test_logins`), or alarms that are not sent.
-- **Production without reviewers** in the deployment file.
-
-**What it touches.** Every kind and check, which would say what counts as a bypass, so that a new one cannot be forgotten. A policy that names the place, as in
-`places` of a `policy/alarms` (DD-85). An organisation can set the place once and share that
-policy with its repositories (DD-79). The deploy roles, which have no permission for such a place today. It is probably in another account.
-Exceptions for where data may be (R32 of jmail-core's requirements), once rdk has them.
-
-**Open questions.**
-
-- Where it is made and sent: in the pipeline? `rdk apply` knows the definitions and policies, and stays offline. Only the pipeline knows what was deployed, and has a login to AWS.
-- When: after each deployment, or also on a schedule. A project that nobody deploys has accepted vulnerabilities whose day passes.
-- What the place is, such as a bucket, or an endpoint if it can refuse, and what the format is. Something has to read reports from many projects and several versions of rdk.
-- What happens when the place cannot be reached, or is slow: whether the deployment stops, or goes on with a warning. If it stops, a fault there holds up every project.
-- Whether a second report follows at the end. One at the start says what is about to be deployed, and not how it went.
-- Whether a pull request asks too, so that a refusal is seen before the merge. Its check job has no login to AWS and no secrets, on purpose. Its plan job has a login that
-  can only read.
-- What notices a report that is missing. Whoever can change the pipeline can take the step out, so the receiver has to know which projects to expect.
-- What a refusal says, and how someone gets an exception.
-- What must stay out: secrets, and the text of a finding that could hold one. The report has account numbers, and a list of weak points, so few should read it.
-- Whether a project can change or delete a report once it is sent. A compliance report should be safe from that.
-- Whether a pull request shows the bypasses that it adds or takes away.
-- What happens inside raw Terraform, which rdk cannot see. The report must say so, and not look complete.
+**What it touches.** The first needs the report of the base of the pull request, beside its own (`internal/audit`, and the check and plan jobs). The second needs a job in
+`rdk-security.yml` with `id-token: write`, and a `moment` of its own. The third changes the kinds, and so the definitions of every project that has such a
+bypass. The fourth would be something that rdk runs and not only generates.
 
 ## B49: Check data in flight against its classification
 
@@ -918,7 +873,7 @@ It is there to find accidents. It is no guarantee against somebody who wants to 
 - What a finding says. It must name the connection and the field, and never hold the data itself.
 - Whether other ways are enough: a marked value that the tests after a deployment send through, to see where it ends up, or the data protection of CloudWatch Logs,
   which finds patterns in logs only.
-- Whether the findings go into the [audit report](#b48-audit-report).
+- Whether the findings go into the [audit report](#b48-what-is-left-of-the-audit-report).
 
 ## B50: Schemas defined in one place
 
