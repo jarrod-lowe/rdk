@@ -108,6 +108,7 @@ func (a *app) rootCmd() *cobra.Command {
 	root.AddCommand(a.applyCmd())
 	root.AddCommand(a.fetchCmd())
 	root.AddCommand(a.explainCmd())
+	root.AddCommand(a.auditCmd())
 	root.AddCommand(a.lockCmd())
 	root.AddCommand(a.unlockCmd())
 	return root

@@ -4112,6 +4112,47 @@ You do not have to remember it. rdk compares the copy with the document as it is
 `rdk fetch --check` is the first of these on your own computer. The pipeline has no login of yours, so it cannot read a file in a
 private repository. It then warns that it did not check. An address that does not answer is a warning too.
 
+## List what is less safe
+
+rdk's own defaults are the safe ones, and a project can depart from many of them. `rdk audit` lists where yours does:
+
+```sh
+rdk audit
+```
+
+```text
+2 things are less safe than rdk's own defaults.
+
+Protection turned off
+  photos: account_local is false, and rdk's default is true, in dev and prod
+    rdk/photos.yaml
+    no reason given
+
+Accepted findings
+  GO-2026-1234, until 2026-12-31
+    .govulncheck-accept:3
+    reason: there is no release with the fix yet
+```
+
+- **What is in the list:** protection that is turned off, tables without backups, keys that never rotate, alarms that send nothing, test logins
+  in production, API calls that need no login, permissions that you wrote yourself, exceptions and lowered levels of your data classifications, packages that are
+  used before they are 7 days old, findings that you accept, your own settings files and comments that switch off a rule of a
+  check, and production without reviewers.
+- **A bypass is not always wrong.** The list has the reason, where there is one.
+- **A number is never in the list,** such as how long logs are kept, as rdk can't say which is less safe. The full report marks each one that differs.
+- **At the end is what rdk can't see,** such as what your own Terraform creates.
+
+It only reads. It uses the same values as `rdk apply`, and stops at the same mistakes.
+
+`rdk audit --log-format=jsonl` gives a full report for a script, on one line: every definition, with each setting in each environment and where it is
+from, the connections, permissions, environments and documents, and the list above. This shows each setting that differs from rdk's default:
+
+```sh
+rdk audit --log-format=jsonl | jq '.audit_report.definitions[] | {name, differs: [.settings[] | select(.differs)]}'
+```
+
+No secret's value and no code is in it. It does have your account numbers and a list of weak points, so take care who gets it. Nothing is sent anywhere.
+
 ## Approve production
 
 An environment of type `prod` waits for one of the `reviewers` in your deployment file.

@@ -4470,3 +4470,36 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 - **The copies of a shared policy are committed,** with the account number if there is one.
 - **rdk does not check that the topic is there.** The pipeline warns if it is not, where it may look.
 - **A topic in a central account has to let CloudWatch in every account send to it.** A new account is something for its owner to add.
+
+---
+
+## DD-88 — An audit report says what a project is, and what in it is less safe
+
+**Decision (the user's, 2027-01-02).** rdk makes a full report of a project, and a system that a policy names can refuse a deployment by it. The design is
+`docs/superpowers/specs/2027-01-02-audit-report-design.md`. **Part 1 is built:** the report, the marks on every field, and `rdk audit`, which shows it on your own machine. **Part 2 is not:** `policy/audit`, and sending the report
+from the pipeline. So nothing is sent yet, and nothing is refused.
+
+**Why.** Each bypass was looked at once, in the review that let it in, and nothing showed all of them together.
+
+- **The report errs to having more** (the user's). Logs that are kept too long can matter as much as logs that are not kept long enough, and rdk doesn't guess what a receiver checks.
+  So every setting is in it, also where nobody wrote one.
+- **Each field of a kind says which of its values are less safe than rdk's default, or that none are** (`schema.LessSafe`). A test over all kinds finds a field that says neither. Only three sorts need not: a name, a description, and
+  what has fields of its own inside that say it.
+- **A bypass is a less safe value that rdk would not have had there by itself.** Test logins outside production are rdk's own default, and no bypass.
+- **A number is never one.** It has `differs`, in either direction. The words `never`, `none` and `unlimited` in place of a number can be one: a table without the most that it may cost is in the list, which the design had not named.
+- **`rdk audit` is an apply that writes nothing** (`apply.Examine`). So it has the same values, and refuses the same mistakes. It shares its rows with `rdk explain`, which still leaves out what no policy can set.
+- **What a policy turns off counts for each definition that gets it,** with the policy's file. Only what holds for the whole project, such as alarms that do not send, is there once.
+- **The comments that switch off a rule are a fixed list of forms** in the files that git tracks, or would. In Go they are found by Go's own scanner, so a text that looks like one isn't.
+- **Of the secret scanner's files only the file, the line and the rule are in the report.** A line that is no fingerprint has its number only. The text, the reasons too, could have a secret. An address that rdk fetches from
+  is without what is after its `?`, which can be a key.
+- **In JSONL it is one record,** with the report under `audit_report`. The report's own form has a version, `audit_format`.
+
+**Not chosen.** A list of bypasses kept by itself, apart from the kinds: a new field would be forgotten. An order of how bad they are: that is for the receiver.
+
+**Residual risk / still open.**
+
+- **The report is only as good as the marks.** The test sees that a field says something, and not that it is right.
+- **The deployment file's fields have no marks.** Only production without reviewers is looked for.
+- **A tool can have a form of comment that rdk doesn't know.** It is then not in the report.
+- **It says nothing of files that git ignores,** nor of what a command in the project's own workflows or hooks does. It names those in `not_seen`.
+- **The largest golden project, of 39 files in one environment, makes some 70 KB.** Three environments make the settings about three times as large.
