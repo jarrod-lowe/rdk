@@ -3,6 +3,7 @@ package audit
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -322,9 +323,52 @@ func TestTheReasonInAnAPIDocumentCanBeAboveTheKey(t *testing.T) {
 		"on the line, and up": {"# No\n  /a:modify:\n    x-lint-ignore: some-rule # Accepted", "Accepted"},
 	} {
 		lines := strings.Split(tc.text, "\n")
-		c, ok := f.read(lines[len(lines)-1], len(lines)-1, lines)
-		if !ok || said(c.Reason) != tc.want {
-			t.Errorf("%s: %v, %s, want %s", name, ok, said(c.Reason), tc.want)
+		got, err := f.inDocument("a.yaml", []byte(tc.text), lines)
+		if err != nil || len(got) != 1 || said(got[0].Reason) != tc.want {
+			t.Errorf("%s: %v, %+v, want %s", name, err, got, tc.want)
+		}
+	}
+}
+
+func TestEveryEntryInAnAPIDocumentIsFound(t *testing.T) {
+	f := forms[slices.IndexFunc(forms, func(f form) bool { return f.name == "x-lint-ignore" })]
+	for name, tc := range map[string]struct {
+		text string
+		want [][]string
+	}{
+		"in a mapping on one line": {"a: { type: array, x-lint-ignore: one } # Accepted\nb: 1", [][]string{{"one"}}},
+		"a list on one line":       {"a:\n  x-lint-ignore: [one, two]", [][]string{{"one", "two"}}},
+		"a list below":             {"a:\n  x-lint-ignore:\n    - one\n    - two\n  b: 1", [][]string{{"one", "two"}}},
+		"in a list":                {"a:\n  - x-lint-ignore: one\n    b: 1", [][]string{{"one"}}},
+		"two on one line":          {"a: { x-lint-ignore: one, b: { x-lint-ignore: two } }", [][]string{{"one"}, {"two"}}},
+		"JSON on one line":         {`{"a": {"x-lint-ignore": ["one"], "b": 1}}`, [][]string{{"one"}}},
+		"JSON":                     {"{\n  \"a\": {\n    \"x-lint-ignore\": \"one\"\n  }\n}", [][]string{{"one"}}},
+		"in a text":                {"a: |\n  x-lint-ignore: one\n# x-lint-ignore: two", nil},
+	} {
+		got, err := f.inDocument("a.yaml", []byte(tc.text), strings.Split(tc.text, "\n"))
+		var rules [][]string
+		for _, c := range got {
+			rules = append(rules, c.Rules)
+		}
+		slices.SortFunc(rules, slices.Compare)
+		if err != nil || !reflect.DeepEqual(rules, tc.want) {
+			t.Errorf("%s: %v, %v, want %v", name, err, rules, tc.want)
+		}
+	}
+}
+
+func TestAConnectionsMessageIsThereWhole(t *testing.T) {
+	message := map[string]any{"ratio": 1.5, "big": uint64(1 << 40), "below": int64(-3), "list": []any{2.5, nil, "a"}, "in": map[string]any{"deep": 0.25}}
+	if got := plain(map[string]any{"message": message}, nil, ""); !reflect.DeepEqual(got, map[string]any{"message": message}) {
+		t.Errorf("got %#v", got)
+	}
+}
+
+func TestAnAddressIsCutHoweverItIsWritten(t *testing.T) {
+	for _, address := range []string{"https://a.example.com/x?key=abc", "HTTPS://a.example.com/x?key=abc", "HttpS://a.example.com/x?key=abc"} {
+		got, _ := withoutKeys(map[string]any{"openapi": []any{address}}).(map[string]any)
+		if text := fmt.Sprint(got); strings.Contains(text, "abc") || !strings.Contains(text, "a.example.com/x") {
+			t.Errorf("%s: %s", address, text)
 		}
 	}
 }

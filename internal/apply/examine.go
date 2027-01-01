@@ -33,13 +33,25 @@ type Project struct {
 	created []diag.Diagnostic
 }
 
-// build is the files that an apply of the project writes.
-func (p Project) build() (*repofs.FileSet, error) {
-	return generate.Build(p.Definitions, p.Deployments, p.Connections, p.names, p.context)
+// build is the files that an apply of the project writes, and what it warns of in the files that are there: copies that
+// nothing wants, and Go files that no longer fit what is generated.
+func (p Project) build(store repofs.Store) (*repofs.FileSet, []diag.Diagnostic, error) {
+	set, err := generate.Build(p.Definitions, p.Deployments, p.Connections, p.names, p.context)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Dependabot reads .yaml too, but .yml first, so the seed would hide the user's file.
+	if _, err := store.ReadFile(".github/dependabot.yaml"); err == nil {
+		set.DropSeed(repofs.AtRepoRoot(generate.DependabotFile))
+	}
+	warnings := unwantedWarnings(store, p.Definitions)
+	dropBrowserSeeds(store, set, p.Definitions)
+	return set, append(warnings, checkHandlers(store, set, p.Definitions, p.context.ModulePath)...), nil
 }
 
 // Examine is an apply that writes nothing, for what reports on a project (DD-88). It refuses what an apply by the
-// same version refuses of the definitions, and of the files that they name.
+// same version refuses of the definitions, and of the files that they name. Its warnings are an apply's too, but for
+// pipeline-removed, which is about what that one apply changes.
 func Examine(store repofs.Store, version string) (Project, error) {
 	opts := Options{Version: version}
 	if _, err := checkVersion(readPreviousManifest(store, defaultOutside()), opts); err != nil {
@@ -49,8 +61,12 @@ func Examine(store repofs.Store, version string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	_, err = p.build()
-	return p, err
+	_, warnings, err := p.build(store)
+	if err != nil {
+		return Project{}, err
+	}
+	p.Warnings = slices.Concat(p.Warnings, warnings, leftovers(store, p.Definitions))
+	return p, nil
 }
 
 // examine reads the repository, and checks all of it.

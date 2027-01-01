@@ -39,6 +39,19 @@ func TestExamineWritesNothing(t *testing.T) {
 	}
 }
 
+func TestExamineWarnsOfACopyThatNothingWants(t *testing.T) {
+	p, err := Examine(memWith(map[string]string{
+		"rdk/config.yaml":               "kind: config\nname: demo\n",
+		"rdk-fetched/gone/openapi.json": "{}",
+	}), "v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(p.Warnings, func(d diag.Diagnostic) bool { return d.Code == diag.CodeFetchedUnwanted }) {
+		t.Errorf("warnings = %v, want that no definition wants the copy", p.Warnings)
+	}
+}
+
 func TestExamineRefusesWhatApplyRefuses(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"a field that the kind does not have": {

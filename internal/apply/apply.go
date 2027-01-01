@@ -166,18 +166,11 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		return Result{}, err
 	}
 	defs, warnings, created := p.Definitions, p.Warnings, p.created
-	set, err := p.build()
+	set, more, err := p.build(store)
 	if err != nil {
 		return Result{}, err
 	}
-	// Dependabot reads .yaml too, but .yml first, so the seed would hide the user's file.
-	if _, err := store.ReadFile(".github/dependabot.yaml"); err == nil {
-		set.DropSeed(repofs.AtRepoRoot(generate.DependabotFile))
-	}
-
-	warnings = append(warnings, unwantedWarnings(store, defs)...)
-	dropBrowserSeeds(store, set, defs)
-	warnings = append(warnings, checkHandlers(store, set, defs, p.context.ModulePath)...)
+	warnings = append(warnings, more...)
 
 	// Before anything is published: replacing the managed dir would delete
 	// state that Terraform left there.
@@ -395,13 +388,20 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	// shown beside an error. Read-only, and the seeds this run created under
 	// the lock already exist by now, so a new lambda's directory is never
 	// mistaken for an orphan.
-	warnings = append(warnings, orphanedHandlers(store, defs)...)
-	warnings = append(warnings, orphanedDeployTests(store, defs)...)
-	warnings = append(warnings, orphans(store, defs, browsertests.Dir, []string{browsertests.Name}, diag.CodeOrphanedBrowserTest, "directories of browser tests")...)
-	warnings = append(warnings, orphans(store, defs, scheduledtests.Dir, []string{scheduledtests.Name}, diag.CodeOrphanedScheduledTest, "directories of tests that run on a schedule")...)
-	warnings = append(warnings, orphanedTypeScript(store, defs)...)
-	warnings = append(warnings, orphanedModules(store, defs)...)
+	warnings = append(warnings, leftovers(store, defs)...)
 	return Result{FilesWritten: set.ManagedLen(), Warnings: warnings, Outside: outsidePlan.notices(), Created: created, VersionChanged: versionChanged}, nil
+}
+
+// leftovers warns of everything that is the user's, and that no definition names any more.
+func leftovers(store repofs.Store, defs []parse.Definition) []diag.Diagnostic {
+	return slices.Concat(
+		orphanedHandlers(store, defs),
+		orphanedDeployTests(store, defs),
+		orphans(store, defs, browsertests.Dir, []string{browsertests.Name}, diag.CodeOrphanedBrowserTest, "directories of browser tests"),
+		orphans(store, defs, scheduledtests.Dir, []string{scheduledtests.Name}, diag.CodeOrphanedScheduledTest, "directories of tests that run on a schedule"),
+		orphanedTypeScript(store, defs),
+		orphanedModules(store, defs),
+	)
 }
 
 // HandlersDir holds user-owned handler code, one directory per lambda.

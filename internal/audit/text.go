@@ -2,6 +2,7 @@ package audit
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/settings"
@@ -16,7 +17,7 @@ func (r Report) Text() string {
 	case 1:
 		b.WriteString("1 thing is less safe than rdk's own default.\n")
 	default:
-		fmt.Fprintf(&b, "%d things are less safe than rdk's own defaults.\n", n)
+		b.WriteString(strconv.Itoa(n) + " things are less safe than rdk's own defaults.\n")
 	}
 	last := -1
 	for _, x := range r.Bypasses {
