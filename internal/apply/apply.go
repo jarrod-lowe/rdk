@@ -28,6 +28,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
+	"github.com/jarrod-lowe/rdk/internal/schemas"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -171,9 +172,13 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	}
 	defs, wrong := readDocuments(store, defs)
 	defs, missing := readFetched(store, defs)
-	if err := connect.Error(append(wrong, missing...)); err != nil {
+	schemaSet, schemaDiags := schemas.Load(store)
+	if err := connect.Error(slices.Concat(wrong, missing, schemaDiags)); err != nil {
 		return Result{}, err
 	}
+	warnings = append(warnings, schemaDiags...)
+	// Before anything reads the connections, which have the schemas' fixed values from here on.
+	defs, schemaDiags = withSchemas(defs, schemaSet)
 	defs, tds := giveTypes(withUses(defs))
 	// The deployment files say where the definitions run. Each is validated
 	// as it is read; how they fit the definitions, and one another, is
@@ -218,6 +223,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	clds = append(clds, classes.Keys(defs)...)
 	all = append(all, clds...)
 	all = append(all, tds...)
+	all = append(all, schemaDiags...)
 	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
 	all = append(all, checkTokens(defs)...)
 	all = append(all, checkAlarms(defs, given, environments(defs))...)
@@ -298,6 +304,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 		warnings = append(warnings, w...)
 	}
 
+	gctx.Schemas, gctx.ToldApart = schemaSet.GoFiles(), schemaSet.ToldApart
 	set, err := generate.Build(defs, deps, graph, names, gctx)
 	if err != nil {
 		return Result{}, err

@@ -232,6 +232,11 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, err
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(ctx.Schemas)) {
+		if err := out.Shared(path.Join(schema.SchemasDir, name), ctx.Schemas[name]); err != nil {
+			return nil, err
+		}
+	}
 	ctx.GoRequires, ctx.Limited = GoRequires(defs), map[string]bool{}
 	for _, d := range defs {
 		ctx.Limited[d.Name] = len(d.Limits) > 0

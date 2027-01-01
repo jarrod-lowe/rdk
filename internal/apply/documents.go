@@ -102,7 +102,7 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 					has = "each schedule has a method that gets the time that the run was due"
 				case c.Step != "":
 					has = "each step has a method, and the steps file names its types"
-				case c.Message != "":
+				case !c.Message.IsZero():
 					has = "each " + c.Kind + " has a method that gets one message, of the type that the " + c.Kind + " names"
 				}
 				ds = append(ds, diag.Diagnostic{Code: c.Stated, File: d.File, Field: field,
@@ -163,9 +163,9 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 			first := callers[name][0]
 			if c.Kind != first.Kind {
 				hint := "give each a function of its own; they can share Go packages"
-				if first.Message != "" && c.NoCaller { // sorted by name, so either can be the first
+				if !first.Message.IsZero() && c.NoCaller { // sorted by name, so either can be the first
 					hint = sendInstead(c, first.Name)
-				} else if c.Message != "" && first.NoCaller {
+				} else if !c.Message.IsZero() && first.NoCaller {
 					hint = sendInstead(first, c.Name)
 				}
 				at(diag.CodeFunctionCallersMixed, fmt.Sprintf("the %s %q cannot call the function %q, as the %s %q does: what it gets, and who sends it, would not be the same", c.Kind, c.Name, name, first.Kind, first.Name), hint)
@@ -182,10 +182,10 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 						Hint:    "rename one of the two, so that they differ in more than dashes; or give each a function of its own"})
 				}
 				if same := slices.IndexFunc(callers[name][:i], func(b generate.Caller) bool {
-					return b.Message != c.Message && lambda.TypeFileName(b.Message) == lambda.TypeFileName(c.Message)
+					return clash(b.Message, c.Message)
 				}); same >= 0 {
 					ds = append(ds, diag.Diagnostic{Code: diag.CodeBadTypeRef, File: c.File, Field: c.MessageField,
-						Summary: fmt.Sprintf("the type %q, and %q of the %s %q, would both be seeded into %s", c.Message, callers[name][same].Message, c.Kind, callers[name][same].Name, lambda.TypeFileName(c.Message)),
+						Summary: fmt.Sprintf("the type %q, and %q of the %s %q, would both be seeded into %s", c.Message.Type, callers[name][same].Message.Type, c.Kind, callers[name][same].Name, lambda.TypeFileName(c.Message.Type)),
 						Hint:    "rename one of them so the two differ in more than capitalisation, or use one type for both"})
 				}
 			} else if i > 0 && c.Kind == liveupdates.Name {
@@ -224,6 +224,11 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 	return ds
 }
 
+// clash says that two types of the user's would have one file. A schema's type has none.
+func clash(a, b schema.TypeRef) bool {
+	return a.Type != "" && b.Type != "" && a.Type != b.Type && lambda.TypeFileName(a.Type) == lambda.TypeFileName(b.Type)
+}
+
 // stepClash says why a function cannot have a method for a step beside those for the steps before it.
 func stepClash(function string, before []generate.Caller, c generate.Caller) (summary, hint string) {
 	for _, b := range before {
@@ -233,8 +238,8 @@ func stepClash(function string, before []generate.Caller, c generate.Caller) (su
 		}
 		for _, old := range b.Types {
 			for _, typ := range c.Types {
-				if old != typ && lambda.TypeFileName(old) == lambda.TypeFileName(typ) {
-					return fmt.Sprintf("the type %q, and %q of the step %q, would both be seeded into %s", typ, old, b.Step, lambda.TypeFileName(typ)),
+				if clash(old, typ) {
+					return fmt.Sprintf("the type %q, and %q of the step %q, would both be seeded into %s", typ.Type, old.Type, b.Step, lambda.TypeFileName(typ.Type)),
 						"rename one of them so the two differ in more than capitalisation, or use one type for both"
 				}
 			}

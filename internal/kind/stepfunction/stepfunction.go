@@ -128,7 +128,7 @@ func (Kind) Schema() schema.Kind {
 			schema.DataClassificationField(),
 			{Name: stepsField, Type: schema.StringType, Required: true, Pattern: stepsPattern,
 				PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
-				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. x-rdk-connection names anything else that the definition connects to, and x-rdk-event the event that the step sends to an event bus. Expressions are in JSONata unless the file says otherwise.",
+				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out, or x-rdk-input-schema and x-rdk-output-schema schemas of the project. x-rdk-connection names anything else that the definition connects to, and x-rdk-event the event that the step sends to an event bus. Expressions are in JSONata unless the file says otherwise.",
 				Example:     "workflows/close-account.yaml"},
 			{Name: typeField, Type: schema.StringType, Choices: []string{standard, express}, Default: standard,
 				Description: "standard, whose jobs run for up to a year, or express, whose jobs run for up to 5 minutes, cannot wait for an answer, and have no history. Changing it replaces the step function, so stop its jobs first. Default standard.",
@@ -239,8 +239,8 @@ func checkCode(m asl.Machine) []asl.Problem {
 	}
 	var answers []asl.Call
 	for _, c := range inOrder(slices.Concat(m.Calls, asked(m.Directs))) {
-		for _, typ := range []string{c.Input, c.Output} {
-			if typ == "" { // no function gets anything
+		for _, typ := range []string{c.Input.Type, c.Output.Type} {
+			if typ == "" { // no function gets anything, or it is a schema
 				continue
 			}
 			if fe := lambda.CheckOwnType("", typ); fe != nil {
@@ -250,15 +250,15 @@ func checkCode(m asl.Machine) []asl.Problem {
 		if !c.Waits {
 			continue
 		}
-		if slices.Contains(clientTypes, c.Output) {
-			add(c, fmt.Sprintf("the answer's Go type cannot be called %s, which rdk's code for answers has already", c.Output), "rename it, for example to OwnersAnswer")
+		if slices.Contains(clientTypes, c.Output.Type) {
+			add(c, fmt.Sprintf("the answer's Go type cannot be called %s, which rdk's code for answers has already", c.Output.Type), "rename it, for example to OwnersAnswer")
 		}
 		for _, b := range answers {
 			if b.Method == c.Method {
 				add(c, fmt.Sprintf("the steps %q and %q would both be %s in Go", b.Step, c.Step, c.Method), "rename one of them")
 			}
-			if b.Output != c.Output && lambda.TypeFileName(b.Output) == lambda.TypeFileName(c.Output) {
-				add(c, fmt.Sprintf("the types %q and %q would both be in %s", b.Output, c.Output, lambda.TypeFileName(c.Output)), "rename one of them, or use one for both")
+			if b.Output != c.Output && lambda.TypeFileName(b.Output.Type) == lambda.TypeFileName(c.Output.Type) {
+				add(c, fmt.Sprintf("the types %q and %q would both be in %s", b.Output.Type, c.Output.Type, lambda.TypeFileName(c.Output.Type)), "rename one of them, or use one for both")
 			}
 		}
 		answers = append(answers, c)
@@ -273,6 +273,16 @@ func asked(directs []asl.Direct) []asl.Call {
 		if d.Waits {
 			out = append(out, asl.Call{Step: d.Step, Method: d.Method, Output: d.Output, Waits: true, Line: d.At.Line, Field: d.At.Field})
 		}
+	}
+	return out
+}
+
+// SchemasNamed is each schema that a step names. It implements kind.SchemaNamer.
+func (Kind) SchemasNamed(attrs map[string]any) []schema.SchemaUse {
+	m, _ := machineOf(attrs)
+	out := slices.Clone(m.Schemas)
+	for i := range out {
+		out[i].File = textOf(attrs, stepsField)
 	}
 	return out
 }

@@ -395,6 +395,9 @@ func settingText(v any) string {
 		if v.AWS != "" {
 			return "{ aws: " + v.AWS + " }"
 		}
+		if v.Schema != "" {
+			return "{ schema: " + v.Schema + " }"
+		}
 		return "{ type: " + v.Type + " }"
 	}
 	j, err := json.Marshal(v) // sorted map keys, so deterministic

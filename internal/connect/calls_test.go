@@ -176,7 +176,7 @@ func TestAQueueConnectsToAFunctionAndToBuses(t *testing.T) {
 		"a function's setting for a bus": {[]parse.Connection{toBus(map[string]any{"max_concurrent": 3}), toFunction(nil)}, 0, "connections.events[0].max_concurrent",
 			`"connections.events[0].max_concurrent" is a setting of a connection to the kind lambda, and "events" is of the kind event-bus`, "a connection to the kind event-bus takes events, filter, retry_policy, alarm_policy"},
 		"a bus's setting for a function": {[]parse.Connection{toBus(nil), toFunction(map[string]any{"filter": map[string]any{"source": []any{"shop"}}})}, 0, "connections.worker[0].filter",
-			`"connections.worker[0].filter" is a setting of a connection to the kind event-bus, and "worker" is of the kind lambda`, "a connection to the kind lambda takes message, retry_policy, max_concurrent, messages_per_call, alarm_policy"},
+			`"connections.worker[0].filter" is a setting of a connection to the kind event-bus, and "worker" is of the kind lambda`, "a connection to the kind lambda takes message, schemas, retry_policy, max_concurrent, messages_per_call, alarm_policy"},
 		"a function with a bus's settings only": {[]parse.Connection{conn("worker", map[string]any{"events": []any{"placed"}})}, 0, "connections.worker[0].events",
 			`"connections.worker[0].events" is a setting of a connection to the kind event-bus`, "message"},
 		"a bus with a function's settings only": {[]parse.Connection{conn("events", map[string]any{"message": map[string]any{"type": "Job"}})}, 0, "connections.events[0].message",

@@ -1,0 +1,7 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: What to erase
+type: object
+required: [account]
+properties:
+  account: { type: string }
+  parts: { type: array, items: { $ref: part.yaml } }

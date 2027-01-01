@@ -1,0 +1,8 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: Threads that changed in one account
+type: object
+required: [type, threads]
+properties:
+  type: { const: changes }
+  threads: { type: array, items: { type: string } }
+  until: { type: [string, 'null'], format: date-time } # optional, and it can be null

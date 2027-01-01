@@ -32,8 +32,9 @@ func Schemas(doc *openapi.Document) ([]File, error) {
 		g.named(name)
 	}
 	for _, name := range names { // after the types, which a person knows better
-		if s := doc.Schemas[name]; openapi.GoName(name) != "" {
-			g.reserve("New"+openapi.GoName(name), s.At)
+		s, typ := doc.Schemas[name], openapi.GoName(name)
+		if typ != "" && g.names[typ] == s.At { // or the type's own name is what is wrong
+			g.reserve("New"+typ, s.At)
 		}
 	}
 	g.checkRecursion()

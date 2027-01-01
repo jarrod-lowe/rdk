@@ -152,7 +152,7 @@ func (Kind) CallsFunctions(attrs map[string]any) []schema.FunctionUse {
 			Function: c.Function, File: textOf(attrs, stepsField), Line: c.Line, Shared: true, NoCaller: true,
 			Unknown: diag.CodeConnectionTargetUnknown, Stated: diag.CodeStepsFunctionTypes,
 			Input: lambda.StepCall, Output: lambda.StepResult, Package: packageOf(c.Function),
-			Method: c.Method, Step: c.Step, Types: []string{c.Input},
+			Method: c.Method, Step: c.Step, Types: []schema.TypeRef{c.Input},
 		}
 		if !c.Waits {
 			use.Types = append(use.Types, c.Output)

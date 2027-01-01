@@ -1,0 +1,7 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: A part of an account, with the parts in it
+type: object
+required: [name]
+properties:
+  name: { type: string }
+  parts: { type: array, items: { $ref: part.yaml } } # the same again

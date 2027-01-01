@@ -42,9 +42,19 @@ func (h *Handler) Handle(
 {{- end}}
 {{- end}}
 	if err != nil {
+{{- if .Out.Schema}}
+		var out {{.Out.Local}}
+		return out, err
+{{- else}}
 		return {{.Out.Local}}{}, err
+{{- end}}
 	}
 	// Make AWS clients of cfg here, for this invocation only: s3.NewFromConfig(cfg), say.
 	_ = cfg
+{{- if .Out.Schema}}
+	var out {{.Out.Local}}
+	return out, errors.New("{{.Name}}: not implemented")
+{{- else}}
 	return {{.Out.Local}}{}, errors.New("{{.Name}}: not implemented")
+{{- end}}
 }

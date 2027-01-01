@@ -205,13 +205,18 @@ func boundsText(f schema.Field) string {
 }
 
 // parseTypeRef validates a TypeRefType value: a mapping with exactly one of
-// `aws` (a name from the field's Choices) or `type` (an exported Go
-// identifier of the user's). The AWS names come from the field so parse stays
+// `aws` (a name from the field's Choices), `type` (an exported Go
+// identifier of the user's) or `schema` (the name of one of the project's schemas, if the field takes one). The AWS names come from the field so parse stays
 // kind-agnostic.
 func parseTypeRef(file string, f schema.Field, v any) (schema.TypeRef, error) {
 	forms := "write { aws: <Name> } for an AWS type or { type: <ExportedName> } for your own"
 	if len(f.Choices) == 0 {
 		forms = "write { type: <ExportedName> }, for a type of your own"
+	}
+	which := "aws or type"
+	if f.OrSchema {
+		which = "aws, type or schema"
+		forms += ", or { schema: <name> } for a schema in " + schema.SchemasDir + "/"
 	}
 	bad := func(format string, args ...any) error {
 		return diag.New(diag.Diagnostic{
@@ -224,7 +229,7 @@ func parseTypeRef(file string, f schema.Field, v any) (schema.TypeRef, error) {
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
-		return schema.TypeRef{}, bad("must be a mapping with one key, aws or type, got %s", showValue(v))
+		return schema.TypeRef{}, bad("must be a mapping with one key, %s, got %s", which, showValue(v))
 	}
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -232,11 +237,14 @@ func parseTypeRef(file string, f schema.Field, v any) (schema.TypeRef, error) {
 	}
 	sort.Strings(keys)
 	if len(keys) != 1 {
-		return schema.TypeRef{}, bad("must have exactly one key, aws or type, got %d: %s", len(keys), strings.Join(keys, ", "))
+		return schema.TypeRef{}, bad("must have exactly one key, %s, got %d: %s", which, len(keys), strings.Join(keys, ", "))
 	}
 	key := keys[0]
-	if key != "aws" && key != "type" {
-		return schema.TypeRef{}, bad("has unknown key %q; the only keys are aws and type", key)
+	if key == "schema" && !f.OrSchema {
+		return schema.TypeRef{}, bad("takes no schema; name it in " + schema.SchemasField + ", in place of this field")
+	}
+	if key != "aws" && key != "type" && key != "schema" {
+		return schema.TypeRef{}, bad("has unknown key %q; the only keys are %s", key, strings.Replace(which, " or ", " and ", 1))
 	}
 	s, isStr := m[key].(string)
 	if !isStr {
@@ -244,6 +252,12 @@ func parseTypeRef(file string, f schema.Field, v any) (schema.TypeRef, error) {
 	}
 	if key == "aws" && len(f.Choices) == 0 {
 		return schema.TypeRef{}, bad("takes only a type of your own, and not AWS's %q", s)
+	}
+	if key == "schema" {
+		if !identifierPattern.MatchString(s) {
+			return schema.TypeRef{}, bad("schema %q cannot be the name of one: it is that of a file in "+schema.SchemasDir+"/, without .yaml", s)
+		}
+		return schema.TypeRef{Schema: s}, nil
 	}
 	if key == "type" {
 		// go/token is the compiler's own definition, so a name accepted here
