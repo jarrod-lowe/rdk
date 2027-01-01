@@ -16,13 +16,43 @@ variable "type" {
 
 variable "definition" {
   type        = any
-  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there. In a Resource, arn:@rdk-partition@: becomes an ARN of this partition."
+  description = "The steps, in the Amazon States Language. A Retry can be the text @rdk-retry@<function>@, or @rdk-retry@waiting:<function>@ for a step that waits for an answer: this module puts what var.retries says there. In a Resource, arn:@rdk-partition@: becomes an ARN of this partition. In any text, @rdk-value@<name>@ becomes what var.connection_values has under that name, and @rdk-host@<name>@ the host of the address there."
 }
 
 variable "function_arns" {
   type        = map(string)
   default     = {}
   description = "The functions that the steps call, by their names in the project."
+}
+
+variable "policy_statements" {
+  type = list(object({
+    effect    = string
+    actions   = list(string)
+    resources = list(string)
+    conditions = optional(list(object({
+      test     = string
+      variable = string
+      values   = list(string)
+    })), [])
+  }))
+  default     = []
+  nullable    = false
+  description = "What the steps may do with the other things that the definition connects to, as IAM policy statements."
+}
+
+variable "access_policies" {
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  description = "Whole IAM policies for the steps, as JSON, by whose they are: an AI model's, or a module of the user's."
+}
+
+variable "connection_values" {
+  type        = map(string)
+  default     = {}
+  nullable    = false
+  description = "What those things give the steps, such as a table's name, by <their name>/<what it is>."
 }
 
 variable "retries" {

@@ -3,6 +3,7 @@
 package stepfunction
 
 import (
+	"cmp"
 	"embed"
 	"fmt"
 	"go/token"
@@ -182,27 +183,28 @@ func (Kind) DocumentPath(attrs map[string]any) (file, field string) {
 
 // codes is a documented code for each group of rules that a file can break.
 var codes = map[asl.Rule]string{
-	asl.RuleSyntax:    diag.CodeStepsSyntax,
-	asl.RuleStructure: diag.CodeStepsStructure,
-	asl.RuleFlow:      diag.CodeStepsFlow,
-	asl.RuleFunction:  diag.CodeStepsFunction,
-	asl.RuleWait:      diag.CodeStepsWait,
-	asl.RuleNotYet:    diag.CodeStepsNotYet,
-	// The next commit has codes of their own for these.
-	asl.RuleConnection: diag.CodeStepsFunction,
-	asl.RuleAction:     diag.CodeStepsNotYet,
-	asl.RuleSecret:     diag.CodeStepsNotYet,
+	asl.RuleSyntax:     diag.CodeStepsSyntax,
+	asl.RuleStructure:  diag.CodeStepsStructure,
+	asl.RuleFlow:       diag.CodeStepsFlow,
+	asl.RuleFunction:   diag.CodeStepsFunction,
+	asl.RuleWait:       diag.CodeStepsWait,
+	asl.RuleNotYet:     diag.CodeStepsNotYet,
+	asl.RuleConnection: diag.CodeStepsConnection,
+	asl.RuleAction:     diag.CodeStepsAction,
+	asl.RuleSecret:     diag.CodeStepsSecret,
 }
 
 // WithDocument reads the steps.
 func (Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []diag.Diagnostic) {
 	file, name := textOf(attrs, stepsField), textOf(attrs, "name")
 	m, problems := asl.Parse(raw, file, name, isExpress(attrs))
-	problems = append(problems, checkCode(m.Calls)...)
+	problems = append(problems, checkCode(m)...)
 	for _, d := range m.Directs {
-		problems = append(problems, asl.Problem{Rule: asl.RuleNotYet, Line: d.At.Line, Field: d.At.Field,
-			Summary: "steps cannot use a table, a queue or anything else directly yet: only functions",
-			Hint:    "call a function with x-rdk-function, which has the connection. rdk's backlog has the rest"})
+		if d.Connection == "" {
+			problems = append(problems, asl.Problem{Rule: asl.RuleNotYet, Line: d.At.Line, Field: d.At.Field,
+				Summary: "steps cannot use something yet that the definition does not connect to",
+				Hint:    "write x-rdk-connection, or call a function with x-rdk-function"})
+		}
 	}
 	if len(problems) > 0 {
 		var out []diag.Diagnostic
@@ -230,14 +232,17 @@ var clientTypes = []string{"Answers", "Starter"}
 
 // checkCode refuses steps for which there cannot be Go code. What several step functions ask of one function
 // is for rdk apply to compare.
-func checkCode(calls []asl.Call) []asl.Problem {
+func checkCode(m asl.Machine) []asl.Problem {
 	var out []asl.Problem
 	add := func(c asl.Call, summary, hint string) {
 		out = append(out, asl.Problem{Rule: asl.RuleFunction, Line: c.Line, Field: c.Field, Summary: summary, Hint: hint})
 	}
 	var answers []asl.Call
-	for _, c := range calls {
+	for _, c := range inOrder(slices.Concat(m.Calls, asked(m.Directs))) {
 		for _, typ := range []string{c.Input, c.Output} {
+			if typ == "" { // no function gets anything
+				continue
+			}
 			if fe := lambda.CheckOwnType("", typ); fe != nil {
 				add(c, fmt.Sprintf("the Go type cannot be called %q", typ), fe.Hint)
 			}
@@ -259,6 +264,30 @@ func checkCode(calls []asl.Call) []asl.Problem {
 		answers = append(answers, c)
 	}
 	return out
+}
+
+// asked is the steps that wait for an answer and call no function, in the form of those that do.
+func asked(directs []asl.Direct) []asl.Call {
+	var out []asl.Call
+	for _, d := range directs {
+		if d.Waits {
+			out = append(out, asl.Call{Step: d.Step, Method: d.Method, Output: d.Output, Waits: true, Line: d.At.Line, Field: d.At.Field})
+		}
+	}
+	return out
+}
+
+// inOrder sorts calls as the file has them.
+func inOrder(calls []asl.Call) []asl.Call {
+	slices.SortStableFunc(calls, func(a, b asl.Call) int { return cmp.Compare(a.Line, b.Line) })
+	return calls
+}
+
+// waitingOf is the steps that wait for an answer, whether a function has the token or something else.
+func waitingOf(attrs map[string]any) []asl.Call {
+	m, _ := machineOf(attrs)
+	calls := slices.DeleteFunc(slices.Clone(m.Calls), func(c asl.Call) bool { return !c.Waits })
+	return inOrder(append(calls, asked(m.Directs)...))
 }
 
 func machineOf(attrs map[string]any) (asl.Machine, bool) {
@@ -287,18 +316,18 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 	for _, c := range m.Calls {
 		functions[c.Function] = "${module." + c.Function + ".function_arn}"
 	}
-	out := map[string]any{"description": attrs["description"], typeField: attrs[typeField], "definition": forTerraform(m.Definition), "function_arns": functions}
+	out := map[string]any{"description": attrs["description"], typeField: attrs[typeField], "definition": newWriter(attrs).part(m.Definition), "function_arns": functions}
 	if v, ok := attrs[protectionField]; ok {
 		out[protectionField] = v
 	}
 	return out, nil
 }
 
-// forTerraform is a part of the steps as the root module has it. It is a copy.
-func forTerraform(v any) any {
+// part is a part of the steps as the root module has it. It is a copy.
+func (w writer) part(v any) any {
 	switch v := v.(type) {
 	case string:
-		return asText.Replace(v)
+		return w.text(v)
 	case asl.FunctionARN:
 		// Not function_arn: AWS checks the steps in the plan only if nothing in them waits for something to be
 		// made, and a function that they call can start jobs too.
@@ -310,16 +339,21 @@ func forTerraform(v any) any {
 			return "@rdk-retry@waiting:" + v.Function + "@"
 		}
 		return "@rdk-retry@" + v.Function + "@"
+	case asl.Arguments:
+		return w.arguments(v)
 	case []any:
 		out := make([]any, len(v))
 		for i := range v {
-			out[i] = forTerraform(v[i])
+			out[i] = w.part(v[i])
 		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k := range v {
-			out[asText.Replace(k)] = forTerraform(v[k])
+			if _, later := v[k].(asl.DirectRetries); later {
+				continue
+			}
+			out[w.text(k)] = w.part(v[k])
 		}
 		return out
 	}

@@ -333,6 +333,10 @@ const (
 	CodeStepsFunction          = "steps-function"
 	CodeStepsWait              = "steps-wait"
 	CodeStepsNotYet            = "steps-not-yet"
+	CodeStepsConnection        = "steps-connection"
+	CodeStepsAction            = "steps-action"
+	CodeStepsArgument          = "steps-argument"
+	CodeStepsSecret            = "steps-secret"
 	CodeStepsRetry             = "steps-retry"
 	CodeStepsRetryUnused       = "steps-retry-unused"
 	CodeStepsFunctionTypes     = "steps-function-types"
@@ -404,7 +408,7 @@ var all = []string{
 	CodeAlarmTooSoon, CodeAlarmLimit,
 	CodeDashboardSecond, CodeDashboardEmpty,
 	CodeScheduleWhen, CodeScheduleEvery, CodeScheduleTimeZone, CodeScheduleTimeSkipped, CodeScheduleMessage, CodeScheduleFunctionTypes, CodeScheduleStartsFunction,
-	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsFunctionTypes, CodeStepsName,
+	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsConnection, CodeStepsAction, CodeStepsArgument, CodeStepsSecret, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsFunctionTypes, CodeStepsName,
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 }

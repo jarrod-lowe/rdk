@@ -259,6 +259,8 @@ const (
 	outputARN  = "arn"
 	outputName = "name"
 	outputURL  = "url"
+	// outputURLByName is the same address, from variables only.
+	outputURLByName = "url_by_name"
 	// outputForFunction is what the function's code has to know of the queue.
 	outputForFunction = "for_function"
 )
@@ -314,7 +316,11 @@ func (Kind) Effects(_ string, _, settings map[string]any, names []string, consum
 	}
 	effects := []offer.Effect{offer.Policy("Allow", []string{"sqs:SendMessage"}, []offer.Value{offer.RefTo(outputARN, "")})}
 	if offer.Has(consumer, offer.KeyValue) {
-		effects = append(effects, offer.Pair("queue_url", offer.RefTo(outputURL, ""), urlLength(names)))
+		url := outputURL
+		if offer.Has(consumer, offer.CallsFunctions) { // a step function, whose steps AWS checks in the plan only if all in them is known
+			url = outputURLByName
+		}
+		effects = append(effects, offer.Pair("queue_url", offer.RefTo(url, ""), urlLength(names)))
 	}
 	return effects, nil
 }

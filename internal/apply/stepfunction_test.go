@@ -135,6 +135,192 @@ func TestAStepFunction(t *testing.T) {
 	}
 }
 
+const (
+	directYAML = `kind: stepfunction
+name: direct
+description: d
+steps: workflows/direct.yaml
+connections:
+  main: [{ profile: read-write }]
+  photos: [{ profile: add-only, folder: mail }]
+  jobs: [{}]
+  search: [{ profile: search, index: "notes-*" }]
+  haiku: [{}]
+  core: [{ calls: [listThreads] }]
+  news: [{ profile: publish }]
+  close-account: [{ profile: start }]
+`
+	directText = `StartAt: Put
+States:
+  Put:
+    Type: Task
+    x-rdk-connection: main
+    Resource: arn:aws:states:::dynamodb:putItem
+    Arguments:
+      Item: { id: { S: x } }
+    Next: Keep
+  Keep:
+    Type: Task
+    x-rdk-connection: photos
+    Resource: arn:aws:states:::aws-sdk:s3:putObject
+    Arguments:
+      Key: mail/a
+      Body: x
+    Next: Ask
+  Ask:
+    Type: Task
+    x-rdk-connection: jobs
+    x-rdk-output: Answer
+    Resource: arn:aws:states:::sqs:sendMessage.waitForTaskToken
+    TimeoutSeconds: 60
+    Arguments:
+      MessageBody: "{% $states.context.Task.Token %}"
+    Next: Search
+  Search:
+    Type: Task
+    x-rdk-connection: search
+    Resource: arn:aws:states:::aws-sdk:s3vectors:queryVectors
+    Arguments:
+      IndexName: notes-1
+    Next: Write
+  Write:
+    Type: Task
+    x-rdk-connection: haiku
+    Resource: arn:aws:states:::bedrock:invokeModel
+    Arguments:
+      Body: {}
+    Next: List
+  List:
+    Type: Task
+    x-rdk-connection: core
+    Resource: arn:aws:states:::apigateway:invoke
+    Arguments:
+      Method: GET
+      Path: /threads
+    Next: Tell
+  Tell:
+    Type: Task
+    x-rdk-connection: news
+    Resource: arn:aws:states:::sns:publish
+    Arguments:
+      TopicArn: "${outputs.topic_arn}"
+    Next: Close
+  Close:
+    Type: Task
+    x-rdk-connection: close-account
+    Resource: arn:aws:states:::states:startExecution
+    Arguments:
+      Input: {}
+    End: true
+`
+)
+
+func directFiles(more map[string]string) map[string]string {
+	files := jobFiles(map[string]string{"rdk/direct.yaml": directYAML, "workflows/direct.yaml": directText, "rdk/photos.yaml": photosYAML, "rdk/news.yaml": newsYAML,
+		"rdk/main.yaml": "kind: dynamodb-table\nname: main\ndescription: d\n", "rdk/jobs.yaml": "kind: queue\nname: jobs\ndescription: d\n",
+		"rdk/search.yaml": "kind: vector-bucket\nname: search\ndescription: d\n", "rdk/haiku.yaml": "kind: ai-model\nname: haiku\ndescription: d\nmodel: au.anthropic.claude-haiku-4-5-20251001-v1:0\n",
+		"rdk/core.yaml": apiYAML, "api/openapi.yaml": apiText, "rdk/mail.yaml": behindAnAPI("mail")})
+	maps.Copy(files, more)
+	return files
+}
+
+// What a step gets from each kind of connection is in the golden project stepfunction-connections.
+func TestStepsThatUseConnections(t *testing.T) {
+	m := repoOf(t, directFiles(nil))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	states := moduleInputs(t, m.ReadFile, "direct")["definition"].(map[string]any)["States"].(map[string]any)
+	for step, want := range map[string]map[string]any{
+		"Put":   {"TableName": "@rdk-value@main/table_name@"},
+		"Keep":  {"Bucket": "@rdk-value@photos/bucket_name@", "IfNoneMatch": "*"},
+		"Tell":  {"TopicArn": "@rdk-value@news/topic_arn@"},
+		"List":  {"ApiEndpoint": "@rdk-host@core/url@", "AuthType": "IAM_ROLE"},
+		"Write": {"ModelId": "@rdk-value@haiku/profile_arn@"},
+	} {
+		got := states[step].(map[string]any)["Arguments"].(map[string]any)
+		for name, v := range want {
+			if got[name] != v {
+				t.Errorf("%s: %v", step, got)
+			}
+		}
+	}
+	if b, err := m.ReadFile("handlers/direct/answer_type.go"); err != nil || !strings.Contains(string(b), "package direct") {
+		t.Errorf("the answer that a step waits for has no type: %v\n%s", err, b)
+	}
+	// A bucket that the steps can also replace files in says so itself, where that is wanted.
+	m = repoOf(t, directFiles(map[string]string{"rdk/direct.yaml": strings.Replace(directYAML, "folder: mail }", "folder: mail }, { profile: write-only }", 1)}))
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	keep := moduleInputs(t, m.ReadFile, "direct")["definition"].(map[string]any)["States"].(map[string]any)["Keep"].(map[string]any)["Arguments"].(map[string]any)
+	if _, there := keep["IfNoneMatch"]; there {
+		t.Errorf("%v", keep)
+	}
+}
+
+func TestMistakesWithStepsThatUseConnections(t *testing.T) {
+	steps := func(old, now string) map[string]string {
+		if !strings.Contains(directText, old) {
+			t.Fatalf("no step has %q", old)
+		}
+		return map[string]string{"workflows/direct.yaml": strings.Replace(directText, old, now, 1)}
+	}
+	definition := func(old, now string) map[string]string {
+		if !strings.Contains(directYAML, old) {
+			t.Fatalf("the definition has no %q", old)
+		}
+		return map[string]string{"rdk/direct.yaml": strings.Replace(directYAML, old, now, 1)}
+	}
+	const file = "workflows/direct.yaml"
+	for name, tt := range map[string]struct {
+		files             map[string]string
+		code, file        string
+		line              int
+		field, says, hint string
+	}{
+		"no such connection":                {definition("  main: [{ profile: read-write }]\n", ""), diag.CodeStepsConnection, file, 5, "", `"main", which the definition does not connect to`, "connections of"},
+		"a connection that no step uses":    {map[string]string{"rdk/direct.yaml": directYAML + "  spare: [{}]\n", "rdk/spare.yaml": "kind: s3-bucket\nname: spare\ndescription: d\n"}, diag.CodeStepsConnection, "direct.yaml", 0, "connections.spare", "no step", "x-rdk-connection: spare"},
+		"a function as a connection":        {map[string]string{"rdk/direct.yaml": strings.Replace(directYAML, "main: [{ profile: read-write }]", "erase: [{}]", 1), file: strings.Replace(directText, "x-rdk-connection: main", "x-rdk-connection: erase", 1)}, diag.CodeStepsConnection, file, 5, "", "is a function", "x-rdk-function: erase"},
+		"a table as a function":             {steps("x-rdk-connection: main\n    Resource: arn:aws:states:::dynamodb:putItem", "x-rdk-function: main\n    x-rdk-input: In\n    x-rdk-output: Out"), diag.CodeStepsFunction, file, 5, "", "dynamodb-table", "x-rdk-connection: main"},
+		"a scan":                            {steps("dynamodb:putItem", "aws-sdk:dynamodb:scan"), diag.CodeStepsAction, file, 6, "", "dynamodb:scan", "dynamodb:getItem"},
+		"another service":                   {steps("dynamodb:putItem", "sns:publish"), diag.CodeStepsAction, file, 6, "", "sns:publish", "dynamodb:getItem"},
+		"what the profile lacks":            {definition("main: [{ profile: read-write }]", "main: [{ profile: read-only }]"), diag.CodeStepsAction, file, 6, "", "does not let", "{ profile: read-write }"},
+		"a file that it cannot read":        {steps("aws-sdk:s3:putObject", "aws-sdk:s3:getObject"), diag.CodeStepsAction, file, 13, "", "does not let", "{ profile: read-only } or { profile: read-write }"},
+		"a list of files":                   {steps("aws-sdk:s3:putObject", "aws-sdk:s3:listObjectsV2"), diag.CodeStepsAction, file, 13, "", "listObjectsV2", "call a function"},
+		"a start that waits for the result": {steps("arn:aws:states:::states:startExecution", "arn:aws:states:::aws-sdk:sfn:startSyncExecution"), diag.CodeStepsAction, file, 59, "", "startSyncExecution", "a success even if the job failed"},
+		"the leave to answer":               {definition("close-account: [{ profile: start }]", "close-account: [{ profile: answer }]"), diag.CodeStepsAction, file, 59, "", "does not let", "{ profile: start }"},
+		"a service that the module lacks":   {steps("sns:publish", "sqs:sendMessage"), diag.CodeStepsAction, file, 52, "", "the service sqs", "sqs:SendMessage"},
+		"a wait for a table":                {steps("dynamodb:putItem", "dynamodb:putItem.waitForTaskToken\n    TimeoutSeconds: 60\n    x-rdk-output: Answer\n    Comment: $states.context.Task.Token"), diag.CodeStepsWait, file, 10, "", "token", ""},
+		"a wait for a table with a token":   {steps("dynamodb:putItem\n    Arguments:\n      Item: { id: { S: x } }", "dynamodb:putItem.waitForTaskToken\n    TimeoutSeconds: 60\n    x-rdk-output: Answer\n    Arguments: { Item: $states.context.Task.Token }"), diag.CodeStepsAction, file, 6, "", "wait for an answer", "a queue"},
+		"the end of another job":            {steps("states:startExecution", "states:startExecution.sync:2"), diag.CodeStepsNotYet, file, 59, "", "the end", ".waitForTaskToken"},
+		"a model in another Region":         {map[string]string{"rdk/haiku.yaml": "kind: ai-model\nname: haiku\ndescription: d\nmodel: au.anthropic.claude-haiku-4-5-20251001-v1:0\nregion: ap-southeast-4\n"}, diag.CodeStepsNotYet, file, 36, "", "ap-southeast-4", "no region"},
+		"a table's name":                    {steps("Item: {", "TableName: x\n      Item: {"), diag.CodeStepsArgument, file, 8, "", "rdk fills in TableName", "remove it"},
+		"the header of an addition":         {steps("Key: mail/a", "Key: mail/a\n      IfNoneMatch: '*'"), diag.CodeStepsArgument, file, 16, "", "rdk fills in IfNoneMatch", "remove it"},
+		"an index of a table":               {steps("Item: {", "IndexName: x\n      Item: {"), diag.CodeStepsArgument, file, 8, "", "IndexName", "no indexes"},
+		"a stage":                           {steps("Path: /threads", "Path: /threads\n      Stage: x"), diag.CodeStepsArgument, file, 48, "", "Stage", ""},
+		"a prompt in a bucket":              {steps("Body: {}", "Input: { S3Uri: x }"), diag.CodeStepsArgument, file, 39, "", "Input", "Body"},
+		"no arguments":                      {steps("    Arguments:\n      Item: { id: { S: x } }\n", ""), diag.CodeStepsArgument, file, 6, "", "what to send", "TableName"},
+		"arguments in one expression":       {steps("    Arguments:\n      Item: { id: { S: x } }\n", "    Arguments: \"{% $states.input %}\"\n"), diag.CodeStepsArgument, file, 6, "", "one expression", "each argument"},
+		"a file outside the folder":         {steps("Key: mail/a", "Key: mailbox/a"), diag.CodeStepsArgument, file, 15, "", `"mailbox/a"`, "AWS would refuse"},
+		"an index that is not one of its":   {steps("IndexName: notes-1", "IndexName: people"), diag.CodeStepsArgument, file, 32, "", `"people"`, ""},
+		"a call that it may not make":       {steps("Method: GET", "Method: POST"), diag.CodeStepsArgument, file, 47, "", `"/threads"`, ""},
+		"a path that it may not call":       {steps("Path: /threads", "Path: /thread"), diag.CodeStepsArgument, file, 47, "", `"/thread"`, ""},
+		"a value that the module lacks":     {steps("outputs.topic_arn", "outputs.table_arn"), diag.CodeStepsArgument, file, 54, "", `no value "table_arn"`, "values"},
+		"a secret":                          {map[string]string{"rdk/direct.yaml": directYAML + "  key: [{}]\n", "rdk/key.yaml": "kind: secret\nname: key\ndescription: d\n"}, diag.CodeConnectionTargetRefused, "direct.yaml", 0, "connections.key", "", "only the code of a function can read a secret"},
+		"a secret's Resource":               {steps("dynamodb:putItem", "aws-sdk:secretsmanager:getSecretValue"), diag.CodeStepsSecret, file, 6, "", "secret", "x-rdk-function"},
+		"its own job":                       {map[string]string{"rdk/direct.yaml": directYAML + "  direct: [{ profile: start }]\n"}, diag.CodeConnectionSelf, "direct.yaml", 0, "connections.direct", "", ""},
+		"a policy for its tries":            {definition("main: [{ profile: read-write }]", "main: [{ retry_policy: patient }]"), diag.CodeUnknownField, "direct.yaml", 0, "connections.main[0].retry_policy", "", ""},
+		"an answer of another file's name":  {steps("x-rdk-output: Answer", "x-rdk-output: Starter"), diag.CodeStepsFunction, file, 20, "", "Starter", "rename"},
+	} {
+		_, err := Run(repoOf(t, directFiles(tt.files)), "v")
+		var d *diag.Error
+		if !errors.As(err, &d) || d.Code != tt.code || d.File != tt.file || d.At != tt.line || d.Field != tt.field || !strings.Contains(d.Summary, tt.says) || !strings.Contains(d.Hint, tt.hint) {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
+}
+
 func TestMistakesWithAStepFunction(t *testing.T) {
 	steps := func(old, now string) map[string]string {
 		return map[string]string{"workflows/close.yaml": strings.Replace(closeText, old, now, 1)}
@@ -161,7 +347,7 @@ func TestMistakesWithAStepFunction(t *testing.T) {
 		"a step that leads nowhere":      {steps("Next: EraseRows", "Next: EraseRow"), diag.CodeStepsFlow, "workflows/close.yaml", 17, "", "EraseRow", "EraseRows"},
 		"no limit":                       {steps("    TimeoutSeconds: 1209600\n", ""), diag.CodeStepsWait, "workflows/close.yaml", 3, "", "TimeoutSeconds", ""},
 		"waiting in express":             {map[string]string{"rdk/close.yaml": express}, diag.CodeStepsWait, "workflows/close.yaml", 5, "", "express", "standard"},
-		"a table":                        {steps("x-rdk-function: erase\n    x-rdk-input: EraseJob\n    x-rdk-output: Erased", "x-rdk-connection: main\n    Resource: arn:aws:states:::dynamodb:putItem"), diag.CodeStepsNotYet, "workflows/close.yaml", 13, "", "", "x-rdk-function"},
+		"a table":                        {steps("x-rdk-function: erase\n    x-rdk-input: EraseJob\n    x-rdk-output: Erased", "x-rdk-connection: main\n    Resource: arn:aws:states:::dynamodb:putItem"), diag.CodeStepsConnection, "workflows/close.yaml", 13, "", "does not connect to", ""},
 		"starters":                       {definition("steps:", "starters: [{ rule: a }]\nsteps:"), diag.CodeNotSupportedYet, "close.yaml", 0, "starters", "", ""},
 		"extra_permissions":              {definition("steps:", "extra_permissions: [{ a: b }]\nsteps:"), diag.CodeNotSupportedYet, "close.yaml", 0, "extra_permissions", "", ""},
 		"an event bus":                   {map[string]string{"rdk/close.yaml": closeYAML + "  news: [{ events: [a] }]\n", "rdk/news.yaml": "kind: event-bus\nname: news\ndescription: d\n"}, diag.CodeConnectionTargetRefused, "close.yaml", 0, "connections.news", "", ""},

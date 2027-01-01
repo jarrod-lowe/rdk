@@ -1,0 +1,5 @@
+kind: lambda
+name: desk
+description: Puts questions to people, and answers the jobs
+connections:
+  intake: [{ profile: answer }]

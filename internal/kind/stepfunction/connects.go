@@ -25,24 +25,30 @@ func usedOf(attrs map[string]any) map[string]map[string]any {
 	return out
 }
 
-// WithConnections adds the functions that the definition connects to.
+// WithConnections adds the functions that the definition connects to, and the other things.
 func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[string]any {
-	used := map[string]map[string]any{}
+	used, things := map[string]map[string]any{}, map[string][]emit.Connected{}
 	for _, c := range to {
 		if c.Kind == lambda.Name {
 			used[c.Target] = c.Settings
+		} else {
+			things[c.Target] = append(things[c.Target], c)
 		}
 	}
 	out := maps.Clone(attrs)
-	out[usedAttr] = used
+	out[usedAttr], out[connectedAttr] = used, things
 	return out
 }
 
 // Capabilities lists what a step function can take from a connection.
-func (Kind) Capabilities() []offer.Capability { return []offer.Capability{offer.CallsFunctions} }
+func (Kind) Capabilities() []offer.Capability {
+	return []offer.Capability{offer.CallsFunctions, offer.Principal, offer.KeyValue}
+}
 
 // TargetKinds is what a step function can connect to.
-func (Kind) TargetKinds() []string { return []string{lambda.Name} }
+func (Kind) TargetKinds() []string {
+	return slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(directKinds)), customKind, lambda.Name)))
+}
 
 // CallEdge says what the connection to a function means.
 func (Kind) CallEdge() offer.Edge {
@@ -53,18 +59,26 @@ func (Kind) CallEdge() offer.Edge {
 func (Kind) CheckLinks([]emit.Connected) *schema.FieldError { return nil }
 
 // CheckReceived reports a step whose function the definition does not connect to, and a connection that no step
-// uses. It warns of a policy that no step uses, as each has a Retry of its own.
-func (Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming.Environment) []schema.FieldError {
+// uses. It warns of a policy that no step uses, as each has a Retry of its own. And it checks the steps that use
+// something else (checkDirect).
+func (Kind) CheckReceived(attrs map[string]any, received []offer.Rendered, _ []naming.Environment) []schema.FieldError {
 	var out []schema.FieldError
 	used, called, waits := usedOf(attrs), map[string]bool{}, map[string]bool{}
 	for _, c := range callsOf(attrs) {
 		called[c.Function] = true
 		waits[c.Function] = waits[c.Function] || !c.OwnRetry
-		if _, ok := used[c.Function]; !ok {
+		if to := thingsOf(attrs)[c.Function]; len(to) > 0 {
+			out = append(out, schema.FieldError{Code: diag.CodeStepsFunction, File: textOf(attrs, stepsField), At: c.Line,
+				Summary: fmt.Sprintf("%s: the step %q calls %q as a function, and that is of the kind %s", c.Field, c.Step, c.Function, to[0].Kind),
+				Hint:    "write x-rdk-connection: " + c.Function + ", and a Resource that says what the step does with it"})
+		} else if _, ok := used[c.Function]; !ok {
 			out = append(out, schema.FieldError{Code: diag.CodeStepsFunction, File: textOf(attrs, stepsField), At: c.Line, Connection: c.Function,
 				Summary: fmt.Sprintf("%s: the step %q calls the function %q, which the definition does not connect to", c.Field, c.Step, c.Function),
 				Hint:    fmt.Sprintf("add it to the connections of %q: { %s: [{}] }", textOf(attrs, "name"), c.Function)})
 		}
+	}
+	for _, d := range directsOf(attrs) {
+		called[d.Connection], waits[d.Connection] = true, true // checkDirect says which word is right for a function
 	}
 	for _, f := range slices.Sorted(maps.Keys(used)) {
 		if !called[f] {
@@ -77,23 +91,19 @@ func (Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming.E
 				Hint:    "remove " + retryField + ", or remove the Retry of the steps that should use the policy"})
 		}
 	}
-	return out
+	return append(out, checkDirect(attrs, received)...)
 }
 
-// DeliveredKey is never asked for: a function gives no values.
-func (Kind) DeliveredKey(_, key string) string { return key }
+// DeliveredKey names a connection's value for the module, which puts it in the steps. No name in a project has a slash.
+func (Kind) DeliveredKey(target, key string) string { return target + "/" + key }
 
-// CheckKey refuses every value, as a step function has no place for one.
-func (Kind) CheckKey(key string) error {
-	return fmt.Errorf("a step function takes no values, and got %q", key)
-}
+// CheckKey takes every value.
+func (Kind) CheckKey(string) error { return nil }
 
-// ConnectionInputs is nothing: ModuleCall has what the module needs of the functions.
+// ConnectionInputs is what the role may do with what the steps use, and the values that go in their arguments.
+// ModuleCall has what the module needs of the functions.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
-	if len(effects) > 0 {
-		return nil, fmt.Errorf("stepfunction: internal error: %q gives something that a step function has no use for", effects[0].Source())
-	}
-	return nil, nil
+	return lambda.New().ConnectionInputs(effects)
 }
 
 // EntryUses says which retries each connection asks for. It implements kind.EntryUser.

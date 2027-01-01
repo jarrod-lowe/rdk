@@ -1,0 +1,3 @@
+kind: s3-bucket
+name: texts
+description: The texts

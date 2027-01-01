@@ -1,0 +1,4 @@
+kind: ai-model
+name: summary
+description: Writes summaries
+model: amazon.nova-lite-v1:0

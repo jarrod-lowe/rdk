@@ -66,9 +66,21 @@ locals {
   # each part but the first starts with <which>@".
   # What a step does with AWS has an ARN with this partition in it, for which rdk writes "arn:@rdk-partition@:".
   parts = split("\"@rdk-retry@", replace(jsonencode(var.definition), "\"arn:@rdk-partition@:", "\"arn:${data.aws_partition.current.partition}:"))
-  definition = join("", concat(
+  with_retries = join("", concat(
     [local.parts[0]],
     [for p in slice(local.parts, 1, length(local.parts)) : "${local.retries[regex("^[^@]*", p)]}${replace(p, "/^[^@]*@\"/", "")}"],
+  ))
+
+  # A step that uses a table, a queue or another thing has "@rdk-value@<which>@" in a text where a value of that
+  # goes, and "@rdk-host@<which>@" for the host in an address. The ends of jsonencode's texts are quotes.
+  values = merge(
+    { for name, v in var.connection_values : "value@${name}" => v },
+    { for name, v in var.connection_values : "host@${name}" => replace(v, "/^https://([^/]*).*$/", "$1") },
+  )
+  texts = split("@rdk-", local.with_retries)
+  definition = join("", concat(
+    [local.texts[0]],
+    [for t in slice(local.texts, 1, length(local.texts)) : "${replace(jsonencode(local.values[regex("^[a-z]+@[^@]*", t)]), "/^\"|\"$/", "")}${replace(t, "/^[a-z]+@[^@]*@/", "")}"],
   ))
 }
 
@@ -114,6 +126,25 @@ data "aws_iam_policy_document" "steps" {
     }
   }
 
+  # What the steps do with other things that the definition connects to.
+  dynamic "statement" {
+    for_each = var.policy_statements
+    content {
+      effect    = statement.value.effect
+      actions   = statement.value.actions
+      resources = statement.value.resources
+
+      dynamic "condition" {
+        for_each = statement.value.conditions
+        content {
+          test     = condition.value.test
+          variable = condition.value.variable
+          values   = condition.value.values
+        }
+      }
+    }
+  }
+
   # How AWS delivers logs for it. AWS has no resource to name for these:
   # https://docs.aws.amazon.com/step-functions/latest/dg/cw-logs.html
   dynamic "statement" {
@@ -129,10 +160,19 @@ data "aws_iam_policy_document" "steps" {
 }
 
 resource "aws_iam_role_policy" "steps" {
-  count  = length(var.function_arns) > 0 || local.express ? 1 : 0
+  count  = length(var.function_arns) > 0 || length(var.policy_statements) > 0 || local.express ? 1 : 0
   name   = "steps-${var.name}"
   role   = aws_iam_role.this.name
   policy = data.aws_iam_policy_document.steps.json
+}
+
+# Whole policies, by whose they are: an AI model's, and those that modules of the user's give, which rdk writes. The
+# boundary allows of the latter only what an administrator approved.
+resource "aws_iam_role_policy" "access" {
+  for_each = var.access_policies
+  name     = "access-${each.key}"
+  role     = aws_iam_role.this.name
+  policy   = each.value
 }
 
 # Only for express: AWS keeps no history of those jobs, so nothing else would say which step failed. That of
@@ -148,7 +188,9 @@ resource "aws_sfn_state_machine" "this" {
   type     = local.express ? "EXPRESS" : "STANDARD"
   role_arn = aws_iam_role.this.arn
 
-  # Nothing in it waits for anything to be made, so AWS checks the steps in the plan that a person reads.
+  # Nothing in it waits for anything to be made, so AWS checks the steps in the plan that a person reads. But the
+  # address of an API and that of an AI model have an ID that AWS chooses: with one, AWS checks the steps for the
+  # first time when the step function is made.
   definition = local.definition
 
   # Never what a job was given or what came of it.
@@ -163,8 +205,8 @@ resource "aws_sfn_state_machine" "this" {
 
   tags = local.tags
 
-  # The policy has the functions' own ARNs. So they are there before the first job, and go after the last.
-  depends_on = [aws_iam_role_policy.steps]
+  # The policies have the ARNs of what the steps use. So that is there before the first job, and goes after the last.
+  depends_on = [aws_iam_role_policy.steps, aws_iam_role_policy.access]
 }
 
 # AWS counts these apart. A job that someone stops is in neither. The ARN is the one made of the name: with one that

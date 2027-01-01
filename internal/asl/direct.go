@@ -64,6 +64,33 @@ func (d Direct) Argument(name string) (Argument, bool) {
 	return Argument{Spot: spot(a)}, true
 }
 
+// outputPattern is the use of a value that a custom Terraform module gives.
+var outputPattern = regexp.MustCompile(`\$\{outputs\.([^{}]*)\}`)
+
+// Outputs is each name in the arguments that is written as ${outputs.<name>}.
+func (d Direct) Outputs() []Argument {
+	var out []Argument
+	var look func(p place)
+	look = func(p place) {
+		if p.node.Kind == openapi.Text {
+			for _, m := range outputPattern.FindAllStringSubmatch(p.node.Text, -1) {
+				out = append(out, Argument{Text: m[1], Spot: spot(p)})
+			}
+		}
+		for i, item := range p.node.Items {
+			if p.node.Kind == openapi.List {
+				look(p.item(i))
+			} else {
+				look(p.at(item.Key))
+			}
+		}
+	}
+	if d.Given {
+		look(d.arguments)
+	}
+	return out
+}
+
 func spot(p place) Spot { return Spot{p.node.Line, p.path} }
 
 // Arguments is in a Definition where a step that calls no function has its arguments. The caller puts in what the
@@ -129,15 +156,15 @@ func (r *reader) direct(p place, name, language string, out map[string]any) {
 			r.wrong(RuleWait, p, fmt.Sprintf("the step's name %q cannot be that of a method in Go, with which a function answers it", name), "begin it with a letter, and use only letters, digits, spaces, dashes and underscores")
 		}
 	}
-	word, token := "Arguments", "$states.context.Task.Token"
+	word, reference := "Arguments", "$states.context.Task.Token"
 	if language == jsonpath {
-		word, token = "Parameters", "$$.Task.Token"
+		word, reference = "Parameters", "$$.Task.Token"
 	}
 	d.arguments = p.at(word)
 	d.Given = d.arguments.there()
 	d.Whole = d.Given && d.arguments.node.Kind != openapi.Map
-	if d.Waits && !(d.Given && has(d.arguments.node, token)) {
-		r.wrong(RuleWait, keyPlace(d.arguments, p, word), fmt.Sprintf("the step %q waits for an answer, and gives nobody the token to answer with", name), "send "+token+" to whoever answers, for example in the message")
+	if d.Waits && !(d.Given && has(d.arguments.node, reference)) {
+		r.wrong(RuleWait, keyPlace(d.arguments, p, word), fmt.Sprintf("the step %q waits for an answer, and gives nobody the token to answer with", name), "send "+reference+" to whoever answers, for example in the message")
 	}
 	d.Output = r.types(p, d)
 	if len(r.problems) > before {

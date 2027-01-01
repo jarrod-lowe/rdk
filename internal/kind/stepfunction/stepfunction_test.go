@@ -3,12 +3,18 @@ package stepfunction
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
+	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/queue"
+	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
+	"github.com/jarrod-lowe/rdk/internal/kind/vectorbucket"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 )
@@ -124,5 +130,72 @@ func TestTheModuleHasTheSameDefaults(t *testing.T) {
 	}
 	if want := "local.express ? " + line(express) + " : " + line(standard); !strings.Contains(string(b), want) {
 		t.Errorf("the module has no %q", want)
+	}
+}
+
+// What the table of actions says of the other kinds is what their connections give. So a profile that changes there
+// cannot leave a wrong hint, or a step that AWS refuses.
+func TestTheActionsAreThoseOfTheKinds(t *testing.T) {
+	capabilities := New().Capabilities()
+	for name, k := range directKinds {
+		target := map[string]interface {
+			Name() string
+			Offer() offer.Offer
+			Effects(string, map[string]any, map[string]any, []string, []offer.Capability) ([]offer.Effect, error)
+		}{
+			tableKind: dynamodbtable.New(), bucketKind: s3bucket.New(), queueKind: queue.New(), vectorKind: vectorbucket.New(), modelKind: aimodel.New(), Name: New(),
+		}[name]
+		if target == nil {
+			if name != apiKind { // its policy needs a document: see internal/apply
+				t.Errorf("%s is not tested", name)
+			}
+			continue
+		}
+		if target.Name() != name {
+			t.Errorf("%s is called %s", name, target.Name())
+		}
+		profiles := []string{""}
+		for _, f := range target.Offer().Settings {
+			if f.Name == profileSetting {
+				profiles = f.Choices
+			}
+		}
+		for _, profile := range profiles {
+			effects, err := target.Effects("x", map[string]any{"type": standard, "model": "amazon.nova-lite-v1:0"}, map[string]any{profileSetting: profile}, []string{"demo-dev-x"}, capabilities)
+			if err != nil {
+				t.Errorf("%s, %s: %v", name, profile, err)
+				continue
+			}
+			var actions, values []string
+			for _, e := range effects {
+				if p, ok := e.Policy(); ok {
+					actions = append(actions, p.Actions...)
+				}
+				if d, ok := e.Document(); ok {
+					actions = append(actions, d.Actions...)
+				}
+				if p, ok := e.Pair(); ok {
+					values = append(values, p.Key)
+				}
+			}
+			for resource, u := range k.uses {
+				if want := len(u.profiles) == 0 || slices.Contains(u.profiles, profile); slices.Contains(actions, u.action) != want {
+					t.Errorf("%s: that the profile %q is for %s is %v here, and its policy has %v", name, profile, resource, want, actions)
+				}
+			}
+			for _, f := range k.fill {
+				if f.value != "" && !slices.Contains(values, f.value) && profile != profileAnswer {
+					t.Errorf("%s, %s gives %v, and not %s", name, profile, values, f.value)
+				}
+			}
+		}
+	}
+}
+
+func TestTheActionOfAResource(t *testing.T) {
+	for resource, want := range map[string]string{"sns:publish": "sns:Publish", "aws-sdk:bedrockruntime:converse": "bedrock:Converse", "aws-sdk:sfn:describeExecution": "states:DescribeExecution", "apigateway:invoke": "execute-api:Invoke"} {
+		if got := actionOf(resource); got != want {
+			t.Errorf("%s: %s", resource, got)
+		}
 	}
 }

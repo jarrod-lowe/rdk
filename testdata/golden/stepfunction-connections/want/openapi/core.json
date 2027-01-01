@@ -1,0 +1,70 @@
+{
+  "components": {
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Notes",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/notes": {
+      "get": {
+        "operationId": "listNotes",
+        "responses": {
+          "200": {
+            "description": "The notes"
+          }
+        }
+      }
+    },
+    "/notes/{id}/labels": {
+      "delete": {
+        "operationId": "removeLabels",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addLabel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "aws": []
+    }
+  ]
+}
