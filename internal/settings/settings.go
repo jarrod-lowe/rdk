@@ -140,6 +140,21 @@ type Setting struct {
 	given bool // a policy gives it, or rdk's own value depends on the type, so the module must be told
 }
 
+// Field is what a kind says of the setting.
+func (s Setting) Field() schema.Field { return s.item.field }
+
+// Default is rdk's own value in environments of one type, where nothing says another. It is nil if there is none.
+func (s Setting) Default(typ string) any {
+	if s.item.field.OwnDefault != nil {
+		return s.item.field.OwnDefault
+	}
+	return rdks(s.item.field, typ)
+}
+
+// OfProject reports whether the setting is the same for all that have it, as only a policy gives it: whether alarms
+// send, or how many versions of a function are kept.
+func (s Setting) OfProject() bool { return s.item.from != "" }
+
 // Table is the settings of every definition.
 type Table struct {
 	byResource map[string][]Setting
