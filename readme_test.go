@@ -48,22 +48,27 @@ func theSchemasWork(t *testing.T, readme string) string {
 	for _, m := range regexp.MustCompile("(?ms)^```(?:yaml|go)\n(.*?)^```$").FindAllStringSubmatch(part, -1) {
 		blocks = append(blocks, m[1])
 	}
-	if !found || !ends || len(blocks) != 8 {
-		t.Fatalf("found %d examples of schemas, want 8: they are not where this test looks", len(blocks))
+	if !found || !ends || len(blocks) != 11 {
+		t.Fatalf("found %d examples of schemas, want 11: they are not where this test looks", len(blocks))
 	}
-	order, address, method, call, sends, sending, several, document := blocks[0], blocks[1], blocks[2], blocks[3], blocks[4], blocks[5], blocks[6], blocks[7]
+	order, address, contact, contactType, ourSchemas := blocks[0], blocks[1], blocks[2], blocks[3], blocks[4]
+	method, call, sends, sending, several, document := blocks[5], blocks[6], blocks[7], blocks[8], blocks[9], blocks[10]
 	job := func(task string) string {
 		return "description: d\ntype: object\nrequired: [task]\nproperties: { task: { const: " + task + " } }\n"
 	}
 	work := t.TempDir()
-	writeFiles(t, work, map[string]string{
+	files := map[string]string{
 		"go.mod":                       "module github.com/acme/notes\n\ngo 1.26\n",
 		"schemas/order-to-review.yaml": order,
 		"schemas/address.yaml":         address,
-		"schemas/index-job.yaml":       job("index"),
-		"schemas/remove-job.yaml":      job("remove"),
-		"rdk/config.yaml":              "kind: config\nname: notes\n",
-		"rdk/events.yaml":              "kind: event-bus\nname: events\ndescription: d\n",
+		"schemas/contact.yaml":         contact,
+		"rdk/our-schemas.yaml":         ourSchemas,
+		"rdk/our-data.yaml": "kind: policy/data-classification\nname: our-data\ndescription: d\nclassifications:\n" +
+			"  internal: { description: d, regions: anywhere, can_become: [protected] }\n  protected: { description: d, regions: anywhere }\n",
+		"schemas/index-job.yaml":  job("index"),
+		"schemas/remove-job.yaml": job("remove"),
+		"rdk/config.yaml":         "kind: config\nname: notes\n",
+		"rdk/events.yaml":         "kind: event-bus\nname: events\ndescription: d\n",
 		"rdk/orders.yaml": "kind: dynamodb-table\nname: orders\ndescription: d\nconnections:\n  events:\n    - event: order-needs-review\n" +
 			"      filter: { new: { orderId: [{ exists: true }] } }\n      schemas: [order-to-review]\n      reshape: { orderId: \"${new.orderId}\" }\n",
 		"rdk/reviews.yaml":             "kind: queue\nname: reviews\ndescription: d\nconnections:\n  events: [{ events: [order-needs-review] }]\n  review: [{ schemas: [order-to-review] }]\n",
@@ -82,7 +87,13 @@ func theSchemasWork(t *testing.T, readme string) string {
 		"handlers/review/order.go": "package review\n\nimport \"github.com/acme/notes/rdk-managed/schemas\"\n\nfunc order(id string) (schemas.OrderToReview, error) {\n" + call + "\treturn order, err\n}\n",
 		"handlers/review/order_test.go": "package review\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) {\n" +
 			"\tif o, err := order(\"1\"); err != nil || o.Type != \"order-needs-review\" || o.Delivery.Country != \"NZ\" {\n\t\tt.Error(o, err)\n\t}\n}\n",
-	})
+	}
+	for file, text := range files { // one of its schemas has a classification, so everything needs one
+		if strings.HasPrefix(file, "rdk/") && !strings.Contains(text, "kind: policy/") && !strings.Contains(text, "kind: config\n") {
+			files[file] = text + "data_classification: protected\n"
+		}
+	}
+	writeFiles(t, work, files)
 	result := applyNew(t, work)
 	for _, w := range result.Warnings {
 		if w.Code != diag.CodeNoEnvironments && w.Code != diag.CodeGoModIncomplete {
@@ -98,6 +109,9 @@ func theSchemasWork(t *testing.T, readme string) string {
 	tree := readTree(t, work)
 	if !strings.Contains(tree["rdk-managed/table-relay/tables/orders.json"], `"order-needs-review"`) {
 		t.Error("rdk does not fill in the event's type")
+	}
+	if !strings.Contains(tree["rdk-managed/schemas/types.go"], contactType) {
+		t.Errorf("the type of contact is not that of the README:\n%s", tree["rdk-managed/schemas/types.go"])
 	}
 	for _, name := range []string{"WorkIndexJob", "WorkRemoveJob"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Values(tree)), func(text string) bool { return strings.Contains(text, ") "+name+"(ctx ") }) {
