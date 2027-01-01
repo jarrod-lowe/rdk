@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B58**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B62**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -1009,3 +1009,27 @@ starting a function, AppSync asking one, or a step function calling its steps. E
 - How much it would free. Most of the boundary is for functions, so this has to be measured first.
 - Whether the apply role could then give a role the wrong one of the two. IAM can ask that a role has one of them, and not which kind of role it is, unless the names say so.
 - How roles that are deployed already get the other boundary. The apply role may not change the boundary of a role today (`Never`), so they would have to be made again.
+
+## B61: Something outside a project sends events to its bus
+
+**Why.** The user asked for it (2027-01-02), with the design of events to another project's queue (R34, DD-91). That lets others take events out of a
+project's bus. This is the inverse: another rdk project, or something without rdk, puts events in. Today only the tables of the bus's own project send to it.
+
+**What it would be.** Two sides, as for R34:
+
+- **The bus says who may send which events.** R34 proposes `subscribe_permissions`, which grants events to roles that are described by their tags, path or name. This
+  would be the same for sending, such as `send_permissions`.
+- **The sender says which bus,** with R34's `external-event-bus`, and a table connects to that as it does to a bus of its own project.
+
+**What it touches.**
+
+- **The role is another one.** To subscribe, AWS checks the deploy role, once. To send, it checks the role of what sends, such as a table's relay, for each event.
+- **The names of events.** AWS can hold a sender to the value of a key beside the event (`events:Metadata/<key>` on `PutRawEvents`), so to the event's name. That is from its
+  documentation, and was not tried.
+- **The form of an event.** rdk knows what the project's own tables send. What others send needs a schema (B50), and nothing checks it as it arrives (B58).
+- **The four values beside each event** (its name, the change, the id and the time). A queue's delivery fails for an event without them, so a sender without rdk has to set them.
+- **The boundary** allows `PutRawEvents` only on the environment's own buses.
+- **Loops.** Two projects that send to each other can go round for ever.
+- **Data classifications (DD-78).** What comes in needs one, as what goes out does.
+
+It is close to "functions that send their own events", in B45.
