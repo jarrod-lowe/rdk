@@ -65,6 +65,11 @@ case "$method $path" in
 "GET repos/jarrod-lowe/rdk/releases/latest")
   [ -n "${FAKE_LATEST-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
   printf '{"tag_name": "%s"}' "$FAKE_LATEST" | answer ;;
+"GET repos/"*"/tags?per_page=100")
+  tags=${path#repos/} tags=${tags%/tags*}
+  tags=$TAGS/tags-${tags/\//_}
+  if [ -n "$paginate" ]; then grep -v '^gh: ' "$tags" || true; else head -n 1 "$tags"; fi | answer
+  ! grep '^gh: ' "$tags" >&2 ;;
 *) echo "gh: the fake does not know $method $path" >&2; exit 1 ;;
 esac
 `
