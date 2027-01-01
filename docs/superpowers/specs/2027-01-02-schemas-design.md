@@ -178,7 +178,7 @@ order, err := schemas.NewOrderToReview(schemas.OrderToReview{OrderId: id})
 
 ### In an API's document
 
-`$ref: ../schemas/address.yaml` works in an OpenAPI document. An API and a queue can then share a schema. When rdk publishes the document, it copies the schema in, so readers still get one complete file.
+`$ref: ../schemas/address.yaml` works in an OpenAPI document. An API and a queue can then share a schema. When rdk publishes the document, it copies the schema in, so readers still get one complete file. DD-89 has how.
 
 ## Go types
 
