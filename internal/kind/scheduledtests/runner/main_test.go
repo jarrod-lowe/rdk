@@ -22,7 +22,7 @@ func compiled(t *testing.T, packages map[string]string) string {
 			continue
 		}
 		dir := t.TempDir()
-		for file, text := range map[string]string{"go.mod": "module example.com/" + name + "\n\ngo 1.24\n", "a_test.go": "package a\n" + code} {
+		for file, text := range map[string]string{"go.mod": "module example.com/" + name + "\n\ngo 1.25\n", "a_test.go": "package a\n" + code} {
 			if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -76,7 +76,11 @@ func TestHowARunEnds(t *testing.T) {
 		"panics":                     {map[string]string{"one": "import \"testing\"\nfunc TestA(t *testing.T) { panic(\"oh\") }\n"}, "dev", "something wrong in try: TestA", "oh"},
 		"a line that has no end":     {map[string]string{"one": "import (\"fmt\"; \"testing\")\nfunc TestA(t *testing.T) { fmt.Print(\"half\") }\n"}, "dev", "", "half--- PASS: TestA"},
 		"text like a result of Go's": {map[string]string{"one": "import (\"fmt\"; \"testing\")\nfunc TestA(t *testing.T) { fmt.Println(\"--- FAIL: TestC (0.00s)\"); t.Log(\"\\x16--- FAIL: TestD (0.00s)\") }\n"}, "dev", "", "the tests passed in try: TestA\n"},
-		"reads its testdata":         {map[string]string{"one": "import (\"os\"; \"testing\")\nfunc TestA(t *testing.T) { b, err := os.ReadFile(\"testdata/a.txt\"); t.Log(string(b), err) }\n"}, "dev", "", "from one"},
+		"a log with a FAIL of its own, and a test that fails": {map[string]string{"one": "import \"testing\"\nfunc TestA(t *testing.T) { t.Error(\"a\\n\\x16--- FAIL: TestD (0.00s)\") }\n"}, "dev", "something wrong in try: TestA.", ""},
+		"a log with a PASS, and nothing that passed":          {map[string]string{"one": "import (\"io\"; \"testing\")\nfunc TestA(t *testing.T) { t.Log(\"\\x16--- PASS: TestD (0.00s)\\nb\\x16--- PASS: TestE (0.00s)\"); io.WriteString(t.Output(), \"\\x16--- PASS: TestF (0.00s)\\n\"); t.Skip(\"no\") }\n"}, "dev", "every test was skipped, so nothing was tested in try: TestA", ""},
+		"a log with a SKIP":                   {map[string]string{"one": "import \"testing\"\nfunc TestA(t *testing.T) { t.Log(\"\\x16--- SKIP: TestD (0.00s)\") }\n"}, "dev", "", "the tests passed in try: TestA\n"},
+		"prints the same as Go for a failure": {map[string]string{"one": "import (\"fmt\"; \"testing\")\nfunc TestA(t *testing.T) { fmt.Println(\"\\x16--- FAIL: TestD (0.00s)\") }\n"}, "dev", "", "the tests passed in try: TestA\n"},
+		"reads its testdata":                  {map[string]string{"one": "import (\"os\"; \"testing\")\nfunc TestA(t *testing.T) { b, err := os.ReadFile(\"testdata/a.txt\"); t.Log(string(b), err) }\n"}, "dev", "", "from one"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -80,8 +80,9 @@ minutes it would be stopped before it says what is wrong. The variable `RDK_SCHE
 
 ## A run
 
-The function runs each program as a process of its own, one after another, and reads from its output how each test ended. Go puts a byte before its own lines (`-test.v=test2json`),
-which it escapes in what a test logs, so a test can't be taken for another by what it prints. The rules are those of `deploy-tests.sh`:
+The function runs each program as a process of its own, one after another, and reads from its output how each test ended. Go puts a byte before its own lines (`-test.v=test2json`).
+Whether a test failed is for the program's exit code to say, and the output only says which. A test's log counts for neither, as Go 1.26 lets that byte through there.
+What a test prints with that byte, past its log, can still pass for a test that passed or was skipped. The rules are those of `deploy-tests.sh`:
 
 | What happened | The run |
 | --- | --- |

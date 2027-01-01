@@ -109,7 +109,7 @@ func names(of []string) string {
 
 // runOne runs the tests of one package as a process of its own, and adds how they ended.
 func runOne(ctx context.Context, root string, p program, out io.Writer, all *results) error {
-	// The names of the tests are in the output, each after a byte that Go escapes in a test's log.
+	// The names of the tests are in the output, each after a byte that Go puts there for programs.
 	args := []string{"-test.v=test2json", "-test.paniconexit0", "-test.count=1"}
 	if end, ok := ctx.Deadline(); ok {
 		left := time.Until(end) - stopBefore
@@ -125,7 +125,8 @@ func runOne(ctx context.Context, root string, p program, out io.Writer, all *res
 	cmd.Dir = filepath.Join(root, filepath.FromSlash(p.Dir))
 	// A test has no business with Lambda's own interface, which would take its answer for this one's.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "AWS_LAMBDA_RUNTIME_API=") })
-	l := &log{out: bufio.NewWriter(out), all: all}
+	var ended results
+	l := &log{out: bufio.NewWriter(out), all: &ended}
 	cmd.Stdout, cmd.Stderr = l, l
 	ownGroup(cmd)
 	cmd.Cancel = func() error { return stop(cmd) }
@@ -134,7 +135,16 @@ func runOne(ctx context.Context, root string, p program, out io.Writer, all *res
 	if cmd.Process != nil {
 		_ = stop(cmd) // nothing of this run may be there in the next
 	}
-	if flushed := l.end(); err == nil {
+	flushed := l.end()
+	// Whether a test failed is for the program to say, as it knows. Its output only says which, and a test can
+	// print anything. With -test.paniconexit0 a test that ends the program itself does not pass either.
+	if err == nil {
+		ended.failed = nil
+	}
+	all.passed = append(all.passed, ended.passed...)
+	all.failed = append(all.failed, ended.failed...)
+	all.skipped = append(all.skipped, ended.skipped...)
+	if err == nil {
 		err = flushed
 	}
 	if ctx.Err() != nil {
@@ -146,12 +156,16 @@ func runOne(ctx context.Context, root string, p program, out io.Writer, all *res
 const (
 	// marker is the byte that Go puts before the lines that are its own.
 	marker = "\x16"
-	// escaped is what it makes of that byte in the log of a test.
+	// escaped is what Go 1.27 makes of that byte in the log of a test. Go 1.26 leaves it as it is.
 	escaped = "\x1b" + marker
 )
 
 // ended is such a line for a test that ended. What a test printed can be before it on the line.
 var ended = regexp.MustCompile(marker + ` *--- (PASS|FAIL|SKIP): (\S+) \(`)
+
+// logged is how a line of a test's log starts: four spaces, and then the place in the code, or as many again
+// if the log has more than one line. Go's own lines have the marker before any space.
+var logged = regexp.MustCompile(`^ {4}( {4}|\S+\.go:\d+: | *` + marker + `)`)
 
 // longest is how much of a line is kept until its end comes.
 const longest = 64 << 10
@@ -177,7 +191,7 @@ func (l *log) Write(b []byte) (int, error) {
 
 func (l *log) pass() error {
 	l.line = bytes.ReplaceAll(l.line, []byte(escaped), nil)
-	if m := ended.FindSubmatch(l.line); m != nil && !bytes.Contains(m[2], []byte("/")) {
+	if m := ended.FindSubmatch(l.line); m != nil && !logged.Match(l.line) && !bytes.Contains(m[2], []byte("/")) {
 		name := string(m[2])
 		switch string(m[1]) {
 		case "PASS":
