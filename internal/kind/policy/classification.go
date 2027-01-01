@@ -67,6 +67,13 @@ const Unclassified = "rdk:none"
 // classification can have this name, as names have no colon.
 const AnyClassification = "rdk:any"
 
+// What the audit report calls a level that makes less of a finding than rdk does by itself (DD-88): one for the
+// project or a kind, and one for a resource.
+const (
+	FindingLowered   = "finding-lowered"
+	FindingException = "finding-exception"
+)
+
 // The levels of a finding.
 const (
 	LevelError   = "error"
@@ -147,7 +154,13 @@ func levelField(name, description string) schema.Field {
 func levelFields() []schema.Field {
 	var out []schema.Field
 	for _, f := range Findings {
-		out = append(out, levelField(f.Name, f.Description+" The default is "+f.Default+"."))
+		level := levelField(f.Name, f.Description+" The default is "+f.Default+".")
+		lower := []any{LevelIgnore}
+		if f.Default == LevelError {
+			lower = append(lower, LevelWarning)
+		}
+		level.LessSafe = schema.LessSafeIf(FindingLowered, lower...)
+		out = append(out, level)
 	}
 	return out
 }
@@ -200,7 +213,8 @@ func (ClassificationKind) Schema() schema.Kind {
 				Example:     "{ cdn: { not_classified: warning } }",
 				Item: &schema.Field{Type: schema.ObjectType, Fields: levelFields(),
 					Description: "The levels for one kind.", Example: "{ not_classified: warning }"}},
-			{Name: ExceptionsField, Type: schema.ListType,
+			// Only one that makes less of the finding than rdk does by itself (classification.Level.Loosened).
+			{Name: ExceptionsField, Type: schema.ListType, LessSafe: schema.LessSafeIfGiven(FindingException),
 				Description: "The same for one resource, with a reason. It comes before both of the others. One that is not needed is an error, so that none is left behind. A policy that several repositories share cannot have any.",
 				Example:     "[" + exception + "]",
 				Item: &schema.Field{Type: schema.ObjectType, Description: "One exception.", Example: exception,
@@ -220,7 +234,7 @@ func (ClassificationKind) Schema() schema.Kind {
 }
 
 func regionsField(name, description, example string) schema.Field {
-	return schema.Field{Name: name, Type: schema.ListType, Words: []string{Anywhere}, Unique: true, NotEmpty: true, Description: description, Example: example,
+	return schema.Field{Name: name, Type: schema.ListType, LessSafe: schema.NoneLessSafe, Words: []string{Anywhere}, Unique: true, NotEmpty: true, Description: description, Example: example,
 		Item: &schema.Field{Type: schema.StringType, Pattern: regionPattern, PatternHint: "the code of an AWS Region, such as ap-southeast-2",
 			Description: "An AWS Region.", Example: "ap-southeast-2"}}
 }
@@ -236,18 +250,18 @@ func classificationFields() []schema.Field {
 		{Name: "description", Type: schema.StringType, Required: true,
 			Description: "What data this is.", Example: "Mail and addresses"},
 		withRequired(regionsField(RegionsField, "The AWS Regions where this data may be stored, processed and sent, or "+Anywhere+". A function that handles it may call AWS in no others.", "[ap-southeast-2]")),
-		{Name: CanBecomeField, Type: schema.ListType, Unique: true, NotEmpty: true,
+		{Name: CanBecomeField, Type: schema.ListType, LessSafe: schema.NoneLessSafe, Unique: true, NotEmpty: true,
 			Description: "The classifications that this data may be upgraded to, such as when a function that handles protected data gets it. Upgrades follow on through others. Without it, the data stays what it is.",
 			Example:     "[protected]",
 			Item: &schema.Field{Type: schema.StringType, Pattern: classificationPattern, PatternHint: classificationHint,
 				Description: "The name of a classification.", Example: "protected"}},
-		{Name: MayBePublicField, Type: schema.BoolType,
+		{Name: MayBePublicField, Type: schema.BoolType, LessSafe: schema.NoneLessSafe,
 			Description: "Whether everyone may get this data, with no login. The default is false.", Example: "true"},
-		{Name: EncryptionField, Type: schema.StringType, Choices: []string{EncryptionAWSKey, EncryptionOwnKey},
+		{Name: EncryptionField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{EncryptionAWSKey, EncryptionOwnKey},
 			Description: "The least encryption where this data is kept. " + EncryptionAWSKey + " is with a key of AWS's, which everything that rdk makes has. " + EncryptionOwnKey + " is with a key of the project's own, an encryption-key. Logs and Terraform's state do not count: they always have a key of AWS's.", Example: EncryptionOwnKey},
-		{Name: MinimumTLSField, Type: schema.StringType, Choices: []string{schema.TLS12, schema.TLS13},
+		{Name: MinimumTLSField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{schema.TLS12, schema.TLS13},
 			Description: "The oldest version of TLS with which this data may go anywhere, in quotes. With \"1.3\" nearly everything is a finding, as AWS accepts 1.2 too.", Example: `"1.2"`},
-		{Name: MaximumLogsField, Type: schema.IntType, Min: intp(1), Max: intp(3653),
+		{Name: MaximumLogsField, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(3653),
 			Description: "The most days that the logs of what handles this data are kept.", Example: "30"},
 	}
 }

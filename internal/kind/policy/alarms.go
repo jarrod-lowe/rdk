@@ -20,7 +20,7 @@ const (
 
 // SendField is whether alarms send messages. Its RdkDefault holds where no policy says.
 func SendField() schema.Field {
-	return schema.Field{Name: "send", Type: schema.BoolType, RdkDefault: true,
+	return schema.Field{Name: "send", Type: schema.BoolType, LessSafe: schema.LessSafeIf("alarms-silent", false), RdkDefault: true,
 		Description: "Whether alarms send messages. One that does not still shows in AWS.", Example: "true"}
 }
 
@@ -30,11 +30,11 @@ func PlaceField() schema.Field {
 	return schema.Field{Name: schema.PolicyField("place"), Type: schema.IdentifierType, EntriesIn: "places", Example: "on-call",
 		Description: "The name of a place, under places in this kind of policy.",
 		Entry: []schema.Field{
-			{Name: PlaceTopic, Type: schema.StringType, Example: "on-call",
+			{Name: PlaceTopic, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Example: "on-call",
 				Pattern:     `^[A-Za-z0-9_-]{1,256}$`,
 				PatternHint: "the name of a standard SNS topic, such as on-call, and not its ARN (a FIFO topic cannot get alarms)",
 				Description: "The name of the SNS topic, in the environment's own region."},
-			{Name: PlaceAccount, Type: schema.StringType, Example: `"111111111111"`,
+			{Name: PlaceAccount, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Example: `"111111111111"`,
 				Pattern:     `^[0-9]{12}$`,
 				PatternHint: "an AWS account number: 12 digits, in quotes",
 				Description: "The number of the account that has the topic."},

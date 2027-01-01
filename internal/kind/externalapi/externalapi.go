@@ -79,10 +79,10 @@ func (Kind) Schema() schema.Kind {
 			{Name: projectField, Type: schema.IdentifierType, Link: schema.LinkNone, Required: true,
 				Description: "The other project's name, as in its rdk/config.yaml.",
 				Example:     "acme-core"},
-			{Name: addressField, Type: schema.StringType, Required: true, Pattern: naming.FlatPattern, PatternHint: "lowercase letters and digits, in words joined by single dashes",
+			{Name: addressField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true, Pattern: naming.FlatPattern, PatternHint: "lowercase letters and digits, in words joined by single dashes",
 				Description: "The name that the other project publishes the API under, in its published-addresses. rdk reads its url and arn.",
 				Example:     "api"},
-			{Name: documentField, Type: schema.StringType, Required: true, ByType: true, MaxLen: 2048,
+			{Name: documentField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true, ByType: true, MaxLen: 2048,
 				Description: "Where the API's OpenAPI document is: an https address, such as that of rdk-managed/openapi/<API>.json in the other project's repository, or of the API's own /openapi.json. " +
 					"Or one for each type of environment: { default: <address>, prod: <address> }. `rdk fetch` reads a file on github.com as you, with gh.",
 				Example: "https://github.com/acme-org/acme-core/blob/main/rdk-managed/openapi/core.json"},

@@ -31,13 +31,13 @@ func PolicyField(what, rdks string, limits ...schema.Field) schema.Field {
 
 // Count is a limit that is a number of something: the alarm goes off at that many.
 func Count(name string, rdks int, of string) schema.Field {
-	return schema.Field{Name: name, Type: schema.IntType, Min: intp(1), Max: intp(maxCount), RdkDefault: rdks,
+	return schema.Field{Name: name, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(maxCount), RdkDefault: rdks,
 		Description: fmt.Sprintf("From how many %s there is an alarm.", of), Example: fmt.Sprint(rdks)}
 }
 
 // Minutes is a limit that is a time: the alarm goes off once something is that old.
 func Minutes(name string, rdks int, of string) schema.Field {
-	return schema.Field{Name: name, Type: schema.IntType, Min: intp(1), Max: intp(maxMinutes), RdkDefault: rdks,
+	return schema.Field{Name: name, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(maxMinutes), RdkDefault: rdks,
 		Description: fmt.Sprintf("After how many minutes there is an alarm for %s. At most 7 days.", of), Example: fmt.Sprint(rdks)}
 }
 

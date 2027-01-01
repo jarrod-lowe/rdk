@@ -678,3 +678,29 @@ func read(t *testing.T, k kind.Kind, attrs map[string]any) map[string]any {
 	}
 	return out
 }
+
+// What a policy says can be compared with rdk's own value, whichever part of it says so.
+func TestGoverns(t *testing.T) {
+	for _, tc := range []struct {
+		kind string
+		path []string
+		want any // rdk's own value
+		ok   bool
+	}{
+		{"policy/lambda", []string{"defaults", "log_retention_days"}, 30, true},
+		{"policy/lambda", []string{"sizes", "large", "memory_mb"}, 128, true},
+		{"policy/lambda", []string{"versions_kept"}, 10, true},
+		{"policy/lambda", []string{"defaults", "alarm"}, nil, true}, // it names an entry
+		{"policy/lambda", []string{"alarms", "patient", "errors"}, 1, true},
+		{"policy/alarms", []string{"send"}, true, true},
+		{"policy/alarms", []string{"places", "on-call", "topic"}, nil, true},
+		{"policy/lambda", []string{"defaults"}, nil, false},
+		{"policy/lambda", []string{"description"}, nil, false},
+		{"policy/data-classification", []string{"classifications", "internal", "regions"}, nil, false},
+	} {
+		f, ok := Governs(tc.kind, tc.path)
+		if ok != tc.ok || Default(f, "prod") != tc.want {
+			t.Errorf("%s %v: %v, %v, want %v, %v", tc.kind, tc.path, ok, Default(f, "prod"), tc.ok, tc.want)
+		}
+	}
+}
