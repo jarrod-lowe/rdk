@@ -109,7 +109,7 @@ connections:
 `{ aws: S3Event }`. The `profile` says what the function may do with the bucket: `read-only`,
 `write-only`, `read-write`, or `add-only`, which
 [never changes a file](#let-a-function-only-add-files). rdk makes an IAM role that
-allows that, logs and traces, and nothing more.
+allows that, [logs and traces](#logs-and-traces), and nothing more.
 
 1. Run `rdk apply`. It writes the start of the function in `handlers/save-note/`, once, and
    then that code is yours. It also prints a `go get` command, for the modules that the
@@ -227,7 +227,7 @@ environment: `dev`, `stage` and `prod`, whatever the environments are called. `d
 for each type that is not listed. `rdk apply` refuses an environment that has no value.
 
 Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in, and
-`RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`.
+`RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`. `RDK_RECORD_TRACES` is for rdk's own code.
 
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
 whoever can view the function in AWS sees them. For those there is [`kind: secret`](#keep-a-secret).
@@ -286,25 +286,23 @@ sizes:
 `default` is for each type that is not listed. The types are `dev`, `stage` and `prod`,
 whatever the environments are called.
 
-A policy can also give defaults, for what a definition leaves out. rdk keeps a
-function's logs for 30 days. With this in `rdk/house.yaml`, it is a year in
-production, and a week elsewhere:
+A policy can also give defaults, for what a definition leaves out. rdk lets a
+function run for 10 seconds. With this in `rdk/house.yaml`, it is 25 seconds in
+production, and 15 elsewhere:
 
 ```yaml
 kind: policy/lambda
 name: house
 description: What holds unless a definition says otherwise
 defaults:
-  log_retention_days: { default: 7, prod: 365 }
+  timeout_seconds: { default: 15, prod: 25 }
 versions_kept: { default: 10, prod: 20 }
 ```
 
 `versions_kept` is how many [versions](#its-versions) of each function stay in AWS. It counts the live one, so the least is 2. It is
 for every function alike, and rdk's own number is 10.
 
-`memory_mb` and `timeout_seconds` can have a default too. A shorter time deletes the
-logs that are older. Removing a default can shorten it as well, back to 30 days. The
-plan in the pull request warns of both.
+`memory_mb` can have a default too. How long logs are kept is in [a policy of its own](#logs-and-traces).
 
 `rdk explain save-note` says what each of these settings is in each environment, and
 which file says so. A function's own variables are there too, and where its alarms go. It only reads the
@@ -313,6 +311,86 @@ definitions and the deployment files. `rdk explain save-note prod` is for one en
 ```sh
 rdk explain save-note prod --log-format=jsonl | jq 'select(.setting == "memory_mb").value'
 ```
+
+### Logs and traces
+
+Every function has a log in CloudWatch and sends traces to X-Ray, without a word in its definition. **The default policy**
+keeps logs for 30 days, from `info` up, and records traces. Two policies of yours can say something else for the whole project, by type of
+environment. This is `our-logs.yaml`:
+
+```yaml
+kind: policy/logs
+name: our-logs
+description: How long logs are kept, and what is recorded
+logs:
+  normal:
+    keep_days: { default: 7, prod: 90 }
+    lowest_level: { default: debug, prod: info }
+  brief:
+    keep_days: { default: 7, prod: 30 }
+    lowest_level: { default: info, prod: warn }
+defaults:
+  log: { default: normal }
+```
+
+And this is `our-traces.yaml`:
+
+```yaml
+kind: policy/traces
+name: our-traces
+description: Which functions send traces
+traces:
+  always:
+    record: { default: true }
+  never:
+    record: { default: false }
+defaults:
+  trace: { default: always }
+```
+
+A definition that differs names an entry, with `$logs` and `$traces` among its connections. Each has exactly one item.
+This is `import-notes.yaml`:
+
+```yaml
+kind: lambda
+name: import-notes
+description: Brings in notes from a file
+input: { type: File }
+output: { type: Imported }
+connections:
+  $logs:
+    - log_policy: brief
+  $traces:
+    - trace_policy: never
+```
+
+- **`keep_days`** is one of the numbers that CloudWatch takes, from 1 to 3653. A lower number deletes the older lines at the next
+  deployment, and the plan in the pull request warns of that. Removing a policy can lower it as well, back to 30.
+- **`lowest_level`** is `debug`, `info`, `warn` or `error`. A line below it is not written.
+- **`record: false`** means that no trace is stored, whatever the code does. rdk turns AWS's tracing off, its own code records nothing, and
+  the function's role may not send any. The `trace_id` stays in the lines of the log, and finds nothing in X-Ray.
+- **An entry that leaves something out** has the default policy's value for it.
+
+| Kind | `$logs` | `lowest_level` | `$traces` |
+| --- | --- | --- | --- |
+| `lambda` | Yes | Yes | Yes |
+| `http-api` | Yes, [the log of its requests](#floods-and-the-log) | No: it has one line for each call | No: AWS has none for this sort of API |
+| `stepfunction` of the type `express` | Yes | No: it has errors only | No |
+| `stepfunction` of the type `standard` | No: AWS keeps the history of each job, for 90 days | No | No |
+| `dynamodb-table` that sends events | Yes, that of rdk's function which sends them | No: it is always `info` | No |
+
+Anywhere else, `$logs` and `$traces` are errors. A default is for all kinds, so its level is no error where there are none.
+rdk's function for [the numbers of CDNs](#change-when-they-go-off) has no definition, and follows the default `keep_days`. The log of
+`scheduled-tests` is always kept for 30 days. Your own Terraform looks after its own logs.
+
+Know this before you raise `lowest_level`:
+
+- **Another logger in your code is filtered too,** if it writes JSON with a `level`. AWS does that, and not rdk.
+- **What the `log` package writes counts as `info`.** So at `warn` nobody sees it, and that includes the last words of `log.Fatal`.
+- **[An alarm on a line of the log](#alarms-of-your-own) goes quiet** if the line is below the level. rdk cannot see at which level your code logs it.
+- **Lambda's own lines stay,** at every level. They have the start and the end of each run, its time and its memory.
+
+`rdk explain import-notes` shows each value and the file that it is from.
 
 ### Share policies between repositories
 
@@ -1552,20 +1630,19 @@ connections:
 ### Floods, and the log
 
 An API takes 50 requests a second, and 100 at one moment. AWS answers more with 429. That is a target, so a flood can go
-somewhat over it. There is always a log, kept for 30 days. For each request it has the time, the method, the call as your document
+somewhat over it. There is always a log, kept for 30 days unless [a policy](#logs-and-traces) says otherwise. For each request it has the time, the method, the call as your document
 writes it, the status, how long it took, the role and its session, or the person's ID in the user pool and the app's (`sub` and `client`), the address it came from, and the host name that it was sent to.
 It never has a token, nor the path or the query as sent. A policy can change the numbers by type of environment, as in `rdk/apis.yaml`:
 
 ```yaml
 kind: policy/http-api
 name: apis
-description: How much an API takes, and how long its log is kept
+description: How much an API takes
 defaults:
   requests_per_second: { default: 10, prod: 50 }
   burst: { default: 20, prod: 100 }
   open_requests_per_second: { default: 2, prod: 5 }   # for each call that is open to anyone
   open_burst: { default: 5, prod: 20 }
-  log_retention_days: { default: 7, prod: 30 }
 ```
 
 A definition can also set its own number, as `burst: 40`. No value means "no limit".
@@ -3467,6 +3544,7 @@ classifications:
     encryption: aws-key
     minimum_tls: "1.2"
     maximum_log_retention_days: 30
+    maximum_trace_retention_days: 30
 ```
 
 - **`regions`** lists the AWS Regions where this data may be stored, processed and sent, or is `anywhere`. Each classification needs it.
@@ -3478,9 +3556,11 @@ classifications:
 - **`encryption`** is the least where it is kept: `aws-key`, a key of AWS's, which everything that rdk makes has, or `own-key`,
   [a key of your own](#encrypt-with-a-key-of-your-own), which is stronger.
 - **`minimum_tls`** is the oldest version of TLS with which it may go anywhere. Write `"1.2"` or `"1.3"`, with the quotes.
-- **`maximum_log_retention_days`** is the longest that logs of what handles it are kept. `log_retention_days` of a function or an API may not be more.
+- **`maximum_log_retention_days`** is the longest that logs of what handles it are kept. The `keep_days` of [their policy](#logs-and-traces) may not be more.
+- **`maximum_trace_retention_days`** is the same for traces. AWS keeps every trace for 30 days, and nobody can change that. So with less than 30
+  here, nothing that handles this data may record any.
 
-An upgrade may not loosen any of these. So what internal data can become may not allow more Regions, weaker encryption, older TLS or longer logs, or have no such
+An upgrade may not loosen any of these. So what internal data can become may not allow more Regions, weaker encryption, older TLS, or longer logs or traces, or have no such
 rule where internal data has one.
 
 Then give one to each thing that handles data. It says what that thing is prepared to handle. In
@@ -3499,7 +3579,7 @@ or passes on data has the field, tests and your own Terraform too. A schedule, a
 names has none, as it handles no data. `rdk explain our-data` lists what has which.
 
 **What rdk makes in AWS gets the tag `rdk:classification`,** so you can find and count it there. The
-log and the role of a function have the function's. What handles no data has `rdk:none`,
+role of a function has the function's, and so has its log, unless [`$logs` says otherwise](#say-what-goes-from-one-thing-to-another). What handles no data has `rdk:none`,
 such as an alarm, and so does what has no classification. In X-Ray,
 you find a function's traces with `annotation.rdk_classification = "protected"`. Four sorts of code are in no
 trace that says so: a function that gets a table's events, a step function itself, tests that run all the time, and rdk's own functions for
@@ -3566,6 +3646,20 @@ connections:
 
 It is for the result only, and an error where the result goes nowhere, as from a function that only a schedule starts.
 
+**What a function logs, and what is in its traces,** can be of another classification too. Say so under `$logs` and `$traces`, in any definition
+that [has them](#logs-and-traces):
+
+```yaml
+connections:
+  $logs:
+    - data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Only note IDs and sizes are logged
+```
+
+The reason says that somebody checked. rdk does not look at what the code logs. The log's tag, or the traces' `rdk_classification`, then
+has that classification, and its rules hold for them. A `log_policy` can go in the same item.
+
 **A call of an API** says it in the OpenAPI document. It counts for the request and the answer:
 
 ```yaml
@@ -3603,15 +3697,17 @@ also stops a mistake in your code, such as a client for the wrong Region. Two th
 have the check above, and AWS's global services, such as IAM and CloudFront. It does not stop calls to the open internet. Nor does it stop an
 AWS service that sends data on by itself, if you set that up outside rdk. The function of `scheduled-tests` is held in the same way.
 
-**Encryption, TLS and logs** are checked in the same way:
+**Encryption, TLS, logs and traces** are checked in the same way:
 
 - `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket, a user pool and a step function cannot name one yet. Logs and
   Terraform's state always have a key of AWS's, and are no finding.
 - `tls_too_old` is for what accepts a version older than `minimum_tls`. As far as AWS says, everything that rdk makes needs TLS 1.2, but for a `cdn`
   with no domain name of its own, which accepts 1.0. AWS accepts 1.2 everywhere, so with `"1.3"` nearly everything is a finding.
-- `logs_kept_too_long` is for a log that is kept for longer than `maximum_log_retention_days`, whether the definition says so, a policy or rdk. The
-  log of what sends a table's events is always kept for 30 days. So is the log of an `express`
-  step function. Traces are too, and AWS keeps what each step of a `standard` job got for 90 days. Nobody checks those two.
+- `logs_kept_too_long` is for a log that is kept for longer than `maximum_log_retention_days`, whichever policy says so. Name a `log_policy`
+  with fewer `keep_days`.
+- `traces_kept_too_long` is for traces that are recorded, where `maximum_trace_retention_days` is less than AWS's 30. Name a `trace_policy` with `record: false`,
+  or say that the traces are of a lower classification.
+- AWS keeps what each step of a `standard` job got for 90 days. Nobody checks that.
 
 **A key can be kept to some classifications,** with `allowed_data_classifications: [protected]` in its definition. Anything else that names the key is then an error, and so is what has no
 classification. The list is exact: what can become `protected` is not in it. No level or exception changes that, so add the classification to the list. The key's tag has the
@@ -3860,7 +3956,8 @@ The alarm is over once the hour or the day has passed and the function has logge
 at all, AWS keeps to the last number that it has, so the alarm stays on for longer.
 
 `message` is the whole message of the line. **rdk cannot check that your code logs it.** So have the function log the line once, and look
-for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
+for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`. A line below the log's
+[`lowest_level`](#logs-and-traces) is never there, and the alarm then stays quiet.
 
 In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number. That of a CDN is under US$1 with its function.
 The alarms for a stopped queue, for a step function and for tests that run all the time look at two numbers, so each costs US$0.20 a month in each environment.
