@@ -4482,7 +4482,7 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
 **Why.** Each bypass was looked at once, in the review that let it in, and nothing showed all of them together.
 
 - **The report errs to having more** (the user's). Logs that are kept too long can matter as much as logs that are not kept long enough, and rdk doesn't guess what a receiver checks.
-  So every setting is in it, also where nobody wrote one.
+  So every setting is in it, also where nobody wrote one, and so are the warnings of `rdk apply`.
 - **Each field of a kind says which of its values are less safe than rdk's default, or that none are** (`schema.LessSafe`). A test over all kinds finds a field that says neither. Only three sorts need not: a name, a description, and
   what has fields of its own inside that say it.
 - **A bypass is a less safe value that rdk would not have had there by itself.** Test logins outside production are rdk's own default, and no bypass.
@@ -4498,6 +4498,7 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
 
 **Residual risk / still open.**
 
+- **A secret that someone typed into a definition is in the report.** The secret scanner is what finds those.
 - **The report is only as good as the marks.** The test sees that a field says something, and not that it is right.
 - **The deployment file's fields have no marks.** Only production without reviewers is looked for.
 - **A tool can have a form of comment that rdk doesn't know.** It is then not in the report.

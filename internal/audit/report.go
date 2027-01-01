@@ -9,6 +9,7 @@ package audit
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -41,6 +42,8 @@ type Report struct {
 	Documents    []Document    `json:"documents"`
 	Checks       []Check       `json:"checks"`
 	Bypasses     []Bypass      `json:"bypasses"`
+	// Warnings are those of an apply.
+	Warnings []Warning `json:"warnings"`
 	// NotSeen is what rdk cannot look into, in words.
 	NotSeen []string `json:"not_seen"`
 }
@@ -104,7 +107,7 @@ func Make(store repofs.Store, version string, files Files) (Report, []diag.Diagn
 	b := builder{store: store, project: p, written: map[string]map[string]any{}, report: Report{Format: Format, Deployment: Deployment{RdkVersion: version},
 		// Each is a list in the JSON if it is empty, too.
 		Definitions: []Definition{}, Connections: []Connection{}, Permissions: []Permission{}, Environments: []Environment{},
-		Documents: []Document{}, Checks: []Check{}, Bypasses: []Bypass{}, NotSeen: []string{}}}
+		Documents: []Document{}, Checks: []Check{}, Bypasses: []Bypass{}, Warnings: []Warning{}, NotSeen: []string{}}}
 	b.envs, b.byType = explain.Environments(p.Definitions)
 	var unlisted error
 	b.files, unlisted = files()
@@ -116,8 +119,29 @@ func Make(store repofs.Store, version string, files Files) (Report, []diag.Diagn
 	b.connections()
 	b.permissions()
 	b.bypasses()
+	b.warnings()
 	b.notSeen(unlisted)
 	return b.report, p.Warnings, nil
+}
+
+// Warning is one that rdk apply gives about the project.
+type Warning struct {
+	Code  string `json:"code"`
+	File  string `json:"file,omitempty"`
+	Line  int    `json:"line,omitempty"`
+	Field string `json:"field,omitempty"`
+	Text  string `json:"text"`
+	Hint  string `json:"hint,omitempty"`
+}
+
+func (b *builder) warnings() {
+	files := map[string]string{} // apply names a definition's file from rdk/
+	for _, d := range b.all() {
+		files[d.File] = fileOf(d)
+	}
+	for _, w := range b.project.Warnings {
+		b.report.Warnings = append(b.report.Warnings, Warning{Code: w.Code, File: cmp.Or(files[w.File], w.File), Line: w.At, Field: w.Field, Text: w.Summary, Hint: w.Hint})
+	}
 }
 
 // JSON is the report as one document on one line.

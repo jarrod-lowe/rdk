@@ -77,6 +77,7 @@ It is one JSON document, with a version number for its format:
       "file": "rdk/orders.yaml", "setting": "deletion_protection", "value": false,
       "rdk_default": true, "environments": ["dev", "prod"], "reason": null }
   ],
+  "warnings": [],
   "not_seen": ["What the Terraform in terraform/mailer creates"]
 }
 ```
@@ -93,6 +94,7 @@ It is one JSON document, with a version number for its format:
 | `documents` | The API documents and the steps of step functions |
 | `checks` | The accept files, a project's own settings files for checks, and comments that switch off a rule |
 | `bypasses` | The same facts again, as a list of what is less safe than rdk's default, so that no receiver has to work that out |
+| `warnings` | The warnings that `rdk apply` gives about the project |
 | `not_seen` | What rdk can't look into: custom Terraform, the project's hooks, and workflows of its own |
 
 Only these are left out:
@@ -108,7 +110,7 @@ A bypass is anything less safe than rdk's own default. rdk doesn't rank them. Th
 
 | Group | Bypasses | Reason today |
 | --- | --- | --- |
-| Protection turned off | `deletion_protection: false`, `account_local: false` or `versions: false` on a bucket, no table backups, key rotation `never` | None |
+| Protection turned off | `deletion_protection: false`, `account_local: false` or `versions: false` on a bucket, no table backups, key rotation `never`, a table with no limit on what it may cost (`unlimited`) | None |
 | Alarms and logins | Alarms that don't send, test logins allowed in production | None |
 | Open to anyone | API calls with `x-rdk-auth: open` | Required |
 | Permissions | Statements that the author wrote, in custom Terraform and step functions | Only for those without tags |
@@ -230,6 +232,7 @@ Anything but the answers above is an error. The pipeline says what probably went
 
 ## Limits
 
+- Values that someone typed into a definition are sent as they are. If one of them is a secret, it is in the report too. The secret scanner is what finds those.
 - This stops accidents and makes bypasses visible. It doesn't stop a determined bad actor, as with data classification.
 - With `stop`, a fault at the receiver holds up production for every project that uses it. The way out is a change of policy, through a pull request.
 - The address is in the repository, so it is public in a public one. The token is what protects it.
