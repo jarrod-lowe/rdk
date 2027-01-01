@@ -485,6 +485,8 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("    only with those tags and this environment's names. It can neither send an event nor read one;\n")
 	w("  - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's\n")
 	w("    names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;\n")
+	w("  - create step functions, only with those tags and this environment's names. It can neither start a job\n")
+	w("    nor stop one, and neither it nor the plan role can see what a job was given or what came of it;\n")
 	w("  - ask AWS's Cloud Control API for any change, as that is how pools and subscribers are made. AWS judges\n")
 	w("    each change by what this role may do itself, so this adds nothing to this list;\n")
 	w("  - make, change, delete and read the account's settings for where AWS sends logs, only\n")
@@ -496,13 +498,13 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 		w("    - `%s`: path `%s`, boundary `%s`;\n", e.Name, e.RolePath, e.Boundary)
 	}
 	w("  - change and delete those that already carry both tags and, for roles, the\n")
-	w("    boundary. A queue, a secret, an event bus or a distribution can be deleted only if it also has the tag\n")
-	w("    `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret\n")
+	w("    boundary. A queue, a secret, an event bus, a step function or a distribution can be deleted only if it also has the\n")
+	w("    tag `rdk:deletable`, which rdk gives it when its definition has `deletion_protection: false`. A secret\n")
 	w("    can only be deleted so that AWS keeps it for 30 days, in which an administrator can restore it. Of a\n")
 	w("    vector bucket it cannot make, change, delete or read an index, and AWS deletes none that has one.\n")
 	w("    It can turn the backups of a table on and off, and cannot make, read or restore a copy of one;\n")
 	if len(spec.Permissions.Grants) == 0 {
-		w("  - pass such roles to Lambda, AppSync, EventBridge and its Scheduler, and to nothing else.\n\n")
+		w("  - pass such roles to Lambda, AppSync, EventBridge, its Scheduler and Step Functions, and to nothing else.\n\n")
 		w("  Every other service is refused. Whatever else it is given, it cannot change\n")
 	} else {
 		w("  - pass such roles to any AWS service.\n\n")
@@ -613,6 +615,10 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("- AWS gives a schedule no tags, only its group. So the apply role can change or delete the schedules in\n")
 	w("  another project's group whose name begins with this environment's. It cannot change or delete that group, and a\n")
 	w("  schedule that it changes can use only a role of this environment.\n")
+	w("- If a definition is allowed `states:DeleteStateMachine` on this environment's names, the apply role can\n")
+	w("  delete every step function of it, with or without the tag `rdk:deletable`.\n")
+	w("- AWS cannot limit which waiting steps a function may answer. One that may answer steps of a step function\n")
+	w("  could answer any waiting step in the account and region, but only with its token, which nobody can guess.\n")
 	w("- The apply role can make a subscriber that puts the events of a bus in a queue of this environment, older\n")
 	w("  ones too. Merged code could so read events, as it can read any data of this environment.\n")
 	w("- An alarm can send to any SNS topic, and AWS does not ask whether the one who makes it may. Merged\n")
@@ -648,7 +654,7 @@ func readme(spec Spec, prof profile, acct account, permissions string) string {
 	w("  old ones returned by the change.\n")
 	w("- A role that someone else puts in the environment's path, with a name that fits\n")
 	if len(spec.Permissions.Grants) == 0 {
-		w("  and without the boundary, can be passed to a Lambda function, to AppSync, to EventBridge or to its Scheduler. Put nothing else there.\n")
+		w("  and without the boundary, can be passed to a Lambda function, to AppSync, to EventBridge, to its Scheduler or to Step Functions. Put nothing else there.\n")
 	} else {
 		w("  and without the boundary, can be passed to any AWS service. Put nothing else there.\n")
 	}

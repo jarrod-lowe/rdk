@@ -55,3 +55,10 @@ output "dashboard" {
   }
   description = "What the project's dashboard shows of this function: ARNs of alarms, and lines for graphs."
 }
+
+# From variables only, and so known before the function is there: what names the function in something that
+# AWS checks in a plan uses this. function_arn is for all else, as only that one waits for the function.
+output "arn_by_name" {
+  value       = join(":", ["arn", data.aws_partition.current.partition, "lambda", data.aws_region.current.region, data.aws_caller_identity.current.account_id, "function", var.name])
+  description = "Function ARN, known before the function is there."
+}

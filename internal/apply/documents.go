@@ -13,6 +13,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/liveupdates"
+	"github.com/jarrod-lowe/rdk/internal/kind/stepfunction"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -41,7 +42,11 @@ func readDocuments(store repofs.Store, defs []parse.Definition) ([]parse.Definit
 			if !errors.Is(err, fs.ErrNotExist) {
 				summary, hint = fmt.Sprintf("%q is %q, which cannot be read: %v", field, file, err), "it has to be an ordinary file in this repository"
 			}
-			ds = append(ds, diag.Diagnostic{Code: diag.CodeAPIDocumentUnreadable, File: d.File, Field: field, Summary: summary, Hint: hint})
+			code := diag.CodeAPIDocumentUnreadable
+			if d.Kind == stepfunction.Name {
+				code = diag.CodeStepsUnreadable
+			}
+			ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: field, Summary: summary, Hint: hint})
 			continue
 		}
 		attrs, wrong := r.WithDocument(d.Attrs, raw)
@@ -67,6 +72,11 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 				named[c.Target] = true
 			}
 		}
+		if d.Kind == stepfunction.Name { // the same for a step whose function has no connection
+			for _, f := range stepfunction.Functions(d.Attrs) {
+				named[f] = true
+			}
+		}
 	}
 	var ds []diag.Diagnostic
 	for i, d := range out {
@@ -90,6 +100,8 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 					has = "each channel has a method that says who may listen"
 				case c.Input == lambda.ScheduleStart:
 					has = "each schedule has a method that gets the time that the run was due"
+				case c.Step != "":
+					has = "each step has a method, and the steps file names its types"
 				case c.Message != "":
 					has = "each " + c.Kind + " has a method that gets one message, of the type that the " + c.Kind + " names"
 				}
@@ -101,8 +113,8 @@ func giveTypes(defs []parse.Definition) ([]parse.Definition, []diag.Diagnostic) 
 				attrs[field] = schema.TypeRef{AWS: typ}
 			case !stated && !named[d.Name]:
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeMissingField, File: d.File, Field: field,
-					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api, queue, schedule or live-updates names the function %q", field, d.Name),
-					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, or a schedule starts it, name it under the connections of that; or if it decides who may listen to live-updates, put function: %s there. Then there is none here", field, d.Name, d.Name)})
+					Summary: fmt.Sprintf("kind lambda has required field %q, as no http-api, queue, schedule, stepfunction or live-updates names the function %q", field, d.Name),
+					Hint:    fmt.Sprintf("write %s: { type: <Name> } for a type of your own, or { aws: <Name> } for one of AWS's; or if an http-api calls it, put x-rdk-function: %s in its document, and no input or output here; or if it handles a queue, or a schedule starts it, or steps of a stepfunction call it, name it under the connections of that; or if it decides who may listen to live-updates, put function: %s there. Then there is none here", field, d.Name, d.Name)})
 			}
 		}
 		out[i].Attrs = attrs
@@ -159,7 +171,11 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 				at(diag.CodeFunctionCallersMixed, fmt.Sprintf("the %s %q cannot call the function %q, as the %s %q does: what it gets, and who sends it, would not be the same", c.Kind, c.Name, name, first.Kind, first.Name), hint)
 				continue
 			}
-			if c.Shared {
+			if c.Step != "" {
+				if summary, hint := stepClash(name, callers[name][:i], c); summary != "" {
+					at(diag.CodeStepsFunction, summary, hint)
+				}
+			} else if c.Shared {
 				if same := slices.IndexFunc(callers[name][:i], func(b generate.Caller) bool { return b.Method == c.Method }); same >= 0 {
 					ds = append(ds, diag.Diagnostic{Code: diag.CodeQueueMethodClash, File: c.File, Field: "name",
 						Summary: fmt.Sprintf("the method for %q would be %s, and so would that for %q", c.Name, c.Method, callers[name][same].Name),
@@ -181,7 +197,11 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 					"give the two APIs a function each; they can share Go packages")
 				continue
 			}
-			if i == 0 && c.NoCaller && len(f.Limits) > 0 {
+			if i == 0 && c.Step != "" && len(f.Limits) > 0 {
+				ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitsNotAccepted, File: f.File, Field: "limits",
+					Summary: fmt.Sprintf("the step function %q calls the function by itself, so there is no caller to limit", c.Name),
+					Hint:    "remove limits, and connect the function only to what its steps need"})
+			} else if i == 0 && c.NoCaller && len(f.Limits) > 0 {
 				ds = append(ds, diag.Diagnostic{Code: diag.CodeLimitsNotAccepted, File: f.File, Field: "limits",
 					Summary: fmt.Sprintf("the %s %q starts the function by itself, so there is no caller to limit", c.Kind, c.Name),
 					Hint:    "remove limits, and connect the function only to what a run needs; or connect the schedule to a queue, whose messages say whose things each is about"})
@@ -195,10 +215,32 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 			if c.MaxTimeoutSeconds == 0 {
 				continue
 			}
-			ds = append(ds, tooSlow(f, c.Name, c.MaxTimeoutSeconds, given, envs)...)
+			if slices.ContainsFunc(callers[name][:i], func(b generate.Caller) bool { return b.Name == c.Name }) {
+				continue // another step of the same definition, for which it is the same again
+			}
+			ds = append(ds, tooSlow(f, c, given, envs)...)
 		}
 	}
 	return ds
+}
+
+// stepClash says why a function cannot have a method for a step beside those for the steps before it.
+func stepClash(function string, before []generate.Caller, c generate.Caller) (summary, hint string) {
+	for _, b := range before {
+		if lambda.SnakeCase(b.Method) == lambda.SnakeCase(c.Method) {
+			return fmt.Sprintf("the function %q would have the same method, or its file, for the step %q of %q and for %q of %q", function, c.Step, c.Name, b.Step, b.Name),
+				"rename one of the steps, or give each a function of its own; they can share Go packages"
+		}
+		for _, old := range b.Types {
+			for _, typ := range c.Types {
+				if old != typ && lambda.TypeFileName(old) == lambda.TypeFileName(typ) {
+					return fmt.Sprintf("the type %q, and %q of the step %q, would both be seeded into %s", typ, old, b.Step, lambda.TypeFileName(typ)),
+						"rename one of them so the two differ in more than capitalisation, or use one type for both"
+				}
+			}
+		}
+	}
+	return "", ""
 }
 
 // sendInstead is the hint for a function that a schedule starts and that handles a queue too.
@@ -349,7 +391,11 @@ func noPathVariable(name string, there []string) (summary, hint string) {
 }
 
 // tooSlow reports a function that may run for longer than the API that calls it waits.
-func tooSlow(f parse.Definition, api string, most int, given settings.Table, envs []naming.Environment) []diag.Diagnostic {
+func tooSlow(f parse.Definition, c generate.Caller, given settings.Table, envs []naming.Environment) []diag.Diagnostic {
+	most, does := c.MaxTimeoutSeconds, fmt.Sprintf("answers calls of the API %q, which waits %d seconds for an answer", c.Name, c.MaxTimeoutSeconds)
+	if c.Step != "" {
+		does = fmt.Sprintf("does steps of %q, whose jobs end after %d seconds", c.Name, most)
+	}
 	types := typesOf(envs)
 	for _, s := range given.All(f.Name) {
 		if s.Name != "timeout_seconds" {
@@ -365,7 +411,7 @@ func tooSlow(f parse.Definition, api string, most int, given settings.Table, env
 		slices.Sort(over)
 		if len(over) > 0 {
 			return []diag.Diagnostic{{Code: diag.CodeAPIFunctionTimeout, File: f.File, Field: s.Name,
-				Summary: fmt.Sprintf("%q answers calls of the API %q, which waits %d seconds for an answer, and it may run for %d in an environment of the type %s", f.Name, api, most, longest, strings.Join(over, ", ")),
+				Summary: fmt.Sprintf("%q %s, and it may run for %d in an environment of the type %s", f.Name, does, longest, strings.Join(over, ", ")),
 				Hint:    fmt.Sprintf("set timeout_seconds to %d or less, here or in the policy that gives it; give work that takes longer to another function", most)}}
 		}
 	}

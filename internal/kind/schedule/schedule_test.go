@@ -137,6 +137,10 @@ func TestTheModuleGetsTheQueuesARNs(t *testing.T) {
 	if want := map[string]any{"queue_arns": map[string]any{"jobs": "${module.jobs.arn}"}}; err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
 	}
+	got, err = New().ConnectionInputs([]offer.Rendered{render("states:StartExecution")})
+	if want := map[string]any{"queue_arns": map[string]any{}, "state_machine_arns": map[string]any{"jobs": "${module.jobs.arn}"}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, %v", got, err)
+	}
 	if _, err := New().ConnectionInputs([]offer.Rendered{render("sqs:SendMessage", "sqs:ReceiveMessage")}); err == nil {
 		t.Error("more than sending is taken")
 	}

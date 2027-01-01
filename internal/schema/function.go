@@ -37,6 +37,10 @@ type FunctionUse struct {
 	// own type for what one says, which a limit's input.<field> is then a field of. Method is
 	// the Handler's method that gets them. No two definitions may ask for the same one.
 	Message, Method string
+	// Step is the step of a step function that calls it (DD-80). One definition can then have several uses of one
+	// function. Types are the user's own types that the seeds for the method have, beside Message.
+	Step  string
+	Types []string
 	// LimitsFrom is where the function's limits can take a value from beside the input
 	// ("caller", as in caller.role, "token", as in token.sub, or "path", as in path.id), as the caller of the function is checked by the calling
 	// definition.

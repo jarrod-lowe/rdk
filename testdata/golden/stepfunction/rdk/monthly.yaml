@@ -1,0 +1,9 @@
+kind: schedule
+name: monthly
+description: Closes the account for tests each month
+time: "03:30"
+time_zone: Pacific/Auckland
+days_of_month: [1]
+connections:
+  close-account:
+    - message: { job: test, due: "${due_at}" }
