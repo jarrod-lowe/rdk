@@ -296,36 +296,15 @@ without one if something has alarms that send. A place from a policy would do in
 - How a policy names the place. It can differ by account and by type of environment, and its address holds an account's number, which
   policies do not have today.
 
-## B16: In-prod testing: tests that run all the time
+## B16: In-prod testing: what is left
 
-**Why.** The tests after a deployment (DD-45) run once, when something changed. Much breaks when nothing
-was deployed: a login or a certificate expires, a quota fills, or a service that the project calls changes or goes down. With
-little traffic nobody notices until a person does.
+`kind: scheduled-tests` (DD-82) calls an API all the time in every environment, and an alarm goes off when the tests fail or stop. "In-prod testing" is the name of the technique. Not done:
 
-**What it does.** Tests run again and again against what is deployed, and someone is told when they fail. "In-prod testing" is
-the name of the technique. rdk would do it in **every** environment, `dev` and `stage` included, as DD-9 wants. A fault in the
-tests themselves then shows before it reaches production.
-
-**What it touches.** DD-45's kind, `deploy-tests`, if the same tests and the same narrow role can serve both. Something in
-AWS that runs them on a schedule, as the pipeline runs only when there is a change. An alarm for a
-failure, which goes to the environment's topic as the others do (DD-47). Policies, for how often they run in each type of environment.
-
-**It is also what finds a website that nobody can reach.** The alarm of a `cdn` (DD-65) counts answers in the 500s. A site that nobody can reach has no visits to count, and if the
-CDN may not read its bucket, that is a 403. So one of these tests should visit the site from outside AWS's own network, or as near to that as it can.
-
-**Open questions.**
-
-- Whether these are the tests after a deploy, run again, or a set of their own. Those are Go tests that a GitHub job runs.
-  `browser-tests` (DD-63) opens a site in Chromium, also in a GitHub job, and could be the visit to a site.
-- What runs them: a function on a schedule (DD-70), or CloudWatch Synthetics, which charges for each run and calls its tests canaries.
-  That is another thing from the canary deployments below.
-- Tests that write. They run in production for ever, so what they make must be told apart from real data, kept out of
-  its counts, and cleared away.
-- How they log in, where an API wants a login. A test login (DD-49) costs a token for each run, and is off in production unless a
-  policy says otherwise.
-- How many failures in a row raise the alarm. (`policy/alarms` can already say that `dev` tells nobody.)
-- What notices that the tests have stopped running. No result must not look like a good one.
-- What it costs, as it is paid for in every environment, used or not (`rdk cost`).
+- **The visit to a site, through a `cdn`.** It is what finds a website that nobody can reach. The alarm of a `cdn` (DD-65) counts answers in the 500s. A site that nobody can reach has no visits to count, and if the
+  CDN may not read its bucket, that is a 403. `scheduled-tests` would connect to the `cdn` and get its address. This is the next part.
+- **Tests in a browser all the time.** `browser-tests` (DD-63) open a site in Chromium, in a GitHub job. A function would need Chromium beside them, and more memory and time.
+- **Checks from outside AWS.** The function runs in the account and Region of what it tests. So it does not see what breaks on the way to a person, such as a name in DNS that only some resolvers have.
+- **A run from a person's own computer,** as `deploy-tests.sh` has. Until then, only the function runs them.
 
 ## B17: Canary deployments
 
@@ -352,7 +331,7 @@ offers differs:
 - **Raw Terraform:** rdk cannot see inside, so the module's author would have to say how, or that it is not covered.
 
 It also touches the pipeline, which would wait for the result, and Terraform, which must not see the moving split as a change
-to undo. An alarm has to say that the change is bad, which in-prod testing needs too.
+to undo. An alarm has to say that the change is bad. That of `scheduled-tests` (DD-82) could be one.
 
 **Open questions.**
 
@@ -521,7 +500,7 @@ For a queue in custom Terraform, or a change to the kind:
 - **Event buses as targets** (DD-64).
 - **Cron expressions, days 29 to 31, particular months, and times that come once.**
 - **Pausing by hand** that a deployment does not undo. `enabled: false` in the definition is the lasting way.
-- **An alarm for a schedule that AWS never tried to run.** That belongs with the [tests in production](#b16-in-prod-testing-tests-that-run-all-the-time), which would see that the work was not done.
+- **An alarm for a schedule that AWS never tried to run.** A `scheduled-tests` (DD-82) can see that the work was not done, if a call of an API says so.
 - **Newer time zones without a new rdk.** rdk's copy is in `internal/kind/schedule/zoneinfo/`, and someone has to renew it when IANA has a release. Nothing reminds them yet.
 
 ## B25: Vector buckets: what is left
@@ -542,7 +521,7 @@ For a queue in custom Terraform, or a change to the kind:
 - **A second name that redirects (DD-66),** such as `www.example.com` to `example.com`.
 - **An HTTPS record in DNS,** which lets a browser use HTTP/3 from its first visit to a site with a name of its own.
 - **Filling in a site's address** where an API, a bucket or a login client has to allow it. Today it is written by hand, and a new name has to be added there first.
-- **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#b16-in-prod-testing-tests-that-run-all-the-time).
+- **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#b16-in-prod-testing-what-is-left).
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 - **A `path` on a CDN's connection to a bucket** (the user's), such as `docs-files: [{ path: /docs }]`, which goes with more than one bucket. One that says
@@ -574,16 +553,16 @@ An `http-api` can have a name (DD-69). Not done:
 
 ## B29: Alarms: what is left
 
-Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs, CDNs, schedules, live updates and the events of tables, and for what functions log. Not done:
+Alarms (DD-47, DD-58, DD-65, DD-82) are for queues, functions, APIs, CDNs, schedules, live updates, tests that run all the time and the events of tables, and for what functions log. Not done:
 
 - **Different places** for urgent and other alarms. An alarm could name where it goes.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
-- **Default alarms for later kinds**: tests in production, and canary deployments.
+- **Default alarms for canary deployments.**
 - **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
 
 ## B30: The dashboard: what is left
 
-`kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues, schedules and tables of one project. Not done:
+`kind: dashboard` (DD-62) shows the alarms, CDNs, APIs, functions, queues, schedules, scheduled tests and tables of one project. Not done:
 
 - **Graphs of `live-updates`** (DD-60), such as messages sent and pages that listen. Only their alarm is there.
 - **Event buses** (DD-64): how many events come in, and how many are delivered to each queue. What was not delivered is there already, and so are a table's relay and its unsent events.

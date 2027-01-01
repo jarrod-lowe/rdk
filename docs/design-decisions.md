@@ -3462,7 +3462,7 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 
 **Residual risk / still open.**
 
-- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#b16-in-prod-testing-tests-that-run-all-the-time).
+- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#b16-in-prod-testing-what-is-left).
 - **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
 - **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
 - **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
@@ -3945,6 +3945,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: a change of a name needs two bootstraps |
+| — Something that breaks when nothing was deployed (new) | DD-82: tests that run all the time in every environment, with an alarm when they fail or stop; residual: they run inside AWS, and no test visits a site yet |
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — One person's search that finds another's things (new) | DD-67: `limits` hold a caller to an index of their own, and none may list the indexes; residual: only where the definition has a limit |
 | — Rows that a fault deletes (new) | DD-75: every table can be restored to any second of its last 35 days, unless a policy says fewer; residual: an administrator copies rows back by hand |
@@ -4185,3 +4186,46 @@ policy knows where it is from (DD-31).
 - **The record can be forged with the copy.** For a private source, the pipeline cannot see that, and only the review of the pull request stands before it.
 - **The copies are public in a public repository,** also those of a private source.
 - Other git hosts, and sharing anything but policies.
+
+---
+
+## DD-82 — Tests that run all the time
+
+**Decision (the user's, 2027-01-01).** `kind: scheduled-tests` runs Go tests on a schedule in every environment, in a function of its own. It connects to what `deploy-tests` can connect to (DD-45, DD-49), and an alarm says
+when they fail or stop. The design is `docs/superpowers/specs/2027-01-01-scheduled-tests-design.md`.
+
+```yaml
+kind: scheduled-tests
+name: health
+description: Checks all the time that the API answers
+connections:
+  core:
+    - calls: [getStartup]
+```
+
+**Why.** The tests after a deployment run once, when something changed. A login or a certificate that expires, a full quota or a broken service of somebody else's breaks a project that nobody touched, and with little traffic nobody notices.
+
+- **A kind of its own, and not a setting on `deploy-tests`** (the user's). One package makes the code for both, and the tests use the same package, so what a project learnt for one holds for the other.
+- **The pipeline does not run them, and they stop no deployment.** It still compiles, lints and checks them, as all Go code of the project.
+- **`rdk-managed/build` compiles them,** and a small program of rdk's runs them in Lambda. A run passes and fails by the rules of `deploy-tests.sh`.
+- **How often, and when it is worth a message, are in a policy** (the user's), `policy/scheduled-tests`. The default policy has every 5 minutes in `prod` and every hour elsewhere, and every hour everywhere for tests that log in, as each login costs
+  money. Two failures in a row set the alarm off.
+- **The alarm counts runs that passed, and not failures.** So a single failure between good runs is quiet, and it is over with the first good run.
+- **Runs that stop are reported.** The alarm then says `INSUFFICIENT_DATA`, and sends that too. To take missing numbers for a failure would send a false alarm in each new environment.
+- **Nothing is tried again:** not by Lambda, not for long by the schedule, and not by the tests when AWS refuses a request. The next run is soon.
+- **A schedule by a rate,** unlike `kind: schedule` (DD-70), so that AWS starts the first run at once. Nobody cares at which minute they run.
+- **`rdk apply` warns where tests connect to a test login that an environment does not have,** which is production in the default policy. They are skipped there, and nothing would say so.
+- **No role changes,** and `RolesVersion` stays. The function's role can only make the named calls, get the named logins and write its own log. The schedule's can only start the function.
+
+**Not chosen.** A setting on `deploy-tests`: the two differ in whether they may write, in what a failure stops and in what they cost. CloudWatch Synthetics: about US$15 a month for a run every 5 minutes in Sydney, and the tests would have to be written again.
+A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
+
+**Residual risk / still open.**
+
+- **It has not been in AWS yet.** The design lists what its live test has to show.
+- **The first run in a new environment can set the alarm off by itself,** if it fails as a permission or a route is too new. There is no good run in the alarm's time yet, so one failure is enough.
+- **Runs that stop are reported late,** as AWS looks again at older numbers for a while.
+- **They run in AWS,** in the same account and Region. What breaks between there and a person's computer is not seen.
+- **AWS does not document that Lambda says for which function it asks for a role.** So the role's trust has that condition only where AWS says it.
+- **A test that writes leaves things behind with each run,** unless it clears up. The first one is skipped until somebody switches it on, and its comment says so.
+- The rest is in the [backlog](backlog.md#b16-in-prod-testing-what-is-left).

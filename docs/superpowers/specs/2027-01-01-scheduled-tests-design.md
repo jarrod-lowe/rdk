@@ -1,0 +1,172 @@
+# The scheduled-tests kind
+
+**Status:** approved on 1 January 2027 (DD-82), and built. It has not been in AWS yet: what its live test has to show is at the end. It builds on the tests
+after a deployment (DD-45, DD-49), schedules (DD-70), policies (DD-36) and alarms (DD-47). This is part 1. Part 2, the visit to a site through a `cdn`, is in the
+[backlog](../../backlog.md#b16-in-prod-testing-what-is-left).
+
+A kind, `scheduled-tests`, runs Go tests all the time in every environment, and sends a message when they fail or stop.
+
+## The definition
+
+```yaml
+kind: scheduled-tests
+name: health
+description: Checks all the time that the API answers
+connections:
+  core:
+    - calls: [getStartup]
+  people: [{ test_login: tester }]   # only if a call needs a login
+```
+
+| Field | Default | What it is |
+| --- | --- | --- |
+| `connections` | Needed | As for `deploy-tests`: an `http-api` or an `external-api` with `calls`, and a `user-pool` with a `test_login` |
+| `schedule_policy` | The default policy's | A name under `schedules` in a `policy/scheduled-tests` |
+| `alarm_policy` | The default policy's | A name under `alarms` there |
+
+The default policy, as a file would say it:
+
+```yaml
+kind: policy/scheduled-tests
+name: tests
+description: How often tests run, and when a failure is worth a message
+schedules:
+  usual:
+    every: { default: 1 hour, prod: 5 minutes }
+    every_with_login: { default: 1 hour }
+alarms:
+  usual:
+    failures_in_a_row: { default: 2 }
+defaults:
+  schedule: { default: usual }
+  alarm: { default: usual }
+```
+
+- **`every_with_login` counts for tests that connect to a test login,** and `every` for all others. `rdk explain` and the README show only the one that counts.
+- **The least is 5 minutes, and 15 with a login.** The most is 23 hours for each.
+
+## The code
+
+| Where | What | Whose |
+| --- | --- | --- |
+| `scheduled-tests/<name>/` | A file with tests for each call, made once | The project's |
+| `rdk-managed/scheduled-tests/<name>/calls.go` | A client for each API, and a method for each call | rdk's |
+| `rdk-managed/deploytest/` | What the tests use, shared with `deploy-tests` | rdk's |
+| `rdk-managed/testrunner/` | The program that Lambda starts | rdk's |
+
+The package of `deploy-tests` makes the code for both kinds (`deploytests.Sort`), so a check or a call is written once. What differs is in the comments:
+
+- They say that a function runs these tests all the time, and nothing of a pipeline.
+- The test of a call that can change something is skipped, and kept out of production, as in `deploy-tests`. Its comment says that whoever switches it on has to make it clear up after
+  itself.
+
+**A signed request that AWS refuses is not sent again.** After a deployment the package tries for up to two minutes, as new permissions take a while to count. In a function that has two
+minutes it would be stopped before it says what is wrong. The variable `RDK_SCHEDULED_TESTS` tells the package.
+
+## The build
+
+`rdk-managed/build` makes a zip for each definition, beside those of the functions:
+
+| In the zip | What |
+| --- | --- |
+| `bootstrap` | `rdk-managed/testrunner` |
+| `programs/<number>` | `go test -c` of each Go package under `scheduled-tests/<name>/` that has tests |
+| `files/<number>/testdata/` | That package's `testdata` |
+| `tests.json` | Which programs there are, and where each runs |
+
+- **Two builds give the same bytes,** as for functions. So nothing is deployed again without a change.
+- **Only `testdata` goes along.** A test that reads another file of the repository fails in AWS.
+- **The build stops** if the directory isn't there, if it has no file with tests, or if a `testdata` has a link.
+
+## A run
+
+The function runs each program as a process of its own, one after another, and reads from its output how each test ended. Go puts a byte before its own lines (`-test.v=test2json`),
+which it escapes in what a test logs, so a test can't be taken for another by what it prints. The rules are those of `deploy-tests.sh`:
+
+| What happened | The run |
+| --- | --- |
+| A test passed, and none failed | Passes. The log names the tests, and those that were skipped |
+| A test failed | Fails |
+| The tests didn't end, by a panic or for lack of time | Fails |
+| There are no tests | Fails |
+| Every test was skipped | Fails, but passes in an environment of the type `prod` |
+
+- **A run that fails is an error of the function,** so AWS counts it in `Errors`.
+- **The tests stop 10 seconds before the function's time is over,** so that the log says which one was running.
+- **Nothing is left for the next run.** What a test started is stopped with it.
+- **The log has what the tests print,** for 30 days. The package writes no token and no secret there.
+
+## In AWS
+
+For each definition in each environment:
+
+- **One function**, `provided.al2023` on arm64 with 256 MB, for 2 minutes, or 8 with a test login, as a login can have to wait for another run. It has no tracing.
+- **Its role**, which has what the role of `deploy-tests` has, and its own log. It trusts Lambda, and only for this function where Lambda says which one it asks for. AWS doesn't document that it always does,
+  hence "if exists".
+- **Its log group.**
+- **One schedule, in a group of its own, with a role** that can only start this function. It is a rate, so AWS starts the first run at once.
+- **No second try.** Lambda doesn't run it again after an error, and AWS drops a start that is a minute late. The next run is soon.
+- **One alarm**, `<project>-<environment>-<name>-failures`. The function has no alarm for errors beside it.
+
+### The alarm
+
+It counts the runs that passed: `Invocations` without `Errors`. It goes off when there was not one in this time:
+
+> `failures_in_a_row` × the time between runs + the function's limit + 2 minutes
+
+For the default policy that is 14 minutes in `prod`, and 2 hours and 4 minutes elsewhere.
+
+| What happens | The alarm |
+| --- | --- |
+| One run fails between good ones | Nothing |
+| As many in a row fail as the policy says | Goes off |
+| A run passes again | Is over |
+| The tests don't run at all | Says `INSUFFICIENT_DATA`, and that sends too |
+| A new environment, before the first run | Says `INSUFFICIENT_DATA`, as every new alarm does, and sends nothing |
+
+- **Missing numbers are not taken for a failure.** That would send a false alarm in each new environment.
+- **AWS can't look back more than a day** in one such alarm, so `rdk apply` refuses a policy that would need it (`scheduled-tests-window`).
+- **`policy/alarms` can make it silent,** as the others.
+
+### The dashboard
+
+Runs and failures of each definition have a row of their own. The alarm is with the others.
+
+## Without a login
+
+If a pool has no test logins in an environment, as in production in the default policy, the tests that log in are skipped there and the others run. `rdk apply` warns
+(`scheduled-tests-login-off`), as nobody would notice a broken login.
+
+## Permissions
+
+No role changes, and `RolesVersion` stays. What the deploy roles may do with functions, logs, schedules and alarms of the environment's names is enough, and so is the boundary. A test with the real
+provider lists each action.
+
+## Cost
+
+An estimate for Sydney, by the month and for each definition in each environment:
+
+| What | US$ |
+| --- | --- |
+| The alarm, for two numbers | 0.20 |
+| The function, every 5 minutes for 3 seconds | 0.10 |
+| A test login every hour | 1.70 |
+
+Nothing is charged for the schedule, as the first 14 million starts in a month are free.
+
+## Not chosen
+
+- **A setting on `deploy-tests`.** The two differ in whether they may write, in what a failure stops and in what they cost.
+- **CloudWatch Synthetics.** It costs about US$15 a month for a run every 5 minutes in Sydney, and the tests would have to be written again.
+- **A GitHub job on a timer.** GitHub starts those late or not at all when it is busy, and it uses up the project's minutes.
+
+## What the live test has to show
+
+1. The first deployment works at the first try, and the first run comes at once.
+2. Whether the first run passes, though the roles and the API are new. If it fails, the alarm goes off until a run passes, as there is no good run in its time yet.
+3. Whether Lambda says which function it asks for when it takes the role.
+4. A failure that lasts sets the alarm off after two runs, and a good run ends it. One failure alone sends nothing.
+5. How long after the runs stop the alarm says `INSUFFICIENT_DATA`, and that the message arrives.
+6. A definition with a login, beside `deploy-tests` with the same one.
+7. What a run takes and costs, and that the log has no secret.
+8. The real deploy roles can make, change and delete all of it, and a plan role reads it.

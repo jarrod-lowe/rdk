@@ -10,7 +10,7 @@ rdk is for Go services on AWS, in repositories on GitHub. It never calls AWS its
 it writes files, you review and commit them, and the pipeline deploys them. The
 directory `rdk-managed/` is rdk's, and is written again at every apply. `rdk-fetched/` is
 rdk's too: `rdk fetch` keeps copies of other projects' documents and policies there. The code in
-`handlers/`, `typescript/`, `deploy-tests/`, `browser-tests/`, `hooks/` and `terraform/` is yours.
+`handlers/`, `typescript/`, `deploy-tests/`, `scheduled-tests/`, `browser-tests/`, `hooks/` and `terraform/` is yours.
 
 ## Install
 
@@ -2589,6 +2589,51 @@ refusal without a login.
 - **Each token costs less than a US cent.** A run needs one for each test login.
 - **On your own computer** your AWS login must also be allowed to add, list and delete the secrets of the pool's apps.
 
+## Test all the time
+
+Much breaks when nothing was deployed: a login expires, a quota fills, or a service that you call goes down. These tests run again and again, in every environment, and you get
+[a message](#know-when-something-goes-wrong) when they fail. `rdk/all-day.yaml` names the calls that they make:
+
+```yaml
+kind: scheduled-tests
+name: all-day
+description: Checks all the time that the API answers
+connections:
+  core: [{ calls: [getThread] }]
+```
+
+They are Go tests like [those after a deployment](#test-what-was-deployed), with the same connections, [logins](#let-the-tests-log-in) and package. `rdk apply` writes a file for each call, once, to `scheduled-tests/all-day/`.
+What differs:
+
+- **A function in AWS runs them, and not the pipeline.** They stop no deployment. Their output is in the function's log for 30 days.
+- **They run every 5 minutes in production and every hour elsewhere.** With a test login it is every hour everywhere, as each login costs money.
+- **The alarm goes off when two runs in a row fail,** and is over when a run passes. If the tests don't run at all, you get a message that says `INSUFFICIENT_DATA`. It can come some time after they stopped.
+- **The first run in a new environment** can set the alarm off by itself, if it fails because a permission or a route is too new. It is over with the next run that passes.
+- **A test that writes needs more care here.** rdk writes it switched off, and never runs it in production. If you switch it on, make it clear up after itself, as it runs all the time.
+- **Nothing waits for new permissions.** If AWS refuses a request, the test fails at once.
+- **A run has two minutes,** or eight with a test login. All tests of a definition share them.
+- **If production has no test login,** which is so in the default policy, the tests that need one are skipped there, and `rdk apply` says so.
+- **Only files in a directory `testdata`** go with the tests to AWS.
+
+A policy says how often they run and when the alarm goes off, under names that you choose, as in `rdk/tests.yaml`:
+
+```yaml
+kind: policy/scheduled-tests
+name: tests
+description: How often tests run, and when a failure is worth a message
+schedules:
+  relaxed:
+    every: { default: 6 hours, prod: 15 minutes }
+    every_with_login: { default: 6 hours, prod: 1 hour }
+alarms:
+  patient:
+    failures_in_a_row: { default: 3 }
+```
+
+The definition asks for them with `schedule_policy: relaxed` and `alarm_policy: patient`. The least is 5 minutes, and 15 with a login. All failures that the alarm waits for have to fit in a day.
+
+In Sydney, each definition costs about US$0.30 a month in an environment where it runs every 5 minutes, and a login every hour about US$1.70 more.
+
 ## Test the site in a browser
 
 These tests open your site in a real browser after each deployment, with [Playwright](https://playwright.dev) and Chromium. So they find what only a
@@ -2919,7 +2964,7 @@ Then run the deployment again.
 
 ## Know when something goes wrong
 
-rdk makes alarms for every function, API, queue, schedule, CDN, `live-updates` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
+rdk makes alarms for every function, API, queue, schedule, CDN, `live-updates`, `scheduled-tests` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text
 of each has names and numbers only.
 
 | What | Goes off when |
@@ -2932,6 +2977,7 @@ of each has names and numbers only.
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 | A table that sends events | An event was not sent, events have waited 15 minutes for the bus, the relay is 15 minutes behind, or it crashes |
 | A queue that gets events | An event did not reach the queue, or AWS could not even leave a record of one |
+| Tests that [run all the time](#test-all-the-time) | Two runs in a row fail, or they no longer run |
 
 - **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
   sends nothing new, until that queue is empty again. A new alarm also sends one that says OK, which can take longer for the one
@@ -2942,6 +2988,7 @@ of each has names and numbers only.
   set it off, until you write the call.
 - **The alarm of a CDN goes on for about 15 minutes after the last failure,** as CloudFront's numbers come late. They are only in `us-east-1`, so a function of
   rdk's own reads them. If you get a message that says `INSUFFICIENT_DATA`, that function does not answer, and nothing watches the CDN: look in the function's log.
+- **For tests that run all the time, `INSUFFICIENT_DATA` means that they no longer run,** so nobody knows if all is well.
 - **A website that nobody can reach sets nothing off,** as it has no visits. Nor do answers in the 400s, which the [dashboard](#see-how-it-is-doing) shows.
 - **An alarm cannot be left out,** but its limit can be raised. Only the one for a stopped queue has no limit to set: it goes off when nothing has asked for messages for
   10 minutes, or for longer if the function's `timeout_seconds` is over 300.
@@ -2999,7 +3046,7 @@ alarms:
 A queue asks for it with `alarm_policy: relaxed` in its connection to the function. A schedule asks for one of a `policy/schedule`
 with an `alarm_policy` of its own. In a `policy/schedule`, `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
 minutes. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
-a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
+a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. For tests that run all the time it is a [`policy/scheduled-tests`](#test-all-the-time). `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
 default waits, that is so for the default 15 minutes until a function's `timeout_seconds` is 180. From there, give the queue a higher
@@ -3055,7 +3102,7 @@ at all, AWS keeps to the last number that it has, so the alarm stays on for long
 for its number in the CloudWatch console, under **All metrics**, in a namespace that starts with `rdk/`.
 
 In Sydney, an alarm costs US$0.10 a month, and one of your own up to US$0.30 more for its number. That of a CDN is under US$1 with its function.
-The alarm for a stopped queue looks at two numbers, so it costs US$0.20 a month for each queue and environment.
+The alarms for a stopped queue and for tests that run all the time look at two numbers, so each costs US$0.20 a month in each environment.
 
 ## See how it is doing
 
@@ -3076,6 +3123,7 @@ its definition:
 | APIs | Calls, answers in the 500s, the time to answer |
 | Functions | Runs, failures, runs refused as too many were going, the time taken |
 | Schedules | Starts that AWS tried, and those that failed |
+| Tests that run all the time | Runs, and those that failed |
 | Queues | Messages that wait, and those that are delayed, the age of the oldest, messages that were set aside |
 | Tables | Reads and writes, and those refused for lack of capacity. For one that sends events, its relay is with the functions, and its unsent events with the queues |
 
