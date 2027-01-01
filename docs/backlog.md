@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B55**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B56**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -62,16 +62,6 @@ repo starts using a new kind (the pipeline should detect a role that is too narr
 rather than fail with a raw `AccessDenied`; `RolesVersion` does that only for the
 one template every repository shares). Until then a hook in the apply job can
 change nothing outside rdk's kinds.
-
-## B4: Managed policies for the apply role: what is left
-
-The first three are made (DD-22). `DeployPolicy` has some of what one service alone needs, and at the longest
-names 5,975 of IAM's 6,144 characters, so it is full. `WebPolicy` has what websites and domain names need (DD-54, DD-55), with 4,762,
-and `EventsPolicy` what event buses (DD-64), the backups of tables (DD-75), schedules (DD-70) and step functions (DD-80) need, with 3,852. The inline policies have 9,591 of 10,240. A test fails as any of them grows.
-
-**What is left.** Nothing now. When the inline ones are full, move the statements of APIs (`ChangeOwnApis`,
-`ApiTags`, `LogsOfStages` and `CreateApiNames`, about 1,190 characters), which are still inline. A new managed policy has its ARN in
-`KeepRdk`, as these three have.
 
 ## B5: Resource name prefixes from the naming policy
 
@@ -1062,3 +1052,25 @@ data goes. The code that rdk makes for a function, for levels and sampling. The 
 - Whether R32 needs all of this first, or only the place for a classification.
 - Whether [the schema for traces](#b12-a-schema-for-traces-across-a-repository) belongs to the same place. It says which fields there may be, and this says how they are kept.
 - What to do for logs that rdk cannot set, such as those of raw Terraform.
+
+## B55: A second permissions boundary
+
+**Why.** Every role that rdk's modules make has the same permissions boundary (DD-22), and a role can have only one. So the boundary cannot be divided over several policies, as the deploy roles' permissions were (DD-81). It
+has 5,062 of IAM's 6,144 characters, so about 1,082 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own
+([B51](#b51-encryption-keys-of-the-projects-own)) would need some of it too.
+
+**What it does.** Roles that are not a function's get a boundary of their own. Those are the roles with which an AWS service does something for a project, such as EventBridge delivering to a queue, its Scheduler
+starting a function, AppSync asking one, or a step function calling its steps. Each of the two boundaries then leaves out what only the other's roles need.
+
+**What it touches.**
+
+- **The roles stack:** the second policy, its name from the naming policy, and `KeepRdk`, which has to protect it. `ChangeOwnRoles` asks for the one boundary by name, and would have to take either. `RolesVersion` goes up.
+- **Every module that makes such a role,** and what gives the boundary to them.
+- **`access`:** whether it goes in the functions' boundary only, or in both, and how `rdk apply` counts the room.
+- **The checks that compare:** the test of the boundary against every connection, and the pipeline's check of the deployed boundary.
+
+**Open questions.**
+
+- How much it would free. Most of the boundary is for functions, so this has to be measured first.
+- Whether the apply role could then give a role the wrong one of the two. IAM can ask that a role has one of them, and not which kind of role it is, unless the names say so.
+- How roles that are deployed already get the other boundary. The apply role may not change the boundary of a role today (`Never`), so they would have to be made again.

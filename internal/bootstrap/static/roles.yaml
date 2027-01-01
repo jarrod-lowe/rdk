@@ -93,6 +93,16 @@ Parameters:
     Description: The name of the policy of what the apply role may do for events, which this stack creates.
     AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
     MaxLength: 128
+  SettingsPolicyName:
+    Type: String
+    Description: The name of the policy with the rest of what both roles may read, which this stack creates.
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+    MaxLength: 128
+  ServicesPolicyName:
+    Type: String
+    Description: The name of the policy of what the apply role may do with single services, which this stack creates.
+    AllowedPattern: ^[A-Za-z0-9+=,.@_-]+$
+    MaxLength: 128
   # Domain names (DD-55), from the deployment file. bootstrap.sh finds the zones' ids, and an
   # administrator approves all of it there. A deployment without names has a value in each that
   # matches nothing: a list may not be empty. A wildcard would
@@ -164,8 +174,7 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          # A new kind adds its Get*, List* or Describe* here, and its names. "If
-          # exists", because the tags are not always there to compare: a new thing's
+          # What is read of a new kind goes in SettingsPolicy, and not here. "If exists", because the tags are not always there to compare: a new thing's
           # count after a second or two, a bucket's once its access control by tag is
           # on, and what was deleted has none, and must give "not found" and not "access
           # denied". Then the name alone decides.
@@ -381,8 +390,155 @@ Resources:
                   - secretsmanager.*
                   - ssm.*
 
+  # The rest of what both roles below may read, and may not: the settings of each kind, and what
+  # projects publish for each other. It is as if it were written in each of them, once for both
+  # (DD-81). What both may read of a new kind goes here: its Get* or Describe*, what lists its
+  # tags, and its names. It is not in ReadPolicy as the room there is for what definitions add.
+  # KeepRdk stops the apply role from changing it or detaching it.
+  #
+  # What differs between the roles, or has a list of the deployment's in it, as the zones of domain
+  # names do, is in the roles and not here.
+  SettingsPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Ref SettingsPolicyName
+      # Never edit the description, for the reason that Boundary's has.
+      Description: The rest of what the plan and apply roles of this environment may read, and what they may not.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # The environment's alarms and dashboard, and the topic that the alarms go to, if the deployment file
+          # names one (DD-47, DD-58, DD-62).
+          # "If exists" as in ReadOwnSettings: an alarm that is gone has no tags. Terraform
+          # asks for an alarm by its name, and AWS's reference has the alarm as the resource
+          # of that call. Of the topic, the check needs how many get what is sent there.
+          # Who they are is in other calls, which neither role has. A dashboard has names and
+          # numbers only, and its ARN has no Region.
+          - Sid: ReadAlarms
+            Effect: Allow
+            Action:
+              - cloudwatch:DescribeAlarms
+              - cloudwatch:GetDashboard
+              - cloudwatch:ListTagsForResource
+              - sns:GetTopicAttributes
+            Resource:
+              - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
+              - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # The environment's CDNs, and what is made with them (DD-54).
+          # "If exists" as in ReadOwnSettings: Terraform asks for a CDN again until it is gone. A
+          # CDN's ARN has only an id, so the settings of one with neither tag can be read. So it is
+          # with a certificate, in any region, as this file names none.
+          # An API's own name (DD-69) is here too.
+          - Sid: ReadWebsites
+            Effect: Allow
+            Action:
+              - acm:DescribeCertificate
+              - acm:ListTagsForCertificate
+              - apigateway:GET
+              - cloudfront:DescribeFunction
+              - cloudfront:GetDistribution
+              - cloudfront:GetFunction
+              - cloudfront:ListTagsForResource
+              - wafv2:GetWebACL
+              - wafv2:ListTagsForResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
+              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # AWS has no tags for these, and for a plan no resource. They show how a CDN signs what it
+          # asks of a bucket, how it is paid for, and whether a change of DNS records is done.
+          - Sid: ReadUntaggedParts
+            Effect: Allow
+            Action:
+              - cloudfront:GetOriginAccessControl
+              - pricingplanmanager:GetSubscription
+              - route53:GetChange
+            Resource: "*"
+          # The environment's live updates (DD-60).
+          # "If exists" as in ReadOwnSettings. The ARN of an API has only an id, so the settings of
+          # one with neither tag can be read. Never ListApiKeys, which shows the keys themselves.
+          # The settings and tags of vector buckets too, and never an index or a vector (DD-67).
+          - Sid: ReadLiveUpdates
+            Effect: Allow
+            Action:
+              - appsync:GetApi
+              - appsync:GetChannelNamespace
+              - appsync:ListTagsForResource
+              - s3vectors:GetVectorBucket
+              - s3vectors:ListTagsForResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
+              - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # The environment's event buses, and the subscribers that take events from them to queues
+          # (DD-64). And its schedules, with their groups (DD-70), and its step functions (DD-80).
+          # "If exists" as in ReadOwnSettings: Terraform asks for a bus again until it is gone.
+          # These are settings. No call returns an event that a bus keeps. Of a step function they show
+          # the steps, and nothing of a job: that takes DescribeExecution and GetExecutionHistory, which
+          # no deploy role has.
+          - Sid: ReadEvents
+            Effect: Allow
+            Action:
+              - events:DescribeEventBus
+              - events:DescribeSubscriber
+              - events:ListTagsForResource
+              - scheduler:GetSchedule
+              - scheduler:GetScheduleGroup
+              - scheduler:ListTagsForResource
+              - states:DescribeStateMachine
+              - states:ListStateMachineVersions
+              - states:ListTagsForResource
+            Resource:
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
+              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
+              - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
+            Condition:
+              StringEqualsIfExists:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          # What projects publish for each other (DD-43). It is the only part with a path that is not
+          # the project's.
+          # What any project publishes in this environment, so there are no tags to ask for.
+          # AWS checks a look in a path by the path, without its last slash. That is
+          # /published/<env>/<project>, which this matches.
+          - Sid: ReadPublished
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParametersByPath
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+          - Sid: ReadPublishedTags
+            Effect: Allow
+            Action: ssm:ListTagsForResource
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
+          # The values of parameters, but for what projects publish for each other. Both calls,
+          # as AWS does not apply the denial of a parameter to a look in the path it is in.
+          # When a definition opens a path, the first line goes, and a denial of its own comes.
+          - Sid: NeverReadUnpublished
+            Effect: Deny
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParametersByPath
+            NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
+
   # Assumed by pull-request workflows. It can read this environment's settings (as
-  # terraform plan needs) and its state file, by ReadPolicy and the statements here.
+  # terraform plan needs) and its state file, by ReadPolicy, SettingsPolicy and the statements here.
   # It writes nothing: plans run with -lock=false, so they do not take the state's
   # lock.
   PlanRole:
@@ -403,6 +559,7 @@ Resources:
                 token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:pull_request
       ManagedPolicyArns:
         - !Ref ReadPolicy
+        - !Ref SettingsPolicy
       Policies:
         - PolicyName: terraform-state
           PolicyDocument:
@@ -422,79 +579,10 @@ Resources:
                     s3:prefix:
                       - !Sub ${Project}/
                       - !Sub ${Project}/${Environment}/*
-        # The environment's alarms and dashboard, and the topic that the alarms go to, if the deployment file
-        # names one (DD-47, DD-58, DD-62). The apply role has the same, in DeployPolicy. It is here and
-        # not in ReadPolicy as what definitions add needs the room there.
-        - PolicyName: alarms
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # "If exists" as in ReadOwnSettings: an alarm that is gone has no tags. Terraform
-              # asks for an alarm by its name, and AWS's reference has the alarm as the resource
-              # of that call. Of the topic, the check needs how many get what is sent there.
-              # Who they are is in other calls, which neither role has. A dashboard has names and
-              # numbers only, and its ARN has no Region.
-              - Sid: ReadAlarms
-                Effect: Allow
-                Action:
-                  - cloudwatch:DescribeAlarms
-                  - cloudwatch:GetDashboard
-                  - cloudwatch:ListTagsForResource
-                  - sns:GetTopicAttributes
-                Resource:
-                  - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-                  - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-        # The environment's CDNs, and what is made with them (DD-54). The apply role has the same, in
-        # WebPolicy.
-        - PolicyName: websites
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # "If exists" as in ReadOwnSettings: Terraform asks for a CDN again until it is gone. A
-              # CDN's ARN has only an id, so the settings of one with neither tag can be read. So it is
-              # with a certificate, in any region, as this file names none.
-              # An API's own name (DD-69) is here and not in ReadOwnSettings, as what definitions add
-              # needs the room there.
-              - Sid: ReadWebsites
-                Effect: Allow
-                Action:
-                  - acm:DescribeCertificate
-                  - acm:ListTagsForCertificate
-                  - apigateway:GET
-                  - cloudfront:DescribeFunction
-                  - cloudfront:GetDistribution
-                  - cloudfront:GetFunction
-                  - cloudfront:ListTagsForResource
-                  - wafv2:GetWebACL
-                  - wafv2:ListTagsForResource
-                Resource:
-                  - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
-                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
-                  - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
-                  - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              # AWS has no tags for these, and for a plan no resource. They show how a CDN signs what it
-              # asks of a bucket, how it is paid for, and whether a change of DNS records is done.
-              - Sid: ReadUntaggedParts
-                Effect: Allow
-                Action:
-                  - cloudfront:GetOriginAccessControl
-                  - pricingplanmanager:GetSubscription
-                  - route53:GetChange
-                Resource: "*"
         # The environment's domain names (DD-55): their zones, and the roles through which zones
         # elsewhere are read. The apply role has the first, in WebPolicy.
-        # It is here and not in ReadPolicy as the names are the deployment's: rdk apply has to know
-        # how much room what definitions add has there.
+        # It is here and not in ReadPolicy or SettingsPolicy as the names are the deployment's: rdk apply
+        # has to know how much room what definitions add has in the first, and these have more room here.
         - PolicyName: domain-names
           PolicyDocument:
             Version: "2012-10-17"
@@ -517,30 +605,12 @@ Resources:
                 Effect: Deny
                 Action: sts:AssumeRole
                 NotResource: !Ref DnsReadRoles
-        # The environment's live updates (DD-60). The apply role has the same, in DeployPolicy.
+        # The environment's live updates (DD-60). SettingsPolicy has the rest of what is read of them. This
+        # is here as the apply role may change what this role only reads (ChangeOwnLiveSources).
         - PolicyName: live-updates
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              # "If exists" as in ReadOwnSettings. The ARN of an API has only an id, so the settings of
-              # one with neither tag can be read. Never ListApiKeys, which shows the keys themselves.
-              # The settings and tags of vector buckets too, and never an index or a vector (DD-67). They are
-              # here as the room in ReadPolicy is for what definitions add.
-              - Sid: ReadLiveUpdates
-                Effect: Allow
-                Action:
-                  - appsync:GetApi
-                  - appsync:GetChannelNamespace
-                  - appsync:ListTagsForResource
-                  - s3vectors:GetVectorBucket
-                  - s3vectors:ListTagsForResource
-                Resource:
-                  - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
-                  - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
               # What AppSync asks a function through. AWS has no tags for it (measured), so its name
               # holds it, which has _ where other names have -, as AWS takes no dash there.
               - Sid: ReadLiveSources
@@ -550,68 +620,6 @@ Resources:
                   - arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*/datasources/${P}_${E}_*
                   - P: !Join [_, !Split ["-", !Ref Project]]
                     E: !Join [_, !Split ["-", !Ref Environment]]
-        # The environment's event buses, and the subscribers that take events from them to queues
-        # (DD-64). And its schedules, with their groups (DD-70), and its step functions (DD-80). The apply role
-        # has the same, in EventsPolicy.
-        - PolicyName: events
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # "If exists" as in ReadOwnSettings: Terraform asks for a bus again until it is gone.
-              # These are settings. No call returns an event that a bus keeps. Of a step function they show
-              # the steps, and nothing of a job: that takes DescribeExecution and GetExecutionHistory, which
-              # no deploy role has.
-              - Sid: ReadEvents
-                Effect: Allow
-                Action:
-                  - events:DescribeEventBus
-                  - events:DescribeSubscriber
-                  - events:ListTagsForResource
-                  - scheduler:GetSchedule
-                  - scheduler:GetScheduleGroup
-                  - scheduler:ListTagsForResource
-                  - states:DescribeStateMachine
-                  - states:ListStateMachineVersions
-                  - states:ListTagsForResource
-                Resource:
-                  - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
-                  - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
-                  - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
-                Condition:
-                  StringEqualsIfExists:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-        # What projects publish for each other (DD-43). The apply role has the same. It is here
-        # and not in ReadPolicy as it is the only part with a path that is not the project's, and
-        # what definitions add needs the room there.
-        - PolicyName: published-addresses
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # What any project publishes in this environment, so there are no tags to ask for.
-              # AWS checks a look in a path by the path, without its last slash. That is
-              # /published/<env>/<project>, which this matches.
-              - Sid: ReadPublished
-                Effect: Allow
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParametersByPath
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
-              - Sid: ReadPublishedTags
-                Effect: Allow
-                Action: ssm:ListTagsForResource
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
-              # The values of parameters, but for what projects publish for each other. Both calls,
-              # as AWS does not apply the denial of a parameter to a look in the path it is in.
-              # When a definition opens a path, the first line goes, and a denial of its own comes.
-              - Sid: NeverReadUnpublished
-                Effect: Deny
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParametersByPath
-                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project
@@ -622,7 +630,7 @@ Resources:
   # role's inline policies have no room. It is as if it were written there, and KeepRdk
   # stops the role from changing or detaching it. Only Allows are here: the denials are in
   # guard-rdk. The role attaches it (and not the other way round), so CloudFormation makes it
-  # before the role and deletes it after.
+  # before the role and deletes it after. A new kind's own statements go in ServicesPolicy.
   DeployPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
@@ -640,6 +648,21 @@ Resources:
             Action: sqs:DeleteQueue
             Resource: !Sub arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${Project}-${Environment}-*
             Condition:
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+                aws:ResourceTag/rdk:deletable: "true"
+          # Secrets Manager has no protection from deletion either, so the tag is it, as for a queue
+          # (DeleteOwnQueues). AWS keeps a secret for the days that the request says, and an
+          # administrator can restore it until then. So the request has to say 30, which is the most.
+          # One to delete it at once says none, and is refused. (DD-61)
+          - Sid: DeleteOwnSecrets
+            Effect: Allow
+            Action: secretsmanager:DeleteSecret
+            Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
+            Condition:
+              NumericEquals:
+                secretsmanager:RecoveryWindowInDays: "30"
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
@@ -673,41 +696,8 @@ Resources:
               StringEqualsIfExists:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # The same as the plan role has, where it is explained. A test compares them.
-          - Sid: ReadAlarms
-            Effect: Allow
-            Action:
-              - cloudwatch:DescribeAlarms
-              - cloudwatch:GetDashboard
-              - cloudwatch:ListTagsForResource
-              - sns:GetTopicAttributes
-            Resource:
-              - !Sub arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${Project}-${Environment}-*
-              - !If [HasAlarmTopic, !Ref AlarmTopic, !Ref AWS::NoValue]
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # Live updates (DD-60). The same as the plan role has, where it is explained. A test
-          # compares them.
-          # Vector buckets are in it as well (DD-67).
-          - Sid: ReadLiveUpdates
-            Effect: Allow
-            Action:
-              - appsync:GetApi
-              - appsync:GetChannelNamespace
-              - appsync:ListTagsForResource
-              - s3vectors:GetVectorBucket
-              - s3vectors:ListTagsForResource
-            Resource:
-              - !Sub arn:${AWS::Partition}:appsync:${AWS::Region}:${AWS::AccountId}:apis/*
-              - !Sub arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${Project}-${Environment}-*
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          # AWS's reference has no resource for this one, so the request must have the tags.
+          # Live updates (DD-60). AWS's reference has no resource for this one, so the request must
+          # have the tags.
           - Sid: CreateLiveUpdates
             Effect: Allow
             Action: appsync:CreateApi
@@ -867,36 +857,6 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          # The same as the plan role has, where it is explained. A test compares them.
-          - Sid: ReadWebsites
-            Effect: Allow
-            Action:
-              - acm:DescribeCertificate
-              - acm:ListTagsForCertificate
-              - apigateway:GET
-              - cloudfront:DescribeFunction
-              - cloudfront:GetDistribution
-              - cloudfront:GetFunction
-              - cloudfront:ListTagsForResource
-              - wafv2:GetWebACL
-              - wafv2:ListTagsForResource
-            Resource:
-              - !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
-              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
-              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*
-              - !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:wafv2:*:${AWS::AccountId}:global/webacl/${Project}-${Environment}-*
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
-          - Sid: ReadUntaggedParts
-            Effect: Allow
-            Action:
-              - cloudfront:GetOriginAccessControl
-              - pricingplanmanager:GetSubscription
-              - route53:GetChange
-            Resource: "*"
           # AWS's reference has no resource for either, so the request must have the tags. A
           # function's name is held from then on: the statement after next has every change of it.
           - Sid: CreateCdns
@@ -1067,29 +1027,6 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          # The same as the plan role has, where it is explained. A test compares them.
-          - Sid: ReadEvents
-            Effect: Allow
-            Action:
-              - events:DescribeEventBus
-              - events:DescribeSubscriber
-              - events:ListTagsForResource
-              - scheduler:GetSchedule
-              - scheduler:GetScheduleGroup
-              - scheduler:ListTagsForResource
-              - states:DescribeStateMachine
-              - states:ListStateMachineVersions
-              - states:ListTagsForResource
-            Resource:
-              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${Project}-${Environment}-*
-              - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${Project}-${Environment}-*/*
-              - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${Project}-${Environment}-*
-            Condition:
-              StringEqualsIfExists:
-                aws:ResourceTag/rdk:project: !Sub ${Project}
-                aws:ResourceTag/rdk:environment: !Sub ${Environment}
           # What is new has its name and the tags in the request (measured, and that making one needs
           # its TagResource). "If exists" so that this does not take what has another project's tags.
           # Something without tags that has this environment's names, it could take.
@@ -1172,7 +1109,7 @@ Resources:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
                 aws:ResourceTag/rdk:deletable: "true"
-          # Not for events, but nowhere else is there room. It turns the backups of a table on and
+          # Not for events, but when it came nowhere else had room. It turns the backups of a table on and
           # off, which IAM cannot tell apart, and reads none (DD-75). ChangeOwn has the rest of
           # what the role may do with a table.
           - Sid: BackUpOwnTables
@@ -1183,6 +1120,98 @@ Resources:
               StringEquals:
                 aws:ResourceTag/rdk:project: !Sub ${Project}
                 aws:ResourceTag/rdk:environment: !Sub ${Environment}
+
+  # Statements that one service alone needs, which the apply role may use: here those for HTTP
+  # APIs (DD-39). It is where a new kind's own statements go, whatever the service (DD-81): most
+  # kinds need an action and an ARN in ChangeOwn, and some need more than that, which the
+  # comment in the apply role says. All that is said of DeployPolicy holds for this one: only
+  # Allows, and KeepRdk stops the role from changing or detaching it.
+  ServicesPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Ref ServicesPolicyName
+      # Never edit the description, for the reason that Boundary's has.
+      Description: What the apply role of this environment may do with single services, beside its other policies.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # A name of an API's own (DD-69). For this one AWS does not count the tags in the
+          # request as the new name's (measured), so it asks for them in the request.
+          - Sid: CreateApiNames
+            Effect: Allow
+            Action: apigateway:POST
+            Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
+            Condition:
+              StringEquals:
+                aws:RequestTag/rdk:project: !Sub ${Project}
+                aws:RequestTag/rdk:environment: !Sub ${Environment}
+          # An HTTP API, and its calls and integrations, which AWS judges by the API's
+          # tags (measured), and its stage too, as that has no tags (measured).
+          # But AWS judges a stage that is made with tags by its own
+          # (measured), so this role could put one on another project's API. "Null" refuses a
+          # request with rdk's tags. A definition can still ask for such stages, with a
+          # reason that an administrator approves (internal/perm/stages.go), which is
+          # why this is no denial.
+          #
+          # A route may be made, or changed, with AWS's own check of who calls (a role or a
+          # login token), or open to anyone, as each API of rdk's has one that is: GET
+          # /openapi.json (DD-48). So is each call that the API's document opens by name
+          # (DD-56). AWS shows IAM nothing of a route's path, so NONE cannot be
+          # for those alone: this role can open any route of this environment's APIs, and
+          # a request that leaves the check out is let through too. Others stay closed by
+          # rdk apply, which refuses a document with one, and by rdk's module, which stops
+          # the plan. CUSTOM, where a function of the project's own does the check, is refused.
+          # The key has a list, and is not there in a request about anything else, which
+          # ForAllValues lets through. It does not stop an API that is made together with an
+          # open route ("quick create", measured). A definition can ask for CUSTOM, so this
+          # is no denial. AWS shows IAM nothing of a token's scope or issuer either, which
+          # rdk's module checks for its own routes.
+          #
+          # An API's own name (DD-69) has tags too, and what it leads to is judged by those
+          # (measured).
+          - Sid: ChangeOwnApis
+            Effect: Allow
+            Action:
+              - apigateway:DELETE
+              - apigateway:PATCH
+              - apigateway:POST
+            Resource:
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+              - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
+            Condition:
+              ForAllValues:StringEquals:
+                apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
+              StringEquals:
+                aws:ResourceTag/rdk:project: !Sub ${Project}
+                aws:ResourceTag/rdk:environment: !Sub ${Environment}
+              "Null":
+                aws:RequestTag/rdk:project: "true"
+          # An API's tags have an address of their own, which shows IAM nothing of the
+          # API. AWS checks each change as a PATCH of the API too, against the
+          # statement above (measured), so this gives nothing alone.
+          - Sid: ApiTags
+            Effect: Allow
+            Action:
+              - apigateway:DELETE
+              - apigateway:POST
+              - apigateway:PUT
+            Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
+          # Any change of a stage with a log needs these (measured). They are for the
+          # whole account, and have no ARN or tags to hold them to. So they work only
+          # when API Gateway asks with this role's credentials, for a stage that
+          # ChangeOwnApis lets it change.
+          - Sid: LogsOfStages
+            Effect: Allow
+            Action:
+              - logs:CreateLogDelivery
+              - logs:DeleteLogDelivery
+              - logs:GetLogDelivery
+              - logs:ListLogDeliveries
+              - logs:UpdateLogDelivery
+            Resource: "*"
+            Condition:
+              ForAnyValue:StringEquals:
+                aws:CalledVia: apigateway.amazonaws.com
 
   # Assumed by workflows that run in this environment's GitHub environment, so
   # a production environment's reviewers gate its use. It can read what the plan
@@ -1208,14 +1237,17 @@ Resources:
                 token.actions.githubusercontent.com:sub: !Sub repo:${RepositoryOwner}@${RepositoryOwnerId}/${RepositoryName}@${RepositoryId}:environment:${Environment}
       ManagedPolicyArns:
         - !Ref ReadPolicy
+        - !Ref SettingsPolicy
         - !Ref DeployPolicy
         - !Ref WebPolicy
         - !Ref EventsPolicy
+        - !Ref ServicesPolicy
       # IAM takes 10,240 characters for these policies together, so each says a thing
       # once. A new kind's actions and ARN go in ChangeOwn. It needs more than that if its
       # service does not count a new resource's tags, as S3 does not, or does not show IAM the
       # tags in a request, as Route 53 does not for hosted zones. Check both in its list of
-      # actions and condition keys. A statement for that one service goes in DeployPolicy.
+      # actions and condition keys. A statement for that one service goes in ServicesPolicy, and
+      # what both roles may read of it in SettingsPolicy.
       Policies:
         - PolicyName: deploy-rdk
           PolicyDocument:
@@ -1318,83 +1350,6 @@ Resources:
                   StringEquals:
                     aws:ResourceTag/rdk:project: !Sub ${Project}
                     aws:ResourceTag/rdk:environment: !Sub ${Environment}
-              # A name of an API's own (DD-69). For this one AWS does not count the tags in the
-              # request as the new name's (measured), so it asks for them in the request.
-              - Sid: CreateApiNames
-                Effect: Allow
-                Action: apigateway:POST
-                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames
-                Condition:
-                  StringEquals:
-                    aws:RequestTag/rdk:project: !Sub ${Project}
-                    aws:RequestTag/rdk:environment: !Sub ${Environment}
-              # An HTTP API, and its calls and integrations, which AWS judges by the API's
-              # tags (measured), and its stage too, as that has no tags (measured).
-              # But AWS judges a stage that is made with tags by its own
-              # (measured), so this role could put one on another project's API. "Null" refuses a
-              # request with rdk's tags. A definition can still ask for such stages, with a
-              # reason that an administrator approves (internal/perm/stages.go), which is
-              # why this is no denial.
-              #
-              # A route may be made, or changed, with AWS's own check of who calls (a role or a
-              # login token), or open to anyone, as each API of rdk's has one that is: GET
-              # /openapi.json (DD-48). So is each call that the API's document opens by name
-              # (DD-56). AWS shows IAM nothing of a route's path, so NONE cannot be
-              # for those alone: this role can open any route of this environment's APIs, and
-              # a request that leaves the check out is let through too. Others stay closed by
-              # rdk apply, which refuses a document with one, and by rdk's module, which stops
-              # the plan. CUSTOM, where a function of the project's own does the check, is refused.
-              # The key has a list, and is not there in a request about anything else, which
-              # ForAllValues lets through. It does not stop an API that is made together with an
-              # open route ("quick create", measured). A definition can ask for CUSTOM, so this
-              # is no denial. AWS shows IAM nothing of a token's scope or issuer either, which
-              # rdk's module checks for its own routes.
-              #
-              # An API's own name (DD-69) has tags too, and what it leads to is judged by those
-              # (measured).
-              - Sid: ChangeOwnApis
-                Effect: Allow
-                Action:
-                  - apigateway:DELETE
-                  - apigateway:PATCH
-                  - apigateway:POST
-                Resource:
-                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
-                  - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/domainnames/*
-                Condition:
-                  ForAllValues:StringEquals:
-                    apigateway:Request/RouteAuthorizationType: [AWS_IAM, JWT, NONE]
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                  "Null":
-                    aws:RequestTag/rdk:project: "true"
-              # An API's tags have an address of their own, which shows IAM nothing of the
-              # API. AWS checks each change as a PATCH of the API too, against the
-              # statement above (measured), so this gives nothing alone.
-              - Sid: ApiTags
-                Effect: Allow
-                Action:
-                  - apigateway:DELETE
-                  - apigateway:POST
-                  - apigateway:PUT
-                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
-              # Any change of a stage with a log needs these (measured). They are for the
-              # whole account, and have no ARN or tags to hold them to. So they work only
-              # when API Gateway asks with this role's credentials, for a stage that
-              # ChangeOwnApis lets it change.
-              - Sid: LogsOfStages
-                Effect: Allow
-                Action:
-                  - logs:CreateLogDelivery
-                  - logs:DeleteLogDelivery
-                  - logs:GetLogDelivery
-                  - logs:ListLogDeliveries
-                  - logs:UpdateLogDelivery
-                Resource: "*"
-                Condition:
-                  ForAnyValue:StringEquals:
-                    aws:CalledVia: apigateway.amazonaws.com
               # The roles that rdk's modules create, all in one IAM path that no other
               # environment's holds or is held by. The plan and apply roles are not in it, but
               # carry the tags; guard-rdk protects them. A role can be created, and changed,
@@ -1448,21 +1403,6 @@ Resources:
                 Effect: Allow
                 Action: s3:DeleteObject
                 Resource: !Sub arn:${AWS::Partition}:s3:::${StateBucket}/${Project}/${Environment}/terraform.tfstate.tflock
-              # Secrets Manager has no protection from deletion either, so the tag is it, as for a queue
-              # (DeleteOwnQueues). AWS keeps a secret for the days that the request says, and an
-              # administrator can restore it until then. So the request has to say 30, which is the most.
-              # One to delete it at once says none, and is refused. (DD-61. DeployPolicy has no room for it.)
-              - Sid: DeleteOwnSecrets
-                Effect: Allow
-                Action: secretsmanager:DeleteSecret
-                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${Project}-${Environment}-*
-                Condition:
-                  NumericEquals:
-                    secretsmanager:RecoveryWindowInDays: "30"
-                  StringEquals:
-                    aws:ResourceTag/rdk:project: !Sub ${Project}
-                    aws:ResourceTag/rdk:environment: !Sub ${Environment}
-                    aws:ResourceTag/rdk:deletable: "true"
         # Whatever the statements above, or another policy, allow.
         - PolicyName: guard-rdk
           PolicyDocument:
@@ -1474,8 +1414,9 @@ Resources:
               # project's or environment's state, by the role's tags. These two roles:
               # changing their tags or permissions would undo that policy, or this one.
               # The boundary and ReadPolicy: a new version would undo the limits of every role
-              # that has them. DeployPolicy, WebPolicy and EventsPolicy: one could allow this role
-              # anything. The stacks: they define all of these, and the pipeline deploys none.
+              # that has them, and of SettingsPolicy too. DeployPolicy, WebPolicy, EventsPolicy and
+              # ServicesPolicy: one could allow this role anything. The stacks: they define all of
+              # these, and the pipeline deploys none.
               - Sid: KeepRdk
                 Effect: Deny
                 NotAction:
@@ -1501,6 +1442,8 @@ Resources:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${DeployPolicyName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${WebPolicyName}
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${EventsPolicyName}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${SettingsPolicyName}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${ServicesPolicyName}
                   - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/*
               # Every roles stack in the account trusts the OIDC provider. A role's
               # boundary is set when it is created, and nothing needs to set it again,
@@ -1593,27 +1536,6 @@ Resources:
                   "Null":
                     aws:RequestTag/rdk:project: "true"
                     aws:RequestTag/rdk:environment: "true"
-        # The same as the plan role has, where it is explained. A test compares them.
-        - PolicyName: published-addresses
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Sid: ReadPublished
-                Effect: Allow
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParametersByPath
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
-              - Sid: ReadPublishedTags
-                Effect: Allow
-                Action: ssm:ListTagsForResource
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ProjectPublishedPath}*
-              - Sid: NeverReadUnpublished
-                Effect: Deny
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParametersByPath
-                NotResource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PublishedPath}*
       Tags:
         - Key: rdk:project
           Value: !Ref Project

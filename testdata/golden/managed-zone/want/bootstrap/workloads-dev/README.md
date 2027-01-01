@@ -353,6 +353,8 @@ Roles stack `demo-dev-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.dev.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.dev.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/demo/dev/` |
+| `ServicesPolicyName` | `demo-dev-rdk-services` |
+| `SettingsPolicyName` | `demo-dev-rdk-settings` |
 | `StateBucket` | from `environments.dev.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `demo-dev-rdk-web` |
 
@@ -389,6 +391,8 @@ Roles stack `demo-test-rdk-bootstrap`
 | `RepositoryOwner` | from `environments.test.stack_parameters.RepositoryOwner` in the deployment's JSON |
 | `RepositoryOwnerId` | from `environments.test.stack_parameters.RepositoryOwnerId` in the deployment's JSON |
 | `RolePath` | `/rdk/demo/test/` |
+| `ServicesPolicyName` | `demo-test-rdk-services` |
+| `SettingsPolicyName` | `demo-test-rdk-settings` |
 | `StateBucket` | from `environments.test.stack_parameters.StateBucket` in the deployment's JSON |
 | `WebPolicyName` | `demo-test-rdk-web` |
 
@@ -570,9 +574,11 @@ One roles stack for each environment:
   - apply role: `demo-dev-rdk-apply`
   - permissions boundary (a managed policy): `demo-dev-rdk-boundary`
   - what both roles may read (a managed policy): `demo-dev-rdk-read`
+  - the rest of what both may read (a managed policy): `demo-dev-rdk-settings`
   - part of what the apply role may do (a managed policy): `demo-dev-rdk-deploy`
   - what it may do for websites (a managed policy): `demo-dev-rdk-web`
   - what it may do for events (a managed policy): `demo-dev-rdk-events`
+  - what it may do with single services (a managed policy): `demo-dev-rdk-services`
   - path of its own SSM parameters: `/demo/dev/`
   - path of the addresses that projects publish for each other: `/published/dev/`
   - path of those that this project publishes: `/published/dev/demo/`
@@ -582,9 +588,11 @@ One roles stack for each environment:
   - apply role: `demo-test-rdk-apply`
   - permissions boundary (a managed policy): `demo-test-rdk-boundary`
   - what both roles may read (a managed policy): `demo-test-rdk-read`
+  - the rest of what both may read (a managed policy): `demo-test-rdk-settings`
   - part of what the apply role may do (a managed policy): `demo-test-rdk-deploy`
   - what it may do for websites (a managed policy): `demo-test-rdk-web`
   - what it may do for events (a managed policy): `demo-test-rdk-events`
+  - what it may do with single services (a managed policy): `demo-test-rdk-services`
   - path of its own SSM parameters: `/demo/test/`
   - path of the addresses that projects publish for each other: `/published/test/`
   - path of those that this project publishes: `/published/test/demo/`

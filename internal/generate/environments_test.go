@@ -42,13 +42,15 @@ func rdkNames(t *naming.Table, envs ...string) {
 	for _, e := range envs {
 		t.Set(e, "rdk", naming.Item{Input: "plan_role_name", Label: "plan role", Name: "demo-" + e + "-rdk-plan", Order: 0})
 		t.Set(e, "rdk", naming.Item{Input: "apply_role_name", Label: "apply role", Name: "demo-" + e + "-rdk-apply", Order: 1})
-		t.Set(e, "rdk", naming.Item{Input: "stack_name", Label: "bootstrap stack", Name: "demo-" + e + "-rdk-bootstrap", Order: 7})
+		t.Set(e, "rdk", naming.Item{Input: "stack_name", Label: "bootstrap stack", Name: "demo-" + e + "-rdk-bootstrap", Order: 9})
 		// Not the default policy's, so a path built anywhere else shows.
 		t.Set(e, "rdk", naming.Item{Input: "role_boundary_name", Label: "permissions boundary", Name: "limits-" + e, Order: 2})
 		t.Set(e, "rdk", naming.Item{Input: "read_policy_name", Label: "read policy", Name: "reads-" + e, Order: 3})
 		t.Set(e, "rdk", naming.Item{Input: "deploy_policy_name", Label: "deploy policy", Name: "deploys-" + e, Order: 4})
 		t.Set(e, "rdk", naming.Item{Input: "web_policy_name", Label: "web policy", Name: "sites-" + e, Order: 5})
 		t.Set(e, "rdk", naming.Item{Input: "events_policy_name", Label: "events policy", Name: "events-" + e, Order: 6})
+		t.Set(e, "rdk", naming.Item{Input: "settings_policy_name", Label: "settings policy", Name: "settings-" + e, Order: 7})
+		t.Set(e, "rdk", naming.Item{Input: "services_policy_name", Label: "services policy", Name: "services-" + e, Order: 8})
 		t.Set(e, "rdk", naming.Item{Input: "role_path", Label: "path of the roles it deploys", Name: "/teams/" + e + "/", Order: 100})
 		t.Set(e, "rdk", naming.Item{Input: "parameter_path", Label: "path of its SSM parameters", Name: "/values/" + e + "/", Order: 101})
 		t.Set(e, "rdk", naming.Item{Input: "published_path", Label: "path of all addresses", Name: "/shared/" + e + "/", Order: 102})
