@@ -137,7 +137,8 @@ repository. Those designs should let a policy name the place without the number.
 
 ## Testing
 
-Part 2 still has to be tried on GitHub, with a public source, a private one, and an issue that opens and closes.
+Part 2 was tried on GitHub on 1 January 2027, with the generated job in a private repository. With a public source, one issue opened, stayed as it was,
+changed and closed. A private source gave only a warning.
 
 The live test of part 1 passed on 1 January 2027 (US$0.19). It used a private repository as the source, and a small project in an account for tests with
 a dev and a prod environment. A shared size and a shared default arrived in AWS, the repository's own default replaced one, and a new version changed
