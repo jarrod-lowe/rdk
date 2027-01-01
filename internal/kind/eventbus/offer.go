@@ -13,7 +13,9 @@ import (
 
 const (
 	outputARN = "arn"
-	alarmDay  = 24 * 60 // minutes
+	// ValueARN is what a connection calls it for steps that send.
+	ValueARN = "arn"
+	alarmDay = 24 * 60 // minutes
 )
 
 // RetryPolicy is the setting of a connection for how long to try.
@@ -23,7 +25,7 @@ func RetryPolicy() schema.Field {
 		Example:     "patient",
 		Entry: []schema.Field{
 			{Name: "keep_trying_minutes", Type: schema.IntType, Min: intp(1), Max: intp(maxTryingMinutes), RdkDefault: defaultTryingMinutes,
-				Description: "How long to keep trying, in minutes, at most a day. This is for an event on its way to the bus, and from the bus to a queue.",
+				Description: "How long to keep trying, in minutes, at most a day. This is for an event on its way to the bus, and from the bus to a queue or a step function.",
 				Example:     "1440"},
 		}}
 }
@@ -52,14 +54,14 @@ func senderLimits() []schema.Field {
 
 func listenerLimits() []schema.Field {
 	return []schema.Field{
-		alarm.Count("undelivered", undelivered, "records of events that did not reach the queue"),
+		alarm.Count("undelivered", undelivered, "records of events that were not delivered"),
 		alarm.Count("unrecorded", unrecorded, "such events in 5 minutes that AWS could not even leave a record of"),
 	}
 }
 
 const (
 	sendersAlarms = "a table that sends events"
-	queuesAlarms  = "a queue that gets events"
+	queuesAlarms  = "a queue or a step function that gets events"
 )
 
 func sendersDefault() string {
@@ -67,21 +69,21 @@ func sendersDefault() string {
 }
 
 func queuesDefault() string {
-	return fmt.Sprintf("%d event that did not reach the queue, and for %d that AWS could not leave a record of", undelivered, unrecorded)
+	return fmt.Sprintf("%d event that was not delivered, and for %d that AWS could not leave a record of", undelivered, unrecorded)
 }
 
 // AlarmPolicy is the setting of a connection for when the alarms of the one that connects go off. One name in a
-// policy has the limits for tables and for queues.
+// policy has the limits for tables, and for queues and step functions.
 func AlarmPolicy() schema.Field {
-	return alarm.PolicyField(sendersAlarms+", or for "+queuesAlarms, sendersDefault()+". For a queue, it is for "+queuesDefault(), append(senderLimits(), listenerLimits()...)...)
+	return alarm.PolicyField(sendersAlarms+", or for "+queuesAlarms, sendersDefault()+". For a queue or a step function, it is for "+queuesDefault(), append(senderLimits(), listenerLimits()...)...)
 }
 
-// SenderAlarms is AlarmPolicy with what is for a table only, and ListenerAlarms for a queue.
+// SenderAlarms is AlarmPolicy with what is for a table only, and ListenerAlarms for a queue and a step function.
 func SenderAlarms() schema.Field {
 	return alarm.PolicyField(sendersAlarms, sendersDefault(), senderLimits()...)
 }
 
-// ListenerAlarms is that for a queue.
+// ListenerAlarms is that for what gets events.
 func ListenerAlarms() schema.Field {
 	return alarm.PolicyField(queuesAlarms, queuesDefault(), listenerLimits()...)
 }
@@ -99,19 +101,28 @@ func (Kind) Offer() offer.Offer {
 	}
 }
 
-// Offers is that, and for a queue, the events that others send.
+// Offers is that, and the events that others send, for a queue, and for a step function, whose steps can send too.
 func (k Kind) Offers() []offer.Offer {
-	return []offer.Offer{k.Offer(), {
-		Description: "Events that tables send, for a queue.",
+	return []offer.Offer{{
+		Description: "Events that start jobs, or leave for the steps to send one.",
+		Requires:    []offer.Capability{offer.Principal, offer.GetsEvents, offer.WritesEvents},
+		Several:     true,
+		Settings:    events.StepSettings([]schema.Field{RetryPolicy(), ListenerAlarms()}),
+	}, k.Offer(), {
+		Description: "Events that tables and step functions send, for a queue.",
 		Requires:    []offer.Capability{offer.GetsEvents},
 		Several:     true,
 		Settings:    events.HeardSettings([]schema.Field{RetryPolicy(), ListenerAlarms()}),
 	}}
 }
 
-// CheckConnection refuses what no table, or no queue, could do. What a queue asks of the events of others is checked with
+// CheckConnection refuses what no table, queue or step function could do. What a queue asks of the events of others is checked with
 // all of the definitions together.
 func (Kind) CheckConnection(_ string, _, settings map[string]any, consumer []offer.Capability) *schema.FieldError {
+	if offer.Has(consumer, offer.WritesEvents) {
+		_, _, err := events.ParseStep(settings)
+		return err
+	}
 	if offer.Has(consumer, offer.GetsEvents) {
 		_, err := events.ParseHeard(settings)
 		return err
@@ -130,11 +141,16 @@ func (Kind) Edge(_, settings map[string]any) offer.Edge {
 	return offer.Edge{Type: "event " + name, Description: "sends the event " + name + " to", Data: offer.DataToTarget, Carries: offer.CarriesData}
 }
 
-// Effects is leave to send to this bus only. A queue gets none: it is EventBridge that sends to it, with a role that the
-// queue's own module makes.
-func (Kind) Effects(_ string, _, _ map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
-	if offer.Has(consumer, offer.GetsEvents) {
+// Effects is leave to send to this bus only. What gets events has none: it is EventBridge that sends to it, with a role that
+// its own module makes. Steps that send need the bus's ARN too, for their arguments.
+func (Kind) Effects(_ string, _, settings map[string]any, _ []string, consumer []offer.Capability) ([]offer.Effect, error) {
+	_, listens := settings[events.EventsField]
+	if listens {
 		return nil, nil
 	}
-	return []offer.Effect{offer.Policy("Allow", slices.Clone(SendActions()), []offer.Value{offer.RefTo(outputARN, "")})}, nil
+	out := []offer.Effect{offer.Policy("Allow", slices.Clone(SendActions()), []offer.Value{offer.RefTo(outputARN, "")})}
+	if offer.Has(consumer, offer.WritesEvents) {
+		out = append(out, offer.Pair(ValueARN, offer.RefTo(outputARN, ""), offer.AtLeast(len("arn:aws:events:us-east-1:123456789012:event-busv2/x/"))))
+	}
+	return out, nil
 }

@@ -157,3 +157,35 @@ func TestAQueuesConnectionGivesNothing(t *testing.T) {
 		t.Errorf("the policy does not have %v", all)
 	}
 }
+
+// A step function can do both, and only to send does it get leave, and the bus's ARN for its steps.
+func TestAStepFunctionsConnection(t *testing.T) {
+	k, is := New(), []offer.Capability{offer.Principal, offer.GetsEvents, offer.WritesEvents}
+	heard, sent := map[string]any{"events": []string{"placed"}}, map[string]any{"event": "closed"}
+	for _, settings := range []map[string]any{heard, sent} {
+		if fe := k.CheckConnection("events", nil, settings, is); fe != nil {
+			t.Errorf("%+v", fe)
+		}
+	}
+	if fe := k.CheckConnection("events", nil, map[string]any{}, is); fe == nil || fe.Code != diag.CodeEventEntryUnclear {
+		t.Errorf("%+v", fe)
+	}
+	if effects, err := k.Effects("events", nil, heard, nil, is); err != nil || len(effects) > 0 {
+		t.Errorf("%v, %v", effects, err)
+	}
+	effects, err := k.Effects("events", nil, sent, nil, is)
+	if err != nil || len(effects) != 2 {
+		t.Fatalf("%v, %v", effects, err)
+	}
+	policy, _ := effects[0].Policy()
+	pair, _ := effects[1].Pair()
+	if !reflect.DeepEqual(policy.Actions, SendActions()) || pair.Key != ValueARN {
+		t.Errorf("%+v, %+v", policy, pair)
+	}
+	if e := k.Edge(nil, sent); e.Valid() != nil || e.Data != offer.DataToTarget || e.Carries != offer.CarriesData {
+		t.Errorf("%+v", e)
+	}
+	if first := k.Offers()[0]; len(first.Settings) != 5 || first.Settings[0].Name != "event" || first.Settings[1].Required {
+		t.Errorf("%+v", first.Settings)
+	}
+}

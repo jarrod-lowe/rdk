@@ -62,7 +62,7 @@ func intp(n int) *int { return &n }
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        Name,
-		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. A dynamodb-table connects to it to send events about its rows, and a queue to get them.",
+		Description: "An event bus of Amazon EventBridge, which keeps each event for some days. A dynamodb-table connects to it to send events about its rows, a queue to get them, and a stepfunction to do either.",
 		Data:        schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,

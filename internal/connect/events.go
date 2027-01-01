@@ -99,8 +99,8 @@ func checkEventNames(defs []parse.Definition, lookup func(string) (kind.Kind, bo
 	return ds
 }
 
-// checkListeners checks what each queue asks of a bus against what is sent there: that something sends each event,
-// that the event has the fields that the filter tests, and that no event comes to the queue by two entries.
+// checkListeners checks what each queue and step function asks of a bus against what is sent there: that something sends each event,
+// that the event has the fields that the filter tests, and that no event comes to it by two entries.
 func checkListeners(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) []diag.Diagnostic {
 	var ds []diag.Diagnostic
 	on := EventsOn(defs, lookup)
@@ -118,7 +118,7 @@ func checkListeners(defs []parse.Definition, lookup func(string) (kind.Kind, boo
 					ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: field, Summary: fmt.Sprintf("%q %s", field, summary), Hint: hint})
 				}
 				if first, twice := heard[h.Bus+"/"+name]; twice {
-					bad(diag.CodeEventTwice, at, fmt.Sprintf("asks for the event %q, and so does %q, so the queue could get it twice", name, first.At(events.EventsField)),
+					bad(diag.CodeEventTwice, at, fmt.Sprintf("asks for the event %q, and so does %q, so the %s could get it twice", name, first.At(events.EventsField), d.Kind),
 						"ask for it in one of them. One field's list can have several tests, where one is enough")
 					continue
 				}
@@ -151,7 +151,7 @@ func triesToSend(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 
 func hintEvents(name, bus string, sent []SentEvent) string {
 	if len(sent) == 0 {
-		return fmt.Sprintf("no table sends anything to %s. Under the connections of a dynamodb-table, add an entry for %s with event: %s", bus, bus, name)
+		return fmt.Sprintf("nothing sends anything to %s. Under the connections of a dynamodb-table or a stepfunction, add an entry for %s with event: %s", bus, bus, name)
 	}
 	var names []string
 	for _, e := range sent {

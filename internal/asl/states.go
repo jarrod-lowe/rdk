@@ -38,7 +38,7 @@ var (
 
 var types = map[string]stateType{
 	"Task": {
-		both: with(handling, map[string]check{"HeartbeatSeconds": secondsOr, "Resource": text, "TimeoutSeconds": secondsOr, functionWord: nil, connectionWord: nil, inputWord: nil, outputWord: nil}),
+		both: with(handling, map[string]check{"HeartbeatSeconds": secondsOr, "Resource": text, "TimeoutSeconds": secondsOr, functionWord: nil, connectionWord: nil, eventWord: nil, inputWord: nil, outputWord: nil}),
 		data: map[string]check{"Arguments": nil},
 		path: with(resulting, map[string]check{"HeartbeatSecondsPath": path, "TimeoutSecondsPath": path}),
 	},
@@ -466,6 +466,9 @@ func (r *reader) task(p place, name, language string, out map[string]any) {
 			r.direct(p, name, language, out)
 		}
 		return
+	}
+	if at := p.at(eventWord); at.there() {
+		r.wrong(RuleFunction, at, eventWord+" is only for a step that sends an event to an event bus of the project", "remove it, or send the event in a step of its own")
 	}
 	c := Call{Step: name, Method: methodName(name), Function: function.node.Text, Waits: strings.HasSuffix(called, waits), Line: function.node.Line, Field: function.path}
 	before := len(r.problems)
