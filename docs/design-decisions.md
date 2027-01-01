@@ -4160,7 +4160,7 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README. So is what custom Terraform and hooks do.
 - **The limit on a function is for the calls that it makes itself.** `aws:RequestedRegion` is the Region that is asked, and not where a service then sends data, such as a bucket's replication.
   A function that may take another role by STS isn't held in that one. Only functions have the limit: the roles of tests and of rdk's own relay have none.
-- **All three parts are built.** Encryption has only one value, which every store has, so nothing can be found until B51.
+- **All three parts are built.** Encryption had only one value, so nothing could be found. DD-84 adds `own-key`, and the finding.
 - **What a kind or a statement says of its connections is believed.** Each kind says in its code which connections carry data, and rdk's tests fail if one
   doesn't. A value that custom Terraform takes with `ref` counts as an address, and a test login as reading, though a page can send, too.
 - **Another project's APIs that take this project's logins** aren't seen. They matter only for what `browser-tests` show.
@@ -4197,3 +4197,40 @@ policy knows where it is from (DD-31).
 - **The record can be forged with the copy.** For a private source, the pipeline cannot see that, and only the review of the pull request stands before it.
 - **The copies are public in a public repository,** also those of a private source.
 - Other git hosts, and sharing anything but policies.
+
+---
+
+## DD-84 — Encryption keys of the project's own
+
+**Decision (the user's, 2027-01-01).** `kind: encryption-key` makes a key in AWS KMS, in every environment. A bucket, a table, a queue and an event bus can name one with `encryption_key`. Without that, nothing about them changes.
+The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. This is its part 1.
+
+**Why.** Some rules ask for a key that the project owns: then it decides who may decrypt, CloudTrail records each use, and to turn the key off closes all the data at once.
+
+- **Each store names its key** (the user's). A classification only checks that there is one: `own-key` is stronger than `aws-key`, and a store without a key is then the finding `encryption_too_weak`. Nothing gets a key, and
+  its cost, because of a label.
+- **Who connects to a store gets the use of its key with that,** for that key only, and only through the store's service (`kms:ViaService`). The narrower credentials of DD-37 name it too. So nobody can decrypt anything by themselves.
+- **The key's own policy leaves the decision to the account's IAM policies,** as AWS's usual one does. Without that, a mistake could lock everyone out for good. Beside it stand only those that have no role here: CloudFront for one
+  distribution, EventBridge for one bus, and the `senders` of a queue.
+- **That policy is a resource of its own.** It names a CDN, which reads a bucket, which uses the key, and Terraform refuses a circle.
+- **The deploy roles cannot use the key directly,** and `NeverDecrypt` (DD-34) is unchanged. DynamoDB and EventBridge ask for some use when a table or a bus is made, which is allowed through those two only. A role manages only keys with the
+  tags of its own project and environment.
+- **The switch of a key belongs to an administrator,** as that of a queue does (DD-73). A deployment neither sees nor changes it.
+- **Deletion takes two deployments,** as for a table. The role may delete only a key with the tag `rdk:deletable`, and may ask for no fewer than 30 days of waiting.
+- **Keys rotate once a year** unless a policy says otherwise (the user's).
+- **A key can be kept to some classifications** (the user's), with `allowed_data_classifications`. The list is exact, and no level or exception changes it, as whoever wrote it can add to it. The key's tag has the list, or `rdk:any`.
+- **Each kind says whether it stores data and whether it can take a key,** or rdk's tests fail.
+- **`rdk apply` says nothing about the cost** (the user's): a message that is always there teaches people to ignore the others. The README has the prices.
+- **The bucket of a web app cannot have a key.** The pipeline puts the app there, and would need the use of the key through S3, which the design does not give it. So `rdk apply` refuses it. What is in the app is for all who can open it anyway.
+
+**Not chosen.** One key for a whole environment, or one that a classification brings: nobody would see what has it. A grant for each function, as a role's policy already says it. A key policy with the roles of all functions, as the
+key and the functions would need each other.
+
+**Residual risk / still open.**
+
+- **Nothing was tried in AWS yet.** The actions and conditions are from AWS's documents. The first thing to see is whether a role may make a key with its tags under a condition on those tags.
+- **rdk can't see what still uses a key,** such as old files and backups. After the 30 days they are lost.
+- **A key that is off for 7 days archives its tables,** and only the documentation says so.
+- **Logs and Terraform's state keep AWS's key,** also for data that needs `own-key`.
+- **`EventsPolicy` has 423 characters left** of 6,144 with the longest names.
+- Secrets, vector buckets, user pools and step functions are part 2, in the [backlog](backlog.md#b51-encryption-keys-what-is-left).
