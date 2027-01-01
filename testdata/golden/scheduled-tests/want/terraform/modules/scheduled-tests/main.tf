@@ -242,6 +242,8 @@ resource "aws_scheduler_schedule" "this" {
 # It counts the runs that passed, and not those that failed: so it is over with the first that does, and it
 # does not take for good what never ran. Without any run it has no number, and says INSUFFICIENT_DATA. That
 # sends too. To take it for a failure would send a false alarm before the first run in each new environment.
+# In such an environment there are soon a few runs, but too few to tell. They count as fine, or the first one
+# that fails would set it off by itself. Later the time that it looks at always has enough.
 resource "aws_cloudwatch_metric_alarm" "failures" {
   alarm_name = var.failures_alarm_name
   alarm_description = join(" ", [
@@ -258,8 +260,8 @@ resource "aws_cloudwatch_metric_alarm" "failures" {
 
   metric_query {
     id          = "passed"
-    label       = "Runs that passed"
-    expression  = "runs - failures"
+    label       = "Runs that passed, or 1 if there were fewer than ${var.alarm.failures_in_a_row} runs"
+    expression  = "IF(runs < ${var.alarm.failures_in_a_row}, 1, runs - failures)"
     return_data = true
   }
 

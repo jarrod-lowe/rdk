@@ -110,7 +110,11 @@ For each definition in each environment:
 
 ### The alarm
 
-It counts the runs that passed: `Invocations` without `Errors`. It goes off when there was not one in this time:
+It counts the runs that passed: `Invocations` without `Errors`. Fewer runs than `failures_in_a_row` are too few to tell, and count as one that passed:
+
+> `IF(runs < failures_in_a_row, 1, runs - failures)`
+
+It goes off when that is 0 in this time, which always has enough runs once the tests have run for so long:
 
 > `failures_in_a_row` × the time between runs + the function's limit + 2 minutes
 
@@ -123,8 +127,12 @@ For the default policy that is 14 minutes in `prod`, and 2 hours and 4 minutes e
 | A run passes again | Is over |
 | The tests don't run at all | Says `INSUFFICIENT_DATA`, and that sends too |
 | A new environment, before the first run | Says `INSUFFICIENT_DATA`, as every new alarm does, and sends nothing |
+| A new environment, with fewer runs than the policy's number | Says OK, also if they failed |
 
 - **Missing numbers are not taken for a failure.** That would send a false alarm in each new environment.
+- **[AWS's documentation of `IF`](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/using-metric-math.html)** allows a comparison with a number, a number if it is true and a series if it is false. Where the condition has no value, its
+  tables show none in the result. It does not say outright that a comparison has no value where the series has none.
+- **If failing tests stop running,** too few runs are left in that time at some point. So a message that says OK can come before the one that says `INSUFFICIENT_DATA`.
 - **AWS can't look back more than a day** in one such alarm, so `rdk apply` refuses a policy that would need it (`scheduled-tests-window`).
 - **`policy/alarms` can make it silent,** as the others.
 
@@ -163,10 +171,10 @@ Nothing is charged for the schedule, as the first 14 million starts in a month a
 ## What the live test has to show
 
 1. The first deployment works at the first try, and the first run comes at once.
-2. Whether the first run passes, though the roles and the API are new. If it fails, the alarm goes off until a run passes, as there is no good run in its time yet.
+2. Whether the first run passes, though the roles and the API are new. If it fails, the alarm stays quiet.
 3. Whether Lambda says which function it asks for when it takes the role.
 4. A failure that lasts sets the alarm off after two runs, and a good run ends it. One failure alone sends nothing.
-5. How long after the runs stop the alarm says `INSUFFICIENT_DATA`, and that the message arrives.
+5. That the alarm says `INSUFFICIENT_DATA` after the runs stop, and not OK for good, which AWS's documentation leaves open. How long that takes, and that the message arrives.
 6. A definition with a login, beside `deploy-tests` with the same one.
 7. What a run takes and costs, and that the log has no secret.
 8. The real deploy roles can make, change and delete all of it, and a plan role reads it.

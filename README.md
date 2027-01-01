@@ -2608,7 +2608,7 @@ What differs:
 - **A function in AWS runs them, and not the pipeline.** They stop no deployment. Their output is in the function's log for 30 days.
 - **They run every 5 minutes in production and every hour elsewhere.** With a test login it is every hour everywhere, as each login costs money.
 - **The alarm goes off when two runs in a row fail,** and is over when a run passes. If the tests don't run at all, you get a message that says `INSUFFICIENT_DATA`. It can come some time after they stopped.
-- **The first run in a new environment** can set the alarm off by itself, if it fails because a permission or a route is too new. It is over with the next run that passes.
+- **In a new environment the alarm waits** until there were as many runs as it takes to go off. So the first run may fail, as when a permission or a route is too new, and sends nothing.
 - **A test that writes needs more care here.** rdk writes it switched off, and never runs it in production. If you switch it on, make it clear up after itself, as it runs all the time.
 - **Nothing waits for new permissions.** If AWS refuses a request, the test fails at once.
 - **A run has two minutes,** or eight with a test login. All tests of a definition share them.

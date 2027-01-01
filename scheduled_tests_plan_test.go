@@ -135,7 +135,7 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "the alarm does not go off when no run passed"
   }
   assert {
-    condition     = { for q in aws_cloudwatch_metric_alarm.failures.metric_query : q.id => try("${one(q.metric).namespace} ${one(q.metric).metric_name} ${one(q.metric).stat} ${one(q.metric).period} ${one(q.metric).dimensions.FunctionName}", "${q.expression} ${q.return_data}") } == { passed = "runs - failures true", runs = "AWS/Lambda Invocations Sum 7440 demo-dev-health", failures = "AWS/Lambda Errors Sum 7440 demo-dev-health" }
+    condition     = { for q in aws_cloudwatch_metric_alarm.failures.metric_query : q.id => try("${one(q.metric).namespace} ${one(q.metric).metric_name} ${one(q.metric).stat} ${one(q.metric).period} ${one(q.metric).dimensions.FunctionName}", "${q.expression} ${q.return_data}") } == { passed = "IF(runs < 2, 1, runs - failures) true", runs = "AWS/Lambda Invocations Sum 7440 demo-dev-health", failures = "AWS/Lambda Errors Sum 7440 demo-dev-health" }
     error_message = "the alarm counts something else, or for another time than two runs of an hour, one of two minutes and two more"
   }
   assert {
@@ -171,12 +171,19 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "a description that AWS takes nothing of is not replaced"
   }
   assert {
-    condition     = alltrue([for q in aws_cloudwatch_metric_alarm.failures.metric_query : try(one(q.metric).period, 1500) == 1500]) && strcontains(aws_cloudwatch_metric_alarm.failures.alarm_description, "one failure:")
+    condition     = alltrue([for q in aws_cloudwatch_metric_alarm.failures.metric_query : try(one(q.metric).period, 1500) == 1500]) && one([for q in aws_cloudwatch_metric_alarm.failures.metric_query : q.expression if q.id == "passed"]) == "IF(runs < 1, 1, runs - failures)" && strcontains(aws_cloudwatch_metric_alarm.failures.alarm_description, "one failure:")
     error_message = "the alarm looks back for another time than 15, 8 and 2 minutes"
   }
   assert {
     condition     = !aws_cloudwatch_metric_alarm.failures.actions_enabled && alltrue([for a in [aws_cloudwatch_metric_alarm.failures.alarm_actions, aws_cloudwatch_metric_alarm.failures.ok_actions, aws_cloudwatch_metric_alarm.failures.insufficient_data_actions] : length(coalesce(a, [])) == 0])
     error_message = "the alarm sends"
+  }
+`),
+	"patient.tftest.hcl": scheduledTest(`
+    alarm = { failures_in_a_row = 3 }`, `
+  assert {
+    condition     = one([for q in aws_cloudwatch_metric_alarm.failures.metric_query : "${q.expression} ${q.label}" if q.id == "passed"]) == "IF(runs < 3, 1, runs - failures) Runs that passed, or 1 if there were fewer than 3 runs"
+    error_message = "two failures, which are all the runs of a new environment, would set the alarm off"
   }
 `),
 	"toofar.tftest.hcl": scheduledTest(`
@@ -406,7 +413,7 @@ func checkNewTests(t *testing.T, fake *fakeTests) {
 		stat := query["MetricStat"].(jsonMap)
 		queries[query["Id"].(string)] = stat["Metric"].(jsonMap)["MetricName"]
 	}
-	if diff := cmp.Diff(map[string]any{"passed": "runs - failures", "runs": "Invocations", "failures": "Errors"}, queries); diff != "" {
+	if diff := cmp.Diff(map[string]any{"passed": "IF(runs < 2, 1, runs - failures)", "runs": "Invocations", "failures": "Errors"}, queries); diff != "" {
 		t.Errorf("the alarm counts something else: %s", diff)
 	}
 	if topics, _ := alarm["InsufficientDataActions"].([]any); len(topics) != 1 || alarm["TreatMissingData"] != "missing" {

@@ -4211,6 +4211,7 @@ connections:
 - **How often, and when it is worth a message, are in a policy** (the user's), `policy/scheduled-tests`. The default policy has every 5 minutes in `prod` and every hour elsewhere, and every hour everywhere for tests that log in, as each login costs
   money. Two failures in a row set the alarm off.
 - **The alarm counts runs that passed, and not failures.** So a single failure between good runs is quiet, and it is over with the first good run.
+- **Fewer runs than that count as fine,** as in a new environment: `IF(runs < 2, 1, runs - failures)`. One failure never sets it off when the policy says two (the user's: "after N failures in a row").
 - **Runs that stop are reported.** The alarm then says `INSUFFICIENT_DATA`, and sends that too. To take missing numbers for a failure would send a false alarm in each new environment.
 - **Nothing is tried again:** not by Lambda, not for long by the schedule, and not by the tests when AWS refuses a request. The next run is soon.
 - **A schedule by a rate,** unlike `kind: schedule` (DD-70), so that AWS starts the first run at once. Nobody cares at which minute they run.
@@ -4223,8 +4224,9 @@ A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 **Residual risk / still open.**
 
 - **It has not been in AWS yet.** The design lists what its live test has to show.
-- **The first run in a new environment can set the alarm off by itself,** if it fails as a permission or a route is too new. There is no good run in the alarm's time yet, so one failure is enough.
-- **Runs that stop are reported late,** as AWS looks again at older numbers for a while.
+- **AWS's documentation does not say outright that `runs < 2` has no value where `runs` has none.** It says that `IF` is worked out for each time in the series, and has no value where its condition has none. If that were wrong, runs that
+  stop would look fine, so the live test has to show it.
+- **Runs that stop are reported late,** as AWS looks again at older numbers for a while. If they were failing, a message that says OK can come first, when too few runs are left in the alarm's time.
 - **They run in AWS,** in the same account and Region. What breaks between there and a person's computer is not seen.
 - **AWS does not document that Lambda says for which function it asks for a role.** So the role's trust has that condition only where AWS says it.
 - **A test that writes leaves things behind with each run,** unless it clears up. The first one is skipped until somebody switches it on, and its comment says so.
