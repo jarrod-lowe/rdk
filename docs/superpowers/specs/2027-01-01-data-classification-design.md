@@ -1,6 +1,6 @@
 # Data classifications
 
-**Status:** approved on 1 January 2027 (DD-78), and built, in three parts (see [How it is built](#how-it-is-built)). Nothing here was tried in AWS yet. It covers what jmail-core calls R32. The numbers
+**Status:** approved on 1 January 2027 (DD-78), and built, in three parts (see [How it is built](#how-it-is-built)). Parts 1 and 3 were tested in AWS that day, and part 2 changes nothing there. It covers what jmail-core calls R32. The numbers
 that start with B are entries of `docs/backlog.md`, some of which are still in open pull requests.
 
 A project names its data classifications, and gives one to everything that handles data. `rdk apply` then reports data that would go to a

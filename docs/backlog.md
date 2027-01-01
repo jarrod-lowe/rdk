@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B57**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B58**.
 
 ## B1: Requiring account-local buckets by policy
 
@@ -269,22 +269,6 @@ Policies that several repositories share are built (DD-79). What is left:
 
 - The weekly run cannot look for newer versions of a private source: it only warns.
 - Sources on other git hosts.
-
-## B15: Where alarms go, as a matter of policy
-
-**Why.** An organisation usually has one place that alarms should go to. If each repository says where for itself, a new one can
-get it wrong or leave it out, and a change of place means a change in all of them.
-
-**What it does.** A policy says where alarms go. An organisation sets it once, and every repository that takes its policies follows.
-
-**What it touches.** `alarm_topic` in the deployment file (DD-58), which each repository has to set for itself: rdk makes no topic to fall back on, and `rdk apply` stops
-without one if something has alarms that send. A place from a policy would do instead. Several repositories can share such a policy now (DD-79).
-
-**Open questions.**
-
-- Whether a repository may choose another place, or only the organisation may.
-- How a policy names the place. It can differ by account and by type of environment, and its address holds an account's number, which
-  policies do not have today.
 
 ## B16: In-prod testing: tests that run all the time
 
@@ -608,7 +592,7 @@ An `http-api` can have a name (DD-69). Not done:
 
 Alarms (DD-47, DD-58, DD-65) are for queues, functions, APIs, CDNs, schedules, live updates and the events of tables, and for what functions log. Not done:
 
-- **Different places** for urgent and other alarms. An alarm could name where it goes.
+- **Different places** for urgent and other alarms. An alarm could name one of the `places` of a `policy/alarms` (DD-85), with `place_policy`.
 - **Reminders** while an alarm stays on. AWS sends one message when it goes off, and nothing until it is over.
 - **Default alarms for later kinds**: tests in production, and canary deployments.
 - **A generated Go function that writes the line** which an alarm of the user's own looks for. rdk cannot check that the code logs it.
@@ -942,7 +926,7 @@ be the answer to rules that no definition may break (DD-7's mandates), which [ac
 - **Production without reviewers** in the deployment file.
 
 **What it touches.** Every kind and check, which would say what counts as a bypass, so that a new one cannot be forgotten. A policy that names the place, as in
-[where alarms go](#b15-where-alarms-go-as-a-matter-of-policy). An organisation can set the place once and share that
+`places` of a `policy/alarms` (DD-85). An organisation can set the place once and share that
 policy with its repositories (DD-79). The deploy roles, which have no permission for such a place today. It is probably in another account.
 Exceptions for where data may be (R32 of jmail-core's requirements), once rdk has them.
 
@@ -1057,7 +1041,7 @@ data goes. The code that rdk makes for a function, for levels and sampling. The 
 - Whether [the schema for traces](#b12-a-schema-for-traces-across-a-repository) belongs to the same place. It says which fields there may be, and this says how they are kept.
 - What to do for logs that rdk cannot set, such as those of raw Terraform.
 
-## B55: A second permissions boundary
+## B57: A second permissions boundary
 
 **Why.** Every role that rdk's modules make has the same permissions boundary (DD-22), and a role can have only one. So the boundary cannot be divided over several policies, as the deploy roles' permissions were (DD-81). It
 has 5,153 of IAM's 6,144 characters, so 991 are left. What a project asks for with `access` (DD-23) uses the same room, so each kind that needs more there leaves less for projects. Encryption keys of the project's own

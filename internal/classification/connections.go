@@ -40,6 +40,11 @@ func (e end) String() string {
 // part is one way in which data goes: from the sender to the receiver.
 type part struct{ from, to end }
 
+// isBack is whether the other part is the same pair, the other way round.
+func (p part) isBack(other part) bool {
+	return p.from.name == other.to.name && p.to.name == other.from.name
+}
+
 // flow is one connection, or one call of an API, with the data that it carries.
 type flow struct {
 	file     string
@@ -79,11 +84,11 @@ func (f statementFields) write(class string, lowered []string, reason bool) stri
 // Connections compares the two ends of each connection and of each call of an API, and looks at what everyone gets
 // (DD-78). graph is what the connections of defs come to. Like Resolve it returns mistakes and findings.
 func (t Table) Connections(defs []parse.Definition, graph connect.Graph) []diag.Diagnostic {
+	// The name of the config is the project's, which one of its definitions can have too.
+	defs = slices.DeleteFunc(slices.Clone(defs), func(d parse.Definition) bool { return d.Kind == "config" })
 	c := checker{Table: t, defs: map[string]parse.Definition{}}
 	for _, d := range defs {
-		if d.Kind != "config" {
-			c.defs[d.Name] = d
-		}
+		c.defs[d.Name] = d
 	}
 	if !t.Any() {
 		for _, s := range Statements(defs) {
@@ -285,11 +290,12 @@ func (c *checker) check(f flow) {
 	if f.stated != nil && !c.statement(f) {
 		return
 	}
-	for _, p := range f.parts {
-		c.compare(f, p)
-		if f.stated == nil && (p.from.class == "" || p.to.class == "") {
-			break // the other way has the same message
+	for i, p := range f.parts {
+		unclassified := f.stated == nil && (p.from.class == "" || p.to.class == "")
+		if unclassified && slices.ContainsFunc(f.parts[:i], p.isBack) {
+			continue // the first way has the same message
 		}
+		c.compare(f, p)
 	}
 	if f.open {
 		c.openCall(f)

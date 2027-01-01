@@ -220,6 +220,7 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
 	all = append(all, checkTokens(defs)...)
 	all = append(all, checkAlarms(defs, given, environments(defs))...)
+	deps = giveAlarmTopics(defs, given, deps)
 	all = append(all, checkAlarmTopics(defs, given, deps)...)
 	all = append(all, checkCDNs(defs)...)
 	all = append(all, checkDashboards(defs)...)

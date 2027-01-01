@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
@@ -66,6 +68,38 @@ func checkAlarms(defs []parse.Definition, given settings.Table, envs []naming.En
 	return ds
 }
 
+// giveAlarmTopics is the deployments with the topic of each environment whose alarms go to a place that a
+// policy names (DD-85). An alarm_topic in the deployment file comes before any policy. It does not matter
+// whether the project has alarms yet, so that the first one changes nothing in the bootstrap.
+func giveAlarmTopics(defs []parse.Definition, given settings.Table, deps []deployment.Deployment) []deployment.Deployment {
+	types := environmentTypes(defs)
+	deps = slices.Clone(deps)
+	for i := range deps {
+		deps[i].Environments = maps.Clone(deps[i].Environments)
+		for name, e := range deps[i].Environments {
+			places := given.AlarmPlaces(types[name])
+			if e.AlarmTopic != "" || len(places) == 0 || places[0].Topic == "" || !given.AlarmsSend(types[name]) {
+				continue
+			}
+			account := cmp.Or(places[0].Account, e.Account)
+			e.AlarmTopic = fmt.Sprintf("arn:%s:sns:%s:%s:%s", pipeline.Partition(e.Region), e.Region, account, places[0].Topic)
+			deps[i].Environments[name] = e
+		}
+	}
+	return deps
+}
+
+// environmentTypes is the type of each environment, by its name.
+func environmentTypes(defs []parse.Definition) map[string]string {
+	types := map[string]string{}
+	for _, d := range defs {
+		if d.Kind == "environment" {
+			types[d.Name] = environment.FromAttrs(d.Attrs).Type
+		}
+	}
+	return types
+}
+
 // checkAlarmTopics reports each environment whose alarms send messages, and that has no topic to
 // send them to (DD-58). rdk makes none, so nobody would be told, and nothing would say so.
 func checkAlarmTopics(defs []parse.Definition, given settings.Table, deps []deployment.Deployment) []diag.Diagnostic {
@@ -83,12 +117,7 @@ func checkAlarmTopics(defs []parse.Definition, given settings.Table, deps []depl
 			}
 		}
 	}
-	types := map[string]string{}
-	for _, d := range defs {
-		if d.Kind == "environment" {
-			types[d.Name] = environment.FromAttrs(d.Attrs).Type
-		}
-	}
+	types := environmentTypes(defs)
 	var ds []diag.Diagnostic
 	for _, dep := range deps {
 		for _, name := range slices.Sorted(maps.Keys(dep.Environments)) {
@@ -96,12 +125,15 @@ func checkAlarmTopics(defs []parse.Definition, given settings.Table, deps []depl
 			if sends, _ := send.In[name].Value.(bool); !sends || e.AlarmTopic != "" {
 				continue
 			}
+			if len(given.AlarmPlaces(types[name])) > 0 {
+				continue // the place that a default names is not there, and the settings say so
+			}
 			ds = append(ds, diag.Diagnostic{
 				Code:    diag.CodeDeploymentAlarmTopicMissing,
 				File:    e.File,
 				Field:   "environments." + name + ".alarm_topic",
-				Summary: fmt.Sprintf("the environment %q has alarms, such as those of %q, and no alarm_topic, so nobody would get them", name, with),
-				Hint: fmt.Sprintf("add alarm_topic, the ARN of an SNS topic in %s, to environments.%s in this deployment file (\"Get the alarms\" in rdk's README says how to make one); or, if nobody is to get them, have a kind: policy/alarms with send: { default: true, %s: false }, which holds for every environment of the type %s",
+				Summary: fmt.Sprintf("the environment %q has alarms, such as those of %q, and no topic to send them to, so nobody would get them", name, with),
+				Hint: fmt.Sprintf("add alarm_topic, the ARN of an SNS topic in %s, to environments.%s in this deployment file (\"Get the alarms\" in rdk's README says how to make one); or name a place for the alarms of many environments in a kind: policy/alarms, with places: { on-call: { topic: { default: on-call } } } and defaults: { place: { default: on-call } }; or, if nobody is to get them, have a kind: policy/alarms with send: { default: true, %s: false }, which holds for every environment of the type %s",
 					e.Region, name, types[name], types[name]),
 			})
 		}

@@ -125,6 +125,7 @@ func TestTheEndsOfAConnection(t *testing.T) {
 		return map[string]string{"api": as("lambda", api, to("store", entry)), "store": as(target, class)}
 	}
 	read, write, both := "profile: read-only", "profile: write-only", "profile: read-write"
+	named := map[string]string{"rdk/config.yaml": "kind: config\nname: api\n"}
 	refused, kept := []string{"not-allowed error" + at + "store[0]"}, []string{"upgraded warning" + at + "store[0]"}
 	checkData(t, map[string]dataCase{
 		"the same, read":          {pair("protected", "s3-bucket", "protected", read), nil, nil, nil},
@@ -150,7 +151,9 @@ func TestTheEndsOfAConnection(t *testing.T) {
 		"stated, that it belongs": {pair("internal", "s3-bucket", "protected", write+", "+states+"protected"), nil, nil, nil},
 		"stated, and too high": {pair("protected", "queue", "public", states+"internal"+from+"protected"+because), nil, refused,
 			[]string{"says that it is internal, which cannot become public"}},
-		"both ends lowered": {pair("protected", "s3-bucket", "health", both+", "+states+"public"+from+"[protected, health]"+because), nil, refused, nil},
+		"both ends lowered":       {pair("protected", "s3-bucket", "health", both+", "+states+"public"+from+"[protected, health]"+because), nil, refused, nil},
+		"named after the project": {pair("protected", "s3-bucket", "internal", write+", "+states+"internal"+from+"protected"+because), named, nil, nil},
+		"named so, and an error":  {pair("protected", "s3-bucket", "internal", write), named, refused, nil},
 		"one entry of several": {map[string]string{"store": as("s3-bucket", "protected"),
 			"api": as("lambda", "internal", to("store", read+", folder: names, "+states+"internal"+from+"protected"+because, read+", folder: mail"))},
 			nil, []string{"not-allowed error" + at + "store[1]"}, nil},
@@ -383,11 +386,16 @@ func TestALoginForTests(t *testing.T) {
 	delete(noAPI.definitions, "core")
 	delete(noAPI.definitions, "mail")
 	delete(noAPI.definitions, "me")
+	twoAPIs := project("internal", "") // the first of them has no classification, and what is said of it is ignored
+	twoAPIs.definitions["area"] = as("live-updates", "", "user_pool: people\nscope: api\nfunction: may-listen\nchannels: { changes: { description: d, values: [account], message: { type: Changes } } }\n")
+	twoAPIs.definitions["may-listen"] = as("lambda", "protected")
+	twoAPIs.files["rdk/levels.yaml"] = "kind: policy/data-classification\nname: levels\ndescription: d\nfindings_by_kind: { live-updates: { not_classified: ignore, not_allowed: ignore }, browser-tests: { not_allowed: ignore }, http-api: { not_allowed: error } }\n"
 	checkData(t, map[string]dataCase{
 		"the page shows what the API says": with(project("internal", ""), []string{"not-allowed " + at}, `from "core" (core.yaml, protected) to "seen" (seen.yaml, internal)`),
 		"the tests are prepared for it":    with(project("protected", ""), nil),
 		"stated":                           with(project("internal", ", "+states+"internal"+from+"protected"+because), nil),
 		"no API takes the login":           with(noAPI, nil),
+		"one of two is not classified":     with(twoAPIs, []string{"not-allowed " + at}, `from "core" (core.yaml, protected) to "seen"`),
 	})
 }
 

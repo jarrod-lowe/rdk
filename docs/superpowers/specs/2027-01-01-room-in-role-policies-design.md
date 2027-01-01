@@ -1,6 +1,6 @@
 # Room in the deploy roles' policies
 
-**Status:** approved on 1 January 2027, and built (DD-81). It has not been tried in AWS. It follows on from DD-22, which made the first three managed policies of the apply role.
+**Status:** approved on 1 January 2027, and built and tried in AWS the same day (DD-81). It follows on from DD-22, which made the first three managed policies of the apply role.
 
 The apply role's policies were almost full, so the next kind might not have fitted. Statements move between policies, and two policies are new. What the roles may do stays the same.
 
@@ -55,11 +55,20 @@ These are the characters that IAM counts, at the longest names and with no domai
 
 `RolesVersion` stays at 40, as roles from the older template can deploy the same Terraform. Each plan and apply warns until an administrator has run `bootstrap.sh` again.
 
-CloudFormation changes the policies that are there before it attaches the new ones to the apply role. So for a moment during the update that role may be refused some reading, and no deployment should be
-running then.
+CloudFormation changes the policies that are there before it changes the roles. So for a moment during the update both roles are refused some things, and nothing should be deploying or planning then.
+
+## Tried in AWS
+
+On 1 January 2027, a roles stack from the older template was made in an account for tests, updated to the new one and deleted. IAM's simulator was asked about 29 cases for both roles: what they may do, and what they may not.
+
+- **Before and after the update,** all 82 answers were as they should be, three times in a row.
+- **During it,** one round of four had five wrong answers. Four were the apply role's: two about alarms and two about changing an API. One was the plan role's, about a vector bucket. All were refusals, and nothing was allowed that should not be.
+- **How long it lasts:** CloudFormation's events put the change of the policies and that of the roles at most 19 seconds apart. A round of questions took about half a minute, so the test does not say it more exactly.
+
+It was the simulator that answered. No deployment ran with these roles, and the trust in GitHub was not part of it.
 
 ## Not chosen
 
-- **Another split of the boundary.** A role can have only one, so it cannot be divided this way. A second boundary, for roles that are not a function's, is [B55](../../backlog.md#b55-a-second-permissions-boundary) in the backlog.
+- **Another split of the boundary.** A role can have only one, so it cannot be divided this way. A second boundary, for roles that are not a function's, is [B57](../../backlog.md#b57-a-second-permissions-boundary) in the backlog.
 - **A managed policy for each service.** AWS lets a role have 20 managed policies, and 25 at most if it is asked (IAM's quotas page, 1 January 2027). The apply role has 6 now, and 7 when definitions ask for permissions.
 - **Shorter names and statements.** They would gain little, and be harder to read.
