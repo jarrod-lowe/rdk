@@ -212,6 +212,12 @@ func classifications(dir string, d parse.Definition, classes classification.Tabl
 			by = settings.And(users)
 		}
 		rules, attrs := "", []diag.Attr{diag.Str("classification", c.Name), diag.Str("description", c.Description), diag.Str("resources", strings.Join(users, " "))}
+		if c.Regions.Listed() {
+			rules += "Only in " + c.Regions.String() + ". "
+		} else {
+			rules += "May be anywhere. "
+		}
+		attrs = append(attrs, diag.Str(policy.RegionsField, string(c.Regions)))
 		if len(c.CanBecome) > 0 {
 			rules += "Can become " + settings.And(c.CanBecome) + ". "
 			attrs = append(attrs, diag.Str(policy.CanBecomeField, strings.Join(c.CanBecome, " ")))
@@ -220,6 +226,18 @@ func classifications(dir string, d parse.Definition, classes classification.Tabl
 			rules += "May be public. "
 			attrs = append(attrs, diag.Str(policy.MayBePublicField, "true"))
 		}
+		if c.Encryption != "" {
+			rules += "Encrypted with " + c.Encryption + ". "
+			attrs = append(attrs, diag.Str(policy.EncryptionField, c.Encryption))
+		}
+		if c.MinimumTLS != "" {
+			rules += "TLS " + c.MinimumTLS + " or newer. "
+			attrs = append(attrs, diag.Str(policy.MinimumTLSField, c.MinimumTLS))
+		}
+		if c.MaximumLogDays > 0 {
+			rules += fmt.Sprintf("Logs for at most %s. ", c.LogDays())
+			attrs = append(attrs, diag.Int(policy.MaximumLogsField, c.MaximumLogDays))
+		}
 		say(fmt.Sprintf("%s: %s. %sUsed by %s", c.Name, strings.TrimSuffix(cell(settings.Value{Value: c.Description}), "."), rules, by), "", c.Shared, c.File, attrs...)
 	}
 	level := func(l classification.Level, end string, more ...diag.Attr) {
@@ -227,6 +245,10 @@ func classifications(dir string, d parse.Definition, classes classification.Tabl
 		switch {
 		case l.Resource != "":
 			about, attrs = l.Resource, append(attrs, diag.Str("resource", l.Resource), diag.Str("reason", l.Reason))
+			if l.Accepted != "" {
+				about += ", for " + l.Accepted.String()
+				attrs = append(attrs, diag.Str(policy.ExceptionRegions, string(l.Accepted)))
+			}
 		case l.Kind != "":
 			about, attrs = "the kind "+l.Kind, append(attrs, diag.Str("kind", l.Kind))
 		}

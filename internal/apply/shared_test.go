@@ -137,7 +137,7 @@ func classifiedFiles(shared, bucket string, more map[string]string) map[string]s
 
 const (
 	classesYAML = "kind: policy/data-classification\nname: classes\ndescription: d\n"
-	mail        = "classifications: { protected: { description: Mail } }\n"
+	mail        = "classifications: { protected: { description: Mail, regions: anywhere } }\n"
 )
 
 func TestApplyWithSharedClassifications(t *testing.T) {
@@ -150,7 +150,7 @@ func TestApplyWithSharedClassifications(t *testing.T) {
 	}
 	readme := string(m.Files()["rdk-managed/README.md"])
 	for _, want := range []string{
-		"- `protected`: Mail (shared, from `rdk-fetched/house-rules/classes.yaml`)\n",
+		"- `protected`: Mail (shared, from `rdk-fetched/house-rules/classes.yaml`) (anywhere)\n",
 		"- For cdn, `not_classified` is only a warning (shared, from `rdk-fetched/house-rules/classes.yaml`)\n",
 		"  - Policy `house-rules/classes` (`rdk-fetched/house-rules/classes.yaml`)\n",
 	} {

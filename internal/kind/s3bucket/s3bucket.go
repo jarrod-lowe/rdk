@@ -390,3 +390,8 @@ const (
 	shortestARNPrefix = "arn:aws:s3:::"
 	longestARNPrefix  = "arn:aws-us-gov:s3:::"
 )
+
+// DataHandled says that the files are in the environment's Region. The bucket's policy refuses a call without TLS.
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+}

@@ -426,3 +426,16 @@ func (Kind) CheckSettings(attrs map[string]any, in []schema.Settings) []schema.F
 	}
 	return out
 }
+
+// logDays is as in the module. A test over the registry compares them.
+const logDays = 30
+
+// DataHandled says that jobs run in the environment's Region. An express step function has a log of its errors, which
+// nobody can choose the time of. AWS's history of a standard job, which is there for 90 days, is no log.
+func (Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
+	out := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12}
+	if isExpress(attrs) {
+		out.Logs = []schema.DataLog{{Name: "the log of its errors", Days: logDays}}
+	}
+	return out
+}

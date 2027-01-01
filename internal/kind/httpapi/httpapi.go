@@ -590,3 +590,13 @@ func openLimit(scheme int, attrs map[string]any, field string, otherwise int) st
 	}
 	return fmt.Sprintf("%s (%d if nothing sets it)", field, otherwise)
 }
+
+// DataHandled says that the API is in the environment's Region. It takes TLS 1.2, with a domain name of its own too,
+// and AWS has no newer policy for an HTTP API: https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-ciphers.html
+func (Kind) DataHandled(_ map[string]any, in schema.DataIn) schema.DataHandled {
+	const setting = "log_retention_days"
+	days, _ := in.Get(setting)
+	kept, _ := days.(int)
+	return schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12,
+		Logs: []schema.DataLog{{Name: "the log of requests", Days: kept, Field: setting}}}
+}

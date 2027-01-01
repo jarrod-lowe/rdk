@@ -18,10 +18,10 @@ import (
 // theClassificationsWork applies what the README has of data classifications, with the one definition that it only names.
 func theClassificationsWork(t *testing.T, readme string, files map[string]string) {
 	t.Helper()
-	if len(files) != 12 {
-		t.Fatalf("found %d files, want 12: the README's examples of classifications are not where this test looks", len(files))
+	if len(files) != 14 {
+		t.Fatalf("found %d files, want 14: the README's examples of classifications are not where this test looks", len(files))
 	}
-	for _, f := range []string{"our-data.yaml", "diary.yaml", "our-levels.yaml", "count-words.yaml"} {
+	for _, f := range []string{"our-data.yaml", "diary.yaml", "our-levels.yaml", "our-exceptions.yaml", "count-words.yaml"} {
 		if files["rdk/"+f] == "" || !strings.Contains(readme, "`"+f+"`") {
 			t.Errorf("the README has no example that it says is %s", f)
 		}
@@ -61,10 +61,11 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	}
 	classified := map[string]string{"rdk/config.yaml": "kind: config\nname: notes\n", "rdk/scratch.yaml": "kind: s3-bucket\nname: scratch\ndescription: d\n"}
 	for name, text := range map[string]string{ // what the README's examples of classifications go to and are in, by its words
-		"counts": "s3-bucket\nname: counts\ndescription: d\ndata_classification: internal\n",
-		"apps":   "lambda\nname: apps\ndescription: d\ndata_classification: internal\n",
-		"redact": "lambda\nname: redact\ndescription: d\ndata_classification: protected\n",
-		"core":   "http-api\nname: core\ndescription: d\ndata_classification: internal\nopenapi: api/openapi.yaml\n",
+		"counts":   "s3-bucket\nname: counts\ndescription: d\ndata_classification: internal\n",
+		"apps":     "lambda\nname: apps\ndescription: d\ndata_classification: internal\n",
+		"redact":   "lambda\nname: redact\ndescription: d\ndata_classification: protected\n",
+		"reranker": "ai-model\nname: reranker\ndescription: d\ndata_classification: protected\nmodel: cohere.rerank-v3-5:0\nregion: us-west-2\n",
+		"core":     "http-api\nname: core\ndescription: d\ndata_classification: internal\nopenapi: api/openapi.yaml\n",
 	} {
 		classified["rdk/"+name+".yaml"] = "kind: " + text
 	}

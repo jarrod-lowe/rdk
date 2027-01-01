@@ -156,7 +156,7 @@ const classes = "kind: policy/data-classification\nname: classes\ndescription: d
 // A source can have only levels, whose classifications each project has of its own.
 func TestFetchClassifications(t *testing.T) {
 	for name, text := range map[string]string{
-		"classifications": classes + "classifications: { protected: { description: Mail } }\n",
+		"classifications": classes + "classifications: { protected: { description: Mail, regions: anywhere } }\n",
 		"only levels":     classes + "findings: { not_classified: warning }\n",
 	} {
 		m := repo(t, map[string]string{"rdk/config.yaml": configYAML, "rdk/house-rules.yaml": rulesYAML})

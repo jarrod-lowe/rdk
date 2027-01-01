@@ -3133,7 +3133,7 @@ Then run the deployment again.
 ## Classify your data
 
 You can say which sort of data each thing handles. rdk then sees to it that nothing is left out, and that data
-does not go where it may not be. **The goal is to stop people from leaking data by accident. It is not a
+does not go where it may not be: to the wrong thing, to everyone, or to the wrong part of the world. **The goal is to stop people from leaking data by accident. It is not a
 guarantee against a determined bad actor.** rdk believes what your definitions say. It does not look at the
 data, or at what your code does with it.
 
@@ -3146,19 +3146,33 @@ description: The data that this project handles
 classifications:
   public:
     description: Anyone may see it
+    regions: anywhere
     may_be_public: true
     can_become: [internal]
   internal:
     description: IDs and counts that identify nobody
+    regions: anywhere
     can_become: [protected]
   protected:
     description: Notes, addresses and logins
+    regions: [ap-southeast-2]
+    encryption: aws-key
+    minimum_tls: "1.2"
+    maximum_log_retention_days: 30
 ```
+
+- **`regions`** lists the AWS Regions where this data may be stored, processed and sent, or is `anywhere`. Each classification needs it.
 
 - **`can_become`** names the classifications that this data may be upgraded to. Upgrades follow on: here public data can
   become protected, through internal. Nothing here can become less than it is. Of two that
   cannot be compared, such as health and payment data, neither names the other.
-- **`may_be_public`** lets everyone have it, with no login. An upgrade cannot lead from data without it to data with it.
+- **`may_be_public`** lets everyone have it, with no login.
+- **`encryption`** is the least where it is kept. There is only `aws-key` so far, a key of AWS's, which everything that rdk makes has.
+- **`minimum_tls`** is the oldest version of TLS with which it may go anywhere. Write `"1.2"` or `"1.3"`, with the quotes.
+- **`maximum_log_retention_days`** is the longest that logs of what handles it are kept. `log_retention_days` of a function or an API may not be more.
+
+An upgrade may not loosen any of these. So what internal data can become may not allow more Regions, older TLS or longer logs, or have no such
+rule where internal data has one.
 
 Then give one to each thing that handles data. It says what that thing is prepared to handle. In
 `diary.yaml`:
@@ -3260,6 +3274,54 @@ paths:
 **What everyone gets has to have `may_be_public: true`.** That is the classification of a `cdn`, and of what goes along a call with
 `x-rdk-auth: open`: what the call says, or else both the API's and the function's. Otherwise it is an error, `open_to_everyone`.
 
+### Keep data in its Regions
+
+rdk looks at where each definition has its data, in each environment of each deployment file. If that is outside the `regions` of its
+classification, `rdk apply` refuses it, as `outside_regions`.
+
+| What | Where its data is |
+| --- | --- |
+| Nearly everything | In the environment's Region |
+| An `ai-model` | In its `region`. A cross-Region profile of AWS's, such as `au.…`, runs in several, and a `global.` one anywhere |
+| A `cdn` | All over the world, so its data needs a classification with `regions: anywhere` |
+| `deploy-tests` and `browser-tests` | On GitHub's machines, which can be anywhere, so the same |
+
+**Only AWS knows the Regions of a cross-Region profile,** so Terraform checks them, and not `rdk apply`. A model that is new fails in the
+deployment, after its own profile is made and before any function may use it. For a model that is there already, the plan says it.
+
+**A function is held to the Regions in AWS too.** If its classification lists some, its role is denied every call to AWS in any other. That
+also stops a mistake in your code, such as a client for the wrong Region. Two things are let through: the models that it connects to, which
+have the check above, and AWS's global services, such as IAM and CloudFront. It does not stop calls to the open internet. Nor does it stop an
+AWS service that sends data on by itself, if you set that up outside rdk.
+
+**TLS and logs** are checked in the same way:
+
+- `tls_too_old` is for what accepts a version older than `minimum_tls`. As far as AWS says, everything that rdk makes needs TLS 1.2, but for a `cdn`
+  with no domain name of its own, which accepts 1.0. AWS accepts 1.2 everywhere, so with `"1.3"` nearly everything is a finding.
+- `logs_kept_too_long` is for a log that is kept for longer than `maximum_log_retention_days`, whether the definition says so, a policy or rdk. The
+  log of what sends a table's events is always kept for 30 days. So is the log of an `express`
+  step function. Traces are too, and AWS keeps what each step of a `standard` job got for 90 days. Nobody checks those two.
+
+One definition can have an exception, with a reason. For `outside_regions` it lists the Regions that it accepts, and any other is still an
+error. Write `anywhere` for a `cdn` and for tests. In `our-exceptions.yaml`:
+
+```yaml
+kind: policy/data-classification
+name: our-exceptions
+description: What we looked at and accept
+exceptions:
+  - resource: reranker
+    finding: outside_regions
+    level: ignore
+    accepted_regions: [us-west-2]
+    reason: No model of this sort runs in Australia
+```
+
+For a function, the exception also lets its role call AWS in those Regions.
+
+rdk cannot check all of it. The generated README has the list: the login pages and the email of a user pool, what a function sends to the
+internet, and what your own Terraform and hooks do.
+
 ### Begin with a project that exists
 
 You need not classify everything at once. A policy can make a finding, such as `not_classified`, an `error`, a
@@ -3282,8 +3344,8 @@ exceptions:
 ```
 
 By itself, only `upgraded` is a warning, and the others are errors. For `not_allowed` and `upgraded`, which are between two
-things, the narrowest level of either counts, and the stricter of two for a kind. Only `not_classified` can have
-exceptions. One for another finding would be for each connection that somebody adds later, too: say on the connection
+things, the narrowest level of either counts, and the stricter of two for a kind. These two and `open_to_everyone` can have no
+exceptions. One would be for each connection that somebody adds later, too: say on the connection
 or the call which data goes there. Without a classification at one end, that is needed for each of its connections.
 
 An exception that is no longer needed is an error, so none is left behind. The generated README lists
@@ -3313,7 +3375,7 @@ The generated README and `rdk explain` say which are shared, and which shared le
 The first deployment after you add classifications changes the tags of everything, once, and the code
 of every function. Nothing is made again. The plan can show the policies and trust of a few roles as "known after
 apply", as it also does when a classification changes: those of a queue that gets events, of a table that sends some,
-of a schedule and of the numbers of CDNs. They name something whose tags change, and come out as they were.
+of a schedule and of the numbers of CDNs. They name something whose tags change, and come out as they were. Each function whose classification lists Regions gets one more policy in its role.
 
 ## Know when something goes wrong
 

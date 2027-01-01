@@ -223,3 +223,11 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 	}
 	return map[string]any{"policy_statements": statements, "values": values}, nil
 }
+
+// OnGitHub is where the data of tests is, in words: see schema.DataPlace.
+const OnGitHub = "goes to GitHub's machines, which can be anywhere"
+
+// DataHandled says that what the tests see is on GitHub's machines. They only call others, which say their own TLS.
+func (Kind) DataHandled(map[string]any, schema.DataIn) schema.DataHandled {
+	return schema.DataHandled{Places: []schema.DataPlace{{Worldwide: OnGitHub}}, OldestTLS: schema.TLSNoWayIn}
+}
