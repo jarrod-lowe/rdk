@@ -4221,3 +4221,34 @@ check the request, and the reply would have the account's number.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.
 - **A job that waits holds up the deletion of its step function,** and the deployment gives up after 5 minutes (measured). The README says to stop such jobs first.
 - Part 2 is [B53](backlog.md#b53-step-functions-steps-that-use-other-things-directly) in the backlog, and part 3 is [B54](backlog.md#b54-step-functions-events-and-others-who-start-a-job).
+
+---
+
+## DD-83 — Versions of functions
+
+**Decision (the user's, 2027-01-01).** Every `kind: lambda` has numbered versions in AWS, and a name, `live`, that points at the newest. All that calls a function calls `live`. No setting turns it on. The design is
+`docs/superpowers/specs/2027-01-01-function-versions-design.md`.
+
+- **Callers stay on the old version until the new one is complete.** AWS changes a function's settings and its code in two steps, and a call in between could meet one without the other.
+- **The output `function_arn` is the address of `live`,** so custom Terraform and the addresses published for other projects get it with no change of their own. `function_name` stays the bare name.
+- **A permission has the function and `live` apart.** The provider reads the function back without its alias, so the two in one would replace the permission in every deployment.
+- **An upgrade loses no access.** The new permission comes first, then the API's integration changes, and then the old permission goes. The roles of schedules, live updates and step functions may call both addresses.
+- **The steps of a step function have `:live` as fixed text,** so AWS still checks them in the plan. The role's policy uses the real alias, and the step function waits for it.
+- **A script deletes old versions,** as Terraform never does, and AWS has one limit on all code in an account and Region. `versions_kept` in a `policy/lambda` is how many stay, 10 if nothing says otherwise and at least 2. It is one number for all
+  functions, by type of environment.
+- **The script never deletes a version that an alias points at, and refuses anything that is not a plain number.** The same AWS command without a number deletes the whole function.
+- **The same script publishes before each plan.** If Terraform changes a function and stops before it publishes, it records the change as done, and would leave `live` on the old code for good.
+- **Alarms and dashboards count the whole function,** as before. The functions that rdk makes for itself have no versions.
+- **Going back is a commit.** The README has the command that points `live` at an older version in an emergency. The next deployment undoes that.
+- **No role changes,** and `RolesVersion` stays.
+
+**Not chosen.** A setting for each function, as nothing is gained without versions. Jobs of a step function that keep the code that they started with, as a job can run for a year and its version would be gone. Going back
+automatically, which belongs to canary deployments (B17).
+
+**Residual risk / still open.**
+
+- **It has not been tried in AWS yet.** Plan tests cover the order and the repair, against a server that answers as AWS does. The design lists what the live test has to show.
+- **AWS puts tags on a function, and not on its versions or aliases.** Its documentation does not say how it judges the tags that rdk's roles ask for. If it refuses, the roles have to change.
+- **AWS can take some seconds to act on a new permission,** so an API may refuse some requests during the first upgrade. The live test measures it.
+- **A project's own module that connects to a function has a gap of some seconds in the first upgrade.** The old permission goes before the new one is there. The other order would force itself on the module's own resources.
+- **If the first upgrade itself stops before a function's first version,** the next deployment may point `live` at `$LATEST`. The one after it puts that right.
