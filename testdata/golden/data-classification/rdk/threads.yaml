@@ -1,0 +1,10 @@
+kind: dynamodb-table
+name: threads
+description: Threads and messages
+data_classification: protected
+connections:
+  events:
+    - event: thread-changed
+      on: [changed]
+      reshape:
+        thread: ${new.PK}

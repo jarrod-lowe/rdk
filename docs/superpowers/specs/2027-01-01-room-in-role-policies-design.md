@@ -69,6 +69,6 @@ It was the simulator that answered. No deployment ran with these roles, and the 
 
 ## Not chosen
 
-- **Another split of the boundary.** A role can have only one, so it cannot be divided this way. A second boundary, for roles that are not a function's, is [B55](../../backlog.md#b55-a-second-permissions-boundary) in the backlog.
+- **Another split of the boundary.** A role can have only one, so it cannot be divided this way. A second boundary, for roles that are not a function's, is [B57](../../backlog.md#b57-a-second-permissions-boundary) in the backlog.
 - **A managed policy for each service.** AWS lets a role have 20 managed policies, and 25 at most if it is asked (IAM's quotas page, 1 January 2027). The apply role has 6 now, and 7 when definitions ask for permissions.
 - **Shorter names and statements.** They would gain little, and be harder to read.

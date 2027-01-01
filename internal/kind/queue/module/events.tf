@@ -37,6 +37,7 @@ resource "aws_iam_role" "delivery" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.delivery_trust[0].json
+  tags                 = local.classification_tag
 }
 
 data "aws_iam_policy_document" "delivery" {
@@ -62,7 +63,7 @@ resource "aws_sqs_queue" "undelivered" {
   name                      = var.event_names.undelivered
   message_retention_seconds = local.fourteen_days
   sqs_managed_sse_enabled   = true
-  tags                      = { Purpose = "Records of events that did not reach the queue ${var.name}", "rdk:deletable" = "true" }
+  tags                      = merge({ Purpose = "Records of events that did not reach the queue ${var.name}", "rdk:deletable" = "true" }, local.classification_tag)
 }
 
 # As the alarm for set-aside messages does, it stays as it is while SQS gives no numbers.
@@ -74,6 +75,7 @@ resource "aws_cloudwatch_metric_alarm" "undelivered" {
     "The records in ${var.event_names.undelivered} say why, and which events. The bus still has them until its retention ends.",
     "To send them again, see rdk-managed/README.md.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/SQS"
   metric_name = "ApproximateNumberOfMessagesVisible"
@@ -109,6 +111,7 @@ resource "aws_cloudwatch_metric_alarm" "unrecorded" {
     "So nothing says which events they were. The bus still has them until its retention ends.",
     "See that ${var.event_names.undelivered} and the role ${var.event_names.role} are as the last deployment made them.",
   ])
+  tags = local.no_data_tag
 
   metric_query {
     id          = "unrecorded"

@@ -45,6 +45,7 @@ func (Kind) Schema() schema.Kind {
 		Name:        "s3-bucket",
 		Description: "An S3 bucket with safe defaults: no public access, no plain HTTP, old versions kept for a while, and cheaper storage for larger files.",
 		Validate:    validate,
+		Data:        schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the physical bucket name from it, and it is the Terraform module label always.",
@@ -52,6 +53,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this bucket is for. It is also the bucket's Purpose tag, where a character that S3 does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Static assets for the public site"},
+			schema.DataClassificationField(),
 			{Name: accountLocalField, Type: schema.BoolType, Default: true,
 				Description: "Whether the bucket's name is reserved for this AWS account and region " +
 					"(S3's account regional namespace), so that no other account can ever take it. " +

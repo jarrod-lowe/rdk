@@ -24,7 +24,7 @@ type handler = lambdaruntime.Handler[
 
 func main() {
 	lambdalimits.TakeCredentials()
-	lambdaruntime.Start(func(ctx context.Context) (handler, error) {
+	lambdaruntime.Start({{with .Classification}}lambdaruntime.Classified({{printf "%q" .}}, {{end}}func(ctx context.Context) (handler, error) {
 		reader, err := limits.New[{{.In.Qualified}}]()
 		if err != nil {
 			return nil, fmt.Errorf("the function's limits: %w", err)
@@ -34,7 +34,7 @@ func main() {
 			return nil, err
 		}
 		return limited{reader, next}, nil
-	})
+	}){{if .Classification}}){{end}}
 }
 
 // limited finds out who the caller is before it calls the user's handler.

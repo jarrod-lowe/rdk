@@ -30,6 +30,9 @@ type Context struct {
 	GoRequires []GoRequire
 	// Connected is what the definition connects to, one for each entry, in the graph's order.
 	Connected []Connected
+	// Classification is that of the definition's data, or policy.Unclassified. It is empty in a project
+	// with no data classifications.
+	Classification string
 }
 
 // Connected is the other end of a connection, as the resolver checked it.

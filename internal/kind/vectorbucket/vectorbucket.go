@@ -42,6 +42,7 @@ func (Kind) Schema() schema.Kind {
 		Name: "vector-bucket",
 		Description: "An Amazon S3 Vectors bucket, for searches by meaning. Functions make, fill, search and delete the indexes in it, and a deployment never touches one. " +
 			"AWS refuses to delete the bucket while it has an index.",
+		Data: schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the bucket's name in AWS from it, and it is the Terraform module label always.",
@@ -49,6 +50,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this vector bucket is for. It is also the bucket's Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "Finds notes by their meaning"},
+			schema.DataClassificationField(),
 		},
 	}
 }

@@ -12,6 +12,7 @@ data "aws_caller_identity" "current" {}
 resource "aws_cloudwatch_log_group" "this" {
   name              = var.log_group_name
   retention_in_days = 30
+  tags              = local.classification_tag
 }
 
 data "aws_iam_policy_document" "assume_role" {
@@ -32,6 +33,7 @@ resource "aws_iam_role" "this" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  tags                 = local.classification_tag
 }
 
 # AWS has no resource for the numbers, so this is every number of the account. They are numbers only.
@@ -60,6 +62,7 @@ resource "aws_lambda_function" "this" {
   function_name = var.name
   description   = "Made by rdk: reads the numbers of CDNs for their alarms"
   role          = aws_iam_role.this.arn
+  tags          = local.classification_tag
 
   runtime       = "python3.15"
   architectures = ["arm64"]

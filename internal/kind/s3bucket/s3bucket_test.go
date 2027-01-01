@@ -225,7 +225,7 @@ func TestModuleFSHasExpectedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(got)
-	want := []string{"main.tf", "outputs.tf", "variables.tf"}
+	want := []string{"classification.tf", "main.tf", "outputs.tf", "variables.tf"}
 	if len(got) != len(want) {
 		t.Fatalf("module files = %v, want %v", got, want)
 	}

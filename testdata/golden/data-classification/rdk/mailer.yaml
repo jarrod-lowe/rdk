@@ -1,0 +1,7 @@
+kind: external-api
+name: mailer
+description: Sends letters
+data_classification: protected
+project: acme-mailer
+address: letters
+openapi: https://api.mailer.example/openapi.json

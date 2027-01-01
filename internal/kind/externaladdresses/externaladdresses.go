@@ -51,6 +51,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "The addresses that another project in the same AWS account publishes, for this project's functions and modules. A deployment reads those of its own environment's name. " +
 			"One that is not published yet is an empty text, and the deployment warns of it.",
 		Validate: validate,
+		Data:     schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name, which connections use. It is also the Terraform module label, and the start of each variable that a function gets: core gives CORE_API_URL.",

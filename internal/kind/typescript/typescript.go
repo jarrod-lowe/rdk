@@ -80,6 +80,7 @@ func (Kind) Schema() schema.Kind {
 			"The code of packages runs only in a container, with no network and nothing of the computer. " +
 			"rdk brings the tools and their settings, and writes a small app that works, once: it is yours from then on.",
 		Validate: validate,
+		Data:     schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true, MaxLen: 32,
 				Description: "The app's name, at most 32 characters; it is the directory typescript/<name>/, and that of the built files, .rdk/typescript/<name>/.",

@@ -9,10 +9,31 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
+	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
 )
+
+// theClassificationsWork applies what the README has of data classifications, with the one definition that it only names.
+func theClassificationsWork(t *testing.T, readme string, files map[string]string) {
+	t.Helper()
+	if len(files) != 5 {
+		t.Fatalf("found %d files, want 5: the README's examples of classifications are not where this test looks", len(files))
+	}
+	for _, f := range []string{"our-data.yaml", "diary.yaml", "our-levels.yaml"} {
+		if files["rdk/"+f] == "" || !strings.Contains(readme, "`"+f+"`") {
+			t.Errorf("the README has no example that it says is %s", f)
+		}
+	}
+	work := t.TempDir()
+	writeFiles(t, work, files)
+	for _, w := range applyNew(t, work).Warnings {
+		if w.Code != diag.CodeNoEnvironments {
+			t.Errorf("the README's classifications have a warning: %v", w)
+		}
+	}
+}
 
 // Someone new copies what the README shows. Its definitions together are a project that
 // rdk takes, and with its Go files the function compiles, in the module that they import.
@@ -38,11 +59,17 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	for _, f := range []string{"mail", "old", "my-mail", "indexer", "review", "prices", "ask-owner", "erase-files"} { // the functions of the README's API, queues, schedule and step function, which it only describes
 		files["rdk/"+f+".yaml"] = "kind: lambda\nname: " + f + "\ndescription: d\n"
 	}
+	classified := map[string]string{"rdk/config.yaml": "kind: config\nname: notes\n", "rdk/scratch.yaml": "kind: s3-bucket\nname: scratch\ndescription: d\n"}
 	name := regexp.MustCompile(`(?m)^name: (\S+)$`)
 	declares := regexp.MustCompile(`(?m)^type (\w+) struct`)
 	for _, m := range regexp.MustCompile("(?ms)^( *)```(yaml|go)\n(.*?)^ *```$").FindAllStringSubmatch(string(b), -1) {
 		text := regexp.MustCompile(`(?m)^`+m[1]).ReplaceAllString(m[3], "")
 		var file string
+		if strings.HasPrefix(text, "kind: policy/data-classification\n") || strings.Contains(text, "\ndata_classification: ") {
+			// In this project everything else would need one too, so they are one of their own.
+			classified["rdk/"+name.FindStringSubmatch(text)[1]+".yaml"] = text
+			continue
+		}
 		if more, ok := strings.CutPrefix(text, "paths:\n"); ok { // what the API's document has as well
 			paths, schemes, found := strings.Cut(more, "components:\n  securitySchemes:\n")
 			document := files["api/openapi.yaml"]
@@ -130,6 +157,7 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 	if len(files) != 104 {
 		t.Fatalf("found %d files, want 104: the README's examples are not where this test looks", len(files))
 	}
+	theClassificationsWork(t, string(b), classified)
 	// Two types and the calls of ingest, which the README gives in words.
 	files["handlers/take-answer/reply_type.go"] = "package takeanswer\n\ntype Reply struct {\n\tToken string `json:\"token\"`\n\tYes   bool   `json:\"yes\"`\n}\n"
 	files["handlers/take-answer/taken_type.go"] = "package takeanswer\n\ntype Taken struct {\n\tTooLate bool `json:\"too_late\"`\n}\n"

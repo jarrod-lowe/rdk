@@ -1,0 +1,4 @@
+kind: lambda
+name: tidy
+description: Throws away what nobody needs
+data_classification: internal

@@ -41,6 +41,7 @@ func (Kind) Schema() schema.Kind {
 		Name: "dns-zone",
 		Description: "A domain that other definitions ask for names in, with a connection. A name comes with its certificate. " +
 			"What the domain is, and where its DNS zone is, can differ by environment, so the deployment file says that, under dns_zones. rdk makes no zone.",
+		Data: schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name. The deployment file says under this name what the zone is in each environment, and it is the Terraform module label.",

@@ -256,7 +256,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
-		if !slices.ContainsFunc(problems, func(d diag.Diagnostic) bool { return !diag.IsWarning(d.Code) }) {
+		if !slices.ContainsFunc(problems, func(d diag.Diagnostic) bool { return !d.IsWarning() }) {
 			ds = append(ds, checkLinks(c, links, byName, lookup)...)
 		}
 		limits, needed, problems := resolveLimits(c, links, byName, lookup, pn)
@@ -885,7 +885,7 @@ func Error(ds []diag.Diagnostic) error {
 // Split separates the diagnostics Resolve returns into errors and warnings.
 func Split(ds []diag.Diagnostic) (errs, warns []diag.Diagnostic) {
 	for _, d := range ds {
-		if diag.IsWarning(d.Code) {
+		if d.IsWarning() {
 			warns = append(warns, d)
 		} else {
 			errs = append(errs, d)

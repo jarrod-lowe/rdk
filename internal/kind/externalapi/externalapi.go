@@ -67,6 +67,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "An API of another project in the same AWS account, for this project's functions, modules and tests. `connections:` to it name the calls, as for an http-api. " +
 			"`rdk fetch` keeps a copy of the API's OpenAPI document in rdk-fetched/, and a deployment stops if the other project does not publish the API's address.",
 		Validate: validate,
+		Data:     schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name, which connections use. It is also the Terraform module label, the directory of the copy in rdk-fetched/, and the start of the variable that a function gets: core gives CORE_URL.",
@@ -74,6 +75,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What the API is for here; feeds generated documentation.",
 				Example:     "Where the messages are"},
+			schema.DataClassificationField(),
 			{Name: projectField, Type: schema.IdentifierType, Required: true,
 				Description: "The other project's name, as in its rdk/config.yaml.",
 				Example:     "acme-core"},
