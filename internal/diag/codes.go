@@ -392,6 +392,7 @@ const (
 	CodeSchemaNotTaken     = "schema-not-taken"
 	CodeSchemaNotToldApart = "schema-not-told-apart"
 	CodeSchemaMismatch     = "schema-mismatch"
+	CodeSchemaCanBeNull    = "schema-can-be-null"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -460,7 +461,7 @@ var all = []string{
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany, CodeEventEntryUnclear, CodeStepsStarter,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeOutsideRegions, CodeTLSTooOld, CodeLogsKeptTooLong, CodeEncryptionTooWeak, CodeKeyNotAllowed, CodeKeyClassificationsTooLong, CodeKeyOldAndCurrent, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
-	CodeSchemaInvalid, CodeSchemaUnsupported, CodeSchemaName, CodeSchemaFileIgnored, CodeSchemaUnknown, CodeSchemaAndType, CodeSchemaNotTaken, CodeSchemaNotToldApart, CodeSchemaMismatch,
+	CodeSchemaInvalid, CodeSchemaUnsupported, CodeSchemaName, CodeSchemaFileIgnored, CodeSchemaUnknown, CodeSchemaAndType, CodeSchemaNotTaken, CodeSchemaNotToldApart, CodeSchemaMismatch, CodeSchemaCanBeNull,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an

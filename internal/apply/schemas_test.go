@@ -147,6 +147,7 @@ func TestMistakesWithSchemas(t *testing.T) {
 		"a schema as the message":     {map[string]string{"rdk/jobs.yaml": queueWith("jobs", "worker", "message: { schema: index }")}, diag.CodeBadTypeRef, "jobs.yaml", "connections.worker[0].message", "schemas", ""},
 		"the same method": {map[string]string{"rdk/more.yaml": queueWith("jobs-index", "worker", "schemas: [index]")},
 			diag.CodeQueueMethodClash, "", "name", "JobsIndex", "rename"},
+		"a schema that can be null":    {map[string]string{"schemas/index.yaml": "description: A job\ntype: [object, 'null']\nproperties: { id: { type: string } }\n"}, diag.CodeSchemaCanBeNull, "jobs.yaml", "connections.worker[0].schemas[0]", "index", "anyOf"},
 		"a function's input":           {map[string]string{"rdk/note.yaml": behindAnAPI("note") + "input: { schema: note }\noutput: { aws: S3Event }\n"}, diag.CodeSchemaUnknown, "note.yaml", "input", "note", ""},
 		"the input of a queue's":       {map[string]string{"rdk/worker.yaml": behindAnAPI("worker") + "input: { schema: index }\n"}, diag.CodeQueueFunctionTypes, "worker.yaml", "input", "", "remove input"},
 		"a broken schema":              {map[string]string{"schemas/index.yaml": "type: string\n"}, diag.CodeSchemaInvalid, "schemas/index.yaml", "", "description", ""},

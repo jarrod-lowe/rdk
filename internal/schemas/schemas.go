@@ -162,6 +162,15 @@ func (s Set) File(name string) string {
 // GoFiles is the package with the types, by the files' names.
 func (s Set) GoFiles() map[string][]byte { return s.files }
 
+// CanBeNull reports whether null fits the schema as a whole.
+func (s Set) CanBeNull(name string) bool {
+	if !s.Has(name) {
+		return false
+	}
+	_, nullable := s.base(s.doc.Schemas[name])
+	return nullable
+}
+
 // base is what a schema stands for, and whether it can be null.
 func (s Set) base(of *openapi.Schema) (b *openapi.Schema, nullable bool) {
 	for of.Ref != "" {
