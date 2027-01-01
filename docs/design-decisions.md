@@ -4495,7 +4495,7 @@ It also says if GitHub has other people than the deployment file. Before, only t
 - **If it cannot look, or cannot read the answer, it says that, and never that all is well.** That is always a warning, so that a fault at GitHub does not stop every merge.
 - **The names that it shows have only the characters of a name.** With any other, rdk says that it cannot read the answer.
 - **The plan job can read more of GitHub: `actions: read`.** With it the job can also read the repository's runs, logs and artifacts, and change none.
-  *Measured 2027-01-02, in a private repository:* without it, GitHub refuses a pull request's token with a 403, which rdk shows as "could not check". With it, the token gets the environment.
+  *Measured 2027-01-02, in a private repository:* without it, GitHub refuses a job's token with a 403, which rdk shows as "could not check". With it, a job's token gets the environment, in a pull request too.
 - **No role changes,** and `RolesVersion` stays.
 
 **Not chosen.** A job of its own, which would not need the plan job to have the permission: what it found would be in a comment of its own, apart from the plan for production. A check in `rdk apply`, as it asks no network for anything.
