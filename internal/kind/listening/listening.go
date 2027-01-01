@@ -23,8 +23,8 @@ import (
 //go:embed module
 var moduleFS embed.FS
 
-// Module is a kind's own module with the files of this one beside its own. They need some locals of it, which
-// module/events.tf lists, and its variables events_retries or retries, and alarm.
+// Module is a kind's own module with the files of this one beside its own. They need some locals and
+// variables of it, which module/events.tf lists.
 func Module(own fs.FS) fs.FS {
 	shared, err := fs.Sub(moduleFS, "module")
 	if err != nil {

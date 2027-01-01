@@ -151,7 +151,7 @@ func (f *fakeSubscribers) call(action string, in jsonMap) (jsonMap, string) {
 }
 
 // subscribersOf is a root module with only the subscribers that rdk makes for these queues, in rdk's own chain. Each queue has
-// one entry for each filter, all on one bus. The classification is of the data of all, or empty.
+// one entry for each filter, all on one bus. The one called d is a step function, and has the same. The classification is of the data of all, or empty.
 func subscribersOf(t *testing.T, queues map[string][]string, classification string) string {
 	t.Helper()
 	work := t.TempDir()
@@ -167,7 +167,12 @@ func subscribersOf(t *testing.T, queues map[string][]string, classification stri
 	}
 	sends := "kind: dynamodb-table\nname: orders\ndescription: d\n" + classified + "connections:\n  events:\n"
 	for _, q := range slices.Sorted(maps.Keys(queues)) {
-		listens := "kind: queue\nname: " + q + "\ndescription: d\n" + classified + "connections:\n  events:\n"
+		sort := "kind: queue\n"
+		if q == "d" {
+			sort = "kind: stepfunction\nsteps: steps.yaml\n"
+			files["steps.yaml"] = "StartAt: A\nStates: { A: { Type: Succeed } }\n"
+		}
+		listens := sort + "name: " + q + "\ndescription: d\n" + classified + "connections:\n  events:\n"
 		for i, above := range queues[q] {
 			event := fmt.Sprintf("%s-%d", q, i)
 			listens += fmt.Sprintf("    - events: [%s]\n      filter: { total: [{ above: %s }] }\n", event, above)
@@ -199,9 +204,13 @@ func subscribersOf(t *testing.T, queues map[string][]string, classification stri
 			t.Fatal(err, call)
 		}
 		entry := root.Module[queue]["events"].(jsonMap)[key].(jsonMap)
+		sort, target := "queue", "arn:q"
+		if strings.Contains(text(call["source"]), "/stepfunction/") {
+			sort, target = "step_function", "arn:aws-cn:states:x:1:stateMachine:d"
+		}
 		calls[name] = jsonMap{"source": "./subscriber", "subscription": jsonMap{
 			"name": "demo-dev-" + queue + "-" + strings.ReplaceAll(key, "/", "-"), "bus": "arn:aws:events:ap-southeast-2:123456789012:event-busv2/demo-dev-events/1",
-			"names": entry["names"], "data": entry["data"], "sort": "queue", "target": "arn:q", "undelivered": "arn:u", "role": "arn:r", "keep_trying_minutes": 1440}}
+			"names": entry["names"], "data": entry["data"], "sort": sort, "target": target, "undelivered": "arn:u", "role": "arn:r", "keep_trying_minutes": 1440}}
 		if _, ok := call["classification"]; ok {
 			t.Errorf("%s gets a classification, which cannot be among its tags", name)
 		}
@@ -278,8 +287,18 @@ func TestSubscribersAreMadeAndDeletedOneAtATime(t *testing.T) {
 	fake.mu.Lock()
 	for _, is := range fake.subscribers {
 		attributes, _ := json.Marshal(is["InvokeConfiguration"])
+		want := `"change":{"DataType":"String","StringValue":"{% $events.Metadata.change %}"}`
+		if is["Name"] == d {
+			// One event for each job, and the event itself as its input, with what is beside it.
+			want = `{"RoleArn":"arn:r","TargetArn":"arn:aws-cn:events:::aws-sdk:sfn:startExecution","UniversalTargetParameters":{"Input":"{% { \"stateMachineArn\": \"arn:aws-cn:states:x:1:stateMachine:d\", \"input\": $string({ \"event\": $events[0].Metadata.event, \"change\": $events[0].Metadata.change, \"id\": $events[0].Metadata.id, \"time\": $events[0].Metadata.time, \"data\": $events[0].Data }) } %}"}}`
+			if batch, _ := json.Marshal(is["BatchConfiguration"]); string(batch) != `{"MaxBatchSize":1,"MaxBatchWindowInSeconds":0}` {
+				t.Errorf("%s", batch)
+			}
+		} else if is["BatchConfiguration"] != nil {
+			t.Errorf("a queue's subscriber has changed: %v", is)
+		}
 		tags, _ := json.Marshal(is["Tags"])
-		if !strings.Contains(string(attributes), `"change":{"DataType":"String","StringValue":"{% $events.Metadata.change %}"}`) || !strings.Contains(string(tags), `{"Key":"rdk:project","Value":"demo"}`) || is["Transformer"] != nil {
+		if !strings.Contains(string(attributes), want) || !strings.Contains(string(tags), `{"Key":"rdk:project","Value":"demo"}`) || is["Transformer"] != nil {
 			t.Errorf("%v", is)
 		}
 	}

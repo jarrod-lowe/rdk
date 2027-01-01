@@ -223,6 +223,74 @@ var stepFunctionModuleTests = map[string]string{
 `),
 }
 
+// What a step function that gets events has besides: the role that starts it, and what it needs to keep what did not start.
+func init() {
+	const names = `{ role = "r", undelivered = "demo-dev-close-undelivered", undelivered_alarm = "u", unrecorded_alarm = "n", "news/0" = "demo-dev-close-news-0" }`
+	stepFunctionModuleTests["events.tftest.hcl"] = stepFunctionTest(`
+    events        = { "news/0" = { bus = "arn:aws-cn:events:cn-north-1:123456789012:event-busv2/demo-dev-news/1", names = "n", data = "d" } }
+    event_names   = `+names+`
+    event_retries = { "news/0" = { keep_trying_minutes = 60 } }
+    subscribers   = { "news/0" = "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-close-news-0/2" }
+    listeners     = { news = "arn:last" }
+    alarm         = { undelivered = 3, unrecorded = 4, send = true }`, `
+  override_resource {
+    target = aws_sqs_queue.undelivered
+    values = { arn = "arn:aws-cn:sqs:cn-north-1:123456789012:demo-dev-close-undelivered" }
+  }
+  assert {
+    condition     = [for s in data.aws_iam_policy_document.delivery[0].statement : [one(s.actions), one(s.resources)]] == [["states:StartExecution", "arn:aws-cn:states:cn-north-1:123456789012:stateMachine:demo-dev-close"], ["sqs:SendMessage", "arn:aws-cn:sqs:cn-north-1:123456789012:demo-dev-close-undelivered"]]
+    error_message = "the role that starts jobs can do something else"
+  }
+  assert {
+    condition     = aws_iam_role.delivery[0].permissions_boundary == aws_iam_role.this.permissions_boundary && aws_iam_role.delivery[0].path == "/rdk/demo/dev/" && toset(flatten([for c in one(data.aws_iam_policy_document.delivery_trust[0].statement).condition : c.values])) == toset(["123456789012", "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-close-news-0/*", "arn:aws-cn:events:cn-north-1:123456789012:subscriber/demo-dev-close-replay/*"])
+    error_message = "something besides the subscribers can use the role"
+  }
+  assert {
+    condition     = output.subscriptions["news/0"] == { sort = "step_function", target = output.arn_by_name, name = "demo-dev-close-news-0", bus = var.events["news/0"].bus, names = "n", data = "d", undelivered = aws_sqs_queue.undelivered[0].arn, role = aws_iam_role.delivery[0].arn, keep_trying_minutes = 60 }
+    error_message = "the subscriber is another one"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.undelivered[0].threshold == 3 && aws_cloudwatch_metric_alarm.unrecorded[0].threshold == 4 && strcontains(aws_cloudwatch_metric_alarm.undelivered[0].alarm_description, "3 events or more did not reach the step function demo-dev-close") && length(output.dashboard.alarms) == 3 && one(output.dashboard.lines.queue_set_aside).dimensions.QueueName == "demo-dev-close-undelivered"
+    error_message = "the alarms are not as the policy says, or not on the dashboard"
+  }
+`)
+	const starters = `
+    starters    = { "0" = { rule = "default/closed" }, "1" = { rule = "mail/closed-$${region}" }, "2" = { role = "arn:$${partition}:iam::$${account}:role/teams/billing" }, "3" = { role = "arn:aws:iam::210987654321:role/x" } }
+    event_names = { "starter/0" = "a", "starter/1" = "b", "starter/2" = "c", "starter/3" = "d" }`
+	stepFunctionModuleTests["starters.tftest.hcl"] = stepFunctionTest(starters, `
+  assert {
+    condition     = { for k, d in data.aws_iam_policy_document.starter_trust : k => concat([one(one(d.statement).principals).type, one(one(one(d.statement).principals).identifiers)], sort([for c in one(d.statement).condition : "${c.test} ${c.variable} ${one(c.values)}"])) } == {
+      a = ["Service", "events.amazonaws.com", "StringEquals aws:SourceAccount 123456789012", "StringEquals aws:SourceArn arn:aws-cn:events:cn-north-1:123456789012:rule/closed"]
+      b = ["Service", "events.amazonaws.com", "StringEquals aws:SourceAccount 123456789012", "StringEquals aws:SourceArn arn:aws-cn:events:cn-north-1:123456789012:rule/mail/closed-cn-north-1"]
+      c = ["AWS", "arn:aws-cn:iam::123456789012:role/teams/billing"]
+      d = ["AWS", "arn:aws:iam::210987654321:role/x"]
+    }
+    error_message = "something besides the one rule or role can use a role, or that one cannot"
+  }
+  assert {
+    condition     = alltrue([for k, r in aws_iam_role.starter : r.name == k && r.path == "/rdk/demo/dev/" && r.permissions_boundary == aws_iam_role.this.permissions_boundary && aws_iam_role_policy.starter[k].role == k])
+    error_message = "a role is not one of this environment's"
+  }
+  assert {
+    condition     = alltrue([for d in data.aws_iam_policy_document.starter : one(d.statement).actions == toset(["states:StartExecution"]) && one(d.statement).resources == toset([output.arn_by_name])])
+    error_message = "a role can do something else than start a job of this step function"
+  }
+`)
+	stepFunctionModuleTests["starters-express.tftest.hcl"] = stepFunctionTest(starters+`
+    type = "express"`, `
+  assert {
+    condition     = [for d in data.aws_iam_policy_document.starter : length(one(d.statement).actions)] == [1, 1, 2, 2] && contains(one(data.aws_iam_policy_document.starter["c"].statement).actions, "states:StartSyncExecution")
+    error_message = "only a role can start a short job and wait for its result"
+  }
+`)
+	stepFunctionModuleTests["no-events.tftest.hcl"] = stepFunctionTest("", `
+  assert {
+    condition     = length(aws_iam_role.delivery) + length(aws_sqs_queue.undelivered) + length(aws_cloudwatch_metric_alarm.undelivered) + length(aws_cloudwatch_metric_alarm.unrecorded) + length(output.subscriptions) == 0 && length(output.dashboard.alarms) == 1
+    error_message = "a step function without events has something for them"
+  }
+`)
+}
+
 func TestStepFunctionModule(t *testing.T) {
 	t.Parallel()
 	testModule(t, stepfunction.New().ModuleFS(), stepFunctionModuleTests)
@@ -441,6 +509,11 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 		steps = `, "definition": {"StartAt": "Erase", "States": {"Erase": {"Type": "Task", "Resource": "arn:@rdk-partition@:states:::lambda:invoke", "Comment": "$${x} & %%{y}", "Retry": "@rdk-retry@erase@", "End": true}}}`
 	)
 	other := strings.Replace(steps, "%%{y}", "z", 1)
+	// The same two, in either order, have the same names.
+	const (
+		starters = `, "starters": {"0": {"rule": "mail/closed"}, "1": {"role": "arn:$${partition}:iam::$${account}:role/billing"}}, "event_names": {"starter/0": "demo-dev-close-starter-a", "starter/1": "demo-dev-close-starter-b"}`
+		turned   = `, "starters": {"1": {"rule": "mail/closed"}, "0": {"role": "arn:$${partition}:iam::$${account}:role/billing"}}, "event_names": {"starter/1": "demo-dev-close-starter-a", "starter/0": "demo-dev-close-starter-b"}`
+	)
 	for i, s := range []struct {
 		name, module string
 		calls        []string // sorted
@@ -448,6 +521,9 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 	}{
 		{"new", module + steps + `}},`, []string{"CreateRole", "CreateStateMachine demo-dev-close", "PutMetricAlarm", "PutRolePolicy"}, "4 added, 0 changed, 0 destroyed"},
 		{"another step", module + other + `}},`, []string{"UpdateStateMachine demo-dev-close"}, "0 added, 1 changed, 0 destroyed"},
+		{"starters", module + other + starters + `}},`, []string{"CreateRole", "CreateRole", "PutRolePolicy", "PutRolePolicy"}, "4 added, 0 changed, 0 destroyed"},
+		{"starters in another order", module + other + turned + `}},`, nil, "0 added, 0 changed, 0 destroyed"},
+		{"no starters", module + other + `}},`, []string{"DeleteRole", "DeleteRole", "DeleteRolePolicy", "DeleteRolePolicy"}, "0 added, 0 changed, 4 destroyed"},
 		{"may be deleted", module + other + `, "deletion_protection": false}},`, []string{"TagResource demo-dev-close"}, "0 added, 1 changed, 0 destroyed"},
 		{"express", module + other + `, "deletion_protection": false, "type": "express"}},`,
 			[]string{"CreateLogGroup", "CreateStateMachine demo-dev-close", "DeleteStateMachine demo-dev-close", "PutMetricAlarm", "PutRetentionPolicy", "PutRolePolicy", "UpdateAssumeRolePolicy"}, "2 added, 3 changed, 1 destroyed"},
@@ -492,6 +568,11 @@ func TestAStepFunctionThroughItsChanges(t *testing.T) {
 			}
 			if trust := fake.roles["demo-dev-close"].Get("AssumeRolePolicyDocument"); !strings.Contains(trust, `"`+fakeMachineARN+`demo-dev-close"`) || !strings.Contains(trust, `"states.amazonaws.com"`) {
 				t.Errorf("the role trusts %s", trust)
+			}
+		case "starters":
+			rule, role := fake.roles["demo-dev-close-starter-a"].Get("AssumeRolePolicyDocument"), fake.roles["demo-dev-close-starter-b"].Get("AssumeRolePolicyDocument")
+			if !strings.Contains(rule, `"arn:aws:events:ap-southeast-2:123456789012:rule/mail/closed"`) || !strings.Contains(rule, `"events.amazonaws.com"`) || !strings.Contains(role, `{"AWS":"arn:aws:iam::123456789012:role/billing"}`) {
+				t.Errorf("the roles trust %s and %s", rule, role)
 			}
 		case "express":
 			log, _ := got["loggingConfiguration"].(jsonMap)
