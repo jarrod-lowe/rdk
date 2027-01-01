@@ -1,7 +1,7 @@
 # The stepfunction kind
 
-**Status:** approved on 1 January 2027 (DD-80). **Parts 1 and 2 are built, and their live tests in AWS passed** on the same day. Part 3 is not built, and is
-B54 in the [backlog](../../backlog.md): what this document says of it is marked. It
+**Status:** approved on 1 January 2027 (DD-80). **Parts 1 and 2 are built, and their live tests in AWS passed** on the same day. Part 3 is built, and its
+live test has still to be done: [what it has to show](#what-part-3s-has-to-show). It
 builds on how a queue and an API call their functions (DD-71), policies (`2026-12-27-policies-design.md`), alarms (DD-47) and schedules (`2026-12-31-schedule-design.md`).
 
 `kind: stepfunction` runs a job in steps with AWS Step Functions. The author writes the steps in a file, in AWS's own language, and the definition says what they may use. rdk fills in the
@@ -11,7 +11,7 @@ real names, writes the permissions, and adds retries and alarms.
 | --- | --- |
 | 1, built | The kind, functions as steps, retries, waiting for answers, alarms, and starting from functions and schedules. All the new permissions of the deploy roles |
 | 2, built | Steps that use the other connections without a function, and `extra_permissions` |
-| 3 | Event buses, in both directions, and `starters` |
+| 3, built | Event buses, in both directions, and `starters` |
 
 ## The definition and the steps file
 
@@ -55,7 +55,7 @@ States:
 | `connections` | None | What the steps may use: functions, each with a `retry_policy` if it wants one, and other things, each with its `profile` |
 | `alarm_policy` | The default policy's | When the alarm goes off |
 | `deletion_protection` | `true` | Whether a deployment that would delete it is refused |
-| `starters` | None | Part 3: roles and rules outside the project that may start a job |
+| `starters` | None | Roles and rules outside the project that may start a job |
 | `extra_permissions` | None | IAM statements for things that rdk does not manage |
 
 - **The file is the author's.** rdk reads it, and never changes it. What AWS gets is written in the Terraform, without the `x-rdk-*` words.
@@ -127,12 +127,56 @@ A step with neither `x-rdk-function` nor `x-rdk-connection` can use anything. It
 | A function | `close-account: [{ profile: start }]` in its connections. The address is in `CLOSE_ACCOUNT_STATE_MACHINE_ARN` |
 | A schedule | A connection with a `message`, which becomes the job's input |
 | An `http-api` or a queue | Through a function. A direct route of an API would check nothing, and its reply would show the account's number |
-| An event bus | Part 3 |
+| An event bus | A connection with `events`. See [Events](#events) |
 | Another step function | A step with `x-rdk-connection` and `states:startExecution` |
-| Something outside rdk | Part 3, `starters` |
+| Something outside rdk | `starters`. See [Starters](#starters) |
 
 **A job can start twice,** as schedules and events come at least once. A function can prevent it with a name for the job (`StartOnce`): AWS starts no second standard job of that name until
 90 days after the first ended. Express has no such check. `Start` gives each job a random name, so that the SDK's own second try cannot start two.
+
+## Events
+
+```yaml
+connections:
+  events:
+    - events: [order-needs-review]   # starts a job
+      filter: { country: [NZ] }
+      retry_policy: brief
+    - event: order-checked           # the steps send this one
+```
+
+The one connection has two sorts of entry, told apart by `event` and `events`. An entry with both or neither is refused (`event-entry-unclear`).
+
+**An event starts a job.** The settings, the role, the queue of undelivered records and the two alarms are those of a queue, from the same module (`internal/kind/listening`). All the subscribers of a bus are in one chain.
+
+- **The job's input is an object:** `event`, `change`, `id` and `time`, which are beside the event on the bus, and `data`, which is the event.
+- **AWS's own target for a step function always gives a list,** and its documentation has no way to take the event out of it. So rdk uses a [universal target](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-universal-targets.html),
+  which calls `StartExecution` and writes its input with an expression. Batches have one event.
+- **The name of the job is AWS's.** With the event's ID as the name, a repeat after the job ended would be refused, tried again for a day, and then set off a false alarm. So a job can start twice, and the `id` in its input lets the author guard against that.
+- **The subscriber has the step function's ARN made of its name.** With the real one there is a cycle: a step function that sends to a bus waits for the bus's last subscriber, and its own subscriber, or that of one further on, would wait for it. So the
+  subscriber can be there a moment earlier than the step function, and AWS tries again until it is there.
+
+**A step sends an event** with `aws-sdk:eventbridgev2:putRawEvents`, `x-rdk-connection` and `x-rdk-event`. The author writes only what is in the event.
+
+- **rdk writes what the relay of a table writes beside it:** the name, a change, an ID and a time. The change is `sent`, as nothing happened to a row. None may be missing, as AWS then cannot deliver the event to a queue.
+- **The ID is a hash** of the job, the step, the time at which it began, its place in a `Map`, and its input. All of these are the same for each try of a step. AWS does not say that the time stays the same in a redrive.
+- **AWS's call succeeds even if the bus refused the event.** Its answer has `FailedEntryCount`. rdk puts a test of that in the step's `Output`, where an error is one that `Retry` and `Catch` take (`States.QueryEvaluationError`).
+- **Such a step is in JSONata,** as JSONPath has no hash of several things and no test in an output.
+- **One name has one sender on a bus,** a table or a step function. `rdk apply` refuses an event that nothing sends. It cannot compare a filter with the fields of an event that a step makes.
+
+## Starters
+
+```yaml
+starters:
+  - rule: { default: account-closed-test, prod: account-closed }
+  - role: arn:aws:iam::${account}:role/billing
+```
+
+- **rdk makes one role for each,** which can start this step function and do nothing else. For the type `express` the one for a `role` can also wait for the result.
+- **The trust is exact.** For a rule it is `events.amazonaws.com` with the ARN of that rule and this account. For a role it is its ARN. No wildcard, no user and no account root is taken.
+- **The name of the role has a hash of the rule or the role in it,** so another order of the list changes nothing.
+- **No administrator approves a starter.** The review of the definition is all there is, and the README says so. The role can only do what rdk's other roles can do already, so the boundary does not change.
+- **rdk cannot know the classification of what they send** (DD-78). The README says that too.
 
 ## Retries
 
@@ -221,6 +265,8 @@ There is no official checker that works without AWS, so rdk has its own (`intern
 - something that a step cannot do with the kind of thing, or that the connection's profile does not let it do
 - an argument that rdk fills in, or a fixed text that names a file, an index or a call that the connection is not for
 - a step without a connection for which there is no statement in `extra_permissions`
+- an event that nothing sends, one that no step sends though the definition has it, and a step that does not say which of several it sends
+- a starter that is none or two, or that is there twice in one type of environment
 - a step that waits for an answer without a time limit, or in an express step function
 - waits of a policy that do not fit the job
 
@@ -271,7 +317,7 @@ The test ran on 2027-01-01, in the Sandbox account, with the real deploy roles.
 - **A redrive goes on from the step that failed,** with the function's new code, and ends well. A job whose step lost its method fails with an error that names the step.
 - **AWS refuses wrong steps in the plan.**
 
-For part 3, AWS's check takes a step that sends to the newer kind of event bus in Sydney. Whether an event that starts a job arrives as itself or in a list was not tried.
+For part 3, AWS's check takes a step that sends to the newer kind of event bus in Sydney.
 
 ### What part 2's has to show
 
@@ -297,6 +343,19 @@ The test ran on 2027-01-01, in the Sandbox account, with the real deploy roles a
 - **The pipeline stops before `extra_permissions` are approved,** and `bootstrap.sh` does nothing without a person who says yes. After that, `.sync` waited for another step function's job. AWS keeps one rule for that in the account, which stays after the project is gone.
 
 Not tried: the pipeline on GitHub, and the errors that AWS has only when it is busy.
+
+### What part 3's has to show
+
+1. **The universal target starts a job,** and its input is the object above, with `data` as an object and not as a text. **If it does not work,** the way out is AWS's own target for a step function, with a `Transformer` for the same object. The job's input is then a list
+   with that one object in it, and the README has to say so. All that depends on the target is in one place, `local.deliveries` in `internal/kind/listening/module/subscriber/main.tf`. An expression that is wrong shows only when an event comes, as AWS checks no more than its form before.
+2. An event that is there before its step function starts a job all the same, once it is there. The real deploy roles can make the subscriber, and change its filter.
+3. An event that cannot start a job leaves a record, with the alarm, and the commands in the README send it again, with one job for each.
+4. A step sends an event, and a queue and a step function both get it, with all four values beside it. AWS's page does not say how the SDK call takes `Data`. rdk gives it as JSON, as S3's `Body` is given.
+5. The test in `Output` fails the step when `FailedEntryCount` is not 0, and `Retry` tries it again. An event of more than 1 MB may show it. The names of AWS's errors are those in `internal/kind/stepfunction/retries.go`.
+6. The ID is the same for each try of a step. Whether a step inside a `Map` can read its place there (`Map.Item.Index`) is not documented. If it cannot, two items with the same input that begin in the same millisecond have the same ID. Whether the ID is another after a redrive.
+7. What the first plan does with steps that send to a bus: its ARN is not known yet, so AWS should check them when they are made.
+8. A rule on the default bus and one on another classic bus start a job with their roles, and another rule cannot use them. A role does, in the same account and from another one. For the type `express` it gets the result.
+9. Two step functions that start each other can be deployed, and deleted.
 
 ## Sources
 

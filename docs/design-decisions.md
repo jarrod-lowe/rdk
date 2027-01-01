@@ -3584,7 +3584,7 @@ of Amazon EventBridge is between them, and keeps each event for some days. The d
 `docs/superpowers/specs/2026-12-31-events-design.md`. It is built in three parts. The first is `kind: event-bus`,
 `kind: policy/event-bus`, and the permissions for all three. The second is the table's connection, and the third the queue's.
 
-- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues connect to it.
+- **The bus is a definition of its own,** and does not list who sends or listens. Tables and queues connect to it, and since part 3 of DD-80 step functions do, at either end.
 - **A function of rdk's reads the table's stream**, the relay, and not a Pipe. It can compare the old row with the new one, and numbers. It sets aside the
   event itself, and not only its place in the stream. The design compares the two.
 - **Nobody writes code to choose or shape an event.** The definition says it, and rdk's function carries it out.
@@ -4213,7 +4213,8 @@ policy knows where it is from (DD-31).
 ## DD-80 — Step functions
 
 **Decision (the user's, 2027-01-01).** `kind: stepfunction` runs a job in steps, with AWS Step Functions. The steps are in a file of the project's, in AWS's own language, as an API's calls are in an OpenAPI document. The design is
-`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job. The second has steps that use other things without a function.
+`docs/superpowers/specs/2027-01-01-stepfunction-design.md`. It is built in three parts. The first has functions as steps, and functions and schedules that start a job. The second has steps that use other things without a function. The third has events, in both directions, and
+what starts a job from outside the project.
 
 - **`x-rdk-function`, `x-rdk-input` and `x-rdk-output` in a step** say which function it calls and with which Go types, as in an API's document. rdk takes them out, and adds the function's ARN, what is sent and the retries.
 - **A steps file has the whole language,** but for what needs more permissions than a role has yet. rdk names that, and does not let it through.
@@ -4225,6 +4226,12 @@ policy knows where it is from (DD-31).
 - **A step never reads a secret,** as AWS keeps what each step got. So `http:invoke` is refused too, whose login is in one.
 - **A step without a function is not tried again after an error that cannot get better.** S3 is the exception: its refusal to replace a file has the same name as a busy S3, so that is tried again for a minute or two (found in the live test). Otherwise it has the default policy, and its connection takes no `retry_policy`. Its own `Retry` replaces both.
 - **Each step has a method,** and a step that waits gets a `step.Token` as well. The answer comes from a function with the profile `answer`, through a generated package with one Go function for each such step.
+- **An event starts one job, and the job's input is the event itself** with its name, change, ID and time, and not the list that AWS's own target for a step function gives. So rdk uses a universal target, which makes the call with an expression.
+  The step function shares the rest with a queue that gets events: the connection's settings, the role, the queue of undelivered records, the alarms and the chain of subscribers (DD-64).
+- **An event can start a job twice, and rdk does not prevent it.** With the event's ID as the job's name, a repeat after the job ended would be refused, tried for a day, and set off a false alarm. The ID is in the job's input, so an author can guard against it.
+- **A step sends an event in the form of a table's relay,** with the change `sent` and an ID that is the same for each try. The author writes only what is in it. One name has one sender on a bus. AWS's call is a success even if the bus refused the event, so rdk tests the answer in the step's `Output`, and the step fails.
+- **A subscriber has the step function's ARN made of its name.** What sends to a bus waits for the bus's last subscriber. With the real ARN, a step function that sends to a bus and also listens there would wait for itself (shown with Terraform).
+- **`starters` are one role each** for a rule or a role outside the project, which can start that step function only, and with a trust for that one rule or role only. **No administrator approves them** (the user's decision): the review of the definition is what there is, and the README says so.
 - **The method's name goes to the function with each call.** A job keeps the steps that it started with, and a deployment can take a step's route away while old jobs still need it. rdk's code then finds the method by its name, for as long as it is there.
 - **Every step is tried again unless it says otherwise.** Without that, AWS ends the job at the first error. The waits of a queue are the model: 1, 4, 16 and 60 minutes. A wait for an answer that ran out is not tried again, as that would double the time that the author gave.
 - **A step that waits for an answer needs a time limit.** Without one AWS waits for a year.
@@ -4247,7 +4254,9 @@ check the request, and the reply would have the account's number.
 - **AWS cannot limit an answer to one step function.** A function that may answer can answer any step in the account whose token it has. The token is the protection.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.
 - **A job that waits holds up the deletion of its step function,** and the deployment gives up after 5 minutes (measured). The README says to stop such jobs first.
-- What a step cannot do without a function is [B53](backlog.md#b53-step-functions-more-steps-without-a-function) in the backlog, and part 3 is [B54](backlog.md#b54-step-functions-events-and-others-who-start-a-job).
+- What a step cannot do without a function is [B53](backlog.md#b53-step-functions-more-steps-without-a-function) in the backlog, and the rest is [B54](backlog.md#b54-step-functions-what-is-left).
+- **Part 3 has had no live test.** The design has what it has to show. The first is whether the universal target starts a job as AWS's page says. If not, AWS's own target is the way out, and the job's input is then a list.
+- **rdk cannot know what a starter sends,** or of which classification it is (DD-78).
 
 ---
 
