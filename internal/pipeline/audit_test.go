@@ -106,7 +106,7 @@ func TestWhereTheAuditIsInTheActions(t *testing.T) {
 		t.Error("the report is made before rdk is there")
 	}
 	plan := steps("plan")
-	if n := at(plan, "audit.sh"); n != len(plan)-1 || n < at(plan, "plan-comment.sh") || !strings.HasSuffix(plan[n].Run, "pull_request") || plan[n].If != "" {
+	if n := at(plan, "audit.sh"); n != at(plan, "the reviewers of production")-1 || n < at(plan, "plan-comment.sh") || n < at(plan, "plan-failed.sh") || !strings.HasSuffix(plan[n].Run, "pull_request") || plan[n].If != "" {
 		t.Errorf("plan asks in step %d: %+v", n, plan[n])
 	}
 	apply := steps("apply")
