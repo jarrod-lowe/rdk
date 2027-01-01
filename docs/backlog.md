@@ -348,7 +348,7 @@ badly. A kind that cannot says so, as the plan does for all of them now.
 
 **Open questions.**
 
-- Which comes first. Web sites have the most support in AWS.
+- Which comes first. Step functions and web sites are the two that AWS can split by itself.
 - Whether a site and the API behind it move together. A new page may need a new call, and a visitor who keeps the new page can still get the old code.
 - Whether a whole deployment could move instead: a second copy of what can be copied, with one split at the front. It keeps everything in step, and costs more to build.
 - Whether `policy/rollout` has one default for all kinds, or one for each.
