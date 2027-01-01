@@ -6,10 +6,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/reasons"
 )
 
 // The placeholders that a resource and a condition's values may hold. The
@@ -130,10 +129,7 @@ var (
 // visible refuses, in any text that people are shown, what they could not see or
 // what would change how the rest looks, and what CloudFormation would replace.
 func (c *checker) visible(field, s string) bool {
-	if !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
-		return !unicode.IsPrint(r) || r == 0x2800 ||
-			unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point, unicode.Bidi_Control)
-	}) {
+	if reasons.Hidden(s) {
 		c.add(diag.CodePermissionBadStatement, field, fmt.Sprintf("%s must be one line with no control, invisible or bidirectional character, got %+q", field, s), "write it again on one line")
 		return false
 	}

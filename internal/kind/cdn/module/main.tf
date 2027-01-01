@@ -53,9 +53,9 @@ resource "aws_cloudfront_function" "this" {
   publish = true
   code    = "const startPage = ${var.unknown_paths == "start-page"};\nconst ownName = ${jsonencode(var.domain_name)};\n${file("${path.module}/paths.js")}"
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 
   # With a new name this redirects to it at once, and nobody can use the name before the CDN has it. So
   # the slow part, the proof of the certificate, comes first. If that fails, the site is as it was.
@@ -72,9 +72,9 @@ resource "aws_acm_certificate" "this" {
   domain_name       = var.domain_name
   validation_method = "DNS"
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.no_data_tag)
 
   lifecycle {
     create_before_destroy = true
@@ -139,9 +139,9 @@ resource "aws_wafv2_web_acl" "this" {
     sampled_requests_enabled   = false
   }
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 
   # So that the CDN has let go of it, or has its new one, before it is deleted.
   lifecycle {
@@ -202,7 +202,7 @@ resource "aws_cloudfront_distribution" "this" {
 
   # CloudFront cannot protect a CDN from being deleted. The apply role does: it may delete only one
   # with this tag. The provider puts the project's own tags beside it.
-  tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" })
+  tags = merge({ Purpose = local.purpose }, var.deletion_protection ? {} : { "rdk:deletable" = "true" }, local.classification_tag)
 }
 
 # When a Free plan has ended, CloudFront still counts the CDN as on it for a while (about 12 seconds when
@@ -250,6 +250,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
     "See its monitoring in the CloudFront console.",
     "INSUFFICIENT_DATA means that nothing watches the CDN, as the function ${var.helper_function} does not answer: see the function's log.",
   ])
+  tags = local.no_data_tag
 
   metric_query {
     id          = "errors"

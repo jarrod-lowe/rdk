@@ -41,6 +41,7 @@ func (Kind) Schema() schema.Kind {
 		Name: "dns-zone",
 		Description: "A domain that other definitions ask for names in, with a connection. A name comes with its certificate. " +
 			"What the domain is, and where its DNS zone is, can differ by environment, so the deployment file says that, under dns_zones. rdk makes no zone.",
+		Data: schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name. The deployment file says under this name what the zone is in each environment, and it is the Terraform module label.",
@@ -65,7 +66,7 @@ func (Kind) Offer() offer.Offer {
 		Description: "A domain name, with its certificate and its DNS records. Where the deployment file says that the zone has no domain, AWS's own address stays.",
 		Requires:    []offer.Capability{offer.DomainName},
 		Settings: []schema.Field{
-			{Name: nameSetting, Type: schema.IdentifierType, Required: true, MaxLen: 63, // of one part of a domain name
+			{Name: nameSetting, Type: schema.IdentifierType, Link: schema.LinkNone, Required: true, MaxLen: 63, // of one part of a domain name
 				Description: "The name to ask for. The full name is this, a dot and the zone's domain, unless the deployment file gives another under names.",
 				Example:     "login"},
 		},
@@ -80,7 +81,7 @@ func (Kind) AskedName(settings map[string]any) string {
 
 // Edge says what a connection means.
 func (Kind) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "domain-name", Description: "has a name in", Data: offer.DataToConsumer}
+	return offer.Edge{Type: "domain-name", Description: "has a name in", Data: offer.DataToConsumer, Carries: offer.CarriesNoData}
 }
 
 // Effects is the name, which is empty where the zone has no domain.

@@ -65,7 +65,9 @@ func (Kind) Schema() schema.Kind {
 		Name: "cdn",
 		Description: "A CDN: it serves the files of one bucket to everyone, over HTTPS, from an address of its own (a CloudFront distribution). " +
 			"A connection to an s3-bucket says which, and the bucket has to name the CDN too, with served_by. Another to a dns-zone gives the CDN a domain name.",
-		Moved: moved,
+		Moved:          moved,
+		Data:           schema.HandlesData,
+		ServesEveryone: true,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name. AWS gives a CDN no name: the naming policy builds those of its parts from this.",
@@ -73,6 +75,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What this CDN is for. CloudFront's list shows its first 128 characters. It is also the Purpose tag, where a character that AWS does not take in a tag, such as a comma, is a space, and the end is cut at 256 characters.",
 				Example:     "The web app"},
+			schema.DataClassificationField(),
 			{Name: unknownField, Type: schema.StringType, Choices: []string{notFound, startPage}, Default: notFound,
 				Description: "What a path gets that is not a file. not-found is a 404. start-page is index.html, for an app that has pages of its own: a path whose last part has a dot, such as a missing script, is still a 404. Default not-found.",
 				Example:     startPage},
@@ -224,7 +227,7 @@ func (Kind) Offer() offer.Offer {
 
 // Edge says what a connection means.
 func (Kind) Edge(map[string]any, map[string]any) offer.Edge {
-	return offer.Edge{Type: "opens", Description: "opens", Data: offer.DataToConsumer}
+	return offer.Edge{Type: "opens", Description: "opens", Data: offer.DataToConsumer, Carries: offer.CarriesData}
 }
 
 // Effects is what a connection gives.

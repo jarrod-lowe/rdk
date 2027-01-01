@@ -72,7 +72,7 @@ func (f fakeTarget) Offer() offer.Offer {
 	}
 }
 func (f fakeTarget) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "fake", Description: "uses", Data: offer.DataToTarget}
+	return offer.Edge{Type: "fake", Description: "uses", Data: offer.DataToTarget, Carries: offer.CarriesData}
 }
 func (f fakeTarget) Effects(target string, _, settings map[string]any, _ []string, caps []offer.Capability) ([]offer.Effect, error) {
 	if f.called != nil {

@@ -4137,9 +4137,14 @@ where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-class
   one field, and a message can name both files.
 - **A classification lists what it `can_become`.** A strict ladder can't say that health and payment data are both sensitive, and neither above the other.
 - **A classification changes only on a connection** (the user's), with a reason and what it is lowered from. What a function returns is a connection too, `$output`.
+- **There is no exception for a connection:** `not_allowed`, `upgraded` and `open_to_everyone` are accepted where the data goes, with a
+  statement that names what it lowers from. A statement that is no longer needed is an error.
+- **Between two ends, the narrowest level counts, and the strictest of two that are as narrow,** so that nobody makes a rule for one kind laxer by one for another.
 - **A CDN's bucket becomes a connection** (the user's), as nothing would compare the two otherwise.
-- **Everything that rdk creates is tagged with its classification** (the user's), and with `none` if it handles no data.
+- **Everything that rdk creates is tagged with its classification** (the user's), and with `rdk:none` if it handles no data (the user's). No classification can have that name.
 - **Projects without classifications see no difference,** apart from the CDN's bucket.
+- **Shared policies (DD-79) can carry classifications and levels, but no exceptions.** The narrowest level holds, and for the same scope the project's own
+  comes before a shared one. So nobody undoes a source's rule for one kind by a level for the whole project.
 
 **Not chosen.** A list of allowed Regions for the whole project: it can't tell a public page from private mail. Following data through functions: the
 messages would be about a chain, and not two files. OpenAPI's registered `x-data-classification`, which is about single fields and masking.
@@ -4148,7 +4153,12 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README.
-- **Not built or tried in AWS yet.**
+- **The first two parts are built:** the policy, the field, the tags and `not_classified`, and then what goes from one thing to another. Regions,
+  encryption, TLS and logs are not. A classification has no such rules until rdk checks them, so that nobody trusts one that does nothing.
+- **What a kind or a statement says of its connections is believed.** Each kind says in its code which connections carry data, and rdk's tests fail if one
+  doesn't. A value that custom Terraform takes with `ref` counts as an address, and a test login as reading, though a page can send, too.
+- **Another project's APIs that take this project's logins** aren't seen. They matter only for what `browser-tests` show.
+- **Not tried in AWS yet.**
 
 ---
 
@@ -4259,6 +4269,7 @@ connections:
   [Route 53's default](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/SOA-NSrecords.html), which would fail the second run in production too. No record waits for `url`, so there is no cycle, and nothing that is deployed changes.
 - **The replacement of a test login's first secret waits for a run that logs in.** The first run is during the deployment, and an app has two secrets at most, of which Cognito never deletes the last. So `replace-secrets.sh` (DD-49)
   deletes the first only when its own is there. A secret that stays for 6 minutes belongs to no run. All logins wait together, for 15 minutes at most.
+- **It handles data** (DD-78), so it has `data_classification`, and its function, log, roles and schedule group have the tag. What each call and the site give is compared with that. Its test login carries no data, also beside a site, as each call is a connection.
 - **No role changes,** and `RolesVersion` stays. The function's role can only make the named calls, get the named logins and write its own log. The schedule's can only start the function.
 
 **Not chosen.** A setting on `deploy-tests`: the two differ in whether they may write, in what a failure stops and in what they cost. CloudWatch Synthetics: about US$15 a month for a run every 5 minutes in Sydney, and the tests would have to be written again.

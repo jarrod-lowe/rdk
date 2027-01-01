@@ -35,7 +35,7 @@ func (fakeTimer) GenerateCalls(string, []map[string]any, emit.Context, emit.Emit
 	return nil
 }
 func (fakeTimer) CallEdge() offer.Edge {
-	return offer.Edge{Type: "calls", Description: "starts", Data: offer.DataToTarget}
+	return offer.Edge{Type: "calls", Description: "starts", Data: offer.DataToTarget, Carries: offer.CarriesData}
 }
 func (fakeTimer) WithConnections(attrs map[string]any, to []emit.Connected) map[string]any {
 	return lambda.WithFunction(attrs, to)

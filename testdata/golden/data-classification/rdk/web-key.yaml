@@ -1,0 +1,4 @@
+kind: secret
+name: web-key
+description: Calls the weather service
+data_classification: internal

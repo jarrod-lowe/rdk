@@ -1,0 +1,4 @@
+kind: terraform
+name: exporter
+description: Its author tags what it makes
+data_classification: internal

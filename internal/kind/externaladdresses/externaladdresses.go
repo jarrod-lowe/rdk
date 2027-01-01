@@ -51,6 +51,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "The addresses that another project in the same AWS account publishes, for this project's functions and modules. A deployment reads those of its own environment's name. " +
 			"One that is not published yet is an empty text, and the deployment warns of it.",
 		Validate: validate,
+		Data:     schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name, which connections use. It is also the Terraform module label, and the start of each variable that a function gets: core gives CORE_API_URL.",
@@ -58,7 +59,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true,
 				Description: "What the other project's addresses are for here; feeds generated documentation.",
 				Example:     "The mail service's API"},
-			{Name: projectField, Type: schema.IdentifierType, Required: true,
+			{Name: projectField, Type: schema.IdentifierType, Link: schema.LinkNone, Required: true,
 				Description: "The other project's name, as in its rdk/config.yaml. One definition has all that is read from one project.",
 				Example:     "jmail-core"},
 			{Name: addressesField, Type: schema.MapType, Required: true,
@@ -128,7 +129,7 @@ func (Kind) Offer() offer.Offer {
 
 // Edge says what a connection means: the consumer learns the addresses.
 func (Kind) Edge(_, _ map[string]any) offer.Edge {
-	return offer.Edge{Type: "addresses", Description: "gets the addresses of", Data: offer.DataToConsumer}
+	return offer.Edge{Type: "addresses", Description: "gets the addresses of", Data: offer.DataToConsumer, Carries: offer.CarriesNoData}
 }
 
 // Effects gives the consumer each address. Its length is not known: rdk has not seen it, and it

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/diag"
@@ -211,6 +212,9 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	all = append(all, moves...)
 	given, sds := settings.Resolve(defs)
 	all = append(all, sds...)
+	classes, clds := classification.Resolve(defs)
+	clds = append(clds, classes.Connections(defs, graph)...)
+	all = append(all, clds...)
 	all = append(all, tds...)
 	all = append(all, checkCalledFunctions(defs, given, environments(defs))...)
 	all = append(all, checkTokens(defs)...)
@@ -265,6 +269,8 @@ func run(store repofs.Store, opts Options, resolve resolver, policy naming.Polic
 	warnings = append(warnings, tests...)
 	_, settingWarnings := connect.Split(sds)
 	warnings = append(warnings, settingWarnings...)
+	_, classWarnings := connect.Split(clds)
+	warnings = append(warnings, classWarnings...)
 	if len(envNames) == 0 {
 		warnings = append(warnings, noEnvironments())
 	}

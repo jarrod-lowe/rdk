@@ -1,0 +1,10 @@
+kind: alarms
+name: sign-ins
+description: Says when somebody may be guessing
+logs:
+  refused:
+    description: Many refused sign-ins
+    function: api
+    message: sign-in refused
+    count_over: 50
+    within: hour

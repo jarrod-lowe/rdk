@@ -256,7 +256,7 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 		}
 		links, problems := resolveConsumer(c, byName, names, lookup, pn)
 		ds = append(ds, problems...)
-		if !slices.ContainsFunc(problems, func(d diag.Diagnostic) bool { return !diag.IsWarning(d.Code) }) {
+		if !slices.ContainsFunc(problems, func(d diag.Diagnostic) bool { return !d.IsWarning() }) {
 			ds = append(ds, checkLinks(c, links, byName, lookup)...)
 		}
 		limits, needed, problems := resolveLimits(c, links, byName, lookup, pn)
@@ -332,6 +332,10 @@ func resolveReferences(d parse.Definition, byName map[string]parse.Definition, n
 	for _, ref := range r.References(d.Attrs) {
 		bad := func(code, summary, hint string) {
 			ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: ref.Field, Summary: summary, Hint: hint})
+		}
+		if err := ref.Valid(); err != nil {
+			bad(diag.CodeInternal, fmt.Sprintf("kind %q does not say what %q means: %v", d.Kind, ref.Field, err), "this is an rdk bug: report it")
+			continue
 		}
 		if ref.Resource == d.Name {
 			bad(diag.CodeReferenceSelf, fmt.Sprintf("%q refers to an output of %q itself", ref.Field, d.Name),
@@ -885,7 +889,7 @@ func Error(ds []diag.Diagnostic) error {
 // Split separates the diagnostics Resolve returns into errors and warnings.
 func Split(ds []diag.Diagnostic) (errs, warns []diag.Diagnostic) {
 	for _, d := range ds {
-		if diag.IsWarning(d.Code) {
+		if d.IsWarning() {
 			warns = append(warns, d)
 		} else {
 			errs = append(errs, d)

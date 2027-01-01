@@ -36,6 +36,8 @@ func TestSchemaFields(t *testing.T) {
 		"log_retention_days": {schema.IntType, false, nil, nil},
 		"alarm_policy":       {schema.IdentifierType, false, nil, nil},
 		"variables":          {schema.MapType, false, nil, nil},
+
+		"data_classification": {schema.IdentifierType, false, nil, nil},
 	}
 	if len(s.Fields) != len(cases) {
 		t.Errorf("schema has %d fields, want %d", len(s.Fields), len(cases))
@@ -179,7 +181,7 @@ func TestModuleFSHasExpectedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(got)
-	if want := []string{"main.tf", "outputs.tf", "variables.tf"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"classification.tf", "main.tf", "outputs.tf", "variables.tf"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("module files = %v, want %v", got, want)
 	}
 }

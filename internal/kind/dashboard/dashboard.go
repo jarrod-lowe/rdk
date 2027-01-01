@@ -37,6 +37,7 @@ func (Kind) Schema() schema.Kind {
 		Name: "dashboard",
 		Description: "One page in the CloudWatch console with the project's alarms, and graphs of its CDNs, APIs, functions, queues, schedules, step functions, scheduled tests and tables. " +
 			"rdk decides what is on it. A project can have one.",
+		Data: schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the dashboard's name in AWS from it.",

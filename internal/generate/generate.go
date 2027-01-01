@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/bootstrap"
+	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/emit"
@@ -89,9 +90,13 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 	if wrong, _ := connect.Split(ds); len(wrong) > 0 { // apply has refused them
 		return nil, fmt.Errorf("%s: internal error: %s", wrong[0].File, wrong[0].Summary)
 	}
+	classes, ds := classification.Resolve(defs)
+	if wrong := classification.Mistakes(ds); len(wrong) > 0 {
+		return nil, fmt.Errorf("%s: internal error: %s", wrong[0].File, wrong[0].Summary)
+	}
 	set := repofs.NewFileSet()
 	asked := Declared(defs)
-	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+alarmsSection(defs, envs, given)+eventsSection(defs)+gotEventsSection(defs)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), len(policySources(defs)) > 0)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
+	if err := set.Bytes(repofs.Managed("README.md"), []byte(readme+environmentsSection(defs, envs)+deploymentsSection()+namesSection(envs, names, helpersOf(defs))+sharedPoliciesSection(defs, given)+settingsSection(defs, envs, given)+variablesSection(defs, envs, given)+classificationSection(classes, classification.Statements(defs))+alarmsSection(defs, envs, given)+eventsSection(defs)+gotEventsSection(defs)+dashboardSection(defs, envs, names)+bootstrapSection(envs, len(asked) > 0)+pipelineSection(envs)+deployTestsSection(envs, defs, graph)+browserTestsSection(envs, browserTests(defs, graph), publishedApps(defs))+typeScriptSection(envs, typeScriptApps(defs), publishedApps(defs))+checksSection(envs, codeChecks(defs), len(policySources(defs)) > 0)+githubSection(envs)+hooksSection(envs, len(asked) > 0)+deploySection(envs, testLoginPools(defs), len(zonesOf(defs)) > 0, publishedApps(defs), len(namesOf[kind.Dashboard](defs)) > 0)+catalogueSections(defs, graph)+userModulesSection(defs, asked, Profiles(defs), graph)+connectionsSection(graph))); err != nil {
 		return nil, err
 	}
 
@@ -105,7 +110,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		return nil, err
 	}
 
-	doc, err := tfDoc(defs, graph, given)
+	doc, err := tfDoc(defs, graph, given, classes)
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +249,9 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		}
 		ctx.Limits, ctx.Callers = node.Limits, nil
 		ctx.Connected = connectedTo(node, byName)
+		if classes.Any() {
+			ctx.Classification = classes.Of(d.Name)
+		}
 		if d.Kind == "lambda" {
 			ctx.Callers = callers[d.Name]
 		}
@@ -251,7 +259,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 			return nil, fmt.Errorf("%s: %w", d.File, err)
 		}
 	}
-	ctx.Limits, ctx.Callers, ctx.Connected = nil, nil, nil
+	ctx.Limits, ctx.Callers, ctx.Connected, ctx.Classification = nil, nil, nil, ""
 	if err := generateCalls(defs, callers, ctx, out); err != nil {
 		return nil, err
 	}

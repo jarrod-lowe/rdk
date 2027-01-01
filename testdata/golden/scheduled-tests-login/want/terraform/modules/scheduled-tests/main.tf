@@ -39,6 +39,7 @@ locals {
 resource "aws_cloudwatch_log_group" "this" {
   name              = var.log_group_name
   retention_in_days = 30
+  tags              = local.classification_tag
 }
 
 # Only Lambda, and where AWS says for which function it asks, only for this one in this account. AWS does not
@@ -70,6 +71,7 @@ resource "aws_iam_role" "this" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  tags                 = local.classification_tag
 }
 
 # Its own log, and no other.
@@ -110,6 +112,7 @@ resource "aws_lambda_function" "this" {
   function_name = var.name
   description   = var.description
   role          = aws_iam_role.this.arn
+  tags          = local.classification_tag
 
   runtime       = "provided.al2023"
   architectures = ["arm64"]
@@ -159,9 +162,9 @@ resource "aws_lambda_function_event_invoke_config" "this" {
 resource "aws_scheduler_schedule_group" "this" {
   name = var.schedule_group_name
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 }
 
 # AWS wants the ARN of the group here, and not that of a schedule. So nobody else's schedule can use the role.
@@ -191,6 +194,7 @@ resource "aws_iam_role" "scheduler" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.assume_scheduler_role.json
+  tags                 = local.classification_tag
 }
 
 data "aws_iam_policy_document" "start" {
@@ -252,6 +256,7 @@ resource "aws_cloudwatch_metric_alarm" "failures" {
     "INSUFFICIENT_DATA means that the tests do not run at all, so nobody knows if all is well:",
     "see whether the schedule ${var.schedule_name} is there and enabled, and whether the role ${var.scheduler_role_name} may start the function ${var.name}. A deployment puts all of them right.",
   ])
+  tags = local.no_data_tag
 
   comparison_operator = "LessThanThreshold"
   threshold           = 1

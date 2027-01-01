@@ -147,6 +147,8 @@ For each definition in each environment:
 - **One schedule, in a group of its own, with a role** that can only start this function. It is a rate, so AWS starts the first run at once.
 - **No second try.** Lambda doesn't run it again after an error, and AWS drops a start that is a minute late. The next run is soon.
 - **One alarm**, `<project>-<environment>-<name>-failures`. The function has no alarm for errors beside it.
+- **The tag `rdk:classification`,** in a project with [data classifications](2027-01-01-data-classification-design.md). All of it has that of the definition's `data_classification`, and the alarm has `rdk:none`. What a call answers, and the site, go to the tests, so
+  their classifications are compared. A test login carries nothing, as for `deploy-tests`, since each call is a connection.
 
 ### The alarm
 

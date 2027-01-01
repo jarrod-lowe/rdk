@@ -51,6 +51,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "The addresses of this project's entry points, for other projects in the same AWS account to find. Each is kept as plain text in SSM Parameter Store, " +
 			"in each environment, and the projects read the one of the environment with the same name (kind: external-addresses). It lets nobody call anything.",
 		Validate: validate,
+		Data:     schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name, for this repository only. Neither other projects nor Terraform's state have it, so an address can move from one definition to another and stay as it is.",
@@ -66,7 +67,7 @@ func (Kind) Schema() schema.Kind {
 					Description: "One address.",
 					Example:     "{ target: raw-email, values: { url: endpoint_url } }",
 					Fields: []schema.Field{
-						{Name: targetField, Type: schema.IdentifierType, Required: true,
+						{Name: targetField, Type: schema.IdentifierType, Link: schema.LinkNoData, Required: true,
 							Description: "The definition that the address is of. It must be an entry point: an http-api, a queue, live-updates, a user-pool, a cdn, or a module of your own (kind: terraform).",
 							Example:     "raw-email"},
 						{Name: valuesField, Type: schema.MapType,

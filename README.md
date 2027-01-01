@@ -3202,6 +3202,191 @@ such as `notes-test-push-key`:
 
 Then run the deployment again.
 
+## Classify your data
+
+You can say which sort of data each thing handles. rdk then sees to it that nothing is left out, and that data
+does not go where it may not be. **The goal is to stop people from leaking data by accident. It is not a
+guarantee against a determined bad actor.** rdk believes what your definitions say. It does not look at the
+data, or at what your code does with it.
+
+First name your classifications, as you like, in a file such as `our-data.yaml`:
+
+```yaml
+kind: policy/data-classification
+name: our-data
+description: The data that this project handles
+classifications:
+  public:
+    description: Anyone may see it
+    may_be_public: true
+    can_become: [internal]
+  internal:
+    description: IDs and counts that identify nobody
+    can_become: [protected]
+  protected:
+    description: Notes, addresses and logins
+```
+
+- **`can_become`** names the classifications that this data may be upgraded to. Upgrades follow on: here public data can
+  become protected, through internal. Nothing here can become less than it is. Of two that
+  cannot be compared, such as health and payment data, neither names the other.
+- **`may_be_public`** lets everyone have it, with no login. An upgrade cannot lead from data without it to data with it.
+
+Then give one to each thing that handles data. It says what that thing is prepared to handle. In
+`diary.yaml`:
+
+```yaml
+kind: s3-bucket
+name: diary
+description: What people write each day
+data_classification: protected
+```
+
+`rdk apply` refuses a definition that handles data and has no `data_classification`, and a name
+that no policy has. Buckets, tables, functions, step functions, queues, APIs, websites and everything else that holds
+or passes on data has the field, tests and your own Terraform too. A schedule, an alarm or a zone of
+names has none, as it handles no data. `rdk explain our-data` lists what has which.
+
+**What rdk makes in AWS gets the tag `rdk:classification`,** so you can find and count it there. The
+log and the role of a function have the function's. What handles no data has `rdk:none`,
+such as an alarm, and so does what has no classification. In X-Ray,
+you find a function's traces with `annotation.rdk_classification = "protected"`. Four sorts of code are in no
+trace that says so: a function that gets a table's events, a step function itself, tests that run all the time, and rdk's own functions for
+those events and for the numbers of CDNs. The stage of an API and a
+single schedule have no tags, and what takes events from a bus to a queue has only the project's own. Tag your own Terraform yourself: rdk cannot look into it.
+
+Without a policy of this kind, nothing changes, and rdk says nothing.
+
+### Say what goes from one thing to another
+
+rdk takes it that a connection carries what its sender is prepared to handle. For a read, the sender is what is read. So
+a function for protected data may not write to an internal bucket: `rdk apply` refuses that, as `not_allowed`. If what
+goes there really is internal, say so on the connection. In `count-words.yaml`:
+
+```yaml
+kind: lambda
+name: count-words
+description: Counts the words of each day
+data_classification: protected
+input: { type: Day }
+output: { type: Counted }
+connections:
+  diary:
+    - profile: read-only
+  counts:
+    - profile: write-only
+      data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Only the number of words
+```
+
+The other two fields are needed where data is lowered, which means that the sender's cannot become it.
+`classification_lowered_from` is the sender's, or a list if both ends send and both are lowered. If somebody gives the sender another
+classification later, it no longer matches, and that is an error until somebody looks again. The generated README lists
+each of these with its reason.
+
+| What goes there | What rdk says |
+| --- | --- |
+| Is of the receiver's classification | Nothing |
+| Can become it, in a bucket, a table or a vector bucket, which keeps it | A warning, `upgraded` |
+| Can become it, anywhere else | Nothing |
+| Cannot become it | An error, `not_allowed` |
+| One end has no classification, and a policy allows that | An error, `not_allowed`, unless the connection says which data goes there, and why |
+
+- **It covers all that one entry of a connection carries,** both ways if it reads and writes. A folder, some rows or an event
+  can have an entry of its own, and so its own classification.
+- **What carries only an address, a name or a start needs nothing,** such as a schedule, the `apps` of a user pool or a zone of names.
+- **A step function sends to the functions of its steps what the job has, and gets their results.** Who starts a job or answers a step sends to it. An `express` job
+  can send its result back, so a connection that starts one counts in both directions.
+- **For your own Terraform, both directions count,** as rdk cannot know. The values that it gets with `ref` do not count.
+- **A test login of `browser-tests` counts as a read** of every API that takes the logins of that pool, and of its
+  `live-updates`, as the page shows what they answer. For the pool of another project, rdk cannot see those, so you always have to say.
+- **What says something that is so anyway is an error,** so that none is left behind.
+
+**What a function returns** can be of another classification than all else that it handles. Say so once, with the name `$output`:
+
+```yaml
+connections:
+  $output:
+    - data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Names and addresses are removed first
+```
+
+It is for the result only, and an error where the result goes nowhere, as from a function that only a schedule starts.
+
+**A call of an API** says it in the OpenAPI document. It counts for the request and the answer:
+
+```yaml
+paths:
+  /v1/apps/{name}:
+    get:
+      operationId: getApp
+      x-rdk-function: apps
+      x-rdk-data-classification: public
+      x-rdk-classification-lowered-from: internal
+      x-rdk-classification-reason: Only the names of apps, before anyone logs in
+      security: [{ anyone: [] }]
+```
+
+**What everyone gets has to have `may_be_public: true`.** That is the classification of a `cdn`, and of what goes along a call with
+`x-rdk-auth: open`: what the call says, or else both the API's and the function's. Otherwise it is an error, `open_to_everyone`.
+
+### Begin with a project that exists
+
+You need not classify everything at once. A policy can make a finding, such as `not_classified`, an `error`, a
+`warning`, or nothing at all with `ignore`. It can do so for the whole project, for one kind, and for
+one definition, which needs a reason. The narrowest of them counts. In `our-levels.yaml`:
+
+```yaml
+kind: policy/data-classification
+name: our-levels
+description: How strict this project is about its data
+findings:
+  not_classified: warning
+findings_by_kind:
+  dynamodb-table: { not_classified: error }
+exceptions:
+  - resource: scratch
+    finding: not_classified
+    level: ignore
+    reason: Only made-up data, for trying things out
+```
+
+By itself, only `upgraded` is a warning, and the others are errors. For `not_allowed` and `upgraded`, which are between two
+things, the narrowest level of either counts, and the stricter of two for a kind. Only `not_classified` can have
+exceptions. One for another finding would be for each connection that somebody adds later, too: say on the connection
+or the call which data goes there. Without a classification at one end, that is needed for each of its connections.
+
+An exception that is no longer needed is an error, so none is left behind. The generated README lists
+the exceptions with their reasons, each level that is less strict than rdk's own, and what still has no
+classification.
+
+### Share them between repositories
+
+[Shared policies](#share-policies-between-repositories) can have classifications and levels too. Your definitions name a shared
+classification like one of your own.
+
+- **A name can be defined only once,** in your policies and all the sources. A second one is an error that names both files.
+- **The narrowest level counts, whoever set it.** For the same scope, which is the whole project or the same kind, your
+  own comes before a shared one. So a shared level for `cdn` holds even if yours for the whole project says something
+  else. To replace it, set yours for `cdn`.
+- **Two sources that set the same level are an error,** unless your own policy sets it.
+- **In a source, `can_become` can name only classifications of the same source.** Yours can name shared ones.
+- **A source cannot have `exceptions`,** as each names one resource. Keep them in a policy of your own.
+- **A source with classifications makes everything that handles data need one.** So the first version that has any is
+  a big change for each project that takes it. Levels alone do nothing in a project that has no classifications.
+
+The generated README and `rdk explain` say which are shared, and which shared levels yours are in place of.
+`rdk explain house-rules` lists all from that source.
+
+### What changes in AWS
+
+The first deployment after you add classifications changes the tags of everything, once, and the code
+of every function. Nothing is made again. The plan can show the policies and trust of a few roles as "known after
+apply", as it also does when a classification changes: those of a queue that gets events, of a table that sends some,
+of a schedule and of the numbers of CDNs. They name something whose tags change, and come out as they were.
+
 ## Know when something goes wrong
 
 rdk makes alarms for every function, API, queue, schedule, step function, CDN, `live-updates`, `scheduled-tests` and table that sends events by itself, in every environment. Each one goes to one SNS topic, and the text

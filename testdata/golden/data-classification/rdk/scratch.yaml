@@ -1,0 +1,4 @@
+# It has no classification, and an exception.
+kind: s3-bucket
+name: scratch
+description: For trying things out

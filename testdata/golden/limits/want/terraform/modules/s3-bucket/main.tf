@@ -67,9 +67,9 @@ resource "aws_s3_bucket" "this" {
   # force_destroy is deliberately absent: a replaced or removed bucket that
   # still holds objects must fail the apply, never lose them.
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 }
 
 resource "aws_s3_bucket_public_access_block" "this" {

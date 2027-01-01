@@ -62,7 +62,8 @@ type Shared struct {
 	Version string // of the source
 }
 
-func sharedOf(d parse.Definition) Shared {
+// SharedOf is which shared policy a definition is. It is empty for the repository's own.
+func SharedOf(d parse.Definition) Shared {
 	if d.From == (parse.Source{}) {
 		return Shared{}
 	}
@@ -70,22 +71,23 @@ func sharedOf(d parse.Definition) Shared {
 }
 
 // Path is the file from the root of the repository. dir is where the definitions are.
-func (s Source) Path(dir string) string { return s.Shared.path(dir, s.File) }
+func (s Source) Path(dir string) string { return s.Shared.Path(dir, s.File) }
 
 // ChosenPath is Path for Chosen.
-func (s Source) ChosenPath(dir string) string { return s.ChosenShared.path(dir, s.Chosen) }
+func (s Source) ChosenPath(dir string) string { return s.ChosenShared.Path(dir, s.Chosen) }
 
-func (s Shared) path(dir, file string) string {
+// Path is a file of this policy from the root of the repository. dir is where the definitions are.
+func (s Shared) Path(dir, file string) string {
 	if s == (Shared{}) && dir != "" {
 		return dir + "/" + file
 	}
 	return file
 }
 
-// says is a file in words, with the policy that it is a copy of.
-func (s Shared) says(dir, file string) string {
+// Says is a file in words, with the policy that it is a copy of.
+func (s Shared) Says(dir, file string) string {
 	if s == (Shared{}) {
-		return s.path(dir, file)
+		return s.Path(dir, file)
 	}
 	return s.Policy + " " + s.Version + " at " + file
 }
@@ -98,9 +100,9 @@ func (s Source) Says(dir string) string {
 	case s.Unused != "":
 		return "not used while " + s.Unused
 	case s.Entry != "":
-		return fmt.Sprintf("%s %q in %s", s.Field, s.Entry, s.Shared.says(dir, s.File))
+		return fmt.Sprintf("%s %q in %s", s.Field, s.Entry, s.Shared.Says(dir, s.File))
 	case s.Key != "":
-		return "a default in " + s.Shared.says(dir, s.File)
+		return "a default in " + s.Shared.Says(dir, s.File)
 	}
 	return "from " + dir + "/" + s.File
 }
@@ -114,7 +116,7 @@ func (s Source) ByDefault(dir string) string {
 	case s.File:
 		return ", by a default"
 	}
-	return ", by a default in " + s.ChosenShared.says(dir, s.Chosen)
+	return ", by a default in " + s.ChosenShared.Says(dir, s.Chosen)
 }
 
 // Value is one setting's value in one environment.
@@ -500,7 +502,7 @@ func (r rules) fromEntry(kindName, field, name string, f schema.Field, typ strin
 	values, ok := e.settings[f.Name]
 	v, _ := values.in(typ)
 	if v.Value == nil {
-		v.Source = Source{File: e.policy.File, Shared: sharedOf(e.policy), Field: field, Entry: name}
+		v.Source = Source{File: e.policy.File, Shared: SharedOf(e.policy), Field: field, Entry: name}
 	}
 	v.Source.Chosen, v.Source.ChosenShared = chosen.File, chosen.Shared
 	return v, ok
@@ -699,7 +701,7 @@ func (r rules) checkSources() []diag.Diagnostic {
 				}
 				var each []string
 				for _, v := range values {
-					each = append(each, v.Source.Shared.says("", v.Source.File))
+					each = append(each, v.Source.Shared.Says("", v.Source.File))
 				}
 				says := And(each)
 				if types[says] == nil {
@@ -929,18 +931,20 @@ func everyType() []naming.Environment {
 	return out
 }
 
-// twice is the error for an entry of d that another policy has too.
-func twice(d parse.Definition, at, field, name string, first parse.Definition) diag.Diagnostic {
-	out := diag.Diagnostic{Code: codesOf(field).duplicate, File: d.File, Field: at,
-		Summary: fmt.Sprintf("the %s %q is also defined in %s", field, name, sharedOf(first).path("", first.File)),
+// Twice is the error for something of d, at a field, that another policy has too. what is its name in
+// words, such as `the size "large"`.
+func Twice(code, what, at string, d, first parse.Definition) diag.Diagnostic {
+	from, before := SharedOf(d), SharedOf(first)
+	out := diag.Diagnostic{Code: code, File: d.File, Field: at,
+		Summary: fmt.Sprintf("%s is also defined in %s", what, before.Path("", first.File)),
 		Hint:    "keep one of the two"}
 	switch {
 	case first.From == d.From:
 	case d.From == (parse.Source{}):
-		out.Summary = fmt.Sprintf("the %s %q is also defined in %s", field, name, sharedOf(first).says("", first.File))
+		out.Summary = fmt.Sprintf("%s is also defined in %s", what, before.Says("", first.File))
 		out.Hint = "give this one another name: it cannot take the place of a shared one"
 	default:
-		out.Summary = fmt.Sprintf("the %s %q is defined in %s, and also in %s", field, name, sharedOf(d).says("", d.File), sharedOf(first).says("", first.File))
+		out.Summary = fmt.Sprintf("%s is defined in %s, and also in %s", what, from.Says("", d.File), before.Says("", first.File))
 		out.Hint = "take only one of the two sources, or ask the owner of one to give it another name"
 	}
 	return out
@@ -1027,7 +1031,7 @@ func readBlock(d parse.Definition, block, field string, fields []schema.Field, t
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		at := block + "." + name
 		if first, ok := to[name]; ok {
-			ds = append(ds, twice(d, at, field, name, first.policy))
+			ds = append(ds, Twice(codesOf(field).duplicate, fmt.Sprintf("the %s %q", field, name), at, d, first.policy))
 			continue
 		}
 		e := entry{policy: d, settings: map[string]byType{}}
@@ -1040,7 +1044,7 @@ func readBlock(d parse.Definition, block, field string, fields []schema.Field, t
 			}
 			e.settings[setting] = byType{}
 			for key, v := range values {
-				e.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Shared: sharedOf(d), Key: key, Field: field, Entry: name}}
+				e.settings[setting][key] = Value{Value: v, Source: Source{File: d.File, Shared: SharedOf(d), Key: key, Field: field, Entry: name}}
 			}
 		}
 		ds = append(ds, checkWhen(d.File, at, fields, e, bySetting, envs)...)
@@ -1185,7 +1189,7 @@ func readDefaults(defs []parse.Definition, envs []naming.Environment) (defaultVa
 					})
 					continue
 				}
-				out[d.Kind][setting][key] = Value{Value: values[key], Source: Source{File: d.File, Shared: sharedOf(d), Key: key}}
+				out[d.Kind][setting][key] = Value{Value: values[key], Source: Source{File: d.File, Shared: SharedOf(d), Key: key}}
 			}
 		}
 	}

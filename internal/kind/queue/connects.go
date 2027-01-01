@@ -36,7 +36,7 @@ func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[strin
 
 // CallEdge says what the connection to the function means.
 func (Kind) CallEdge() offer.Edge {
-	return offer.Edge{Type: "calls", Description: "gives its messages to", Data: offer.DataToTarget}
+	return offer.Edge{Type: "calls", Description: "gives its messages to", Data: offer.DataToTarget, Carries: offer.CarriesData}
 }
 
 // CheckLinks refuses a second function, and a type of message that rdk's own code has.

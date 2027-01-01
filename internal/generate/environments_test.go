@@ -3,12 +3,14 @@ package generate
 import (
 	"encoding/json"
 	"io/fs"
+	"path"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jarrod-lowe/rdk/internal/deployment"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 )
@@ -281,6 +283,10 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 			}
 			if k.Name() == "user-pool" { // whose tests may log in too, which the permissions boundary asks
 				text = strings.ReplaceAll(text, `"rdk:test-logins-for" = "/${join("/", local.for_projects)}/"`, "")
+			}
+			if path.Base(p) == "classification.tf" { // which has no part in what the roles may do
+				text = strings.ReplaceAll(text, "rdk:classification", "")
+				text = strings.ReplaceAll(text, policy.Unclassified, "")
 			}
 			if strings.Contains(text, "rdk:") {
 				t.Errorf("%s: %s names an rdk: tag; the provider's default_tags sets them", k.Name(), p)

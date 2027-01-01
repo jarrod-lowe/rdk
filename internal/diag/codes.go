@@ -348,6 +348,20 @@ const (
 	CodeEventFieldUnknown      = "event-field-unknown"
 	CodeEventTwice             = "event-twice"
 	CodeEventEntriesTooMany    = "event-entries-too-many"
+	// Of data classifications (DD-78). The first four are findings, whose level the project chooses.
+	CodeNotClassified         = "not-classified"
+	CodeNotAllowed            = "not-allowed"
+	CodeUpgraded              = "upgraded"
+	CodeOpenToEveryone        = "open-to-everyone"
+	CodeFindingNoException    = "finding-no-exception"
+	CodeUpgradeCircle         = "upgrade-circle"
+	CodeUpgradeLoosens        = "upgrade-loosens"
+	CodeUpgradeOtherSource    = "upgrade-other-source"
+	CodeStatementLoweredFrom  = "statement-lowered-from"
+	CodeStatementNoReason     = "statement-no-reason"
+	CodeStatementUnused       = "statement-unused"
+	CodeFindingLevelDuplicate = "finding-level-duplicate"
+	CodeFindingLevelUnused    = "finding-level-unused"
 )
 
 // all lists every code so the documentation coverage tests can check them.
@@ -415,6 +429,7 @@ var all = []string{
 	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsFunctionTypes, CodeStepsName,
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
+	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
 }
 
 // warnings are the codes that are warnings, not errors: they never stop an
@@ -435,7 +450,16 @@ var warnings = map[string]bool{
 	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true, CodeStepsRetryUnused: true,
 }
 
-// IsWarning reports whether code is a warning rather than an error. It is the
+// leveled are the codes whose level the project chooses, in a policy/data-classification: a
+// Diagnostic with one says by itself whether it is a warning (Diagnostic.IsWarning). It must match
+// the Findings section of docs/errors.md (a test checks).
+var leveled = map[string]bool{CodeNotClassified: true, CodeNotAllowed: true, CodeUpgraded: true, CodeOpenToEveryone: true}
+
+// HasLevel reports whether the project chooses the level of code.
+func HasLevel(code string) bool { return leveled[code] }
+
+// IsWarning reports whether code is always a warning rather than an error. With
+// Diagnostic.IsWarning, which also knows the codes that have no level of their own, it is the
 // single registry: anything that must tell the two apart (connect.Split, for
 // the codes a kind's CheckReceived returns) asks here.
 func IsWarning(code string) bool { return warnings[code] }

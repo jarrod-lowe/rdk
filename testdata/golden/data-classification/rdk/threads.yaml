@@ -1,0 +1,13 @@
+kind: dynamodb-table
+name: threads
+description: Threads and messages
+data_classification: protected
+connections:
+  events:
+    - event: thread-changed
+      on: [changed]
+      reshape:
+        thread: ${new.PK}
+      data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Only the ID of the thread that changed

@@ -1,0 +1,9 @@
+kind: queue
+name: jobs
+description: Threads that wait for a summary
+data_classification: internal
+connections:
+  events:
+    - events: [thread-changed]
+  worker:
+    - message: { type: ThreadChanged }

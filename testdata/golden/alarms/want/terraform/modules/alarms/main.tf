@@ -54,6 +54,7 @@ resource "aws_cloudwatch_metric_alarm" "this" {
 
   alarm_name        = var.alarm_names[each.key]
   alarm_description = "${trimsuffix(each.value.description, ".")}. ${local.what[each.key]} in ${local.last[each.value.within]}. See the function's log."
+  tags              = local.no_data_tag
 
   namespace   = aws_cloudwatch_log_metric_filter.this[each.key].metric_transformation[0].namespace
   metric_name = aws_cloudwatch_log_metric_filter.this[each.key].metric_transformation[0].name

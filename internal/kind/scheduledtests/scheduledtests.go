@@ -95,6 +95,7 @@ func (Kind) Schema() schema.Kind {
 		Validate: func(attrs map[string]any) *schema.FieldError {
 			return deploytests.CheckName(attrs, Dir, diag.CodeBadScheduledTestsName)
 		},
+		Data: schema.HandlesData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the names in AWS from it, and it is the directory scheduled-tests/<name>/ and the Terraform module label always.",
@@ -102,6 +103,7 @@ func (Kind) Schema() schema.Kind {
 			{Name: "description", Type: schema.StringType, Required: true, MaxLen: 256,
 				Description: "What these tests check, at most 256 characters; feeds generated documentation, and is the function's description.",
 				Example:     "Checks all the time that the API answers"},
+			schema.DataClassificationField(),
 			{Name: schema.PolicyField(scheduleBlock), Type: schema.IdentifierType, EntriesIn: "schedules",
 				Description: fmt.Sprintf("How often the tests run, by a name that a policy of yours defines. The default is a policy's. The default policy has every %s in environments of type prod, and every %s in the others. Tests that connect to a test login run every %s everywhere, as each login costs money.", defaultEveryProd, defaultEvery, defaultEveryLogin),
 				Example:     "often",
@@ -308,6 +310,10 @@ func (Kind) TargetKinds() []string {
 
 // NeedsConnection marks a definition without one as a mistake.
 func (Kind) NeedsConnection() {}
+
+// NamesItsCalls marks that each call is a connection, as in deploy-tests, so that a test login carries no data. Nor does a
+// site change that: these tests open no page that logs in.
+func (Kind) NamesItsCalls() {}
 
 // Capabilities lists what tests can receive.
 func (Kind) Capabilities() []offer.Capability {

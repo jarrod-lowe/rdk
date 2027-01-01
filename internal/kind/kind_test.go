@@ -364,7 +364,8 @@ func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 			}
 		}
 	}
-	accepted[policy.Alarms] = true // about the alarms of every kind
+	accepted[policy.Alarms] = true             // about the alarms of every kind
+	accepted[policy.DataClassification] = true // about the data of every kind
 	for _, k := range All() {
 		if policy.Is(k.Name()) != accepted[k.Name()] {
 			t.Errorf("%s is a policy, or is accepted, and not both", k.Name())
@@ -404,7 +405,7 @@ func TestTheHelpersThatKindsNeed(t *testing.T) {
 		if !slices.Equal(needed, helper.NameInputs()) {
 			t.Errorf("%v and %v", needed, helper.NameInputs())
 		}
-		given = append(needed, InputRolePath, InputRoleBoundaryName)
+		given = append(needed, InputRolePath, InputRoleBoundaryName, InputClassification)
 		slices.Sort(given)
 		var variables []string
 		ready := false
@@ -426,5 +427,169 @@ func TestTheHelpersThatKindsNeed(t *testing.T) {
 		if _, err := h.NameNeeds(naming.Environment{Name: "x"}); err == nil {
 			t.Errorf("%s has names without an account", h.Name)
 		}
+	}
+}
+
+// Every kind says whether it handles data, and one that does has the field for its classification. A kind
+// that forgets would otherwise keep data that nobody has to classify.
+func TestEveryKindSaysWhetherItHandlesData(t *testing.T) {
+	for _, k := range All() {
+		for _, problem := range dataProblems(k.Schema()) {
+			t.Error(problem)
+		}
+	}
+	// What the design's table says.
+	want := []string{"ai-model", "browser-tests", "cdn", "deploy-tests", "dynamodb-table", "event-bus", "external-api", "http-api",
+		"lambda", "live-updates", "queue", "s3-bucket", "scheduled-tests", "secret", "stepfunction", "terraform", "user-pool", "vector-bucket"}
+	var got []string
+	for _, k := range All() {
+		if k.Schema().Data == schema.HandlesData {
+			got = append(got, k.Name())
+			if _, ok := k.(Module); !ok {
+				t.Errorf("%s handles data, and is no resource that could be named in an exception", k.Name())
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the kinds that handle data are %v, want %v", got, want)
+	}
+}
+
+func dataProblems(k schema.Kind) []string {
+	var out []string
+	f, has := k.Field(schema.DataClassification)
+	if k.Data == schema.DataNotSaid {
+		out = append(out, k.Name+" does not say whether it handles data: set Data in its schema (DD-78)")
+	}
+	if has != (k.Data == schema.HandlesData) {
+		out = append(out, fmt.Sprintf("%s has the field %s: %v, and handles data: %v", k.Name, schema.DataClassification, has, !has))
+	}
+	if has && !reflect.DeepEqual(f, schema.DataClassificationField()) {
+		out = append(out, k.Name+" has a field of its own in the place of schema.DataClassificationField")
+	}
+	return out
+}
+
+func TestAKindThatDoesNotSayIsFound(t *testing.T) {
+	field := []schema.Field{schema.DataClassificationField()}
+	for _, tc := range []struct {
+		kind schema.Kind
+		want int
+	}{
+		{schema.Kind{}, 1},
+		{schema.Kind{Fields: field}, 2},
+		{schema.Kind{Data: schema.HandlesData}, 1},
+		{schema.Kind{Data: schema.HandlesNoData, Fields: field}, 1},
+		{schema.Kind{Data: schema.HandlesData, Fields: []schema.Field{{Name: schema.DataClassification}}}, 1},
+		{schema.Kind{Data: schema.HandlesData, Fields: field}, 0},
+		{schema.Kind{Data: schema.HandlesNoData}, 0},
+	} {
+		if got := dataProblems(tc.kind); len(got) != tc.want {
+			t.Errorf("%+v: %v, want %d", tc.kind, got, tc.want)
+		}
+	}
+}
+
+// Data that goes along a field or a document, and not a connection, has to be compared too (DD-78). So a field that
+// names something says whether that is another definition, and whether data goes there.
+func TestEveryFieldThatNamesSomethingSaysWhatItLinks(t *testing.T) {
+	for _, k := range All() {
+		for _, problem := range linkProblems(k) {
+			t.Error(problem)
+		}
+	}
+	for _, f := range schema.DataStatementFields() {
+		if f.Type == schema.IdentifierType && f.Link != schema.LinkNone {
+			t.Errorf("%s names a classification", f.Name)
+		}
+	}
+}
+
+func linkProblems(k Kind) []string {
+	var out []string
+	carries := false
+	var look func(path string, fields []schema.Field)
+	look = func(path string, fields []schema.Field) {
+		for _, f := range fields {
+			at := path + f.Name
+			ofPolicy := strings.HasSuffix(f.Name, "_policy") || f.Entry != nil || f.EntriesIn != ""
+			known := f.Name == "name" || f.Name == schema.DataClassification || ofPolicy
+			if f.Type == schema.IdentifierType && !known && f.Link == schema.LinkNotSaid {
+				out = append(out, k.Name()+": "+at+" does not say whether it links to another definition, and whether data goes there: set Link (DD-78)")
+			}
+			carries = carries || f.Link == schema.LinkData
+			look(at+".", f.Fields)
+			if f.Item != nil {
+				look(at+"[]", []schema.Field{*f.Item})
+			}
+		}
+	}
+	look("", k.Schema().Fields)
+	_, links := k.(DataLinker)
+	if carries && !links {
+		out = append(out, k.Name()+" has a field that carries data, and is no DataLinker")
+	}
+	_, calls := k.(FunctionCaller)
+	_, connects := k.(FunctionConnector)
+	if calls && !connects && !links {
+		out = append(out, k.Name()+" calls functions with no connection to them, and is no DataLinker")
+	}
+	return out
+}
+
+type fakeFields struct {
+	named
+	fields []schema.Field
+}
+
+func (f fakeFields) Schema() schema.Kind { return schema.Kind{Name: "fake", Fields: f.fields} }
+
+func TestAFieldThatDoesNotSayWhatItLinksIsFound(t *testing.T) {
+	other := schema.Field{Name: "other", Type: schema.IdentifierType}
+	for name, tc := range map[string]struct {
+		field schema.Field
+		want  int
+	}{
+		"not said":        {other, 1},
+		"in a list":       {schema.Field{Name: "others", Type: schema.ListType, Item: &schema.Field{Type: schema.IdentifierType}}, 1},
+		"in a map":        {schema.Field{Name: "m", Type: schema.MapType, Item: &schema.Field{Type: schema.ObjectType, Fields: []schema.Field{other}}}, 1},
+		"said":            {schema.Field{Name: "other", Type: schema.IdentifierType, Link: schema.LinkNoData}, 0},
+		"data, unhandled": {schema.Field{Name: "other", Type: schema.IdentifierType, Link: schema.LinkData}, 1},
+		"a policy's":      {schema.Field{Name: "size_policy", Type: schema.IdentifierType}, 0},
+	} {
+		if got := linkProblems(fakeFields{"fake", []schema.Field{tc.field}}); len(got) != tc.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// A login of tests carries what every API answers, unless a kind says that its calls are connections (DD-78).
+func TestWhichTestsNameTheirCalls(t *testing.T) {
+	var got []string
+	for _, k := range All() {
+		if _, ok := k.(CallNamer); ok {
+			got = append(got, k.Name())
+			if !slices.Contains(k.(CallNamer).TargetKinds(), "http-api") {
+				t.Errorf("%s cannot connect to an API, so it cannot name a call", k.Name())
+			}
+		}
+	}
+	if !slices.Equal(got, []string{"deploy-tests", "scheduled-tests"}) {
+		t.Errorf("%v name their calls", got)
+	}
+}
+
+func TestWhichKindsKeepDataAndServeEveryone(t *testing.T) {
+	var keep, serve []string
+	for _, k := range All() {
+		if k.Schema().KeepsData {
+			keep = append(keep, k.Name())
+		}
+		if k.Schema().ServesEveryone {
+			serve = append(serve, k.Name())
+		}
+	}
+	if !slices.Equal(keep, []string{"dynamodb-table", "s3-bucket", "vector-bucket"}) || !slices.Equal(serve, []string{"cdn"}) {
+		t.Errorf("%v keep data, and %v serve everyone", keep, serve)
 	}
 }
