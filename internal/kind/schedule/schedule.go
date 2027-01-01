@@ -55,6 +55,7 @@ func (Kind) Schema() schema.Kind {
 		Description: "Starts something at the times that you say, with Amazon EventBridge Scheduler. It connects to queues, to which it sends a message, and to functions and step functions, which it starts. " +
 			"Each connection is started separately. A start can be up to a minute late, and in rare cases one comes twice.",
 		Validate: checkWhen,
+		Data:     schema.HandlesNoData,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Resource name; the naming policy builds the names in AWS from it. The method of a function that it starts has it too: DailySweep for daily-sweep.",

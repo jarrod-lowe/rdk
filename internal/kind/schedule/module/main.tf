@@ -25,9 +25,9 @@ locals {
 resource "aws_scheduler_schedule_group" "this" {
   name = var.name
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 }
 
 # AWS wants the ARN of the group here, and not that of a schedule. So nobody else's schedule can use the role.
@@ -57,6 +57,7 @@ resource "aws_iam_role" "this" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  tags                 = local.classification_tag
 }
 
 data "aws_iam_policy_document" "start" {
@@ -134,6 +135,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
     "If the reason can pass, such as a limit, AWS keeps trying for 24 hours. If the role may not start it, that run is lost.",
     "See whether each function, queue or step function that the schedule connects to is there, and whether the role ${var.role_name} may use it. A deployment puts both right.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/Scheduler"
   metric_name = "TargetErrorCount"

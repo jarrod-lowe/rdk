@@ -52,9 +52,9 @@ resource "aws_appsync_api" "this" {
     }
   }
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 
   # Checked here, before there is an API, as well as by rdk apply: a fault in rdk stops the
   # deployment and does not let more people listen. The function needs both to tell who may. These
@@ -83,6 +83,7 @@ resource "aws_iam_role" "this" {
   path                 = var.role_path
   permissions_boundary = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${var.role_boundary_name}"
   assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+  tags                 = local.classification_tag
 }
 
 data "aws_iam_policy_document" "call" {
@@ -134,9 +135,9 @@ resource "aws_appsync_channel_namespace" "this" {
     }
   }
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 }
 
 # AppSync counts its own errors among the answers to requests to send. rdk's code sends again.
@@ -146,6 +147,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
     "AWS answered ${var.alarm.errors == 1 ? "a request" : "${var.alarm.errors} requests or more"} to send to the live updates ${var.name} with an error of its own, in 5 minutes.",
     "Messages may not have arrived. The log of each function that sends says which did not, if its code logs that. If it goes on, see AWS's health page.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/AppSync"
   metric_name = "5XXError"

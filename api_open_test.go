@@ -116,7 +116,7 @@ func TestOpenCallsComeAndGo(t *testing.T) {
 func routesAndStage(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, name := range []string{"main.tf", "variables.tf"} {
+	for _, name := range []string{"main.tf", "variables.tf", "classification.tf"} {
 		b, err := fs.ReadFile(httpapi.New().ModuleFS(), name)
 		if err != nil {
 			t.Fatal(err)
@@ -135,7 +135,7 @@ func routesAndStage(t *testing.T) map[string]string {
 	if !found || withoutLog == stage || alone == withoutLog {
 		t.Fatalf("the module's routes or its stage are not as they were:\n%s", stage)
 	}
-	return map[string]string{"main.tf": routes + alone, "variables.tf": files["variables.tf"]}
+	return map[string]string{"main.tf": routes + alone, "variables.tf": files["variables.tf"], "classification.tf": files["classification.tf"]}
 }
 
 // inOrder checks that each change is there, and that no change of its sort comes after the first of

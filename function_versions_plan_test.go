@@ -325,7 +325,11 @@ func newVersionsProject(t *testing.T) *versionsProject {
 func moduleFiles(t *testing.T, module fs.FS) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, name := range []string{"main.tf", "variables.tf", "outputs.tf"} {
+	names, err := fs.Glob(module, "*.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
 		b, err := fs.ReadFile(module, name)
 		if err != nil {
 			t.Fatal(err)

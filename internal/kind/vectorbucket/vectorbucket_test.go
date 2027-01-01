@@ -14,14 +14,14 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// A definition says what the bucket is for and nothing else, and neither does the module offer to
+// A definition says what the bucket is for and what data is in it, and nothing else, and neither does the module offer to
 // delete indexes.
 func TestTheDefinitionAndTheModule(t *testing.T) {
 	var fields []string
 	for _, f := range New().Schema().Fields {
 		fields = append(fields, f.Name)
 	}
-	if !slices.Equal(fields, []string{"name", "description"}) {
+	if !slices.Equal(fields, []string{"name", "description", "data_classification"}) {
 		t.Errorf("%v", fields)
 	}
 	got, err := New().ModuleCall(map[string]any{"name": "search", "description": "d"})

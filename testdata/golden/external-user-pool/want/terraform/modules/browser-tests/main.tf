@@ -13,4 +13,5 @@ module "role" {
   repository         = var.repository
   policy_statements  = var.policy_statements
   values             = var.values
+  classification     = var.classification
 }

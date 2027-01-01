@@ -1,0 +1,6 @@
+kind: deploy-tests
+name: smoke
+description: Checks that the API answers after each deployment
+data_classification: internal
+connections:
+  core: [{ calls: [listThreads] }]

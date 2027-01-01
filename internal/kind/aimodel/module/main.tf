@@ -40,9 +40,9 @@ resource "aws_bedrock_inference_profile" "this" {
     copy_from = local.source_arn
   }
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 
   # Its users get the new profile before the old one goes. Two may have one name.
   # IAM takes a while to use their new policy, so calls can be refused until then,

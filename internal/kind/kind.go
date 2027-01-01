@@ -292,6 +292,24 @@ type ProjectUser interface {
 	UsesProject()
 }
 
+// InputClassification is the module input that receives the classification of a definition's data, or
+// policy.Unclassified, for the tag TagClassification (DD-78). The spine fills it, and only in a project
+// with data classifications: without it nothing gets the tag.
+const InputClassification = "classification"
+
+// TagClassification is the tag with a resource's classification.
+const TagClassification = "rdk:classification"
+
+// classificationFile is the file of a module with that input, and with the tags to put on what it makes. It
+// is the same in every module. A test over them all checks that everything that AWS can tag is tagged.
+const classificationFile = "classification.tf"
+
+// IsClassified reports whether a module, rooted at its own directory, takes InputClassification.
+func IsClassified(module fs.FS) bool {
+	_, err := fs.Stat(module, classificationFile)
+	return err == nil
+}
+
 // The module inputs that an Alarmer has. The spine fills both.
 const (
 	// InputAlarmTopic is where the alarms send: the ARN of the environment's SNS topic, from the

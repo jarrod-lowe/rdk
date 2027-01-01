@@ -1,0 +1,4 @@
+kind: lambda
+name: may-listen
+description: Decides who may listen to the changes of an account
+data_classification: protected

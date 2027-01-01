@@ -35,6 +35,7 @@ resource "aws_apigatewayv2_api" "this" {
   name          = var.name
   description   = var.description
   protocol_type = "HTTP"
+  tags          = local.classification_tag
 
   # What AWS answers a browser that asks whether a page from elsewhere may make a call. No function
   # runs for that, and it changes nothing of who may make a call: the routes say that. The time is
@@ -211,6 +212,7 @@ resource "aws_lambda_permission" "this" {
 resource "aws_cloudwatch_log_group" "this" {
   name              = var.log_group_name
   retention_in_days = var.log_retention_days
+  tags              = local.classification_tag
 }
 
 # AWS lets its delivery service write here for any API of the account, by the first statement,
@@ -318,9 +320,9 @@ resource "aws_acm_certificate" "name" {
   domain_name       = var.domain_name
   validation_method = "DNS"
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.no_data_tag)
 
   lifecycle {
     create_before_destroy = true
@@ -346,9 +348,9 @@ resource "aws_apigatewayv2_domain_name" "this" {
 
   domain_name = var.domain_name
 
-  tags = {
+  tags = merge({
     Purpose = local.purpose
-  }
+  }, local.classification_tag)
 
   domain_name_configuration {
     certificate_arn = aws_acm_certificate_validation.name[0].certificate_arn
@@ -378,6 +380,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
     "The API ${var.name} gave ${var.alarm.errors == 1 ? "an answer" : "${var.alarm.errors} answers or more"} in the 500s in 5 minutes.",
     "Its log, ${var.log_group_name}, says which calls those were. Then see the log of the function that answers them.",
   ])
+  tags = local.no_data_tag
 
   namespace   = "AWS/ApiGateway"
   metric_name = "5xx"

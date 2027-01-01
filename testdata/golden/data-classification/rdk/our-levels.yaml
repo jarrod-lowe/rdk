@@ -1,0 +1,10 @@
+kind: policy/data-classification
+name: our-levels
+description: How strict this project is about its data
+findings_by_kind:
+  ai-model: { not_classified: warning }
+exceptions:
+  - resource: scratch
+    finding: not_classified
+    level: ignore
+    reason: Only made-up data, for trying *new* things out

@@ -39,6 +39,7 @@ func (Kind) Schema() schema.Kind {
 		Name: Name,
 		Description: "Policies that several repositories share, from one git repository with version tags. `rdk fetch` keeps copies of them in rdk-fetched/, and `rdk apply` uses the copies beside the policies in rdk/. " +
 			"A default in rdk/ comes before a shared one. The source has them in its own rdk/, where every file has to be a policy: only config.yaml and deployments/ are passed over.",
+		Data:     schema.HandlesNoData,
 		Validate: validate,
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,

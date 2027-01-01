@@ -525,6 +525,63 @@ func TestAnOwnListByType(t *testing.T) {
 	}
 }
 
+const ourData = "kind: policy/data-classification\nname: our-data\ndescription: d\nclassifications:\n  internal: { description: IDs. }\n  protected: { description: Mail }\n"
+
+func TestAClassificationIsExplained(t *testing.T) {
+	bucket := "kind: secret\nname: key\ndescription: d\n"
+	for name, tt := range map[string]struct {
+		ask   string
+		files map[string]string
+		want  string // the end of the text
+	}{
+		"in the table": {"api", map[string]string{"api.yaml": function + "data_classification: protected\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
+alarm.send           true       rdk's own default
+versions_kept        10         rdk's own default
+data_classification  protected  from rdk/api.yaml`},
+		"the only row": {"key", map[string]string{"key.yaml": bucket + "data_classification: internal\n", "dev.yaml": dev, "our-data.yaml": ourData}, `
+data_classification  internal  from rdk/key.yaml`},
+		"none, and refused": {"api", map[string]string{"api.yaml": function, "dev.yaml": dev, "our-data.yaml": ourData}, `
+
+it handles data and has no data_classification, so rdk apply will refuse it`},
+		"none, and accepted": {"key", map[string]string{"key.yaml": bucket, "dev.yaml": dev, "our-data.yaml": ourData + "findings: { not_classified: ignore }\n"}, `
+
+it handles data and has no data_classification, which a policy accepts`},
+		"the policy itself": {"our-data", map[string]string{"api.yaml": function + "data_classification: protected\n", "key.yaml": bucket, "x.yaml": strings.Replace(bucket, "key", "x", 1) + "data_classification: protected\n",
+			"our-data.yaml": ourData + "findings_by_kind: { cdn: { not_classified: warning } }\nexceptions: [{ resource: key, finding: not_classified, level: ignore, reason: Only made-up data }]\n"},
+			`
+internal: IDs. Used by nothing
+protected: Mail. Used by api and x
+not_classified is warning for the kind cdn
+not_classified is ignore for key: Only made-up data`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _, err := resource(t, tt.ask, "", tt.files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix("\n"+got.Text.Summary, tt.want) {
+				t.Errorf("got\n%s\nwant at the end%s", got.Text.Summary, tt.want)
+			}
+			for _, r := range got.Records {
+				if r.Code != diag.CodeExplained || r.Summary == "" {
+					t.Errorf("%+v", r)
+				}
+			}
+		})
+	}
+	// Without a classification in the project there is nothing to say of it.
+	got, _, err := resource(t, "api", "", map[string]string{"api.yaml": function, "dev.yaml": dev})
+	if err != nil || strings.Contains(got.Text.Summary, "classif") {
+		t.Errorf("%v\n%s", err, got.Text.Summary)
+	}
+	// What rdk apply refuses makes the answer uncertain.
+	for _, ask := range []string{"api", "our-data"} {
+		if _, _, err := resource(t, ask, "", map[string]string{"api.yaml": function + "data_classification: what\n", "our-data.yaml": ourData}); err == nil {
+			t.Errorf("%s: no error", ask)
+		}
+	}
+}
+
 // What is from a shared policy says from which source and version, and the table also says which shared
 // values something here is in place of.
 func TestSharedPolicies(t *testing.T) {
@@ -568,5 +625,66 @@ log_retention_days is in place of 7 in dev: a default in house-rules/shared v1.2
 			{diag.Int("value", 30)}})}
 	if attrs := got.Records[4].Attrs; !reflect.DeepEqual(attrs, last) {
 		t.Errorf("got %+v, want %+v", attrs, last)
+	}
+}
+
+// What is classified by a shared policy says so, and the name of the definition that brings it lists all.
+func TestSharedClassificationsAreExplained(t *testing.T) {
+	const (
+		dataAt   = "rdk-fetched/house-rules/our-data.yaml"
+		levelsAt = "rdk-fetched/house-rules/levels.yaml"
+		rules    = "kind: external-policies\nname: house-rules\ndescription: d\nrepository: https://github.com/acme/rules\nversion: v1.2.0\n"
+		levels   = "kind: policy/data-classification\nname: levels\ndescription: d\n"
+		secret   = "kind: secret\nname: key\ndescription: d\n"
+		own      = "kind: policy/data-classification\nname: mine\ndescription: d\nfindings: { not_classified: warning }\n"
+	)
+	for name, tt := range map[string]struct {
+		ask    string
+		own    map[string]string
+		shared map[string]string
+		want   string // the end of the text
+	}{
+		"in the table": {"key", map[string]string{"key.yaml": secret + "data_classification: internal\n"}, map[string]string{"our-data.yaml": ourData}, `
+data_classification  internal  internal  internal  from rdk/key.yaml
+
+there are no environments yet, so the columns are the types of environment
+
+the classification internal is from house-rules/our-data v1.2.0 at ` + dataAt},
+		"none, by a shared level": {"key", map[string]string{"key.yaml": secret}, map[string]string{"our-data.yaml": ourData, "levels.yaml": levels + "findings: { not_classified: ignore }\n"}, `
+it handles data and has no data_classification, which a policy accepts: not_classified is ignore in house-rules/levels v1.2.0 at ` + levelsAt},
+		"the source": {"house-rules", map[string]string{"key.yaml": secret + "data_classification: internal\n", "mine.yaml": own},
+			map[string]string{"our-data.yaml": ourData, "levels.yaml": levels + "findings: { not_classified: ignore }\nfindings_by_kind: { cdn: { not_classified: warning } }\n"}, `
+internal: IDs. Used by key (house-rules/our-data v1.2.0 at ` + dataAt + `)
+protected: Mail. Used by nothing (house-rules/our-data v1.2.0 at ` + dataAt + `)
+not_classified is warning for the kind cdn (house-rules/levels v1.2.0 at ` + levelsAt + `)
+not_classified is ignore for the whole project (house-rules/levels v1.2.0 at ` + levelsAt + `), but rdk/mine.yaml has warning, which holds`},
+		"the own policy": {"mine", map[string]string{"mine.yaml": own}, map[string]string{"our-data.yaml": ourData, "levels.yaml": levels + "findings: { not_classified: ignore }\n"}, `
+not_classified is warning for the whole project, in place of ignore in house-rules/levels v1.2.0 at ` + levelsAt},
+		"levels without classifications": {"house-rules", map[string]string{"key.yaml": secret}, map[string]string{"levels.yaml": levels + "findings: { not_classified: ignore }\n"}, `
+nothing here uses it, as the project has no data classifications`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := repofs.NewMem()
+			m.Files()["rdk/config.yaml"], m.Files()["rdk/house-rules.yaml"] = []byte(config), []byte(rules)
+			for file, text := range tt.own {
+				m.Files()["rdk/"+file] = []byte(text)
+			}
+			copies := map[string][]byte{}
+			for file, text := range tt.shared {
+				copies[file] = []byte(text)
+				m.Files()["rdk-fetched/house-rules/"+file] = copies[file]
+			}
+			if _, _, err := Resource(m, "rdk", tt.ask, ""); err == nil || !strings.Contains(err.Error(), "record.json") {
+				t.Errorf("without a record: %v", err)
+			}
+			m.Files()["rdk-fetched/house-rules/record.json"] = sharedpolicies.NewRecord(externalpolicies.Source{URL: "https://github.com/acme/rules", Version: "v1.2.0"}, "c", copies).Bytes()
+			got, _, err := Resource(m, "rdk", tt.ask, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix("\n"+got.Text.Summary, tt.want) {
+				t.Errorf("got\n%s\nwant at the end%s", got.Text.Summary, tt.want)
+			}
+		})
 	}
 }

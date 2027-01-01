@@ -4137,8 +4137,10 @@ where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-class
 - **A classification lists what it `can_become`.** A strict ladder can't say that health and payment data are both sensitive, and neither above the other.
 - **A classification changes only on a connection** (the user's), with a reason and what it is lowered from. What a function returns is a connection too, `$output`.
 - **A CDN's bucket becomes a connection** (the user's), as nothing would compare the two otherwise.
-- **Everything that rdk creates is tagged with its classification** (the user's), and with `none` if it handles no data.
+- **Everything that rdk creates is tagged with its classification** (the user's), and with `rdk:none` if it handles no data (the user's). No classification can have that name.
 - **Projects without classifications see no difference,** apart from the CDN's bucket.
+- **Shared policies (DD-79) can carry classifications and levels, but no exceptions.** The narrowest level holds, and for the same scope the project's own
+  comes before a shared one. So nobody undoes a source's rule for one kind by a level for the whole project.
 
 **Not chosen.** A list of allowed Regions for the whole project: it can't tell a public page from private mail. Following data through functions: the
 messages would be about a chain, and not two files. OpenAPI's registered `x-data-classification`, which is about single fields and masking.
@@ -4147,7 +4149,9 @@ messages would be about a chain, and not two files. OpenAPI's registered `x-data
 
 - **It checks definitions, and not code or data.** A wrong classification is believed, and a function can send to the open internet.
 - **A user pool's email and login pages** can leave the Regions, and are only listed in the generated README.
-- **Not built or tried in AWS yet.**
+- **Only the first part is built:** the policy, the field, the tags and `not_classified`. rdk compares nothing yet, and says so in its README. A
+  classification has no rules until rdk checks them, so that nobody trusts one that does nothing.
+- **Not tried in AWS yet.**
 
 ---
 
@@ -4249,7 +4253,6 @@ automatically, which belongs to canary deployments (B17).
 
 **Residual risk / still open.**
 
-- **It has not been tried in AWS yet.** Plan tests cover the order and the repair, against a server that answers as AWS does. The design lists what the live test has to show.
-- **AWS puts tags on a function, and not on its versions or aliases.** Its documentation does not say how it judges the tags that rdk's roles ask for. If it refuses, the roles have to change.
-- **AWS can take some seconds to act on a new permission,** so an API may refuse some requests during the first upgrade. The live test measures it.
+- **The live test in AWS passed on 2027-01-01,** and the design has what it showed. AWS judges a function's versions and `live` by the function's own tags, so the roles hold as they are. Not tried: live updates, and the pipeline on GitHub.
+- **AWS can take some seconds to act on a new permission,** so an API may refuse some requests during the first upgrade. None of 654 were refused in the live test, which was one upgrade of one API.
 - **If the first upgrade itself stops before a function's first version,** the next deployment may point `live` at `$LATEST`. The one after it puts that right.

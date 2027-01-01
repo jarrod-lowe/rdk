@@ -1,0 +1,54 @@
+{
+  "components": {
+    "securitySchemes": {
+      "aws": {
+        "scheme": "aws4-hmac-sha256",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Mailer",
+    "version": "2026-11-02"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/letters": {
+      "post": {
+        "operationId": "sendLetter",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "to",
+                  "text"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "It will be sent"
+          }
+        },
+        "security": [
+          {
+            "aws": []
+          }
+        ]
+      }
+    }
+  }
+}

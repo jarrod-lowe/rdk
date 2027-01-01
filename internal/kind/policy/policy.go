@@ -123,6 +123,7 @@ func (k Kind) Schema() schema.Kind {
 		Name:        k.name,
 		Description: "What holds for every " + k.about + " of the project: what each name that a definition asks for means in each type of environment, and defaults for what definitions leave out. A project can have several policies.",
 		Validate:    k.validate,
+		Data:        schema.HandlesNoData,
 		Fields: append([]schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Policy name, a resource name. It shares its namespace with resources and environments, and is in no name in AWS.",

@@ -219,7 +219,7 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 	defer server.Close()
 	tf, dir := terraformBinary(t), t.TempDir()
 	files := map[string]string{}
-	for _, name := range []string{"main.tf", "variables.tf"} {
+	for _, name := range []string{"main.tf", "variables.tf", "classification.tf"} {
 		b, err := fs.ReadFile(httpapi.New().ModuleFS(), name)
 		if err != nil {
 			t.Fatal(err)
@@ -231,7 +231,7 @@ func TestCallsThatChangeWhoMayMakeThem(t *testing.T) {
 	if !found {
 		t.Fatal("the module's routes do not end where they did")
 	}
-	writeFiles(t, filepath.Join(dir, "api"), map[string]string{"main.tf": routes, "variables.tf": files["variables.tf"]})
+	writeFiles(t, filepath.Join(dir, "api"), map[string]string{"main.tf": routes, "variables.tf": files["variables.tf"], "classification.tf": files["classification.tf"]})
 
 	role := func(function string) jsonMap { return jsonMap{"function": function, "authorization": "AWS_IAM"} }
 	person := func(function, pool string) jsonMap {

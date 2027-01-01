@@ -34,6 +34,7 @@ func (AlarmsKind) Schema() schema.Kind {
 	return schema.Kind{
 		Name:        Alarms,
 		Description: "What holds for every alarm of the project: whether it sends messages. That is for the alarms that rdk makes by itself, and for those of your own. When an alarm goes off is in the policy of what it is about, such as policy/queue.",
+		Data:        schema.HandlesNoData,
 		Validate: func(attrs map[string]any) *schema.FieldError {
 			if values, _ := attrs[item.Name].(map[string]any); len(values) == 0 {
 				return &schema.FieldError{Code: diag.CodeMissingField, Field: item.Name,

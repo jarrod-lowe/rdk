@@ -110,22 +110,29 @@ Only code and settings go back. The role, tables, buckets and secrets are the sa
 No role should need a new permission, so `RolesVersion` stays, and nobody has to run `bootstrap.sh` for this. The apply role already has every Lambda action on functions with the environment's names, and
 those patterns cover versions and `live`.
 
-**One thing is unproven.** rdk's policies also ask for tags, and AWS puts tags on a function but not on its versions or aliases. AWS's documentation does not say how it judges those. If it refuses them, the policies have
-to change, and that needs the room that B4 makes.
+rdk's policies also ask for tags, and AWS puts tags on a function but not on its versions or aliases. AWS's documentation does not say how it judges those. The live test showed that it goes by the tags of the function.
 
 ## What is left for canary deployments (B17)
 
 B17 can split the calls to `live` between two versions, and watch each version's errors. It will have to tell Terraform to leave `live` alone while something else moves it. Nothing here does any of that.
 
-## What the live test has to show
+## What the live test showed
 
-1. The real deploy roles can publish, move `live`, and delete one version, and are refused another environment's.
-2. An API, a queue, a schedule, live updates and a step function all reach the function by `live`.
-3. An upgrade under steady calls: how many API requests fail, and that no queue message is lost. A stopped queue stays stopped.
-4. A deployment that is stopped before publishing is put right by the next one.
-5. `live` moved back by hand works, and the next deployment moves it forward.
-6. Only the number of versions in the policy is left, and removing the definition deletes the function with all its versions.
-7. The commands that stop a queue, as the README gives them, find a trigger that belongs to `live`.
+It ran on 2027-01-01 in the Sandbox account, in Sydney, with two environments and the deploy roles that rdk makes. It was deployed from a machine, in the order of the pipeline's script.
+
+1. **The roles hold as they are.** They publish, move `live` and delete one version. Another environment's roles are refused, and the plan role can change nothing.
+2. **An API, a queue, a schedule and a step function reach the function by `live`.** A job that began before the upgrade, with the older steps, could still call its function.
+3. **The first upgrade refused some API calls, and the design changed.** It had 738 steady calls, and 15 got a 500 within 7 seconds. The old permission went one second after the integration had changed, and API
+   Gateway went on calling the function itself. Since then that permission stays. The upgrade was measured again with an API and one function: none of 654 calls were refused, and the function itself still answered for a while.
+4. **No message was lost.** All 105 were handled, none twice. A queue that was stopped by hand stayed stopped, with its messages.
+5. **A deployment that stopped before it published is put right by the next one.** Terraform alone saw nothing to do, while callers were on the old code.
+6. **`live` moved back by hand works,** the version that it points at is not deleted, and the next deployment moves it forward.
+7. **Only the number of versions in the policy is left.** Removing a function deletes all its versions.
+8. **The README's commands find the trigger of a queue.** It belongs to `live`: the function's bare name finds nothing.
+
+AWS goes on counting if a function is deleted and made again with the same name. So the first version of a new function can have a higher number than 1.
+
+Not tried in AWS: live updates, a module of the project's own with `profile: invoke`, and a run of the pipeline on GitHub.
 
 ## Cost
 
