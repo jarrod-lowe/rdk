@@ -105,7 +105,7 @@ func (Kind) Schema() schema.Kind {
 			schema.DataClassificationField(),
 			{Name: documentField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Required: true, MaxLen: 200,
 				Pattern: documentPattern, PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
-				Description: "The OpenAPI document, 3.0 or 3.1, by its path from the root of the repository. x-rdk-function in it names the function for a call, and x-rdk-auth in a security scheme how AWS checks the caller: iam, or token with x-rdk-user-pool. A scheme with x-rdk-auth: open lets anyone make the calls that name it.",
+				Description: "The OpenAPI document, 3.0 or 3.1, by its path from the root of the repository. A $ref in it can name a file in schemas/. x-rdk-function in it names the function for a call, and x-rdk-auth in a security scheme how AWS checks the caller: iam, or token with x-rdk-user-pool. A scheme with x-rdk-auth: open lets anyone make the calls that name it.",
 				Example:     "api/openapi.yaml"},
 			{Name: "requests_per_second", Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(openapi.MaxRequestsPerSecond), RdkDefault: defaultRequestsPerSecond,
 				Description: fmt.Sprintf("How many requests a second the API takes, over time. AWS answers more with 429, and does not count exactly. The default is a policy's, or %d. There is no value for no limit.", defaultRequestsPerSecond),
