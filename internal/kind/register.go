@@ -71,10 +71,11 @@ var registry, regErr = buildRegistry(withPolicies(
 	typescript.New(),
 	policy.NewAlarms(),
 	policy.NewClassification(),
+	policy.NewPullRequest(),
 )...)
 
-// withPolicies adds the kinds of policy that the others accept. (policy/alarms and
-// policy/data-classification are in the list itself: they are about every kind.) Each is about the kind
+// withPolicies adds the kinds of policy that the others accept. (policy/alarms,
+// policy/data-classification and policy/pull-request are in the list itself: they are about no one kind.) Each is about the kind
 // that names it, so two kinds cannot name the same one: that is a duplicate.
 func withPolicies(kinds ...Kind) []Kind {
 	out := kinds
