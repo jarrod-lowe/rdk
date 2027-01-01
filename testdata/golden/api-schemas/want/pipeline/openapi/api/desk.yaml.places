@@ -1,6 +1,6 @@
-= 9b298e6357bda1766de343eaf944014e864e75cd8190c52d16a8947108d7aa77 api/desk.yaml
-= 188a9c2774ce18c6d8977e0556a8da966541c21b1caa307dbaabf1bacb404825 schemas/address.yaml
-= 93345f398ffb3d02a8e22aed5af111c5a7e4483256f93e0ddde9b1dbb3447152 schemas/parcel.yaml
+sha256 9b298e6357bda1766de343eaf944014e864e75cd8190c52d16a8947108d7aa77 api/desk.yaml
+sha256 188a9c2774ce18c6d8977e0556a8da966541c21b1caa307dbaabf1bacb404825 schemas/address.yaml
+sha256 93345f398ffb3d02a8e22aed5af111c5a7e4483256f93e0ddde9b1dbb3447152 schemas/parcel.yaml
 api/desk.yaml:1
 api/desk.yaml:1
 api/desk.yaml:2

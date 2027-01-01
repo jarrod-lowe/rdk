@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -310,12 +311,8 @@ func checkReason(field, text string) *schema.FieldError {
 	bad := func(problem, hint string) *schema.FieldError {
 		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field, Summary: fmt.Sprintf("%q %s", field, problem), Hint: hint}
 	}
-	for _, p := range reasons.Check(text) {
-		hint := p.Hint
-		if hint == "" {
-			hint = "say why this is right for this one resource: the generated README shows it to whoever reviews the project"
-		}
-		return bad(p.Text, hint)
+	if found := reasons.Check(text); len(found) > 0 {
+		return bad(found[0].Text, cmp.Or(found[0].Hint, "say why this is right for this one resource: the generated README shows it to whoever reviews the project"))
 	}
 	if reasons.Hidden(text) {
 		return bad("must be one line with no control, invisible or bidirectional character", "write it again on one line")
