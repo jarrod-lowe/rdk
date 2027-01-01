@@ -71,6 +71,8 @@ func withSchemas(defs []parse.Definition, set schemas.Set) ([]parse.Definition, 
 				continue
 			}
 			at := fmt.Sprintf("connections.%s[%d]", c.Target, c.Entry)
+			c.Settings = emptyFilledIn(set, c.Settings)
+			connections[j].Settings = c.Settings
 			settings, err := parse.ValidateSettings(d.File, at, offered.Settings, c.Settings)
 			if err != nil {
 				continue // the resolver says so
@@ -138,6 +140,23 @@ func withSchemas(defs []parse.Definition, set schemas.Set) ([]parse.Definition, 
 		}
 	}
 	return out, ds
+}
+
+// emptyFilledIn is settings with the fixed values of its schema in an empty message or event, as a schema may need nothing
+// else from the author. An empty one with no fixed values is a mistake, which the check of the settings reports.
+func emptyFilledIn(set schemas.Set, settings map[string]any) map[string]any {
+	names, _ := settings[schema.SchemasField].([]any)
+	if len(names) != 1 {
+		return settings
+	}
+	name, _ := names[0].(string)
+	for _, field := range []string{offer.MessageSetting, events.ReshapeField} {
+		if m, ok := settings[field].(map[string]any); ok && len(m) == 0 {
+			settings = maps.Clone(settings)
+			settings[field] = set.FillIn(name, m)
+		}
+	}
+	return settings
 }
 
 // unknownSchema reports a name that no schema has.

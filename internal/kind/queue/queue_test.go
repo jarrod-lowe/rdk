@@ -241,6 +241,20 @@ func TestCallsFunctions(t *testing.T) {
 	}
 }
 
+// The function is told of a queue once, so several schemas don't make that longer.
+func TestSeveralSchemasTellTheFunctionOnce(t *testing.T) {
+	bytes := func(names ...string) int {
+		total := 0
+		for _, u := range New().CallsFunctions(handled(map[string]any{schema.SchemasField: names})) {
+			total += u.TellsBytes
+		}
+		return total
+	}
+	if one, three := bytes("a"), bytes("a", "b", "c"); one == 0 || one != three {
+		t.Errorf("one schema takes %d bytes, and three take %d", one, three)
+	}
+}
+
 // A schedule sends one message that its definition has, so that is all there is to say. Anything else that
 // sends has code of its own for it.
 func TestTheOfferToASchedule(t *testing.T) {
