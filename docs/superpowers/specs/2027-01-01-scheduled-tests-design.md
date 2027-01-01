@@ -1,7 +1,7 @@
 # The scheduled-tests kind
 
 **Status:** approved on 1 January 2027 (DD-82), and built. It has not been in AWS yet: what its live test has to show is at the end. It builds on the tests
-after a deployment (DD-45, DD-49), schedules (DD-70), policies (DD-36) and alarms (DD-47). This is part 1. Part 2, the visit to a site through a `cdn`, is in the
+after a deployment (DD-45, DD-49), schedules (DD-70), policies (DD-36) and alarms (DD-47). It has two parts, the calls of an API and the visit to a site, and both are built. What is left is in the
 [backlog](../../backlog.md#b16-in-prod-testing-what-is-left).
 
 A kind, `scheduled-tests`, runs Go tests all the time in every environment, and sends a message when they fail or stop.
@@ -16,11 +16,12 @@ connections:
   core:
     - calls: [getStartup]
   people: [{ test_login: tester }]   # only if a call needs a login
+  site: [{}]                         # a cdn: opens its front page
 ```
 
 | Field | Default | What it is |
 | --- | --- | --- |
-| `connections` | Needed | As for `deploy-tests`: an `http-api` or an `external-api` with `calls`, and a `user-pool` with a `test_login` |
+| `connections` | Needed | As for `deploy-tests`: an `http-api` or an `external-api` with `calls`, and a `user-pool` with a `test_login`. Also a `cdn`, alone or beside them, with no settings |
 | `schedule_policy` | The default policy's | A name under `schedules` in a `policy/scheduled-tests` |
 | `alarm_policy` | The default policy's | A name under `alarms` there |
 
@@ -49,8 +50,8 @@ defaults:
 
 | Where | What | Whose |
 | --- | --- | --- |
-| `scheduled-tests/<name>/` | A file with tests for each call, made once | The project's |
-| `rdk-managed/scheduled-tests/<name>/calls.go` | A client for each API, and a method for each call | rdk's |
+| `scheduled-tests/<name>/` | A file with tests for each call, and one for each site, made once | The project's |
+| `rdk-managed/scheduled-tests/<name>/calls.go` | A client for each API, a method for each call, and each site | rdk's |
 | `rdk-managed/deploytest/` | What the tests use, shared with `deploy-tests` | rdk's |
 | `rdk-managed/testrunner/` | The program that Lambda starts | rdk's |
 
@@ -62,6 +63,42 @@ The package of `deploy-tests` makes the code for both kinds (`deploytests.Sort`)
 
 **A signed request that AWS refuses is not sent again.** After a deployment the package tries for up to two minutes, as new permissions take a while to count. In a function that has two
 minutes it would be stopped before it says what is wrong. The variable `RDK_SCHEDULED_TESTS` tells the package.
+
+## A site
+
+A connection to a `cdn` gives the site's address, in `RDK_SITE_<CDN>_URL`. It needs no permission, and doesn't change how often the tests run. `<cdn>_opens_test.go` has one line to start with: `health.Site(t).Get("/").Opened()`.
+
+`Get` sends a plain GET over HTTPS, with no signature and no login. `Opened` wants the status 200 and the Content-Type `text/html`:
+
+| What the site answers | The test |
+| --- | --- |
+| 200 and `text/html` | Passes |
+| 403: the CDN may not read its bucket, or the firewall refuses the address | Fails |
+| 404: there is no `index.html`, as nothing is published yet or the site has no front page | Fails |
+| Another status, whatever page comes with it | Fails |
+| A redirect | Fails, and the message has the host that it leads to |
+| 200 and another type | Fails |
+
+- **No redirect is followed.** The address is the CDN's `url`: its own name in the environments that have one, and CloudFront's in the others. Only CloudFront's address of a CDN that has a name redirects, and no test gets that one.
+- **A site with no front page** needs a change of the file, which is the project's. `Get` takes any path, and its answer has `Status`, `Header` and `Body`.
+- **A login with a site and no API is refused** (`connection-no-calls`), as nothing would use it, and it would make the tests run less often.
+- **`deploytest/site.go` is only in projects that need it,** as `document.go`.
+
+### The first deployment of a site
+
+| Step | When |
+| --- | --- |
+| Terraform makes the CDN, and the record of its own name if it has one | |
+| The function and the schedule, which wait for both, and the first run | At once after that |
+| The rest of Terraform, and the pipeline publishes the app (DD-59) | Until then a run fails with a 404, or with a 403 before the bucket is open |
+| The second run | 5 minutes after the first in `prod`, and an hour elsewhere |
+
+Two failures set the alarm off, so there are about 5 minutes in `prod`. The CDN itself, which takes the longest, is ready by then. What can still be long is a login page with a name of its own, which waits for the site's record: Cognito took 3 to 4
+minutes for one in [its live test](2026-12-30-domain-names-design.md). If the app is published later than that, or not at all, a false alarm comes, and is over with the first run that passes.
+
+**The CDN's `url` waits for the A record of its name** (the input `domain_reached`, from the zone's output `sites`), and so does all that gets it. If the first run asked for the name too early, a resolver could go on saying that there is none for
+[up to 15 minutes](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/SOA-NSrecords.html), and the second run would fail as well. It is the same for each type of zone, as one module makes the records of all.
+No record waits for `url`, so there is no cycle.
 
 ## The build
 
@@ -163,6 +200,14 @@ An estimate for Sydney, by the month and for each definition in each environment
 
 Nothing is charged for the schedule, as the first 14 million starts in a month are free.
 
+A visit to a site every 5 minutes is about 8,640 requests to CloudFront in a month, and as many runs of the CDN's small function:
+
+- **On the Free plan** they count towards its [1 million requests and 100 GB](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html), and cost nothing.
+- **On pay-as-you-go** they count towards the [10 million requests, 1 TB and 2 million function runs](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/) that are free in each month. After those, 10,000 HTTPS requests cost US$0.0125 in
+  Australia, so this is about US$0.01.
+- **The firewall** of the Free plan counts requests by address, and refuses one with more than 2,000 in 5 minutes. A run sends one.
+- **S3 gets a request** for each visit too, as `index.html` is published with `no-cache`.
+
 ## Not chosen
 
 - **A setting on `deploy-tests`.** The two differ in whether they may write, in what a failure stops and in what they cost.
@@ -179,3 +224,5 @@ Nothing is charged for the schedule, as the first 14 million starts in a month a
 6. A definition with a login, beside `deploy-tests` with the same one.
 7. What a run takes and costs, and that the log has no secret.
 8. The real deploy roles can make, change and delete all of it, and a plan role reads it.
+9. A definition with a site: the first deployment of a new one, with a name of its own and an app. Whether the alarm stays quiet, and how long Terraform and the publishing take after the first run.
+10. That the test fails with a 403 when the CDN may not read its bucket, and how soon.

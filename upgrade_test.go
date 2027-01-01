@@ -52,6 +52,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"schedule":              "the kinds `schedule` and `policy/schedule` are new",
 	"scheduled-tests":       "the kind `scheduled-tests` is new",
 	"scheduled-tests-login": "the kinds `scheduled-tests` and `policy/scheduled-tests` are new",
+	"scheduled-tests-site":  "the kinds `scheduled-tests`, `cdn` and `dns-zone` are new",
 	"stepfunction":          "the kinds `stepfunction` and `policy/stepfunction` are new",
 	"queue-events":          "the kinds `event-bus` and `policy/event-bus` are new, and so is a connection of a table or of a queue to a bus",
 	"secret":                "the kind `secret` is new",

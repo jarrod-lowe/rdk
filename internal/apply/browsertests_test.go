@@ -156,7 +156,7 @@ func TestWhatBrowserTestsConnectTo(t *testing.T) {
 		"a name with a dash": {map[string]string{"rdk/pages.yaml": strings.Replace(pagesYAML, "name: pages", "name: pages-", 1)}, "", "pages-"},
 		"two sites": {map[string]string{"rdk/pages.yaml": tests("{ site: [{}], admin: [{}] }"), "rdk/more.yaml": "kind: s3-bucket\nname: more\ndescription: d\nserved_by: admin\n",
 			"rdk/admin.yaml": "kind: cdn\nname: admin\ndescription: d\nconnections: { more: [{}] }\n"}, diag.CodeConnectionKeyCollision, `"admin" and "site"`},
-		"a function": {map[string]string{"go.mod": "module example.com/x\n", "rdk/f.yaml": "kind: lambda\nname: f\ndescription: d\nconnections: { site: [{}] }\n"}, diag.CodeConnectionCapabilityMissing, "opens-site"},
+		"a function": {map[string]string{"go.mod": "module example.com/x\n", "rdk/f.yaml": "kind: lambda\nname: f\ndescription: d\nconnections: { site: [{}] }\n"}, diag.CodeConnectionCapabilityMissing, "visits-site"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Run(repoOf(t, siteFiles(tt.more)), "v")

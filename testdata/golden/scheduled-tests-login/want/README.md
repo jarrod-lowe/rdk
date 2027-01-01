@@ -839,6 +839,8 @@ test login every 1 hour everywhere. "Settings from policies" has what is differe
   print none either.
 - **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for
   a call that can change something is skipped until you say what it sends, and always in production.
+- **The first test of a site** asks for the front page, as anybody can, and wants the status 200 and a web page. It
+  is no browser, and follows no redirect. For a new site it fails until something is published there.
 - **Only the files of a `testdata` directory** beside the tests go to AWS with them. A test can read no others.
 
 To run the tests at once, start the function in AWS's Lambda console with any test event. To stop them, disable the

@@ -273,7 +273,7 @@ func outdatedTests(dir, name string, f *ast.File, generated map[string]goPackage
 		return nil
 	}
 	return &diag.Diagnostic{Code: diag.CodeDeployTestOutdated, File: pathpkg.Join(dir, name),
-		Summary: "it uses " + strings.Join(missing, ", ") + ", which rdk does not generate any more: the definition does not name the call or the API now, or the call has another operationId",
+		Summary: "it uses " + strings.Join(missing, ", ") + ", which rdk does not generate any more: the definition does not name the call, the API or the site now, or the call has another operationId",
 		Hint:    "delete the file, or move its tests to the file of the call's new name. rdk does not change or delete it, as it is yours. The tests do not compile until then"}
 }
 

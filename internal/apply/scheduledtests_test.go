@@ -66,15 +66,53 @@ func TestScheduledTestsComeAndGo(t *testing.T) {
 	}
 }
 
+// A site, and the bucket with its files.
+const (
+	theSite  = "kind: cdn\nname: site\ndescription: d\nconnections: { site-files: [{}] }\n"
+	itsFiles = "kind: s3-bucket\nname: site-files\ndescription: d\nserved_by: site\n"
+)
+
+// A site can be all that there is to test. It gives its address, and no leave to do anything.
+func TestScheduledTestsOfASite(t *testing.T) {
+	const opens = "scheduled-tests/health/site_opens_test.go"
+	health := func(c string) map[string]string {
+		return map[string]string{"rdk/health.yaml": "kind: scheduled-tests\nname: health\ndescription: d\nconnections: { " + c + " }\n"}
+	}
+	m := repoOf(t, map[string]string{"go.mod": goModText, "rdk/site.yaml": theSite, "rdk/site-files.yaml": itsFiles})
+	if ds := aboutScheduled(t, m, health("site: [{}]")); len(ds) > 0 || !has(m, opens) || !has(m, "rdk-managed/deploytest/site.go") {
+		t.Fatalf("%+v", ds)
+	}
+	main := strings.Join(strings.Fields(string(m.Files()["rdk-managed/terraform/main.tf.json"])), "")
+	for _, want := range []string{`"values":{"RDK_SITE_SITE_URL":"${module.site.url}"}`, `"policy_statements":[]`} {
+		if !strings.Contains(main, want) {
+			t.Errorf("no %s", want)
+		}
+	}
+	if strings.Contains(main, `"logs_in"`) {
+		t.Error("a site counts as a login")
+	}
+
+	// Without the site its file does not compile any more, which rdk says.
+	files := apiFiles(health("core: [{ calls: [listThreads] }]"))
+	ds := aboutScheduled(t, m, files)
+	if len(ds) != 1 || ds[0].Code != diag.CodeScheduledTestOutdated || ds[0].File != opens || !strings.Contains(ds[0].Summary, "health.Site") || !has(m, opens) {
+		t.Errorf("%+v", ds)
+	}
+}
+
 func TestWhatScheduledTestsConnectTo(t *testing.T) {
 	to := func(c string) string {
 		return "kind: scheduled-tests\nname: health\ndescription: d\n" + c
 	}
 	for name, tt := range map[string]struct{ yaml, code, says, policy string }{
 		"nothing":                {to(""), diag.CodeConnectionMissing, "core", ""},
-		"a table":                {to("connections: { notes: [{}] }\n"), diag.CodeConnectionTargetRefused, "external-api or http-api or user-pool", ""},
+		"a table":                {to("connections: { notes: [{}] }\n"), diag.CodeConnectionTargetRefused, "cdn or external-api or http-api or user-pool", ""},
 		"no login":               {to("connections: { people: [{ test_login: nobody }] }\n"), diag.CodeConnectionTestLoginUnknown, "no test login of that name", ""},
 		"no call":                {to("connections: { people: [{ test_login: tester }] }\n"), diag.CodeConnectionNoCalls, "http-api", ""},
+		"a login for a site":     {to("connections: { site: [{}], people: [{ test_login: tester }] }\n"), diag.CodeConnectionNoCalls, "remove the connection", ""},
+		"a site twice":           {to("connections: { site: [{}, {}] }\n"), diag.CodeConnectionMultiple, "keep one", ""},
+		"a setting for a site":   {to("connections: { site: [{ path: / }] }\n"), "", "path", ""},
+		"a site, once deployed":  {"kind: deploy-tests\nname: smoke\ndescription: d\nconnections: { site: [{}] }\n", diag.CodeConnectionTargetRefused, "external-api or http-api or user-pool", ""},
 		"another call":           {scheduled(smoke("getThreads")), diag.CodeConnectionCallUnknown, "getThreads", ""},
 		"a login that is needed": {scheduled(smoke("me")), diag.CodeConnectionTestLoginMissing, "people", ""},
 		"a bad name":             {strings.Replace(scheduled(smoke("listThreads")), "name: health", "name: main", 1), diag.CodeBadScheduledTestsName, "main", ""},
@@ -82,7 +120,7 @@ func TestWhatScheduledTestsConnectTo(t *testing.T) {
 		"too seldom":             {scheduled(smoke("listThreads")) + "schedule_policy: s\n", diag.CodeScheduledTestsWindow, "12 hours", "kind: policy/scheduled-tests\nname: t\ndescription: d\nschedules: { s: { every: { default: 12 hours } } }\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			files := map[string]string{"rdk/health.yaml": tt.yaml, "rdk/people.yaml": testedPool, "rdk/notes.yaml": "kind: dynamodb-table\nname: notes\ndescription: d\n"}
+			files := map[string]string{"rdk/health.yaml": tt.yaml, "rdk/people.yaml": testedPool, "rdk/notes.yaml": "kind: dynamodb-table\nname: notes\ndescription: d\n", "rdk/site.yaml": theSite, "rdk/site-files.yaml": itsFiles}
 			if tt.policy != "" {
 				files["rdk/tests.yaml"] = tt.policy
 			}

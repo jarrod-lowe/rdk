@@ -81,7 +81,7 @@ func TestANameForASite(t *testing.T) {
 		t.Fatal(err)
 	}
 	site, people, main := moduleInputs(t, m.ReadFile, "site"), moduleInputs(t, m.ReadFile, "people"), moduleInputs(t, m.ReadFile, "main")
-	if site["domain_name"] != `${module.main.names["app"]}` || site["domain_proved"] != `${module.main.proved["app"]}` || site["domain_after"] != nil {
+	if site["domain_name"] != `${module.main.names["app"]}` || site["domain_proved"] != `${module.main.proved["app"]}` || site["domain_reached"] != "${module.main.sites}" {
 		t.Errorf("the site gets %v", site)
 	}
 	if people["domain_after"] != "${module.main.sites}" {

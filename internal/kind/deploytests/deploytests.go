@@ -129,6 +129,9 @@ func (Kind) NameNeeds(_ map[string]any, env naming.Environment) ([]naming.Need, 
 	}, nil
 }
 
+// SiteKind is the kind of a site, which scheduled tests can connect to, and those of a deployment cannot.
+const SiteKind = "cdn"
+
 // The kinds that tests can connect to. There is a way to ask only an API whether it works, and
 // a user pool gives a login to ask it with.
 const (
@@ -148,19 +151,27 @@ func (Kind) Capabilities() []offer.Capability {
 	return []offer.Capability{offer.Principal, offer.KeyValue, offer.TestLogin}
 }
 
-// CheckLinks refuses tests with no call to make, and a call that takes a login token which no
+// CheckLinks refuses a login with no call to make with it, and a call that takes a login token which no
 // test login of the definition's would have.
 func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 	var pools []emit.Connected
-	apis := 0
+	apis, sites := 0, 0
 	for _, l := range links {
-		if l.Kind == poolKind {
+		switch l.Kind {
+		case poolKind:
 			pools = append(pools, l)
-		} else {
+		case SiteKind:
+			sites++
+		default:
 			apis++
 		}
 	}
-	if apis == 0 {
+	if apis == 0 && len(pools) > 0 && sites > 0 {
+		return &schema.FieldError{Code: diag.CodeConnectionNoCalls, Field: "connections." + pools[0].Target,
+			Summary: "the connections name a login and no call to make with it, and a visit to a site uses none",
+			Hint:    "remove the connection to " + pools[0].Target + ", or connect to an " + apiKind + " too, with the calls to test"}
+	}
+	if apis == 0 && sites == 0 {
 		return &schema.FieldError{Code: diag.CodeConnectionNoCalls, Field: "connections",
 			Summary: "the connections name a login and no call to make with it, so there is nothing to test",
 			Hint:    "connect to an " + apiKind + " too, with the calls to test"}
@@ -202,6 +213,12 @@ func (Kind) CheckReceived(map[string]any, []offer.Rendered, []naming.Environment
 // which every AWS tool would go to the API.
 func (Kind) DeliveredKey(target, key string) string {
 	return "RDK_API_" + strings.ToUpper(strings.ReplaceAll(target, "-", "_")+"_"+key)
+}
+
+// SiteVariable is the environment variable that tests get a site's address in. Nothing else gives a name
+// that starts so.
+func SiteVariable(target string) string {
+	return "RDK_SITE_" + strings.ToUpper(strings.ReplaceAll(target, "-", "_")) + "_URL"
 }
 
 // CheckKey takes every key, as each has its prefix and is made from the name of a resource.

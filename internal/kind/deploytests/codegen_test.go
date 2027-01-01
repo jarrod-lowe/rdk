@@ -163,6 +163,54 @@ func TestTheCodeOfScheduledTests(t *testing.T) {
 	compiles(t, out)
 }
 
+// Scheduled tests can visit a site, alone or beside calls and logins.
+func TestTheCodeForASite(t *testing.T) {
+	site := func(name string) emit.Connected {
+		return emit.Connected{Target: name, Kind: "cdn", Attrs: map[string]any{"name": name}, Settings: map[string]any{}}
+	}
+	scheduled := func(name string, to ...emit.Connected) files {
+		t.Helper()
+		out := files{map[string]string{}, map[string]string{}}
+		if err := (Sort{Dir: "scheduled-tests", Scheduled: true}).Generate(map[string]any{"name": name}, emit.Context{ModulePath: "example.com/app", Connected: to}, out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	alone := scheduled("all-day", site("site"))
+	if got := slices.Collect(maps.Keys(alone.seeds)); !slices.Equal(got, []string{"scheduled-tests/all-day/site_opens_test.go"}) {
+		t.Fatalf("seeds: %v", got)
+	}
+	seed, code := alone.seeds["scheduled-tests/all-day/site_opens_test.go"], alone.managed["scheduled-tests/all-day/calls.go"]
+	for _, want := range []string{"func TestSiteOpens(t *testing.T) {\n\tallday.Site(t).Get(\"/\").Opened()\n}", "A function in AWS runs", "index.html", "it is yours"} {
+		if !strings.Contains(seed, want) {
+			t.Errorf("the file lacks %q:\n%s", want, seed)
+		}
+	}
+	for _, want := range []string{`deploytest.NewSite(t, "RDK_SITE_SITE_URL")`, "func Site(t testing.TB) deploytest.Site {"} {
+		if !strings.Contains(code, want) {
+			t.Errorf("the code lacks %q:\n%s", want, code)
+		}
+	}
+	if strings.Contains(code, "net/http") || strings.Contains(code, "role") || alone.managed["deploytest/site.go"] == "" {
+		t.Errorf("for a site alone:\n%s", code)
+	}
+	compiles(t, alone)
+
+	// Names that look like others, and two sites.
+	api := api(t, "core", everySort, "getStartup")
+	both := scheduled("health", site("core-get-startup"), api, site("web-app"))
+	code = both.managed["scheduled-tests/health/calls.go"]
+	if len(both.seeds) != 3 || both.seeds["scheduled-tests/health/web_app_opens_test.go"] == "" || !strings.Contains(code, "func CoreGetStartup2(t testing.TB) deploytest.Site") || !strings.Contains(code, `"RDK_SITE_WEB_APP_URL"`) {
+		t.Errorf("seeds %v, and the code:\n%s", slices.Sorted(maps.Keys(both.seeds)), code)
+	}
+	compiles(t, both)
+
+	if got := scheduled("health", api); got.managed["deploytest/site.go"] != "" {
+		t.Error("a project with no site gets the code for one")
+	}
+}
+
 func TestACallThatIsAddedGetsAFileOfItsOwn(t *testing.T) {
 	before := generated(t, "smoke", api(t, "core", everySort, "getStartup"))
 	after := generated(t, "smoke", api(t, "api-two", everySort, "getStartup"), api(t, "core", everySort, "getOld", "getStartup"))

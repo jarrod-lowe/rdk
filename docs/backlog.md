@@ -298,10 +298,10 @@ without one if something has alarms that send. A place from a policy would do in
 
 ## B16: In-prod testing: what is left
 
-`kind: scheduled-tests` (DD-82) calls an API all the time in every environment, and an alarm goes off when the tests fail or stop. "In-prod testing" is the name of the technique. Not done:
+`kind: scheduled-tests` (DD-82) calls an API or opens a site all the time in every environment, and an alarm goes off when the tests fail or stop. "In-prod testing" is the name of the technique. Not done:
 
-- **The visit to a site, through a `cdn`.** It is what finds a website that nobody can reach. The alarm of a `cdn` (DD-65) counts answers in the 500s. A site that nobody can reach has no visits to count, and if the
-  CDN may not read its bucket, that is a 403. `scheduled-tests` would connect to the `cdn` and get its address. This is the next part.
+- **An alarm that waits until a new site is published.** The first runs in a new environment fail until the pipeline has published the app. In production a slow first deployment can take longer than the alarm waits.
+- **The first runs for a new name of an API.** They can come before its DNS record, and a resolver keeps that answer for up to 15 minutes. The address of a `cdn` waits for its record (DD-82), and that of an `http-api` doesn't yet.
 - **Tests in a browser all the time.** `browser-tests` (DD-63) open a site in Chromium, in a GitHub job. A function would need Chromium beside them, and more memory and time.
 - **Checks from outside AWS.** The function runs in the account and Region of what it tests. So it does not see what breaks on the way to a person, such as a name in DNS that only some resolvers have.
 - **A run from a person's own computer,** as `deploy-tests.sh` has. Until then, only the function runs them.
@@ -545,7 +545,7 @@ In none of the parts:
 - **A second name that redirects (DD-66),** such as `www.example.com` to `example.com`.
 - **An HTTPS record in DNS,** which lets a browser use HTTP/3 from its first visit to a site with a name of its own.
 - **Filling in a site's address** where an API, a bucket or a login client has to allow it. Today it is written by hand, and a new name has to be added there first.
-- **A site that nobody can reach sets no alarm off.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. See [in-prod testing](#b16-in-prod-testing-what-is-left).
+- **A site that nobody can reach sets no alarm off by itself.** The alarm (DD-65) counts answers in the 500s, and such a site has no visits. It takes a `scheduled-tests` that opens the site (DD-82), which rdk does not ask for.
 - **Emptying the cache.** An app that rdk publishes (DD-59) does not need it.
 - **More than one bucket, or an API behind the same address.** The Free plan allows five rules for paths.
 - **A `path` on a CDN's connection to a bucket** (the user's), such as `docs-files: [{ path: /docs }]`, which goes with more than one bucket. One that says

@@ -164,7 +164,7 @@ func TestACDNTakesOneDomainName(t *testing.T) {
 	}
 	got, err := New().ConnectionInputs([]offer.Rendered{render("main")})
 	// Not the sites, which would be itself: a cycle.
-	if err != nil || !reflect.DeepEqual(got, map[string]any{"domain_name": "main.names", "domain_proved": "main.proved"}) {
+	if err != nil || !reflect.DeepEqual(got, map[string]any{"domain_name": "main.names", "domain_proved": "main.proved", "domain_reached": "main.sites"}) {
 		t.Errorf("%v, %v", got, err)
 	}
 	if got, err := New().ConnectionInputs(nil); err != nil || len(got) != 0 {

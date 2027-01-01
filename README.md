@@ -2815,7 +2815,7 @@ connections:
   core: [{ calls: [getThread] }]
 ```
 
-They are Go tests like [those after a deployment](#test-what-was-deployed), with the same connections, [logins](#let-the-tests-log-in) and package. `rdk apply` writes a file for each call, once, to `scheduled-tests/all-day/`.
+It can also [open a website](#open-a-site-all-the-time). They are Go tests like [those after a deployment](#test-what-was-deployed), with the same connections, [logins](#let-the-tests-log-in) and package. `rdk apply` writes a file for each call, once, to `scheduled-tests/all-day/`.
 What differs:
 
 - **A function in AWS runs them, and not the pipeline.** They stop no deployment. Their output is in the function's log for 30 days.
@@ -2846,6 +2846,33 @@ alarms:
 The definition asks for them with `schedule_policy: relaxed` and `alarm_policy: patient`. The least is 5 minutes, and 15 with a login. All failures that the alarm waits for have to fit in a day.
 
 In Sydney, each definition costs about US$0.30 a month in an environment where it runs every 5 minutes, and a login every hour about US$1.70 more.
+
+### Open a site all the time
+
+A connection to a [`cdn`](#show-a-buckets-files-as-a-website) finds a website that nobody can reach, which the CDN's own alarm cannot see. It can be all that a definition has, as in
+`rdk/site-up.yaml`, or be beside APIs and logins:
+
+```yaml
+kind: scheduled-tests
+name: site-up
+description: Checks all the time that everyone can open the web app
+connections:
+  site: [{}]
+```
+
+`rdk apply` writes `site_opens_test.go`, once. It asks for the front page over HTTPS, as anybody can, and wants the status 200 and a web page (`text/html`).
+
+- **It fails on any other status,** such as the 403 of a CDN that may not read its bucket, and on an error page, whatever that shows.
+- **It follows no redirect.** It has the address that people use: the CDN's own name in the environments that have one, and the `cloudfront.net` address in the others.
+- **It is no browser,** so it does not see whether the app works. [Tests in a browser](#test-the-site-in-a-browser) do, after a deployment.
+- **If the site has no front page,** ask for a file that it has: `page := siteup.Site(t).Get("/guide.pdf")`, and check `page.Status`.
+- **A file without `Cache-Control: no-cache` stays in the CDN's cache,** for a day if it says nothing. Until then the test can see it while the bucket is closed already, as your visitors do.
+- **Every 5 minutes is about 8,600 visits a month.** That is under 1% of the 1 million requests of the Free plan. On `pay-as-you-go` they count towards the 10 million free requests, and cost about US$0.01 after those.
+  They show in the dashboard's graph of visits too.
+
+**Publish the site in the first deployment.** The first run comes a moment after the site has its address, and fails, as the pipeline publishes [the app](#publish-it) only after Terraform. In production the alarm waits for a second
+failure, 5 minutes later, and elsewhere for an hour. That is enough as a rule, but a new login page with a name of its own takes some minutes and can use it up. If nothing is published by then, you get an alarm, and it is over once the site is there.
+To avoid it, add the tests after the site is up.
 
 ## Test the site in a browser
 
@@ -3203,7 +3230,7 @@ of each has names and numbers only.
 - **The alarm of a CDN goes on for about 15 minutes after the last failure,** as CloudFront's numbers come late. They are only in `us-east-1`, so a function of
   rdk's own reads them. If you get a message that says `INSUFFICIENT_DATA`, that function does not answer, and nothing watches the CDN: look in the function's log.
 - **For tests that run all the time, `INSUFFICIENT_DATA` means that they no longer run,** so nobody knows if all is well.
-- **A website that nobody can reach sets nothing off,** as it has no visits. Nor do answers in the 400s, which the [dashboard](#see-how-it-is-doing) shows.
+- **A website that nobody can reach sets off no alarm of its CDN,** as it has no visits. [Tests that open it all the time](#open-a-site-all-the-time) see it. Nor do answers in the 400s, which the [dashboard](#see-how-it-is-doing) shows.
 - **An alarm cannot be left out,** but its limit can be raised. Only the one for a stopped queue has no limit to set: it goes off when nothing has asked for messages for
   10 minutes, or for longer if the function's `timeout_seconds` is over 300.
 

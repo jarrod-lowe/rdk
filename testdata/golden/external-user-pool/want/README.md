@@ -737,7 +737,7 @@ The pipeline marks the files of a `typescript` app that names the bucket. If you
 `index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.
 
 Each has an alarm for its answers in the 500s: see "Alarms" above. A site that nobody can reach has no visits,
-and so sets nothing off.
+and so sets nothing off. Tests of the kind `scheduled-tests` that connect to the CDN see it.
 
 AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the
 AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its

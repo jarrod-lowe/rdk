@@ -13,10 +13,12 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/naming"
+	"github.com/jarrod-lowe/rdk/internal/offer"
 )
 
 var (
 	toAPI  = emit.Connected{Target: "core", Kind: "http-api", Settings: map[string]any{"calls": []any{"getMe"}}}
+	toSite = emit.Connected{Target: "site", Kind: "cdn"}
 	logIn  = emit.Connected{Target: "people", Kind: "user-pool", Settings: map[string]any{"test_login": "tester"}}
 	logIn2 = emit.Connected{Target: "people", Kind: "user-pool", Settings: map[string]any{"test_login": "other"}}
 )
@@ -138,13 +140,40 @@ func TestTheNames(t *testing.T) {
 	}
 }
 
-// Tests connect to the same things, by the same rules, in both kinds.
-func TestTheSameConnectionsAsDeployTests(t *testing.T) {
+// Tests connect to the same things, by the same rules, in both kinds, but for a site.
+func TestTheConnectionsOfDeployTestsAndASite(t *testing.T) {
 	a, b := New(), deploytests.New()
-	if !reflect.DeepEqual(a.TargetKinds(), b.TargetKinds()) || a.DeliveredKey("core", "url") != b.DeliveredKey("core", "url") || len(a.Capabilities()) != len(b.Capabilities()) {
-		t.Error("the two kinds differ")
+	if got := a.TargetKinds(); !slices.Equal(got, append([]string{"cdn"}, b.TargetKinds()...)) {
+		t.Errorf("connects to %v", got)
 	}
-	if fe := a.CheckLinks([]emit.Connected{logIn}); fe == nil || fe.Code != diag.CodeConnectionNoCalls || strings.Contains(fe.Summary+fe.Hint, "deploy-tests") {
-		t.Errorf("%+v", fe)
+	if got := a.Capabilities(); !slices.Equal(got, append(b.Capabilities(), offer.VisitsSite)) {
+		t.Errorf("can receive %v", got)
+	}
+	if got := a.DeliveredKey("core", "url"); got != b.DeliveredKey("core", "url") {
+		t.Errorf("an API's address is in %s", got)
+	}
+	if got := a.DeliveredKey("web-app", "site_url"); got != "RDK_SITE_WEB_APP_URL" {
+		t.Errorf("a site's address is in %s", got)
+	}
+}
+
+func TestWhatThereIsToTest(t *testing.T) {
+	a := New()
+	for name, tt := range map[string]struct {
+		to   []emit.Connected
+		says string // "" if it is fine
+	}{
+		"a site":             {[]emit.Connected{toSite}, ""},
+		"a login":            {[]emit.Connected{logIn}, "nothing to test"},
+		"a login and a site": {[]emit.Connected{logIn, toSite}, "remove"},
+	} {
+		fe := a.CheckLinks(tt.to)
+		if (fe == nil) != (tt.says == "") || fe != nil && (fe.Code != diag.CodeConnectionNoCalls || !strings.Contains(fe.Summary+fe.Hint, tt.says) || strings.Contains(fe.Summary+fe.Hint, "deploy-tests")) {
+			t.Errorf("%s: %+v", name, fe)
+		}
+	}
+	// A visit is free, so it changes nothing of how often the tests run.
+	if got, err := a.ModuleCall(health(toSite)); err != nil || got["logs_in"] != nil {
+		t.Errorf("%v, %v", got, err)
 	}
 }

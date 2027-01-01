@@ -63,12 +63,52 @@ func TestScheduledTestsEndToEnd(t *testing.T) {
 	} {
 		mode.Store(tt.mode)
 		asked.Store(0)
-		answer, log := oneRun(t, function, server.URL, tt.environment)
+		answer, log := oneRun(t, function, "RDK_API_CORE_URL="+server.URL, tt.environment)
 		if !strings.HasPrefix(answer, tt.answer+" ") || !strings.Contains(answer+log, tt.says) || asked.Load() != tt.asked {
 			t.Errorf("%s: the API was asked %d times, and Lambda gets %s\n%s", tt.name, asked.Load(), answer, log)
 		}
 		if strings.Contains(log, "SECRET-FAKE") || strings.Contains(log, "TOKEN-FAKE") || strings.Contains(log, "\x16") {
 			t.Errorf("%s: the log has a secret, or Go's own marks:\n%s", tt.name, log)
+		}
+	}
+}
+
+// The same for a site, which a function asks for its front page as anybody can.
+func TestScheduledTestsOfASiteEndToEnd(t *testing.T) {
+	t.Parallel()
+	work := projectThatBuilds(t, "scheduled-tests-site")
+	if out := mustGo(t, work, nil, "test", "-v", "./scheduled-tests/..."); strings.Count(out, "--- SKIP") != 1 || strings.Contains(out, "--- PASS") {
+		t.Errorf("with nothing deployed, some test ran:\n%s", out)
+	}
+	mustGo(t, work, nil, "run", "./rdk-managed/build")
+	function := nativeTests(t, work, "health")
+
+	var status, asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		if r.URL.Path != "/" || r.Header.Get("Authorization") != "" {
+			t.Errorf("it asks for %s, with Authorization %q", r.URL, r.Header.Get("Authorization"))
+		}
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(int(status.Load()))
+	}))
+	defer server.Close()
+	for _, tt := range []struct {
+		status      int32
+		environment string
+		answer      string // the start of what Lambda gets
+		says        string // in the answer or the log
+	}{
+		{http.StatusOK, "prod", "response", "the tests passed in prod: TestSiteOpens"},
+		{http.StatusForbidden, "prod", "error", "the CDN may not read its bucket"},
+		{http.StatusNotFound, "dev", "error", "found something wrong in dev: TestSiteOpens."},
+		{http.StatusServiceUnavailable, "dev", "error", "the status is 503, and not 200"},
+	} {
+		status.Store(tt.status)
+		asked.Store(0)
+		answer, log := oneRun(t, function, "RDK_SITE_SITE_URL="+server.URL, tt.environment)
+		if !strings.HasPrefix(answer, tt.answer+" ") || !strings.Contains(answer+log, tt.says) || asked.Load() != 1 {
+			t.Errorf("%d: the site was asked %d times, and Lambda gets %s\n%s", tt.status, asked.Load(), answer, log)
 		}
 	}
 }
@@ -112,7 +152,8 @@ func nativeTests(t *testing.T, work, name string) string {
 }
 
 // oneRun starts the function as Lambda does, and returns "response" or "error" with what it answered, and its log.
-func oneRun(t *testing.T, dir, api, environment string) (answer, log string) {
+// address is the variable with what the tests ask.
+func oneRun(t *testing.T, dir, address, environment string) (answer, log string) {
 	t.Helper()
 	answers, next := make(chan string, 1), make(chan struct{}, 1)
 	next <- struct{}{}
@@ -140,7 +181,7 @@ func oneRun(t *testing.T, dir, api, environment string) (answer, log string) {
 	cmd.Env = []string{
 		"AWS_LAMBDA_RUNTIME_API=" + strings.TrimPrefix(runtime.URL, "http://"), "AWS_LAMBDA_FUNCTION_NAME=demo-dev-health", "_HANDLER=bootstrap", "LAMBDA_TASK_ROOT=" + dir,
 		"AWS_REGION=ap-southeast-2", "AWS_ACCESS_KEY_ID=ASIAFAKE", "AWS_SECRET_ACCESS_KEY=SECRET-FAKE", "AWS_SESSION_TOKEN=TOKEN-FAKE",
-		"RDK_DEPLOY_TESTS=yes", "RDK_SCHEDULED_TESTS=yes", "RDK_ENVIRONMENT=" + environment, "RDK_ENVIRONMENT_TYPE=" + environment, "RDK_API_CORE_URL=" + api,
+		"RDK_DEPLOY_TESTS=yes", "RDK_SCHEDULED_TESTS=yes", "RDK_ENVIRONMENT=" + environment, "RDK_ENVIRONMENT_TYPE=" + environment, address,
 	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

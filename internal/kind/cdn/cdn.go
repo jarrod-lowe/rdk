@@ -143,8 +143,8 @@ func (Kind) DeliveredKey(_, key string) string { return key }
 // CheckKey takes every key: see DeliveredKey.
 func (Kind) CheckKey(string) error { return nil }
 
-// ConnectionInputs is the site's name. It has no use for what a login name waits for (Domain.Sites),
-// which would be itself.
+// ConnectionInputs is the site's name. Its address is only given to others once the records of the zone's
+// sites are there (Domain.Sites), which are its own and those of others. No record waits for that address.
 func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 	inputs := map[string]any{}
 	for _, r := range effects {
@@ -152,7 +152,7 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 		if !ok || len(inputs) > 0 {
 			return nil, fmt.Errorf("cdn: %q gives something other than one domain name", r.Source())
 		}
-		inputs["domain_name"], inputs["domain_proved"] = d.Name, d.Proof
+		inputs["domain_name"], inputs["domain_proved"], inputs["domain_reached"] = d.Name, d.Proof, d.Sites
 	}
 	return inputs, nil
 }
@@ -214,17 +214,17 @@ const SiteURL = "site_url"
 // distribution, such as d111111abcdef8.cloudfront.net.
 const maxURL = 100
 
-// Offer describes what a connection to a CDN gives: its address, to the tests that open it.
+// Offer describes what a connection to a CDN gives: its address, to the tests that visit it.
 func (Kind) Offer() offer.Offer {
 	return offer.Offer{
-		Description: "The address of the site, for browser-tests to open. It gives no leave to do anything, as everyone may read the site.",
-		Requires:    []offer.Capability{offer.KeyValue, offer.OpensSite},
+		Description: "The address of the site, for tests: browser-tests open it in a browser, and scheduled-tests ask for a page again and again. It gives no leave to do anything, as everyone may read the site.",
+		Requires:    []offer.Capability{offer.KeyValue, offer.VisitsSite},
 	}
 }
 
 // Edge says what a connection means.
 func (Kind) Edge(map[string]any, map[string]any) offer.Edge {
-	return offer.Edge{Type: "opens", Description: "opens, in a browser,", Data: offer.DataToConsumer}
+	return offer.Edge{Type: "opens", Description: "opens", Data: offer.DataToConsumer}
 }
 
 // Effects is what a connection gives.
@@ -245,7 +245,7 @@ const catalogueText = "Each CDN serves the files of one bucket to everyone, over
 	"The pipeline marks the files of a `typescript` app that names the bucket. If you upload files yourself, give\n" +
 	"`index.html`, and whatever else changes under the same name, `Cache-Control: no-cache`.\n\n" +
 	"Each has an alarm for its answers in the 500s: see \"Alarms\" above. A site that nobody can reach has no visits,\n" +
-	"and so sets nothing off.\n\n" +
+	"and so sets nothing off. Tests of the kind `scheduled-tests` that connect to the CDN see it.\n\n" +
 	"AWS allows three Free plans in an account, for all its projects together, and none in an account that is on the\n" +
 	"AWS Free Tier. Beyond that a deployment fails, and nobody can reach the files of a new CDN. But the CDN and its\n" +
 	"firewall are then there, and are charged by use, about US$6 a month or more. So choose `plan: pay-as-you-go`\n" +

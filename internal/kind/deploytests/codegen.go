@@ -92,12 +92,21 @@ type packageData struct {
 	Runtime, Own  string // import paths
 	Compare       string // the import path of what compares two documents
 	APIs          []*apiData
+	Sites         []*siteData
 	Logins        []*loginData
 }
 
 // Fetched reports whether one of the APIs is another project's, with a copy of its document.
 func (d *packageData) Fetched() bool {
 	return slices.ContainsFunc(d.APIs, func(a *apiData) bool { return len(a.Documents) > 0 })
+}
+
+// siteData is one site that the definition connects to, which only scheduled tests can (DD-82).
+type siteData struct {
+	Definition *packageData
+	Target     string
+	Func       string // makes the site, such as Web
+	Variable   string // that has the address
 }
 
 // loginData is one test login that the definition connects to.
@@ -217,6 +226,9 @@ func (s Sort) generate(attrs map[string]any, ctx emit.Context, out emit.Emitter)
 		if e.Name() == "document.go" && !d.Fetched() {
 			continue // only for another project's API
 		}
+		if e.Name() == "site.go" && len(d.Sites) == 0 {
+			continue
+		}
 		b, err := runtimeFS.ReadFile(path.Join(runtimeDir, e.Name()))
 		if err != nil {
 			return err
@@ -230,6 +242,11 @@ func (s Sort) generate(attrs map[string]any, ctx emit.Context, out emit.Emitter)
 	}
 	if d.Fetched() {
 		if err := out.Shared(path.Join(compareDir, "apidiff.go"), apidiff.Source); err != nil {
+			return err
+		}
+	}
+	for _, site := range d.Sites {
+		if err := emitGo(out.Seed, path.Join(s.Dir, d.Name, apigen.Snake(site.Func)+"_opens_test.go"), "opens_test.go.tmpl", site); err != nil {
 			return err
 		}
 	}
@@ -273,7 +290,7 @@ func (s Sort) describe(attrs map[string]any, ctx emit.Context) (*packageData, er
 	names := taken{}
 	var apis []emit.Connected
 	for _, c := range ctx.Connected {
-		if c.Kind == poolKind {
+		if c.Kind == poolKind || c.Kind == SiteKind {
 			continue
 		}
 		apis = append(apis, c)
@@ -311,6 +328,11 @@ func (s Sort) describe(attrs map[string]any, ctx emit.Context) (*packageData, er
 		}
 	}
 	// After the calls, whose names are in files that are the user's.
+	for _, c := range ctx.Connected {
+		if c.Kind == SiteKind {
+			d.Sites = append(d.Sites, &siteData{Definition: d, Target: c.Target, Func: names.take(openapi.GoName(c.Target), ""), Variable: SiteVariable(c.Target)})
+		}
+	}
 	for _, c := range ctx.Connected {
 		if c.Kind != poolKind {
 			continue

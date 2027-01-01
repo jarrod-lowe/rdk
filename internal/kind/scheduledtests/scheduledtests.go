@@ -17,6 +17,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
+	"github.com/jarrod-lowe/rdk/internal/kind/cdn"
 	"github.com/jarrod-lowe/rdk/internal/kind/deploytests"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
@@ -89,8 +90,8 @@ func (Kind) Schema() schema.Kind {
 		Name: Name,
 		Description: "Tests in Go that run all the time in every environment, in a function that AWS starts on a schedule. An alarm goes off when they fail, or when they no longer run. " +
 			"The pipeline does not run them, and no deployment waits for them: that is what deploy-tests are for. " +
-			"`connections:` to an http-api, or an external-api, names the calls that they may make. For calls that take a login token, another to a user-pool names one of its test_logins. " +
-			"rdk writes a file with working tests for each call to scheduled-tests/<name>/, once, and it is yours from then on.",
+			"`connections:` to an http-api, or an external-api, names the calls that they may make. For calls that take a login token, another to a user-pool names one of its test_logins. Another to a cdn is for tests that open its site, alone or beside the others. " +
+			"rdk writes a file with working tests for each call, and for each site, to scheduled-tests/<name>/, once, and it is yours from then on.",
 		Validate: func(attrs map[string]any) *schema.FieldError {
 			return deploytests.CheckName(attrs, Dir, diag.CodeBadScheduledTestsName)
 		},
@@ -297,18 +298,23 @@ func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Ne
 	return append(out, failures), err
 }
 
-// What tests can connect to, and what they get of it, is as for deploy-tests.
+// What tests can connect to, and what they get of it, is as for deploy-tests, and a site beside it. Tests of a
+// deployment cannot have one, as browser-tests are for that.
 
 // TargetKinds is the kinds that tests can connect to.
-func (Kind) TargetKinds() []string { return deploytests.Kind{}.TargetKinds() }
+func (Kind) TargetKinds() []string {
+	return append([]string{deploytests.SiteKind}, deploytests.Kind{}.TargetKinds()...)
+}
 
 // NeedsConnection marks a definition without one as a mistake.
 func (Kind) NeedsConnection() {}
 
 // Capabilities lists what tests can receive.
-func (Kind) Capabilities() []offer.Capability { return deploytests.Kind{}.Capabilities() }
+func (Kind) Capabilities() []offer.Capability {
+	return append(deploytests.Kind{}.Capabilities(), offer.VisitsSite)
+}
 
-// CheckLinks refuses tests with no call to make, and a call that needs a login which they lack.
+// CheckLinks refuses a login with no call to make with it, and a call that needs a login which they lack.
 func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 	return deploytests.Kind{}.CheckLinks(links)
 }
@@ -324,6 +330,9 @@ func (Kind) CheckReceived(_ map[string]any, effects []offer.Rendered, envs []nam
 
 // DeliveredKey names a value as the environment variable that the tests get it in.
 func (Kind) DeliveredKey(target, key string) string {
+	if key == cdn.SiteURL {
+		return deploytests.SiteVariable(target)
+	}
 	return deploytests.Kind{}.DeliveredKey(target, key)
 }
 

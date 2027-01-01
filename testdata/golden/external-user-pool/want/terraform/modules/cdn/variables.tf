@@ -82,3 +82,9 @@ variable "domain_proved" {
   default     = ""
   description = "The name of the record that proves the certificate for domain_name, from the module that makes it, so that the certificate is only waited for once the record is there."
 }
+
+variable "domain_reached" {
+  type        = list(string)
+  default     = []
+  description = "What the output url waits for: the address records of the sites in the same zone. Its value is not used."
+}

@@ -127,8 +127,8 @@ func TestTheReadmesExamplesWork(t *testing.T) {
 		}
 		files[file] = text
 	}
-	if len(files) != 106 {
-		t.Fatalf("found %d files, want 106: the README's examples are not where this test looks", len(files))
+	if len(files) != 107 {
+		t.Fatalf("found %d files, want 107: the README's examples are not where this test looks", len(files))
 	}
 	// Two types and the calls of ingest, which the README gives in words.
 	files["handlers/take-answer/reply_type.go"] = "package takeanswer\n\ntype Reply struct {\n\tToken string `json:\"token\"`\n\tYes   bool   `json:\"yes\"`\n}\n"

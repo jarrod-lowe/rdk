@@ -3462,7 +3462,7 @@ design is `docs/superpowers/specs/2026-12-31-cdn-alarm-design.md`.
 
 **Residual risk / still open.**
 
-- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. In-prod testing is for that, in the [backlog](backlog.md#b16-in-prod-testing-what-is-left).
+- **A site that nobody can reach sets nothing off**, as it has no visits. If the CDN may not read its bucket, that is a 403. A `scheduled-tests` that connects to the CDN finds both (DD-82).
 - **The first deployment for a CDN that is there already** may fail if AWS does not know the function's policy yet, as it calls the function while it makes the alarm. A second one should work. New CDNs had no such trouble in the live test.
 - **One slow answer can send a message** that the function does not answer, and one that all is well a minute later. None came in half an hour of the live test. How often it happens over weeks is not known.
 - **Merged Terraform of a project's own can make a role that reads every number of the account.** It shows numbers only, and only of things whose names it knows.
@@ -3945,7 +3945,7 @@ ways, of which the second is seldom tried. A bucket of its own: one more thing t
 | — A function that may use every AI model (new) | DD-41: a profile for one model, and a policy for that alone; residual: global profiles are not tried in AWS |
 | — A bucket shown to everyone by accident (new) | DD-54: the CDN and the bucket have to name each other; residual: what is put in the bucket |
 | — A domain that only some environments have (new) | DD-55: a zone is `route53`, `by-role` or `none` in each environment, and `none` is said on every apply; residual: a change of a name needs two bootstraps |
-| — Something that breaks when nothing was deployed (new) | DD-82: tests that run all the time in every environment, with an alarm when they fail or stop; residual: they run inside AWS, and no test visits a site yet |
+| — Something that breaks when nothing was deployed (new) | DD-82: tests that run all the time in every environment, with an alarm when they fail or stop; residual: they run inside AWS, and a site is asked for its front page and not opened in a browser |
 | — Nobody sees how the project is doing (new) | DD-62: one page with every alarm, and graphs that follow the definitions; residual: somebody has to look |
 | — One person's search that finds another's things (new) | DD-67: `limits` hold a caller to an index of their own, and none may list the indexes; residual: only where the definition has a limit |
 | — Rows that a fault deletes (new) | DD-75: every table can be restored to any second of its last 35 days, unless a policy says fewer; residual: an administrator copies rows back by hand |
@@ -4227,7 +4227,7 @@ check the request, and the reply would have the account's number.
 
 ## DD-82 — Tests that run all the time
 
-**Decision (the user's, 2027-01-01).** `kind: scheduled-tests` runs Go tests on a schedule in every environment, in a function of its own. It connects to what `deploy-tests` can connect to (DD-45, DD-49), and an alarm says
+**Decision (the user's, 2027-01-01).** `kind: scheduled-tests` runs Go tests on a schedule in every environment, in a function of its own. It connects to what `deploy-tests` can connect to (DD-45, DD-49), and to a `cdn`. An alarm says
 when they fail or stop. The design is `docs/superpowers/specs/2027-01-01-scheduled-tests-design.md`.
 
 ```yaml
@@ -4252,6 +4252,11 @@ connections:
 - **Nothing is tried again:** not by Lambda, not for long by the schedule, and not by the tests when AWS refuses a request. The next run is soon.
 - **A schedule by a rate,** unlike `kind: schedule` (DD-70), so that AWS starts the first run at once. Nobody cares at which minute they run.
 - **`rdk apply` warns where tests connect to a test login that an environment does not have,** which is production in the default policy. They are skipped there, and nothing would say so.
+- **A connection to a `cdn` opens its site** (the user's), alone or beside the others: `site: [{}]`. The test asks for the front page as anybody can, and wants the status 200 and `text/html`. A redirect is a failure, as the tests have the address that
+  people use. `deploy-tests` can't have one, as `browser-tests` are for a site after a deployment (DD-63).
+- **The capability that a `cdn` asks for is `visits-site`,** which was `opens-site`, "in a browser". What a site gives is the same to both, its address, and how they open it is their own business. So there is one offer, and it claims no browser.
+- **A CDN's `url` waits for the DNS record of its own name.** The function gets that address, so the schedule and its first run come after the record. A name that is asked for too early can stay unknown for 15 minutes, by
+  [Route 53's default](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/SOA-NSrecords.html), which would fail the second run in production too. No record waits for `url`, so there is no cycle, and nothing that is deployed changes.
 - **No role changes,** and `RolesVersion` stays. The function's role can only make the named calls, get the named logins and write its own log. The schedule's can only start the function.
 
 **Not chosen.** A setting on `deploy-tests`: the two differ in whether they may write, in what a failure stops and in what they cost. CloudWatch Synthetics: about US$15 a month for a run every 5 minutes in Sydney, and the tests would have to be written again.
@@ -4265,5 +4270,9 @@ A GitHub job on a timer: GitHub starts those late or not at all when it is busy.
 - **Runs that stop are reported late,** as AWS looks again at older numbers for a while. If they were failing, a message that says OK can come first, when too few runs are left in the alarm's time.
 - **They run in AWS,** in the same account and Region. What breaks between there and a person's computer is not seen.
 - **AWS does not document that Lambda says for which function it asks for a role.** So the role's trust has that condition only where AWS says it.
+- **The first runs for a new site fail until the app is published,** which the pipeline does straight after Terraform (DD-59). The first run comes as soon as its function is made, and the second 5 minutes later in production, so Terraform and
+  the publishing have about that long. A login page with a name of its own takes 3 to 4 minutes of it. If they take longer, or nobody publishes anything, there is a false alarm, until the site is there. Elsewhere there is an hour.
+- **A new name of an API has no such order.** The first runs can come before its record.
+- **A site is no browser test.** A page whose scripts fail passes. So does a page that the CDN has in its cache, for as long as it says: rdk publishes `index.html` with `no-cache`, and a file that says nothing stays for a day.
 - **A test that writes leaves things behind with each run,** unless it clears up. The first one is skipped until somebody switches it on, and its comment says so.
 - The rest is in the [backlog](backlog.md#b16-in-prod-testing-what-is-left).
