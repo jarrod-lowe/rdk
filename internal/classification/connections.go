@@ -79,11 +79,11 @@ func (f statementFields) write(class string, lowered []string, reason bool) stri
 // Connections compares the two ends of each connection and of each call of an API, and looks at what everyone gets
 // (DD-78). graph is what the connections of defs come to. Like Resolve it returns mistakes and findings.
 func (t Table) Connections(defs []parse.Definition, graph connect.Graph) []diag.Diagnostic {
+	// The name of the config is the project's, which one of its definitions can have too.
+	defs = slices.DeleteFunc(slices.Clone(defs), func(d parse.Definition) bool { return d.Kind == "config" })
 	c := checker{Table: t, defs: map[string]parse.Definition{}}
 	for _, d := range defs {
-		if d.Kind != "config" {
-			c.defs[d.Name] = d
-		}
+		c.defs[d.Name] = d
 	}
 	if !t.Any() {
 		for _, s := range Statements(defs) {
