@@ -4210,7 +4210,7 @@ check the request, and the reply would have the account's number.
 
 **Residual risk / still open.**
 
-- **It has not been in AWS yet.** The design lists what its live test has to show.
+- **Its live test passed on 2027-01-01,** and the design has what it showed. It was deployed from a machine and not by the pipeline on GitHub, and the alarms had no topic to send to.
 - **AWS keeps what each step got and gave for 90 days,** and sends what a job got and gave to the account's default event bus. rdk cannot turn that off, and only says so.
 - **AWS cannot limit an answer to one step function.** A function that may answer can answer any step in the account whose token it has. The token is the protection.
 - **Neither rdk nor AWS sees what is wrong inside an expression** before a job runs it.

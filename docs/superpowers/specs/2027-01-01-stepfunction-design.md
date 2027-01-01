@@ -207,7 +207,22 @@ US$0.025 for 1,000 steps of the type standard in Sydney, and the first 4,000 in 
    while AWS still deletes the old one.
 9. A job that failed in a step goes on from there after a redrive, by an administrator in the console, with the steps as they were when it started and the newest code of the function. If it then ends well, there is no new alarm.
 
-For parts 2 and 3, AWS's documentation does not settle whether an event that starts a job arrives as itself or in a list, whether a step can send to AWS's newer kind of event bus in
+### What it showed
+
+The test ran on 2027-01-01, in the Sandbox account, with the real deploy roles.
+
+- **A bug, now fixed: AWS refused each step of an express job the use of its role.** For an express job, `aws:SourceArn` has the form of a step function's ARN, but not its name. Of eleven express step functions with different trusts, only those
+  that allow every step function of the account and Region worked. A standard job works with the exact ARN, also seconds after the role was made.
+- **A job that waits holds up the deletion.** A change of the type with such a job gave up after 306 seconds. With the job stopped, the same deployment took 46 seconds, and made the new step function with the old one's name.
+- **The tag conditions hold when a step function is made.** The deploying role needs nothing of its own for an express log. AWS added no line to the account's policies for logs.
+- **A function that starts a job needs only `StartExecution`,** and a second start with the same name does nothing.
+- **Retries wait somewhat longer than the policy says:** 4 and 4 seconds, where it says 2 and 4.
+- **The alarm goes off with only one of its two numbers,** and ends by itself.
+- **A redrive goes on from the step that failed,** with the function's new code, and ends well. A job whose step lost its method fails with an error that names the step.
+- **AWS refuses wrong steps in the plan.**
+
+For parts 2 and 3, AWS's check takes a step that sends to the newer kind of event bus in Sydney, and one that writes a file only if there is none. It takes rdk's kind of address of an AI model too, but only a run would show whether that works. Whether an event arrives as itself or in a
+list was not tried. Before the test these were open: AWS's documentation does not settle whether an event that starts a job arrives as itself or in a list, whether a step can send to AWS's newer kind of event bus in
 Sydney, whether a step takes rdk's kind of address of an AI model, and whether a step can write a file only if there is none yet. If one of the last three fails, that step is refused, and a function does the work.
 
 ## Sources
