@@ -197,9 +197,15 @@ func (f form) read(text string, i int, lines []string) (Check, bool) {
 	}
 	if c.Reason == nil && f.above != "" {
 		c.Reason = reason(above(lines, i, f.above))
+		// A document's can be above the key that the line is directly under.
+		if c.Reason == nil && f.in == nil && i > 0 && indent(lines[i-1]) < indent(lines[i]) && strings.HasSuffix(strings.TrimSpace(lines[i-1]), ":") {
+			c.Reason = reason(above(lines, i-1, f.above))
+		}
 	}
 	return c, true
 }
+
+func indent(line string) int { return len(line) - len(strings.TrimLeft(line, " ")) }
 
 func rulesIn(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(", \t[]\"'", r) })

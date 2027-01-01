@@ -312,6 +312,23 @@ func TestACommentInAnAPIDocument(t *testing.T) {
 	}
 }
 
+func TestTheReasonInAnAPIDocumentCanBeAboveTheKey(t *testing.T) {
+	f := forms[slices.IndexFunc(forms, func(f form) bool { return f.name == "x-lint-ignore" })]
+	for name, tc := range map[string]struct{ text, want string }{
+		"above its key":       {"# Accepted\n  /a:modify:\n    x-lint-ignore: some-rule", "Accepted"},
+		"above the line":      {"# No\n  /a:modify:\n    # Accepted\n    x-lint-ignore: some-rule", "Accepted"},
+		"of another key":      {"# No\n  /a:\n    get: {}\n    x-lint-ignore: some-rule", "<null>"},
+		"a neighbour's":       {"    # No\n    other:\n    x-lint-ignore: some-rule", "<null>"},
+		"on the line, and up": {"# No\n  /a:modify:\n    x-lint-ignore: some-rule # Accepted", "Accepted"},
+	} {
+		lines := strings.Split(tc.text, "\n")
+		c, ok := f.read(lines[len(lines)-1], len(lines)-1, lines)
+		if !ok || said(c.Reason) != tc.want {
+			t.Errorf("%s: %v, %s, want %s", name, ok, said(c.Reason), tc.want)
+		}
+	}
+}
+
 func TestTheWarningsOfAnApplyAreThere(t *testing.T) {
 	files := with(nil)
 	files["rdk/deployments/github.com/acme-org/demo.yaml"] = strings.Replace(files["rdk/deployments/github.com/acme-org/demo.yaml"], "reviewers: [acme-org/ops], ", "", 1)
