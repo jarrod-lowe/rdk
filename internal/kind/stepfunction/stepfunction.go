@@ -188,6 +188,10 @@ var codes = map[asl.Rule]string{
 	asl.RuleFunction:  diag.CodeStepsFunction,
 	asl.RuleWait:      diag.CodeStepsWait,
 	asl.RuleNotYet:    diag.CodeStepsNotYet,
+	// The next commit has codes of their own for these.
+	asl.RuleConnection: diag.CodeStepsFunction,
+	asl.RuleAction:     diag.CodeStepsNotYet,
+	asl.RuleSecret:     diag.CodeStepsNotYet,
 }
 
 // WithDocument reads the steps.
@@ -195,6 +199,11 @@ func (Kind) WithDocument(attrs map[string]any, raw []byte) (map[string]any, []di
 	file, name := textOf(attrs, stepsField), textOf(attrs, "name")
 	m, problems := asl.Parse(raw, file, name, isExpress(attrs))
 	problems = append(problems, checkCode(m.Calls)...)
+	for _, d := range m.Directs {
+		problems = append(problems, asl.Problem{Rule: asl.RuleNotYet, Line: d.At.Line, Field: d.At.Field,
+			Summary: "steps cannot use a table, a queue or anything else directly yet: only functions",
+			Hint:    "call a function with x-rdk-function, which has the connection. rdk's backlog has the rest"})
+	}
 	if len(problems) > 0 {
 		var out []diag.Diagnostic
 		for _, p := range problems {

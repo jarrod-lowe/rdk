@@ -161,7 +161,7 @@ func TestMistakesWithAStepFunction(t *testing.T) {
 		"a step that leads nowhere":      {steps("Next: EraseRows", "Next: EraseRow"), diag.CodeStepsFlow, "workflows/close.yaml", 17, "", "EraseRow", "EraseRows"},
 		"no limit":                       {steps("    TimeoutSeconds: 1209600\n", ""), diag.CodeStepsWait, "workflows/close.yaml", 3, "", "TimeoutSeconds", ""},
 		"waiting in express":             {map[string]string{"rdk/close.yaml": express}, diag.CodeStepsWait, "workflows/close.yaml", 5, "", "express", "standard"},
-		"a table":                        {steps("x-rdk-function: erase", "x-rdk-connection: main"), diag.CodeStepsNotYet, "workflows/close.yaml", 13, "", "", "x-rdk-function"},
+		"a table":                        {steps("x-rdk-function: erase\n    x-rdk-input: EraseJob\n    x-rdk-output: Erased", "x-rdk-connection: main\n    Resource: arn:aws:states:::dynamodb:putItem"), diag.CodeStepsNotYet, "workflows/close.yaml", 13, "", "", "x-rdk-function"},
 		"starters":                       {definition("steps:", "starters: [{ rule: a }]\nsteps:"), diag.CodeNotSupportedYet, "close.yaml", 0, "starters", "", ""},
 		"extra_permissions":              {definition("steps:", "extra_permissions: [{ a: b }]\nsteps:"), diag.CodeNotSupportedYet, "close.yaml", 0, "extra_permissions", "", ""},
 		"an event bus":                   {map[string]string{"rdk/close.yaml": closeYAML + "  news: [{ events: [a] }]\n", "rdk/news.yaml": "kind: event-bus\nname: news\ndescription: d\n"}, diag.CodeConnectionTargetRefused, "close.yaml", 0, "connections.news", "", ""},
