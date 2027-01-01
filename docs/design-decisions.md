@@ -4494,14 +4494,16 @@ It also says if GitHub has other people than the deployment file. Before, only t
 - **It looks before the job signs in to AWS,** so the comment has it even if the plan fails. With `fail`, the plan is still made and shown, and the last step fails the job.
 - **If it cannot look, or cannot read the answer, it says that, and never that all is well.** That is always a warning, so that a fault at GitHub does not stop every merge.
 - **The names that it shows have only the characters of a name.** With any other, rdk says that it cannot read the answer.
-- **The plan job can read more of GitHub: `actions: read`.** GitHub asks for it in a private repository. With it the job can also read the repository's runs, logs and artifacts, and change none.
+- **The plan job can read more of GitHub: `actions: read`.** With it the job can also read the repository's runs, logs and artifacts, and change none.
+  *Measured 2027-01-02, in a private repository:* without it, GitHub refuses a pull request's token with a 403, which rdk shows as "could not check". With it, the token gets the environment.
 - **No role changes,** and `RolesVersion` stays.
 
 **Not chosen.** A job of its own, which would not need the plan job to have the permission: what it found would be in a comment of its own, apart from the plan for production. A check in `rdk apply`, as it asks no network for anything.
 
 **Residual risk / still open.**
 
-- **Not tried on GitHub yet:** the job's token in a pull request's run. That a team is a reviewer is from GitHub's description of its API.
+- **A team as a reviewer is not tried,** as that needs an organisation. How one looks is from GitHub's description of its API.
+- **The last step, which fails the job, is not seen on GitHub.** In the test the plan had failed before it, at the sign-in to AWS.
 - **Pull requests from forks and Dependabot have no plan,** so they say nothing of this.
 - **GitHub's settings can change after the check.** Only the one before the deployment sees that.
 - **The comment stays as it was until the job runs again,** as GitHub starts no run when an environment changes.

@@ -128,7 +128,7 @@ in_a_plan() {
   fi
   if [ -n "$missing" ]; then
     level missing_reviewers
-    say "$does" "production will be refused after the merge: $missing. To correct that, $fix. An administrator of the repository runs github.sh, from this branch. $again"
+    say "$does" "production will be refused after the merge: $missing. Before the merge, an administrator of the repository runs rdk-managed/bootstrap/github.sh from this branch. A private repository can have required reviewers only on GitHub's Enterprise plan: on any other, make the repository public, or remove \`reviewers\` from environments.$name in $file, and production is then deployed without anyone's approval. $again"
     return
   fi
   only_file=$(names only_file)
