@@ -57,6 +57,7 @@ timeout_seconds     20     20     20     a default in rdk/house.yaml
 log_retention_days  7      7      365    a default in rdk/house.yaml
 alarm.errors        1      1      1      rdk's own default
 alarm.send          true   true   true   rdk's own default
+versions_kept       10     10     10     rdk's own default
 `
 	if out != want {
 		t.Errorf("got\n%s\nwant\n%s", out, want)
@@ -89,11 +90,11 @@ func explainRecords(t *testing.T, dir string, args ...string) map[string]map[str
 
 func TestExplainForAScript(t *testing.T) {
 	dir := explainRepo(t)
-	if got := explainRecords(t, dir, "thumbnailer"); len(got) != 15 {
+	if got := explainRecords(t, dir, "thumbnailer"); len(got) != 18 {
 		t.Errorf("%d records, want one for each setting in each environment", len(got))
 	}
 	got := explainRecords(t, dir, "thumbnailer", "prod")
-	if len(got) != 5 {
+	if len(got) != 6 {
 		t.Errorf("%d records, want one for each setting", len(got))
 	}
 	want := map[string]any{"code": "explained", "resource": "thumbnailer", "setting": "memory_mb", "environment": "prod", "type": "prod",
