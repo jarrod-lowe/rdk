@@ -13,16 +13,16 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-// The other end of a bus: which events a queue gets. AWS does all of its tests.
+// The other end of a bus: which events a queue gets, or start the jobs of a step function. AWS does all of its tests.
 
-// EventsField is the setting of a queue's connection with the names of the events that it gets.
+// EventsField is the setting of a connection with the names of the events that the definition gets.
 const EventsField = "events"
 
 // NameAttribute is what the relay calls the event's name in what is beside an event, and so
 // what a subscriber picks events by.
 const NameAttribute = "event"
 
-// Heard is one entry of a queue's connection to a bus.
+// Heard is one entry of a queue's connection to a bus, or a step function's.
 type Heard struct {
 	Bus string
 	// Entry is which entry for the bus it is, from 0.
@@ -38,21 +38,70 @@ func (h Heard) At(field string) string {
 	return fmt.Sprintf("connections.%s[%d].%s", h.Bus, h.Entry, field)
 }
 
-// Key tells the entries of one queue apart, in rdk's own names.
+// Key tells the entries of one definition apart, in rdk's own names.
 func (h Heard) Key() string { return fmt.Sprintf("%s/%d", h.Bus, h.Entry) }
 
 // HeardSettings are the settings of a queue's connection to a bus, before the kind's own.
 func HeardSettings(connection []schema.Field) []schema.Field {
 	return append([]schema.Field{
 		{Name: EventsField, Type: schema.ListType, Required: true, Unique: true, NotEmpty: true,
-			Item:        &schema.Field{Type: schema.IdentifierType, MaxLen: maxName, Description: "The name of an event that a table sends to the bus.", Example: "order-placed"},
-			Description: "The names of the events that the queue gets. A table of this project has to send each of them to the bus.",
+			Item:        &schema.Field{Type: schema.IdentifierType, MaxLen: maxName, Description: "The name of an event that is sent to the bus.", Example: "order-placed"},
+			Description: "The names of the events that the queue gets. A table or a step function of this project has to send each of them to the bus.",
 			Example:     "[order-placed]"},
 		{Name: filterField, Type: schema.FreeType,
 			Description: "Tests of what is in the event, as reshape wrote it. Every field that is listed has to pass, and has a list where one test is enough: " +
 				"a value, or starts_with, ends_with, not, has_item, exists, above, at_least, below or at_most. AWS does them, and takes 4,096 bytes in all. A number over 9,007,199,254,740,992, or with more than about 16 digits, passes no number test: test it in the table's refine. Default: every event with one of the names.",
 			Example: "{ total: [{ above: 200 }] }"},
 	}, connection...)
+}
+
+// StepSettings are the settings of a step function's connection to a bus, before the kind's own: those of a queue's, for
+// the events that start its jobs, and event in their place for one that its steps send. ParseStep says which an entry is.
+func StepSettings(connection []schema.Field) []schema.Field {
+	heard := HeardSettings(connection)
+	heard[0].Required = false
+	heard[0].Description = "The names of the events that start a job, each one job. A table or another step function of this project has to send each of them to the bus."
+	return append([]schema.Field{{Name: nameField, Type: schema.IdentifierType, MaxLen: maxName,
+		Description: "The name of an event that the steps send, in an entry of its own, which has nothing else. No other entry for the bus can have it, of this definition or another. The steps write what is in it.",
+		Example:     "account-closed"}}, heard...)
+}
+
+// SentByStep is the change of an event that a step sent. Nothing happened to a row, and what is beside an event has to
+// have each of its parts: see the relay and the queue's runtime.
+const SentByStep = "sent"
+
+// BySteps says that steps send it, and no table.
+func (s Sent) BySteps() bool { return len(s.On) == 1 && s.On[0] == SentByStep }
+
+// ParseStep reads one entry of a step function's connection: what the steps send, or what starts a job. One of the two
+// is nil.
+func ParseStep(settings map[string]any) (*Sent, *Heard, *schema.FieldError) {
+	name, sends := settings[nameField].(string)
+	_, listens := settings[EventsField]
+	wrong := func(field, summary, hint string) (*Sent, *Heard, *schema.FieldError) {
+		return nil, nil, &schema.FieldError{Code: diag.CodeEventEntryUnclear, Field: field, Summary: summary, Hint: hint}
+	}
+	if sends == listens {
+		summary := "has both event, for what the steps send, and events, for what starts a job"
+		if !sends {
+			return wrong(EventsField, "is not there, and neither is event, so nothing says what the connection is for", "write events: [<name>] for events that start a job, or event: <name> for one that the steps send")
+		}
+		return wrong(nameField, summary, "make two entries of it")
+	}
+	if listens {
+		h, err := ParseHeard(settings)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, &h, nil
+	}
+	for _, other := range []string{filterField, RetryField, AlarmField} {
+		if _, given := settings[other]; given {
+			return wrong(other, "is only for events that start a job, and this entry is for one that the steps send", "remove it. A step says itself how it tries again, in Retry")
+		}
+	}
+	// What is in it is not known here, as expressions make it. So any test of it can pass.
+	return &Sent{Event: rows.Event{Name: name, On: []string{SentByStep}, Shape: rows.Shape{From: []string{SentByStep}}}}, nil, nil
 }
 
 // ParseHeard reads the settings of one entry, which are right as HeardSettings describes them.

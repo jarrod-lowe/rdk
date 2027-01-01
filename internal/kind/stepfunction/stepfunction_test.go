@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/emit"
 	"github.com/jarrod-lowe/rdk/internal/kind/aimodel"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable"
+	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
@@ -144,7 +145,7 @@ func TestTheActionsAreThoseOfTheKinds(t *testing.T) {
 			Offer() offer.Offer
 			Effects(string, map[string]any, map[string]any, []string, []offer.Capability) ([]offer.Effect, error)
 		}{
-			tableKind: dynamodbtable.New(), bucketKind: s3bucket.New(), queueKind: queue.New(), vectorKind: vectorbucket.New(), modelKind: aimodel.New(), Name: New(),
+			tableKind: dynamodbtable.New(), bucketKind: s3bucket.New(), queueKind: queue.New(), vectorKind: vectorbucket.New(), modelKind: aimodel.New(), busKind: eventbus.New(), Name: New(),
 		}[name]
 		if target == nil {
 			if name != apiKind { // its policy needs a document: see internal/apply
@@ -162,7 +163,11 @@ func TestTheActionsAreThoseOfTheKinds(t *testing.T) {
 			}
 		}
 		for _, profile := range profiles {
-			effects, err := target.Effects("x", map[string]any{"type": standard, "model": "amazon.nova-lite-v1:0"}, map[string]any{profileSetting: profile}, []string{"demo-dev-x"}, capabilities)
+			settings := map[string]any{profileSetting: profile}
+			if name == busKind {
+				settings = map[string]any{"event": "closed"}
+			}
+			effects, err := target.Effects("x", map[string]any{"type": standard, "model": "amazon.nova-lite-v1:0"}, settings, []string{"demo-dev-x"}, capabilities)
 			if err != nil {
 				t.Errorf("%s, %s: %v", name, profile, err)
 				continue

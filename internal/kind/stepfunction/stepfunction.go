@@ -18,6 +18,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind/alarm"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/listening"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
@@ -67,7 +68,7 @@ func New() Kind {
 	if err != nil {
 		panic(err) // unreachable: "module" is a valid path and //go:embed guarantees the subtree at compile time
 	}
-	return Kind{module: sub}
+	return Kind{module: listening.Module(sub)}
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
@@ -113,7 +114,7 @@ func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
 		Description: "Runs a job in steps, with AWS Step Functions. A file of yours has the steps, in AWS's own language, and x-rdk-function in a step names the function that it calls, or x-rdk-connection the table, queue or other thing that it uses without one. " +
-			"It connects to each of them. Functions and schedules start jobs, by connecting to it. AWS keeps what each step got and gave, so pass IDs, not content.",
+			"It connects to each of them. Functions and schedules start jobs, by connecting to it, and so do the events of an event bus that it connects to, and its starters. AWS keeps what each step got and gave, so pass IDs, not content.",
 		Data:       schema.HandlesData,
 		Validate:   validate,
 		CallFields: []schema.Field{retryPolicy(standard)},
@@ -127,13 +128,12 @@ func (Kind) Schema() schema.Kind {
 			schema.DataClassificationField(),
 			{Name: stepsField, Type: schema.StringType, Required: true, Pattern: stepsPattern,
 				PatternHint: "a path from the root of the repository to a .yaml, .yml or .json file, with letters, digits, dots, dashes and underscores",
-				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. x-rdk-connection names anything else that the definition connects to. Expressions are in JSONata unless the file says otherwise.",
+				Description: "The file with the steps, in the Amazon States Language, by its path from the root of the repository. x-rdk-function in a step names the function that it calls, and x-rdk-input and x-rdk-output your Go types for what goes in and comes out. x-rdk-connection names anything else that the definition connects to, and x-rdk-event the event that the step sends to an event bus. Expressions are in JSONata unless the file says otherwise.",
 				Example:     "workflows/close-account.yaml"},
 			{Name: typeField, Type: schema.StringType, Choices: []string{standard, express}, Default: standard,
 				Description: "standard, whose jobs run for up to a year, or express, whose jobs run for up to 5 minutes, cannot wait for an answer, and have no history. Changing it replaces the step function, so stop its jobs first. Default standard.",
 				Example:     standard},
-			{Name: "starters", Type: schema.ListType, Item: &schema.Field{Type: schema.StringType, Description: "One starter.", Example: "a"}, Planned: true,
-				Description: "What outside this project may start jobs.", Example: "[]"},
+			startersSchema(),
 			{Name: extraField, Type: schema.AccessType,
 				Description: "What the steps may do with things that rdk does not manage, as IAM policy statements: what AWS asks for the Resource of each step without an x-rdk-connection. An administrator approves them when the roles are deployed. " +
 					"rdk holds each to resources with this project's and environment's tags, unless without_tags says why it cannot. iam, and what reads secrets, is refused.",
@@ -173,6 +173,9 @@ func validate(attrs map[string]any) *schema.FieldError {
 		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: stepsField,
 			Summary: fmt.Sprintf("%q is %q, and that directory is for rdk's own files", stepsField, file),
 			Hint:    "move the file, for example to workflows/close-account.yaml"}
+	}
+	if err := checkStarters(attrs); err != nil {
+		return err
 	}
 	return checkExtra(attrs)
 }
@@ -322,6 +325,16 @@ func (Kind) ModuleCall(attrs map[string]any) (map[string]any, error) {
 		}
 		out[inputExtra] = policy
 	}
+	if heard := listening.Heard(attrs); len(heard) > 0 {
+		out["events"] = listening.Input(heard)
+	}
+	switch starters := attrs[startersField].(type) {
+	case nil:
+	case map[string]any: // see schema.Field.ByType
+		out[startersField] = startersInput(starters)
+	default:
+		return nil, fmt.Errorf("stepfunction: internal error: the starters still have a value for each type of environment")
+	}
 	if v, ok := attrs[protectionField]; ok {
 		out[protectionField] = v
 	}
@@ -346,6 +359,8 @@ func (w writer) part(v any) any {
 		return "@rdk-retry@" + v.Function + "@"
 	case asl.DirectRetries:
 		return directRetries(v, w.express) // rdk's own, with a mark in it
+	case asl.Output:
+		return w.output(v)
 	case asl.Arguments:
 		return w.arguments(v)
 	case []any:
@@ -402,12 +417,16 @@ func (Kind) NameNeeds(attrs map[string]any, env naming.Environment) ([]naming.Ne
 	if !isExpress(attrs) {
 		later = " (only made for the type express)"
 	}
-	return []naming.Need{
+	more, err := eventNeeds(attrs, env)
+	if err != nil {
+		return nil, err
+	}
+	return append([]naming.Need{
 		{Input: "name", Label: "step function", Namespace: machines, Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: maxName}},
 		{Input: inputRoleName, Label: "role of the steps", Namespace: roles, Shape: naming.NameShape{Style: naming.Flat, MinLength: 1, MaxLength: 64}},
 		{Input: inputLogGroup, Label: "log group for errors" + later, Namespace: groups, Shape: naming.NameShape{Style: naming.Path, MinLength: 1, MaxLength: 512}},
 		failed,
-	}, nil
+	}, more...), nil
 }
 
 // CreatesRoles marks the module as one with a role: the one that the steps have.

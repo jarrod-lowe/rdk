@@ -48,8 +48,10 @@ var errorsOf = map[string]serviceErrors{
 	"aws-sdk:s3vectors":      {"S3Vectors", []string{"ValidationException"}, nil},
 	"bedrock":                {"Bedrock", []string{"ValidationException"}, nil},
 	"aws-sdk:bedrockruntime": {"BedrockRuntime", []string{"ValidationException"}, nil},
-	"states":                 {"StepFunctions", []string{"ExecutionAlreadyExistsException"}, nil},
-	"apigateway":             {"ApiGateway", []string{"400", "401", "402", "403", "404", "405", "406", "407", "409"}, []string{"429", "502", "503", "504"}},
+	// Of a refused event the answer says more than this, and the step then fails with an error that gets the policy's waits.
+	"aws-sdk:eventbridgev2": {"EventBridgeV2", []string{"InvalidInputException"}, []string{"InternalException"}},
+	"states":                {"StepFunctions", []string{"ExecutionAlreadyExistsException"}, nil},
+	"apigateway":            {"ApiGateway", []string{"400", "401", "402", "403", "404", "405", "406", "407", "409"}, []string{"429", "502", "503", "504"}},
 }
 
 // briefly are the errors that any service can have for a moment.

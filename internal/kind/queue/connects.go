@@ -10,8 +10,10 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/listening"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -19,7 +21,7 @@ import (
 
 // What a queue does as a consumer. It connects to the function that handles its messages (DD-71), and to the event
 // buses that it gets events from (DD-64): to either, or to both. It implements kind.FunctionConnector and
-// kind.EventListener. listening.go has what is about the buses.
+// kind.EventListener. Package listening has what is about the buses, which a step function has too.
 
 // Capabilities lists what a queue can take from a connection.
 func (Kind) Capabilities() []offer.Capability {
@@ -31,8 +33,27 @@ func (Kind) TargetKinds() []string { return []string{eventbus.Name, lambda.Name}
 
 // WithConnections adds the function with what the connection to it says, and the events that the buses give.
 func (Kind) WithConnections(attrs map[string]any, to []emit.Connected) map[string]any {
-	return withHeard(lambda.WithFunction(attrs, to), to)
+	return listening.With(lambda.WithFunction(attrs, to), to)
 }
+
+// gets is what a queue is to the events that it gets.
+var gets = listening.Listener{What: "queue", Another: "Or use a second queue: one function can handle both", Retries: "retries"}
+
+// HeardEvents implements kind.EventListener.
+func (Kind) HeardEvents(attrs map[string]any) []events.Heard { return listening.Heard(attrs) }
+
+func (k Kind) listens(attrs map[string]any) bool { return len(k.HeardEvents(attrs)) > 0 }
+
+// CreatesRoles and MakesRole: EventBridge delivers with a role of the queue's own, and there is only one if the
+// queue gets events.
+func (Kind) CreatesRoles()                         {}
+func (k Kind) MakesRole(attrs map[string]any) bool { return k.listens(attrs) }
+
+// EntryNamesInput and EntryNames give the module the names of what such a queue has besides.
+func (Kind) EntryNamesInput() string { return listening.NamesInput }
+
+// EntryNames is empty for a queue that gets no events.
+func (k Kind) EntryNames(attrs map[string]any) []string { return listening.Names(k.HeardEvents(attrs)) }
 
 // CallEdge says what the connection to the function means.
 func (Kind) CallEdge() offer.Edge {
@@ -57,7 +78,7 @@ func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 
 // CheckReceived checks the entries for buses together. The function gives the queue nothing.
 func (k Kind) CheckReceived(attrs map[string]any, _ []offer.Rendered, _ []naming.Environment) []schema.FieldError {
-	return checkHeard(k.HeardEvents(attrs))
+	return gets.Check(k.HeardEvents(attrs))
 }
 
 // DeliveredKey is never asked for: a function and a bus give no values.
@@ -79,7 +100,7 @@ func (Kind) ConnectionInputs(effects []offer.Rendered) (map[string]any, error) {
 // EntryUses says which entries the connections ask for: that to the function, of the queue's own policy, and those to
 // buses, of the policy about buses. It implements kind.EntryUser.
 func (k Kind) EntryUses(attrs map[string]any) []schema.EntryUse {
-	return append(k.functionUses(attrs), heardUses(k.HeardEvents(attrs))...)
+	return append(k.functionUses(attrs), gets.Uses(k.HeardEvents(attrs))...)
 }
 
 func (k Kind) functionUses(attrs map[string]any) []schema.EntryUse {

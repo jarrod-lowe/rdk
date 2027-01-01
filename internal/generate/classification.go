@@ -65,14 +65,23 @@ func classificationSection(classes classification.Table, defs []parse.Definition
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(classificationText)
+	starters, heard := "", heardLines(defs, "", isStepFunction) != ""
+	if slices.ContainsFunc(defs, func(d parse.Definition) bool { return len(stepfunction.StartersOf(d.Attrs)) > 0 }) {
+		starters = startersUncheckedText
+	}
+	b.WriteString(strings.Replace(classificationText, "- Whether code asks", starters+"- Whether code asks", 1))
 	for _, c := range classes.Classes() {
 		b.WriteString(fmt.Sprintf("- %s: %s%s%s\n", codeSpan(c.Name), escapeNewlines(escapeMarkdown(c.Description)), sharedFrom(c.Shared, c.File), rulesOf(c)))
 	}
 	if slices.ContainsFunc(classes.Classes(), func(c classification.Class) bool { return c.Encryption == policy.EncryptionOwnKey }) {
 		b.WriteString(ownKeyText)
 	}
-	b.WriteString(fmt.Sprintf(classificationTagText, classes.Classes()[0].Name))
+	tags := classificationTagText
+	if heard {
+		tags = strings.Replace(tags, "events from a bus to a queue has only the project's own tags, and the queue has this one.",
+			"events from a bus to a queue or a step function has only the project's own tags, and the queue or the step function has this one.", 1)
+	}
+	b.WriteString(fmt.Sprintf(tags, classes.Classes()[0].Name))
 	if slices.ContainsFunc(defs, func(d parse.Definition) bool { return d.Kind == encryptionkey.Name }) {
 		b.WriteString(keyTagText)
 	}

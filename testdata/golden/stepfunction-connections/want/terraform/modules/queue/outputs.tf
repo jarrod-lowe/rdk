@@ -41,24 +41,6 @@ output "outside_senders" {
   description = "ARNs of what outside the project may send: EventBridge rules, and IAM roles."
 }
 
-# For subscriber/, which the root module calls for each. They come after the role's policy, so that the first event can be
-# delivered.
-output "subscriptions" {
-  value = { for key, e in var.events : key => {
-    name                = var.event_names[key]
-    bus                 = e.bus
-    names               = e.names
-    data                = e.data
-    queue               = aws_sqs_queue.this.arn
-    undelivered         = aws_sqs_queue.undelivered[0].arn
-    role                = aws_iam_role.delivery[0].arn
-    keep_trying_minutes = try(var.retries[key].keep_trying_minutes, 1440)
-  } }
-  description = "What each subscriber has to be, for each key of events."
-
-  depends_on = [aws_iam_role_policy.delivery]
-}
-
 locals {
   shown = {
     namespace  = "AWS/SQS"
@@ -78,7 +60,7 @@ output "dashboard" {
         [merge(local.shown, { metric = "ApproximateNumberOfMessagesVisible" })],
         var.delay.delay_seconds > 0 ? [merge(local.shown, { metric = "ApproximateNumberOfMessagesDelayed", part = "delayed" })] : [],
       )
-      queue_oldest    = [merge(local.shown, { metric = "ApproximateAgeOfOldestMessage" })]
+      queue_oldest = [merge(local.shown, { metric = "ApproximateAgeOfOldestMessage" })]
       queue_set_aside = concat(
         [for q in aws_sqs_queue.set_aside : merge(local.shown, { metric = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = q.name } })],
         [for q in aws_sqs_queue.undelivered : merge(local.shown, { metric = "ApproximateNumberOfMessagesVisible", dimensions = { QueueName = q.name }, part = "undelivered" })],

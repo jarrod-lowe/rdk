@@ -281,3 +281,33 @@ func TestTheQueueOfTheDesign(t *testing.T) {
 		}
 	}
 }
+
+// The one connection of a step function is for either end of the bus, and its settings say for which.
+func TestTheTwoSortsOfAStepFunctionsEntries(t *testing.T) {
+	sent, heard, err := ParseStep(map[string]any{"event": "closed"})
+	if err != nil || heard != nil || sent == nil || sent.Name != "closed" || !sent.BySteps() {
+		t.Errorf("%+v, %+v, %+v", sent, heard, err)
+	}
+	sent, heard, err = ParseStep(map[string]any{"events": []string{"placed"}, "retry_policy": "brief", "filter": map[string]any{"total": []any{1}}})
+	if err != nil || sent != nil || heard == nil || heard.Events[0] != "placed" || heard.Retry != "brief" || heard.Filter == nil {
+		t.Errorf("%+v, %+v, %+v", sent, heard, err)
+	}
+	if s, err := parse(t, "event: gone\non: [removed]\nreshape: { id: '${old.id}' }"); err != nil || s.BySteps() {
+		t.Errorf("a table's event is one of steps: %+v, %+v", s, err)
+	}
+	for _, c := range []struct {
+		settings          map[string]any
+		code, field, says string
+	}{
+		{map[string]any{}, diag.CodeEventEntryUnclear, "events", "neither"},
+		{map[string]any{"event": "a", "events": []string{"b"}}, diag.CodeEventEntryUnclear, "event", "both"},
+		{map[string]any{"event": "a", "filter": map[string]any{}}, diag.CodeEventEntryUnclear, "filter", "only for events that start a job"},
+		{map[string]any{"event": "a", "retry_policy": "brief"}, diag.CodeEventEntryUnclear, "retry_policy", "only for events that start a job"},
+		{map[string]any{"event": "a", "alarm_policy": "loud"}, diag.CodeEventEntryUnclear, "alarm_policy", "only for events that start a job"},
+		{map[string]any{"events": []string{"b"}, "filter": map[string]any{}}, diag.CodeEventTestInvalid, "filter", ""},
+	} {
+		if _, _, err := ParseStep(c.settings); err == nil || err.Code != c.code || err.Field != c.field || !strings.Contains(err.Summary, c.says) || err.Hint == "" {
+			t.Errorf("%v: %+v", c.settings, err)
+		}
+	}
+}

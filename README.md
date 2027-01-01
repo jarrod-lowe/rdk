@@ -1993,9 +1993,28 @@ For other services, AWS's page on each has [the list](https://docs.aws.amazon.co
   gives it `Start`, and `StartOnce`, which takes a name for the job: AWS does not start a second one with that name until 90 days after the first is over. For
   the type `express` there is `Run` in place of `StartOnce`, which waits for the result.
 - **A [schedule](#run-something-at-set-times)** connects to it with a `message`, which is what the first step gets.
+- **An [event](#use-events-in-a-step-function)** starts one if the step function connects to an event bus.
 - **An API or a queue** starts one through its function.
 
-**A schedule can start a job twice,** in rare cases, so the steps have to bear that.
+**A schedule or an event can start a job twice,** in rare cases, so the steps have to bear that.
+
+### Let something outside the project start a job
+
+A rule of EventBridge's or an IAM role that rdk does not manage starts a job with a role that rdk makes for it. `close-account.yaml` then has this too:
+
+```yaml
+starters:
+  - rule: { default: shop/account-closed-test, prod: shop/account-closed }
+  - role: "arn:aws:iam::${account}:role/billing"
+```
+
+- **A `rule`** is one in the same account and Region, by its name. If it is not on the account's default bus, the bus and a slash come first. The rule's owner sets rdk's role on its target.
+- **A `role`** is the whole ARN of one IAM role, which can be in another account. It switches to rdk's role to start a job. It has to be there before you deploy. For the type `express` it can also wait for the result.
+- **Each can differ by type of environment,** and `${account}`, `${region}` and `${partition}` are those of the environment.
+- **Each gets a role of its own,** which can start jobs of this step function and do nothing else, and which only that one rule or role can use. `rdk-managed/README.md` lists the roles for each environment, and says what
+  the other owner has to do.
+- **No administrator has to approve a starter.** Nobody but the reviewer of the pull request sees it before it works, so look at each as you would at a key that you hand out.
+- **rdk does not know what they send.** That includes its [classification](#classify-your-data), and whether it is what your first step expects.
 
 ### Wait for an answer
 
@@ -2222,7 +2241,7 @@ connection, a request to listen, a check, or a message in or out. A page that is
 
 ## Keep events on a bus
 
-An event bus takes events from tables, gives them to the queues that ask for them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
+An event bus takes events from tables and step functions, gives them to the queues and step functions that ask for them, and keeps each one for some days, so that it can be sent again. `rdk/events.yaml` makes one, a Custom Event
 Bus of Amazon EventBridge:
 
 ```yaml
@@ -2231,7 +2250,7 @@ name: events
 description: What happens in the shop
 ```
 
-Tables [send events to it](#send-events-from-a-table), and queues [get them](#get-events-in-a-queue). The bus does not list either.
+Tables [send events to it](#send-events-from-a-table), and queues [get them](#get-events-in-a-queue). A [step function](#use-events-in-a-step-function) can do both. The bus lists none of them.
 
 - **It keeps each event for 14 days,** if no policy says otherwise.
 - **The name in AWS** is `<project>-<environment>-<name>`. A new name makes a new bus, without the events of the old one.
@@ -2261,7 +2280,7 @@ defaults:
 
 - **`days`** is 1 to 365. A bus can ask for its own with `retention_policy: short`. With fewer days, AWS deletes the events that are older.
 - **`keep_trying_minutes`** is 1 to 1,440, which is a day. It is for the way from a [table](#send-events-from-a-table) to the bus, and
-  for the way from the bus to a [queue](#get-events-in-a-queue).
+  for the way from the bus to a [queue](#get-events-in-a-queue) or a [step function](#use-events-in-a-step-function).
 
 ### Send events from a table
 
@@ -2373,7 +2392,7 @@ The connection to a bus has these settings:
 
 | Setting | Default | What it is |
 | --- | --- | --- |
-| `events` | Required | The names of the events that it wants. A table has to send each of them to the bus |
+| `events` | Required | The names of the events that it wants. A table or a step function has to send each of them to the bus |
 | `filter` | All of them | Tests on the fields of the event, as `reshape` wrote it, so without `new` or `old`. AWS does them |
 | `retry_policy` | The default policy's | How long AWS keeps trying to put an event in the queue |
 | `alarm_policy` | The default policy's | When the [alarms](#know-when-something-goes-wrong) go off. All of a queue's entries for buses share one |
@@ -2431,9 +2450,9 @@ func (h *Handler) Reviews(ctx context.Context, m queue.Message[OrderToReview]) e
 | Value | What it is |
 | --- | --- |
 | `m.Event` | The event's name, for a queue that takes several |
-| `m.Change` | `added`, `changed`, `removed` or `expired` |
+| `m.Change` | `added`, `changed`, `removed` or `expired`, and `sent` for an event that a step function sent |
 | `m.EventID` | The same each time that this event arrives, so that your code can spot a repeat. `m.ID` is not |
-| `m.HappenedAt` | When the row changed |
+| `m.HappenedAt` | When the row changed, or the step began that sent the event |
 
 All four are empty in a message that was sent to the queue in another way, such as by a function. rdk does not compare your type with the event's `reshape`, so
 change them together. A queue without a function can connect too, and then only holds the events.
@@ -2446,6 +2465,57 @@ It costs US$0.20 a month for the two alarms, and US$0.10 more for each entry aft
 
 **When you run Terraform yourself:** AWS makes and deletes one subscriber of a bus at a time. For a change that takes one away and makes or changes another, run
 `terraform apply -parallelism=1`. The pipeline does so by itself.
+
+### Use events in a step function
+
+An event can start a job, and a step can send one. Both are connections to the bus. `rdk/check-order.yaml` starts a job for each event that the table above sends, and says when the check is done:
+
+```yaml
+kind: stepfunction
+name: check-order
+description: Checks an order that changed
+steps: workflows/check-order.yaml
+connections:
+  events:
+    - events: [order-needs-review] # starts a job
+      filter: { country: [NZ] }
+    - event: order-checked # the steps send this one
+```
+
+**An entry with `events` starts jobs.** It has the settings of a [queue's](#get-events-in-a-queue), with the same filters and limits. There is one job for each event, and its input is this:
+
+```json
+{ "event": "order-needs-review", "change": "changed", "id": "…", "time": "2027-01-01T00:00:00Z", "data": { "orderId": "…", "country": "NZ" } }
+```
+
+`data` is what is in the event. The rest is what a queue's function has as `m.Event`, `m.Change`, `m.EventID` and `m.HappenedAt`.
+
+**An entry with `event` is for one that the steps send.** No other entry for the bus can send an event of that name, of this definition or another. What listens gets it as it gets one of a table's. This is `workflows/check-order.yaml`:
+
+```yaml
+StartAt: SayDone
+States:
+  SayDone:
+    Type: Task
+    x-rdk-connection: events
+    x-rdk-event: order-checked
+    Resource: arn:aws:states:::aws-sdk:eventbridgev2:putRawEvents
+    Arguments:
+      orderId: "{% $states.input.data.orderId %}"
+    End: true
+```
+
+- **Write only what is in the event.** rdk fills in the bus, the event's name, and the time and ID beside it. `x-rdk-event` can be left out if the definition has one such entry for the bus. The step has to be in JSONata.
+- **The step fails if the bus does not take the event,** and is tried again like any other. AWS itself calls that a success, so rdk adds a test to the step's `Output`. A `Catch` or `Retry` of your own sees it as `States.QueryEvaluationError`.
+- **The ID is the same for each try of a step,** so what listens can spot a repeat. AWS doesn't promise that for a redrive. rdk makes it from the job, the step, when the step began and the step's input. So in a `Map` whose items can be the same, give each one its number, or two events can have one ID: `ItemSelector: { number: "{% $states.context.Map.Item.Index %}", item: "{% $states.context.Map.Item.Value %}" }`.
+- **An event can start two jobs,** in rare cases, and events come in any order. Both jobs get the same `id`. If a second one would do harm, let the first step write the `id` to a table with the condition `attribute_not_exists`, and end the job if that fails.
+- **`rdk apply` cannot compare a filter with the fields of an event that a step sends,** as expressions make them.
+- **Two step functions can start each other.** Nothing stops them if they never end, so give the events a condition that does.
+
+**An event of more than about 256 KiB can't start a job,** as that is the most that AWS lets a job begin with. Its record says only `REACTIVE_THROTTLING`, and not that it was too large. A queue can get it.
+
+**If an event can't start a job,** it is as for a queue: AWS tries for `keep_trying_minutes`, a record goes to `<step function>-undelivered`, and an alarm goes off. A job that started and then failed is not tried again by the bus.
+Its own alarm goes off. An entry with `events` costs what it costs for a queue, and each event that a step sends counts as a step and an event.
 
 ### Delete an event bus
 
@@ -3504,7 +3574,7 @@ such as an alarm, and so does what has no classification. In X-Ray,
 you find a function's traces with `annotation.rdk_classification = "protected"`. Four sorts of code are in no
 trace that says so: a function that gets a table's events, a step function itself, tests that run all the time, and rdk's own functions for
 those events and for the numbers of CDNs. The stage of an API and a
-single schedule have no tags, and what takes events from a bus to a queue has only the project's own. Tag your own Terraform yourself: rdk cannot look into it.
+single schedule have no tags, and what takes events from a bus to a queue or a step function has only the project's own. Tag your own Terraform yourself: rdk cannot look into it.
 
 Without a policy of this kind, nothing changes, and rdk says nothing.
 
@@ -3634,7 +3704,7 @@ exceptions:
 
 For a function or a step function, the exception also lets its role call AWS in those Regions.
 
-rdk cannot check all of it. The generated README has the list: the login pages and the email of a user pool, what a function sends to the
+rdk cannot check all of it. The generated README has the list: what comes from the `starters` of a step function, the login pages and the email of a user pool, what a function sends to the
 internet, and what your own Terraform and hooks do.
 
 ### Begin with a project that exists
@@ -3707,7 +3777,7 @@ of each has names and numbers only.
 | A CDN | It gives 5 answers in the 500s within 5 minutes |
 | Live updates | AWS answers 5 requests to send with an error of its own in 5 minutes |
 | A table that sends events | An event was not sent, events have waited 15 minutes for the bus, the relay is 15 minutes behind, or it crashes |
-| A queue that gets events | An event did not reach the queue, or AWS could not even leave a record of one |
+| A queue or a step function that gets events | An event did not reach it, or AWS could not even leave a record of one |
 | Tests that [run all the time](#test-all-the-time) | Two runs in a row fail, or they no longer run |
 
 - **You get one message when an alarm goes off, and one when it is over,** and nothing in between. So a second message that is set aside
@@ -3807,7 +3877,7 @@ alarms:
 A queue asks for it with `alarm_policy: relaxed` in its connection to the function. A schedule asks for one of a `policy/schedule`
 with an `alarm_policy` of its own. In a `policy/schedule`, `policy/lambda`, `policy/http-api`, `policy/cdn` or `policy/live-updates` the limit is `errors`, how many in 5
 minutes. In a `policy/stepfunction` it is `failed`, and the step function has the `alarm_policy`. For a table that sends events it is a `policy/event-bus`, with `unsent`, `waiting_minutes`, `behind_minutes` and `relay_errors`, and for
-a queue that gets events, `undelivered` and `unrecorded`. The connection asks for it. For tests that run all the time it is a [`policy/scheduled-tests`](#test-all-the-time). `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
+a queue or a step function that gets events, `undelivered` and `unrecorded`. The connection asks for it. For tests that run all the time it is a [`policy/scheduled-tests`](#test-all-the-time). `defaults: { alarm: { default: relaxed } }` in the policy is for all that do not ask.
 
 `oldest_minutes` has to be longer than an ordinary message takes when it fails twice and then works, or `rdk apply` refuses it. With the
 default waits, that is so for the default 15 minutes until a function's `timeout_seconds` is 180. From there, give the queue a higher

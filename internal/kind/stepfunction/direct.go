@@ -10,6 +10,8 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/asl"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/events"
+	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/s3bucket"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -56,6 +58,7 @@ const (
 	vectorKind = "vector-bucket"
 	modelKind  = "ai-model"
 	apiKind    = "http-api"
+	busKind    = eventbus.Name
 	queueKind  = "queue"
 
 	profileSetting = "profile"
@@ -144,6 +147,8 @@ var directKinds = map[string]directKind{
 			return "", ""
 		},
 	},
+	// What rdk fills in is around what the author writes, and not beside it: see sending.
+	busKind: {uses: map[string]use{asl.SendEvent: {eventbus.SendActions()[0], nil}}},
 	Name: {
 		uses: map[string]use{"states:startExecution": {startAction, []string{profileStart}}},
 		fill: []fill{{argument: "StateMachineArn", value: arnKey}},
@@ -243,6 +248,11 @@ func checkDirect(attrs map[string]any, received []offer.Rendered) []schema.Field
 				"write x-rdk-function: "+d.Connection+", with x-rdk-input and x-rdk-output, and no Resource")
 			continue
 		}
+		if len(to) == 0 && slices.ContainsFunc((Kind{}).HeardEvents(attrs), func(h events.Heard) bool { return h.Bus == d.Connection }) {
+			wrong(diag.CodeStepsConnection, d.At, fmt.Sprintf("the step %q uses %q, and the definition connects to that only for events that start a job", d.Step, d.Connection),
+				"to send an event, add - { event: <its name> } to the connection")
+			continue
+		}
 		if len(to) == 0 {
 			out = append(out, schema.FieldError{Code: diag.CodeStepsConnection, File: file, At: d.At.Line, Connection: d.Connection,
 				Summary: fmt.Sprintf("%s: the step %q uses %q, which the definition does not connect to", d.At.Field, d.Step, d.Connection),
@@ -255,13 +265,13 @@ func checkDirect(attrs map[string]any, received []offer.Rendered) []schema.Field
 		out = append(out, *unused)
 	}
 	for _, name := range slices.Sorted(maps.Keys(things)) {
-		if !used[name] {
+		if !used[name] && things[name][0].Kind != busKind { // see unsent
 			out = append(out, schema.FieldError{Code: diag.CodeStepsConnection, Field: lambda.ConnectionField(name),
 				Summary: fmt.Sprintf("no step in %s uses %q", file, name),
 				Hint:    "remove the connection, or write x-rdk-connection: " + name + " in a step"})
 		}
 	}
-	return out
+	return append(out, unsent(attrs)...)
 }
 
 // checkUse checks one step against what its connection gives.
@@ -298,6 +308,10 @@ func checkUse(d asl.Direct, to []emit.Connected, received []offer.Rendered, wron
 			hint = "add { profile: " + strings.Join(u.profiles, " } or { profile: ") + " } to the connection to " + d.Connection
 		}
 		wrong(diag.CodeStepsAction, d.Resource, fmt.Sprintf("the connection to %q does not let the step %q do %s", d.Connection, d.Step, d.Action), hint)
+		return
+	}
+	if to[0].Kind == busKind {
+		checkSend(d, to, wrong)
 		return
 	}
 	checkArguments(d, k, fills(d, to), wrong)
@@ -485,6 +499,9 @@ func (w writer) arguments(a asl.Arguments) any {
 		}
 	}
 	given := w.part(a.Given)
+	if len(to) > 0 && to[0].Kind == busKind {
+		return sending(d, to, given)
+	}
 	out, _ := given.(map[string]any)
 	if out == nil || len(to) == 0 {
 		return given
@@ -500,6 +517,19 @@ func (w writer) arguments(a asl.Arguments) any {
 		}
 	}
 	return out
+}
+
+// output is what a step that sends an event passes on. In that of a module of the user's, rdk puts nothing: its bus is the
+// user's to know.
+func (w writer) output(o asl.Output) any {
+	to := w.things[w.directs[o.Step].Connection]
+	switch {
+	case len(to) > 0 && to[0].Kind == busKind:
+		return w.part(tested(o))
+	case !o.Has:
+		return "{% $states.result %}" // which is what a step without one passes on
+	}
+	return w.part(o.Given)
 }
 
 var outputPattern = regexp.MustCompile(`\$\{outputs\.([a-z][a-z0-9_]*)\}`)

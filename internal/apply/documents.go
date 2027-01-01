@@ -164,9 +164,9 @@ func checkCalledFunctions(defs []parse.Definition, given settings.Table, envs []
 			if c.Kind != first.Kind {
 				hint := "give each a function of its own; they can share Go packages"
 				if first.Message != "" && c.NoCaller { // sorted by name, so either can be the first
-					hint = sendInstead(c.Name, first.Name)
+					hint = sendInstead(c, first.Name)
 				} else if c.Message != "" && first.NoCaller {
-					hint = sendInstead(first.Name, c.Name)
+					hint = sendInstead(first, c.Name)
 				}
 				at(diag.CodeFunctionCallersMixed, fmt.Sprintf("the %s %q cannot call the function %q, as the %s %q does: what it gets, and who sends it, would not be the same", c.Kind, c.Name, name, first.Kind, first.Name), hint)
 				continue
@@ -243,9 +243,12 @@ func stepClash(function string, before []generate.Caller, c generate.Caller) (su
 	return "", ""
 }
 
-// sendInstead is the hint for a function that a schedule starts and that handles a queue too.
-func sendInstead(schedule, queue string) string {
-	return fmt.Sprintf("connect the schedule to the queue %q in place of the function, with a message for it: connections of %q: { %s: [{ message: { ... } }] }; or give each a function of its own", queue, schedule, queue)
+// sendInstead is the hint for a function that handles a queue, and that a schedule starts or a step calls too.
+func sendInstead(starts generate.Caller, queue string) string {
+	if starts.Kind == stepfunction.Name {
+		return fmt.Sprintf("let a step send to the queue %q in place of the call, with this in the connections of %q: { %s: [{ profile: send }] }; or give each a function of its own", queue, starts.Name, queue)
+	}
+	return fmt.Sprintf("connect the schedule to the queue %q in place of the function, with a message for it: connections of %q: { %s: [{ message: { ... } }] }; or give each a function of its own", queue, starts.Name, queue)
 }
 
 // checkTokens checks each login token that a definition asks for: that its user pool and its
