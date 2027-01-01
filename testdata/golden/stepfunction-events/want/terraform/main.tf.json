@@ -83,7 +83,7 @@
                   "Metadata": {
                     "change": "sent",
                     "event": "erase-files",
-                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.context.Map.Item.Index), $string($states.input)], \"/\"), \"SHA-256\") %}",
+                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.input)], \"/\"), \"SHA-256\") %}",
                     "time": "{% $states.context.State.EnteredTime %}"
                   },
                   "SystemMetadata": {
@@ -130,7 +130,7 @@
                   "Metadata": {
                     "change": "sent",
                     "event": "account-closed",
-                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.context.Map.Item.Index), $string($states.input)], \"/\"), \"SHA-256\") %}",
+                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.input)], \"/\"), \"SHA-256\") %}",
                     "time": "{% $states.context.State.EnteredTime %}"
                   },
                   "SystemMetadata": {
@@ -267,7 +267,7 @@
                   "Metadata": {
                     "change": "sent",
                     "event": "files-erased",
-                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.context.Map.Item.Index), $string($states.input)], \"/\"), \"SHA-256\") %}",
+                    "id": "{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, $string($states.input)], \"/\"), \"SHA-256\") %}",
                     "time": "{% $states.context.State.EnteredTime %}"
                   },
                   "SystemMetadata": {

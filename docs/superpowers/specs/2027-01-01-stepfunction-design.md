@@ -159,7 +159,7 @@ The one connection has two sorts of entry, told apart by `event` and `events`. A
 **A step sends an event** with `aws-sdk:eventbridgev2:putRawEvents`, `x-rdk-connection` and `x-rdk-event`. The author writes only what is in the event.
 
 - **rdk writes what the relay of a table writes beside it:** the name, a change, an ID and a time. The change is `sent`, as nothing happened to a row. None may be missing, as AWS then cannot deliver the event to a queue.
-- **The ID is a hash** of the job, the step, the time at which it began, its place in a `Map`, and its input. All of these are the same for each try of a step. AWS does not say that the time stays the same in a redrive.
+- **The ID is a hash** of the job, the step, the time at which it began, and its input. All of these are the same for each try of a step. Its place in a `Map` is not there, as AWS refuses a step function with a step that reads it. AWS does not say that the time stays the same in a redrive.
 - **AWS's call succeeds even if the bus refused the event.** Its answer has `FailedEntryCount`. rdk puts a test of that in the step's `Output`, where an error is one that `Retry` and `Catch` take (`States.QueryEvaluationError`).
 - **Such a step is in JSONata,** as JSONPath has no hash of several things and no test in an output.
 - **One name has one sender on a bus,** a table or a step function. `rdk apply` refuses an event that nothing sends. It cannot compare a filter with the fields of an event that a step makes.
@@ -352,7 +352,7 @@ Not tried: the pipeline on GitHub, and the errors that AWS has only when it is b
 3. An event that cannot start a job leaves a record, with the alarm, and the commands in the README send it again, with one job for each.
 4. A step sends an event, and a queue and a step function both get it, with all four values beside it. AWS's page does not say how the SDK call takes `Data`. rdk gives it as JSON, as S3's `Body` is given.
 5. The test in `Output` fails the step when `FailedEntryCount` is not 0, and `Retry` tries it again. An event of more than 1 MB may show it. The names of AWS's errors are those in `internal/kind/stepfunction/retries.go`.
-6. The ID is the same for each try of a step. Whether a step inside a `Map` can read its place there (`Map.Item.Index`): AWS says that only the `ItemSelector` can, so the README has authors give each item its number there. Without that, two items with the same input that begin in the same millisecond have the same ID. Whether the ID is another after a redrive.
+6. The ID is the same for each try of a step. A step inside a `Map` cannot read its place there (`Map.Item.Index`): only the `ItemSelector` can, and AWS refuses a step function with a step that does. So the README has authors give each item its number there. Without that, two items with the same input that begin in the same millisecond have the same ID. Whether the ID is another after a redrive.
 7. What the first plan does with steps that send to a bus: its ARN is not known yet, so AWS should check them when they are made.
 8. A rule on the default bus and one on another classic bus start a job with their roles, and another rule cannot use them. A role does, in the same account and from another one. For the type `express` it gets the result.
 9. Two step functions that start each other can be deployed, and deleted.

@@ -33,10 +33,14 @@ func TestAnEventThatAStepSends(t *testing.T) {
 	}
 	// It must be the same for each try, so no part of it may be one of the try.
 	id := metadata["id"].(string)
-	for _, part := range []string{"Execution.Id", "State.Name", "State.EnteredTime", "Map.Item.Index", "$states.input", `"SHA-256"`} {
+	for _, part := range []string{"Execution.Id", "State.Name", "State.EnteredTime", "$states.input", `"SHA-256"`} {
 		if !strings.Contains(id, part) {
 			t.Errorf("the id has no %s: %s", part, id)
 		}
+	}
+	// AWS refuses the whole step function for this, as only a Map's ItemSelector has it (seen in AWS, 2 January 2027).
+	if strings.Contains(id, "context.Map") {
+		t.Errorf("a step cannot read its place in a Map: %s", id)
 	}
 	if len(metadata) != 4 || strings.Contains(id, "RetryCount") || strings.Contains(id, "$uuid") || strings.Contains(id, "$now") {
 		t.Errorf("%v", metadata)

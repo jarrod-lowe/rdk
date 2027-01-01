@@ -158,10 +158,10 @@ func unsent(attrs map[string]any) []schema.FieldError {
 
 // eventID is the same for each try of a step, as all of these are: what listens can tell by it that it has an event
 // already. In a Map the items can be the same and begin at the same moment, and only their place tells them apart. AWS
-// says that only the Map's ItemSelector can read that, so the README has authors give it to each item. It is here in case
-// a step can read it after all, and JSONata leaves out what is not there.
+// refuses a step function with a step that reads that, as only the Map's ItemSelector can. So the README has authors give
+// it to each item, and then it is in the input.
 const eventID = `{% $hash($join([$states.context.Execution.Id, $states.context.State.Name, $states.context.State.EnteredTime, ` +
-	`$string($states.context.Map.Item.Index), $string($states.input)], "/"), "SHA-256") %}`
+	`$string($states.input)], "/"), "SHA-256") %}`
 
 // sending is AWS's call for a step that sends the event given, in the form of the relay's (relay/sending): one event.
 func sending(d asl.Direct, to []emit.Connected, given any) map[string]any {
