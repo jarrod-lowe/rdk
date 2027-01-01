@@ -4297,9 +4297,13 @@ The design is `docs/superpowers/specs/2027-01-01-encryption-keys-design.md`. Thi
   - **It gives only `kms:Decrypt`, and only to what reads:** functions that read files or rows, the function of a queue, the relay of a table's events, and a CDN in the old key's own policy. What only sends or writes gets nothing, as AWS encrypts with the new key.
   - **A table has the field too.** AWS encrypts its rows with the new key by itself, and needs the old one until it has finished. The events that wait in the relay's queues keep the old one. A backup needs its key when somebody restores it, which an administrator does.
   - **An event bus has none.** AWS puts the bus's own key under the new one, and says that old events then stay readable whatever becomes of the old key.
+- **Every key lets EventBridge in for every bus of the project,** whichever key the bus names. To put another key in place of a bus's key, or none, EventBridge has to decrypt with the old one. At first a key's policy named only the buses
+  that used it, so Terraform took the bus out first, and AWS refused the change with `KMS_ACCESS_DENIED` (found in the live test). That was a trap: EventBridge then refused to show the bus's subscriber too, so every later plan failed until
+  an administrator put the statement back. With the statement in place, the bus left its key at the first try. A field for the old key could be forgotten, and rdk can't see that it is missing.
+  - **It opens nothing more.** The statement is for EventBridge only, and for the project's own buses. A bus uses only the key that its definition names, which rdk checks as before.
   - **A person adds and removes the entry,** as rdk sees neither the definition before nor what is left. An old key does not count for `own-key`, and its list of classifications holds.
 - **The key's own policy leaves the decision to the account's IAM policies,** as AWS's usual one does. Without that, a mistake could lock everyone out for good. Beside it stand only those that have no role here: CloudFront for one
-  distribution, EventBridge for one bus, and the `senders` of a queue.
+  distribution, EventBridge for the project's buses, and the `senders` of a queue.
 - **That policy is a resource of its own.** It names a CDN, which reads a bucket, which uses the key, and Terraform refuses a circle.
 - **The deploy roles cannot use the key directly,** and `NeverDecrypt` (DD-34) is unchanged. DynamoDB and EventBridge ask for some use when a table or a bus is made, which is allowed through those two only. A role manages only keys with the
   tags of its own project and environment.

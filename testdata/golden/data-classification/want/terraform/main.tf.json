@@ -386,6 +386,9 @@
     "mail-key": {
       "classification": "protected",
       "description": "For everything that holds mail",
+      "event_bus_names": [
+        "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      ],
       "name": "${replace(replace(var.names[\"mail-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/encryption-key"
     },
@@ -475,6 +478,9 @@
     "old-mail-key": {
       "classification": "protected",
       "description": "What mail-key replaced",
+      "event_bus_names": [
+        "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      ],
       "name": "${replace(replace(var.names[\"old-mail-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/encryption-key"
     },

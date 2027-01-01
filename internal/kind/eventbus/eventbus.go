@@ -111,7 +111,7 @@ func (Kind) References(attrs map[string]any) []offer.Reference {
 	return encryptionkey.References(attrs)
 }
 
-// KeyGrants is EventBridge, for this bus.
+// KeyGrants is EventBridge, for this bus. Every key has it, so that the bus can leave one.
 func (Kind) KeyGrants(map[string]any) schema.KeyGrants { return schema.KeyGrants{EventBus: true} }
 
 // NameInputs lists the inputs NameNeeds fills.

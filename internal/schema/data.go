@@ -48,7 +48,8 @@ func KeyOf(attrs map[string]any) AtRest {
 type KeyGrants struct {
 	// CDN is the definition of the cdn that serves the store's files, or empty.
 	CDN string
-	// EventBus is for an event bus, whose events EventBridge encrypts as itself.
+	// EventBus is for an event bus, whose events EventBridge encrypts as itself. Every key of the project lets it in, as the
+	// bus may have used any of them before.
 	EventBus bool
 	// Senders is for a queue to which something outside the project may send. Its module has OutputSenders.
 	Senders bool

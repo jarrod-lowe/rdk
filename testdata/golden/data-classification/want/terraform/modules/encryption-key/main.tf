@@ -41,6 +41,8 @@ locals {
 
   # What EventBridge needs to keep the events of a bus, as AWS writes it:
   # https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-encryption.html
+  # It is for every bus of the project. When a bus leaves this key, EventBridge has to decrypt with it once more, and
+  # without leave it refuses the change, and then to show what gets the events of the bus. A bus uses only its own key.
   by_buses = [for buses in [local.buses] : {
     Sid       = "KeepEvents"
     Effect    = "Allow"

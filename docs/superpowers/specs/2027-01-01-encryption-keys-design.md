@@ -68,7 +68,7 @@ A new kind has to say whether it stores data and can take a key, or rdk's own te
 - **Connected functions** get it with the connection they already have. Their permission works only through the store's service, so a function can't decrypt anything directly. It gets no more files, rows or messages than before.
 - **Functions with `limits`** ask AWS for narrower credentials on each call. Those have to include the key too.
 - **rdk's own helpers** get it in the same way: the relay of a table, a bus that delivers to a queue, and a schedule.
-- **A CDN** that serves a bucket is named in the key's own policy, and so is the service of event buses. Each is held to its one distribution or bus.
+- **A CDN** that serves a bucket is named in the key's own policy, and so is the service of event buses. The first is held to its one distribution, and the second to the project's own buses. That is all of them, for every key, as a bus can only leave a key that still lets it in.
 - **Other projects** that may send to a queue (`senders`) are named in the key's policy. An rdk project also needs an `access` entry for the key, as it does for the queue today.
 - **The deploy roles** make the key, and may not decrypt with it directly (`NeverDecrypt` stays). Creating a table or a bus needs some use of the key, which is allowed only through those two services. Reading rows and events stays denied.
 - **Administrators of the account** can use the key if their own permissions allow it, as with AWS's usual key policy. A stricter key could lock everyone out.

@@ -52,7 +52,7 @@ const (
 var minRotation, maxRotation = 90, 2560
 
 // The module's inputs for those that the key's policy has to let in. The spine fills them from the stores that use
-// the key (schema.KeyGrants).
+// the key, and from every event bus (schema.KeyGrants).
 const (
 	InputCDNs    = "cdn_arns"
 	InputBuses   = "event_bus_names"

@@ -258,7 +258,7 @@ func TestLimitsWithOldKeys(t *testing.T) {
 	wantCodes(t, err, diag.CodeLimitPolicyTooLarge)
 }
 
-// A CDN reads files that still need a key from before, so that key lets it in. Nobody who only writes is there.
+// A CDN reads files that still need a key from before, so that key lets it in. Nobody who only writes is there, but for EventBridge, which every key lets in.
 func TestThePolicyOfAnOldKey(t *testing.T) {
 	files := keyed()
 	files["rdk/old.yaml"] = keyYAML("old", "")
@@ -273,7 +273,7 @@ func TestThePolicyOfAnOldKey(t *testing.T) {
 	if got := modules["old"]["cdn_arns"]; !reflect.DeepEqual(got, []any{"${module.site.arn}"}) {
 		t.Errorf("the old key lets in %v", got)
 	}
-	if modules["old"]["senders"] != nil || modules["old"]["event_bus_names"] != nil {
+	if modules["old"]["senders"] != nil {
 		t.Errorf("the old key lets in what only writes: %v", modules["old"])
 	}
 	for _, name := range []string{"files", "rows", "jobs"} {
@@ -290,6 +290,38 @@ func TestThePolicyOfAnOldKey(t *testing.T) {
 	}
 	if keys := toJSON(t, modules["daily"]["queue_keys"]); strings.Contains(keys, "old") {
 		t.Errorf("the schedule, which only sends, gets %s", keys)
+	}
+}
+
+// EventBridge has to decrypt with a bus's old key to put another in its place, or none, and refuses to show what hangs on a bus
+// whose key does not let it in. So each key lets in every bus, whichever key the definition names now.
+func TestEveryKeyLetsInEveryBus(t *testing.T) {
+	for name, bus := range map[string]string{"a bus with a key": "encryption_key: ours\n", "a bus with no key": ""} {
+		t.Run(name, func(t *testing.T) {
+			files := keyed()
+			files["rdk/other.yaml"] = keyYAML("other", "")
+			files["rdk/events.yaml"] = strings.Replace(files["rdk/events.yaml"], "encryption_key: ours\n", bus, 1)
+			files["rdk/news.yaml"] = "kind: event-bus\nname: news\ndescription: d\n"
+			m := repoOf(t, files)
+			if _, err := Run(m, "v"); err != nil {
+				t.Fatal(err)
+			}
+			modules := modulesOf(t, m)
+			want := []any{modules["events"]["name"], modules["news"]["name"]}
+			for _, key := range []string{"ours", "other"} {
+				// By name and not by module, as a bus with a key waits for that key's policy.
+				if got := modules[key]["event_bus_names"]; !reflect.DeepEqual(got, want) || strings.Contains(fmt.Sprint(got), "module.") {
+					t.Errorf("%s lets in the buses %v, want %v", key, got, want)
+				}
+			}
+			if got := modules["events"]["encryption_key"]; (got != nil) != (bus != "") {
+				t.Errorf("the bus gets the key %v", got)
+			}
+			// The rest of a key's policy is only for what uses that key.
+			if modules["other"]["cdn_arns"] != nil || modules["other"]["senders"] != nil {
+				t.Errorf("the other key lets in %v", modules["other"])
+			}
+		})
 	}
 }
 

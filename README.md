@@ -3166,8 +3166,8 @@ encryption_key: mail-key
 
 **If the store has a key already, and you change or remove `encryption_key`,** put the old one in `old_encryption_keys` in the same change, such as
 `old_encryption_keys: [old-mail-key]`. Otherwise nothing that is connected can read what is from before. With an old key it can only read, and never
-write. Remove the entry once nothing needs it: [files](#move-old-files-to-the-key) when they are moved, and messages and events that wait after 14 days. An event bus has no such field, as the new key opens
-its old events too.
+write. Remove the entry once nothing needs it: [files](#move-old-files-to-the-key) when they are moved, and messages and events that wait after 14 days. An event bus needs nothing: it can change
+its key or lose it in one deployment, and AWS says that its old events stay readable.
 
 AWS replaces the material of a key once a year, and everything stays readable. To change that, write a policy, such as `keys.yaml`:
 

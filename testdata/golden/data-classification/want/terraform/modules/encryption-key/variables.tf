@@ -33,7 +33,7 @@ variable "cdn_arns" {
 variable "event_bus_names" {
   type        = list(string)
   default     = []
-  description = "Names in AWS of the event buses that use the key. Not their ARNs, as each bus waits for the key's policy."
+  description = "Names in AWS of all the project's event buses, as one that stops using the key needs it for that. Not their ARNs, as a bus waits for the policy of its key."
 }
 
 variable "senders" {
