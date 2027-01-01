@@ -96,6 +96,9 @@ type Environment struct {
 	PublishedPath, ProjectPublishedPath string
 	// VersionsKept is how many versions of each function versions.sh leaves, and 0 without any function.
 	VersionsKept int
+	// MissingReviewers and DifferentReviewers are what a pull request does, warn or fail, when GitHub has
+	// nobody, or others, to approve a production environment (DD-87). They are empty for any other.
+	MissingReviewers, DifferentReviewers string
 }
 
 // OpenAPICopy is a document with the schemas that it uses, and where each of its lines is from: see openapi.Lint.
@@ -348,6 +351,9 @@ type environmentJSON struct {
 	ProjectPublishedPath string `json:"project_published_path"`
 	// VersionsKept is left out where there is no function.
 	VersionsKept int `json:"versions_kept,omitempty"`
+	// MissingReviewers and DifferentReviewers are only for production.
+	MissingReviewers   string `json:"missing_reviewers,omitempty"`
+	DifferentReviewers string `json:"different_reviewers,omitempty"`
 }
 
 // environmentsDoc builds environments.json, sorted by name so it does not
@@ -372,6 +378,7 @@ func environmentsDoc(spec Spec) (document, error) {
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
 			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept,
+			MissingReviewers: e.MissingReviewers, DifferentReviewers: e.DifferentReviewers,
 		})
 	}
 	return doc, nil

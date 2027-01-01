@@ -158,7 +158,7 @@ func TestEnvironmentsJSONHoldsNoDeploymentData(t *testing.T) {
 // same way, with nothing published.
 var deploymentScripts = [][]string{
 	{"environment.sh", "dev"}, {"plan.sh", "dev"}, {"apply.sh", "dev"}, {"check-bootstrap.sh", "dev", "apply"},
-	{"assume-failed.sh", "dev"}, {"check-reviewers.sh", "prod"}, {"matrices.sh"},
+	{"assume-failed.sh", "dev"}, {"check-reviewers.sh", "prod", "apply"}, {"matrices.sh"},
 }
 
 func TestNoDeploymentFileFails(t *testing.T) {
@@ -367,7 +367,7 @@ func TestAnotherRepositorysDeploymentIsNeverRead(t *testing.T) {
 	s.set("FAKE_STACK="+filepath.Join(s.repo, "fake-stack.json"), "FAKE_TAGS=ok", "FAKE_LIST=exact",
 		"FAKE_PLAN_JSON="+s.write("plan.json", planJSON), "FAKE_ENV_RESPONSE="+s.write("env.json", `{"protection_rules": [{"type": "required_reviewers"}]}`))
 	var all strings.Builder
-	for _, argv := range [][]string{{"environment.sh", "prod"}, {"environment.sh", "dev"}, {"check-bootstrap.sh", "dev", "apply"}, {"plan.sh", "dev"}, {"apply.sh", "dev"}, {"assume-failed.sh", "dev"}, {"check-reviewers.sh", "prod"}, {"matrices.sh"}} {
+	for _, argv := range [][]string{{"environment.sh", "prod"}, {"environment.sh", "dev"}, {"check-bootstrap.sh", "dev", "apply"}, {"plan.sh", "dev"}, {"apply.sh", "dev"}, {"assume-failed.sh", "dev"}, {"check-reviewers.sh", "prod", "apply"}, {"matrices.sh"}} {
 		_, out := s.run(argv[0], argv[1:]...)
 		all.WriteString(out)
 	}
@@ -417,7 +417,7 @@ func TestEnvironmentNameIsNotAJqProgram(t *testing.T) {
 			t.Run(script+"/"+strings.NewReplacer("\n", "NL").Replace(name), func(t *testing.T) {
 				s := newSandbox(t, sample())
 				args := []string{name}
-				if script == "check-bootstrap.sh" {
+				if script == "check-bootstrap.sh" || script == "check-reviewers.sh" {
 					args = append(args, "plan")
 				}
 				code, out := s.run(script, args...)
@@ -495,7 +495,7 @@ func TestScriptsReadTheDeployment(t *testing.T) {
 			e.Reviewers = []string{}
 			d.Environments["prod"] = e
 		})
-		code, out := s.run("check-reviewers.sh", "prod")
+		code, out := s.run("check-reviewers.sh", "prod", "apply")
 		if code != 0 {
 			t.Fatalf("%d\n%s", code, out)
 		}
