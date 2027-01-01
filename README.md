@@ -2952,8 +2952,8 @@ or passes on data has the field, tests and your own Terraform too. A schedule, a
 names has none, as it handles no data. `rdk explain our-data` lists what has which.
 
 **What rdk makes in AWS gets the tag `rdk:classification`,** so you can find and count it there. The
-log and the role of a function have the function's. What handles no data has `none`,
-such as an alarm, and so does what has no classification. That is why you cannot call one `none`. In X-Ray,
+log and the role of a function have the function's. What handles no data has `rdk:none`,
+such as an alarm, and so does what has no classification. In X-Ray,
 you find a function's traces with `annotation.rdk_classification = "protected"`. The stage of an API and a
 single schedule have no tags. Tag your own Terraform yourself: rdk cannot look into it.
 

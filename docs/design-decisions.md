@@ -4137,7 +4137,7 @@ where it may not be. The design is `docs/superpowers/specs/2027-01-01-data-class
 - **A classification lists what it `can_become`.** A strict ladder can't say that health and payment data are both sensitive, and neither above the other.
 - **A classification changes only on a connection** (the user's), with a reason and what it is lowered from. What a function returns is a connection too, `$output`.
 - **A CDN's bucket becomes a connection** (the user's), as nothing would compare the two otherwise.
-- **Everything that rdk creates is tagged with its classification** (the user's), and with `none` if it handles no data.
+- **Everything that rdk creates is tagged with its classification** (the user's), and with `rdk:none` if it handles no data (the user's). No classification can have that name.
 - **Projects without classifications see no difference,** apart from the CDN's bucket.
 - **Shared policies (DD-79) can carry classifications and levels, but no exceptions.** The narrowest level holds, and for the same scope the project's own
   comes before a shared one. So nobody undoes a source's rule for one kind by a level for the whole project.

@@ -52,7 +52,6 @@ classifications:
 - **An upgrade may not loosen a rule.** The target may not allow more Regions, weaker encryption, older TLS or longer logs than the source, or be
   public where the source may not.
 - **Two sensitive classifications can be unrelated,** such as health and payment. To mix them, a project makes a third that both can become.
-- **`none` can't be a name,** as the tag uses it.
 - **Several files add up.** The same classification in two files is an error.
 
 ### Shared between repositories
@@ -243,7 +242,7 @@ The README lists these, as rdk can't check them or offers no choice:
 Everything rdk creates and AWS can tag gets `rdk:classification`, in a project with classifications.
 
 - **What belongs to a resource is tagged like it:** its log group, its role and its queue of failed messages.
-- **What handles no data gets `none`,** such as an alarm or a certificate.
+- **What handles no data gets `rdk:none`,** such as an alarm or a certificate. A name can't have a colon, so no classification can be called that.
 - **Traces can't have tags,** so rdk's code in each function adds `rdk_classification` to each trace as an annotation. X-Ray can search those.
 - **Not tagged:** a single schedule and an API's stage, as today; what `bootstrap.sh` makes; and custom Terraform, which its author tags.
 - **Logs and traces always have their resource's classification,** until they have settings of their own (B52).

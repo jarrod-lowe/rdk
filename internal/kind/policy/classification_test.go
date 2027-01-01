@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -19,12 +20,12 @@ func TestWhatADataClassificationPolicyMaySay(t *testing.T) {
 		"nothing":                {m{}, diag.CodeMissingField, "classifications"},
 		"empty blocks":           {m{"classifications": m{}, "findings": m{}, "findings_by_kind": m{}}, diag.CodeMissingField, "classifications"},
 		"a kind with no level":   {m{"findings_by_kind": m{"cdn": m{}}}, diag.CodeMissingField, "findings_by_kind.cdn"},
-		"the name of the tag":    {m{"classifications": m{"none": m{"description": "d"}}}, diag.CodeReservedName, "classifications.none"},
 		"a short reason":         {because("because"), diag.CodeFieldBadFormat, "exceptions[0].reason"},
 		"a long reason":          {because(strings.Repeat("a", 201)), diag.CodeFieldBadFormat, "exceptions[0].reason"},
 		"a place to fill in":     {because("<say why this is right>"), diag.CodeFieldBadFormat, "exceptions[0].reason"},
 		"a reason in two lines":  {because("only made-up\ndata here"), diag.CodeFieldBadFormat, "exceptions[0].reason"},
 		"a classification":       {m{"classifications": m{"internal": m{"description": "d"}}}, "", ""},
+		"none, as any other":     {m{"classifications": m{"none": m{"description": "d"}}}, "", ""},
 		"a level alone":          {m{"findings": m{"not_classified": "warning"}}, "", ""},
 		"a level for a kind":     {m{"findings_by_kind": m{"cdn": m{"not_classified": "warning"}}}, "", ""},
 		"an exception by itself": {because("Only made-up data is here"), "", ""},
@@ -41,5 +42,12 @@ func TestWhatADataClassificationPolicyMaySay(t *testing.T) {
 				t.Errorf("%+v, want %s at %s", fe, tc.code, tc.field)
 			}
 		})
+	}
+}
+
+// So what the tag says of what has no classification can never be one of a project's own.
+func TestNoClassificationHasTheNameOfNone(t *testing.T) {
+	if regexp.MustCompile(classificationPattern).MatchString(Unclassified) {
+		t.Errorf("a project can call a classification %q", Unclassified)
 	}
 }

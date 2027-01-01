@@ -33,9 +33,9 @@ const (
 	ExceptionReason   = "reason"
 )
 
-// Unclassified is what the tag says of what handles no data, or has no classification. So no
-// classification can have this name.
-const Unclassified = "none"
+// Unclassified is what the tag says of what handles no data, or has no classification. No classification
+// can have this name, as names have no colons.
+const Unclassified = "rdk:none"
 
 // The levels of a finding.
 const (
@@ -118,7 +118,7 @@ func (ClassificationKind) Schema() schema.Kind {
 				Description: "What this policy is for.",
 				Example:     "The data that this project handles"},
 			{Name: ClassificationsField, Type: schema.MapType, KeyPattern: classificationPattern, KeyPatternHint: classificationHint,
-				Description: "The classifications, by the names that you choose. None can be called " + Unclassified + ".",
+				Description: "The classifications, by the names that you choose.",
 				Example:     "{ protected: { description: Mail and addresses } }",
 				Item: &schema.Field{Type: schema.ObjectType, Fields: classificationFields(),
 					Description: "One classification.", Example: "{ description: Mail and addresses }"}},
@@ -157,11 +157,6 @@ func classificationFields() []schema.Field {
 
 func validateClassification(attrs map[string]any) *schema.FieldError {
 	classes, _ := attrs[ClassificationsField].(map[string]any)
-	if _, reserved := classes[Unclassified]; reserved {
-		return &schema.FieldError{Code: diag.CodeReservedName, Field: ClassificationsField + "." + Unclassified,
-			Summary: fmt.Sprintf("a classification cannot be called %q: rdk tags a resource with that if it handles no data or has no classification", Unclassified),
-			Hint:    "choose another name, such as public"}
-	}
 	levels, _ := attrs[FindingsField].(map[string]any)
 	byKind, _ := attrs[FindingsByKindField].(map[string]any)
 	for _, k := range slices.Sorted(maps.Keys(byKind)) {

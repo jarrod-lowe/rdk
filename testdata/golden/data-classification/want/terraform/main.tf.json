@@ -202,7 +202,7 @@
       "source": "./modules/s3-bucket"
     },
     "haiku": {
-      "classification": "none",
+      "classification": "rdk:none",
       "cross_region": true,
       "description": "Writes short summaries",
       "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0",
@@ -361,7 +361,7 @@
     },
     "nightly": {
       "alarm_topic": "${var.deployment.alarm_topic}",
-      "classification": "none",
+      "classification": "rdk:none",
       "description": "Tidies up",
       "errors_alarm_name": "${replace(replace(var.names[\"nightly\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "expression": "cron(30 3 * * ? *)",
@@ -417,7 +417,7 @@
       }
     },
     "rdk_cdn_numbers": {
-      "classification": "none",
+      "classification": "rdk:none",
       "log_group_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_boundary_name": "${var.roles.boundary}",
@@ -426,7 +426,7 @@
       "source": "./modules/cdn-numbers"
     },
     "rdk_published_addresses": {
-      "classification": "none",
+      "classification": "rdk:none",
       "parameters": {
         "api/arn": {
           "definition": "entry-points",
@@ -464,7 +464,7 @@
     },
     "scratch": {
       "account_local": true,
-      "classification": "none",
+      "classification": "rdk:none",
       "description": "For trying things out",
       "name": "${replace(replace(var.names[\"scratch\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/s3-bucket"
@@ -480,7 +480,7 @@
         "refused": "${replace(replace(var.names[\"sign-ins\"][\"alarm_names/refused\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
       },
       "alarm_topic": "${var.deployment.alarm_topic}",
-      "classification": "none",
+      "classification": "rdk:none",
       "environment": "${var.environment.name}",
       "logs": {
         "refused": {
