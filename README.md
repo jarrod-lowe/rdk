@@ -4363,7 +4363,109 @@ from, the connections, permissions, environments and documents, and the list abo
 rdk audit --log-format=jsonl | jq '.audit_report.definitions[] | {name, differs: [.settings[] | select(.differs)]}'
 ```
 
-No secret's value and no code is in it. It does have your account numbers and a list of weak points, so take care who gets it. Nothing is sent anywhere.
+No secret's value and no code is in it. It does have your account numbers and a list of weak points, so take care who gets it. The command sends nothing. The pipeline can, if you ask it to, as below.
+
+### Let a system of yours refuse a deployment
+
+The pipeline can send the full report to an address of your organisation's. The system there, a receiver, decides what matters, and can refuse a
+deployment before anything changes. rdk makes no receiver: [Write a receiver](#write-a-receiver) says what one has to do. This is `rdk/audit.yaml`, here or in a
+[shared policy repository](#share-policies-between-repositories):
+
+```yaml
+kind: policy/audit
+name: audit
+description: Where our audit reports go
+places:
+  compliance:
+    address: { default: "https://audit.example.com/rdk" }
+defaults:
+  place: { default: compliance }
+wait_seconds: { default: 120 }
+when_unanswered: { default: continue, prod: stop }
+```
+
+- **`address` is an `https://` address,** in small letters, with no user, `?` or `#`.
+- **`wait_seconds` is how long the pipeline waits for a decision,** with every try counted: 10 to 900. The job runs all that time, for each environment.
+- **`when_unanswered` is `stop` or `continue`.** It counts when no decision comes, as when the receiver is down. With `continue` there is only a warning.
+- **The last two can be left out.** The values above are rdk's own defaults.
+- **A policy of the repository's own comes before a shared one,** for each setting and type of environment by itself. `rdk explain audit`, with the name of the policy
+  or of the `external-policies`, says what holds and which file says so.
+- **Without a place, nothing is sent.** An environment whose type has no place is not asked about.
+
+| When it asks | If the receiver refuses |
+| --- | --- |
+| On a pull request, in the plan job of each environment | The plan is still shown, and the job fails |
+| Before a deployment, for production after the approval, and before the job has AWS credentials | The deployment stops, and nothing has changed |
+| After the deployment, to say that it succeeded, failed or was cancelled | It can't. The pipeline only warns if the report does not arrive |
+
+The receiver's messages are on the run, and all of them are in its summary. In a public repository, so are they.
+
+- **Pull requests from forks and from Dependabot are not asked about,** as they have no plan job. Their deployment is.
+- **This needs a released version of rdk.** A development build makes no report, which counts as no answer.
+- **With `stop`, a receiver that is down holds up production.** The way out is to change the policy, through a pull request.
+- **It doesn't stop somebody determined.** Whoever can merge can also take out the policy, so the receiver has to notice a project that is silent. `rdk audit`
+  lists `when_unanswered: continue` for production, and a place that is not the shared one.
+
+### Write a receiver
+
+It is a web service with two sorts of request, both with GitHub's token in `Authorization: Bearer …`:
+
+```text
+POST /rdk                     the report, as JSON
+  202 Accepted
+  Location: /rdk/results/8f2c
+  Retry-After: 10
+
+GET /rdk/results/8f2c         after 10 seconds
+  202 Accepted                still deciding
+  Retry-After: 60
+
+GET /rdk/results/8f2c         after 60 more seconds
+  200 OK                      go
+  or 403 Forbidden            stop
+```
+
+1. **Check the token first, on every request.** It is a JWT, and a new one each time.
+   - Its signature (RS256), with [GitHub's keys](https://token.actions.githubusercontent.com/.well-known/jwks), and that it has not expired.
+   - Its issuer, `iss`: `https://token.actions.githubusercontent.com`.
+   - Its audience, `aud`: the `address` in the policy, exactly as it is there. So a token that was made for something else is no good.
+   - Its `repository_id`, which never changes, is who is asking. Take the repository from there, and never from the report. Check that it is one of yours.
+2. **Answer `202` to a report,** with the address of the result in `Location`. It may be relative, and has to be on the same scheme, host and port. A decision
+   here counts for nothing, so a `403` is only an error.
+3. **The same report can come twice,** if an answer got lost. It then has the same `report.id`, so answer with the same `Location`.
+4. **Give the result only to the repository that submitted the report,** by `repository_id` again.
+5. **After a deployment** (`report.moment` is `after_deployment`), `deployment.result` is `succeeded`, `failed` or `cancelled`. A `202` is all that rdk needs.
+
+`Retry-After` is how many seconds to wait, and it can differ each time. rdk doesn't read the form with a date. Without it, rdk asks after 2, 5 and 10 seconds, and then every
+20. If it is longer than what is left of `wait_seconds`, rdk gives up at once. Each request gets 30 seconds.
+
+A `200` and a `403` have the same body, of at most 1 MiB:
+
+```json
+{
+  "audit_format": 1,
+  "report": { "id": "…" },
+  "reference": "AUD-1234",
+  "messages": [
+    { "level": "error", "text": "Production tables need deletion protection", "resource": "orders", "file": "rdk/orders.yaml" },
+    { "level": "warning", "text": "From March, logs must be kept for 90 days" },
+    { "level": "notice", "text": "The last review of this project was in May" }
+  ]
+}
+```
+
+- **`audit_format` and `report.id` have to be there, or it is no decision.** Best copy the whole `report` of the request. So a web page or the `403` of a firewall is never taken for one.
+- **The status decides, and never a level.** An `error` with a `200` goes on, and a `403` without messages stops.
+- **The rest is optional.** `reference` is your own name for the result, which people can quote. With a `file` of the repository, GitHub shows the message there.
+- **rdk shows plain text only:** one line of up to 1,000 characters for each message, and 50 messages, the errors first. It says how many it left out.
+
+Of other answers, rdk tries again after a `408`, `425`, `429` or `5xx`, and if there is no answer. All others count as unanswered at once, and it never follows a redirect.
+
+**Only a report of a deployment is a record.** A pull request can change its own pipeline, and with it what it sends, so its report is only a question. The token can't be changed: one
+for a deployment has `event_name` `push` and `ref` `refs/heads/main`. Refuse a report that says `before_deployment` or `after_deployment` with another token.
+
+**Keep the reports safe,** and let few people read them: they list weak points, account numbers and who approved. The report says where the code is (`source`), and
+the receiver needs a login of its own to read a private repository.
 
 ## Approve production
 
