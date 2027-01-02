@@ -44,6 +44,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"dashboard":                "the kind `dashboard` is new",
 	"domain-names":             "the kind `dns-zone` is new, and so is `dns_zones`",
 	"event-bus":                "the kinds `event-bus` and `policy/event-bus` are new",
+	"external-schemas":         "the kind `external-schemas` is new",
 	"external-user-pool":       "the kinds `cdn`, `browser-tests` and `external-user-pool` are new",
 	"live-updates":             "the kinds `live-updates` and `policy/live-updates` are new",
 	"locks":                    "`lock` of a `policy/s3-bucket` is new, and so is a bucket's `lock_policy`",

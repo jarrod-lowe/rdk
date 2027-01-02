@@ -1,0 +1,6 @@
+kind: lambda
+name: mover
+description: Moves parts of a mailbox, and tells open pages
+data_classification: protected
+connections:
+  live: [{ profile: send }]

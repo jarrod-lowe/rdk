@@ -12,8 +12,8 @@ import (
 {{if .Types}}
 	messages "{{.Messages}}"
 {{- end}}
-{{- with .Schemas}}
-	"{{.}}"
+{{- range .Schemas}}
+	{{.}}
 {{- end}}
 	runtime "{{.Runtime}}"
 )

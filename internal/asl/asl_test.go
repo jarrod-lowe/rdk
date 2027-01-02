@@ -409,20 +409,20 @@ States:
     x-rdk-connection: q
     Resource: arn:aws:states:::sqs:sendMessage.waitForTaskToken
     TimeoutSeconds: 60
-    x-rdk-output-schema: answer
+    x-rdk-output-schema: mailer/answer
     Arguments: { MessageBody: { token: "{% $states.context.Task.Token %}" } }
     End: true
 `), "steps.yaml", "a", false)
 	if len(wrong) > 0 {
 		t.Fatalf("%+v", wrong)
 	}
-	if c := m.Calls[0]; c.Input != (schema.TypeRef{Schema: "erase-job"}) || c.Output != (schema.TypeRef{Schema: "erased"}) || m.Directs[0].Output != (schema.TypeRef{Schema: "answer"}) {
+	if c := m.Calls[0]; c.Input != (schema.TypeRef{Schema: "erase-job"}) || c.Output != (schema.TypeRef{Schema: "erased"}) || m.Directs[0].Output != (schema.TypeRef{Schema: "mailer/answer"}) {
 		t.Errorf("%+v", m)
 	}
 	want := []schema.SchemaUse{
 		{Name: "erase-job", Line: 6, Field: "States.Erase.x-rdk-input-schema", Function: "f"},
 		{Name: "erased", Line: 7, Field: "States.Erase.x-rdk-output-schema", Function: "f", Back: true},
-		{Name: "answer", Line: 14, Field: "States.Ask.x-rdk-output-schema", Back: true},
+		{Name: "mailer/answer", Line: 14, Field: "States.Ask.x-rdk-output-schema", Back: true},
 	}
 	if !reflect.DeepEqual(m.Schemas, want) {
 		t.Errorf("%+v", m.Schemas)

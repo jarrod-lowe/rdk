@@ -172,7 +172,7 @@ func TestASourceThatCannotBeUsed(t *testing.T) {
 	good := entry{"rdk/functions.yaml", functions, 0}
 	file := func(name, text string) string { return packed(t, oneCommit, good, entry{name, text, 0}) }
 	var many []entry
-	for i := range maxPolicies + 1 {
+	for i := range contents["external-policies"].most + 1 {
 		many = append(many, entry{fmt.Sprintf("rdk/p%d.yaml", i), functions, 0})
 	}
 	whole := packed(t, oneCommit, good)
@@ -196,7 +196,7 @@ func TestASourceThatCannotBeUsed(t *testing.T) {
 		"a name with other things":    {file("rdk/\x1b[31m.yaml", "x"), diag.CodeFetchedUnusable, "is not a policy"},
 		"the same name":               {file("rdk/functions.yaml", functions), diag.CodeFetchedUnusable, "is there twice"},
 		"almost the same name":        {file("rdk/Functions.yaml", functions), diag.CodeFetchedUnusable, "is there twice"},
-		"a large policy":              {file("rdk/more.yaml", strings.Repeat("#", maxPolicy+1)), diag.CodeFetchedUnusable, "rdk/more.yaml is larger than 256 KiB"},
+		"a large policy":              {file("rdk/more.yaml", strings.Repeat("#", maxFile+1)), diag.CodeFetchedUnusable, "rdk/more.yaml is larger than 256 KiB"},
 		"too many":                    {packed(t, oneCommit, many...), diag.CodeFetchedUnusable, "more than 100 policies"},
 		"a resource":                  {file("rdk/photos.yaml", "kind: s3-bucket\nname: photos\ndescription: d\n"), diag.CodeFetchedUnusable, "rdk/photos.yaml: its kind is s3-bucket, and only a policy can be shared"},
 		"a source of its own":         {file("rdk/other.yaml", rulesYAML), diag.CodeFetchedUnusable, "its kind is external-policies"},
@@ -248,7 +248,7 @@ func TestAnArchiveThatUnpacksToTooMuch(t *testing.T) {
 	if err := errors.Join(w.Close(), z.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unpack(b.Bytes()); err == nil || !strings.Contains(err.Error(), "more than 256 MiB") {
+	if _, err := unpack(b.Bytes(), contents["external-policies"]); err == nil || !strings.Contains(err.Error(), "more than 256 MiB") {
 		t.Error(err)
 	}
 }

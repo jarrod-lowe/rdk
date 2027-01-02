@@ -275,6 +275,29 @@ func TestThePolicyIssueSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// Schemas are in the same issue, which says what it is about.
+func TestTheIssueAboutSchemas(t *testing.T) {
+	t.Parallel()
+	mailer := PolicySource{Name: "mailer", File: "rdk/mailer.yaml", Repository: "acme/mailer", Version: "v1.0.0", What: "schemas"}
+	tags := map[string][]string{"acme/rdk-policies": {"v2.0.0"}, "acme/mailer": {"v1.1.0"}}
+	for kinds, sources := range map[string][]PolicySource{"schemas": {mailer}, "policies and schemas": {houseRules, mailer}} {
+		s := policySandbox(t, sources, tags)
+		if code, out := s.run("policy-versions.sh"); code != 0 {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		open := s.openIssues()
+		if len(open) != 1 || open[0].Title != "A newer version of shared "+kinds+" is out" {
+			t.Fatalf("%+v", open)
+		}
+		mustContain(t, "the issue", open[0].Body, "takes "+kinds+" from", "`rdk/mailer.yaml`", "v1.0.0 is in use", "no longer compiles")
+		mustNotContain(t, "the issue", open[0].Body, "$", `\`)
+	}
+	s := policySandbox(t, []PolicySource{{Name: "a", File: "rdk/a.yaml", Repository: "a/b", Version: "v1.0.0", What: "x"}}, tags)
+	if code, out := s.run("policy-versions.sh"); code == 0 {
+		t.Errorf("another sort of source is taken:\n%s", out)
+	}
+}
+
 // The workflow also looks for vulnerabilities. It must not be red for something else.
 func TestPolicyVersionsNeverFailForGitHub(t *testing.T) {
 	t.Parallel()

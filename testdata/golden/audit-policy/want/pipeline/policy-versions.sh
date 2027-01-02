@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # policy-versions.sh: keeps the issue "A newer version of shared policies is out" while a
-# repository that this project takes policies from has a newer version than the definition
+# repository that this project takes policies or schemas from has a newer version than the definition
 # names, and closes it when none has. Nothing else says so, as `rdk apply` never asks.
 #
 # There is one issue for all of the sources. So when a definition is removed or renamed, the
@@ -35,10 +35,13 @@ sources=$(jq -er --arg version "^$version\$" '
   | if type == "array" and length > 0 and all(.[];
       (.name | type) == "string" and (.file | type) == "string"
       and (.repository | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"))
-      and (.version | type == "string" and length <= 50 and test($version)))
+      and (.version | type == "string" and length <= 50 and test($version))
+      and (.what | . == null or . == "schemas"))
     then .[] | [.name, .file, .repository, .version] | @tsv
     else error("not a list of sources") end' "$environments_json") ||
-  die "cannot read the sources of shared policies in rdk-managed/pipeline/environments.json: run rdk apply and commit the result"
+  die "cannot read the sources of shared policies and schemas in rdk-managed/pipeline/environments.json: run rdk apply and commit the result"
+# What the sources have, for the issue: policies, schemas, or policies and schemas.
+kinds=$(jq -r '[.policy_sources[] | .what // "policies"] | unique | join(" and ")' "$environments_json")
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -74,7 +77,7 @@ if [ -z "$newer" ]; then
     echo "an issue about newer versions stays as it is, as GitHub did not answer about everything"
     exit 0
   fi
-  keep --close "No shared policies that this can look at have a newer version than this project uses now."
+  keep --close "No shared $kinds that this can look at have a newer version than this project uses now."
   exit 0
 fi
 
@@ -82,15 +85,19 @@ missed=
 if [ -n "$unanswered" ]; then
   missed=$'\n'"GitHub did not answer about these, so they may have a newer version too:$unanswered."$'\n'
 fi
+means=
+case $kinds in
+  *schemas*) means=" A schema changes Go types: if your code no longer compiles, correct it in the same pull request." ;;
+esac
 # The commands are those of the README, under "Share policies between repositories".
 cat >"$work/body" <<END
-This project takes policies from other repositories, and there is a newer version:
+This project takes $kinds from other repositories, and there is a newer version:
 
 $newer$missed
 To take one:
 
 1. On a new branch, change \`version\` in the definition.
-2. Get the policies, and apply them:
+2. Get the $kinds, and apply them:
 
    \`\`\`sh
    rdk fetch
@@ -106,9 +113,9 @@ To take one:
    \`\`\`
 
 4. Commit it, and open a pull request.
-5. Read the plan: a policy can change resources that are deployed, in every environment.
+5. Read the plan: a policy can change resources that are deployed, in every environment.$means
 6. Merge.
 
-The weekly run of \`rdk-security.yml\` changes this issue when something else is out, and closes it when this project uses the newest versions. If you remove the last definition of shared policies, close it yourself, as nothing looks any more.
+The weekly run of \`rdk-security.yml\` changes this issue when something else is out, and closes it when this project uses the newest versions. If you remove the last definition of shared $kinds, close it yourself, as nothing looks any more.
 END
-keep "A newer version of shared policies is out" "$work/body"
+keep "A newer version of shared $kinds is out" "$work/body"

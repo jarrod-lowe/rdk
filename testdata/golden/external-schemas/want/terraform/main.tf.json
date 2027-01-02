@@ -1,0 +1,227 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "importer": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "connection_values": {
+        "WORK_QUEUE_URL": "${module.work.url}"
+      },
+      "description": "Has old emails indexed",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"importer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"importer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"importer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [
+        {
+          "actions": [
+            "sqs:SendMessage"
+          ],
+          "effect": "Allow",
+          "resources": [
+            "${module.work.arn}"
+          ]
+        }
+      ],
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"importer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/importer.zip"
+    },
+    "indexer": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "work": "${module.work.for_function}"
+      },
+      "classification": "protected",
+      "description": "Indexes emails",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"indexer\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"indexer\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"indexer\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"indexer\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/indexer.zip"
+    },
+    "live": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "Tells open pages what moved",
+      "errors_alarm_name": "${replace(replace(var.names[\"live\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arn": "${module.may-listen.function_arn}",
+      "issuer": "${module.people.issuer}",
+      "name": "${replace(replace(var.names[\"live\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "pool_id": "${module.people.pool_id}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"live\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "scope": "${module.people.scopes[\"api\"]}",
+      "source": "./modules/live-updates"
+    },
+    "may-listen": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "callers": {
+        "live": "${module.live.for_function}"
+      },
+      "classification": "protected",
+      "description": "Decides who may listen",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"may-listen\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"may-listen\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"may-listen\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"may-listen\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/may-listen.zip"
+    },
+    "move-mailbox": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "MoveFiles",
+        "States": {
+          "MoveFiles": {
+            "Arguments": {
+              "FunctionName": "${module.mover.arn_by_name}",
+              "Payload": {
+                "input": "{% $states.input %}",
+                "method": "MoveFiles",
+                "step": "MoveFiles",
+                "step_function": "move-mailbox"
+              }
+            },
+            "Comment": "Moves the files of a mailbox",
+            "End": true,
+            "Output": "{% $states.result.Payload %}",
+            "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
+            "Retry": "@rdk-retry@mover@",
+            "Type": "Task"
+          }
+        }
+      },
+      "description": "Moves everything of a mailbox",
+      "failed_alarm_name": "${replace(replace(var.names[\"move-mailbox\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {
+        "mover": "${module.mover.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"move-mailbox\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "name": "${replace(replace(var.names[\"move-mailbox\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"move-mailbox\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "standard"
+    },
+    "mover": {
+      "access_policies": {
+        "live": "${module.live.policy}"
+      },
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "connection_values": {
+        "LIVE_CHANNELS": "${module.live.channels}",
+        "LIVE_HOST": "${module.live.host}",
+        "LIVE_URL": "${module.live.url}"
+      },
+      "description": "Moves parts of a mailbox, and tells open pages",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"mover\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"mover\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"mover\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"mover\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "zip_path": "${path.module}/../../.rdk/build/mover.zip"
+    },
+    "people": {
+      "classification": "protected",
+      "clients": {
+        "web": {
+          "log_out_to": [
+            "https://mail.example.com/"
+          ],
+          "return_to": [
+            "https://mail.example.com/callback"
+          ],
+          "scopes": [
+            "api"
+          ]
+        }
+      },
+      "description": "Everyone who reads their mail here",
+      "name": "${replace(replace(var.names[\"people\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "scopes": {
+        "api": "Read your own mail"
+      },
+      "source": "./modules/user-pool"
+    },
+    "work": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "Emails to index, and to take out of the index",
+      "function_arn": "${module.indexer.function_arn}",
+      "function_role_name": "${module.indexer.role_name}",
+      "function_timeout_seconds": "${module.indexer.timeout_seconds}",
+      "name": "${replace(replace(var.names[\"work\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_alarm_name": "${replace(replace(var.names[\"work\"][\"set_aside_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "set_aside_name": "${replace(replace(var.names[\"work\"][\"set_aside_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/queue",
+      "stopped_alarm_name": "${replace(replace(var.names[\"work\"][\"stopped_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "waiting_alarm_name": "${replace(replace(var.names[\"work\"][\"waiting_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+    }
+  }
+}

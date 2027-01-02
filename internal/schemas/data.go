@@ -21,13 +21,14 @@ import (
 // FillIn is a value of a definition, as YAML gives it, with each fixed value that the schema requires and that is not there.
 // It adds them at every level that is there, and no object that is not. The value does not change: it is a copy.
 func (s Set) FillIn(name string, value any) any {
-	if !s.Has(name) {
+	p, of, ok := s.find(name)
+	if !ok {
 		return value
 	}
-	return s.fillIn(s.doc.Schemas[name], value)
+	return p.fillIn(of, value)
 }
 
-func (s Set) fillIn(of *openapi.Schema, value any) any {
+func (s part) fillIn(of *openapi.Schema, value any) any {
 	b, _ := s.base(of)
 	switch v := value.(type) {
 	case []any:
@@ -93,16 +94,18 @@ type Mismatch struct {
 // Check compares a value that a definition has with a schema. unknown says of a text that what it stands for is not known, such
 // as ${new.total}: then only that the field is there counts, and that the schema has it.
 func (s Set) Check(name string, value any, unknown func(string) bool) []Mismatch {
-	if !s.Has(name) {
+	p, schema, ok := s.find(name)
+	if !ok {
 		return nil
 	}
+	_, own := split(name)
 	var out []Mismatch
 	var stands []string // the places of those texts, as the library has them
 	var walk func(of *openapi.Schema, v any, at, pointer string) any
 	walk = func(of *openapi.Schema, v any, at, pointer string) any {
 		var b *openapi.Schema
 		if of != nil {
-			b, _ = s.base(of)
+			b, _ = p.base(of)
 		}
 		is := func(t openapi.Type) bool { return b != nil && b.Type == t }
 		switch v := v.(type) {
@@ -154,7 +157,7 @@ func (s Set) Check(name string, value any, unknown func(string) bool) []Mismatch
 		}
 		return v
 	}
-	given := walk(s.doc.Schemas[name], value, "", "")
+	given := walk(schema, value, "", "")
 	raw, err := json.Marshal(given)
 	if err != nil {
 		return nil // the kind says what cannot be sent
@@ -164,7 +167,7 @@ func (s Set) Check(name string, value any, unknown func(string) bool) []Mismatch
 		return nil // unreachable: it was written just now
 	}
 	var found *jsonschema.ValidationError
-	if !errors.As(s.checks[name].Validate(instance), &found) {
+	if !errors.As(p.checks[own].Validate(instance), &found) {
 		return out
 	}
 	var add func(e *jsonschema.ValidationError)

@@ -85,12 +85,15 @@ type stepData struct {
 	*functionData
 }
 
-// Schemas is the import path of the schemas if the method has one.
-func (s stepData) Schemas() string {
-	if s.Input.Schema == "" && (s.Waits || s.Output.Schema == "") {
-		return ""
+// Schemas is the imports of the schemas that the method has.
+func (s stepData) Schemas() []string { return schema.SchemaImports(s.managed, typesOf(s.Call)...) }
+
+// typesOf is the types that the method of a step has. The function of one that waits does not give the answer.
+func typesOf(c asl.Call) []schema.TypeRef {
+	if c.Waits {
+		return []schema.TypeRef{c.Input}
 	}
-	return s.functionData.Schemas
+	return []schema.TypeRef{c.Input, c.Output}
 }
 
 // Quoted is the step's name as text in Go.
@@ -105,10 +108,12 @@ type machineData struct {
 // functionData is what the templates have of the function.
 type functionData struct {
 	Function, Package string
-	// The import paths of rdk-managed/step, of the user's package, and of the project's schemas if a step of the
-	// function has one of those.
-	Runtime, Handler, Schemas string
-	Machines                  []machineData
+	// The import paths of rdk-managed/step and of the user's package.
+	Runtime, Handler string
+	// Schemas is the imports of the schemas that the steps of the function have.
+	Schemas  []string
+	managed  string
+	Machines []machineData
 }
 
 // Own says that a step takes or gives a type of the user's.
@@ -142,15 +147,17 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 		return err
 	}
 	f := &functionData{Function: function, Package: strings.ReplaceAll(function, "-", ""),
-		Runtime: path.Join(ctx.ModulePath, "rdk-managed", stepDir), Handler: path.Join(ctx.ModulePath, "handlers", function)}
-	schemas := path.Join(ctx.ModulePath, "rdk-managed", schema.SchemasDir)
+		Runtime: path.Join(ctx.ModulePath, "rdk-managed", stepDir), Handler: path.Join(ctx.ModulePath, "handlers", function),
+		managed: path.Join(ctx.ModulePath, "rdk-managed")}
+	var types []schema.TypeRef
 	for _, attrs := range callers {
 		for _, c := range callsOf(attrs) {
-			if c.Function == function && (c.Input.Schema != "" || !c.Waits && c.Output.Schema != "") {
-				f.Schemas = schemas
+			if c.Function == function {
+				types = append(types, typesOf(c)...)
 			}
 		}
 	}
+	f.Schemas = schema.SchemaImports(f.managed, types...)
 	seeded := map[string]bool{}
 	seedType := func(dir string, t typeData) error {
 		file := path.Join("handlers", dir, lambda.TypeFileName(t.Type))
@@ -220,21 +227,24 @@ func (Kind) GenerateForConsumer(_ string, targets []emit.Connected, ctx emit.Con
 	}
 	for _, t := range targets {
 		data := struct {
-			Name, Description, Package, Prefix, Runtime, Answers, Schemas string
-			Express                                                       bool
-			Waiting                                                       []asl.Call
-			Types                                                         []string // the user's own
+			Name, Description, Package, Prefix, Runtime, Answers string
+			Schemas                                              []string
+			Express                                              bool
+			Waiting                                              []asl.Call
+			Types                                                []string // the user's own
 		}{Name: t.Target, Description: strings.Join(strings.Fields(textOf(t.Attrs, "description")), " "), Package: packageName(t.Target),
 			Prefix:  strings.TrimSuffix(lambda.New().DeliveredKey(t.Target, arnKey), "_"+strings.ToUpper(arnKey)),
 			Runtime: path.Join(ctx.ModulePath, "rdk-managed", startDir), Answers: path.Join(ctx.ModulePath, "handlers", t.Target), Express: isExpress(t.Attrs)}
+		var schemas []schema.TypeRef
 		for _, c := range waitingOf(t.Attrs) {
 			data.Waiting = append(data.Waiting, c)
 			if c.Output.Schema != "" {
-				data.Schemas = path.Join(ctx.ModulePath, "rdk-managed", schema.SchemasDir)
+				schemas = append(schemas, c.Output)
 			} else if !slices.Contains(data.Types, c.Output.Type) {
 				data.Types = append(data.Types, c.Output.Type)
 			}
 		}
+		data.Schemas = schema.SchemaImports(path.Join(ctx.ModulePath, "rdk-managed"), schemas...)
 		if err := emitGo(out.Shared, path.Join(clientsDir, t.Target, "client.go"), "client.go.tmpl", data); err != nil {
 			return err
 		}

@@ -13,7 +13,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
-	"github.com/jarrod-lowe/rdk/internal/schemas"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
 
@@ -77,7 +76,7 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 	if err != nil {
 		return Project{}, err
 	}
-	set, schemaDiags := schemas.Load(store)
+	set, schemaDiags := loadSchemas(store, defs)
 	defs, wrong := readDocuments(store, defs, set, connect.Error(schemaDiags) == nil)
 	defs, missing := readFetched(store, defs)
 	if err := connect.Error(slices.Concat(wrong, missing, schemaDiags)); err != nil {

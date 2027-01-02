@@ -12,6 +12,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalschemas"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
@@ -92,7 +93,7 @@ func withSchemas(defs []parse.Definition, set schemas.Set) ([]parse.Definition, 
 				continue
 			}
 			this := carried{d.File, at, names, settings}
-			var wrong []diag.Diagnostic
+			wrong := sameInGo(this)
 			for n, name := range names {
 				wrong = append(wrong, notUsable(set, d.File, 0, fmt.Sprintf("%s.%s[%d]", at, schema.SchemasField, n), name)...)
 			}
@@ -229,7 +230,7 @@ func withoutSchemas(defs []parse.Definition) []classification.Missing {
 		}
 	}
 	for i := range out {
-		out[i].Hint += ". A schema is a file in " + schema.SchemasDir + "/. If this one is right without, add an exception with a reason to a " + policy.Schemas + ", under " + policy.ExceptionsField
+		out[i].Hint += ". A schema is a file in " + schema.SchemasDir + "/, or another repository's, from an " + externalschemas.Name + ". If this one is right without, add an exception with a reason to a " + policy.Schemas + ", under " + policy.ExceptionsField
 	}
 	return out
 }
@@ -264,7 +265,14 @@ func notUsable(set schemas.Set, file string, line int, field, name string) []dia
 	if set.Has(name) {
 		return nil
 	}
+	source, _ := schema.SplitSchema(name)
 	hint := "add " + schema.SchemasDir + "/" + name + ".yaml"
+	if source != "" {
+		hint = fmt.Sprintf("%s has no schema of that name in the version that is taken here", source)
+		if len(set.NamesOf(source)) == 0 {
+			hint = fmt.Sprintf("there is no definition %q of the kind %s: add one, and run rdk fetch", source, externalschemas.Name)
+		}
+	}
 	if near, ok := parse.Nearest(name, set.Names()); ok {
 		hint = fmt.Sprintf("did you mean %q?", near)
 	} else if names := set.Names(); len(names) > 0 {
@@ -272,6 +280,23 @@ func notUsable(set schemas.Set, file string, line int, field, name string) []dia
 	}
 	return []diag.Diagnostic{{Code: diag.CodeSchemaUnknown, File: file, At: line, Field: field,
 		Summary: fmt.Sprintf("there is no schema called %q", name), Hint: hint}}
+}
+
+// sameInGo reports schemas of one connection that would give methods the same name, as the project's own mailer-index-job does
+// that of mailer/index-job.
+func sameInGo(c carried) []diag.Diagnostic {
+	var out []diag.Diagnostic
+	is := map[string]string{}
+	for i, name := range c.names {
+		method := schema.SchemaGoName(name)
+		if other, twice := is[method]; twice {
+			out = append(out, diag.Diagnostic{Code: diag.CodeSchemaName, File: c.file, Field: fmt.Sprintf("%s.%s[%d]", c.at, schema.SchemasField, i),
+				Summary: fmt.Sprintf("the schemas %q and %q would both be %s in the name of a method in Go", other, name, method),
+				Hint:    "rename one of them, or the source, so that they differ in more than dashes"})
+		}
+		is[method] = name
+	}
+	return out
 }
 
 // toldApart checks that the function of a queue can tell which schema a message is of.

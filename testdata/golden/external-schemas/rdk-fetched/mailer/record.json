@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/acme/mailer",
+  "version": "v1.2.0",
+  "commit": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+  "files": {
+    "email-moved.yaml": "52de08fb1c1305d8c51897cc6fffce95399ee65edc0da210092e031df0440441",
+    "index-job.yaml": "78381d06a8c644192416b323c2bc94e1f723b98ed12f84b7d9d9a35d98ecba00",
+    "mailbox.yaml": "75d9b489e69ff22fc29a0a7c8fffb2ab1dd157fad9e021c8363e8c15619ee793"
+  }
+}
