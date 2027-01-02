@@ -280,7 +280,17 @@ func asked(directs []asl.Direct) []asl.Call {
 // SchemasNamed is each schema that a step names. It implements kind.SchemaNamer.
 func (Kind) SchemasNamed(attrs map[string]any) []schema.SchemaUse {
 	m, _ := machineOf(attrs)
-	out := slices.Clone(m.Schemas)
+	return inStepsFile(attrs, m.Schemas)
+}
+
+// SchemasNotNamed is each place where a step names a Go type instead.
+func (Kind) SchemasNotNamed(attrs map[string]any) []schema.SchemaUse {
+	m, _ := machineOf(attrs)
+	return inStepsFile(attrs, m.Types)
+}
+
+func inStepsFile(attrs map[string]any, uses []schema.SchemaUse) []schema.SchemaUse {
+	out := slices.Clone(uses)
 	for i := range out {
 		out[i].File = textOf(attrs, stepsField)
 	}

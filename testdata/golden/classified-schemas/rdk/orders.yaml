@@ -1,0 +1,13 @@
+kind: dynamodb-table
+name: orders
+description: Orders, and the customers who place them
+data_classification: protected
+connections:
+  events:
+    - event: order-placed
+      on: [added]
+      schemas: [order-placed]
+      reshape:
+        orderId: ${new.orderId}
+        total: { now: "${new.total}" }
+        delivery: { address: { country: "${new.country}", city: "${new.city}" } }

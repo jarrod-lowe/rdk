@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -292,17 +293,39 @@ func exceptionRegions(field string, e map[string]any) *schema.FieldError {
 	return nil
 }
 
-func validateClassification(attrs map[string]any) *schema.FieldError {
-	classes, _ := attrs[ClassificationsField].(map[string]any)
-	levels, _ := attrs[FindingsField].(map[string]any)
-	byKind, _ := attrs[FindingsByKindField].(map[string]any)
+// emptyKind is what is wrong with a kind whose levels say nothing, and finding is one to show.
+func emptyKind(byKind map[string]any, finding string) *schema.FieldError {
 	for _, k := range slices.Sorted(maps.Keys(byKind)) {
 		if set, _ := byKind[k].(map[string]any); len(set) == 0 {
 			field := FindingsByKindField + "." + k
 			return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
 				Summary: fmt.Sprintf("%q says nothing", field),
-				Hint:    "add the level of a finding, for example { not_classified: warning }"}
+				Hint:    "add the level of a finding, for example { " + finding + ": warning }"}
 		}
+	}
+	return nil
+}
+
+// checkReason is what is wrong with the reason of an exception.
+func checkReason(field, text string) *schema.FieldError {
+	bad := func(problem, hint string) *schema.FieldError {
+		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field, Summary: fmt.Sprintf("%q %s", field, problem), Hint: hint}
+	}
+	if found := reasons.Check(text); len(found) > 0 {
+		return bad(found[0].Text, cmp.Or(found[0].Hint, "say why this is right for this one resource: the generated README shows it to whoever reviews the project"))
+	}
+	if reasons.Hidden(text) {
+		return bad("must be one line with no control, invisible or bidirectional character", "write it again on one line")
+	}
+	return nil
+}
+
+func validateClassification(attrs map[string]any) *schema.FieldError {
+	classes, _ := attrs[ClassificationsField].(map[string]any)
+	levels, _ := attrs[FindingsField].(map[string]any)
+	byKind, _ := attrs[FindingsByKindField].(map[string]any)
+	if bad := emptyKind(byKind, NotClassified); bad != nil {
+		return bad
 	}
 	exceptions, _ := attrs[ExceptionsField].([]map[string]any)
 	for i, e := range exceptions {
@@ -318,18 +341,8 @@ func validateClassification(attrs map[string]any) *schema.FieldError {
 		}
 		field := fmt.Sprintf("%s[%d].%s", ExceptionsField, i, ExceptionReason)
 		text, _ := e[ExceptionReason].(string)
-		bad := func(problem, hint string) *schema.FieldError {
-			return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field, Summary: fmt.Sprintf("%q %s", field, problem), Hint: hint}
-		}
-		for _, p := range reasons.Check(text) {
-			hint := p.Hint
-			if hint == "" {
-				hint = "say why this is right for this one resource: the generated README shows it to whoever reviews the project"
-			}
-			return bad(p.Text, hint)
-		}
-		if reasons.Hidden(text) {
-			return bad("must be one line with no control, invisible or bidirectional character", "write it again on one line")
+		if bad := checkReason(field, text); bad != nil {
+			return bad
 		}
 	}
 	if len(classes) == 0 && len(levels) == 0 && len(byKind) == 0 && len(exceptions) == 0 {

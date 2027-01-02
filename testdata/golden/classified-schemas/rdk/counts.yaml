@@ -1,0 +1,8 @@
+# Only what is internal goes here, and so does its schema.
+kind: queue
+name: counts
+description: What the reports count
+data_classification: internal
+connections:
+  reports:
+    - schemas: [counted]

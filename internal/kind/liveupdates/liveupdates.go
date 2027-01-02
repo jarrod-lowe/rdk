@@ -202,6 +202,17 @@ func (Kind) SchemasNamed(attrs map[string]any) []schema.SchemaUse {
 	return out
 }
 
+// SchemasNotNamed is the channels whose messages are of Go types of the project's own.
+func (Kind) SchemasNotNamed(attrs map[string]any) []schema.SchemaUse {
+	var out []schema.SchemaUse
+	for _, c := range channelsOf(attrs) {
+		if c.message.Type != "" {
+			out = append(out, schema.SchemaUse{Type: c.message.Type, Field: channelsField + "." + c.name + "." + messageField})
+		}
+	}
+	return out
+}
+
 // ModuleFS returns the embedded HCL module, rooted at its top-level files.
 func (k Kind) ModuleFS() fs.FS { return k.module }
 

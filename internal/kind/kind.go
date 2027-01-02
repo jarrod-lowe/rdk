@@ -867,6 +867,8 @@ type SchemaNamer interface {
 	// SchemasNamed is each place where it does. The definition's document has been read. One without a File is in
 	// the definition itself.
 	SchemasNamed(attrs map[string]any) []schema.SchemaUse
+	// SchemasNotNamed is each place that names a Go type of the project's own instead. One of AWS's is no such place.
+	SchemasNotNamed(attrs map[string]any) []schema.SchemaUse
 }
 
 // EntryUser is an optional capability of a Module: its definitions ask for entries of the policies about

@@ -1,0 +1,6 @@
+kind: lambda
+name: customers
+description: Answers the shop's API
+data_classification: protected
+connections:
+  shop: [{ schemas: [customer-moved] }]

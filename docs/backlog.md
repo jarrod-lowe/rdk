@@ -851,7 +851,7 @@ is said to carry none.
 
 **What it waits for.** The classification itself (R32), as there is nothing to compare with before. It may also depend on [shared schemas](#b50-schemas-in-one-place-what-is-left): if each field
 has a class, a check has to find only what is not in the schema, or is in the wrong field. Without them it can only guess from what a text looks like.
-Schemas exist (DD-89). Classified fields are part 4 of B50, and this can build on those and on [the check of a message's form](#b58-check-messages-against-their-schemas).
+Schemas exist, and their fields can have a classification (DD-89). This can build on that, as the Go types have it in their tags, and on [the check of a message's form](#b58-check-messages-against-their-schemas).
 
 **What it touches.** The code that rdk makes for functions, which sees each request, answer and message already, and the relay that sends a table's events. Raw Terraform and
 calls that a function makes by itself go past both, unless rdk supplies the client for them.
@@ -870,10 +870,9 @@ It is there to find accidents. It is no guarantee against somebody who wants to 
 
 ## B50: Schemas in one place: what is left
 
-Parts 1 to 3 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, using them in an API's document, and sending to queues. Left, in this order. Parts 4 and 5 are each a pull request of their own:
+Parts 1 to 4 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, using them in an API's document, sending to queues, classifying a schema and its fields, and `policy/schemas`. Left, in this order:
 
-- **Part 4: `policy/schemas`, and classifying a schema and its fields** (`x-rdk-data-classification`), with the tags in Go. Until then `rdk apply` refuses that keyword. The policy finds a connection that names no schema, also where only the other side does.
-- **Part 5: `external-schemas`,** for those of another repository, through `rdk fetch`.
+- **Part 5: `external-schemas`,** for those of another repository, through `rdk fetch`. It is a pull request of its own.
 
 Not in any part: comparing a schema with its last version, typing the input of a whole job of a step function, and whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these.
 

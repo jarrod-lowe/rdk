@@ -146,8 +146,10 @@ func (r *reader) checkExtension(owner, ext *node) {
 				r.report(ext, RuleExtension, ext.key+" does nothing here", "put it beside "+authKey+": open, in a security scheme in components.securitySchemes; every other call shares the API's own limit")
 			}
 		case dataKey, reasonKey, loweredKey:
-			if !r.isPathItem(owner.parent) || methods[owner.key] == "" {
-				r.report(ext, RuleExtension, ext.key+" does nothing here", "put it in an operation: each call says for itself which data it carries")
+			if isSchemaPlace(owner) {
+				r.checkClassified(ext)
+			} else if !r.isPathItem(owner.parent) || methods[owner.key] == "" {
+				r.report(ext, RuleExtension, ext.key+" does nothing here", "put it in an operation, as each call says for itself which data it carries, or in a schema")
 			}
 		default:
 			near := slices.MinFunc([]string{functionKey, authKey, poolKey, requestsKey, burstKey, dataKey, reasonKey, loweredKey}, func(a, b string) int { return distance(name, a) - distance(name, b) })

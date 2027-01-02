@@ -1,16 +1,19 @@
 package apply
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/jarrod-lowe/rdk/internal/classification"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 	"github.com/jarrod-lowe/rdk/internal/kind/lambda"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/kind/queue"
 	"github.com/jarrod-lowe/rdk/internal/kind/schedule"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -141,6 +144,98 @@ func withSchemas(defs []parse.Definition, set schemas.Set) ([]parse.Definition, 
 	}
 	return out, ds
 }
+
+// withoutSchemas is each connection, and each other place, that could name a schema and names none, for the project's policies
+// to say how bad that is. Each side of a connection is one by itself: what the other one names is in the hint. What gets its
+// events from a bus does not name the schema again, so a connection to get them is none of these.
+func withoutSchemas(defs []parse.Definition) []classification.Missing {
+	byName := map[string]parse.Definition{}
+	for _, d := range defs {
+		if d.Kind != "config" {
+			byName[d.Name] = d
+		}
+	}
+	var out []classification.Missing
+	type side struct {
+		target string
+		gives  bool // to the function of a queue, and not to the queue
+	}
+	named := map[side][]string{}
+	var others []side // of out, in the same order
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		for _, c := range d.Connections {
+			target, there := byName[c.Target]
+			if !there || d.Kind == "config" {
+				continue
+			}
+			to, _ := kind.Lookup(target.Kind)
+			_, offered, ok := kind.OfferTo(k, to, target.Attrs)
+			if !ok || !slices.ContainsFunc(offered.Settings, func(f schema.Field) bool { return f.Name == schema.SchemasField }) {
+				continue
+			}
+			at := fmt.Sprintf("connections.%s[%d]", c.Target, c.Entry)
+			settings, err := parse.ValidateSettings(d.File, at, offered.Settings, c.Settings)
+			if err != nil {
+				continue // the resolver says so
+			}
+			here, other := side{c.Target, false}, side{c.Target, true}
+			if d.Kind == queue.Name {
+				here, other = side{d.Name, true}, side{d.Name, false}
+			}
+			if names, _ := settings[schema.SchemasField].([]string); len(names) > 0 {
+				named[here] = append(named[here], names...)
+				continue
+			}
+			if message, _ := settings[messageField].(schema.TypeRef); message.AWS != "" {
+				continue
+			}
+			what := fmt.Sprintf("the connection to the %s %q", target.Kind, c.Target)
+			if event, _ := settings[events.NameField].(string); event != "" {
+				what += fmt.Sprintf(", for the event %q,", event)
+			}
+			out = append(out, classification.Missing{Definition: d, File: d.File, Place: schema.Place{Line: c.Line, Field: at},
+				Summary: what + " names no schema", Hint: "add " + schema.SchemasField + ": [<name>]"})
+			others = append(others, other)
+		}
+	}
+	for i := range out {
+		names := slices.Compact(slices.Sorted(slices.Values(named[others[i]])))
+		if len(names) > 0 {
+			who := "what sends to the queue names "
+			if others[i].gives {
+				who = "the queue's function takes "
+			}
+			out[i].Summary += ", and " + who + strings.Join(names, ", ")
+			out[i].Hint = "add " + schema.SchemasField + ": [" + names[0] + "]"
+			if len(names) > 1 {
+				out[i].Hint += ", or the right one of the others"
+			}
+		}
+	}
+	for _, d := range defs {
+		k, _ := kind.Lookup(d.Kind)
+		n, ok := k.(kind.SchemaNamer)
+		if !ok {
+			continue
+		}
+		for _, use := range n.SchemasNotNamed(d.Attrs) {
+			hint := "write { schema: <name> } in its place"
+			if use.File != "" {
+				hint = "write " + use.Field[strings.LastIndex(use.Field, ".")+1:] + "-schema: <name> in its place"
+			}
+			out = append(out, classification.Missing{Definition: d, File: cmp.Or(use.File, d.File), Place: schema.Place{Line: use.Line, Field: use.Field},
+				Summary: fmt.Sprintf("%q names the Go type %s, and no schema", use.Field, use.Type), Hint: hint})
+		}
+	}
+	for i := range out {
+		out[i].Hint += ". A schema is a file in " + schema.SchemasDir + "/. If this one is right without, add an exception with a reason to a " + policy.Schemas + ", under " + policy.ExceptionsField
+	}
+	return out
+}
+
+// messageField is the setting of a queue's connection to its function with the Go type of a message.
+const messageField = "message"
 
 // emptyFilledIn is settings with the fixed values of its schema in an empty message or event, as a schema may need nothing
 // else from the author. An empty one with no fixed values is a mistake, which the check of the settings reports.

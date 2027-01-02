@@ -81,7 +81,7 @@ func TestLoadRefuses(t *testing.T) {
 		"no description":     {map[string]string{"a.yaml": "type: string\n"}, diag.CodeSchemaInvalid, "schemas/a.yaml", 1},
 		"a wrong $ref":       {map[string]string{"a.yaml": "description: A\n$ref: b.yaml\n"}, diag.CodeSchemaInvalid, "schemas/a.yaml", 2},
 		"what rdk lacks":     {map[string]string{"a.yaml": fine + "not: { const: b }\n"}, diag.CodeSchemaUnsupported, "schemas/a.yaml", 3},
-		"what is to come":    {map[string]string{"a.yaml": fine + "x-rdk-data-classification: internal\n"}, diag.CodeNotSupportedYet, "schemas/a.yaml", 3},
+		"no classification":  {map[string]string{"a.yaml": fine + "x-rdk-data-classification: 3\n"}, diag.CodeSchemaInvalid, "schemas/a.yaml", 3},
 		"a default's length": {map[string]string{"a.yaml": fine + "default: abc\nmaxLength: 2\n"}, diag.CodeSchemaName, "schemas/a.yaml", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
