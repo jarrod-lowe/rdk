@@ -52,6 +52,7 @@ update-alias)
   echo "$fn is $version $weights" >> "$FAKE_FN/moves" ;;
 get-function-configuration) echo '"2027-01-'"${#fn}"'T01:02:03.000+0000"' ;;
 describe-alarms)
+  [[ " $* " != *" CompositeAlarm "* ]] || refuse AccessDenied # as AWS does to a role that may read one project's alarms only
   echo x >> "$FAKE_FN/looks"
   n=$(wc -l < "$FAKE_FN/looks")
   [ ! -e "$FAKE_FN/alarms.$((n))" ] || cp "$FAKE_FN/alarms.$((n))" "$FAKE_FN/alarms"
@@ -189,7 +190,7 @@ func TestARolloutThatGoesWell(t *testing.T) {
 		t.Errorf("waits: %s, want %s", got, want)
 	}
 	// Before the first step, after each wait, and in a long one. By their names, and no other project's.
-	if got := strings.Count(s.log(), "describe-alarms --alarm-types MetricAlarm CompositeAlarm --alarm-names acme-dev-api-errors acme-dev-worker-behind acme-dev-worker-relay --query "); got != 6 || strings.Count(s.log(), "describe-alarms") != 6 {
+	if got := strings.Count(s.log(), "describe-alarms --alarm-types MetricAlarm --alarm-names acme-dev-api-errors acme-dev-worker-behind acme-dev-worker-relay --query "); got != 6 || strings.Count(s.log(), "describe-alarms") != 6 {
 		t.Errorf("%d looks at the alarms\n%s", got, s.log())
 	}
 	mustContain(t, "output", out, "the rollout careful begins in dev: acme-dev-api (old 3, new 4), acme-dev-worker (old 7, new 9)", "::warning::no tests call the new versions in dev, so only alarms can stop this rollout: it looks at 3.",

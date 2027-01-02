@@ -359,7 +359,8 @@ alarms=$(jq -er '[.names | paths(strings) as $p | select(any($p[1:][]; strings |
   stop "cannot read the names of the alarms in rdk-managed/terraform/environments/$name.tfvars.json: run rdk apply and commit the result"
 
 # look sets on to the names of the alarms that are on, one on each line, and there to how many alarms there are. One
-# without data is not on.
+# without data is not on. rdk makes no composite alarms, and AWS refuses to speak of those to a role that may read only
+# the alarms of one project (measured on 2027-01-02).
 look() {
   local batch line said n=0
   batch=()
@@ -369,8 +370,8 @@ look() {
     [ -z "$line" ] || batch+=("$line")
     n=$((n + 1))
     if [ "${#batch[@]}" -gt 0 ] && { [ "${#batch[@]}" -eq 100 ] || [ "$n" -eq "$alarm_lines" ]; }; then
-      said=$(ask cloudwatch describe-alarms --alarm-types MetricAlarm CompositeAlarm --alarm-names "${batch[@]}" \
-        --query '[MetricAlarms, CompositeAlarms][][].{name: AlarmName, state: StateValue}' | jq -ce 'if type == "array" then . else error("no list") end') || return 1
+      said=$(ask cloudwatch describe-alarms --alarm-types MetricAlarm --alarm-names "${batch[@]}" \
+        --query 'MetricAlarms[].{name: AlarmName, state: StateValue}' | jq -ce 'if type == "array" then . else error("no list") end') || return 1
       there=$((there + $(jq length <<<"$said")))
       on="$on$(jq -r '.[] | select(.state == "ALARM") | .name' <<<"$said")"$'\n'
       batch=()
