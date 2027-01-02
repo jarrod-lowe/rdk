@@ -689,6 +689,9 @@ its result is internal`},
 what it logs is internal, lowered from protected: Only sizes are logged
 
 its traces are internal, lowered from protected: Only times`},
+		"the key of its log": {"api", map[string]string{"api.yaml": function + "connections: { $logs: [ { encryption_key: ours } ] }\n", "ours.yaml": "kind: encryption-key\nname: ours\ndescription: d\n", "dev.yaml": dev}, `
+
+its log is encrypted with ours`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, _, err := resource(t, tt.ask, "", tt.files)

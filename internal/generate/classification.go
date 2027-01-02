@@ -58,7 +58,7 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
 const keyTagText = "- An encryption key has the classifications that it may be used for, with a `+` between them, or `" + policy.AnyClassification + "`.\n"
 
 // ownKeyText is for a project with a classification that needs a key of the project's own.
-const ownKeyText = "\n**All logs and Terraform's state have a key of AWS's,** also those about data that needs `" + policy.EncryptionOwnKey + "`. What your own\n" +
+const ownKeyText = "\n**Terraform's state has a key of AWS's, and so have all traces,** also those about data that needs `" + policy.EncryptionOwnKey + "`. What your own\n" +
 	"Terraform encrypts, and with which key, rdk cannot see.\n"
 
 // classificationSection says what the project's data classifications are, what has which, and where the project

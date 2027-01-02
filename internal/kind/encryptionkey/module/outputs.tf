@@ -4,7 +4,8 @@ output "arn" {
   description = "Key ARN."
 }
 
-# For event buses only. AWS looks for its leave in the key's policy when it makes a bus.
+# For event buses and logs only. AWS looks for its leave in the key's policy when it makes a bus, and when it gives a log
+# the key. So no CDN that the policy names may ever wait for a bus or a log.
 output "arn_with_policy" {
   value       = aws_kms_key.this.arn
   description = "Key ARN, once the key's policy is there."

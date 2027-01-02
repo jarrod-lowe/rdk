@@ -39,6 +39,7 @@ locals {
 resource "aws_cloudwatch_log_group" "this" {
   name              = var.log_group_name
   retention_in_days = var.logs.keep_days
+  kms_key_id        = var.logs.encryption_key_arn
   tags              = var.logs.classification == null ? local.classification_tag : { "rdk:classification" = var.logs.classification }
 }
 

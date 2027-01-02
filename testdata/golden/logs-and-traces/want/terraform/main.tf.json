@@ -61,6 +61,7 @@
       "errors_alarm_name": "${replace(replace(var.names[\"import-notes\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"import-notes\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "logs": {
+        "encryption_key_arn": "${module.notes-key.arn_with_policy}",
         "keep_days": "${var.settings[\"import-notes\"][\"logs.keep_days\"]}",
         "lowest_level": "${var.settings[\"import-notes\"][\"logs.lowest_level\"]}"
       },
@@ -86,8 +87,12 @@
       },
       "classification": "protected",
       "description": "The notes, by folder",
+      "encryption_key": {
+        "arn": "${module.notes-key.arn}"
+      },
       "expiry": "ttl",
       "logs": {
+        "encryption_key_arn": "${module.notes-key.arn_with_policy}",
         "keep_days": "${var.settings[\"notes\"][\"logs.keep_days\"]}"
       },
       "name": "${replace(replace(var.names[\"notes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -116,6 +121,16 @@
       "role_path": "${var.roles.path}",
       "sort_key": "SK",
       "source": "./modules/dynamodb-table"
+    },
+    "notes-key": {
+      "classification": "protected",
+      "description": "For the notes, and for what is logged of them",
+      "event_bus_names": [
+        "${replace(replace(var.names[\"changes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      ],
+      "log_groups": "/demo/${var.environment.name}/*",
+      "name": "${replace(replace(var.names[\"notes-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/encryption-key"
     },
     "rdk_cdn_numbers": {
       "classification": "rdk:none",
@@ -221,6 +236,7 @@
       },
       "log_group_name": "${replace(replace(var.names[\"totals\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "logs": {
+        "encryption_key_arn": "${module.notes-key.arn_with_policy}",
         "keep_days": "${var.settings[\"totals\"][\"logs.keep_days\"]}"
       },
       "name": "${replace(replace(var.names[\"totals\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",

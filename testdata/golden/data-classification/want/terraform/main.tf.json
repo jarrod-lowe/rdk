@@ -393,6 +393,7 @@
       "event_bus_names": [
         "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
       ],
+      "log_groups": "/demo/${var.environment.name}/*",
       "name": "${replace(replace(var.names[\"mail-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/encryption-key"
     },
@@ -485,6 +486,7 @@
       "event_bus_names": [
         "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
       ],
+      "log_groups": "/demo/${var.environment.name}/*",
       "name": "${replace(replace(var.names[\"old-mail-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/encryption-key"
     },
@@ -593,6 +595,7 @@
       "event_bus_names": [
         "${replace(replace(var.names[\"events\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
       ],
+      "log_groups": "/demo/${var.environment.name}/*",
       "name": "${replace(replace(var.names[\"shared-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "source": "./modules/encryption-key"
     },
@@ -717,6 +720,9 @@
       "environment": "${var.environment}",
       "errors_alarm_name": "${replace(replace(var.names[\"tidy\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"tidy\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "logs": {
+        "encryption_key_arn": "${module.shared-key.arn_with_policy}"
+      },
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"tidy\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_boundary_name": "${var.roles.boundary}",

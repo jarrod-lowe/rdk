@@ -4447,7 +4447,7 @@ key and the functions would need each other.
 - **An upload in parts that began before the key changed** may fail for what only writes, as it has no use of the old key. It has to begin again.
 - **rdk can't see what still uses a key,** such as old files and backups. After the 30 days they are lost.
 - **A key that is off for 7 days archives its tables,** and only the documentation says so.
-- **Logs and Terraform's state keep AWS's key,** also for data that needs `own-key`.
+- **Terraform's state keeps AWS's key,** also for data that needs `own-key`. So did logs, until DD-90 gave them a key too.
 - Secrets, vector buckets, user pools and step functions are part 2, in the [backlog](backlog.md#b51-encryption-keys-what-is-left).
 
 ---
@@ -4737,13 +4737,24 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **A statement about traces that nothing records is no error,** as that can differ by environment.
 - **The audit report (DD-88) has both among the connections,** with the entry and the classification, and a lowered one in its list of what is less safe. No value of the three settings is less safe by itself: more that is recorded is more to
   look at after a mistake, and more for somebody to see who should not.
-- **The roles and `RolesVersion` stay.** The apply role may already manage the project's log groups and the policies of its functions' roles.
+- **A log can have a key of the project's own** (DD-84), with `encryption_key` on `$logs`. It is a field of the connection, and not of a policy, as each store names its key too.
+  - **Every key lets CloudWatch Logs in for all the project's log groups,** whichever key they have, as it lets EventBridge in for all buses. A log that leaves a key has old lines under it, which nobody could read otherwise. The statement has the names
+    as one pattern, `/<project>/<environment>/*`, which the roles stack holds the apply role to as well. So a log group of the user's own Terraform can have the key too, and no other project's can. AWS holds the statement to that by the ARN of the log
+    group, which is in the encryption context.
+  - **A log waits for the policy of its key,** as a bus does (`arn_with_policy`), since AWS looks in it when it gives the log the key. The policy names CDNs and the `senders` of queues. Neither waits for a log, or Terraform would refuse a circle.
+  - **There is no `old_encryption_keys`,** as nothing that rdk makes reads logs. People do, and need the use of each key.
+  - **The function's role gets no use of the key.** CloudWatch Logs encrypts as itself. AWS's page has an example that gives it to whoever writes, and the live test showed that none is needed.
+  - **rdk's function for the numbers of CDNs has no key,** and is no finding, as its log has no data of the project's.
+- **Logs and traces count for `own-key`,** each by its own classification. `encryption_too_weak` is then for a log with no key, and for traces wherever any are recorded, as X-Ray takes a key only for a whole account and Region. It is the same finding as for
+  a store, so one exception is for all three. Each is a line of its own, and says what to do about it.
+- **The roles and `RolesVersion` stay.** The apply role may already manage the project's log groups and the policies of its functions' roles. To give a log a key takes `kms:DescribeKey` as well, which both roles have for the project's own keys.
 
 **Not chosen.**
 
 - A block such as `logs:` in each definition: it would need fields of its own for the classification, and the graph would not show it.
 - `enabled` on `$traces` itself: a policy's entry can differ by type of environment, and be shared.
 - Keeping `log_retention_days` beside the policy: there would be two places for one number.
+- A key for logs in `policy/logs`: nobody who reads a definition would see which key its log has, and it is one of DD-84's rules that each names its own.
 
 **Residual risk / still open.**
 
@@ -4753,4 +4764,8 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **An alarm on a line below the level goes quiet,** and rdk does not see that. Except at `debug`, Lambda drops the JSON of another logger that has a `level` below `info`.
 - **What Go's `log` package writes counts as `info`,** so nobody sees it at `warn` or above. That includes `log.Fatal`.
 - **Nothing limits the history of a standard step function,** which AWS keeps for 90 days.
-- A key of the project's own for logs is part 2, in the [backlog](backlog.md#b52-settings-for-logs-and-traces-what-is-left).
+- **The live test of a log's key ran on 2 January 2027** too, with the real roles and every kind of log that can have a key. GitHub Actions had no part in it. A log got a key, changed to another and left it, each time in place, and its old lines stayed readable while their key was there. No
+  function had the use of a key, and the apply role needed no more permissions, also to delete it all, the keys too. AWS refused the key for a log group of another project and of another environment.
+- **While a key is off, AWS hides the lines under it, and gives no error:** `filter-log-events` only returns fewer lines. That took 9 minutes to take effect. Lines that are written meanwhile are kept, and can be read once the key is on again, and the function goes on
+  working. This was shown for 11 minutes off. What happens over days was not tried, and AWS does not say. The README warns that a log can look quiet.
+- **What a search in logs finds has a key of AWS's** for as long as CloudWatch keeps it. Another is a setting of the whole account.

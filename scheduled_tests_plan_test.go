@@ -251,11 +251,11 @@ var scheduledTestsModuleTests = map[string]string{
 `),
 	"log.tftest.hcl": scheduledTest(`
     classification = "protected"
-    logs           = { keep_days = 7, classification = "internal" }
+    logs           = { keep_days = 7, classification = "internal", encryption_key_arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }
     canary_apis    = { RDK_API_CORE_URL = { execution_arn = "arn:core", url = "https://aws.example.com/canary" } }
     repository     = { owner = "acme", owner_id = "2", name = "shop", id = "1" }`, `
   assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7 && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7 && aws_cloudwatch_log_group.this.kms_key_id == var.logs.encryption_key_arn && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
     error_message = "the log does not follow its policy, or has the classification of the definition"
   }
   assert {
@@ -263,7 +263,7 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "the classification of the log is on something else"
   }
   assert {
-    condition     = one(aws_cloudwatch_log_group.canary).retention_in_days == 7 && one(aws_cloudwatch_log_group.canary).tags == aws_cloudwatch_log_group.this.tags && one(aws_lambda_function.canary).tags == aws_lambda_function.this.tags && one(aws_iam_role.canary).tags == aws_iam_role.this.tags
+    condition     = one(aws_cloudwatch_log_group.canary).retention_in_days == 7 && one(aws_cloudwatch_log_group.canary).kms_key_id == var.logs.encryption_key_arn && one(aws_cloudwatch_log_group.canary).tags == aws_cloudwatch_log_group.this.tags && one(aws_lambda_function.canary).tags == aws_lambda_function.this.tags && one(aws_iam_role.canary).tags == aws_iam_role.this.tags
     error_message = "the log of the tests of new versions does not follow the same policy"
   }
 `),

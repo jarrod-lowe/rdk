@@ -392,7 +392,7 @@ func parseText(name string, raw []byte, lookup func(string) (kind.Kind, bool)) (
 		if err != nil {
 			return Definition{}, err
 		}
-		def.Logs, rawConns, err = parseRecording(name, schema.LogsName, policy.LogField(), rawConns, lines)
+		def.Logs, rawConns, err = parseRecording(name, schema.LogsName, policy.LogField(), rawConns, lines, schema.LogKeyField())
 		if err != nil {
 			return Definition{}, err
 		}

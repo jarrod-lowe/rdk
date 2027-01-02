@@ -36,8 +36,9 @@ const (
 	defaultProtection = true
 
 	outputARN = "arn"
-	// outputForBuses is that ARN once the key's policy is there, which AWS looks at when it makes a bus.
-	outputForBuses = "arn_with_policy"
+	// outputWithPolicy is that ARN once the key's policy is there, which AWS looks at when it makes a bus, and when it gives
+	// a log the key.
+	outputWithPolicy = "arn_with_policy"
 
 	// maxAlias is what KMS takes, with alias/ before the name:
 	// https://docs.aws.amazon.com/kms/latest/APIReference/API_CreateAlias.html
@@ -52,11 +53,12 @@ const (
 var minRotation, maxRotation = 90, 2560
 
 // The module's inputs for those that the key's policy has to let in. The spine fills them from the stores that use
-// the key, and from every event bus (schema.KeyGrants).
+// the key, and from every event bus (schema.KeyGrants). InputLogs is the names of all the project's logs, as one pattern.
 const (
 	InputCDNs    = "cdn_arns"
 	InputBuses   = "event_bus_names"
 	InputSenders = "senders"
+	InputLogs    = "log_groups"
 )
 
 // Kind is the encryption-key resource kind.
@@ -83,7 +85,7 @@ func (Kind) Policies() []string { return []string{"policy/" + Name} }
 func (Kind) Schema() schema.Kind {
 	return schema.Kind{
 		Name: Name,
-		Description: "An encryption key of the project's own, in AWS KMS. An s3-bucket, dynamodb-table, queue or event-bus uses it with " + schema.EncryptionKey + ", and any number of them can have the same one. " +
+		Description: "An encryption key of the project's own, in AWS KMS. An s3-bucket, dynamodb-table, queue or event-bus uses it with " + schema.EncryptionKey + ", and any number of them can have the same one. What has a log can name one for that, under " + schema.LogsName + " in its connections. " +
 			"What connects to them gets the use of the key too, and only through them. An administrator can turn the key off, which closes all that use it.",
 		Data: schema.HandlesNoData, // what it encrypts is in the stores
 		Fields: []schema.Field{
