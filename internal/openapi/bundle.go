@@ -541,8 +541,8 @@ type Lint struct {
 }
 
 func (r *reader) lint(raw []byte) *Lint {
-	var places bytes.Buffer
-	sum := func(raw []byte, file string) { fmt.Fprintf(&places, "= %x %s\n", sha256.Sum256(raw), file) }
+	var places []byte
+	sum := func(raw []byte, file string) { places = fmt.Appendf(places, "= %x %s\n", sha256.Sum256(raw), file) }
 	sum(raw, r.file)
 	for _, file := range r.sharedFiles {
 		sum(r.shared[file].raw, file)
@@ -550,7 +550,7 @@ func (r *reader) lint(raw []byte) *Lint {
 	var text bytes.Buffer
 	line := func(n *node, indent int, s string) {
 		from := n.source()
-		fmt.Fprintf(&places, "%s:%d\n", cmp.Or(from.top().file, r.file), max(from.line, 1))
+		places = fmt.Appendf(places, "%s:%d\n", cmp.Or(from.top().file, r.file), max(from.line, 1))
 		text.WriteString(strings.Repeat("  ", indent) + s + "\n")
 	}
 	var write func(n *node, indent int, before, after string)
@@ -577,7 +577,7 @@ func (r *reader) lint(raw []byte) *Lint {
 		line(n, indent, end+after)
 	}
 	write(r.root, 0, "", "")
-	return &Lint{text.Bytes(), places.Bytes()}
+	return &Lint{text.Bytes(), places}
 }
 
 // plainJSON is a value in JSON, with < and > as they are.
