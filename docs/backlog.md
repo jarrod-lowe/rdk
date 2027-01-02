@@ -419,7 +419,7 @@ A project publishes the addresses of its APIs, queues, user pools, CDNs, live up
 
 - **A test in AWS of `external-addresses`**, and of the address of a queue or a module. Two projects with two environments each were tested for an API
   (DD-48) and for a test login (DD-63).
-- **An `event-bus` as a target.** There is one since DD-64, and it publishes nothing yet. It joins by saying what it can publish (`kind.AddressSource`).
+- **An `event-bus` as a target.** One with `subscribe_permissions` publishes its ARN by itself (DD-91). No other can be published, as nobody outside could use it.
 - **Projects in different AWS accounts.** Parameter Store can share only parameters that cost money.
 - **Who reads an address** is not known, so nothing warns before one is taken away that another project uses.
 - **The pull request's comment does not show the warning** for a missing address. It is in the log of the plan and of the deployment. The plan's JSON has

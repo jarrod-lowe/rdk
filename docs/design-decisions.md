@@ -2070,7 +2070,7 @@ missing, by the list of actions that cfn-lint has. What is in the denial for all
 parameter back. The naming policy says where the environment's own begin (`ParameterPath`), and `rdk apply` refuses
 `ssm:GetParameter` on anything else, whatever the reason. An apply stops while the deployed roles have another path.
 
-**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, 40 since DD-80, and 41 since DD-84). An apply stops until an administrator bootstraps again; a plan only warns. Until then
+**Decision — `RolesVersion` is 4** (5 since DD-37, 6 since DD-41, 7 since DD-40, 8 since DD-39, 9 since DD-42, 10 since DD-43, 11 since DD-44, 12 since DD-46, 13 since DD-47, 15 since DD-49, 16 since DD-48, 17 since DD-54, 23 since DD-60, 25 since DD-62, 26 since DD-63, 29 since DD-55, 30 since DD-61, 32 since DD-65, 33 since DD-67, 34 since DD-64, 35 since DD-74, 36 since DD-69, 37 since DD-66, 38 since DD-75, 39 since DD-70, 40 since DD-80, 41 since DD-84, and 43 since DD-91). An apply stops until an administrator bootstraps again; a plan only warns. Until then
 an account keeps the old access.
 
 **Not chosen.** AWS's `SecurityAudit` and `ViewOnlyAccess`, which allow too much and too little, and which AWS changes. A list
@@ -4599,3 +4599,46 @@ Of `policy/audit` and the pipeline:
 - **A change to a schema isn't compared with the last version,** and old messages can wait in a queue.
 - **A second schema on a queue renames the first one's method.** The old file stays, and the code doesn't compile until someone moves it.
 - **A step that sends to a queue or a bus names no schema,** as expressions make its data.
+
+---
+
+## DD-91 — A bus says which roles of other projects may have its events
+
+**Decision (the user's, 2027-01-02).** An `event-bus` can have `subscribe_permissions`: some of its events, and a description of the roles outside the project that may subscribe to them. The design, with the other project's queue as well, is
+`docs/superpowers/specs/2027-01-02-shared-events-design.md`. **The bus's side is built, and not yet tried in AWS.** The queue's side comes next.
+
+**Why.** Only the queues and step functions of a bus's own project could get its events. A project that reacts to another had no way but that project's storage, or Terraform of its own that nothing checked.
+
+- **It gives a right, and is no subscription.** The other project makes that, with its own deploy role, and AWS checks the role then. So the bus doesn't list who listens, and a project without rdk can listen too.
+- **Roles are described by their tags, path and name,** and one has to fit everything in an entry. That is one way for every project. No account can be named: it is the bus's own.
+- **The bus's policy only denies.** In one account a role needs no leave from the bus, so an `Allow` there would stop nobody. It denies `events:CreateSubscriber` and `events:UpdateSubscriber` to whoever has another `rdk:project` than the bus.
+- **One statement can't say "fits none of these".** IAM joins the conditions of a statement with "and". A role fails an entry by its tags or by its ARN, so there is a statement for each way to fail all entries. `internal/sharedbus` works them out,
+  leaves out what another one covers, and stops at the 20 KB that AWS takes (`subscribe-policy-too-large`). Roles with the same events share their statements.
+- **Two statements are about the filter alone.** With a list, IAM's `ForAnyValue` is false where there is no value. So a filter that names no event needs one of its own, with `Null`.
+- **The bus's own project is let through by its tag** in every statement, so a deploy role can't shut itself out.
+- **Of the administrators, only those of IAM Identity Center are let through:** the roles at its reserved path whose permission set ends in `AdministratorAccess`. Nobody else can make a role there. IAM can't tell any other administrator, so that one takes the policy
+  off for a moment. The generated README has the commands.
+- **The policy is made through the Cloud Control API** (`AWS::EventsV2::ResourcePolicy`), as the pinned provider has no resource for it.
+- **Other parts of the two modules are only there in a project that shares a bus** (`sharing` beside `module`, `kind.EventSharer`). So nothing that is generated for any other project changes but its roles.
+- **rdk publishes the bus's ARN itself,** under the bus's own name, once the policy is there. An address of that name in a `published-addresses` is refused.
+- **`events/<bus>.json` doesn't say who may listen, or where the bus is.** It has a version, and each event is an object, so a schema can be added to it without a new version.
+- **The apply role may subscribe to a bus with two tags:** its own environment in `rdk:environment`, and `rdk:shared`. The project of the bus is not in the condition, as the bus's policy decides about that. A key goes by the same tags, and works only through EventBridge.
+  `RolesVersion` is 43, as 42 is kept for other work.
+- **A kind can have findings whose level a policy sets** (`schema.Kind.Findings`, `findings` in its policy). The first is `role_in_every_environment`, a warning by itself: one role that fits in every environment could mix test and production.
+- **The audit report lists it too, and an entry that names no project** (DD-88). Letting in every rdk project of an environment is allowed, and someone should see it.
+- **An entry is a connection that goes out** (DD-78). It has the bus's classification or states another, by the rules that connections have. One event can't have two.
+
+**Not chosen.**
+
+- Listing the projects that may listen: a project without rdk has no name that AWS knows.
+- One list of all shared events for all roles: a role that may have one event could then ask for another.
+- An extra tag on the provider for shared buses: once the last of them is gone, Terraform's state names a provider that is gone too.
+
+**Residual risk / still open.**
+
+- **That the policy holds within one account is not proven.** AWS's examples are for other accounts. Until the live test has shown it, `rdk apply` is the only sure check of event names.
+- **Whoever can give a role tags, a path or a name can make it fit.** With the tag `rdk:project` of the bus's own project, it gets every event. It needs permissions of its own for that, and to subscribe.
+- **Taking out an event or a role cuts nobody off.** AWS looks only when a subscriber is made or its filter changes.
+- **The apply role could let another account in,** as IAM can't look into the policy that it puts. It may do that only for its own project's buses.
+- **For a moment a bus can have its tag before its policy,** when it begins to be shared. Its address isn't published until both are there.
+- **Terraform doesn't see a change of the policy that someone makes by hand.**

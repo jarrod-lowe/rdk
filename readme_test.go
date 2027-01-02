@@ -191,6 +191,10 @@ paths:
 			files["rdk/site.yaml"] = strings.Replace(files["rdk/site.yaml"], bucket, text, 1)
 			continue
 		}
+		if strings.HasPrefix(text, "subscribe_permissions:\n") {
+			files["rdk/events.yaml"] += text
+			continue
+		}
 		if strings.HasPrefix(text, "lock:\n") {
 			files["rdk/files.yaml"] += text
 			continue

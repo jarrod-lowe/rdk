@@ -116,6 +116,7 @@ A bypass is anything less safe than rdk's own default. rdk doesn't rank them. Th
 | Alarms and logins | Alarms that don't send, test logins allowed in production | None |
 | Open to anyone | API calls with `x-rdk-auth: open` | Required |
 | Permissions | Statements that the author wrote, in custom Terraform and step functions | Only for those without tags |
+| Events for other projects (added with DD-91) | A bus's `granted_to_roles` that is the same in every environment or names no project, and that check switched off | None |
 | Data classification | Exceptions, lowered findings and lowered classifications | Required for exceptions and lowered classifications |
 | Packages | `new_packages`, used before they are 7 days old | Required |
 | Accepted findings | `.govulncheck-accept`, `.osv-accept`, `.betterleaksignore`, `.trivyignore` | Required in the first two, which also have a last day |

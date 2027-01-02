@@ -2519,6 +2519,46 @@ States:
 **If an event can't start a job,** it is as for a queue: AWS tries for `keep_trying_minutes`, a record goes to `<step function>-undelivered`, and an alarm goes off. A job that started and then failed is not tried again by the bus.
 Its own alarm goes off. An entry with `events` costs what it costs for a queue, and each event that a step sends counts as a step and an event.
 
+### Let other projects listen
+
+Only your own project can listen to your bus, as far as rdk makes things. To let others have some of its events, say so on the bus, as here in `events.yaml`:
+
+```yaml
+subscribe_permissions:
+  - events: [order-needs-review]
+    granted_to_roles:
+      - tags: # a project that uses rdk
+          rdk:project: [reviews]
+          rdk:environment: ["${environment}"]
+      - path: [/other-app/] # one that does not
+        name: ["other-app-${environment}-*"]
+```
+
+This gives the right to subscribe, in the same AWS account and Region. Nothing is sent to anyone until their own project makes a subscriber, which is AWS's name for what takes events from a bus. rdk can't yet make one for a bus of another project.
+
+- **The role is the one that makes the subscriber,** such as the other project's deploy role. AWS checks it then, and not for each event. Your own project needs no entry.
+- **A role has to fit everything in one entry of `granted_to_roles`.** Any one entry is enough, and so is any one item of a list. Each entry needs `tags`, `path` or `name`, and a `*` works in the last two.
+- **`${environment}` is the bus's environment.** A list can also differ by type of environment, such as `name: { default: [app-test], prod: [app-prod] }`.
+- **Every deploy role that rdk makes has the tags `rdk:project` and `rdk:environment`.** With only `rdk:environment`, you let in every rdk project of that environment.
+- **Each event has to be one that a table or a step function of this project sends to the bus.**
+
+With `subscribe_permissions`, rdk also does this:
+
+- **A policy on the bus refuses every other role from outside,** and a filter that names no event, or one that the role may not have. The roles that AWS IAM Identity Center makes for administrators are let through, and
+  `rdk-managed/README.md` says what another administrator does to send events again.
+- **The bus's ARN is published** for other projects, by default at `/published/<environment>/<project>/<bus>/arn` in Parameter Store. So no address in a `published-addresses` can have the bus's name.
+- **`rdk-managed/events/<bus>.json` has each shared event,** with the names of its fields and its data classification, for the people who write the other project. It doesn't say who may listen.
+- **The bus gets the tag `rdk:shared`,** and so does its own encryption key if it has one. Without it, no deploy role of rdk's in another project can use either.
+
+`rdk-managed/README.md` has an example in Terraform of a listener that doesn't use rdk.
+
+**An entry that is the same in every environment** would let one role listen to both test and production. `rdk apply` warns of it. To refuse it, or to say nothing, write `findings: { role_in_every_environment: error }`, or `ignore`, in a `policy/event-bus`.
+
+**If your project has data classifications,** each event has that of the bus. An entry can state another with `data_classification` and `classification_reason`, and a lower one also needs `classification_lowered_from`, as on a connection.
+
+**Nobody is cut off by a change here.** If you take out an event or a role, whoever listens already goes on getting events until their subscriber is deleted or its filter changes. You aren't told who listens, and no alarm goes off when you
+rename an event that someone uses. The file in `rdk-managed/events` shows such a change in the pull request.
+
 ### Delete an event bus
 
 The deploy role can delete a bus only when its definition allows it:
@@ -4318,7 +4358,7 @@ Accepted findings
 ```
 
 - **What is in the list:** protection that is turned off, tables without backups, keys that never rotate, alarms that send nothing, test logins
-  in production, API calls that need no login, permissions that you wrote yourself, exceptions and lowered levels of your data classifications, packages that are
+  in production, API calls that need no login, events that roles of any project or in every environment may have, permissions that you wrote yourself, exceptions and lowered levels of your data classifications, packages that are
   used before they are 7 days old, findings that you accept, your own settings files and comments that switch off a rule of a
   check, and production without reviewers.
 - **A bypass is not always wrong.** The list has the reason, where there is one.
