@@ -60,10 +60,11 @@ locals {
   # https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html
   # It is for every log of the project's in this environment. The lines of one that leaves this key stay under it, and nobody
   # can read them without this. A log uses only its own key.
+  # The name of this service ends as the partition's addresses do, in China too, unlike those of EventBridge and CloudFront.
   by_logs = [{
     Sid       = "KeepLogs"
     Effect    = "Allow"
-    Principal = { Service = "logs.${data.aws_region.current.region}.amazonaws.com" }
+    Principal = { Service = "logs.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}" }
     Action    = ["kms:Decrypt", "kms:Describe*", "kms:Encrypt", "kms:GenerateDataKey*", "kms:ReEncrypt*"]
     Resource  = "*"
     Condition = { ArnLike = { "kms:EncryptionContext:aws:logs:arn" = "arn:${data.aws_partition.current.partition}:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${var.log_groups}" } }

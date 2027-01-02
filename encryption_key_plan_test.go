@@ -22,7 +22,7 @@ func keyTest(variables, asserts string) string {
 	return `
 mock_provider "aws" {
   mock_data "aws_partition" {
-    defaults = { partition = "aws-cn" }
+    defaults = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
@@ -63,7 +63,7 @@ var keyModuleTests = map[string]string{
     condition = jsondecode(aws_kms_key_policy.this.policy).Statement == [
       { Sid = "AccountDecides", Effect = "Allow", Principal = { AWS = "arn:aws-cn:iam::123456789012:root" }, Action = "kms:*", Resource = "*" },
       {
-        Sid       = "KeepLogs", Effect = "Allow", Principal = { Service = "logs.cn-north-1.amazonaws.com" }, Resource = "*"
+        Sid       = "KeepLogs", Effect = "Allow", Principal = { Service = "logs.cn-north-1.amazonaws.com.cn" }, Resource = "*"
         Action    = ["kms:Decrypt", "kms:Describe*", "kms:Encrypt", "kms:GenerateDataKey*", "kms:ReEncrypt*"]
         Condition = { ArnLike = { "kms:EncryptionContext:aws:logs:arn" = "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/*" } }
       },
