@@ -82,6 +82,12 @@ func levelsOf(defs, sources []parse.Definition) (map[about]level, []diag.Diagnos
 	return out, ds
 }
 
+// FindingFrom is the file with the level of a finding, and the source of that if it is shared. ok is false where no policy says it.
+func (t Table) FindingFrom(kindName, finding string) (file string, from Shared, ok bool) {
+	l, ok := t.rules.levels[about{kindName, finding}]
+	return l.file, l.from, ok
+}
+
 // FindingLevel is the level of a finding of a kind: what a policy says, or rdk's own.
 func (t Table) FindingLevel(kindName, finding string) string {
 	if l, ok := t.rules.levels[about{kindName, finding}]; ok {

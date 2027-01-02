@@ -66,6 +66,33 @@ func TestARoleThatIsTheSameEverywhere(t *testing.T) {
 	}
 }
 
+func TestARoleOfAnyProject(t *testing.T) {
+	environment := map[string]any{"rdk:environment": []string{"${environment}"}}
+	for name, c := range map[string]struct {
+		role map[string]any
+		want bool
+	}{
+		"only the environment":         {map[string]any{"tags": environment}, true},
+		"a project":                    {map[string]any{"tags": map[string]any{"rdk:project": []string{"a"}}}, false},
+		"another tag":                  {map[string]any{"tags": map[string]any{"team": []string{"a"}}}, false},
+		"every name":                   {map[string]any{"name": []string{"*"}}, true},
+		"a name by its end":            {map[string]any{"name": []string{"*-deploy"}}, true},
+		"a name by its beginning":      {map[string]any{"name": []string{"app-*"}}, false},
+		"only an environment's name":   {map[string]any{"name": []string{"${environment}-*"}}, true},
+		"one of two names":             {map[string]any{"name": []string{"app-*", "*"}}, true},
+		"a path":                       {map[string]any{"path": []string{"/app/"}, "name": []string{"*"}}, false},
+		"the root, and any name":       {map[string]any{"path": []string{"/"}, "name": []string{"*-deploy"}}, true},
+		"any path, and a name":         {map[string]any{"path": []string{"/*/"}, "name": []string{"app"}}, false},
+		"every name in one type only":  {map[string]any{"name": schema.ByType{"default": []string{"app"}, "prod": []string{"*"}}}, true},
+		"a tag, and then every name":   {map[string]any{"tags": map[string]any{"team": []string{"a"}}, "name": []string{"*"}}, false},
+		"the environment, and one app": {map[string]any{"tags": environment, "name": []string{"app-*"}}, false},
+	} {
+		if got := Permissions(sharing(nil, c.role))[0].Roles[0].AnyProject(); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestMistakesInPermissions(t *testing.T) {
 	ok := map[string]any{"name": []string{"app-*"}}
 	for name, c := range map[string]struct {

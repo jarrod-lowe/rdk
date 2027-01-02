@@ -16,6 +16,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
+	"github.com/jarrod-lowe/rdk/internal/sharedbus"
 )
 
 // Bypass is one thing that is less safe than rdk's own default. It is in another part of the report, too.
@@ -48,6 +49,10 @@ const (
 	ruleOff        = "rule-switched-off"
 	noReviewers    = "production-without-reviewers"
 	auditElsewhere = "audit-place-own"
+
+	sharedEverywhere = "shared-in-every-environment"
+	sharedWithAny    = "shared-with-any-project"
+	sharedUnchecked  = "shared-events-unchecked" // also of a field
 )
 
 // groups are what people see the bypasses under, in this order. A test finds a bypass of a field that is in none.
@@ -58,7 +63,8 @@ var groups = []struct {
 	{"Protection turned off", []string{"deletion-protection-off", "account-local-off", "versions-off", "backups-off", "key-rotation-off", "capacity-unlimited"}},
 	{"Alarms and logins", []string{"alarms-silent", "test-logins"}},
 	{"Open to anyone", []string{openCall}},
-	{"Permissions", []string{ownPermissions, "shared-events-unchecked"}},
+	{"Permissions", []string{ownPermissions}},
+	{"Events for other projects", []string{sharedEverywhere, sharedWithAny, sharedUnchecked}},
 	{"Data classification", []string{policy.FindingException, policy.FindingLowered, schema.ClassificationLowered}},
 	{"Packages", []string{"new-package"}},
 	{"Accepted findings", []string{acceptedFound, acceptedSecret}},
@@ -78,7 +84,7 @@ func groupOf(bypass string) int {
 }
 
 // elsewhere are the bypasses of fields that are found in another way, as that knows more of them.
-var elsewhere = []string{ownPermissions, policy.FindingException, policy.FindingLowered, schema.ClassificationLowered}
+var elsewhere = []string{ownPermissions, sharedUnchecked, policy.FindingException, policy.FindingLowered, schema.ClassificationLowered}
 
 // bypasses lists what is less safe, out of what the rest of the report has.
 func (b *builder) bypasses() {
@@ -97,6 +103,7 @@ func (b *builder) bypasses() {
 		add(Bypass{Type: ownPermissions, Resource: p.Definition, File: p.File, Setting: p.setting,
 			About: about + strings.Join(p.Actions, ", ") + " on " + strings.Join(p.Resources, ", "), Reason: p.Reason})
 	}
+	b.ofSharedEvents()
 	b.ofClassifications()
 	for _, c := range b.report.Checks {
 		switch {
@@ -257,6 +264,34 @@ func (b *builder) ofCalls(d parse.Definition) {
 			if open, why := call.Open(); open {
 				b.report.Bypasses = append(b.report.Bypasses, Bypass{Type: openCall, Resource: d.Name, File: c.File, Line: call.At.Line,
 					About: call.RouteKey() + " (" + call.OperationID + ")", Reason: reason(why)})
+			}
+		}
+	}
+}
+
+// ofSharedEvents is each description of roles outside the project that is wider than it should be (DD-91), and the check of them
+// that is switched off.
+func (b *builder) ofSharedEvents() {
+	for _, d := range b.project.Definitions {
+		for _, p := range sharedbus.Of(d) {
+			for _, g := range p.Roles {
+				x := Bypass{Resource: d.Name, File: fileOf(d), Setting: g.Field}
+				if g.Everywhere() {
+					x.Type, x.About = sharedEverywhere, "one role could have these events in every environment: "+strings.Join(p.Events, ", ")
+					b.report.Bypasses = append(b.report.Bypasses, x)
+				}
+				if g.AnyProject() {
+					x.Type, x.About = sharedWithAny, "it names no project, so roles of any could have these events: "+strings.Join(p.Events, ", ")
+					b.report.Bypasses = append(b.report.Bypasses, x)
+				}
+			}
+		}
+	}
+	for _, k := range kind.All() {
+		for _, f := range k.Schema().Findings {
+			file, from, given := b.project.Settings.FindingFrom(k.Name(), f.Name)
+			if is := b.project.Settings.FindingLevel(k.Name(), f.Name); given && f.LessSafe.Has(is) {
+				b.report.Bypasses = append(b.report.Bypasses, Bypass{Type: f.LessSafe.Bypass, File: from.Path(apply.DefsDir, file), Setting: policy.FindingsField + "." + f.Name, Value: is, Default: f.RdkDefault})
 			}
 		}
 	}

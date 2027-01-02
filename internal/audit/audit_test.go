@@ -185,6 +185,45 @@ func TestBypasses(t *testing.T) {
 	}
 }
 
+// What lets more roles have the events of a bus than it should (DD-91).
+func TestBypassesOfSharedEvents(t *testing.T) {
+	files := with(map[string]string{
+		"rdk/events.yaml": "kind: event-bus\nname: events\ndescription: Events\nsubscribe_permissions:\n  - events: [placed]\n    granted_to_roles:\n" +
+			"      - tags: { \"rdk:project\": [other], \"rdk:environment\": [\"${environment}\"] }\n" +
+			"      - tags: { \"rdk:environment\": [\"${environment}\"] }\n" +
+			"      - tags: { \"rdk:project\": [other] }\n" +
+			"      - name: [\"*\"]\n",
+		"rdk/orders.yaml": "kind: dynamodb-table\nname: orders\ndescription: Orders\npartition_key: PK\nconnections:\n  events:\n    - { event: placed, on: [added], filter: { new: { PK: [{ starts_with: \"ORDER#\" }] } }, reshape: { id: \"${new.id}\" } }\n",
+	})
+	of := func(r Report) []string {
+		var got []string
+		for _, x := range r.Bypasses {
+			got = append(got, fmt.Sprintf("%s %s %s %s %v", x.Type, x.Resource, x.File, x.Setting, x.Value))
+		}
+		return got
+	}
+	const roles = "events rdk/events.yaml subscribe_permissions[0].granted_to_roles"
+	want := []string{sharedWithAny + " " + roles + "[1] <nil>", sharedEverywhere + " " + roles + "[2] <nil>", sharedEverywhere + " " + roles + "[3] <nil>", sharedWithAny + " " + roles + "[3] <nil>"}
+	r := report(t, files)
+	if got := of(r); !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if n := len(slices.DeleteFunc(slices.Clone(r.Warnings), func(w Warning) bool { return w.Code != "role-in-every-environment" })); n != 2 {
+		t.Errorf("%d warnings, want 2: %+v", n, r.Warnings)
+	}
+	// Switching the check off is one more, and the others stay.
+	files["rdk/buses.yaml"] = "kind: policy/event-bus\nname: buses\ndescription: Buses\nfindings: { role_in_every_environment: ignore }\n"
+	r = report(t, files)
+	if got := of(r); !slices.Equal(got, append(want, sharedUnchecked+"  rdk/buses.yaml findings.role_in_every_environment ignore")) {
+		t.Errorf("got %q", got)
+	}
+	// A level that is stricter is none.
+	files["rdk/buses.yaml"] = strings.Replace(files["rdk/buses.yaml"], "ignore", "warning", 1)
+	if got := of(report(t, files)); !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
 // Those that the golden projects have: they need more files.
 func TestBypassesOfGoldenProjects(t *testing.T) {
 	for name, want := range map[string][]string{

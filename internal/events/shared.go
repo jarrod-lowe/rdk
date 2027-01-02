@@ -19,6 +19,8 @@ const (
 	pathField        = "path"
 	roleNameField    = "name"
 
+	tagEnvironment = "rdk:environment"
+
 	// environmentPlaceholder is the bus's own environment.
 	environmentPlaceholder = "environment"
 	placeholder            = "${" + environmentPlaceholder + "}"
@@ -79,6 +81,30 @@ func (g RoleGrant) Everywhere() bool {
 	return true
 }
 
+// AnyProject reports whether nothing in the description is of one project, so that roles of any could fit: it has no tag but
+// rdk:environment, and a path or a name that could begin with anything.
+func (g RoleGrant) AnyProject() bool {
+	for key := range g.Tags {
+		if !strings.EqualFold(key, tagEnvironment) {
+			return false
+		}
+	}
+	for _, byType := range []schema.ByType{g.Path, g.Name} {
+		open := len(byType) == 0
+		for _, values := range byType {
+			list, _ := values.([]string)
+			open = open || slices.ContainsFunc(list, func(v string) bool {
+				v = strings.TrimPrefix(v, "/")
+				return v == "" || strings.HasPrefix(v, "*") || strings.HasPrefix(v, placeholder)
+			})
+		}
+		if !open {
+			return false
+		}
+	}
+	return true
+}
+
 // Role is a RoleGrant in one environment. A list that is not there is empty.
 type Role struct {
 	Tags         map[string][]string
@@ -106,7 +132,7 @@ func (g RoleGrant) In(environment, typ string) Role {
 const (
 	inName   = `([A-Za-z0-9_+=,.@*-]|\$\{environment\})+`
 	sameForm = " It is a list, or a list for each type of environment, and ${environment} in it is the bus's own environment."
-	roleHint = "{ tags: { rdk:project: [other-app], rdk:environment: [\"${environment}\"] } }"
+	roleHint = "{ tags: { \"rdk:project\": [other-app], \"rdk:environment\": [\"${environment}\"] } }"
 )
 
 func roleField(name, pattern, hint, description, example string) schema.Field {
@@ -140,7 +166,7 @@ func PermissionsSetting() schema.Field {
 							{Name: tagsField, Type: schema.MapType, ByType: true, LessSafe: schema.NoneLessSafe,
 								KeyPattern: `^[A-Za-z0-9_.:/=+@-]{1,128}$`, KeyPatternHint: "the key of a tag: up to 128 letters, digits and _ . : / = + - @",
 								Description: "Tags of the role, by key, and for each the values that it can have. The role has to have all of the tags. rdk's deploy roles have rdk:project and rdk:environment." + sameForm,
-								Example:     "{ rdk:project: [other-app], rdk:environment: [\"${environment}\"] }",
+								Example:     "{ \"rdk:project\": [other-app], \"rdk:environment\": [\"${environment}\"] }",
 								Item:        &tag},
 							roleField(pathField, `^/(`+inName+`/)*$`, "the path of a role in IAM, which starts and ends with /, such as /other-app/. It can have * and ${environment}",
 								"The path of the role, such as /other-app/. That is also for the paths under it. Without this, any path will do.", "[/other-app/]"),

@@ -48,19 +48,13 @@ func Published(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (
 	owners := map[string]string{} // address to the file that publishes it
 	keys := map[string]string{}   // offer.AddressKey to the value that has it
 	// A bus that other projects may subscribe to publishes itself. They come first, so that an error is about what the
-	// author can change.
+	// author can change. A name that no address can have, no bus can have either (internal/naming).
 	shared := map[string]bool{}
 	for _, name := range names {
 		d := byName[name]
 		k, _ := lookup(d.Kind)
 		s, ok := k.(kind.EventSharer)
 		if !ok || len(s.SubscribePermissions(d.Attrs)) == 0 {
-			continue
-		}
-		if !naming.IsFlat(name) {
-			ds = append(ds, diag.Diagnostic{Code: diag.CodeAddressValueName, File: d.File, Field: "name",
-				Summary: fmt.Sprintf("rdk publishes the ARN of %q for other projects, as it has %s, and an address can have only lowercase letters and digits, in words joined by single dashes", name, events.PermissionsField),
-				Hint:    "rename the bus"})
 			continue
 		}
 		owners[name], shared[name] = d.File, true
