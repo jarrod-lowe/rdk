@@ -36,7 +36,7 @@ func LogField() schema.Field {
 			{Name: schema.KeepDays, Type: schema.IntType, LessSafe: schema.NoneLessSafe, IntChoices: schema.LogRetentionDays, RdkDefault: defaultKeepDays, Example: "30",
 				Description: fmt.Sprintf("How many days a log is kept. A lower number deletes the older lines at the next deployment. The default is %d.", defaultKeepDays)},
 			{Name: schema.LowestLevel, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{"debug", "info", "warn", "error"}, RdkDefault: defaultLowestLevel, Example: "info",
-				Description: "The lowest level of a line that is written. It is for the logs of functions, as no other log has lines with levels to choose from. The default is " + defaultLowestLevel + "."},
+				Description: "The lowest level of a line that is written with slog or the log package. It is for the logs of functions, as no other log has lines with levels to choose from. The default is " + defaultLowestLevel + "."},
 		}}
 }
 

@@ -1,6 +1,6 @@
 # Settings for logs and traces
 
-**Status:** approved on 2 January 2027 (DD-90). Part 1 is built, and its live test is still to come. Part 2, your own key for logs, is not built: B52 in the [backlog](../../backlog.md) has it.
+**Status:** approved on 2 January 2027 (DD-90). Part 1 is built, and its live test ran on 2 January 2027. What that changed is under "Turning traces off, and the lowest level". Part 2, your own key for logs, is not built: B52 in the [backlog](../../backlog.md) has it.
 
 Every function has a connection to its logs and one to its traces, without saying so. A definition names `$logs` or `$traces` only to change something, and two new policies say what holds for the whole project.
 
@@ -128,13 +128,13 @@ AWS keeps traces for 30 days, and nobody can change that. So with 7 here, rdk re
 
 The function's `trace_id` stays in its log lines. Nothing can be found with it in X-Ray.
 
-**`lowest_level` is AWS's own setting on the function.** rdk's logger reads it as well, so lines below it are never written. Three things follow, which the README will say:
+**rdk's own logger goes by `lowest_level`,** so lines below it are never written. AWS's setting on the function is `DEBUG` with `debug`, and otherwise always `INFO`. Three things follow, which the README says:
 
-- **Another logger in your code is filtered too,** if it writes JSON with a `level`.
+- **At `warn` and `error`, only what goes through `slog` or `log` is filtered.** JSON or text that other code writes by itself stays. Except at `debug`, AWS drops the JSON of another logger that has a `level` below `info`.
 - **An alarm on a log line goes quiet** if the line is below the level. rdk can't see which level your code logs it at.
 - **Lambda's own start and report lines stay,** at every level. They have the run times and memory use.
 
-**Open until the live test:** when a Go program crashes outright, it prints plain text with no level. If AWS drops that text at `warn` or above, rdk will set the level in its own logger only, and leave AWS's setting at `info`.
+**What the live test showed:** when a Go program crashes outright, it prints plain text with no level, and AWS drops that text at `warn` and above. The first design gave AWS's setting the level itself. So rdk now sets it in its own logger only, as this design said it then would.
 
 ## Upgrading a project
 
@@ -194,7 +194,7 @@ Read on 1 January 2027. None of it was tried in an account.
 ## What the build added to this
 
 - **The log of `scheduled-tests`** was not in the approved table, as it had been missed. It follows the same rules (the user's: how long logs are kept is for everything that has logs), and is in the table now.
-- **Every function gets a third variable of rdk's,** `RDK_RECORD_TRACES`, which takes 22 of the 4,096 bytes for variables. It is there in every environment, whatever the policy says (DD-9).
+- **Every function gets two more variables of rdk's,** `RDK_LOWEST_LEVEL` and `RDK_RECORD_TRACES`, which take up to 43 of the 4,096 bytes for variables. They are there in every environment, whatever the policy says (DD-9).
 - **Every function's role gets a policy called `traces`.** It allows what the role could do already, or denies `xray:Put*`.
 - **What Go's `log` package writes counts as `info`,** as it has no level. So it isn't written at `warn` or above, and that includes the last words of `log.Fatal`.
 - **What is said of traces that nothing records is no error,** as one environment can record them and another not.

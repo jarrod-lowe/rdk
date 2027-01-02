@@ -46,7 +46,7 @@ variable "logs" {
   })
   default     = {}
   nullable    = false
-  description = "How many days the function's log is kept, and the lowest level of a line that is written: debug, info, warn or error. And the classification of what is in it, for its tag, if that is not the definition's."
+  description = "How many days the function's log is kept, and the lowest level of a line that rdk's logger writes: debug, info, warn or error. And the classification of what is in it, for its tag, if that is not the definition's."
 }
 
 variable "traces" {

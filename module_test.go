@@ -820,8 +820,8 @@ run "role" {
     error_message = "the function does not use the role"
   }
   assert {
-    condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod", RDK_RECORD_TRACES = "true" })
-    error_message = "the function does not know its environment, or that it may record traces"
+    condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod", RDK_LOWEST_LEVEL = "info", RDK_RECORD_TRACES = "true" })
+    error_message = "the function does not know its environment, or what it may log and record"
   }
   assert {
     condition     = aws_cloudwatch_log_group.this.retention_in_days == 30 && one(aws_lambda_function.this.logging_config).application_log_level == "INFO" && one(aws_lambda_function.this.logging_config).system_log_level == "INFO" && one(aws_lambda_function.this.logging_config).log_format == "JSON"
@@ -881,8 +881,8 @@ run "quiet" {
     traces             = { record = false }
   }
   assert {
-    condition     = aws_cloudwatch_log_group.this.retention_in_days == 90 && one(aws_lambda_function.this.logging_config).application_log_level == "WARN" && one(aws_lambda_function.this.logging_config).system_log_level == "INFO"
-    error_message = "the log's settings are not used, or Lambda's own lines go too"
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 90 && one(aws_lambda_function.this.logging_config).application_log_level == "INFO" && one(aws_lambda_function.this.logging_config).system_log_level == "INFO" && aws_lambda_function.this.environment[0].variables["RDK_LOWEST_LEVEL"] == "warn"
+    error_message = "the log's settings are not used, or Lambda drops lines itself, and the text of a crash with them"
   }
   assert {
     condition     = aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" }) && aws_iam_role.this.tags == tomap({ "rdk:classification" = "protected" })
@@ -895,6 +895,28 @@ run "quiet" {
   assert {
     condition     = one(data.aws_iam_policy_document.traces.statement).effect == "Deny" && toset(one(data.aws_iam_policy_document.traces.statement).actions) == toset(["xray:Put*"]) && aws_iam_role_policy.traces.role == "demo-dev-api"
     error_message = "the role may still send a trace"
+  }
+}
+
+run "debug" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
+    logs               = { lowest_level = "debug" }
+  }
+  assert {
+    condition     = one(aws_lambda_function.this.logging_config).application_log_level == "DEBUG" && aws_lambda_function.this.environment[0].variables["RDK_LOWEST_LEVEL"] == "debug"
+    error_message = "Lambda drops the lines at debug"
   }
 }
 

@@ -196,7 +196,8 @@ const rdkEnvPrefix = "RDK_"
 const (
 	environmentVariable     = rdkEnvPrefix + "ENVIRONMENT"
 	environmentTypeVariable = rdkEnvPrefix + "ENVIRONMENT_TYPE"
-	recordTracesVariable    = rdkEnvPrefix + "RECORD_TRACES" // true or false (DD-90)
+	lowestLevelVariable     = rdkEnvPrefix + "LOWEST_LEVEL"  // debug, info, warn or error (DD-90)
+	recordTracesVariable    = rdkEnvPrefix + "RECORD_TRACES" // true or false
 )
 
 // validateVariables refuses the names of `variables` that the function cannot have. Their
@@ -432,7 +433,8 @@ func placesOf(attrs map[string]any, envs []naming.Environment) []place {
 		pairs := append(ownEnvironment(attrs, typ),
 			offer.RenderedPair{Key: environmentVariable, Value: name, ValueLength: length, Source: rdkVariables},
 			offer.RenderedPair{Key: environmentTypeVariable, Value: typ, ValueLength: offer.Exactly(len(typ)), Source: rdkVariables},
-			// A policy says which, so this is the longer of the two.
+			// Policies say which, so these are the longest that they can be.
+			offer.RenderedPair{Key: lowestLevelVariable, ValueLength: offer.Exactly(len("debug")), Source: rdkVariables},
 			offer.RenderedPair{Key: recordTracesVariable, ValueLength: offer.Exactly(len("false")), Source: rdkVariables})
 		if told > 0 {
 			pairs = append(pairs, offer.RenderedPair{Key: schema.CallersVariable, ValueLength: offer.AtLeast(told), Source: rdkVariables})
@@ -475,7 +477,7 @@ func inPlaces(places []place) string {
 // CheckReceived checks that no connection delivers a variable that the definition sets
 // itself, and Lambda's whole environment against its 4 KB quota, in each of envs.
 //
-// The environment is the variables the definition itself sets (ownEnvironment), the three
+// The environment is the variables the definition itself sets (ownEnvironment), the four
 // that rdk always gives, and the key-value pairs connections deliver, so all draw on one quota.
 // Lambda documents the limit as the total size of all environment variables
 // and does not say whether the "=" between name and value counts; we count
@@ -742,7 +744,7 @@ func (Kind) CheckKey(key string) error {
 	if key == "TZ" {
 		return fmt.Errorf("%q is the function's time zone (reserved for the definition's own variables)", key)
 	}
-	if key == environmentVariable || key == environmentTypeVariable || key == recordTracesVariable || key == schema.CallersVariable {
+	if key == environmentVariable || key == environmentTypeVariable || key == lowestLevelVariable || key == recordTracesVariable || key == schema.CallersVariable {
 		return fmt.Errorf("%q is reserved by rdk, which gives it to functions", key)
 	}
 	return reservedByLambda(key)

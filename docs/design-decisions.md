@@ -4534,8 +4534,10 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **`record: false` has three parts,** since with AWS's switch off code can still send traces. Lambda starts none (`PassThrough`), rdk's code in the function records none, and the role is denied `xray:Put*`. rdk's code sets
   `OTEL_TRACES_SAMPLER` itself when the function starts, so a definition's own variable of that name changes nothing.
 - **The `trace_id` stays in the lines of the log.** It still says which lines are of one call, and finds nothing in X-Ray.
-- **Every environment has the same resources** (DD-9). The policy `traces` is in each function's role, and `RDK_RECORD_TRACES` in its variables, whatever they say. So every function has 22 bytes fewer for its own variables.
-- **`lowest_level` is Lambda's own `application_log_level`,** and rdk's logger reads it too. Lambda's own lines stay at `INFO`, as they have the times and the memory of each run.
+- **Every environment has the same resources** (DD-9). The policy `traces` is in each function's role, and `RDK_LOWEST_LEVEL` and `RDK_RECORD_TRACES` in its variables, whatever they say. So every function has up to 43 bytes fewer for its own variables.
+- **rdk's own logger goes by `lowest_level`,** which the function gets as `RDK_LOWEST_LEVEL`. Lambda's `application_log_level` is `DEBUG` with `debug`, and otherwise always `INFO`. It was to have the level itself, but the live test showed that
+  from `WARN` up Lambda also drops text that has no level, and so the text with which a Go program crashes. So at `warn` and `error` only what goes through `slog` or `log` is filtered, and what other code writes by itself stays.
+- **Lambda's own lines stay at `INFO`,** as they have the times and the memory of each run.
 - **A log or traces with a stated classification are checked by that one's rules,** and the rest of the definition by its own: the Regions, `logs_kept_too_long` and `traces_kept_too_long`. An exception is for the definition with both.
 - **AWS keeps traces for 30 days, and nobody can change that.** The limit is there all the same (the user's), as somebody who promises less then finds out. Less than 30 is a rule for no traces.
 - **A statement about traces that nothing records is no error,** as that can differ by environment.
@@ -4551,9 +4553,10 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 
 **Residual risk / still open.**
 
-- **The live test is still to come.** It has to show above all what becomes of the text of a Go program that crashes, which has no level. If Lambda drops it at `warn` or above, the level goes into rdk's own logger only, and Lambda's setting stays at `INFO`.
+- **The live test ran on 2 January 2027,** with the real roles. The upgrade changed only the functions, in place. The apply role changed the days, the tags, the levels and the tracing of everything there and back, and deleted it all. With
+  `record: false` nothing reached X-Ray: not a call whose caller's trace was recorded, not a trace that code sent itself, and not one of a tracer of its own. The change to the level came from that test, and has still to be seen in AWS.
 - **rdk does not look at what the code logs.** A lower classification is as good as the check of whoever wrote the reason.
-- **Lambda also filters other loggers** that write JSON with a `level`, and an alarm on a line below the level goes quiet. rdk sees neither.
+- **An alarm on a line below the level goes quiet,** and rdk does not see that. Except at `debug`, Lambda drops the JSON of another logger that has a `level` below `info`.
 - **What Go's `log` package writes counts as `info`,** so nobody sees it at `warn` or above. That includes `log.Fatal`.
 - **Nothing limits the history of a standard step function,** which AWS keeps for 90 days.
 - A key of the project's own for logs is part 2, in the [backlog](backlog.md#b52-settings-for-logs-and-traces-what-is-left).

@@ -227,7 +227,7 @@ environment: `dev`, `stage` and `prod`, whatever the environments are called. `d
 for each type that is not listed. `rdk apply` refuses an environment that has no value.
 
 Every function also gets `RDK_ENVIRONMENT`, the name of the environment it is in, and
-`RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`. `RDK_RECORD_TRACES` is for rdk's own code.
+`RDK_ENVIRONMENT_TYPE`, which is `dev`, `stage` or `prod`. `RDK_LOWEST_LEVEL` and `RDK_RECORD_TRACES` are for rdk's own code.
 
 **Do not put secrets here.** The values are in your repository and in Terraform's state, and
 whoever can view the function in AWS sees them. For those there is [`kind: secret`](#keep-a-secret).
@@ -366,7 +366,7 @@ connections:
 
 - **`keep_days`** is one of the numbers that CloudWatch takes, from 1 to 3653. A lower number deletes the older lines at the next
   deployment, and the plan in the pull request warns of that. Removing a policy can lower it as well, back to 30.
-- **`lowest_level`** is `debug`, `info`, `warn` or `error`. A line below it is not written.
+- **`lowest_level`** is `debug`, `info`, `warn` or `error`. A line below it is not written, if your code logs with `slog` or `log`.
 - **`record: false`** means that no trace is stored, whatever the code does. rdk turns AWS's tracing off, its own code records nothing, and
   the function's role may not send any. The `trace_id` stays in the lines of the log, and finds nothing in X-Ray.
 - **An entry that leaves something out** has the default policy's value for it.
@@ -386,7 +386,9 @@ looks after its own logs.
 
 Know this before you raise `lowest_level`:
 
-- **Another logger in your code is filtered too,** if it writes JSON with a `level`. AWS does that, and not rdk.
+- **It is for what your code logs with `slog` or `log`,** which rdk sets up. At `warn` and `error`, whatever other code writes by itself stays, as JSON or as text. Except at `debug`,
+  AWS drops the JSON of another logger that has a `level` below `info`.
+- **The text with which a Go program crashes stays,** at every level. So does that of a panic in your handler, as an error.
 - **What the `log` package writes counts as `info`.** So at `warn` nobody sees it, and that includes the last words of `log.Fatal`.
 - **[An alarm on a line of the log](#alarms-of-your-own) goes quiet** if the line is below the level. rdk cannot see at which level your code logs it.
 - **Lambda's own lines stay,** at every level. They have the start and the end of each run, its time and its memory.

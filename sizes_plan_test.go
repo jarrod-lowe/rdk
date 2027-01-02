@@ -132,7 +132,7 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 					}
 					break // the last step
 				}
-				variables := map[string]any{"RDK_ENVIRONMENT": env, "RDK_ENVIRONMENT_TYPE": env, "RDK_RECORD_TRACES": "true"}
+				variables := map[string]any{"RDK_ENVIRONMENT": env, "RDK_ENVIRONMENT_TYPE": env, "RDK_LOWEST_LEVEL": "info", "RDK_RECORD_TRACES": "true"}
 				if s.pageSize != nil {
 					variables["PAGE_SIZE"] = s.pageSize[env]
 				}
