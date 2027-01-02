@@ -431,6 +431,7 @@ func runFunctionRaw(t *testing.T, bin, callers string, rows map[string][]string,
 		"AWS_ACCESS_KEY_ID=ROLE-KEY", "AWS_SECRET_ACCESS_KEY=ROLE-KEY-SECRET", "AWS_SESSION_TOKEN=ROLE-KEY-TOKEN",
 		"UPLOADS_BUCKET_ARN=arn:aws:s3:::demo-dev-uploads", "UPLOADS_BUCKET_NAME=demo-dev-uploads",
 		"CORE_TABLE_ARN=arn:aws:dynamodb:ap-southeast-2:111122223333:table/demo-dev-core", "CORE_TABLE_NAME=demo-dev-core",
+		"WORK_QUEUE_URL=https://sqs.ap-southeast-2.amazonaws.com/123456789012/demo-dev-work", "GO_QUEUE_URL=https://sqs.ap-southeast-2.amazonaws.com/123456789012/demo-dev-go",
 		// Every call to AWS goes to the fake one, and none can leave this machine.
 		"HTTPS_PROXY=" + proxy, "SSL_CERT_FILE=" + certificate,
 	}
@@ -516,6 +517,15 @@ func fakeAWS(t *testing.T, rows map[string][]string, queues bool) (proxy, certif
 				key, _, _ = strings.Cut(key, "/")
 				policies <- "SQS " + key + " " + string(b)
 				if _, err := io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/x-amz-json-1.0\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
+					return
+				}
+				continue
+			}
+			if r.Header.Get("X-Amz-Target") == "AmazonSQS.SendMessage" {
+				_, key, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+				key, _, _ = strings.Cut(key, "/")
+				policies <- "Sent " + key + " " + string(b)
+				if _, err := io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/x-amz-json-1.0\r\nContent-Length: 17\r\n\r\n{\"MessageId\":\"m\"}"); err != nil {
 					return
 				}
 				continue
