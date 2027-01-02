@@ -2,6 +2,7 @@ package generate
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -75,18 +76,21 @@ func vendorSharing(defs []parse.Definition, set *repofs.FileSet) error {
 // eventsFileVersion goes up when what reads the file would take it wrongly. A new field does not raise it.
 const eventsFileVersion = 1
 
-// eventsFile is what a bus shares, for the repositories of other projects: not who may have it, nor where it is. Each event can
-// get a schema later, as JSON Schema, and what several schemas share would be once in the file, under $defs.
+// eventsFile is what a bus shares, for the repositories of other projects: not who may have it, nor where it is.
 type eventsFile struct {
 	Version int                    `json:"version"`
 	Project string                 `json:"project"`
 	Bus     string                 `json:"bus"`
 	Events  map[string]sharedEvent `json:"events"`
+	// Defs is the schemas that those of the events refer to, each once.
+	Defs map[string]json.RawMessage `json:"$defs,omitempty"`
 }
 
 type sharedEvent struct {
 	DataClassification string `json:"data_classification,omitempty"`
 	eventPart
+	// Schema is JSON Schema 2020-12, if the event has one. Every $ref in it leads to $defs at the top of the file.
+	Schema json.RawMessage `json:"schema,omitempty"`
 }
 
 // eventPart is the names of the fields of an event, or of a part of one. One with neither is a value, or something that rdk
@@ -115,10 +119,11 @@ func partOf(s rows.Shape) eventPart {
 }
 
 // addEventsFiles adds events/<bus>.json for each shared bus.
-func addEventsFiles(defs []parse.Definition, set *repofs.FileSet) error {
+func addEventsFiles(defs []parse.Definition, ctx Context, set *repofs.FileSet) error {
 	on := connect.EventsOn(defs, kind.Lookup)
 	for _, d := range sharedBuses(defs) {
 		file := eventsFile{Version: eventsFileVersion, Project: projectOf(defs), Bus: d.Name, Events: map[string]sharedEvent{}}
+		schemaOf := map[string]string{} // by the event
 		for _, p := range sharedbus.Of(d) {
 			for _, name := range p.Events {
 				i := slices.IndexFunc(on[d.Name], func(e connect.SentEvent) bool { return e.Name == name })
@@ -126,7 +131,22 @@ func addEventsFiles(defs []parse.Definition, set *repofs.FileSet) error {
 					return fmt.Errorf("%s: internal error: %q shares the event %q, which nothing sends", d.File, d.Name, name)
 				}
 				file.Events[name] = sharedEvent{DataClassification: sharedbus.Class(d, name), eventPart: partOf(on[d.Name][i].Shape)}
+				if s := on[d.Name][i].Schema; s != "" {
+					schemaOf[name] = s
+				}
 			}
+		}
+		if len(schemaOf) > 0 {
+			bundled, defs, err := ctx.Bundled(slices.Collect(maps.Values(schemaOf)))
+			if err != nil {
+				return err
+			}
+			for name, of := range schemaOf {
+				e := file.Events[name]
+				e.Schema = bundled[of]
+				file.Events[name] = e
+			}
+			file.Defs = defs
 		}
 		if err := set.JSON(repofs.Managed("events/"+d.Name+".json"), file); err != nil {
 			return err
@@ -150,7 +170,8 @@ doesn't look again at a subscriber that is there, so to take leave away from som
 
 - A ` + "`*`" + ` in a path or a name stands for any characters, also for a ` + "`/`" + `. A path is also for the paths under it.
 - The files ` + "`events/<bus>.json`" + ` beside this one have the name, the fields and the data classification of each of these events, for the
-  people who write the other project.
+  people who write the other project. An event that has a schema has it there too, as JSON Schema 2020-12. Every ` + "`$ref`" + ` in
+  one leads to ` + "`$defs`" + ` at the top of the same file.
 - A project that renames an event or a field breaks those who listen, and no alarm here tells. Look at the changes of that
   file in each pull request.
 

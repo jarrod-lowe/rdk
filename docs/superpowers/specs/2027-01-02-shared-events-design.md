@@ -310,8 +310,9 @@ AWS's documentation, read on 2 January 2027: [permissions](https://docs.aws.amaz
 | Design | Built |
 | --- | --- |
 | Events that a table sends | A step function's too, as both send to a bus (DD-80) |
-| The events file has each event's schema | Not yet. It has the names of the fields, and its form has room for schemas (below). They were merged into rdk while this was being built |
-| A schema with a stricter field is an error | Not yet: rdk refuses classifications in schemas until part 4 of B50 |
+| The events file has each event's schema | It does, if the event names one. It always has the names of the fields too, if rdk knows them (below) |
+| `no_schema` can require a schema | Not yet: `policy/schemas` is in part 4 of B50 |
+| A schema with a stricter field is an error, and the events file has the fields' classifications | Not yet: rdk refuses classifications in schemas until part 4 of B50 |
 | Nothing about administrators | Those of IAM Identity Center are let through (below) |
 | A check of an entry that is the same in every environment | The same. An entry also counts if only one of its values is |
 | Nothing about the audit report | It lists entries that are the same in every environment or name no project, and the check switched off |
@@ -349,14 +350,31 @@ of the permission set in them, so those ending in `AdministratorAccess` are let 
   "events": {
     "action-requested": {
       "data_classification": "internal",
-      "fields": { "account": {}, "action": {}, "recipients": { "items": [{ "fields": { "address": {} } }] } }
+      "fields": { "account": {}, "action": {}, "recipients": { "items": [{ "fields": { "address": {} } }] } },
+      "schema": {
+        "description": "Someone asked for something to be done with an email",
+        "type": "object",
+        "required": ["account", "action"],
+        "properties": {
+          "account": { "type": "string" },
+          "action": { "type": "string" },
+          "recipients": { "type": "array", "items": { "$ref": "#/$defs/recipient" } }
+        }
+      }
     }
+  },
+  "$defs": {
+    "recipient": { "description": "Who gets it", "type": "object", "properties": { "address": { "type": "string" } } }
   }
 }
 ```
 
 - **A field is an object,** empty if it is a value or if rdk doesn't know what is in it. `fields` is what is inside an object, and `items` what is in a list. An event that a step function sends has no `fields`, as expressions make it.
-- **A schema goes beside `fields`, as `schema`,** and what several schemas share once in the file, in `$defs` at the top. Neither needs a new version.
+- **The schema is beside `fields`, as `schema`:** JSON Schema 2020-12, with the properties in the order of the schema's file. An event without one has only `fields`.
+- **What a schema refers to is in `$defs` at the top,** once, by the name of its file. Every `$ref` in the file leads there, as `#/$defs/recipient`, and to a part of a schema's file as `#/$defs/recipient/$defs/line`.
+- **An event's own schema is there too if something refers to it, or to a part of it, or if two events name it.** Then `schema` is only a `$ref`. Otherwise the file doesn't have the schema's name, and the listener can name its type after the event.
+- **A schema that no shared event reaches stays out.**
+- **To read it, each schema is made a file again,** with `#/$defs/recipient` as `recipient.json`, and `#/$defs/recipient/$defs/line` in that file as `#/$defs/line`. Then `openapi.ReadSchemas` finds what was there before, which a test shows.
 
 ### Where it is
 
@@ -366,6 +384,7 @@ of the permission set in them, so those ending in `AdministratorAccess` are let 
 | The policy, and the checks that need all definitions | `internal/sharedbus` |
 | The files of the two modules that only a project with a shared bus has | `sharing` in `internal/kind/eventbus` and `internal/kind/encryptionkey` |
 | The events file, and the README's part | `internal/generate/sharedbuses.go` |
+| The schemas for the events file | `internal/openapi/defs.go`, which copies with `bundle.go` |
 | Levels of a kind's findings | `internal/settings/findings.go` |
 
 ### For the live test

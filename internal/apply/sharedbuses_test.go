@@ -173,3 +173,54 @@ func TestTheFileOfSharedEvents(t *testing.T) {
 		t.Errorf("the bus still has a policy: %v", call)
 	}
 }
+
+// The schema of each shared event goes with it, and what several refer to is there once. What the unshared event has stays here.
+func TestTheSchemasOfSharedEvents(t *testing.T) {
+	const entry = "  - { events: [joined, moved, plain], granted_to_roles: [" + ourApp + "] }\n"
+	object := func(description, properties string) string {
+		return "description: " + description + "\ntype: object\nproperties: " + properties + "\n"
+	}
+	files := newsFiles(entry, map[string]string{
+		"go.mod":               "module example.com/demo\n\ngo 1.25.0\n",
+		"schemas/joined.yaml":  object("Someone joined", "{ type: { const: joined }, id: { type: string }, home: { $ref: home.yaml } }") + "required: [type, id]\n",
+		"schemas/moved.yaml":   object("Someone moved", "{ to: { $ref: home.yaml } }"),
+		"schemas/home.yaml":    object("Where someone lives", "{ city: { type: string } }"),
+		"schemas/left.yaml":    object("Someone left", "{ id: { type: string }, why: { $ref: reasons.yaml } }"),
+		"schemas/reasons.yaml": "description: Why people leave\ntype: string\n",
+		"rdk/people.yaml": "kind: dynamodb-table\nname: people\ndescription: d\nconnections:\n  news:\n" +
+			"    - { event: joined, schemas: [joined], on: [added], reshape: { id: \"${new.id}\", home: { city: \"${new.city}\" } } }\n" +
+			"    - { event: moved, schemas: [moved], on: [changed], reshape: { to: { city: \"${new.city}\" } } }\n" +
+			"    - { event: plain, on: [changed], reshape: { id: \"${new.id}\" } }\n" +
+			"    - { event: left, schemas: [left], on: [removed], reshape: { id: \"${old.id}\" } }\n",
+	})
+	m := repoOf(t, files)
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	type fields = map[string]any
+	var got fields
+	if err := json.Unmarshal([]byte(fileText(t, m, "rdk-managed/events/news.json")), &got); err != nil {
+		t.Fatal(err)
+	}
+	none, text, home := fields{}, fields{"type": "string"}, fields{"$ref": "#/$defs/home"}
+	want := fields{"version": 1.0, "project": "demo", "bus": "news",
+		"$defs": fields{"home": fields{"description": "Where someone lives", "type": "object", "properties": fields{"city": text}}},
+		"events": fields{
+			"joined": fields{"fields": fields{"type": none, "id": none, "home": fields{"fields": fields{"city": none}}},
+				"schema": fields{"description": "Someone joined", "type": "object", "required": []any{"type", "id"},
+					"properties": fields{"type": fields{"const": "joined"}, "id": text, "home": home}}},
+			"moved": fields{"fields": fields{"to": fields{"fields": fields{"city": none}}},
+				"schema": fields{"description": "Someone moved", "type": "object", "properties": fields{"to": home}}},
+			"plain": fields{"fields": fields{"id": none}},
+		}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v\nwant %v", got, want)
+	}
+
+	files["schemas/moved.yaml"] = object("Someone moved", "{ to: { $ref: '#/x-parts/to' } }") + "x-parts: { to: { $ref: home.yaml } }\n"
+	_, err := Run(repoOf(t, files), "v")
+	ds := diagnosticsIn(err)
+	if len(ds) != 1 || ds[0].Code != diag.CodeSchemaInvalid || ds[0].File != "schemas/moved.yaml" {
+		t.Errorf("a part in no place for a schema: %v", err)
+	}
+}

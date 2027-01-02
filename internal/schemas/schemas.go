@@ -4,6 +4,7 @@
 package schemas
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -168,6 +169,25 @@ func (s Set) GoFiles() map[string][]byte { return s.files }
 
 // Raw is the files of the schemas, as they are written, by their paths.
 func (s Set) Raw() map[string][]byte { return s.raw }
+
+// Bundled is schemas for a JSON file that other projects read, by their names: each of uses, which has a name once for each use,
+// and what goes in $defs at the top of that file, where every $ref leads.
+func (s Set) Bundled(uses []string) (used, defs map[string]json.RawMessage, err error) {
+	var files []openapi.SchemaFile
+	for _, file := range slices.Sorted(maps.Keys(s.raw)) {
+		files = append(files, openapi.SchemaFile{Path: file, Raw: s.raw[file]})
+	}
+	b, err := openapi.Bundle(files, uses)
+	var problems openapi.Problems
+	if errors.As(err, &problems) {
+		var all []error
+		for _, d := range diagnostics(problems) {
+			all = append(all, diag.New(d))
+		}
+		return nil, nil, errors.Join(all...)
+	}
+	return b.Schemas, b.Defs, err
+}
 
 // CanBeNull reports whether null fits the schema as a whole.
 func (s Set) CanBeNull(name string) bool {

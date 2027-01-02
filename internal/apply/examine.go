@@ -215,7 +215,7 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 		warnings = append(warnings, w...)
 	}
 
-	gctx.Schemas, gctx.ToldApart = set.GoFiles(), set.ToldApart
+	gctx.Schemas, gctx.ToldApart, gctx.Bundled = set.GoFiles(), set.ToldApart, set.Bundled
 	return Project{Definitions: defs, Files: files, Deployments: deps, Connections: graph, Settings: given, Classes: classes,
 		Warnings: warnings, names: names, context: gctx, created: created}, nil
 }

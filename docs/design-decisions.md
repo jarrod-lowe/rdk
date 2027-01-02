@@ -4639,7 +4639,10 @@ Of `policy/audit` and the pipeline:
 - **The policy is made through the Cloud Control API** (`AWS::EventsV2::ResourcePolicy`), as the pinned provider has no resource for it.
 - **Other parts of the two modules are only there in a project that shares a bus** (`sharing` beside `module`, `kind.EventSharer`). So nothing that is generated for any other project changes but its roles.
 - **rdk publishes the bus's ARN itself,** under the bus's own name, once the policy is there. An address of that name in a `published-addresses` is refused.
-- **`events/<bus>.json` doesn't say who may listen, or where the bus is.** It has a version, and each event is an object, so a schema can be added to it without a new version.
+- **`events/<bus>.json` doesn't say who may listen, or where the bus is.** It has a version, and a new field in it needs no new one.
+- **An event's schema is in that file, complete, as JSON Schema 2020-12.** What schemas refer to is once in `$defs`, so that two events with one `address` can have one type in Go at the listener's. So is a schema that contains itself, or that two events name.
+  The schemas of events that aren't shared stay out. `openapi.Bundle` makes this, and a test reads the result back as the same schemas.
+- **A `$ref` to a part of a file that is in no place for a schema is refused** if an event is shared with it, such as `#/x-parts/line`. What that part refers to would be missing from the file.
 - **The apply role may subscribe to a bus with two tags:** its own environment in `rdk:environment`, and `rdk:shared`. The project of the bus is not in the condition, as the bus's policy decides about that. A key goes by the same tags, and works only through EventBridge.
   `RolesVersion` is 43, as 42 is kept for other work.
 - **A kind can have findings whose level a policy sets** (`schema.Kind.Findings`, `findings` in its policy). The first is `role_in_every_environment`, a warning by itself: one role that fits in every environment could mix test and production.

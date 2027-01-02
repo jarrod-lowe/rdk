@@ -148,7 +148,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		}
 	}
 
-	if err := addEventsFiles(defs, set); err != nil {
+	if err := addEventsFiles(defs, ctx, set); err != nil {
 		return nil, err
 	}
 

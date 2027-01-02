@@ -390,7 +390,8 @@ doesn't look again at a subscriber that is there, so to take leave away from som
 
 - A `*` in a path or a name stands for any characters, also for a `/`. A path is also for the paths under it.
 - The files `events/<bus>.json` beside this one have the name, the fields and the data classification of each of these events, for the
-  people who write the other project.
+  people who write the other project. An event that has a schema has it there too, as JSON Schema 2020-12. Every `$ref` in
+  one leads to `$defs` at the top of the same file.
 - A project that renames an event or a field breaks those who listen, and no alarm here tells. Look at the changes of that
   file in each pull request.
 
@@ -880,11 +881,11 @@ see what still uses it: old files of a bucket keep their key, and what is connec
 Connected from:
 
 - orders (dynamodb-table)
-  - Settings: `event: action-requested`, `filter: {"new":{"SK":[{"starts_with":"ACTION#"}]}}`, `on: ["added"]`, `reshape: {"actionId":"${new.actionId}","kind":"${new.kind}"}`
+  - Settings: `event: action-requested`, `filter: {"new":{"SK":[{"starts_with":"ACTION#"}]}}`, `on: ["added"]`, `reshape: {"actionId":"${new.actionId}","kind":"${new.kind}"}`, `schemas: ["action-requested"]`
 - orders (dynamodb-table)
-  - Settings: `event: order-placed`, `filter: {"new":{"SK":[{"starts_with":"ORDER#"}]}}`, `on: ["added"]`, `reshape: {"delivery":{"city":"${new.delivery.city}","country":"${new.delivery.country}"},"lines":[{"count":1,"sku":"${new.sku}"}],"orderId":"${new.orderId}"}`
+  - Settings: `event: order-placed`, `filter: {"new":{"SK":[{"starts_with":"ORDER#"}]}}`, `on: ["added"]`, `reshape: {"delivery":{"city":"${new.delivery.city}","country":"${new.delivery.country}"},"lines":[{"count":1,"sku":"${new.sku}"}],"orderId":"${new.orderId}"}`, `schemas: ["order-placed"]`
 - orders (dynamodb-table)
-  - Settings: `event: order-paid`, `filter: {"new":{"paid":[true]}}`, `on: ["changed"]`, `reshape: {"orderId":"${new.orderId}"}`
+  - Settings: `event: order-paid`, `filter: {"new":{"paid":[true]}}`, `on: ["changed"]`, `reshape: {"orderId":"${new.orderId}"}`, `schemas: ["order-paid"]`
 
 Uses values of:
 
@@ -905,8 +906,8 @@ Values used by:
 Connects to:
 
 - events (event-bus)
-  - Settings: `event: action-requested`, `filter: {"new":{"SK":[{"starts_with":"ACTION#"}]}}`, `on: ["added"]`, `reshape: {"actionId":"${new.actionId}","kind":"${new.kind}"}`
+  - Settings: `event: action-requested`, `filter: {"new":{"SK":[{"starts_with":"ACTION#"}]}}`, `on: ["added"]`, `reshape: {"actionId":"${new.actionId}","kind":"${new.kind}"}`, `schemas: ["action-requested"]`
 - events (event-bus)
-  - Settings: `event: order-placed`, `filter: {"new":{"SK":[{"starts_with":"ORDER#"}]}}`, `on: ["added"]`, `reshape: {"delivery":{"city":"${new.delivery.city}","country":"${new.delivery.country}"},"lines":[{"count":1,"sku":"${new.sku}"}],"orderId":"${new.orderId}"}`
+  - Settings: `event: order-placed`, `filter: {"new":{"SK":[{"starts_with":"ORDER#"}]}}`, `on: ["added"]`, `reshape: {"delivery":{"city":"${new.delivery.city}","country":"${new.delivery.country}"},"lines":[{"count":1,"sku":"${new.sku}"}],"orderId":"${new.orderId}"}`, `schemas: ["order-placed"]`
 - events (event-bus)
-  - Settings: `event: order-paid`, `filter: {"new":{"paid":[true]}}`, `on: ["changed"]`, `reshape: {"orderId":"${new.orderId}"}`
+  - Settings: `event: order-paid`, `filter: {"new":{"paid":[true]}}`, `on: ["changed"]`, `reshape: {"orderId":"${new.orderId}"}`, `schemas: ["order-paid"]`

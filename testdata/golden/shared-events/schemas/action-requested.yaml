@@ -1,0 +1,7 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: Someone asked for something to be done with an order
+type: object
+required: [actionId, kind]
+properties:
+  actionId: { $ref: identifier.yaml }
+  kind: { type: string }

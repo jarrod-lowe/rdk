@@ -8,6 +8,22 @@
       "fields": {
         "actionId": {},
         "kind": {}
+      },
+      "schema": {
+        "description": "Someone asked for something to be done with an order",
+        "type": "object",
+        "required": [
+          "actionId",
+          "kind"
+        ],
+        "properties": {
+          "actionId": {
+            "$ref": "#/$defs/identifier"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
       }
     },
     "order-placed": {
@@ -30,7 +46,62 @@
           ]
         },
         "orderId": {}
+      },
+      "schema": {
+        "description": "A customer placed an order",
+        "type": "object",
+        "required": [
+          "orderId"
+        ],
+        "properties": {
+          "orderId": {
+            "$ref": "#/$defs/identifier"
+          },
+          "delivery": {
+            "$ref": "#/$defs/address"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "sku",
+                "count"
+              ],
+              "properties": {
+                "sku": {
+                  "$ref": "#/$defs/identifier"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
       }
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Where an order goes, without the name or the street",
+      "type": "object",
+      "required": [
+        "country"
+      ],
+      "properties": {
+        "country": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        }
+      }
+    },
+    "identifier": {
+      "description": "An ID that core gave something",
+      "type": "string",
+      "maxLength": 64
     }
   }
 }
