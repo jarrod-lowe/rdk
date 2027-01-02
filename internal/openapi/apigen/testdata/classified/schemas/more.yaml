@@ -1,0 +1,21 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: What the full example in the design does not have
+type: object
+required: [list, plain]
+properties:
+  list: { $ref: names.yaml }
+  plain: { type: string } # of none, as is the whole
+  gone: { type: [string, 'null'], x-rdk-data-classification: internal } # optional, and can be null
+  by-name:
+    type: object
+    additionalProperties: { $ref: address.yaml }
+  inner: # of none, with a field of one
+    type: object
+    properties:
+      secret: { type: string, x-rdk-data-classification: protected }
+  lower: { $ref: names.yaml, x-rdk-data-classification: protected }
+  all:
+    allOf:
+      - $ref: address.yaml
+      - type: object
+        properties: { planet: { type: string } }

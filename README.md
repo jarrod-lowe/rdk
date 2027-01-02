@@ -2670,7 +2670,7 @@ properties:
 On a connection it is always a list. A schedule's and a table's event have exactly one.
 
 - **What sends has to name a schema that the queue's function takes.** Otherwise `rdk apply` names both. This also holds for an event that reaches the queue over a bus, where the queue's connection to the bus doesn't name the schema again.
-- **If only one side names a schema, nothing is compared,** and nothing warns you.
+- **If only one side names a schema, nothing is compared.** Nothing warns you, unless [a policy asks for it](#find-what-has-no-schema).
 - **What `rdk apply` can't see, it can't compare:** what the code of a function sends with AWS's own library, what Terraform of your own sends, and what comes from another project or account.
 
 `rdk apply` also compares the data that a definition itself has:
@@ -2681,6 +2681,66 @@ On a connection it is always a list. A schedule's and a table's event have exact
 | The `reshape` of a table's event | The names of the fields, the required ones, and every value that is written out |
 
 **For a value from a row, such as `${new.orderId}`, rdk knows neither its type nor whether the row has it.** So an event can still lack a required field, or have a number where the schema has a text.
+
+### Say which data is in a schema
+
+If your project [classifies its data](#classify-your-data), a schema can say which of the classifications it has, with `x-rdk-data-classification`. So can each field. Both are optional. This is `schemas/contact.yaml`:
+
+```yaml
+description: A person who wrote to us
+x-rdk-data-classification: protected
+type: object
+required: [id, address]
+properties:
+  id: { type: string, x-rdk-data-classification: internal }
+  address: { type: string }
+```
+
+In Go they are struct tags, so your code can read them:
+
+```go
+type Contact struct {
+	_       struct{} `data_classification:"protected"`
+	Id      string   `json:"id" data_classification:"internal"`
+	Address string   `json:"address" data_classification:"protected"`
+}
+```
+
+- **The field `_` has the classification of the whole.** It holds nothing, takes no room, and is not in the JSON.
+- **A field that says nothing has that of what it is in,** or of the schema that it uses, and its tag says so.
+- **Nothing in a schema can be stricter than the schema.** If the schema is `internal`, a field can't be `protected`. If only fields have a classification, the whole has none.
+- **`rdk apply` compares both with what the connection carries.** What a schema or a field has must be the same or [be able to become it](#classify-your-data). So a `protected` field can't go to an `internal` queue. This is the finding `not_allowed`.
+- **A reason on the connection doesn't excuse it.** The connection then says that the data was removed, and the schema says that it is still there. Use another schema, without those fields.
+- **The connection still says its own.** rdk doesn't work it out from the schema, and doesn't look at the data.
+- **It works in an API's document too,** in the schemas of requests and answers, and the types have the same tags. rdk takes it out of [the document that others read](#let-others-read-the-document), as it does with what a call says. The copy that the code check `openapi` reads keeps it.
+- **A schema that isn't an object,** such as a list, has no struct. The comment of its type says it, and so does the tag of each field that uses it.
+- **Write the names of the fields in your Go code,** as in `schemas.Contact{Id: id}`. `schemas.Contact{id, address}` doesn't compile in another package once the schema has a classification. `go vet` refuses it in any case.
+
+### Find what has no schema
+
+By itself, rdk says nothing where no schema is named. A policy can make that a `warning` or an `error`, for the whole project, for one kind, and for one definition, which needs a reason. The narrowest of them counts. In `our-schemas.yaml`:
+
+```yaml
+kind: policy/schemas
+name: our-schemas
+description: Every message has a schema
+findings:
+  no_schema: error
+findings_by_kind:
+  stepfunction: { no_schema: warning }
+exceptions:
+  - resource: importer
+    finding: no_schema
+    level: ignore
+    reason: Another system decides what its files look like
+```
+
+- **It is about every place in [the table](#say-where-a-schema-is-used) but an API's document.** Each side of a connection counts by itself, in the definition where the schema would be. If the other side names one, `rdk apply` says which.
+- **A type of AWS's doesn't count,** such as `input: { aws: S3Event }`.
+- **rdk can't name what it doesn't see,** such as what a step sends to a queue or a bus.
+- **An exception that isn't needed any more is an error,** so none is left behind.
+- **[Shared policies](#share-policies-between-repositories) can have these levels too,** but no exceptions. For the same scope, your own comes before a shared one.
+- **The generated README, `rdk explain our-schemas` and `rdk audit` show what holds.** The audit lists each level and exception that is less strict than the rest of the project, or than a shared policy.
 
 ### Use its type in Go
 
@@ -3960,6 +4020,8 @@ paths:
       security: [{ anyone: [] }]
 ```
 
+**A schema, and each of its fields, can say it too,** in [`schemas/`](#say-which-data-is-in-a-schema) and in an API's document. rdk then compares them with what the connection or the call carries.
+
 **What everyone gets has to have `may_be_public: true`.** That is the classification of a `cdn`, and of what goes along a call with
 `x-rdk-auth: open`: what the call says, or else both the API's and the function's. Otherwise it is an error, `open_to_everyone`.
 
@@ -4520,7 +4582,7 @@ Accepted findings
 ```
 
 - **What is in the list:** protection that is turned off, tables without backups, keys that never rotate, alarms that send nothing, test logins
-  in production, API calls that need no login, permissions that you wrote yourself, exceptions and lowered levels of your data classifications, packages that are
+  in production, API calls that need no login, permissions that you wrote yourself, exceptions and lowered levels of your data classifications and of [`policy/schemas`](#find-what-has-no-schema), packages that are
   used before they are 7 days old, findings that you accept, your own settings files and comments that switch off a rule of a
   check, and production without reviewers.
 - **A bypass is not always wrong.** The list has the reason, where there is one.

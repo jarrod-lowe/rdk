@@ -276,7 +276,19 @@ func (Kind) SchemasNamed(attrs map[string]any) []schema.SchemaUse {
 	var out []schema.SchemaUse
 	for _, field := range []string{"input", "output"} {
 		if ref, _ := attrs[field].(schema.TypeRef); ref.Schema != "" {
-			out = append(out, schema.SchemaUse{Name: ref.Schema, Field: field})
+			out = append(out, schema.SchemaUse{Name: ref.Schema, Field: field, Back: field == "output"})
+		}
+	}
+	return out
+}
+
+// SchemasNotNamed is the input and the output that are Go types of the function's own. What calls the function from elsewhere
+// in the project gives it types, and is the one to name a schema.
+func (Kind) SchemasNotNamed(attrs map[string]any) []schema.SchemaUse {
+	var out []schema.SchemaUse
+	for _, field := range []string{"input", "output"} {
+		if ref, _ := attrs[field].(schema.TypeRef); ref.Type != "" {
+			out = append(out, schema.SchemaUse{Type: ref.Type, Field: field, Back: field == "output"})
 		}
 	}
 	return out

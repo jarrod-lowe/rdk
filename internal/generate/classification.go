@@ -114,7 +114,7 @@ func classificationSection(classes classification.Table, defs []parse.Definition
 	}
 	list(&b, "What goes here is of the classification that a person gave it, and not what its sender is prepared to handle:", stated.String())
 
-	var levels, exceptions, replaced strings.Builder
+	var levels, exceptions strings.Builder
 	for _, l := range classes.Levels() {
 		what := codeSpan(l.Finding.Name) + " " + levelText(l.Level)
 		switch {
@@ -131,7 +131,15 @@ func classificationSection(classes classification.Table, defs []parse.Definition
 		}
 	}
 	list(&b, "This project is less strict here than rdk is by itself:", levels.String())
-	for _, r := range classes.Replaced() {
+	list(&b, "These shared levels do not hold here, as a policy in `rdk/` sets another:", replacedLevels(classes.Replaced()))
+	list(&b, "Exceptions, each for one definition:", exceptions.String())
+	return b.String()
+}
+
+// replacedLevels is a line for each shared level that the project's own policies replace.
+func replacedLevels(all []classification.Replaced) string {
+	var replaced strings.Builder
+	for _, r := range all {
 		about := "in the whole project"
 		if r.Own.Kind != "" {
 			about = "for " + r.Own.Kind
@@ -139,9 +147,7 @@ func classificationSection(classes classification.Table, defs []parse.Definition
 		replaced.WriteString(fmt.Sprintf("- %s %s: %s from %s, in place of %s from %s\n", codeSpan(r.Own.Finding.Name), about,
 			codeSpan(r.Own.Level), codeSpan(r.Own.Shared.Path("rdk", r.Own.File)), codeSpan(r.Shared.Level), codeSpan(r.Shared.Shared.Path("rdk", r.Shared.File))))
 	}
-	list(&b, "These shared levels do not hold here, as a policy in `rdk/` sets another:", replaced.String())
-	list(&b, "Exceptions, each for one definition:", exceptions.String())
-	return b.String()
+	return replaced.String()
 }
 
 const regionLimitText = `
@@ -282,4 +288,38 @@ func list(b *strings.Builder, title, items string) {
 	if items != "" {
 		b.WriteString("\n" + title + "\n\n" + items)
 	}
+}
+
+const schemaRulesText = `
+## Places without a schema
+
+A connection that carries messages can name their schemas, and so can a channel of live updates, a step of a step
+function, and the ` + "`input` and `output`" + ` of a function. The policies of the kind ` + "`" + policy.Schemas + "`" + ` say how bad it is to name
+none, which ` + "`rdk apply`" + ` then reports. By itself, rdk says nothing. A schema says what a message should look like, and
+nothing checks the messages themselves.
+`
+
+// schemaRulesSection says how strict the project is about what names no schema (DD-89). It is empty for a project whose
+// policies say nothing of it.
+func schemaRulesSection(rules classification.SchemaRules) string {
+	if len(rules.Levels()) == 0 {
+		return ""
+	}
+	var b, levels, exceptions strings.Builder
+	b.WriteString(schemaRulesText)
+	for _, l := range rules.Levels() {
+		is := levelText(l.Level) + sharedFrom(l.Shared, l.File)
+		switch {
+		case l.Resource != "":
+			exceptions.WriteString(fmt.Sprintf("- %s, %s. Reason: %s\n", codeSpan(l.Resource), codeSpan(l.Finding.Name)+" "+is, escapeNewlines(escapeMarkdown(l.Reason))))
+		case l.Kind != "":
+			levels.WriteString(fmt.Sprintf("- For %s, %s %s\n", l.Kind, codeSpan(l.Finding.Name), is))
+		default:
+			levels.WriteString(fmt.Sprintf("- In the whole project, %s %s\n", codeSpan(l.Finding.Name), is))
+		}
+	}
+	list(&b, "What holds here:", levels.String())
+	list(&b, "These shared levels do not hold here, as a policy in `rdk/` sets another:", replacedLevels(rules.Replaced()))
+	list(&b, "Exceptions, each for one definition:", exceptions.String())
+	return b.String()
 }

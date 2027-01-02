@@ -478,7 +478,7 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 	}
 	for _, p := range c.Parameters {
 		field := g.fieldName(p.At, p.Name)
-		fields.add(p.At, field, field+" "+g.fieldType(p.Schema, p.Required, c.GoName+field), p.Description)
+		fields.add(p.At, field, g.alsoTagged(field+" "+g.fieldType(p.Schema, p.Required, c.GoName+field), p.Schema), p.Description)
 		checked.add(field, p.Schema, p.Required)
 		route.addf("{Name: %q, In: %q, Field: %q},\n", p.Name, p.In, field)
 	}
@@ -496,7 +496,7 @@ func (g *generator) request(c openapi.Call, code, route *source) {
 			if !b.Required && g.defaultOf(b.Schema) != "" {
 				g.problem(b.At, "a body that can be left out cannot have a default", "add required: true, or remove the default")
 			}
-			fields.add(b.At, "Body", "Body "+g.bodyType(b.Schema, b.Required, c.GoName+"Body"), b.Description)
+			fields.add(b.At, "Body", g.alsoTagged("Body "+g.bodyType(b.Schema, b.Required, c.GoName+"Body"), b.Schema), b.Description)
 			checked.add("Body", b.Schema, b.Required)
 			limit := ""
 			if n := g.maxBytes(b.Schema); n > 0 {
@@ -586,7 +586,7 @@ func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *so
 	}
 	for _, h := range r.Headers {
 		field := g.fieldName(h.At, h.Name)
-		fields.add(h.At, field, field+" "+g.bodyType(h.Schema, h.Required, name+field), h.Description)
+		fields.add(h.At, field, g.alsoTagged(field+" "+g.bodyType(h.Schema, h.Required, name+field), h.Schema), h.Description)
 		checked.add(field, h.Schema, h.Required)
 		value.addf("{Name: %q, Field: %q, Value: r.%s},\n", h.Name, field, field)
 	}
@@ -597,7 +597,7 @@ func (g *generator) reply(c openapi.Call, r openapi.Reply, name string, code *so
 		fields.add(b.At, "Body", "Body []byte", "Body is of the type "+b.ContentType+".")
 		value.addf("ContentType: %q, Bytes: r.Body,\n", b.ContentType)
 	} else if b != nil {
-		fields.add(b.At, "Body", "Body "+g.bodyType(b.Schema, true, name+"Body"), b.Description)
+		fields.add(b.At, "Body", g.alsoTagged("Body "+g.bodyType(b.Schema, true, name+"Body"), b.Schema), b.Description)
 		checked.add("Body", b.Schema, true)
 		value.addf("ContentType: %q, Body: r.Body,\n", b.ContentType)
 	}

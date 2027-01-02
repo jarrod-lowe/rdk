@@ -140,9 +140,9 @@ func providerMirror(t *testing.T, tf string) string {
 var slowTests = map[int][]string{
 	1: {"TestGoldenProjectsPassTheirChecks", "TestAFunctionGetsItsVariablesInOneApply", "TestANameAndThePlanOfACDNChangeTogether", "TestAnAPIOfAnotherProject", "TestASecretThroughItsChanges", "TestACDNWithoutItsFreePlanStaysClosed"},
 	2: {"TestTerraformValidate", "TestALoginNameComesAndGoes"},
-	3: {"TestAStoppedQueueStaysStopped", "TestAUserPoolThroughItsChanges", "TestScheduledTestsThroughTheirChanges", "TestAddressesFromOneProjectToAnother", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestTheLastDefinitionCanBeRemoved"},
+	3: {"TestAStoppedQueueStaysStopped", "TestAUserPoolThroughItsChanges", "TestScheduledTestsThroughTheirChanges", "TestAddressesFromOneProjectToAnother", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestTheLastDefinitionCanBeRemoved", "TestANameForACDNComesAndGoes"},
 	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
-	5: {"TestOtherGoldenProjectsPassTheirChecks", "TestANameForACDNComesAndGoes", "TestANewNameForAUserPoolStopsInThePipeline"},
+	5: {"TestOtherGoldenProjectsPassTheirChecks", "TestANewNameForAUserPoolStopsInThePipeline"},
 	6: {"TestAValueThatMovesToAPolicyHasNothingToChange", "TestACDNThroughItsChanges", "TestOpenCallsComeAndGo", "TestAScheduleThroughItsChanges", "TestTheDashboardCheckOnRealPlans"},
 	7: {"TestMoreGoldenProjectsPassTheirChecks", "TestADashboardThroughItsProjectsChanges"},
 }

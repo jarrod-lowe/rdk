@@ -4567,7 +4567,7 @@ Of `policy/audit` and the pipeline:
 ## DD-89 — Schemas are files in one directory, and connections name them
 
 **Decision (the user's, 2027-01-02).** A project can keep a schema for each thing that it sends in `schemas/`, and a connection names it. The design, with all five parts, is
-`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 to 3 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, using them in an API's document, and the send function for queues. The others are in the backlog (B50).
+`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 to 4 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, using them in an API's document, the send function for queues, their data classification, and the policy for what names none. Part 5 is in the backlog (B50).
 
 **Why.** Each side of a connection described the data by itself: in a Go type, in a schedule's `message`, in a table's `reshape`. When they differed, nobody knew until a message failed.
 
@@ -4579,7 +4579,7 @@ Of `policy/audit` and the pipeline:
 - **The package uses nothing but Go's standard library.** An optional field that can be `null` needs a type of its own, so the package has a copy of the API runtime's `Optional`, only if a schema needs it. Sharing one would
   make code that has no API import an API's runtime, or would move a type that projects use. `Optional`, `Some` and `Null` are never the names of a schema, so that a later change to one doesn't rename another.
 - **`schemas` on a connection is always a list,** and one that has a single form takes one. The places that aren't a connection name one `schema`.
-- **Two sides are compared only if both name a schema.** A `type` can't be compared with one. Finding the side that lacks it is for the policy of part 4.
+- **Two sides are compared only if both name a schema.** A `type` can't be compared with one. Finding the side that lacks it is for `policy/schemas`.
 - **Several schemas on a queue are told apart by a required field with another `const` in each,** which rdk finds: a text, a whole number, or true or false. Each has a method, named for the queue and the schema. With one schema, the name is the queue's only, as before.
 - **rdk fills in required fixed values before the kinds see the definitions** (`withSchemas` in `internal/apply`). So a queue's filter can test them, and the relay and the scheduler send them as if someone had written them.
 - **In a `reshape`, a reference to the row passes for any type.** What is written out is compared whole. A field that the schema doesn't name is an error, also where the schema would let more fields in: there it is most likely a slip.
@@ -4612,6 +4612,27 @@ Of `policy/audit` and the pipeline:
 - **`U+FFFE` and `U+FFFF` are written as escapes.** JSON allows both as they are, and SQS refuses them.
 - **Not there:** several messages in one call, message attributes, and a wait for one message. Nobody needs them yet.
 
+**The classification of a schema and its fields** (part 4, `internal/openapi/classified.go`, `internal/openapi/apigen/classified.go` and `internal/classification/schemas.go`):
+
+- **It is the system of DD-78, with the same key, names and findings.** What contradicts is `not_allowed`, at the level that holds for the connection. Inside a schema there is no kind or resource, so there the level of the whole project counts.
+- **Each place where something is stated is compared by itself,** and not only the strictest, as of two classifications neither may be able to become the other. The error names the schema's own file and line.
+- **A reason doesn't excuse a schema.** So the keys for a reason and for what was lowered are refused in one.
+- **What nothing states stays open.** An object that says nothing, and is in nothing that does, has no `_` field, and nothing is compared with it. A list or a map that says nothing has what its items have.
+- **In an `allOf`, each part's classification holds for its own fields.** The whole has one only if it is stated beside the `allOf`. In one choice of a `oneOf` or an `anyOf` it is refused, as Go has one field for all of the choices.
+- **In Go it is a tag,** and `_ struct{}` at the start of a struct carries that of the whole. JSON, `New`, `==`, map keys and `go vet` are as before, and it takes no memory. One thing differs: a literal without field names no longer compiles in another package, which
+  `go vet` refuses anyway. An exported name for that field would be in the JSON and in each project's own names.
+- **A type that is no struct has it in its comment,** and each field that uses it has the tag.
+- **The struct of a call's request or answer has tags on its fields only.** What the call itself says (`x-rdk-data-classification` of DD-78) is about the call, and stays out of the type.
+- **The published document doesn't have it, and the code check's copy does,** as with a call's own key. It is a statement of this project, by names that mean nothing to others.
+
+**The policy for what names no schema** (part 4, `internal/kind/policy/schemas.go` and `internal/classification/rules.go`):
+
+- **`policy/schemas` has the form and the rules of the levels in DD-78:** `findings`, `findings_by_kind`, `exceptions` with a reason, the narrowest wins, the project's own comes before a shared one, and an exception that does nothing is an error. The code is shared.
+- **`no_schema` is `ignore` by itself,** so nothing changes for a project that exists.
+- **It is judged for the definition where the schema would be written.** Each side of a connection counts by itself, and the message says what the other side names. An exception for a queue is so not one for all that send to it.
+- **Passed over are** a type of AWS's, a connection to what can't name a schema, an API's document, and what a step sends to a queue or a bus.
+- **The audit counts what is less strict than the rest of the project or than a shared policy.** rdk's own level is the lowest already, so nothing can be below that.
+
 **Not chosen.**
 
 - A kind of definition for a schema: editors and other tools know a plain JSON Schema file.
@@ -4623,6 +4644,7 @@ Of `policy/audit` and the pipeline:
 **Residual risk / still open.**
 
 - **Nothing checks messages.** A required field that is missing comes out empty in Go. The README and the files that rdk makes for a handler say so.
+- **A classification in a schema is what somebody wrote.** Nothing looks at the data (B49), and a field that says nothing, in a schema that says nothing, is no finding.
 - **rdk believes what a function or Terraform says that it sends.** A function still has the queue's address, and with AWS's own library it can send anything.
 - **AWS doesn't hold what a function with limits sends to one caller.** The README says so.
 - **A required list that is left `nil` is sent as `null`,** as in an API's answers today. `New` doesn't fill it in.
