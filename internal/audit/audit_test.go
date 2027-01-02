@@ -447,7 +447,7 @@ func TestEveryBypassOfAFieldHasAGroup(t *testing.T) {
 			look(f)
 		}
 	}
-	for _, f := range append(schema.DataStatementFields(), policy.SendField(), policy.PlaceField()) {
+	for _, f := range slices.Concat(schema.DataStatementFields(), policy.AuditFields(), []schema.Field{policy.SendField(), policy.PlaceField(), policy.AuditPlaceField()}) {
 		look(f)
 	}
 }
@@ -543,5 +543,31 @@ func TestBypassesOfSharedLevelsForSchemas(t *testing.T) {
 	files["rdk/ours.yaml"] = own
 	if got, want := lowered(), []string{"rdk/ours.yaml findings.no_schema ignore: no_schema, which is otherwise error"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The audit can be made to say less, too (DD-88).
+func TestBypassesOfTheAuditItself(t *testing.T) {
+	r := report(t, project(t, "audit-policy"))
+	if len(r.Bypasses) != 1 || r.Bypasses[0].Type != auditElsewhere || r.Bypasses[0].File != "rdk/audit.yaml" || r.Bypasses[0].Value != "https://audit.dev.example.com/rdk" || !slices.Equal(r.Bypasses[0].Environments, []string{"dev"}) {
+		t.Errorf("%+v", r.Bypasses)
+	}
+	for i, want := range []Audited{{"https://audit.dev.example.com/rdk", 30, "continue"}, {"https://audit.example.com/rdk", 300, "stop"}} {
+		if got := r.Environments[0].Environments[i].Audit; got == nil || *got != want {
+			t.Errorf("%+v, want %+v", got, want)
+		}
+	}
+	if s := setting(t, definition(t, r, "rdk/audit.yaml"), "wait_seconds", "dev"); s.Value != 30 || s.Default != 120 || !s.Differs {
+		t.Errorf("%+v", s)
+	}
+
+	const policy = "kind: policy/audit\nname: audit\ndescription: d\nwhen_unanswered: { default: continue }\n"
+	const place = "places: { us: { address: { default: \"https://audit.example.com\" } } }\ndefaults: { place: { default: us } }\n"
+	r = report(t, with(map[string]string{"rdk/audit.yaml": policy + place}))
+	if len(r.Bypasses) != 1 || r.Bypasses[0].Type != "audit-unanswered-continues" || r.Bypasses[0].File != "rdk/audit.yaml" || !slices.Equal(r.Bypasses[0].Environments, []string{"prod"}) {
+		t.Errorf("%+v", r.Bypasses)
+	}
+	if r = report(t, with(map[string]string{"rdk/audit.yaml": policy})); len(r.Bypasses) != 0 || r.Environments[0].Environments[0].Audit != nil {
+		t.Errorf("nobody is asked, and there is %+v", r.Bypasses)
 	}
 }

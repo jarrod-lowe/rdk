@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
+	"math/big"
 	pathpkg "path"
 	"regexp"
 	"slices"
@@ -432,7 +434,7 @@ func (c *copier) as30(from, n *node) *node {
 			continue
 		}
 		n.remove(exclusive)
-		if given := n.get(limit); given != nil && (exclusive == "exclusiveMinimum") == (number(given) > number(v)) && number(given) != number(v) {
+		if given := n.get(limit); given != nil && compared(given, v) == map[string]int{"minimum": 1, "maximum": -1}[limit] {
 			continue // the other one is the narrower
 		}
 		set(n, limit, v)
@@ -493,9 +495,20 @@ func (c *copier) choice30(from, n *node, key string, list *node, null func()) {
 	null()
 }
 
-func number(n *node) float64 {
-	f, _ := json.Number(n.text).Float64()
-	return f
+// compared is -1, 0 or 1, as the first number is less than the second, the same or more. Two whole numbers can be different and
+// the same float64, so those are compared as they are written. A number that a float64 has no place for is not, as it could
+// take all memory.
+func compared(a, b *node) int {
+	x, _ := json.Number(a.text).Float64()
+	y, _ := json.Number(b.text).Float64()
+	if x == y && x != 0 && !math.IsInf(x, 0) {
+		exactX, okX := new(big.Rat).SetString(a.text)
+		exactY, okY := new(big.Rat).SetString(b.text)
+		if okX && okY {
+			return exactX.Cmp(exactY)
+		}
+	}
+	return cmp.Compare(x, y)
 }
 
 // sharedFile is a schema's own file, for a document that can name it.
@@ -529,8 +542,10 @@ type Lint struct {
 }
 
 func (r *reader) lint(raw []byte) *Lint {
-	var places bytes.Buffer
-	sum := func(raw []byte, file string) { fmt.Fprintf(&places, "sha256 %x %s\n", sha256.Sum256(raw), file) }
+	var places []byte
+	sum := func(raw []byte, file string) {
+		places = fmt.Appendf(places, "sha256 %x %s\n", sha256.Sum256(raw), file)
+	}
 	sum(raw, r.file)
 	for _, file := range r.sharedFiles {
 		sum(r.shared[file].raw, file)
@@ -538,7 +553,7 @@ func (r *reader) lint(raw []byte) *Lint {
 	var text bytes.Buffer
 	line := func(n *node, indent int, s string) {
 		from := n.source()
-		fmt.Fprintf(&places, "%s:%d\n", cmp.Or(from.top().file, r.file), max(from.line, 1))
+		places = fmt.Appendf(places, "%s:%d\n", cmp.Or(from.top().file, r.file), max(from.line, 1))
 		text.WriteString(strings.Repeat("  ", indent) + s + "\n")
 	}
 	var write func(n *node, indent int, before, after string)
@@ -565,7 +580,7 @@ func (r *reader) lint(raw []byte) *Lint {
 		line(n, indent, end+after)
 	}
 	write(r.root, 0, "", "")
-	return &Lint{text.Bytes(), places.Bytes()}
+	return &Lint{text.Bytes(), places}
 }
 
 // plainJSON is a value in JSON, with < and > as they are.

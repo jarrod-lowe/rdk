@@ -365,6 +365,7 @@ func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 		}
 	}
 	accepted[policy.Alarms] = true             // about the alarms of every kind
+	accepted[policy.Audit] = true              // about the pipeline of the project
 	accepted[policy.DataClassification] = true // about the data of every kind
 	accepted[policy.PullRequest] = true        // about the pipeline
 	accepted[policy.Schemas] = true            // about the connections of every kind

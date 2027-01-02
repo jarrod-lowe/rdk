@@ -1,0 +1,9 @@
+kind: policy/audit
+name: audit
+description: Our development environment asks a receiver that we are trying out
+places:
+  trial:
+    address: { default: "https://audit.dev.example.com/rdk" }
+defaults:
+  place: { dev: trial }
+wait_seconds: { dev: 30 }

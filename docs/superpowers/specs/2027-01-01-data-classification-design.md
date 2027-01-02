@@ -211,7 +211,7 @@ exceptions:
   can then be strict about one kind, and nobody undoes that without naming it. This differs from defaults (DD-79), where `{ default: 7 }` in the project replaces a shared
   `{ prod: 365 }`.
 - **Two sources that set a level for the same scope are an error,** unless the project's own policy sets it.
-- **The generated README lists each level that was loosened,** also by a source, and each shared one that the project replaced. The audit report (B48) can
+- **The generated README lists each level that was loosened,** also by a source, and each shared one that the project replaced. The audit report (DD-88) can
   use the same lists.
 - **Mistakes in the classifications themselves are always errors,** such as an unknown name, a circle or a missing reason.
 
