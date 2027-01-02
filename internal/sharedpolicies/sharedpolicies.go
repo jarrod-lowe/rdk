@@ -195,7 +195,7 @@ func Parse(from parse.Source, dir string, files map[string][]byte) ([]parse.Defi
 	if len(ds) > 0 {
 		return nil, ds
 	}
-	ds = append(settings.CheckShared(out), classification.CheckShared(out)...)
+	ds = slices.Concat(settings.CheckShared(out), classification.CheckShared(out), classification.CheckSharedSchemaRules(out))
 	for i := range ds {
 		ds[i].Summary, ds[i].Hint = quoted(ds[i].Summary), quoted(ds[i].Hint)
 	}

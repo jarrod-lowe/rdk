@@ -1,0 +1,6 @@
+# A list has no struct in Go, so the comment of its type says what it is.
+$schema: https://json-schema.org/draft/2020-12/schema
+description: The names of some tags
+x-rdk-data-classification: internal
+type: array
+items: { type: string }

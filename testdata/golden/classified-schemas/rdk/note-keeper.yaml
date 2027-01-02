@@ -1,0 +1,7 @@
+# Only a module of the user's own calls it, so it says itself what it takes and returns.
+kind: lambda
+name: note-keeper
+description: Keeps what another system says of a customer
+data_classification: protected
+input: { schema: note }
+output: { type: Kept }

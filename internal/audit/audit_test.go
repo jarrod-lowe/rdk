@@ -14,8 +14,10 @@ import (
 	"testing"
 
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/schema"
+	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
 )
 
 // with is a small project with two environments, and more files.
@@ -228,6 +230,7 @@ func TestBypassesOfGoldenProjects(t *testing.T) {
 		"stepfunction-extra": {ownPermissions},
 		"data-classification": {policy.FindingLowered + "  rdk/our-levels.yaml <null>", policy.FindingException + " scratch rdk/our-levels.yaml Only made-up", schema.ClassificationLowered + " core api/openapi.yaml Only the IDs",
 			schema.ClassificationLowered + " count rdk/count.yaml Only the numbers are logged"},
+		"classified-schemas": {policy.NoSchemaAccepted + " returns rdk/our-schemas.yaml The warehouse replaces it", policy.NoSchemaLowered + "  rdk/our-schemas.yaml <null>", schema.ClassificationLowered + " warehouse"},
 	} {
 		var got []string
 		for _, x := range report(t, project(t, name)).Bypasses {
@@ -549,6 +552,33 @@ What rdk can't see
 	}
 	if got := (Report{}).Text(); got != "Nothing that rdk can see is less safe than its own defaults." {
 		t.Errorf("without bypasses: %q", got)
+	}
+}
+
+// A shared policy/schemas that loosens one kind, and the project's own that loosens the whole, each with its file.
+func TestBypassesOfSharedLevelsForSchemas(t *testing.T) {
+	const (
+		rules  = "kind: external-policies\nname: house-rules\ndescription: d\nrepository: https://github.com/acme/rules\nversion: v1.2.0\n"
+		shared = "kind: policy/schemas\nname: levels\ndescription: d\nfindings: { no_schema: error }\nfindings_by_kind: { queue: { no_schema: warning } }\n"
+		own    = "kind: policy/schemas\nname: ours\ndescription: d\nfindings: { no_schema: ignore }\n"
+	)
+	files := map[string]string{"rdk/config.yaml": "kind: config\nname: demo\n", "rdk/house-rules.yaml": rules, "rdk-fetched/house-rules/levels.yaml": shared,
+		"rdk-fetched/house-rules/record.json": string(sharedpolicies.NewRecord(externalpolicies.Source{URL: "https://github.com/acme/rules", Version: "v1.2.0"}, "c", map[string][]byte{"levels.yaml": []byte(shared)}).Bytes())}
+	lowered := func() []string {
+		var got []string
+		for _, b := range report(t, files).Bypasses {
+			if b.Type == policy.NoSchemaLowered {
+				got = append(got, fmt.Sprint(b.File, " ", b.Setting, " ", b.Value, ": ", b.About))
+			}
+		}
+		return got
+	}
+	if got, want := lowered(), []string{"rdk-fetched/house-rules/levels.yaml findings_by_kind.queue.no_schema warning: no_schema for the kind queue, which is otherwise error"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	files["rdk/ours.yaml"] = own
+	if got, want := lowered(), []string{"rdk/ours.yaml findings.no_schema ignore: no_schema, which is otherwise error"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

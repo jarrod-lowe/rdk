@@ -92,6 +92,44 @@ func TestReadmeSaysWhichClassificationsAreShared(t *testing.T) {
 	}
 }
 
+// What a policy/schemas says of places without a schema is in the README, and nothing is without one.
+func TestReadmeSaysHowBadItIsToNameNoSchema(t *testing.T) {
+	levels := func(name string, attrs map[string]any) parse.Definition {
+		return parse.Definition{Kind: "policy/schemas", Name: name, File: name + ".yaml", Attrs: attrs}
+	}
+	section := func(defs ...parse.Definition) string {
+		t.Helper()
+		rules, ds := classification.ResolveSchemaRules(defs)
+		if len(ds) > 0 {
+			t.Fatal(ds)
+		}
+		return schemaRulesSection(rules)
+	}
+	if none := section(bucketDef("files"), levels("empty", map[string]any{})); none != "" {
+		t.Errorf("a project that says nothing of it has %q", none)
+	}
+	shared := levels("levels", map[string]any{"findings": map[string]any{"no_schema": "error"}})
+	shared.File, shared.From = "rdk-fetched/house/levels.yaml", parse.Source{Name: "house", Version: "v1.2.0"}
+	house := parse.Definition{Kind: "external-policies", Name: "house", File: "house.yaml", Attrs: map[string]any{"name": "house"}, Shared: []parse.Definition{shared}}
+	ours := levels("ours", map[string]any{"findings_by_kind": map[string]any{"queue": map[string]any{"no_schema": "warning"}},
+		"exceptions": []map[string]any{{"resource": "files", "finding": "no_schema", "level": "ignore", "reason": "See [it](https://example.com)"}}})
+	got := section(house, ours, parse.Definition{Kind: "queue", Name: "files", File: "files.yaml", Attrs: map[string]any{}})
+	for _, want := range []string{
+		"\n## Places without a schema\n",
+		"- In the whole project, `no_schema` is an error (shared, from `rdk-fetched/house/levels.yaml`)\n",
+		"- For queue, `no_schema` is only a warning\n",
+		"- `files`, `no_schema` is ignored. Reason: See \\[it\\](https://example.com)\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the README has no %q:\n%s", want, got)
+		}
+	}
+	got = section(house, levels("ours", map[string]any{"findings": map[string]any{"no_schema": "warning"}}))
+	if want := "sets another:\n\n- `no_schema` in the whole project: `warning` from `rdk/ours.yaml`, in place of `error` from `rdk-fetched/house/levels.yaml`\n"; !strings.Contains(got, want) {
+		t.Errorf("the README has no %q:\n%s", want, got)
+	}
+}
+
 // A module gets the input only if it has it, and only in a project with classifications.
 func TestTheClassificationGoesToTheModules(t *testing.T) {
 	defs := []parse.Definition{

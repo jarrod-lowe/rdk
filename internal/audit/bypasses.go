@@ -60,6 +60,7 @@ var groups = []struct {
 	{"Open to anyone", []string{openCall}},
 	{"Permissions", []string{ownPermissions}},
 	{"Data classification", []string{policy.FindingException, policy.FindingLowered, schema.ClassificationLowered}},
+	{"Schemas", []string{policy.NoSchemaAccepted, policy.NoSchemaLowered}},
 	{"Packages", []string{"new-package"}},
 	{"Accepted findings", []string{acceptedFound, acceptedSecret}},
 	{"Checks changed", []string{checkSettings}},
@@ -78,7 +79,7 @@ func groupOf(bypass string) int {
 }
 
 // elsewhere are the bypasses of fields that are found in another way, as that knows more of them.
-var elsewhere = []string{ownPermissions, policy.FindingException, policy.FindingLowered, schema.ClassificationLowered}
+var elsewhere = []string{ownPermissions, policy.FindingException, policy.FindingLowered, schema.ClassificationLowered, policy.NoSchemaAccepted, policy.NoSchemaLowered}
 
 // bypasses lists what is less safe, out of what the rest of the report has.
 func (b *builder) bypasses() {
@@ -98,6 +99,7 @@ func (b *builder) bypasses() {
 			About: about + strings.Join(p.Actions, ", ") + " on " + strings.Join(p.Resources, ", "), Reason: p.Reason})
 	}
 	b.ofClassifications()
+	b.ofSchemas()
 	for _, c := range b.report.Checks {
 		switch {
 		case c.Type == accepted && c.Check == secretScanner:
@@ -305,6 +307,22 @@ func (b *builder) ofClassifications() {
 		}
 		b.report.Bypasses = append(b.report.Bypasses, Bypass{Type: schema.ClassificationLowered, Resource: s.Definition, File: file, Line: s.Line,
 			About: about + ", lowered from " + strings.Join(s.LoweredFrom, ", "), Value: s.Class, Reason: reason(s.Reason)})
+	}
+}
+
+// ofSchemas is where less is made of a place without a schema than in the rest of the project, or than a shared policy does.
+// rdk itself makes nothing of it, so the value to compare with is that one, and not rdk's.
+func (b *builder) ofSchemas() {
+	for _, l := range b.project.SchemaRules.Lowered() {
+		x := Bypass{Type: policy.NoSchemaLowered, File: l.Shared.Path(apply.DefsDir, l.File), Setting: l.Field, About: l.Finding.Name, Value: l.Level.Level, Reason: reason(l.Reason)}
+		switch {
+		case l.Resource != "":
+			x.Type, x.Resource = policy.NoSchemaAccepted, l.Resource
+		case l.Kind != "":
+			x.About += " for the kind " + l.Kind
+		}
+		x.About += ", which is otherwise " + l.From
+		b.report.Bypasses = append(b.report.Bypasses, x)
 	}
 }
 

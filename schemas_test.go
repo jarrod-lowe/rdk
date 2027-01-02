@@ -14,8 +14,20 @@ import (
 // does what the design says.
 func TestSchemasEndToEnd(t *testing.T) {
 	t.Parallel()
+	buildAndUse(t, "schemas", usesSchemas)
+}
+
+// The classifications of schemas are in the types that the code of a project has, and change nothing of how it is used.
+func TestClassifiedSchemasEndToEnd(t *testing.T) {
+	t.Parallel()
+	buildAndUse(t, "classified-schemas", usesClassified)
+}
+
+// buildAndUse applies a golden project, and runs the checks and the tests of its code with the given test in it.
+func buildAndUse(t *testing.T, name, use string) {
+	t.Helper()
 	work := t.TempDir()
-	golden := filepath.Join("testdata", "golden", "schemas")
+	golden := filepath.Join("testdata", "golden", name)
 	copyDefinitions(t, golden, work)
 	writeFiles(t, work, map[string]string{"go.mod": "module example.com/golden\n\ngo 1.26\n"})
 	store, err := repofs.New(work)
@@ -34,7 +46,7 @@ func TestSchemasEndToEnd(t *testing.T) {
 		get = append(get, r.Path+"@"+r.Version)
 	}
 	mustGo(t, work, nil, get...)
-	writeFiles(t, work, map[string]string{"use/use_test.go": usesSchemas})
+	writeFiles(t, work, map[string]string{"use/use_test.go": use})
 	mustGo(t, work, nil, "mod", "tidy")
 	mustGo(t, work, nil, "vet", "./...")
 	mustGo(t, work, nil, "test", "-race", "./...")
@@ -218,6 +230,62 @@ func TestALiveUpdateHasItsFixedValues(t *testing.T) {
 	}
 	if want := []string{` + "`" + `{"type":"changes","threads":["t1"]}` + "`" + `}; !reflect.DeepEqual(got, want) {
 		t.Errorf("AWS got %q", got)
+	}
+}
+`
+
+const usesClassified = `package use
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+
+	"example.com/golden/rdk-managed/api/customers"
+	"example.com/golden/rdk-managed/schemas"
+)
+
+// class is what a tag says: of a field, or of the whole type with the name _.
+func class(v any, field string) string {
+	f, _ := reflect.TypeOf(v).FieldByName(field)
+	return f.Tag.Get("data_classification")
+}
+
+func TestTheClassificationsAreInTheTypes(t *testing.T) {
+	for _, tt := range []struct {
+		of    any
+		field string
+		want  string
+	}{
+		{schemas.OrderPlaced{}, "_", "protected"},
+		{schemas.OrderPlaced{}, "OrderId", "internal"},
+		{schemas.OrderPlaced{}, "Delivery", "protected"},
+		{schemas.Note{}, "_", ""},
+		{schemas.Note{}, "Text", "protected"},
+		{api.Customer{}, "_", "protected"},
+		{api.Customer{}, "Id", "internal"},
+		{api.Customer{}, "Nickname", "protected"},
+	} {
+		if got := class(tt.of, tt.field); got != tt.want {
+			t.Errorf("%T.%s is %q, want %q", tt.of, tt.field, got, tt.want)
+		}
+	}
+}
+
+func TestNothingElseChanges(t *testing.T) {
+	note, err := schemas.NewNote(schemas.Note{CustomerId: "c-1", Text: schemas.Null[string]()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ` + "`" + `{"customerId":"c-1","text":null,"tags":null}` + "`" + `; string(text) != want {
+		t.Errorf("got %s, want %s", text, want)
+	}
+	if home := (schemas.Address{Country: "NZ"}); home != (schemas.Address{Country: "NZ"}) {
+		t.Error("two that are the same are not equal")
 	}
 }
 `

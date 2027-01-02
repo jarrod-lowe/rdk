@@ -1,0 +1,5 @@
+kind: http-api
+name: core
+description: The shop's API
+data_classification: protected
+openapi: api/openapi.yaml
