@@ -1,11 +1,6 @@
 package policy
 
-import (
-	"fmt"
-
-	"github.com/jarrod-lowe/rdk/internal/diag"
-	"github.com/jarrod-lowe/rdk/internal/schema"
-)
+import "github.com/jarrod-lowe/rdk/internal/schema"
 
 // Alarms is the kind of policy that is about every alarm of the project: those that rdk makes
 // by itself, and those of the kind alarms (DD-47). When an alarm goes off is for the policies
@@ -64,7 +59,9 @@ func (AlarmsKind) Schema() schema.Kind {
 		Name:        Alarms,
 		Description: "What holds for every alarm of the project: whether it sends messages, and where to. That is for the alarms that rdk makes by itself, and for those of your own. When an alarm goes off is in the policy of what it is about, such as policy/queue.",
 		Data:        schema.HandlesNoData,
-		Validate:    func(attrs map[string]any) *schema.FieldError { return validateAlarms(attrs, item.Name, place) },
+		Validate: func(attrs map[string]any) *schema.FieldError {
+			return validateWhole(attrs, place, "{ topic: { default: on-call } }", []wholeSetting{{item.Name, "{ default: true, dev: false }"}})
+		},
 		Fields: []schema.Field{
 			{Name: "name", Type: schema.IdentifierType, Required: true,
 				Description: "Policy name, a resource name. It shares its namespace with resources and environments, and is in no name in AWS.",
@@ -86,41 +83,4 @@ func (AlarmsKind) Schema() schema.Kind {
 				Example:     "{ place: { default: on-call } }"},
 		},
 	}
-}
-
-// validateAlarms refuses a policy that says nothing, or a part of it with no value, as either is more likely
-// a mistake.
-func validateAlarms(attrs map[string]any, send string, place schema.Field) *schema.FieldError {
-	says := false
-	nothing := func(field string, values any, hint string) *schema.FieldError {
-		if m, _ := values.(map[string]any); len(m) > 0 {
-			says = true
-			return nil
-		}
-		return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
-			Summary: fmt.Sprintf("%q has no value, so it says nothing", field), Hint: hint}
-	}
-	const byType = "add one for " + Default + " or for a type of environment, for example "
-	if values, ok := attrs[send]; ok {
-		if fe := nothing(send, values, byType+"{ default: true, dev: false }"); fe != nil {
-			return fe
-		}
-	}
-	if values, ok := attrs[place.EntriesIn]; ok {
-		if fe := nothing(place.EntriesIn, values, "add a place, for example on-call: { topic: { default: on-call } }"); fe != nil {
-			return fe
-		}
-	}
-	defaults, _ := attrs["defaults"].(map[string]any) // parse adds an empty one
-	if values, ok := defaults[place.EntryBlock()]; ok {
-		if fe := nothing("defaults."+place.EntryBlock(), values, byType+"{ default: on-call }"); fe != nil {
-			return fe
-		}
-	}
-	if says {
-		return nil
-	}
-	return &schema.FieldError{Code: diag.CodeMissingField, Field: send,
-		Summary: "the policy has no send, no places and no defaults, so it says nothing",
-		Hint:    "add one, for example send: { default: true, dev: false }"}
 }

@@ -29,7 +29,7 @@ const Format = 1
 // Report is the whole of it. A file in it is always from the root of the repository.
 type Report struct {
 	Format int `json:"audit_format"`
-	// About and Source are only in a report that the pipeline sends. Nobody knows them on a laptop, and they are then
+	// About and Source are only in a report that the pipeline sends, whose audit.sh fills them in. Nobody knows them on a laptop, and they are then
 	// left out.
 	About  *About  `json:"report,omitempty"`
 	Source *Source `json:"source,omitempty"`
@@ -80,6 +80,8 @@ type Deployment struct {
 	RdkVersion string `json:"rdk_version"`
 	// ApprovedBy is who approved the deployment, by their logins. Only the pipeline knows.
 	ApprovedBy []string `json:"approved_by,omitempty"`
+	// Result is how it went: succeeded, failed or cancelled. Only the report after a deployment has it.
+	Result string `json:"result,omitempty"`
 }
 
 // Files lists the files of the repository, sorted, for what has to be found in them.
