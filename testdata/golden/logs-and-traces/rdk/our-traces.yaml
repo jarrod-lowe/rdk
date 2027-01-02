@@ -1,0 +1,10 @@
+kind: policy/traces
+name: our-traces
+description: Which functions send traces
+traces:
+  always:
+    record: { default: true }
+  never:
+    record: { default: false }
+defaults:
+  trace: { default: always }

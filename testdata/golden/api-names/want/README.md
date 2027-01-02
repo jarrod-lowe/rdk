@@ -818,6 +818,7 @@ Connects to:
 
 - main (dns-zone)
   - Settings: `name: api`
+- `$logs`: the default policy
 
 Connected from:
 
@@ -850,6 +851,13 @@ Connected from:
 - people (user-pool)
   - Settings: `name: login`
 
+### notes (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 ### people (user-pool)
 
 Connects to:
@@ -870,6 +878,8 @@ Connects to:
 - core (http-api)
   - Settings: `calls: ["countNotes"]`
   - Receives: `CORE_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### smoke (deploy-tests)
 

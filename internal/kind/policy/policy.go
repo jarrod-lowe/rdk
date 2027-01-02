@@ -119,7 +119,12 @@ func (k Kind) Name() string { return k.name }
 
 // Schema returns the field metadata.
 func (k Kind) Schema() schema.Kind {
+	var moved func(map[string]any) []schema.FieldError
+	if slices.Contains(hadLogDays, k.about) {
+		moved = movedLogDefault
+	}
 	return schema.Kind{
+		Moved:       moved,
 		Name:        k.name,
 		Description: "What holds for every " + k.about + " of the project: what each name that a definition asks for means in each type of environment, and defaults for what definitions leave out. A project can have several policies.",
 		Validate:    k.validate,

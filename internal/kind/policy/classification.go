@@ -34,6 +34,8 @@ const (
 	EncryptionField  = "encryption"
 	MinimumTLSField  = "minimum_tls"
 	MaximumLogsField = "maximum_log_retention_days"
+	// MaximumTracesField is compared with how long AWS keeps every trace, which nobody can change.
+	MaximumTracesField = "maximum_trace_retention_days"
 )
 
 // Anywhere is in the place of a list of Regions.
@@ -101,11 +103,12 @@ const (
 	OpenToEveryone = "open_to_everyone"
 )
 
-// The findings about where a definition's data is, with which TLS someone gets at it, its logs, and its encryption.
+// The findings about where a definition's data is, with which TLS someone gets at it, its logs and traces, and its encryption.
 const (
-	OutsideRegions  = "outside_regions"
-	TLSTooOld       = "tls_too_old"
-	LogsKeptTooLong = "logs_kept_too_long"
+	OutsideRegions    = "outside_regions"
+	TLSTooOld         = "tls_too_old"
+	LogsKeptTooLong   = "logs_kept_too_long"
+	TracesKeptTooLong = "traces_kept_too_long"
 	// EncryptionTooWeak is about what a definition stores, and not about its logs.
 	EncryptionTooWeak = "encryption_too_weak"
 )
@@ -124,6 +127,7 @@ var Findings = []Finding{
 	{OutsideRegions, LevelError, "Data is stored, processed or sent outside the Regions of its classification.", ""},
 	{TLSTooOld, LevelError, "Something accepts an older version of TLS than the least of its classification.", ""},
 	{LogsKeptTooLong, LevelError, "A log is kept for longer than its classification allows.", ""},
+	{TracesKeptTooLong, LevelError, "Traces are recorded, and AWS keeps them for longer than their classification allows.", ""},
 	{EncryptionTooWeak, LevelError, "Data is kept with weaker encryption than the least of its classification.", ""},
 }
 
@@ -264,6 +268,8 @@ func classificationFields() []schema.Field {
 			Description: "The oldest version of TLS with which this data may go anywhere, in quotes. With \"1.3\" nearly everything is a finding, as AWS accepts 1.2 too.", Example: `"1.2"`},
 		{Name: MaximumLogsField, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(3653),
 			Description: "The most days that the logs of what handles this data are kept.", Example: "30"},
+		{Name: MaximumTracesField, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(3653),
+			Description: fmt.Sprintf("The most days that the traces of what handles this data are kept. AWS keeps every trace for %d days, and nobody can change that. So with less than that here, nothing that handles this data may record any.", schema.TraceRetentionDays), Example: "30"},
 	}
 }
 

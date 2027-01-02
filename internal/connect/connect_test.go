@@ -853,6 +853,8 @@ func TestWarningsFromTheConsumerAreSplitFromErrors(t *testing.T) {
 // to 15+45 + 14+65 = 139: 29 fit (4031), 30 could exceed (4170) and 35 will
 // (35*118 = 4130; 34*118 = 4012). For n=20 it is 186 to 207: 19 fit (3933), 20
 // could exceed (4140) and 23 will (4278; 22*186 = 4092).
+//
+// rdk's own variables take 84 to 91 bytes of each, so the real limits below come a little sooner.
 func realBuckets(n int, name func(i int) string) []parse.Definition {
 	defs := []parse.Definition{def("lambda", "fn", "fn.yaml")}
 	for i := 1; i <= n; i++ {
@@ -909,18 +911,18 @@ func TestRealS3BucketsAgainstTheLambdaQuota(t *testing.T) {
 		wantErr string // "", "could" or "will"
 		local   bool
 	}{
-		{"29 short account-local names fit", 29, shortName, "", true},
-		{"30 short account-local names could exceed", 30, shortName, "could", true},
+		{"28 short account-local names fit", 28, shortName, "", true},
+		{"29 short account-local names could exceed", 29, shortName, "could", true},
 		{"34 short account-local names could exceed", 34, shortName, "could", true},
 		{"35 short account-local names will exceed", 35, shortName, "will", true},
 		{"19 long account-local names fit", 19, longName, "", true},
 		{"20 long account-local names could exceed", 20, longName, "could", true},
 		{"21 long account-local names could exceed", 21, longName, "could", true},
 		{"22 long account-local names will exceed", 22, longName, "will", true},
-		{"39 short names fit", 39, shortName, "", false},
-		{"40 short names could exceed", 40, shortName, "could", false},
-		{"44 short names could exceed", 44, shortName, "could", false},
-		{"45 short names will exceed", 45, shortName, "will", false},
+		{"38 short names fit", 38, shortName, "", false},
+		{"39 short names could exceed", 39, shortName, "could", false},
+		{"43 short names could exceed", 43, shortName, "could", false},
+		{"44 short names will exceed", 44, shortName, "will", false},
 		{"23 long names fit", 23, longName, "", false},
 		{"24 long names could exceed", 24, longName, "could", false},
 		{"25 long names could exceed", 25, longName, "could", false},

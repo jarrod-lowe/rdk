@@ -1,0 +1,5 @@
+kind: s3-bucket
+name: site-files
+description: The pages about the app
+data_classification: public
+served_by: site

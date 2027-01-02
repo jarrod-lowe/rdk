@@ -230,6 +230,9 @@ func checkInlinePolicies(defs []parse.Definition, graph connect.Graph, classes c
 		if len(parts) == 0 {
 			continue
 		}
+		if d.Kind == lambda.Name {
+			parts, total = append(parts, part{"the one about its traces", d.File, lambda.TracesPolicySize}), total+lambda.TracesPolicySize
+		}
 		who, all := "the function's role gets", "for all of a role's own policies together"
 		by := "connections"
 		if d.Kind == stepfunction.Name {

@@ -745,8 +745,34 @@ Connects to:
 - parcels (queue)
   - Settings: `profile: send`, `schemas: ["parcel"]`
   - Receives: `PARCELS_QUEUE_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### desk (http-api)
+
+Connects to:
+
+- `$logs`: the default policy
+
+### kiosk (http-api)
+
+Connects to:
+
+- `$logs`: the default policy
+
+### machine (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### packer (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Connected from:
 

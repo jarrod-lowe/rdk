@@ -349,6 +349,46 @@ func TestTheDefaultPolicyForAlarmsIsTheModules(t *testing.T) {
 	}
 }
 
+// What the default policy is for logs and traces (DD-90) is in the schema of the two policies, and in each module.
+func TestTheDefaultPolicyForLogsAndTracesIsTheModules(t *testing.T) {
+	check := func(name string, module fs.FS, levels, traces bool) {
+		b, err := fs.ReadFile(module, "variables.tf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(b)), " ")
+		want := map[string]bool{"keep_days = optional(number, 30)": true, `lowest_level = optional(string, "info")`: levels, "record = optional(bool, true)": traces}
+		for line, has := range want {
+			if strings.Contains(text, line) != has {
+				t.Errorf("%s: the module has %q: %v, want %v", name, line, !has, has)
+			}
+		}
+	}
+	got := map[string]any{}
+	for _, f := range append(policy.LogField().Entry, policy.TraceField().Entry...) {
+		got[f.Name] = f.RdkDefault
+	}
+	if want := map[string]any{"keep_days": 30, "lowest_level": "info", "record": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the default policies are %v, want %v", got, want)
+	}
+	recorders := 0
+	for _, k := range All() {
+		r, ok := k.(Recorder)
+		if !ok {
+			continue
+		}
+		recorders++
+		has := r.Records(map[string]any{})
+		check(k.Name(), r.ModuleFS(), has.Levels, has.Traces)
+	}
+	if recorders != 5 {
+		t.Errorf("%d kinds have logs", recorders)
+	}
+	for _, h := range HelpersOf(All()) {
+		check(h.Name, h.Module, false, false)
+	}
+}
+
 // A kind says which policies it accepts, and each of those exists, about that kind.
 func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 	accepted := map[string]bool{}
@@ -365,6 +405,8 @@ func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 		}
 	}
 	accepted[policy.Alarms] = true             // about the alarms of every kind
+	accepted[policy.Logs] = true               // about the logs of every kind
+	accepted[policy.Traces] = true             // about the traces of every kind
 	accepted[policy.Audit] = true              // about the pipeline of the project
 	accepted[policy.DataClassification] = true // about the data of every kind
 	accepted[policy.PullRequest] = true        // about the pipeline
@@ -408,7 +450,7 @@ func TestTheHelpersThatKindsNeed(t *testing.T) {
 		if !slices.Equal(needed, helper.NameInputs()) {
 			t.Errorf("%v and %v", needed, helper.NameInputs())
 		}
-		given = append(needed, InputRolePath, InputRoleBoundaryName, InputClassification)
+		given = append(needed, InputRolePath, InputRoleBoundaryName, InputClassification, schema.InputLogs)
 		slices.Sort(given)
 		var variables []string
 		ready := false

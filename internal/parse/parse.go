@@ -14,6 +14,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/kind"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/schema"
@@ -52,6 +53,10 @@ type Definition struct {
 	// Output is which data the result of a function is, if that is not what the function is prepared for ($output
 	// in `connections`, DD-78).
 	Output *schema.DataStatement
+
+	// Logs and Traces are what the definition says of its log and its traces ($logs and $traces in `connections`,
+	// DD-90). Each is nil where it says nothing, and the definition has its connection all the same.
+	Logs, Traces *Recording
 
 	// Limits are the entries of the reserved `limits` field, sorted by name. As for
 	// Connections, the resolver checks what needs other files.
@@ -348,6 +353,10 @@ func parseText(name string, raw []byte, lookup func(string) (kind.Kind, bool)) (
 		})
 	}
 	if hasConns {
+		// First, as most kinds have neither logs nor connections, and the log is what was asked for.
+		if err := checkRecorder(name, ki, rawConns, raw); err != nil {
+			return Definition{}, err
+		}
 		if len(reserved) == 0 {
 			return Definition{}, diag.New(diag.Diagnostic{
 				Code:    diag.CodeConnectionsNotAccepted,
@@ -380,6 +389,14 @@ func parseText(name string, raw []byte, lookup func(string) (kind.Kind, bool)) (
 	if hasConns {
 		lines := keyLines(raw, connectionsField)
 		def.Output, rawConns, err = parseOutput(name, ki, rawConns, lines)
+		if err != nil {
+			return Definition{}, err
+		}
+		def.Logs, rawConns, err = parseRecording(name, schema.LogsName, policy.LogField(), rawConns, lines)
+		if err != nil {
+			return Definition{}, err
+		}
+		def.Traces, rawConns, err = parseRecording(name, schema.TracesName, policy.TraceField(), rawConns, lines)
 		if err != nil {
 			return Definition{}, err
 		}

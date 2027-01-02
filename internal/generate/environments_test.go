@@ -286,6 +286,8 @@ func TestNoModuleSetsAnRdkTag(t *testing.T) {
 			if k.Name() == "user-pool" { // whose tests may log in too, which the permissions boundary asks
 				text = strings.ReplaceAll(text, `"rdk:test-logins-for" = "/${join("/", local.for_projects)}/"`, "")
 			}
+			text = strings.ReplaceAll(text, `{ "rdk:classification" = var.logs.classification }`, "") // of a log with its own
+
 			if path.Base(p) == "classification.tf" { // which has no part in what the roles may do
 				text = strings.ReplaceAll(text, "rdk:classification", "")
 				text = strings.ReplaceAll(text, policy.Unclassified, "")

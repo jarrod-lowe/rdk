@@ -16,7 +16,7 @@ const (
 	rulesYAML   = "kind: external-policies\nname: house-rules\ndescription: What we *share*\nrepository: https://github.com/acme/rdk-policies\nversion: v1.2.0\n"
 	rulesCopy   = "rdk-fetched/house-rules/functions.yaml"
 	rulesRecord = "rdk-fetched/house-rules/record.json"
-	rulesText   = "kind: policy/lambda\nname: functions\ndescription: d\nsizes:\n  large: { memory_mb: { default: 384, prod: 512 } }\ndefaults:\n  log_retention_days: { default: 30, prod: 365 }\n"
+	rulesText   = "kind: policy/lambda\nname: functions\ndescription: d\nsizes:\n  large: { memory_mb: { default: 384, prod: 512 } }\ndefaults:\n  timeout_seconds: { default: 30, prod: 365 }\n"
 )
 
 // recordOf is what rdk fetch writes beside the copies in rdk-fetched/<name>/.
@@ -47,7 +47,7 @@ func sharedFiles(change map[string]string) map[string]string {
 func TestApplyWithSharedPolicies(t *testing.T) {
 	m := repoOf(t, sharedFiles(map[string]string{
 		// A policy of the repository's own can have the name of a shared one.
-		"rdk/functions.yaml":               "kind: policy/lambda\nname: functions\ndescription: d\ndefaults: { log_retention_days: { default: 7 } }\n",
+		"rdk/functions.yaml":               "kind: policy/lambda\nname: functions\ndescription: d\ndefaults: { timeout_seconds: { default: 7 } }\n",
 		"rdk-fetched/house-rules/new.yaml": "not in the record",
 	}))
 	before := maps.Clone(m.Files())
@@ -61,7 +61,7 @@ func TestApplyWithSharedPolicies(t *testing.T) {
 	readme := string(m.Files()["rdk-managed/README.md"])
 	for _, want := range []string{
 		"## Shared policies", "- `house-rules`: What we \\*share\\*\n  - Version `v1.2.0` of `https://github.com/acme/rdk-policies`\n  - Policy `house-rules/functions` (`" + rulesCopy + "`)\n",
-		"- `log_retention_days` of `policy/lambda`, where the type is `prod`: `7` from `rdk/functions.yaml`, in place of `365` from `" + rulesCopy + "`\n",
+		"- `timeout_seconds` of `policy/lambda`, where the type is `prod`: `7` from `rdk/functions.yaml`, in place of `365` from `" + rulesCopy + "`\n",
 		"512 in `prod` (size `large`, from `" + rulesCopy + "`)", "(a default, from `rdk/functions.yaml`)",
 	} {
 		if !strings.Contains(readme, want) {
@@ -86,7 +86,7 @@ func TestApplyRefusesCopiesThatAreNotAsRecorded(t *testing.T) {
 	record := func(text, version string) string {
 		return recordOf(map[string]string{rulesCopy: text}, "house-rules", repository, version)
 	}
-	newer := strings.Replace(rulesText, "log_retention_days", "colour", 1)
+	newer := strings.Replace(rulesText, "timeout_seconds", "colour", 1)
 	clash := "kind: policy/lambda\nname: other\ndescription: d\nsizes: { large: { memory_mb: { default: 1024 } } }\n"
 	for name, c := range map[string]struct {
 		change     map[string]string

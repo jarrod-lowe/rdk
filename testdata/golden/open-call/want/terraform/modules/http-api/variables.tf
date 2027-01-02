@@ -125,11 +125,14 @@ variable "burst" {
   description = "How many requests the API takes at one moment, above requests_per_second."
 }
 
-variable "log_retention_days" {
-  type        = number
-  default     = 30
+variable "logs" {
+  type = object({
+    keep_days      = optional(number, 30)
+    classification = optional(string)
+  })
+  default     = {}
   nullable    = false
-  description = "How many days the log of requests is kept."
+  description = "How many days the log of requests is kept. And the classification of what is in it, for its tag, if that is not the definition's."
 }
 
 variable "errors_alarm_name" {

@@ -46,6 +46,41 @@ type Node struct {
 	// PublishedAs what others publish of it.
 	Publishes   []PublishedValue
 	PublishedAs []PublishedAs
+	// Records is its connections to its log and to its traces, for what has them (DD-90). It has them without a word.
+	Records []Record
+}
+
+// Record is the connection of a definition to its log or to its traces.
+type Record struct {
+	To string // $logs or $traces
+	// Policy is the entry of a policy/logs or a policy/traces that it names, or empty for the default policy.
+	Policy string
+	// Class is the classification that it says they have, or empty for its own.
+	Class string
+}
+
+func recordsOf(d parse.Definition, k kind.Kind) []Record {
+	has, ok := kind.RecordsOf(k, d.Attrs)
+	if !ok {
+		return nil
+	}
+	var out []Record
+	add := func(to string, there bool, r *parse.Recording) {
+		if !there {
+			return
+		}
+		record := Record{To: to}
+		if r != nil {
+			record.Policy = r.Policy
+			if r.Stated != nil {
+				record.Class = r.Stated.Class
+			}
+		}
+		out = append(out, record)
+	}
+	add(schema.LogsName, has.Logs, d.Logs)
+	add(schema.TracesName, has.Traces, d.Traces)
+	return out
 }
 
 // Link is one resolved connection, as seen from the consumer.
@@ -285,6 +320,10 @@ func ResolveWith(defs []parse.Definition, lookup func(string) (kind.Kind, bool),
 	published, problems := Published(consumers, lookup)
 	ds = append(ds, problems...)
 	for _, d := range consumers {
+		k, _ := lookup(d.Kind)
+		if records := recordsOf(d, k); len(records) > 0 {
+			node(d).Records = records
+		}
 		for _, v := range published[d.Name] {
 			n, t := node(d), node(byName[v.Target])
 			n.Publishes = append(n.Publishes, v)
