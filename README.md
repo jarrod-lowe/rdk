@@ -3664,7 +3664,7 @@ connections:
 - **Your own Terraform can use the key** with `{ ref: mail-key.arn }`, and looks after its own permissions.
 - **Another project that sends to a queue with a key** needs an `access` entry for the key too, as it has for the queue.
 - **Administrators of the account can use the key,** if their own permissions allow it. A key that shuts them out could shut out everyone.
-- **Who reads a log needs the use of its key,** in their own permissions: of each key that the lines were written with. Nothing that rdk makes reads logs, so there is no `old_encryption_keys` for them.
+- **Who reads a log needs the use of its key,** in their own permissions: of each key that the lines were written with. A function that writes to the log doesn't need it. Nothing that rdk makes reads logs, so there is no `old_encryption_keys` for them.
 - **Terraform's state and all traces keep a key of AWS's.** X-Ray takes another only for a whole account and Region, which several projects can share. What you search for in CloudWatch Logs Insights is kept for a while too, and has a key of AWS's unless the account has another for that. Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
 
 **If the store has a key already, and you change or remove `encryption_key`,** put the old one in `old_encryption_keys` in the same change, such as
@@ -3713,7 +3713,7 @@ Once the key is on again, all works within some minutes. DynamoDB can go on sayi
 
 **Do not leave a key off for long.** After 7 days, AWS archives a table that cannot use its key. An event bus delivers nothing, while its events still expire.
 
-**Nobody can read a log while its key is off,** not even lines from before, if they have that key. AWS does not say what becomes of new lines in that time, so count on losing them.
+**While a key is off, AWS hides the log lines under it, and gives no error.** A search only finds fewer lines, so a log can look quiet when it isn't. In our test this began about 9 minutes after the key was turned off. What has the log goes on working. New lines are kept, and can be read once the key is on again. We tried that for 11 minutes, and not for days.
 
 ### Move old files to the key
 

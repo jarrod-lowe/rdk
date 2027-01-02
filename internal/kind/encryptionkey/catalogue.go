@@ -6,8 +6,9 @@ const catalogueText = "Each is in AWS KMS. What names one with `encryption_key` 
 	"Terraform's state.\n\n" +
 	"An administrator turns a key off in the KMS console, and can turn it on again. All that use it are then closed,\n" +
 	"after some minutes. A deployment leaves the switch as it is. Do not leave a key off for long: after 7 days AWS\n" +
-	"archives a table without its key, and an event bus delivers nothing, while its events still expire. Nobody can read a\n" +
-	"log without its key, and AWS does not say what becomes of its new lines.\n\n" +
+	"archives a table without its key, and an event bus delivers nothing, while its events still expire. AWS hides the\n" +
+	"lines of a log while their key is off, and gives no error. New lines are kept, and can be read once the key is on\n" +
+	"again. That was tried for 11 minutes, and not for days.\n\n" +
 	"A deployment cannot delete a key while it has deletion protection. To delete one, set `deletion_protection: false`\n" +
 	"and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which nobody can\n" +
 	"use it and an administrator can cancel. **After that, whatever it encrypted is lost for good, backups too.** rdk cannot\n" +

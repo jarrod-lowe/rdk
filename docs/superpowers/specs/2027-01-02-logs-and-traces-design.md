@@ -1,6 +1,6 @@
 # Settings for logs and traces
 
-**Status:** approved on 2 January 2027 (DD-90). Both parts are built. The live test of part 1 ran on 2 January 2027, and what it changed is under "Turning traces off, and the lowest level". The live test of part 2, your own key for logs, is still to come. B52 in the [backlog](../../backlog.md) has what is left out.
+**Status:** approved on 2 January 2027 (DD-90). Both parts are built. The live test of part 1 ran on 2 January 2027, and what it changed is under "Turning traces off, and the lowest level". The live test of part 2 ran on the same day, and what it showed is under "Your own key for logs". B52 in the [backlog](../../backlog.md) has what is left out.
 
 Every function has a connection to its logs and one to its traces, without saying so. A definition names `$logs` or `$traces` only to change something, and two new policies say what holds for the whole project.
 
@@ -120,7 +120,16 @@ AWS keeps traces for 30 days, and nobody can change that. So with 7 here, rdk re
 - **Every key lets CloudWatch Logs in** for all of the project's log groups, as it does EventBridge for its buses. A log group can then leave a key, and its old lines stay readable.
 - **No `old_encryption_keys` is needed,** as nothing that rdk makes reads logs. People read them, and need the use of each key that the lines were written with.
 - **Old lines are not encrypted again.** They keep the key they have until they expire.
-- **A key that is turned off closes the logs too.** AWS doesn't say what becomes of new lines in that time, so the README will warn of it.
+- **A key that is turned off closes the logs too.** AWS doesn't say what becomes of new lines in that time, so the live test had to show it.
+
+**What the live test showed,** on 2 January 2027:
+
+- **While a key is off, AWS hides the lines under it, and gives no error.** `filter-log-events` only returns fewer lines. It took 9 minutes to take effect.
+- **Lines that are written meanwhile are kept,** and can be read once the key is on again. The key was off for 11 minutes. What happens over days wasn't tried.
+- **The function keeps working** while the key is off.
+- **The old lines stay readable** after a log leaves a key or gets another, while the old key is there. A log changes its key in place.
+- **AWS refuses the key** for a log group of another project or another environment.
+- **No permissions have to change.** The apply role gave, changed and removed the keys, and deleted everything, the keys too. A function needs no use of the key in its role.
 
 ## Turning traces off, and the lowest level
 
@@ -155,7 +164,7 @@ It takes two pull requests, each with its own live test:
 1. **The connections and policies:** `$logs`, `$traces`, both policies, classifications, the limit for traces, the lowest level, and the end of `log_retention_days`.
 2. **Your own key for logs,** and the findings for `own-key`.
 
-**Permissions:** the apply role may already do anything to the project's own log groups, and read its keys. So I expect no change to the roles and no new bootstrap, which the live tests have to confirm.
+**Permissions:** the apply role may already do anything to the project's own log groups, and read its keys. So I expect no change to the roles and no new bootstrap, which the live tests have confirmed.
 
 **What the live tests have to show,** with the real plan and apply roles:
 

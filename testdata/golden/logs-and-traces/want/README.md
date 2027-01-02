@@ -944,8 +944,9 @@ Terraform's state.
 
 An administrator turns a key off in the KMS console, and can turn it on again. All that use it are then closed,
 after some minutes. A deployment leaves the switch as it is. Do not leave a key off for long: after 7 days AWS
-archives a table without its key, and an event bus delivers nothing, while its events still expire. Nobody can read a
-log without its key, and AWS does not say what becomes of its new lines.
+archives a table without its key, and an event bus delivers nothing, while its events still expire. AWS hides the
+lines of a log while their key is off, and gives no error. New lines are kept, and can be read once the key is on
+again. That was tried for 11 minutes, and not for days.
 
 A deployment cannot delete a key while it has deletion protection. To delete one, set `deletion_protection: false`
 and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which nobody can

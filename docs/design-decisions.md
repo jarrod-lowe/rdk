@@ -4653,7 +4653,7 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
     group, which is in the encryption context.
   - **A log waits for the policy of its key,** as a bus does (`arn_with_policy`), since AWS looks in it when it gives the log the key. The policy names CDNs and the `senders` of queues. Neither waits for a log, or Terraform would refuse a circle.
   - **There is no `old_encryption_keys`,** as nothing that rdk makes reads logs. People do, and need the use of each key.
-  - **The function's role gets no use of the key.** CloudWatch Logs encrypts as itself. AWS's page has an example that gives it to whoever writes, so the live test has to show that none is needed.
+  - **The function's role gets no use of the key.** CloudWatch Logs encrypts as itself. AWS's page has an example that gives it to whoever writes, and the live test showed that none is needed.
   - **rdk's function for the numbers of CDNs has no key,** and is no finding, as its log has no data of the project's.
 - **Logs and traces count for `own-key`,** each by its own classification. `encryption_too_weak` is then for a log with no key, and for traces wherever any are recorded, as X-Ray takes a key only for a whole account and Region. It is the same finding as for
   a store, so one exception is for all three. Each is a line of its own, and says what to do about it.
@@ -4674,6 +4674,8 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **An alarm on a line below the level goes quiet,** and rdk does not see that. Except at `debug`, Lambda drops the JSON of another logger that has a `level` below `info`.
 - **What Go's `log` package writes counts as `info`,** so nobody sees it at `warn` or above. That includes `log.Fatal`.
 - **Nothing limits the history of a standard step function,** which AWS keeps for 90 days.
-- **The live test of a log's key is still to come** too. It has to show that a log can get a key, change it and lose it, with its old lines readable, that a function writes with no use of the key, and that the apply role can delete it all.
-- **What becomes of new lines while a key is off** AWS does not say. The README warns of it.
+- **The live test of a log's key ran on 2 January 2027** too, with the real roles and every kind of log that can have a key. GitHub Actions had no part in it. A log got a key, changed to another and left it, each time in place, and its old lines stayed readable while their key was there. No
+  function had the use of a key, and the apply role needed no more permissions, also to delete it all, the keys too. AWS refused the key for a log group of another project and of another environment.
+- **While a key is off, AWS hides the lines under it, and gives no error:** `filter-log-events` only returns fewer lines. That took 9 minutes to take effect. Lines that are written meanwhile are kept, and can be read once the key is on again, and the function goes on
+  working. This was shown for 11 minutes off. What happens over days was not tried, and AWS does not say. The README warns that a log can look quiet.
 - **What a search in logs finds has a key of AWS's** for as long as CloudWatch keeps it. Another is a setting of the whole account.

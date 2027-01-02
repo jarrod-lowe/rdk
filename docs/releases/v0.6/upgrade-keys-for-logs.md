@@ -2,6 +2,6 @@
 
   For a log, name a key under `connections`: `$logs: [{ encryption_key: our-key }]`. X-Ray takes a key only for a whole account and Region, so for traces name an entry of a `policy/traces` with `record: false`: `$traces: [{ trace_policy: never }]`. If a log or traces have only data of a lower classification, say so there instead, with `data_classification`, `classification_lowered_from` and `classification_reason`. An exception for `encryption_too_weak` that a definition has already is now for its log and its traces too.
 
-  **Everything that has a log can give it a key,** also in a project with no data classifications. New lines use the key, and old ones keep what they have until they expire. Whoever reads the log needs the use of the key in their own permissions. Nobody can read it while the key is off, or once the key is deleted.
+  **Everything that has a log can give it a key,** also in a project with no data classifications. New lines use the key, and old ones keep what they have until they expire. Whoever reads the log needs the use of the key in their own permissions. While the key is off, AWS hides those lines and gives no error, and keeps new ones until it is on again. Once the key is deleted, they are lost.
 
   The next deployment changes the policy of each encryption key that you have, in place: it lets CloudWatch Logs use the key, for the log groups of this project and environment only. Nothing else that is deployed changes, unless you name a key for a log.
