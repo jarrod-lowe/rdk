@@ -68,7 +68,9 @@ func (m methodData) Reader() string { return reader(m.Type) }
 
 func reader(t schema.TypeRef) string {
 	if t.Schema != "" {
-		return "schema" + schema.SchemaGoName(t.Schema)
+		// The package's name ends where the schema's begins, with a capital letter, so no two schemas have the same.
+		source, own := schema.SplitSchema(t.Schema)
+		return schema.SchemaPackage(source) + schema.GoName(own)
 	}
 	return "read" + t.Type
 }
