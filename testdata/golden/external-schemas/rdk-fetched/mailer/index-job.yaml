@@ -1,0 +1,21 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: An email to put in the index
+x-rdk-data-classification: protected
+type: object
+required: [type, emailId, mailbox]
+properties:
+  type:
+    const: index-job
+    x-rdk-data-classification: internal
+  emailId:
+    type: string
+    x-rdk-data-classification: internal
+  mailbox: { $ref: mailbox.yaml }
+  subject: { type: string } # optional
+  size: # an optional object, with an optional field
+    type: object
+    x-rdk-data-classification: internal
+    required: [bytes]
+    properties:
+      bytes: { type: integer }
+      attachments: { type: integer } # optional

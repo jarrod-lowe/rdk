@@ -252,7 +252,7 @@ func (c *copier) use(file string) {
 	c.files[file], c.names[componentOf(file)] = root, file
 	c.r.eachRef(root, objectFields, func(_, ref *node) {
 		if name, _, _ := strings.Cut(strings.TrimPrefix(ref.text, "./"), "#"); name != "" {
-			if next := pathpkg.Join(schemasDir, name); c.r.shared[next].root != nil {
+			if next := pathpkg.Join(pathpkg.Dir(file), name); c.r.shared[next].root != nil {
 				c.use(next)
 			}
 		}
@@ -330,7 +330,7 @@ func (c *copier) copy(n *node, file string) *node {
 func (c *copier) ref(n, ref *node, file string) *node {
 	to, place, _ := strings.Cut(strings.TrimPrefix(ref.text, "./"), "#")
 	if to != "" {
-		file = pathpkg.Join(schemasDir, to)
+		file = pathpkg.Join(pathpkg.Dir(file), to)
 	}
 	out := made(n, mapNode, "")
 	lead := made(ref, stringNode, c.place(file))

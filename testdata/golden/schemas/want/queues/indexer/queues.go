@@ -28,18 +28,18 @@ func New(calls Calls) (*queue.Dispatcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the function's limits: %w", err)
 	}
-	schemaIndexJob, err := limits.New[schemas.IndexJob]()
+	schemasIndexJob, err := limits.New[schemas.IndexJob]()
 	if err != nil {
 		return nil, fmt.Errorf("the function's limits: %w", err)
 	}
-	schemaRemoveJob, err := limits.New[schemas.RemoveJob]()
+	schemasRemoveJob, err := limits.New[schemas.RemoveJob]()
 	if err != nil {
 		return nil, fmt.Errorf("the function's limits: %w", err)
 	}
 	return queue.New(map[string]queue.Route{
 		"work": queue.Several("task", map[string]queue.Route{
-			"index":  queue.Limited(schemaIndexJob.Read, calls.WorkIndexJob),
-			"remove": queue.Limited(schemaRemoveJob.Read, calls.WorkRemoveJob),
+			"index":  queue.Limited(schemasIndexJob.Read, calls.WorkIndexJob),
+			"remove": queue.Limited(schemasRemoveJob.Read, calls.WorkRemoveJob),
 		}),
 	}, wait)
 }

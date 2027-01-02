@@ -1,0 +1,47 @@
+{
+  "project": "demo",
+  "environments": [
+    {
+      "name": "dev",
+      "type": "dev",
+      "account_name": "workloads-dev",
+      "state_key": "demo/dev/terraform.tfstate",
+      "stack": "demo-dev-rdk-bootstrap",
+      "roles_template_sha256": "535ed39fad2502bd9b8fa69ecdff0d36e528a46f34ad46727669fa3caa49883e",
+      "roles_version": 43,
+      "plan_role": "demo-dev-rdk-plan",
+      "apply_role": "demo-dev-rdk-apply",
+      "role_path": "/rdk/demo/dev/",
+      "role_boundary": "demo-dev-rdk-boundary",
+      "parameter_path": "/demo/dev/",
+      "published_path": "/published/dev/",
+      "project_published_path": "/published/dev/demo/",
+      "versions_kept": 10
+    }
+  ],
+  "all": [
+    "dev"
+  ],
+  "first_wave": [
+    "dev"
+  ],
+  "production": [],
+  "fetched": [
+    "mailer"
+  ],
+  "policy_sources": [
+    {
+      "name": "mailer",
+      "file": "rdk/mailer.yaml",
+      "repository": "acme/mailer",
+      "version": "v1.2.0",
+      "what": "schemas"
+    }
+  ],
+  "functions": [
+    "importer",
+    "indexer",
+    "may-listen",
+    "mover"
+  ]
+}

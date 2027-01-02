@@ -73,7 +73,7 @@ jobs:
       - uses: ./rdk-managed/pipeline/actions/rdk-release
 
   # @SHARED_POLICIES@
-  # The other one, only for a project that takes policies from other repositories: it keeps
+  # The other one, only for a project that takes policies or schemas from other repositories: it keeps
   # an issue while one of those has a newer version.
   policy-versions:
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 # Events to another project's queue
 
-**Status:** approved on 2 January 2027 (DD-91, called R34 in the requirements that it comes from). **Part 1, the bus's side, is built, and its live test in AWS is not finished** ([what it has shown](#for-the-live-test)). [What building it changed](#what-building-part-1-changed) is at the end, and holds where it differs from the rest. It builds on events within one project (DD-64), which were tested in AWS.
+**Status:** approved on 2 January 2027 (DD-91, called R34 in the requirements that it comes from). **Part 1, the bus's side, is built, and its live test in AWS passed** on 2 January 2027 ([what it showed](#what-the-live-test-showed)). [What building it changed](#what-building-part-1-changed) is at the end, and holds where it differs from the rest. It builds on events within one project (DD-64), which were tested in AWS.
 
 A queue can ask for events from another project's bus, in the same AWS account and environment. The bus says which events others may have, and doesn't have to name who they are. The listening project owns everything else: what joins the queue to the bus, its permissions, its failure queue and its alarms. A project without rdk can listen too.
 
@@ -311,7 +311,6 @@ AWS's documentation, read on 2 January 2027: [permissions](https://docs.aws.amaz
 | --- | --- |
 | Events that a table sends | A step function's too, as both send to a bus (DD-80) |
 | The events file has each event's schema | It does, if the event names one. It always has the names of the fields too, if rdk knows them (below) |
-| `no_schema` can require a schema | Not yet: `policy/schemas` is in part 4 of B50 |
 | A schema with a stricter field is an error, and the events file has the fields' classifications | Not yet. Since part 4 of B50, a schema can have `x-rdk-data-classification`, and the events file's `$defs` has it too. Nothing compares it with the entry's classification, or the listener's, yet |
 | Nothing about administrators | Those of IAM Identity Center are let through (below) |
 | A check of an entry that is the same in every environment | The same. An entry also counts if only one of its values is |
@@ -391,6 +390,7 @@ Without `subscribe_permissions`, the bus loses its policy, the tag `rdk:shared` 
 - **Every `$ref` in the file leads there,** as `#/$defs/recipient`, and to a part of a schema's file as `#/$defs/recipient/$defs/line`.
 - **A `$ref` to a place that isn't for a schema is refused,** such as `#/x-parts/line`, if a shared event's schema reaches it (`schema-invalid`). What that part refers to would be missing from the file.
 - **A schema that no shared event reaches stays out.**
+- **A schema of another repository has its source's name in front,** as `mailer-index-job` for `mailer/index-job`, and so has what it refers to. If that is the name of another schema in the file, `rdk apply` refuses it (`schema-name`).
 - **To read it, each schema is made a file again,** with `#/$defs/recipient` as `recipient.json`, and `#/$defs/recipient/$defs/line` in that file as `#/$defs/line`. Then `openapi.ReadSchemas` finds what was there before, which a test shows.
 
 ### Where it is
@@ -404,19 +404,20 @@ Without `subscribe_permissions`, the bus loses its policy, the tag `rdk:shared` 
 | The schemas for the events file | `internal/openapi/defs.go`, which copies with `bundle.go` |
 | Levels of a kind's findings | `internal/settings/findings.go` |
 
-### For the live test
+### What the live test showed
 
-Part 1 needs these shown in AWS, on top of the list above. The test is not finished. Shown so far, on 2 January 2027:
+In two invented projects of the Sandbox account, on 2 January 2027, with the real deploy roles:
 
 - A `Deny` in the bus's policy holds for a role of the same account, also through the Cloud Control API, with `events:Metadata/event` as the policy has it. AWS's words are only "Access denied.", without the name of a policy.
-- AWS takes such a policy only if a filter that names no event is refused under each set of conditions by itself (`NamesNoEvent<k>`).
+- AWS takes such a policy only if a filter that names no event is refused under each set of conditions by itself (`NamesNoEvent<k>`). That was wrong at first.
 - An administrator of IAM Identity Center can replay, and the README's commands work.
-- The apply role can put, change and delete the policy, and nothing is left to change after it, though AWS gives a list of one back as that one.
+- The apply role can put, change and delete the policy, and nothing is left to change after it, though AWS gives a list of one back as that one. `refused-changes.sh` finds no difference either.
 - Another project's apply role can subscribe to the bus by its tags. Of the bus's key, AWS asks that role for `kms:Decrypt` and nothing else, though the documentation names more.
-- The policy changed three times while subscribers were being made and deleted, and nothing was refused. What AWS says if two changes do meet is not seen.
-- After the bus stopped being shared, the other project could not plan, because of the key. That is changed ([above](#a-bus-that-stops-being-shared)).
+- After the bus stopped being shared, the other project could not plan, because of the key. That was wrong at first too ([above](#a-bus-that-stops-being-shared)). With the change it could plan and delete its subscribers, and then the bus and its key could be deleted.
+- AWS refuses to delete a bus that has a subscriber (`ResourceInUseException`).
 
-Still to show:
+Not seen in AWS:
 
-- The other project can plan, and delete its subscriber, when the bus isn't shared any more. Then the bus and its key can be deleted.
-- A change of the policy that was refused is put right by the next deployment, in place. The one after that finds nothing to put right, so `refused-changes.sh` knows each way in which AWS writes the policy anew.
+- **Two changes of one bus that meet.** The policy changed three times while subscribers were being made and deleted, and nothing was refused. So AWS's words for it are not known.
+- **A change of the policy that was refused, and is put right by the next deployment.** Only the tests with an imitation of AWS show that.
+- **The bus's key without the tag `rdk:shared`.** In the test the key had it still. No role's permissions look at it any more.

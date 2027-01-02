@@ -1,0 +1,6 @@
+# Another repository, whose schemas are in its own schemas/. rdk fetch keeps the copies of them in rdk-fetched/mailer/.
+kind: external-schemas
+name: mailer
+description: What the mailer sends us
+repository: https://github.com/acme/mailer
+version: v1.2.0

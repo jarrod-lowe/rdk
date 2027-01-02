@@ -131,7 +131,7 @@ func addEventsFiles(defs []parse.Definition, ctx Context, set *repofs.FileSet) e
 				}
 				e := sharedEvent{DataClassification: sharedbus.Class(d, name), eventPart: partOf(on[d.Name][i].Shape)}
 				if s := on[d.Name][i].Schema; s != "" {
-					e.Schema = &schemaRef{"#/$defs/" + s}
+					e.Schema = &schemaRef{"#/$defs/" + schema.BundledName(s)}
 					schemas = append(schemas, s)
 				}
 				file.Events[name] = e

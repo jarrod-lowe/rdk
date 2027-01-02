@@ -77,7 +77,7 @@ func TestBundle(t *testing.T) {
 		"another name":             {[]string{"alias"}, map[string]string{"alias": `{"$ref":"#/$defs/order","description":"Another name"}`, "order": order, "address": address}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			defs, err := Bundle(schemaFiles(toShare), c.names)
+			defs, err := Bundle(schemaFiles(toShare), c.names, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +94,7 @@ func TestBundle(t *testing.T) {
 
 // Whoever reads the file makes files of it again, one for each schema, and ReadSchemas finds the same in them.
 func TestBundledSchemasCanBeReadAgain(t *testing.T) {
-	defs, err := Bundle(schemaFiles(toShare), []string{"order", "moved", "bill", "part", "alias"})
+	defs, err := Bundle(schemaFiles(toShare), []string{"order", "moved", "bill", "part", "alias"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,15 +163,15 @@ func TestBundleRefusesAPartInNoPlaceForASchema(t *testing.T) {
 	if _, err := ReadSchemas(in); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Bundle(in, []string{"order"})
+	_, err := Bundle(in, []string{"order"}, "")
 	var problems Problems
 	if !errors.As(err, &problems) || len(problems) != 1 || problems[0].Line != 4 || problems[0].File != "schemas/order.yaml" {
 		t.Errorf("got %v", err)
 	}
-	if _, err := Bundle(in, []string{"address"}); err != nil {
+	if _, err := Bundle(in, []string{"address"}, ""); err != nil {
 		t.Errorf("a schema that is not asked for matters: %v", err)
 	}
-	if _, err := Bundle(in, []string{"other"}); fmt.Sprint(err) != `there is no schema "other"` {
+	if _, err := Bundle(in, []string{"other"}, ""); fmt.Sprint(err) != `there is no schema "other"` {
 		t.Errorf("got %v", err)
 	}
 }

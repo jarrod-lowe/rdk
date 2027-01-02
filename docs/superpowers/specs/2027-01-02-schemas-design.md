@@ -444,7 +444,7 @@ version: v1.2.0
 ```
 
 - **It works like `external-policies`.** `rdk fetch` copies the other repository's `schemas/` to `rdk-fetched/mailer/`, and the pipeline compares the copies with the tag.
-- **A connection names one with its source:** `schemas: [mailer/index-job]`. The Go type is in `rdk-managed/schemas/mailer`.
+- **A connection names one with its source:** `schemas: [mailer/index-job]`. The Go type is in `rdk-managed/schemas/mailer`, in the package `mailerschemas`, so that it never has the name of another package. An API's document can't name one.
 - **The other repository needs no setting for this,** only a tag. In a public repository, everyone can read its schemas anyway.
 - **A field's classification has to exist in this project,** if this project has classifications. Otherwise it is an error.
 

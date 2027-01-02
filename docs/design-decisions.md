@@ -4567,7 +4567,7 @@ Of `policy/audit` and the pipeline:
 ## DD-89 — Schemas are files in one directory, and connections name them
 
 **Decision (the user's, 2027-01-02).** A project can keep a schema for each thing that it sends in `schemas/`, and a connection names it. The design, with all five parts, is
-`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 to 4 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, using them in an API's document, the send function for queues, their data classification, and the policy for what names none. Part 5 is in the backlog (B50).
+`docs/superpowers/specs/2027-01-02-schemas-design.md`. **All five parts are built:** reading the schemas, their Go types, naming them, comparing what definitions send, using them in an API's document, the send function for queues, their data classification, the policy for what names none, and the schemas of another repository. What is left is in the backlog (B50).
 
 **Why.** Each side of a connection described the data by itself: in a Go type, in a schedule's `message`, in a table's `reshape`. When they differed, nobody knew until a message failed.
 
@@ -4633,16 +4633,32 @@ Of `policy/audit` and the pipeline:
 - **Passed over are** a type of AWS's, a connection to what can't name a schema, an API's document, and what a step sends to a queue or a bus.
 - **The audit counts what is less strict than the rest of the project or than a shared policy.** rdk's own level is the lowest already, so nothing can be below that.
 
+**The schemas of another repository** (part 5, `internal/kind/externalschemas`, `internal/sharedschemas` and `internal/fetch/shared.go`):
+
+- **`external-schemas` works as `external-policies` does (DD-79),** and shares its code: the address and version (`internal/gitsource`), the archive, the record beside the copies, `rdk fetch --check`, and the weekly issue, which is one for both kinds. What differs is in one
+  place, `contents` in `internal/fetch/shared.go`.
+- **Where schemas come from is an interface,** `schemas.Source`: a name, and a set of files. Nothing after it knows that the files are copies of a git repository. So `external-event-bus` (DD-91) can be a second source.
+- **A schema's name is `mailer/index-job`.** A `/` can't be in the name of a definition or of a file, so no name has two meanings.
+- **The types are in `rdk-managed/schemas/mailer`, in the package `mailerschemas`.** A package called `mailer` could be the one of a queue or of a module in the same file, and `context` or `queue` would hide what rdk's own code imports. Each import has the name written out.
+- **The name of a method has the source in it,** `WorkMailerIndexJob`. Two schemas can otherwise have the same name in two places. Where two still come to one name, and where two sources come to one package, it is an error.
+- **Other files in the source's `schemas/` are passed over,** as `rdk apply` does in the source itself, where they are warnings. Shared policies are stricter, as `rdk/` has nothing else. What looks like a schema and is wrong refuses the whole source. A link is always refused.
+- **The schemas of each place are read by themselves.** So a `$ref` doesn't cross from one to another, and an API's document can't name one of them. Its published document would otherwise change with another repository's.
+- **A name of a classification has to be this project's too,** if it has any. This project's own `can_become` holds for what is inside such a schema.
+- **`rdk fetch` lists each rule that changed, and no texts for people.** It doesn't judge whether old messages still fit.
+- **What a stranger wrote can't act:** it is at most 500 files of 256 KiB, its text in a message is short and printable, and in Go it is only in comments, quoted texts and names that the type maker checks. Marks that change the direction of text are taken out of the comments of all types.
+
 **Not chosen.**
 
 - A kind of definition for a schema: editors and other tools know a plain JSON Schema file.
 - Giving an API a type of its own for a shared schema, and converting. That is the copying by hand that schemas are to end.
 - Linting the file of each schema by itself. Whether it needs a limit depends on whether a request or only a reply has it.
 - Another library for the Go types. Those that were tried gave wrong types for a `const`, a shared schema or an optional field.
+- A definition for each schema of another repository. A new one would need a change in two places.
 - Checking each message now. What happens to one that fails, and to old ones that wait during a deployment, has to be designed first (B58).
 
 **Residual risk / still open.**
 
+- **Nothing tells a source who uses its schemas,** and rdk doesn't compare a schema with its last version. So a source can break its users with a new version, which they see when they take it. What is already deployed on both sides can differ.
 - **Nothing checks messages.** A required field that is missing comes out empty in Go. The README and the files that rdk makes for a handler say so.
 - **A classification in a schema is what somebody wrote.** Nothing looks at the data (B49), and a field that says nothing, in a schema that says nothing, is no finding.
 - **rdk believes what a function or Terraform says that it sends.** A function still has the queue's address, and with AWS's own library it can send anything.
@@ -4720,7 +4736,7 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 ## DD-91 — A bus says which roles of other projects may have its events
 
 **Decision (the user's, 2027-01-02).** An `event-bus` can have `subscribe_permissions`: some of its events, and a description of the roles outside the project that may subscribe to them. The design, with the other project's queue as well, is
-`docs/superpowers/specs/2027-01-02-shared-events-design.md`. **The bus's side is built, and its live test in AWS is not finished.** The queue's side comes next.
+`docs/superpowers/specs/2027-01-02-shared-events-design.md`. **The bus's side is built, and its live test in AWS passed** on 2 January 2027. The queue's side comes next.
 
 **Why.** Only the queues and step functions of a bus's own project could get its events. A project that reacts to another had no way but that project's storage, or Terraform of its own that nothing checked.
 
@@ -4741,7 +4757,7 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **A part of the bus's module is only there in a project that shares a bus** (`sharing` beside `module`, `kind.EventSharer`). So nothing that is generated for any other project changes but its roles.
 - **rdk publishes the bus's ARN itself,** under the bus's own name, once the policy is there. An address of that name in a `published-addresses` is refused.
 - **`events/<bus>.json` doesn't say who may listen, or where the bus is.** It has a version, and a new field in it needs no new one.
-- **An event's schema is in that file, complete, as JSON Schema 2020-12.** It is always in `$defs` under its name, and the event has only a `$ref` to it. So a listener's type in Go keeps its name, also when another event is shared with the same schema.
+- **An event's schema is in that file, complete, as JSON Schema 2020-12.** It is always in `$defs` under its name, and the event has only a `$ref` to it. One of another repository has its source in front, as `mailer-index-job`, and two that would have one name are refused (`schema-name`). So a listener's type in Go keeps its name, also when another event is shared with the same schema.
   What schemas refer to is there too, once, so that two events with one `address` can have one type.
   The schemas of events that aren't shared stay out. `openapi.Bundle` makes this, and a test reads the result back as the same schemas.
 - **A `$ref` to a part of a file that is in no place for a schema is refused** if an event is shared with it, such as `#/x-parts/line`. What that part refers to would be missing from the file.

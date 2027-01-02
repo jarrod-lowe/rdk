@@ -81,10 +81,10 @@ type codeData struct {
 	// a function without limits.
 	Runtime, Check, Messages, Limits, LimitsRuntime string
 	Channels                                        []channelData
-	// Types is each type of message of the user's, once. Schemas is the import path of the project's schemas, if a
+	// Types is each type of message of the user's, once. Schemas is the imports of the schemas, if a
 	// message is of one.
 	Types   []string
-	Schemas string
+	Schemas []string
 }
 
 // GenerateCalls makes the package with which the function's main hands each request to listen to a
@@ -128,6 +128,7 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 		d.Limits, d.LimitsRuntime = managed("lambda", function, "limits"), managed("lambdalimits")
 	}
 	seen := map[string]bool{}
+	var schemas []schema.TypeRef
 	for _, c := range channelsOf(attrs) {
 		data := channelData{c.name, oneLine(c.description), schema.GoName(c.name), c.message, nil, d}
 		for _, v := range c.values {
@@ -138,7 +139,7 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 			return err
 		}
 		if c.message.Schema != "" {
-			d.Schemas = managed(schema.SchemasDir)
+			schemas = append(schemas, c.message)
 			continue
 		}
 		if seen[c.message.Type] {
@@ -153,6 +154,7 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 	if err := emitGo(out.Managed, path.Join(checkPackage(function), "channels.go"), "channels.go.tmpl", d); err != nil {
 		return err
 	}
+	d.Schemas = schema.SchemaImports(managed(), schemas...)
 	return emitGo(out.Managed, path.Join(clientsDir, name, "client.go"), "client.go.tmpl", d)
 }
 
@@ -161,7 +163,7 @@ func (Kind) GenerateCalls(function string, callers []map[string]any, ctx emit.Co
 func (c channel) parameter(value string) string {
 	name := schema.GoName(value)
 	name = strings.ToLower(name[:1]) + name[1:]
-	if token.IsKeyword(name) || name == "ctx" || name == "message" || name == "c" || name == "string" || name == "error" || name == schema.SchemasDir && c.message.Schema != "" {
+	if token.IsKeyword(name) || name == "ctx" || name == "message" || name == "c" || name == "string" || name == "error" || c.message.Schema != "" && strings.HasPrefix(c.message.Go(""), name+".") {
 		name += "Value"
 	}
 	return name
