@@ -2,6 +2,7 @@ package apply
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -105,7 +106,8 @@ func diagnosticsIn(err error) []*diag.Error {
 		}
 		return out
 	}
-	if d, ok := err.(*diag.Error); ok {
+	var d *diag.Error
+	if errors.As(err, &d) {
 		return []*diag.Error{d}
 	}
 	return nil

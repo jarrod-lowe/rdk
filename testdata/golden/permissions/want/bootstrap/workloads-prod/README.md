@@ -856,6 +856,11 @@ A project with an older rdk makes it again when someone runs that project's `boo
     It can neither make nor see an API's key, and neither listen nor send;
   - create the event buses of EventBridge, and the subscribers that take events from a bus to a queue,
     only with those tags and this environment's names. It can neither send an event nor read one;
+  - put a policy on those event buses, for rdk to say who outside the project may listen. IAM can't look into
+    it, so it could also let another AWS account in;
+  - subscribe to an event bus of another project, and use its encryption key through EventBridge, only if the
+    bus or key has this environment's name in `rdk:environment`, and `rdk:shared` with the value `true`. The
+    bus's own policy says which events;
   - create the groups of schedules of EventBridge Scheduler, only with those tags and this environment's
     names, and the schedules in them. AWS gives a schedule no tags, so its group's name alone holds it;
   - create encryption keys in AWS KMS, only with those tags, and their other names (aliases), only under
@@ -905,8 +910,8 @@ A project with an older rdk makes it again when someone runs that project's `boo
   name, so they can read one with neither tag too.
 - Both roles can read the settings of this environment's live updates. An API of AppSync has no name,
   so they can read one with neither tag too, but never the keys of one.
-- Both roles can read the settings of this environment's event buses, and of their subscribers. No
-  setting shows an event.
+- Both roles can read the settings of this environment's event buses, with their policies, and of their
+  subscribers. No setting shows an event.
 - Both roles can read every address that a project publishes for others in the same
   environment, in the path listed above. They can also list the names and descriptions of
   all parameters in the account and region, as AWS cannot narrow that, but not their values.
