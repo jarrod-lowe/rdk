@@ -118,7 +118,7 @@ func (r *reader) bundle() {
 	if r.published {
 		return
 	}
-	c := &copier{r: r, files: map[string]*node{}, names: map[string]string{}, added: map[string]bool{}}
+	c := newCopier(r, func(file string) string { return componentRef + componentOf(file) })
 	var inside []*node
 	r.eachRef(r.root, objectFields, func(owner, ref *node) {
 		if strings.HasPrefix(ref.text, "#") {
@@ -206,12 +206,17 @@ func (n *node) remove(key string) {
 // copier copies the files of schemas.
 type copier struct {
 	r      *reader
-	refs   []*node          // those in the document that lead to a file
-	files  map[string]*node // the ones in use
+	place  func(file string) string // where the copy of a file is, for a $ref
+	refs   []*node                  // those in the document that lead to a file
+	files  map[string]*node         // the ones in use
 	names  map[string]string
 	parts  []copiedPart
 	added  map[string]bool // the names that the copies have
 	failed bool
+}
+
+func newCopier(r *reader, place func(string) string) *copier {
+	return &copier{r: r, place: place, files: map[string]*node{}, names: map[string]string{}, added: map[string]bool{}}
 }
 
 // copiedPart is a part of a file that a $ref in it names. OpenAPI 3.0 has no $defs, so there it is a schema of its own.
@@ -328,7 +333,7 @@ func (c *copier) ref(n, ref *node, file string) *node {
 		file = pathpkg.Join(schemasDir, to)
 	}
 	out := made(n, mapNode, "")
-	lead := made(ref, stringNode, componentRef+componentOf(file))
+	lead := made(ref, stringNode, c.place(file))
 	if place != "" && !c.r.v31 {
 		target, ok := (&reader{files: map[string]*node{}}).target(ref)
 		if !ok {
