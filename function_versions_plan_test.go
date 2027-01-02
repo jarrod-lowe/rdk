@@ -376,6 +376,7 @@ func (p *versionsProject) modules(release int) {
 	}
 	if release >= beforeCanary {
 		without(fn, `resource "aws_lambda_alias" "canary"`)
+		api["outputs.tf"] = regexp.MustCompile(`(?s)output "canary_url" \{.*?\n\}\n`).ReplaceAllLiteralString(api["outputs.tf"], "")
 		cut(fn, "main.tf", `"What calls this function calls."`, `"What calls this function calls: the newest version."`)
 		cut(fn, "main.tf", "\n  lifecycle {\n    ignore_changes = [function_version, routing_config]\n  }\n", "")
 		cut(fn, "main.tf", "  depends_on = [aws_lambda_alias.canary]\n", "")
