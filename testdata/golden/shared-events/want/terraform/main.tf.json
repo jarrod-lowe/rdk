@@ -43,7 +43,6 @@
       ],
       "log_groups": "/core/${var.environment.name}/*",
       "name": "${replace(replace(var.names[\"events-key\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
-      "shared": true,
       "source": "./modules/encryption-key"
     },
     "orders": {

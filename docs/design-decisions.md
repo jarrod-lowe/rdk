@@ -4720,7 +4720,7 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 ## DD-91 — A bus says which roles of other projects may have its events
 
 **Decision (the user's, 2027-01-02).** An `event-bus` can have `subscribe_permissions`: some of its events, and a description of the roles outside the project that may subscribe to them. The design, with the other project's queue as well, is
-`docs/superpowers/specs/2027-01-02-shared-events-design.md`. **The bus's side is built, and not yet tried in AWS.** The queue's side comes next.
+`docs/superpowers/specs/2027-01-02-shared-events-design.md`. **The bus's side is built, and its live test in AWS is not finished.** The queue's side comes next.
 
 **Why.** Only the queues and step functions of a bus's own project could get its events. A project that reacts to another had no way but that project's storage, or Terraform of its own that nothing checked.
 
@@ -4735,10 +4735,10 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
   off for a moment. The generated README has the commands.
 - **The policy is made through the Cloud Control API** (`AWS::EventsV2::ResourcePolicy`), as the pinned provider has no resource for it.
 - **The pipeline looks whether AWS has the policy that was asked for** (`refused-changes.sh`), as Terraform doesn't. The provider's `aws_cloudcontrolapi_resource` keeps what it asked for in the state even if AWS refused it, and never compares that with what AWS
-  has (v6.75.0, `internal/service/cloudcontrol/resource.go`). So after a failed change, such as while another deployment was changing the bus, the next plan had nothing to change, and a role that was taken out could go on subscribing. The plan has both, and the script
+  has (v6.75.0, `internal/service/cloudcontrol/resource.go`). So after a failed change the next plan had nothing to change, and a role that was taken out could go on subscribing. The plan has both, and the script
   compares them before each apply. If they differ, it asks AWS for the whole policy again, in place, and stops the deployment if AWS refuses. With a new change of the same policy in the plan
   it only warns, as that may be what corrects it, and compares again after Terraform.
-- **Other parts of the two modules are only there in a project that shares a bus** (`sharing` beside `module`, `kind.EventSharer`). So nothing that is generated for any other project changes but its roles.
+- **A part of the bus's module is only there in a project that shares a bus** (`sharing` beside `module`, `kind.EventSharer`). So nothing that is generated for any other project changes but its roles.
 - **rdk publishes the bus's ARN itself,** under the bus's own name, once the policy is there. An address of that name in a `published-addresses` is refused.
 - **`events/<bus>.json` doesn't say who may listen, or where the bus is.** It has a version, and a new field in it needs no new one.
 - **An event's schema is in that file, complete, as JSON Schema 2020-12.** It is always in `$defs` under its name, and the event has only a `$ref` to it. So a listener's type in Go keeps its name, also when another event is shared with the same schema.
@@ -4746,7 +4746,7 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
   The schemas of events that aren't shared stay out. `openapi.Bundle` makes this, and a test reads the result back as the same schemas.
 - **A `$ref` to a part of a file that is in no place for a schema is refused** if an event is shared with it, such as `#/x-parts/line`. What that part refers to would be missing from the file.
 - **The apply role may subscribe to a bus with two tags:** its own environment in `rdk:environment`, and `rdk:shared`. The project of the bus is not in the condition, as the bus's policy decides about that.
-- **Both roles may decrypt with the key of any bus of their environment, only through EventBridge.** EventBridge asks for that, and for nothing else, of whoever makes, reads or deletes a subscriber (measured). It doesn't need `rdk:shared`: after a bus had stopped being shared, the other project could not plan any more, so it could not take its own subscriber away, and the bus could not be deleted. Who may listen is still held by the bus's tags and its policy.
+- **Both roles may decrypt with the key of any bus of their environment, only through EventBridge.** EventBridge asks for that, and for nothing else, of whoever makes, reads or deletes a subscriber (measured). It doesn't need `rdk:shared`: after a bus had stopped being shared, the other project could not plan any more, so it could not take its own subscriber away, and the bus could not be deleted. Who may listen is still held by the bus's tags and its policy. So the key has no tag for sharing.
   `RolesVersion` is 43, as 42 is kept for other work.
 - **A kind can have findings whose level a policy sets** (`schema.Kind.Findings`, `findings` in its policy). The first is `role_in_every_environment`, a warning by itself: one role that fits in every environment could mix test and production.
 - **The audit report lists it too, and an entry that names no project** (DD-88). Letting in every rdk project of an environment is allowed, and someone should see it.
@@ -4762,7 +4762,8 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 
 **Residual risk / still open.**
 
-- **That the policy holds within one account is not proven.** AWS's examples are for other accounts. Until the live test has shown it, `rdk apply` is the only sure check of event names.
+- **AWS says only "Access denied." when the bus's policy refuses a role,** and names no policy. That it holds within one account is seen in the live test, as AWS's examples are for other accounts.
+- **Changes of one bus at the same moment were not seen to fail.** AWS refuses one of two subscribers that are made at once (measured in DD-64, within one project). But in the live test, three changes of the policy and three deployments went well while another role made and deleted subscribers 75 times. The advice to run the job again stays.
 - **Whoever can give a role tags, a path or a name can make it fit.** With the tag `rdk:project` of the bus's own project, it gets every event. It needs permissions of its own for that, and to subscribe.
 - **A `*` in a name also fits a path that begins so,** such as `app-prod-*` and the role `other` at `/app-prod-team/`. IAM's `*` takes a `/`, and it has no condition for a role's name alone. The README says so. Tags, or a name without `*`, don't have this.
 - **Taking out an event or a role cuts nobody off.** AWS looks only when a subscriber is made or its filter changes.

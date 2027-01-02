@@ -1,6 +1,6 @@
 # Events to another project's queue
 
-**Status:** approved on 2 January 2027 (DD-91, called R34 in the requirements that it comes from). **Part 1, the bus's side, is built, and not yet tried in AWS.** [What building it changed](#what-building-part-1-changed) is at the end, and holds where it differs from the rest. It builds on events within one project (DD-64), which were tested in AWS.
+**Status:** approved on 2 January 2027 (DD-91, called R34 in the requirements that it comes from). **Part 1, the bus's side, is built, and its live test in AWS is not finished** ([what it has shown](#for-the-live-test)). [What building it changed](#what-building-part-1-changed) is at the end, and holds where it differs from the rest. It builds on events within one project (DD-64), which were tested in AWS.
 
 A queue can ask for events from another project's bus, in the same AWS account and environment. The bus says which events others may have, and doesn't have to name who they are. The listening project owns everything else: what joins the queue to the bus, its permissions, its failure queue and its alarms. A project without rdk can listen too.
 
@@ -214,7 +214,7 @@ The events file in the bus's repository lists the shared events and their fields
 | --- | --- |
 | Bus first | The queue connects at its own first deployment, and catches up |
 | Queue first | It deploys without the connection, warns, and its alarm is on. Its next deployment after the bus is published connects it, and it catches up |
-| The address disappears later | The queue's deployment stops, so that the connection isn't removed by accident. Until then events keep arriving |
+| The address disappears later | The queue's deployment stops, so that the connection isn't removed by accident. Until then events keep arriving. Once the connection is out of the queue's definition, a deployment removes it, [also if the bus isn't shared any more](#a-bus-that-stops-being-shared) |
 | The bus is to be deleted or replaced | AWS refuses while any queue is connected. Each queue's project has to remove its connection first |
 | The queue's project goes | Nothing is needed in the bus's project |
 
@@ -268,15 +268,15 @@ An environment that isn't written keeps to its own. In this example test's queue
 ## Changes to the deploy roles
 
 - The apply role gets a statement to join another project's shared bus, and may write the policy of its own buses. The plan role may read that policy. There is room: the events policy has 2,929 of 6,144 characters today.
-- A bus with an encryption key of its own can be shared too. AWS asks whoever connects for the use of that key, so the key gets the same tag, and both deploy roles may use it through EventBridge only.
+- A bus with an encryption key of its own can be shared too. AWS asks whoever makes, reads or deletes a subscriber for `kms:Decrypt` with that key, and for nothing else. Both deploy roles may do that through EventBridge only, with the key of any bus of their environment. The key needs no tag for it (see [a bus that stops being shared](#a-bus-that-stops-being-shared)).
 - `RolesVersion` goes up by one, so each environment needs `bootstrap.sh` again.
 
 ## What stays a risk
 
-- **Two projects deploying at the same moment can collide.** AWS adds or removes one connection on a bus at a time. It matters only when both deployments add or remove one. The second then fails with a message that says to run it again. Nothing is lost.
+- **Two projects deploying at the same moment can collide.** AWS adds or removes one connection on a bus at a time. It matters only when both deployments add or remove one. The second then fails with a message that says to run it again. Nothing is lost. The live test didn't see it: three changes of the bus's policy and three deployments went well, while another role made and deleted subscribers 75 times.
 - **The bus's project isn't told who listens.** If it renames an event, an rdk project finds out at its next pull request, and no alarm goes off. A project without rdk isn't told at all. The change to the events file shows in the bus's own pull request.
 - **Taking an event or a role out of `subscribe_permissions` doesn't cut off who already gets it.** AWS checks only when a subscriber is made or its filter changes.
-- **The bus's policy is unproven within one account.** AWS's examples are for other accounts. If the live test shows that it doesn't hold, `rdk apply` is the only check on event names.
+- **AWS doesn't say that it was the bus's policy.** It refuses with "Access denied." alone, so the reader needs a hint. That the policy holds within one account is seen in the live test.
 - **Five at a time.** AWS lets five queues catch up on one bus at once.
 - **Five buses.** AWS allows that many in an account and Region, unless asked for more. Sharing a bus adds none.
 
@@ -341,10 +341,19 @@ bus's own project, and the administrators.
 **Administrators.** To send events again that weren't delivered, someone makes a subscriber that names no event, which the policy refuses. IAM has no condition for "is an administrator". IAM Identity Center makes its roles at a path that nobody else can use, with the name
 of the permission set in them, so those ending in `AdministratorAccess` are let through. Any other administrator takes the policy off and puts it back, and the generated README has the commands.
 
-**A refused change.** AWS can refuse a change of the policy, such as while another deployment is changing the bus. Terraform then has the new policy in its state all the same, and its next plan changes nothing. So before each apply, the pipeline's `refused-changes.sh`
+**A refused change.** AWS can refuse a change of the policy, such as for what is in it. It documents that it also refuses one while another deployment is changing the bus, which the live test didn't see. Terraform then has the new policy in its state all the same, and its next plan changes nothing. So before each apply, the pipeline's `refused-changes.sh`
 compares the policy that was asked for with the one that AWS has, both of which are in the plan. If they differ, it sends AWS the whole policy again, in place, and the deployment stops if AWS refuses. If the next deployment changes the policy once more, the refused
 change comes first, for some seconds, as Terraform sends only the difference from it. If AWS refuses it again, the deployment goes on, as the new change may be what corrects it, and
 the script compares the two once more after Terraform.
+
+### A bus that stops being shared
+
+Without `subscribe_permissions`, the bus loses its policy, the tag `rdk:shared` and its published ARN. Nobody's subscriber goes with that, and the events still arrive.
+
+- **No deploy role of another project can subscribe any more,** as that needs the tag.
+- **Each can still read and delete its own subscriber.** At first the bus's key had the tag too, and the roles could use the key only with it. Then the other project could not even plan: reading its subscriber gave `KMS_ACCESS_DENIED`. So it could not take the subscriber
+  away, and AWS doesn't delete a bus that has one. Now the roles may decrypt with the key of any bus of their environment, only through EventBridge, and the key has no such tag.
+- **What that lets them do is little.** They get no event by it, as subscribing needs the tag on the bus, and its policy.
 
 ### The events file
 
@@ -390,18 +399,24 @@ the script compares the two once more after Terraform.
 | --- | --- |
 | The field, and reading it | `internal/events/shared.go` |
 | The policy, and the checks that need all definitions | `internal/sharedbus` |
-| The files of the two modules that only a project with a shared bus has | `sharing` in `internal/kind/eventbus` and `internal/kind/encryptionkey` |
+| The files of the bus's module that only a project with a shared bus has | `sharing` in `internal/kind/eventbus` |
 | The events file, and the README's part | `internal/generate/sharedbuses.go` |
 | The schemas for the events file | `internal/openapi/defs.go`, which copies with `bundle.go` |
 | Levels of a kind's findings | `internal/settings/findings.go` |
 
 ### For the live test
 
-Part 1 needs these shown in AWS, on top of the list above:
+Part 1 needs these shown in AWS, on top of the list above. The test is not finished. Shown so far, on 2 January 2027:
 
-- A `Deny` in the bus's policy holds for a role of the same account, also through the Cloud Control API, with `events:Metadata/event` as the policy has it.
+- A `Deny` in the bus's policy holds for a role of the same account, also through the Cloud Control API, with `events:Metadata/event` as the policy has it. AWS's words are only "Access denied.", without the name of a policy.
+- AWS takes such a policy only if a filter that names no event is refused under each set of conditions by itself (`NamesNoEvent<k>`).
 - An administrator of IAM Identity Center can replay, and the README's commands work.
 - The apply role can put, change and delete the policy, and nothing is left to change after it, though AWS gives a list of one back as that one.
-- Another project's apply role can subscribe to the bus by its tags, and use the bus's key. Which actions AWS asks of the key, as the documentation names more than were measured.
-- What happens if the policy changes while a subscriber is being made.
+- Another project's apply role can subscribe to the bus by its tags. Of the bus's key, AWS asks that role for `kms:Decrypt` and nothing else, though the documentation names more.
+- The policy changed three times while subscribers were being made and deleted, and nothing was refused. What AWS says if two changes do meet is not seen.
+- After the bus stopped being shared, the other project could not plan, because of the key. That is changed ([above](#a-bus-that-stops-being-shared)).
+
+Still to show:
+
+- The other project can plan, and delete its subscriber, when the bus isn't shared any more. Then the bus and its key can be deleted.
 - A change of the policy that was refused is put right by the next deployment, in place. The one after that finds nothing to put right, so `refused-changes.sh` knows each way in which AWS writes the policy anew.

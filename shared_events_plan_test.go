@@ -16,7 +16,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/eventbus"
 )
 
@@ -79,32 +78,6 @@ func TestTheModuleOfASharedBus(t *testing.T) {
     error_message = "a bus that is not shared has a policy or a tag for that"
   }`),
 	})
-}
-
-func TestTheModuleOfASharedBussKey(t *testing.T) {
-	t.Parallel()
-	tests := map[string]string{}
-	for shared, tags := range map[string]string{"true": `{ "rdk:deletable" = "true", "rdk:shared" = "true" }`, "null": `{ "rdk:deletable" = "true" }`} {
-		tests[shared+".tftest.hcl"] = `
-mock_provider "aws" {}
-
-run "key" {
-  command = plan
-  variables {
-    name                = "demo-dev-events-key"
-    description         = "d"
-    deletion_protection = false
-    shared              = ` + shared + `
-    log_groups          = "/demo/dev/*"
-  }
-  assert {
-    condition     = aws_kms_key.this.tags == tomap(` + tags + `)
-    error_message = "the tags are ${jsonencode(aws_kms_key.this.tags)}"
-  }
-}
-`
-	}
-	testModule(t, withSharing(t, encryptionkey.New().ModuleFS(), encryptionkey.New().SharingFS()), tests)
 }
 
 // fakePolicies is the Cloud Control API for the policies of event buses. As AWS does, it has one for each bus, makes none

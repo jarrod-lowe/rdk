@@ -12,7 +12,6 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/dynamodbtable/relay/rows"
-	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/publishedaddresses"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -50,8 +49,8 @@ func sharingInputs(d parse.Definition) map[string]any {
 	return map[string]any{kind.InputSubscribePolicy: fmt.Sprintf("${var.settings[%q][%q]}", d.Name, kind.InputSubscribePolicy)}
 }
 
-// vendorSharing adds the parts of modules that only a project with a shared bus has: of the buses, of the keys if such a bus
-// has one, and the module that publishes addresses, which the project may have no definition for.
+// vendorSharing adds the parts of modules that only a project with a shared bus has: of the buses, and the module that publishes addresses,
+// which the project may have no definition for.
 func vendorSharing(defs []parse.Definition, set *repofs.FileSet) error {
 	buses := sharedBuses(defs)
 	if len(buses) == 0 {
@@ -60,11 +59,6 @@ func vendorSharing(defs []parse.Definition, set *repofs.FileSet) error {
 	k, _ := kind.Lookup(buses[0].Kind)
 	if err := vendorModule(k.Name(), k.(kind.EventSharer).SharingFS(), set); err != nil {
 		return err
-	}
-	if slices.ContainsFunc(buses, func(d parse.Definition) bool { return encryptionkey.Of(d.Attrs) != "" }) {
-		if err := vendorModule(encryptionkey.Name, encryptionkey.New().SharingFS(), set); err != nil {
-			return err
-		}
 	}
 	addresses := publishedaddresses.New()
 	if slices.ContainsFunc(defs, func(d parse.Definition) bool { return d.Kind == addresses.Name() }) {

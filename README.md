@@ -2633,7 +2633,7 @@ With `subscribe_permissions`, rdk also does this:
   `rdk-managed/README.md` says what another administrator does to send events again.
 - **The bus's ARN is published** for other projects, by default at `/published/<environment>/<project>/<bus>/arn` in Parameter Store. So no address in a `published-addresses` can have the bus's name.
 - **`rdk-managed/events/<bus>.json` has each shared event,** with the names of its fields and its data classification, for the people who write the other project. If the event names a schema in `schemas`, that is there too, as standard JSON Schema 2020-12, with its descriptions: in `$defs`, under its name, with what it refers to. The schemas of other events stay out, and the file doesn't say who may listen.
-- **The bus gets the tag `rdk:shared`,** and so does its own encryption key if it has one. Without it, no deploy role of rdk's in another project can use either.
+- **The bus gets the tag `rdk:shared`.** Without it, no deploy role of rdk's in another project can subscribe to the bus.
 
 `rdk-managed/README.md` has an example in Terraform of a listener that doesn't use rdk.
 
@@ -2644,7 +2644,10 @@ With `subscribe_permissions`, rdk also does this:
 **Nobody is cut off by a change here.** If you take out an event or a role, whoever listens already goes on getting events until their subscriber is deleted or its filter changes. You aren't told who listens, and no alarm goes off when you
 rename an event that someone uses. The file in `rdk-managed/events` shows such a change in the pull request.
 
-**AWS can refuse a change of the policy,** such as while another deployment is changing the same bus. The deployment then fails, and the old policy stays in force. Run the job again: the pipeline sees that AWS has another policy than your definition
+**To stop sharing the bus, take out `subscribe_permissions`.** The policy, the tag and the published ARN go, so no deploy role of another project can subscribe any more. Those who listen already get their events as before. Their deploy roles can still
+delete their subscribers, also if the bus has an encryption key. Ask them to before you delete the bus, as AWS refuses that while someone listens. A role that doesn't come from rdk is then held only by its own permissions, as the bus has no policy any more.
+
+**AWS can refuse a change of the policy,** such as if another deployment changes the same bus at that moment. (We haven't seen that in AWS: in our test every change went well, while another role made and deleted subscribers of the bus.) The deployment then fails, and the old policy stays in force. Run the job again: the pipeline sees that AWS has another policy than your definition
 asks for, and changes it. Terraform by itself doesn't see that.
 
 ### Delete an event bus

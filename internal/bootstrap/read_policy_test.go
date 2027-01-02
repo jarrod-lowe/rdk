@@ -21,7 +21,7 @@ var (
 	otherTags = keys{"aws:ResourceTag/rdk:project": {"acme-dev"}, "aws:ResourceTag/rdk:environment": {"x"}}
 	// theirBusKey is what AWS says of the key of a bus in the environment of the same name of another project (DD-91).
 	theirBusKey = keys{"aws:ResourceTag/rdk:project": {"billing"}, "aws:ResourceTag/rdk:environment": {"dev"}, "kms:EncryptionContext:aws:events:event-busv2:arn": {"arn:aws:events:us-east-1:111111111111:event-busv2/billing-dev-events/a1"}}
-	viaLambda  = keys{"kms:ViaService": {"lambda.us-east-1.amazonaws.com"}}
+	viaLambda   = keys{"kms:ViaService": {"lambda.us-east-1.amazonaws.com"}}
 )
 
 const acct = ":us-east-1:111111111111:"
