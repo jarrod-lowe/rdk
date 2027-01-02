@@ -85,9 +85,12 @@ missed=
 if [ -n "$unanswered" ]; then
   missed=$'\n'"GitHub did not answer about these, so they may have a newer version too:$unanswered."$'\n'
 fi
-means=
+# What step 5 says, which differs between the two.
+step="Read the plan: a policy can change resources that are deployed, in every environment."
 case $kinds in
-  *schemas*) means=" A schema changes Go types: if your code no longer compiles, correct it in the same pull request." ;;
+  policies) ;;
+  schemas) step="Read the plan. A schema changes Go types: if your code no longer compiles, correct it in the same pull request." ;;
+  *) step+=" A schema changes Go types: if your code no longer compiles, correct it in the same pull request." ;;
 esac
 # The commands are those of the README, under "Share policies between repositories".
 cat >"$work/body" <<END
@@ -113,7 +116,7 @@ To take one:
    \`\`\`
 
 4. Commit it, and open a pull request.
-5. Read the plan: a policy can change resources that are deployed, in every environment.$means
+5. $step
 6. Merge.
 
 The weekly run of \`rdk-security.yml\` changes this issue when something else is out, and closes it when this project uses the newest versions. If you remove the last definition of shared $kinds, close it yourself, as nothing looks any more.

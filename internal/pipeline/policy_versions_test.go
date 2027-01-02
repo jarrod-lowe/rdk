@@ -290,6 +290,9 @@ func TestTheIssueAboutSchemas(t *testing.T) {
 			t.Fatalf("%+v", open)
 		}
 		mustContain(t, "the issue", open[0].Body, "takes "+kinds+" from", "`rdk/mailer.yaml`", "v1.0.0 is in use", "no longer compiles")
+		if got, want := strings.Contains(open[0].Body, "a policy can change resources"), kinds != "schemas"; got != want {
+			t.Errorf("with %s, the issue speaks of policies in the plan: %t, want %t", kinds, got, want)
+		}
 		mustNotContain(t, "the issue", open[0].Body, "$", `\`)
 	}
 	s := policySandbox(t, []PolicySource{{Name: "a", File: "rdk/a.yaml", Repository: "a/b", Version: "v1.0.0", What: "x"}}, tags)
