@@ -171,6 +171,12 @@ func CheckOnlyForRdk(defs []parse.Definition) []diag.Diagnostic {
 	return ds
 }
 
+// CheckByType checks the types of environment of a value that is in neither Table nor the other checks: who may have a
+// bus's events (internal/sharedbus).
+func CheckByType(file, field string, values schema.ByType, defs []parse.Definition) []diag.Diagnostic {
+	return checkVariable(file, field, values, environmentsOf(defs))
+}
+
 // checkVariable checks the keys of one variable, and that every environment has a value,
 // under the rules for a size in a policy. One with none has no default to fall to.
 func checkVariable(file, field string, values schema.ByType, envs []naming.Environment) []diag.Diagnostic {

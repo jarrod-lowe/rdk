@@ -447,6 +447,7 @@ type rules struct {
 	// shared ones, by the source's name.
 	defaults defaultValues
 	shared   []defaultValues
+	levels   map[about]level // of the findings of kinds
 }
 
 // accepted is the kinds of policy that definitions of a kind accept.
@@ -732,6 +733,8 @@ func readRules(defs []parse.Definition, envs []naming.Environment) (rules, []dia
 	r.defaults, more = readDefaults(defs, envs)
 	ds = append(ds, more...)
 	ds = append(ds, r.checkDefaults(policies)...)
+	r.levels, more = levelsOf(defs, sources)
+	ds = append(ds, more...)
 	return r, append(ds, r.checkSources()...)
 }
 
@@ -742,6 +745,8 @@ func CheckShared(policies []parse.Definition) []diag.Diagnostic {
 	var ds, more []diag.Diagnostic
 	r.entries, ds = readEntries(policies, nil)
 	_, more = readDefaults(policies, nil)
+	_, levels := readLevels(policies)
+	more = append(more, levels...)
 	return append(append(ds, more...), r.checkDefaults(policies)...)
 }
 

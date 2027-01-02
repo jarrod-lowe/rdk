@@ -76,9 +76,9 @@ const (
 
 // The levels of a finding.
 const (
-	LevelError   = "error"
-	LevelWarning = "warning"
-	LevelIgnore  = "ignore"
+	LevelError   = schema.LevelError
+	LevelWarning = schema.LevelWarning
+	LevelIgnore  = schema.LevelIgnore
 )
 
 // Finding is one thing that rdk can find wrong with where data goes, and whose level the project chooses.
@@ -146,7 +146,7 @@ func findingNames() []string {
 }
 
 func levelField(name, description string) schema.Field {
-	return schema.Field{Name: name, Type: schema.StringType, Choices: []string{LevelError, LevelWarning, LevelIgnore},
+	return schema.Field{Name: name, Type: schema.StringType, Choices: schema.Levels(),
 		Description: description, Example: LevelWarning}
 }
 
