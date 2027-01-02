@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/parse"
@@ -327,6 +328,8 @@ func TestKindsWithItemsByType(t *testing.T) {
 	if len(inAMap) == 0 {
 		t.Error("no kind has values by type in a map, so this tested nothing of them")
 	}
+	// Who may have the events of a bus is for internal/sharedbus, and no module gets it as it is.
+	const permissions = "event-bus " + events.PermissionsField
 	var nested func(k string, f schema.Field)
 	nested = func(k string, f schema.Field) {
 		inner := f.Fields
@@ -357,7 +360,9 @@ func TestKindsWithItemsByType(t *testing.T) {
 				}
 				continue
 			}
-			nested(k.Name(), f)
+			if k.Name()+" "+f.Name != permissions {
+				nested(k.Name(), f)
+			}
 			if !f.ByType {
 				continue
 			}

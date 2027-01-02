@@ -14,7 +14,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/schema"
 )
 
-//go:embed module
+//go:embed module sharing
 var moduleFS embed.FS
 
 const (
@@ -57,11 +57,13 @@ const (
 	InputCDNs    = "cdn_arns"
 	InputBuses   = "event_bus_names"
 	InputSenders = "senders"
+	// InputShared is only there with SharingFS: whether a bus that uses the key has events for other projects.
+	InputShared = "shared"
 )
 
 // Kind is the encryption-key resource kind.
 type Kind struct {
-	module fs.FS
+	module, sharing fs.FS
 }
 
 // New returns the encryption-key kind with its module subtree rooted for vendoring.
@@ -70,11 +72,18 @@ func New() Kind {
 	if err != nil {
 		panic(err) // unreachable: "module" is a valid path and //go:embed guarantees the subtree at compile time
 	}
-	return Kind{module: sub}
+	sharing, err := fs.Sub(moduleFS, "sharing")
+	if err != nil {
+		panic(err) // unreachable, likewise
+	}
+	return Kind{module: sub, sharing: sharing}
 }
 
 // Name is the kind's name as written in a definition file's `kind:` field.
 func (Kind) Name() string { return Name }
+
+// SharingFS is what the module has beside ModuleFS in a project where a bus with a key shares its events (DD-91).
+func (k Kind) SharingFS() fs.FS { return k.sharing }
 
 // Policies lists the kinds of policy that a key accepts.
 func (Kind) Policies() []string { return []string{"policy/" + Name} }

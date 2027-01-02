@@ -1,0 +1,6 @@
+kind: policy/data-classification
+name: data
+description: The data of the shop
+classifications:
+  internal: { description: IDs and counts that identify nobody, regions: anywhere, can_become: [protected] }
+  protected: { description: Names and addresses, regions: [ap-southeast-2] }

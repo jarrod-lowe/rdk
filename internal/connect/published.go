@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/events"
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/offer"
@@ -46,6 +47,26 @@ func Published(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (
 	var ds []diag.Diagnostic
 	owners := map[string]string{} // address to the file that publishes it
 	keys := map[string]string{}   // offer.AddressKey to the value that has it
+	// A bus that other projects may subscribe to publishes itself. They come first, so that an error is about what the
+	// author can change.
+	shared := map[string]bool{}
+	for _, name := range names {
+		d := byName[name]
+		k, _ := lookup(d.Kind)
+		s, ok := k.(kind.EventSharer)
+		if !ok || len(s.SubscribePermissions(d.Attrs)) == 0 {
+			continue
+		}
+		if !naming.IsFlat(name) {
+			ds = append(ds, diag.Diagnostic{Code: diag.CodeAddressValueName, File: d.File, Field: "name",
+				Summary: fmt.Sprintf("rdk publishes the ARN of %q for other projects, as it has %s, and an address can have only lowercase letters and digits, in words joined by single dashes", name, events.PermissionsField),
+				Hint:    "rename the bus"})
+			continue
+		}
+		owners[name], shared[name] = d.File, true
+		keys[offer.AddressKey(name, kind.ValueShared)] = fmt.Sprintf("%q of the address %q", kind.ValueShared, name)
+		out[name] = append(out[name], PublishedValue{Address: name, Value: kind.ValueShared, Target: name, TargetKind: d.Kind, Rendered: renderRef(name, kind.OutputShared, "")})
+	}
 	for _, name := range names {
 		d := byName[name]
 		k, _ := lookup(d.Kind)
@@ -57,6 +78,11 @@ func Published(defs []parse.Definition, lookup func(string) (kind.Kind, bool)) (
 			field := "addresses." + pub.Address
 			bad := func(code, field, summary, hint string) {
 				ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: field, Summary: summary, Hint: hint})
+			}
+			if shared[pub.Address] {
+				bad(diag.CodeAddressDuplicate, field, fmt.Sprintf("the address %q is that of the event bus %q, which rdk publishes by itself, as it has %s in %s", pub.Address, pub.Address, events.PermissionsField, owners[pub.Address]),
+					"give this address another name")
+				continue
 			}
 			if first, dup := owners[pub.Address]; dup {
 				bad(diag.CodeAddressDuplicate, field, fmt.Sprintf("the address %q is published in %s already", pub.Address, first),

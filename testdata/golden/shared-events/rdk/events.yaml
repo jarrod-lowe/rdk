@@ -1,0 +1,21 @@
+kind: event-bus
+name: events
+description: What happened in core, by IDs only
+data_classification: protected
+encryption_key: events-key
+subscribe_permissions:
+  - events: [action-requested]
+    data_classification: internal
+    classification_lowered_from: [protected]
+    classification_reason: Only the ID of the action, and no name or address
+    granted_to_roles:
+      - tags: # an rdk project
+          rdk:project: [jmail-email]
+          rdk:environment: ["${environment}"]
+      - path: [/other-app/] # one without rdk
+        name: ["other-app-${environment}-*"]
+  - events: [order-placed]
+    granted_to_roles:
+      - tags:
+          rdk:project: [reports]
+          rdk:environment: { default: ["${environment}"], prod: [prod, stage] }

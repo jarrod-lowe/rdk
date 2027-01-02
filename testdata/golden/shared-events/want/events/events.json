@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "project": "core",
+  "bus": "events",
+  "events": {
+    "action-requested": {
+      "data_classification": "internal",
+      "fields": {
+        "actionId": {},
+        "kind": {}
+      }
+    },
+    "order-placed": {
+      "data_classification": "protected",
+      "fields": {
+        "delivery": {
+          "fields": {
+            "city": {},
+            "country": {}
+          }
+        },
+        "lines": {
+          "items": [
+            {
+              "fields": {
+                "count": {},
+                "sku": {}
+              }
+            }
+          ]
+        },
+        "orderId": {}
+      }
+    }
+  }
+}

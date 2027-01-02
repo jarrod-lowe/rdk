@@ -56,7 +56,7 @@ var groups = []struct {
 	{"Protection turned off", []string{"deletion-protection-off", "account-local-off", "versions-off", "backups-off", "key-rotation-off", "capacity-unlimited"}},
 	{"Alarms and logins", []string{"alarms-silent", "test-logins"}},
 	{"Open to anyone", []string{openCall}},
-	{"Permissions", []string{ownPermissions}},
+	{"Permissions", []string{ownPermissions, "shared-events-unchecked"}},
 	{"Data classification", []string{policy.FindingException, policy.FindingLowered, schema.ClassificationLowered}},
 	{"Packages", []string{"new-package"}},
 	{"Accepted findings", []string{acceptedFound, acceptedSecret}},

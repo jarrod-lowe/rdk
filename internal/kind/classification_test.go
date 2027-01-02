@@ -151,6 +151,10 @@ func TestEverythingThatAWSCanTagHasItsClassification(t *testing.T) {
 		if files, err := fs.Glob(module, "*.tf"); err != nil || len(files) == 0 || path.Base(p) == "testdata" {
 			return err
 		}
+		if path.Base(p) == "sharing" {
+			// It goes into the directory of the module beside it (EventSharer), so it is judged with that.
+			module = inOne(t, module, os.DirFS(path.Join("..", path.Dir(p), "module")))
+		}
 		modules++
 		for _, problem := range tagProblems(t, module) {
 			t.Errorf("internal/%s: %s", p, problem)
@@ -186,6 +190,26 @@ func TestEverythingThatAWSCanTagHasItsClassification(t *testing.T) {
 	if modules < 20 {
 		t.Errorf("only %d modules were found", modules)
 	}
+}
+
+// inOne is the files of several directories, no two of which have one of the same name.
+func inOne(t *testing.T, all ...fs.FS) fs.FS {
+	t.Helper()
+	out := fstest.MapFS{}
+	for _, one := range all {
+		files, err := fs.Glob(one, "*.tf")
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no files: %v", err)
+		}
+		for _, name := range files {
+			b, err := fs.ReadFile(one, name)
+			if err != nil || out[name] != nil {
+				t.Fatalf("%s: there already: %v, %v", name, out[name] != nil, err)
+			}
+			out[name] = &fstest.MapFile{Data: b}
+		}
+	}
+	return out
 }
 
 // What the test above is for: each of these has to be found.

@@ -7,6 +7,7 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind"
 	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/parse"
+	"github.com/jarrod-lowe/rdk/internal/sharedbus"
 )
 
 // keyInputs is the inputs of a key's module for its policy: those that the stores which use it need there, as nothing of the
@@ -18,6 +19,7 @@ import (
 // They make no loop. Only the policy takes them, and no store waits for that but an event bus, which is here by its name.
 func keyInputs(key string, defs []parse.Definition) map[string]any {
 	var cdns, buses, senders []string
+	shared := false
 	defs = slices.SortedFunc(slices.Values(defs), func(a, b parse.Definition) int { return cmp.Compare(a.Name, b.Name) })
 	for _, d := range defs {
 		k, _ := kind.Lookup(d.Kind)
@@ -33,6 +35,7 @@ func keyInputs(key string, defs []parse.Definition) map[string]any {
 		if grants.EventBus {
 			buses = append(buses, nameExpression(d.Name, "name"))
 		}
+		shared = shared || current && len(sharedbus.Of(d)) > 0
 		if grants.Senders && current {
 			senders = append(senders, "${module."+d.Name+"."+kind.OutputSenders+"}")
 		}
@@ -42,6 +45,9 @@ func keyInputs(key string, defs []parse.Definition) map[string]any {
 		if len(values) > 0 {
 			out[input] = values
 		}
+	}
+	if shared {
+		out[encryptionkey.InputShared] = true
 	}
 	return out
 }

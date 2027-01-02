@@ -359,6 +359,11 @@ const (
 	CodeEventEntriesTooMany    = "event-entries-too-many"
 	CodeEventEntryUnclear      = "event-entry-unclear"
 	CodeStepsStarter           = "steps-starter"
+	// Of a bus whose events other projects may have (DD-91). The level of the last one is for the project to choose.
+	CodeSubscribeRole          = "subscribe-role"
+	CodeSubscribeClassesDiffer = "subscribe-classifications-differ"
+	CodeSubscribeTooLarge      = "subscribe-policy-too-large"
+	CodeRoleEverywhere         = "role-in-every-environment"
 	// Of data classifications (DD-78). The first eight are findings, whose level the project chooses.
 	CodeNotClassified         = "not-classified"
 	CodeNotAllowed            = "not-allowed"
@@ -448,6 +453,7 @@ var all = []string{
 	CodeScheduleWhen, CodeScheduleEvery, CodeScheduleTimeZone, CodeScheduleTimeSkipped, CodeScheduleMessage, CodeScheduleFunctionTypes, CodeScheduleStartsFunction,
 	CodeStepsUnreadable, CodeStepsSyntax, CodeStepsStructure, CodeStepsFlow, CodeStepsFunction, CodeStepsWait, CodeStepsNotYet, CodeStepsConnection, CodeStepsAction, CodeStepsArgument, CodeStepsSecret, CodeStepsPermission, CodeStepsPermissionUnused, CodeStepsRetry, CodeStepsRetryUnused, CodeStepsUploadUnsure, CodeStepsFunctionTypes, CodeStepsName,
 	CodeEventTestInvalid, CodeEventTestInRefine, CodeEventCopyMissing, CodeEventReshapeInvalid, CodeEventNameTaken, CodeEventFilterTooLarge, CodeEventPoliciesDiffer, CodeEventRelayTooLarge, CodeEventWithoutFilter, CodeEventUnknown, CodeEventFieldUnknown, CodeEventTwice, CodeEventEntriesTooMany, CodeEventEntryUnclear, CodeStepsStarter,
+	CodeSubscribeRole, CodeSubscribeClassesDiffer, CodeSubscribeTooLarge, CodeRoleEverywhere,
 	CodePermissionBadStatement, CodePermissionBadResource, CodePermissionBadPlaceholder, CodePermissionBadCondition, CodePermissionRefused, CodePermissionPartition, CodePermissionsTooLarge, CodePermissionServiceMismatch, CodePermissionKeyMayBeMissing, CodePermissionNoLimit, CodePermissionNameWrittenOut, CodePermissionCognitoSecret,
 	CodeNotClassified, CodeNotAllowed, CodeUpgraded, CodeOpenToEveryone, CodeOutsideRegions, CodeTLSTooOld, CodeLogsKeptTooLong, CodeEncryptionTooWeak, CodeKeyNotAllowed, CodeKeyClassificationsTooLong, CodeKeyOldAndCurrent, CodeFindingNoException, CodeUpgradeCircle, CodeUpgradeLoosens, CodeUpgradeOtherSource, CodeStatementLoweredFrom, CodeStatementNoReason, CodeStatementUnused, CodeFindingLevelDuplicate, CodeFindingLevelUnused,
 }
@@ -470,11 +476,11 @@ var warnings = map[string]bool{
 	CodeEventWithoutFilter: true, CodeScheduleStartsFunction: true, CodeStepsRetryUnused: true, CodeStepsUploadUnsure: true, CodeStepsPermissionUnused: true,
 }
 
-// leveled are the codes whose level the project chooses, in a policy/data-classification: a
+// leveled are the codes whose level the project chooses, in a policy/data-classification or a policy/event-bus: a
 // Diagnostic with one says by itself whether it is a warning (Diagnostic.IsWarning). It must match
 // the Findings section of docs/errors.md (a test checks).
 var leveled = map[string]bool{CodeNotClassified: true, CodeNotAllowed: true, CodeUpgraded: true, CodeOpenToEveryone: true,
-	CodeOutsideRegions: true, CodeTLSTooOld: true, CodeLogsKeptTooLong: true, CodeEncryptionTooWeak: true}
+	CodeOutsideRegions: true, CodeTLSTooOld: true, CodeLogsKeptTooLong: true, CodeEncryptionTooWeak: true, CodeRoleEverywhere: true}
 
 // HasLevel reports whether the project chooses the level of code.
 func HasLevel(code string) bool { return leveled[code] }

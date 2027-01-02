@@ -14,11 +14,13 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/kind/encryptionkey"
 	"github.com/jarrod-lowe/rdk/internal/kind/helper"
 	"github.com/jarrod-lowe/rdk/internal/kind/policy"
+	"github.com/jarrod-lowe/rdk/internal/kind/publishedaddresses"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/pipeline"
 	"github.com/jarrod-lowe/rdk/internal/schema"
 	"github.com/jarrod-lowe/rdk/internal/settings"
+	"github.com/jarrod-lowe/rdk/internal/sharedbus"
 )
 
 // The AWS provider pin applied to every generated stack. Held here so the
@@ -225,17 +227,18 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
 		inputs = withSettings(d, inputs, given.Of(d.Name))
+		if len(sharedbus.Of(d)) > 0 {
+			node, _ := graph.Node(d.Name)
+			if err := publish(published, d, node); err != nil {
+				return tfRoot{}, err
+			}
+		}
 		if _, publishes := r.(kind.AddressPublisher); publishes {
 			if len(inputs) > 0 {
 				return tfRoot{}, fmt.Errorf("%s: internal error: kind %q has inputs of its own, and all that publish share one module call", d.File, d.Kind)
 			}
 			node, _ := graph.Node(d.Name)
 			if err := publish(published, d, node); err != nil {
-				return tfRoot{}, err
-			}
-			shared := map[string]any{kind.InputPublished: published}
-			maps.Copy(shared, classificationInput(classes, moduleFS(r), policy.Unclassified)) // an address is no data
-			if modules[publishedModule], err = newModuleCall(moduleSource(d), shared); err != nil {
 				return tfRoot{}, err
 			}
 			continue
@@ -291,6 +294,9 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 			return tfRoot{}, err
 		}
 		if inputs, err = mergeInputs(d.File, d.Name, inputs, listening.inputs[d.Name]); err != nil {
+			return tfRoot{}, err
+		}
+		if inputs, err = mergeInputs(d.File, d.Name, inputs, sharingInputs(d)); err != nil {
 			return tfRoot{}, err
 		}
 		if kind.MakesRole(r, d.Attrs) && !connect.WithoutRole(d, defs, kind.Lookup) {
@@ -361,6 +367,13 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 			opened[d.Name] = "${module." + d.Name + "." + kind.OutputTests + "}"
 		}
 		modules[d.Name] = call
+	}
+	if len(published) > 0 {
+		inputs := map[string]any{kind.InputPublished: published}
+		maps.Copy(inputs, classificationInput(classes, publishedaddresses.New().ModuleFS(), policy.Unclassified)) // an address is no data
+		if modules[publishedModule], err = newModuleCall(moduleDir(publishedaddresses.New().Name()), inputs); err != nil {
+			return tfRoot{}, err
+		}
 	}
 	for _, h := range helpersOf(defs) {
 		inputs := roleInputs()
@@ -552,13 +565,13 @@ func nameExpression(resource, input string) string {
 // The patterns are RE2, where $ matches only at the end of the text.
 //
 // The settings variable is there only when a setting, or a variable of a function,
-// differs between environments. The deployment's repository is there only for tests of a
+// differs between environments, or a bus is shared. The deployment's repository is there only for tests of a
 // deployment whose role trusts it (trustsRepository). The file always has it, and
 // Terraform leaves out what the type does not have. The same goes for the zones (kind.ZoneKeeper).
 //
 // The variable for the settings of apps is there only if an app has some. It has a default, so that
 // a person can plan without them. Terraform then forgets the last ones.
-func variablesDoc(given settings.Table, tested, zones, appSettings bool) map[string]any {
+func variablesDoc(given settings.Table, shared, tested, zones, appSettings bool) map[string]any {
 	fields := "account=string,region=string,alarm_topic=string"
 	if tested {
 		fields += ",repository=object({owner=string,owner_id=string,name=string,id=string})"
@@ -610,10 +623,13 @@ func variablesDoc(given settings.Table, tested, zones, appSettings bool) map[str
 		checks, _ := deployment["validation"].([]any)
 		deployment["validation"] = append(checks, zonesValidation(), zonesSizeValidation())
 	}
-	if given.Varies() {
+	if given.Varies() || shared {
 		description := "What the project's policies give to this environment, where it differs between environments: definition, setting, then value."
 		if given.VariablesVary() {
 			description = "What the project's policies and definitions give to this environment, where it differs between environments: definition, setting, then value."
+		}
+		if shared {
+			description += " And who may subscribe to an event bus, as the bus's policy, where the module fills in what is in braces."
 		}
 		variables["settings"] = map[string]any{
 			// Not map(map(any)): Terraform would then want all values of one type.
@@ -694,8 +710,8 @@ func checkNames(defs []parse.Definition, graph connect.Graph, env naming.Environ
 }
 
 // tfvarsDoc is one environment's variables file. It holds no account or region:
-// they are the deployment's, passed in a second variables file.
-func tfvarsDoc(env naming.Environment, names naming.Table, given settings.Table) (map[string]any, error) {
+// they are the deployment's, passed in a second variables file. shared has more settings, by definition.
+func tfvarsDoc(env naming.Environment, names naming.Table, given settings.Table, shared map[string]map[string]any) (map[string]any, error) {
 	own := bootstrap.Environment{Environment: env}
 	if err := own.FillNames(names); err != nil {
 		return nil, fmt.Errorf("internal error: %w", err)
@@ -716,8 +732,15 @@ func tfvarsDoc(env naming.Environment, names naming.Table, given settings.Table)
 		"roles":       map[string]string{"path": own.RolePath, "boundary": own.Boundary, "parameter_path": own.ParameterPath},
 		"names":       byResource,
 	}
-	if given.Varies() {
-		doc["settings"] = given.Varying(env.Name)
+	if given.Varies() || len(shared) > 0 {
+		varying := given.Varying(env.Name)
+		for name, more := range shared {
+			if varying[name] == nil {
+				varying[name] = map[string]any{}
+			}
+			maps.Copy(varying[name], more)
+		}
+		doc["settings"] = varying
 	}
 	return doc, nil
 }
