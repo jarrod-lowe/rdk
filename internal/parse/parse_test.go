@@ -622,6 +622,7 @@ func TestFieldValueErrors(t *testing.T) {
 		{"empty mapping", "input: {}\n", diag.CodeBadTypeRef, "input", nil},
 		{"two keys", "input: { aws: S3Event, type: Foo }\n", diag.CodeBadTypeRef, "input", []string{"aws", "type"}},
 		{"unknown key", "input: { kind: Foo }\n", diag.CodeBadTypeRef, "input", []string{"kind"}},
+		{"a schema where there is none", "input: { schema: index-job }\n", diag.CodeBadTypeRef, "input", []string{"takes no schema", "in schemas"}},
 		{"non-string value", "input: { type: 5 }\n", diag.CodeBadTypeRef, "input", []string{"5"}},
 		{"unexported", "input: { type: resizeRequest }\n", diag.CodeBadTypeRef, "input", []string{"resizeRequest"}},
 		{"digit first", "input: { type: 9x }\n", diag.CodeBadTypeRef, "input", []string{"9x"}},

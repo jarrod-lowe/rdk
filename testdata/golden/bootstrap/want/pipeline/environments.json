@@ -31,7 +31,9 @@
       "role_boundary": "acme-prod-rdk-boundary",
       "parameter_path": "/acme/prod/",
       "published_path": "/published/prod/",
-      "project_published_path": "/published/prod/acme/"
+      "project_published_path": "/published/prod/acme/",
+      "missing_reviewers": "warn",
+      "different_reviewers": "warn"
     },
     {
       "name": "stage",

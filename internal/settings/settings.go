@@ -172,8 +172,11 @@ func Governs(policyKind string, path []string) (schema.Field, bool) {
 	about, _ := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix))
 	switch {
 	case len(path) == 1 && slices.Contains(forAllIn(policyKind), path[0]):
-		if policyKind == policy.Alarms {
-			return policy.SendField(), true
+		if whole, _, ok := policy.Whole(policyKind); ok {
+			return find(whole, path[0])
+		}
+		if policyKind == policy.PullRequest {
+			return find(policy.PullRequestFields(), path[0])
 		}
 		return find(about.Schema().ForAll, path[0])
 	case len(path) == 2 && path[0] == "defaults":
@@ -457,7 +460,7 @@ type rules struct {
 // accepted is the kinds of policy that definitions of a kind accept. What every kind can have, such as logs, is in
 // the place of a kind here (schema.EntryUse.About).
 func accepted(kindName string) []string {
-	if general := policy.Prefix + kindName; len(policy.General(general)) > 0 && general != policy.Alarms {
+	if general := policy.Prefix + kindName; len(policy.General(general)) > 0 {
 		return []string{general}
 	}
 	k, _ := kind.Lookup(kindName)
@@ -1094,8 +1097,11 @@ func entryName(policyKind, block string) (string, bool) {
 }
 
 // entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, or the
-// policy's own if it is about no one kind.
+// policy's own if it is about the whole project, or about what every kind can have.
 func entriesOf(policyKind string) []schema.Field {
+	if _, place, ok := policy.Whole(policyKind); ok {
+		return []schema.Field{place}
+	}
 	if own := policy.General(policyKind); len(own) > 0 {
 		return own
 	}
@@ -1107,9 +1113,11 @@ func entriesOf(policyKind string) []schema.Field {
 }
 
 // defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
-// A policy that is not about a kind of resource has none: what is in it is for its own kind to say.
+// A policy that is about none of a kind of resource, the whole project (policy.Whole) and what every kind can have
+// (policy.General) has none: what is in it is for its own kind to say.
 func defaultsIn(d parse.Definition) map[string]any {
-	if _, ok := kind.Lookup(strings.TrimPrefix(d.Kind, policy.Prefix)); !ok && len(policy.General(d.Kind)) == 0 {
+	_, about := kind.Lookup(strings.TrimPrefix(d.Kind, policy.Prefix))
+	if _, _, whole := policy.Whole(d.Kind); !about && !whole && len(policy.General(d.Kind)) == 0 {
 		return nil
 	}
 	out, _ := d.Attrs["defaults"].(map[string]any)
@@ -1118,10 +1126,14 @@ func defaultsIn(d parse.Definition) map[string]any {
 
 // forAllIn is the settings at the top of a kind of policy, which hold for the whole project.
 func forAllIn(policyKind string) []string {
-	if policyKind == policy.Alarms {
-		return []string{policy.SendField().Name}
+	if policyKind == policy.PullRequest {
+		return []string{policy.MissingReviewers, policy.DifferentReviewers}
 	}
 	var out []string
+	whole, _, _ := policy.Whole(policyKind)
+	for _, f := range whole {
+		out = append(out, f.Name)
+	}
 	if k, ok := kind.Lookup(strings.TrimPrefix(policyKind, policy.Prefix)); ok {
 		for _, f := range k.Schema().ForAll {
 			out = append(out, f.Name)

@@ -1,0 +1,7 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: What was erased
+type: object
+required: [state, count]
+properties:
+  state: { const: erased }
+  count: { type: integer }

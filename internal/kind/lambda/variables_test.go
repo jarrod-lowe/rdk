@@ -84,11 +84,11 @@ func TestOwnVariablesCountTowardsTheLimit(t *testing.T) {
 		t.Errorf("at the limit: %+v", fes)
 	}
 	// Bytes, and not characters: ā has two.
-	alone := New().CheckReceived(withVariables(map[string]any{"K0": strings.Repeat("ā", (4096-rdkBytes)/2)}), nil, dev)
+	alone := New().CheckReceived(withVariables(map[string]any{"K0": strings.Repeat("ā", (4097-rdkBytes)/2)}), nil, dev)
 	if got := codes(alone); !slices.Equal(got, []string{diag.CodeEnvironmentTooLarge}) {
 		t.Fatalf("%+v", alone)
 	}
-	if alone[0].Field != "variables" || !strings.Contains(alone[0].Summary, "4097") || strings.Contains(alone[0].Hint, "connection") {
+	if alone[0].Field != "variables" || !strings.Contains(alone[0].Summary, "4098") || strings.Contains(alone[0].Hint, "connection") {
 		t.Errorf("with no connections: %+v", alone[0])
 	}
 
@@ -96,7 +96,7 @@ func TestOwnVariablesCountTowardsTheLimit(t *testing.T) {
 	if got := codes(both); !slices.Equal(got, []string{diag.CodeEnvironmentTooLarge}) {
 		t.Fatalf("%+v", both)
 	}
-	if both[0].Field != "connections" || !strings.Contains(both[0].Summary, "the definition's own variables: 3002 bytes, photos: 2002 bytes, rdk's own variables: 63 bytes") {
+	if both[0].Field != "connections" || !strings.Contains(both[0].Summary, "the definition's own variables: 3002 bytes, photos: 2002 bytes, rdk's own variables: 84 bytes") {
 		t.Errorf("with a connection: %+v", both[0])
 	}
 }
@@ -123,7 +123,7 @@ func TestAVariableByTypeThatAConnectionGivesIsOneError(t *testing.T) {
 	}
 }
 
-// Each environment has a limit of its own, and rdk's own three variables count.
+// Each environment has a limit of its own, and rdk's own four variables count.
 func TestTheLimitIsOfEachEnvironment(t *testing.T) {
 	big := strings.Repeat("v", 4000)
 	envs := append([]naming.Environment{}, dev...)
@@ -135,18 +135,18 @@ func TestTheLimitIsOfEachEnvironment(t *testing.T) {
 		not       string
 	}{
 		"in one": {map[string]any{"BIG": schema.ByType{"default": "x", "prod": strings.Repeat("v", 4100)}}, envs,
-			[]string{"will exceed", "in the environment prod-eu (it needs at least 4171 bytes);", "the definition's own variables: 4103 bytes, rdk's own variables: 68 bytes"}, "stage"},
+			[]string{"will exceed", "in the environment prod-eu (it needs at least 4192 bytes);", "the definition's own variables: 4103 bytes, rdk's own variables: 89 bytes"}, "stage"},
 		"in two, with the larger": {map[string]any{"BIG": schema.ByType{"dev": "x", "stage": big + big, "prod": big + big + "v"}}, envs,
-			[]string{"in the environments prod-eu and stage (it needs at least 8072 bytes in the environment prod-eu);"}, "dev"},
+			[]string{"in the environments prod-eu and stage (it needs at least 8093 bytes in the environment prod-eu);"}, "dev"},
 		"together, and neither alone": {map[string]any{"AA": schema.ByType{"default": "x", "prod": big[:2100]}, "BB": schema.ByType{"default": big[:2100], "prod": "x"}, "CC": "x"}, envs, nil, ""},
 		"the same in all":             {map[string]any{"BIG": big + big}, envs, []string{"will exceed", "together (it needs at least"}, "in the environment"},
-		// 3 + 4026 + 57, and then the name and the type: 4096 in stage, and 4097 in prod-eu.
-		"only where the name is longer":  {map[string]any{"BIG": big + strings.Repeat("v", 26)}, envs, []string{"in the environment prod-eu ("}, "stage"},
+		// 3 + 4005 + 78, and then the name and the type: 4096 in stage, and 4097 in prod-eu.
+		"only where the name is longer":  {map[string]any{"BIG": big + strings.Repeat("v", 5)}, envs, []string{"in the environment prod-eu ("}, "stage"},
 		"no environments, and one type":  {map[string]any{"BIG": schema.ByType{"prod": big + big}}, nil, []string{"will exceed", "in an environment of the type prod ("}, ""},
 		"no environments, and two types": {map[string]any{"BIG": schema.ByType{"dev": "x", "default": big + big}}, nil, []string{"in an environment of the type stage or prod ("}, ""},
 		"no environments, the same":      {map[string]any{"BIG": big + big}, nil, []string{"together (it"}, "in an environment"},
-		// 3 + 4024 + 57 + 5 = 4089, and a name has 1 to 8.
-		"no environments, and a long name": {map[string]any{"BIG": schema.ByType{"default": "x", "stage": big + strings.Repeat("v", 24)}}, nil,
+		// 3 + 4003 + 78 + 5 = 4089, and a name has 1 to 8.
+		"no environments, and a long name": {map[string]any{"BIG": schema.ByType{"default": "x", "stage": big + strings.Repeat("v", 3)}}, nil,
 			[]string{"could exceed", "type stage (between 4090–4097 bytes)"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

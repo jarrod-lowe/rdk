@@ -1,0 +1,17 @@
+{
+  "checks": [
+    "go-lint",
+    "go-test",
+    "go-vuln",
+    "hook-check",
+    "markdown",
+    "openapi",
+    "secrets",
+    "shell",
+    "workflows"
+  ],
+  "openapi": [
+    "api/desk.yaml",
+    "api/v1/kiosk.yaml"
+  ]
+}

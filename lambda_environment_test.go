@@ -290,7 +290,7 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 		want string // the change to the function, if any
 	}
 	const (
-		rdk  = `"RDK_ENVIRONMENT":"live","RDK_ENVIRONMENT_TYPE":"prod","RDK_RECORD_TRACES":"true"}`
+		rdk  = `"RDK_ENVIRONMENT":"live","RDK_ENVIRONMENT_TYPE":"prod","RDK_LOWEST_LEVEL":"info","RDK_RECORD_TRACES":"true"}`
 		none = `{` + rdk // no others
 		old  = `{"RDK_CONNECTIONS":"none"}`
 	)

@@ -1,0 +1,3 @@
+kind: lambda
+name: machine
+description: Answers at the kiosk

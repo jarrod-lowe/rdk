@@ -324,6 +324,8 @@ lowest → highest precedence:
 - `--trace` is not needed: `rdk explain` (DD-31) says what lost as well, in its JSONL.
 - Two policies that define the same size, or give the same default for the same type, are an error. That settles the
   conflict within a layer.
+- Mandates won't be built in rdk. A rule that no project may break, such as B1 of the backlog, account-local buckets everywhere, is for the system that gets the audit report, which
+  can refuse a deployment (DD-88).
 - The example of a mandate, tracing, does not fit rdk today, as tracing is always on.
 
 **Decision — provenance is a first-class output.** The resolver is a function
@@ -4467,7 +4469,7 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
   a deployment file says instead, as it is the same for every deployment.
 - **`send` is no longer required** in a `policy/alarms`. One that says nothing is still refused.
 - **The roles and `RolesVersion` stay.** They may read the topic that was named at the last bootstrap. After a change, the pipeline says that it could not check for subscribers, and warns that the roles stack is out of date, until an administrator bootstraps again. The alarms go to the new topic all the same (measured).
-- **Another policy that names a place,** as an audit report needs (B48 in the backlog), can have `places` and a default of its own in the same way. Nothing general was built for it.
+- **Another policy that names a place,** as an audit report needs, can have `places` and a default of its own in the same way. `policy/audit` does (DD-88).
 
 **Not chosen.**
 
@@ -4483,11 +4485,39 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 
 ---
 
+## DD-87 — A pull request says that production will be refused
+
+**Decision (the user's, 2027-01-02).** The plan of a pull request asks GitHub who approves each production environment, and its comment says at the top if a deployment would be refused. Whether that is a warning or fails the pull request is a policy's to say.
+It also says if GitHub has other people than the deployment file. Before, only the deployment looked, after `dev` and `stage` had been deployed.
+
+- **The same script looks in both places,** `check-reviewers.sh` with `plan` or `apply`. The check before a deployment to production is as it was, and no policy changes it.
+- **`policy/pull-request` has `missing_reviewers` and `different_reviewers`,** each `warn` or `fail`. The default policy has `warn` for both: only an administrator can put it right, and a failure also stops changes that are only for `dev`. The values are by type of
+  environment, as in every policy, so they can be shared and give way in the same way (DD-79). A value for `dev` or `stage` is refused, as it would do nothing.
+- **It is a kind in itself, and about no kind of resource,** as `policy/alarms` is. What it says goes to the pipeline's `environments.json`.
+- **It looks before the job signs in to AWS,** so the comment has it even if the plan fails. With `fail`, the plan is still made and shown, and the last step fails the job.
+- **If it cannot look, or cannot read the answer, it says that, and never that all is well.** That is always a warning, so that a fault at GitHub does not stop every merge.
+- **The names that it shows have only the characters of a name.** With any other, rdk says that it cannot read the answer.
+- **The plan job can read more of GitHub: `actions: read`.** With it the job can also read the repository's runs, logs and artifacts, and change none.
+  *Measured 2027-01-02, in a private repository:* without it, GitHub refuses a job's token with a 403, which rdk shows as "could not check". With it, a job's token gets the environment, in a pull request too.
+- **No role changes,** and `RolesVersion` stays.
+
+**Not chosen.** A job of its own, which would not need the plan job to have the permission: what it found would be in a comment of its own, apart from the plan for production. A check in `rdk apply`, as it asks no network for anything.
+
+**Residual risk / still open.**
+
+- **A team as a reviewer is not tried,** as that needs an organisation. How one looks is from GitHub's description of its API.
+- **The last step, which fails the job, is not seen on GitHub.** In the test the plan had failed before it, at the sign-in to AWS.
+- **Pull requests from forks and Dependabot have no plan,** so they say nothing of this.
+- **GitHub's settings can change after the check.** Only the one before the deployment sees that.
+- **The comment stays as it was until the job runs again,** as GitHub starts no run when an environment changes.
+
+---
+
 ## DD-88 — An audit report says what a project is, and what in it is less safe
 
 **Decision (the user's, 2027-01-02).** rdk makes a full report of a project, and a system that a policy names can refuse a deployment by it. The design is
-`docs/superpowers/specs/2027-01-02-audit-report-design.md`. **Part 1 is built:** the report, the marks on every field, and `rdk audit`, which shows it on your own machine. **Part 2 is not:** `policy/audit`, and sending the report
-from the pipeline. So nothing is sent yet, and nothing is refused.
+`docs/superpowers/specs/2027-01-02-audit-report-design.md`. **Both parts are built:** the report, the marks on
+every field and `rdk audit`, and then `policy/audit` and sending the report from the pipeline. **The live test passed on 2027-01-02,** for a development environment in a private repository and a production one in a public repository. An API Gateway JWT authorizer accepted GitHub's token, and the design has what it showed.
 
 **Why.** Each bypass was looked at once, in the review that let it in, and nothing showed all of them together.
 
@@ -4504,16 +4534,90 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
   is without what is after its `?`, which can be a key.
 - **In JSONL it is one record,** with the report under `audit_report`. The report's own form has a version, `audit_format`.
 
-**Not chosen.** A list of bypasses kept by itself, apart from the kinds: a new field would be forgotten. An order of how bad they are: that is for the receiver.
+Of `policy/audit` and the pipeline:
+
+- **The order is that of `policy/alarms` (DD-85):** the repository's own default, then a shared one, for each setting and type by itself. `policy.Whole` has what the two kinds have in common.
+- **Where the reports go is in `environments.json`, and not in a deployment file,** as it is the same for every deployment. Without a place, no file that rdk generates differs: the two scripts and the steps in
+  three actions are only there with one. The workflow is the same in every project, and has the permissions that it had.
+- **The check job makes the report, once for all environments,** with the rdk that it has just compared the files with. `audit.sh` adds what only the job knows.
+- **Nothing but a `200` or a `403` with the right `audit_format` and `report.id` is a decision.** Every other answer, and every fault of the script's own, ends in `when_unanswered`, or stops.
+- **The address is held to one plain form,** and the address of the result is put together from that and the path in `Location`. So no trick in a `Location` can send GitHub's token to another host.
+- **`Retry-After` counts in seconds only.** Its other form, a date, needs two clocks that agree, and counts as none. One that is longer than the time that is left ends the wait at once, as the job would cost
+  minutes for an answer that won't come.
+- **The report after a deployment is only sent if the one before let it through.** Where that stopped it, nothing began, and the receiver knows already. What goes wrong between the two, such as roles that are out of date, counts as `failed`.
+- **On a pull request, it asks only if the plan worked.** The job has failed otherwise, and the comment with the plan stays as it is if the audit refuses.
+- **The mandates of DD-7, and account-local buckets by policy (B1, which was in the backlog), need nothing more in rdk.** A rule that no project may break is for the receiver.
+
+**Not chosen.** A list of bypasses kept by itself, apart from the kinds: a new field would be forgotten. An order of how bad they are: that is for the receiver. A receiver of rdk's own.
 
 **Residual risk / still open.**
 
+- **A receiver that takes long uses up the job's own time.** The plan job has 30 minutes, and `wait_seconds` can be 15 of them.
+- **Whoever can merge can take out the policy.** The receiver has to notice a project that is silent.
+- **What is left is in the backlog** (B48).
 - **A secret that someone typed into a definition is in the report.** The secret scanner is what finds those.
 - **The report is only as good as the marks.** The test sees that a field says something, and not that it is right.
 - **The deployment file's fields have no marks.** Only production without reviewers is looked for.
 - **A tool can have a form of comment that rdk doesn't know.** It is then not in the report.
 - **It says nothing of files that git ignores,** nor of what a command in the project's own workflows or hooks does. It names those in `not_seen`.
 - **The largest golden project, of 39 files in one environment, makes 65 KB.** Three environments make the settings about three times as large.
+
+---
+
+## DD-89 — Schemas are files in one directory, and connections name them
+
+**Decision (the user's, 2027-01-02).** A project can keep a schema for each thing that it sends in `schemas/`, and a connection names it. The design, with all five parts, is
+`docs/superpowers/specs/2027-01-02-schemas-design.md`. **Parts 1 and 2 are built:** reading the schemas, their Go types, naming them, comparing what definitions send, and using them in an API's document. The others are in the backlog (B50).
+
+**Why.** Each side of a connection described the data by itself: in a Go type, in a schedule's `message`, in a table's `reshape`. When they differed, nobody knew until a message failed.
+
+- **JSON Schema 2020-12, read by the strict reader that APIs have** (`internal/openapi`). So a schema and an API's document take the same keywords, and rdk refuses what it doesn't follow. `santhosh-tekuri/jsonschema`, which
+  was there already, compares data. No module is new.
+- **One type maker makes the types of APIs and of schemas** (`internal/openapi/apigen`, the user's choice). An API's output did not change.
+- **Each schema has a `New` function with an error,** also where nothing can fail yet. So checks can go there later (B58), and no call to it has to change.
+- **`New` changes a copy at every level,** lists and optional objects too. It adds no optional object. A number or `false` is the same as nothing in Go, so for such a fixed value it can't see that someone wrote `0` or `false` in its place.
+- **The package uses nothing but Go's standard library.** An optional field that can be `null` needs a type of its own, so the package has a copy of the API runtime's `Optional`, only if a schema needs it. Sharing one would
+  make code that has no API import an API's runtime, or would move a type that projects use. `Optional`, `Some` and `Null` are never the names of a schema, so that a later change to one doesn't rename another.
+- **`schemas` on a connection is always a list,** and one that has a single form takes one. The places that aren't a connection name one `schema`.
+- **Two sides are compared only if both name a schema.** A `type` can't be compared with one. Finding the side that lacks it is for the policy of part 4.
+- **Several schemas on a queue are told apart by a required field with another `const` in each,** which rdk finds: a text, a whole number, or true or false. Each has a method, named for the queue and the schema. With one schema, the name is the queue's only, as before.
+- **rdk fills in required fixed values before the kinds see the definitions** (`withSchemas` in `internal/apply`). So a queue's filter can test them, and the relay and the scheduler send them as if someone had written them.
+- **In a `reshape`, a reference to the row passes for any type.** What is written out is compared whole. A field that the schema doesn't name is an error, also where the schema would let more fields in: there it is most likely a slip.
+  A reference in place of a fixed value is refused, as it could be anything.
+- **A file in `schemas/` that can't be a schema is a warning,** and one that looks like one and is wrong is an error.
+
+**In an API's document** (part 2):
+
+- **rdk copies the schemas into the document before it reads anything else** (`internal/openapi/bundle.go`). So the types, the checks of requests, the published document and the comparison of two versions all see one document without any other file, and none
+  had to learn of files. Each copied part knows where it is from, so an error names the schema's own file and line.
+- **The copy has the name of its Go type,** in `components.schemas`. Something else with that name is an error, and not renamed: a name that depends on the rest would change in the published document without anyone asking. The document can't name a copy that it
+  didn't ask for by its file.
+- **The schema files are JSON Schema 2020-12, and a copy in OpenAPI 3.0 is rewritten in the words of 3.0:** `const` as an `enum` of one, `null` as `nullable`, limits that exclude as true or false, `examples` as an `example`, what is beside a `$ref` around it in an `allOf`, and a part
+  of a file that it names as a component such as `Parcel.kilos`. 3.0 has no such words, and 2020-12 has none of 3.0's.
+- **The API uses the type of the package `schemas` itself.** The two kinds of type differ in one thing: a field with a default is a pointer there, as nothing fills it in for a message. An API fills it in as JSON, before the type is made, so the pointer is never `nil` in
+  a request. An `Optional` of either package only reads and writes JSON, so each works inside the other. Refused is only what an API refuses in its own schemas too: a default in an object with `maxProperties`.
+- **The code check looks at a copy with the schemas in it,** which `rdk apply` writes to `rdk-managed/pipeline/openapi/`, with the file and line that each of its lines is from. vacuum follows a `$ref` to a file by itself, but then some of the rules of DD-50 and DD-53 find
+  nothing there, and it doesn't say so: a missing `additionalProperties: false` at the top of a file, and anything in a file that a file names. `openapi.sh` puts the project's own file and line in each finding, and refuses a copy that is older than what it is made of.
+- **A document that uses no file is read, published and checked as before.**
+
+**Not chosen.**
+
+- A kind of definition for a schema: editors and other tools know a plain JSON Schema file.
+- Giving an API a type of its own for a shared schema, and converting. That is the copying by hand that schemas are to end.
+- Linting the file of each schema by itself. Whether it needs a limit depends on whether a request or only a reply has it.
+- Another library for the Go types. Those that were tried gave wrong types for a `const`, a shared schema or an optional field.
+- Checking each message now. What happens to one that fails, and to old ones that wait during a deployment, has to be designed first (B58).
+
+**Residual risk / still open.**
+
+- **Nothing checks messages.** A required field that is missing comes out empty in Go. The README and the files that rdk makes for a handler say so.
+- **rdk believes what a function or Terraform says that it sends.** Until part 3, a function still sends with AWS's own library, so it can name one schema and send another.
+- **A required list that is left `nil` is sent as `null`,** as in an API's answers today. `New` doesn't fill it in.
+- **A change to a schema isn't compared with the last version,** and old messages can wait in a queue.
+- **A second schema on a queue renames the first one's method.** The old file stays, and the code doesn't compile until someone moves it.
+- **An answer of an API with a fixed value that is not filled in is logged, and still sent,** as any answer that doesn't fit.
+- **A schema that contains itself gives a warning of vacuum's** in the code check, as in an API's own document. It passes.
+- **A step that sends to a queue or a bus names no schema,** as expressions make its data.
 
 ---
 
@@ -4534,8 +4638,10 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 - **`record: false` has three parts,** since with AWS's switch off code can still send traces. Lambda starts none (`PassThrough`), rdk's code in the function records none, and the role is denied `xray:Put*`. rdk's code sets
   `OTEL_TRACES_SAMPLER` itself when the function starts, so a definition's own variable of that name changes nothing.
 - **The `trace_id` stays in the lines of the log.** It still says which lines are of one call, and finds nothing in X-Ray.
-- **Every environment has the same resources** (DD-9). The policy `traces` is in each function's role, and `RDK_RECORD_TRACES` in its variables, whatever they say. So every function has 22 bytes fewer for its own variables.
-- **`lowest_level` is Lambda's own `application_log_level`,** and rdk's logger reads it too. Lambda's own lines stay at `INFO`, as they have the times and the memory of each run.
+- **Every environment has the same resources** (DD-9). The policy `traces` is in each function's role, and `RDK_LOWEST_LEVEL` and `RDK_RECORD_TRACES` in its variables, whatever they say. So every function has up to 43 bytes fewer for its own variables.
+- **rdk's own logger goes by `lowest_level`,** which the function gets as `RDK_LOWEST_LEVEL`. Lambda's `application_log_level` is `DEBUG` with `debug`, and otherwise always `INFO`. It was to have the level itself, but the live test showed that
+  from `WARN` up Lambda also drops text that has no level, and so the text with which a Go program crashes. So at `warn` and `error` only what goes through `slog` or `log` is filtered, and what other code writes by itself stays.
+- **Lambda's own lines stay at `INFO`,** as they have the times and the memory of each run.
 - **A log or traces with a stated classification are checked by that one's rules,** and the rest of the definition by its own: the Regions, `logs_kept_too_long` and `traces_kept_too_long`. An exception is for the definition with both.
 - **AWS keeps traces for 30 days, and nobody can change that.** The limit is there all the same (the user's), as somebody who promises less then finds out. Less than 30 is a rule for no traces.
 - **A statement about traces that nothing records is no error,** as that can differ by environment.
@@ -4562,9 +4668,10 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 
 **Residual risk / still open.**
 
-- **The live test is still to come.** It has to show above all what becomes of the text of a Go program that crashes, which has no level. If Lambda drops it at `warn` or above, the level goes into rdk's own logger only, and Lambda's setting stays at `INFO`.
+- **The live test ran on 2 January 2027,** with the real roles. The upgrade changed only the functions, in place. The apply role changed the days, the tags, the levels and the tracing of everything there and back, and deleted it all. With
+  `record: false` nothing reached X-Ray: not a call whose caller's trace was recorded, not a trace that code sent itself, and not one of a tracer of its own. The change to the level came from that test. One function was then deployed again with it: at `warn` and `error` the text of a crash stays.
 - **rdk does not look at what the code logs.** A lower classification is as good as the check of whoever wrote the reason.
-- **Lambda also filters other loggers** that write JSON with a `level`, and an alarm on a line below the level goes quiet. rdk sees neither.
+- **An alarm on a line below the level goes quiet,** and rdk does not see that. Except at `debug`, Lambda drops the JSON of another logger that has a `level` below `info`.
 - **What Go's `log` package writes counts as `info`,** so nobody sees it at `warn` or above. That includes `log.Fatal`.
 - **Nothing limits the history of a standard step function,** which AWS keeps for 90 days.
 - **The live test of a log's key is still to come** too. It has to show that a log can get a key, change it and lose it, with its old lines readable, that a function writes with no use of the key, and that the apply role can delete it all.

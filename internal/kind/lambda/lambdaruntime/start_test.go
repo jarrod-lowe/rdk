@@ -287,10 +287,10 @@ func TestAnotherLoggerIsLeftAlone(t *testing.T) {
 	}
 }
 
-// The lowest level is Lambda's own setting. What the log package writes is at INFO.
+// The lowest level is from the definition, and Lambda's own setting has no part in it. What the log package writes is at INFO.
 func TestTheLowestLevelOfTheLog(t *testing.T) {
-	for setting, want := range map[string]string{"": "info, warn, the log package", "DEBUG": "debug, info, warn, the log package", "INFO": "info, warn, the log package", "WARN": "warn", "ERROR": "", "other": "info, warn, the log package"} {
-		logged, _ := invokeWith(t, 1, []string{"AWS_LAMBDA_LOG_LEVEL=" + setting}, `"levels"`, `"panic"`)
+	for setting, want := range map[string]string{"": "info, warn, the log package", "debug": "debug, info, warn, the log package", "info": "info, warn, the log package", "warn": "warn", "error": "", "other": "info, warn, the log package"} {
+		logged, _ := invokeWith(t, 1, []string{"RDK_LOWEST_LEVEL=" + setting, "AWS_LAMBDA_LOG_LEVEL=INFO"}, `"levels"`, `"panic"`)
 		var got []string
 		for _, line := range logged[:len(logged)-1] {
 			got = append(got, fmt.Sprint(line["msg"]))

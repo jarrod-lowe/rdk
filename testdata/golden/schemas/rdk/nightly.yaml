@@ -1,0 +1,9 @@
+kind: schedule
+name: nightly
+description: Starts each day's sweep
+time: "03:30"
+time_zone: Pacific/Auckland
+connections:
+  sweeps:
+    - schemas: [daily-sweep]
+      message: { due: "${due_at}", keep: { number: 90 } }

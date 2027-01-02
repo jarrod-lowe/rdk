@@ -1,0 +1,3 @@
+kind: lambda
+name: erase
+description: Erases parts of an account

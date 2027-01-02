@@ -102,7 +102,7 @@ func copyDir(t *testing.T, src, dst string) {
 func copyDefinitions(t *testing.T, caseDir, work string) {
 	t.Helper()
 	copyDir(t, filepath.Join(caseDir, "rdk"), filepath.Join(work, "rdk"))
-	for _, name := range []string{"api", "workflows", schema.FetchedDir} {
+	for _, name := range []string{"api", "workflows", schema.FetchedDir, schema.SchemasDir} {
 		if dir := filepath.Join(caseDir, name); dirExists(dir) {
 			copyDir(t, dir, filepath.Join(work, name))
 		}
@@ -110,14 +110,14 @@ func copyDefinitions(t *testing.T, caseDir, work string) {
 }
 
 // seedTree returns the files apply seeded into the work directory: everything
-// outside the definitions, rdk's own directories and the fixtures: go.mod, api/, workflows/ and rdk-fetched/.
+// outside the definitions, rdk's own directories and the fixtures: go.mod, api/, workflows/, schemas/ and rdk-fetched/.
 func seedTree(t *testing.T, work string) map[string]string {
 	t.Helper()
 	seeds := map[string]string{}
 	outside := outsideTree(t, work)
 	for rel, content := range readTree(t, work) {
 		top, _, _ := strings.Cut(rel, "/")
-		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || top == "api" || top == "workflows" || top == schema.FetchedDir || rel == "go.mod" {
+		if top == apply.DefsDir || top == apply.ManagedDir || top == ".rdk" || top == "api" || top == "workflows" || top == schema.FetchedDir || top == schema.SchemasDir || rel == "go.mod" {
 			continue
 		}
 		if _, ok := outside[rel]; ok {

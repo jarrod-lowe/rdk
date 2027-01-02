@@ -1,0 +1,242 @@
+{
+  "$defs": {
+    "int32": {
+      "maximum": 2147483647,
+      "minimum": -2147483648
+    },
+    "int64": {
+      "maximum": 9223372036854775807,
+      "minimum": -9223372036854775808
+    },
+    "reply.AddParcel201": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Receipt"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.AddParcel400": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.AddParcel403": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.AddParcel429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.SetHome200": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Address"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.SetHome400": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.SetHome403": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "reply.SetHome429": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Problem"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "request.AddParcel": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Parcel"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "request.SetHome": {
+      "properties": {
+        "Body": {
+          "$ref": "#/$defs/schema.Home"
+        }
+      },
+      "required": [
+        "Body"
+      ],
+      "type": "object"
+    },
+    "schema.Address": {
+      "additionalProperties": false,
+      "properties": {
+        "city": {
+          "maxLength": 80,
+          "pattern": "^[^\\n]*$",
+          "type": "string"
+        },
+        "country": {
+          "maxLength": 2,
+          "pattern": "^[A-Z]{2}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "country"
+      ],
+      "type": "object"
+    },
+    "schema.Home": {
+      "$ref": "#/$defs/schema.Address"
+    },
+    "schema.Parcel": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/schema.Address"
+        },
+        "limit": {
+          "exclusiveMinimum": 0,
+          "maximum": 30,
+          "type": "number"
+        },
+        "note": {
+          "maxLength": 200,
+          "pattern": "^[^\\n]*$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "returnTo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/schema.Address"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "speed": {
+          "default": "slow",
+          "enum": [
+            "slow",
+            "fast"
+          ],
+          "type": "string"
+        },
+        "to": {
+          "$ref": "#/$defs/schema.Address"
+        },
+        "type": {
+          "enum": [
+            "parcel"
+          ],
+          "type": "string"
+        },
+        "weight": {
+          "exclusiveMinimum": 0,
+          "maximum": 30,
+          "type": "number"
+        },
+        "with": {
+          "items": {
+            "$ref": "#/$defs/schema.Parcel"
+          },
+          "maxItems": 5,
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "to",
+        "weight"
+      ],
+      "type": "object"
+    },
+    "schema.Problem": {
+      "properties": {
+        "title": {
+          "pattern": "^.*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "schema.Receipt": {
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9]+$",
+          "type": "string"
+        },
+        "parcel": {
+          "$ref": "#/$defs/schema.Parcel"
+        },
+        "pickedUpAt": {
+          "$ref": "#/$defs/schema.Address"
+        }
+      },
+      "required": [
+        "id",
+        "parcel"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

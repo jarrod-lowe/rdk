@@ -1,0 +1,3 @@
+- **An API's document can use a schema from `schemas/`.** Write `$ref: ../schemas/address.yaml` wherever a schema can be, in OpenAPI 3.0 or 3.1. The API then has the same Go type as your queues, `schemas.Address`, and rdk checks requests against it. The document that the API publishes has a copy of the schema in it, so others still read one file. The code check `openapi` looks at the schema too, and names its file and line.
+
+  Nothing changes for a document that names no such file, in your repository or in AWS, except that `rdk-managed/pipeline/checks/openapi.sh` is a newer version, which does the same for it.

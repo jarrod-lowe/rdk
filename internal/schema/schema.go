@@ -92,10 +92,11 @@ const (
 
 // TypeRef is the parsed form of a TypeRefType field. Exactly one member is
 // set: AWS names an entry from the field's Choices, Type names an exported Go
-// identifier the user owns.
+// identifier the user owns, and Schema names one of the project's schemas (DD-89).
 type TypeRef struct {
-	AWS  string
-	Type string
+	AWS    string
+	Type   string
+	Schema string
 }
 
 // DefaultType is the key of a ByType that holds for each type that is not listed.
@@ -156,6 +157,9 @@ type Field struct {
 	// value is field-not-in-choices. Other types ignore it, and a registry test
 	// rejects Choices on them.
 	Choices []string
+
+	// OrSchema says that a TypeRefType field can name one of the project's schemas too.
+	OrSchema bool
 
 	// IntChoices is Choices for an IntType field, and only for one.
 	IntChoices []int

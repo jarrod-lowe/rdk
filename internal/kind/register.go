@@ -72,11 +72,13 @@ var registry, regErr = buildRegistry(withPolicies(
 	policy.NewAlarms(),
 	policy.NewLogs(),
 	policy.NewTraces(),
+	policy.NewAudit(),
 	policy.NewClassification(),
+	policy.NewPullRequest(),
 )...)
 
-// withPolicies adds the kinds of policy that the others accept. (policy/alarms,
-// policy/logs, policy/traces and policy/data-classification are in the list itself: they are about every kind.) Each is about the kind
+// withPolicies adds the kinds of policy that the others accept. (policy/alarms, policy/audit, policy/data-classification,
+// policy/logs, policy/pull-request and policy/traces are in the list itself: they are about no one kind.) Each is about the kind
 // that names it, so two kinds cannot name the same one: that is a duplicate.
 func withPolicies(kinds ...Kind) []Kind {
 	out := kinds

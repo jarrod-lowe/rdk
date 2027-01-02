@@ -407,7 +407,9 @@ func TestEveryPolicyThatAKindAcceptsExists(t *testing.T) {
 	accepted[policy.Alarms] = true             // about the alarms of every kind
 	accepted[policy.Logs] = true               // about the logs of every kind
 	accepted[policy.Traces] = true             // about the traces of every kind
+	accepted[policy.Audit] = true              // about the pipeline of the project
 	accepted[policy.DataClassification] = true // about the data of every kind
+	accepted[policy.PullRequest] = true        // about the pipeline
 	for _, k := range All() {
 		if policy.Is(k.Name()) != accepted[k.Name()] {
 			t.Errorf("%s is a policy, or is accepted, and not both", k.Name())

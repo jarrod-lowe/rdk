@@ -67,10 +67,25 @@ func (Kind) CheckLinks(links []emit.Connected) *schema.FieldError {
 		return fe
 	}
 	for _, l := range links {
-		if message, ok := l.Settings[messageField].(schema.TypeRef); ok && l.Kind == lambda.Name {
-			if fe := lambda.CheckOwnType(lambda.SettingField(l.Target, messageField), message.Type); fe != nil {
+		if l.Kind != lambda.Name {
+			continue
+		}
+		field := lambda.SettingField(l.Target, messageField)
+		message, typed := l.Settings[messageField].(schema.TypeRef)
+		_, named := l.Settings[schema.SchemasField]
+		switch {
+		case typed && named:
+			return &schema.FieldError{Code: diag.CodeSchemaAndType, Field: lambda.SettingField(l.Target, schema.SchemasField),
+				Summary: fmt.Sprintf("the connection to %q has both %s and %s, and each says what a message is", l.Target, messageField, schema.SchemasField),
+				Hint:    "keep the one that is right: " + schema.SchemasField + " for schemas of the project, or " + messageField + " for a Go type of your own"}
+		case typed:
+			if fe := lambda.CheckOwnType(field, message.Type); fe != nil {
 				return fe
 			}
+		case !named:
+			return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
+				Summary: fmt.Sprintf("the connection to %q has neither %s nor %s, so nothing says what a message is", l.Target, messageField, schema.SchemasField),
+				Hint:    "write message: { type: IndexJob }, with the name of a Go type of your own, or schemas: [<name>] for a schema in " + schema.SchemasDir + "/"}
 		}
 	}
 	return nil
@@ -138,7 +153,7 @@ func moved(doc map[string]any) []schema.FieldError {
 		if ok {
 			had = append(had, f.Name)
 			settings = append(settings, f.Name+": "+flow(v))
-		} else if f.Required {
+		} else if f.Name == messageField && doc[schema.SchemasField] == nil {
 			settings = append(settings, f.Name+": { type: <Name> }")
 		}
 	}

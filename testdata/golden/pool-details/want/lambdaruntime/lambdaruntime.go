@@ -30,9 +30,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// What the function's own settings say (DD-90). Lambda gives the first, from application_log_level, and rdk the second.
+// What the definition and the policies say of the log and the traces (DD-90).
 const (
-	levelVariable  = "AWS_LAMBDA_LOG_LEVEL"
+	levelVariable  = "RDK_LOWEST_LEVEL"
 	tracesVariable = "RDK_RECORD_TRACES"
 )
 
@@ -85,7 +85,7 @@ func serve[In, Out any](ctx context.Context, newHandler func(context.Context) (H
 // SDK's own, and what the function's definition has for it gives way.
 func recordNothing() error { return os.Setenv("OTEL_TRACES_SAMPLER", "always_off") }
 
-// lowestLevel is the level from its name in Lambda's setting, such as DEBUG. Without one that slog knows it is
+// lowestLevel is the level from its name in a policy, such as debug. Without one that slog knows it is
 // INFO, as it is for slog itself.
 func lowestLevel(name string) slog.Level {
 	level := slog.LevelInfo
@@ -190,7 +190,8 @@ func (l *libraryLog) Write(line []byte) (int, error) {
 // handler is installed as the process-wide default before any request exists.
 // Callers must use the *Context logging functions (slog.InfoContext) for the
 // ids to appear; the plain ones pass a background context.
-// It leaves out what is below the lowest level.
+// It leaves out what is below the lowest level. Lambda's own setting cannot do that from warn up, as it would drop the
+// text with which Go crashes too.
 func newLogHandler(w io.Writer, lowest slog.Level) slog.Handler {
 	return contextHandler{slog.NewJSONHandler(w, &slog.HandlerOptions{Level: lowest})}
 }

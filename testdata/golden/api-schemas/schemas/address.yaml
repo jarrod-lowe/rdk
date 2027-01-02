@@ -1,0 +1,9 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: Where something is delivered
+type: object
+required: [country]
+additionalProperties: false
+examples: [{ country: NZ, city: Nelson }]
+properties:
+  country: { type: string, pattern: "^[A-Z]{2}$", maxLength: 2, examples: [NZ] }
+  city: { type: string, pattern: "^[^\\n]*$", maxLength: 80, examples: [Nelson] }
