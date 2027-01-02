@@ -4531,7 +4531,7 @@ has the steps, and every environment has a rollout. The design is `docs/superpow
 **Residual risk / still open.**
 
 - **A live test ran in AWS on 2 January 2027.** The upgrade lost none of 1,603 calls, and AWS accepts a weight of 1.0. At 50%, 99 of 200 API calls, 63 of 120 queue messages and 42 of 70 async calls went to the new version, so queues and async calls follow the split.
-  With an alarm at 10%, every call was back 58 seconds after the first error. After a SIGTERM, or a job cancelled as GitHub does it, it took less than 5 seconds. That was simulated: GitHub's own is not tested yet. The test also found that AWS refuses
+  With an alarm at 10%, every call was back 58 seconds after the first error. After a SIGTERM it took less than 5 seconds, and after a real cancel on GitHub 2 seconds. On GitHub the starter role worked too, and a bypass reached production past a failed test. The test also found that AWS refuses
   the apply role `describe-alarms` with composite alarms among the types, so rdk asks for metric alarms only.
 - **Alarms count old and new code together,** so a fault of the old code can make a rollout go back.
 - **An API's second address is open to whoever may call the first.** It always leads to the newest version, also after a rollout that went back.
