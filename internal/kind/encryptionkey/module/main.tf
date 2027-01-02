@@ -56,6 +56,20 @@ locals {
     }
   } if length(buses) > 0]
 
+  # What CloudWatch Logs needs to keep the lines of a log, as AWS writes it:
+  # https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html
+  # It is for every log of the project's in this environment. The lines of one that leaves this key stay under it, and nobody
+  # can read them without this. A log uses only its own key.
+  # The name of this service ends as the partition's addresses do, in China too, unlike those of EventBridge and CloudFront.
+  by_logs = [{
+    Sid       = "KeepLogs"
+    Effect    = "Allow"
+    Principal = { Service = "logs.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}" }
+    Action    = ["kms:Decrypt", "kms:Describe*", "kms:Encrypt", "kms:GenerateDataKey*", "kms:ReEncrypt*"]
+    Resource  = "*"
+    Condition = { ArnLike = { "kms:EncryptionContext:aws:logs:arn" = "arn:${data.aws_partition.current.partition}:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${var.log_groups}" } }
+  }]
+
   by_rules = [for rules in [local.rules] : {
     Sid       = "SendFromRules"
     Effect    = "Allow"
@@ -105,6 +119,6 @@ resource "aws_kms_key_policy" "this" {
   key_id = aws_kms_key.this.key_id
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = concat(local.by_account, local.by_cdns, local.by_buses, local.by_rules, local.by_roles)
+    Statement = concat(local.by_account, local.by_cdns, local.by_buses, local.by_logs, local.by_rules, local.by_roles)
   })
 }

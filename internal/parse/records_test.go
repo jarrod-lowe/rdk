@@ -27,6 +27,15 @@ func TestWhatADefinitionSaysOfItsLogAndItsTraces(t *testing.T) {
 	if len(d.Connections) != 1 || d.Connections[0].Target != "files" {
 		t.Errorf("%+v", d.Connections)
 	}
+	// A key of the project's own is a field of the connection, as it is of a store. It can be the only one there.
+	for conns, want := range map[string]Recording{
+		"{ log_policy: brief, encryption_key: notes-key }": {Policy: "brief", Key: "notes-key", Place: schema.Place{Line: 7, Field: "connections.$logs[0].log_policy"}},
+		"{ encryption_key: notes-key }":                    {Key: "notes-key", Place: schema.Place{Line: 7, Field: "connections.$logs[0]"}},
+	} {
+		if d, err = Text("notes.yaml", []byte(aFunction+"connections:\n  $logs: [ "+conns+" ]\n")); err != nil || !reflect.DeepEqual(d.Logs, &want) {
+			t.Errorf("%s: %v, %+v", conns, err, d.Logs)
+		}
+	}
 	if d, err = Text("notes.yaml", []byte(aFunction)); err != nil || d.Logs != nil || d.Traces != nil {
 		t.Errorf("%v, %+v", err, d)
 	}
@@ -41,10 +50,11 @@ func TestMistakesInLogsAndTraces(t *testing.T) {
 		"no entry":                       {aFunction, "$logs: []", diag.CodeConnectionEmpty, "$logs", "no entries", "default policy"},
 		"two entries":                    {aFunction, "$traces: [ { trace_policy: a }, { trace_policy: b } ]", diag.CodeConnectionMultiple, "$traces", "2 entries", "$traces: [ { trace_policy: never } ]"},
 		"an empty entry":                 {aFunction, "$traces: [ {} ]", diag.CodeMissingField, "$traces", "says nothing", "trace_policy"},
-		"the other's field":              {aFunction, "$logs: [ { trace_policy: never } ]", diag.CodeUnknownField, "$logs[0].trace_policy", "unknown field", "log_policy, data_classification"},
+		"the other's field":              {aFunction, "$logs: [ { trace_policy: never } ]", diag.CodeUnknownField, "$logs[0].trace_policy", "unknown field", "log_policy, encryption_key, data_classification"},
 		"not a name":                     {aFunction, "$logs: [ { log_policy: 7 } ]", "", "$logs[0].log_policy", "", ""},
 		"a statement's field":            {aFunction, "$logs: [ { data_clasification: internal } ]", diag.CodeUnknownField, "$logs[0].data_clasification", "did you mean", ""},
-		"a key, in part 2":               {aFunction, "$logs: [ { log_policy: brief, encryption_key: ours } ]", diag.CodeUnknownField, "$logs[0].encryption_key", "unknown field", ""},
+		"a key that is no name":          {aFunction, "$logs: [ { encryption_key: 7 } ]", "", "$logs[0].encryption_key", "", ""},
+		"a key for traces":               {aFunction, "$traces: [ { trace_policy: never, encryption_key: ours } ]", diag.CodeUnknownField, "$traces[0].encryption_key", "unknown field", ""},
 		"a bucket":                       {bucket, "$logs: [ { log_policy: brief } ]", diag.CodeBadConnections, "$logs", `the kind "s3-bucket"`, "a lambda, an http-api, a scheduled-tests, a stepfunction of the type express, and a dynamodb-table that sends events"},
 		"a bucket's traces":              {bucket, "$traces: [ { trace_policy: never } ]", diag.CodeBadConnections, "$traces", `the kind "s3-bucket"`, "only a lambda"},
 		"tests before a deployment ends": {"kind: deploy-tests\nname: smoke\ndescription: d\n", "$logs: [ { log_policy: brief } ]", diag.CodeBadConnections, "$logs", `the kind "deploy-tests"`, "a scheduled-tests"},

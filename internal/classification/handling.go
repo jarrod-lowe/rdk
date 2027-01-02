@@ -38,6 +38,7 @@ type handler struct {
 	about [2]string
 	// logs and traces is where the definition names an entry of a policy for them, if it has the connection.
 	logsAt, tracesAt schema.Place
+	logKey           string // the encryption-key of its log, or empty for one of AWS's
 	// parts is its log and its traces, if they have a classification of their own.
 	parts []*handler
 }
@@ -74,6 +75,9 @@ func (t Table) Handling(defs []parse.Definition, given settings.Table, deps []de
 			h.does = append(h.does, teller.DataHandled(d.Attrs, in.DataIn))
 		}
 		h.logsAt, h.tracesAt = placeOf(d.Logs), placeOf(d.Traces)
+		if d.Logs != nil {
+			h.logKey = d.Logs.Key
+		}
 		h.split()
 		for _, part := range append([]*handler{&h}, h.parts...) {
 			for _, c := range part.classes {
@@ -82,6 +86,7 @@ func (t Table) Handling(defs []parse.Definition, given settings.Table, deps []de
 				part.logs(c)
 				part.traces(c)
 				part.encryption(c, keys)
+				part.recordsEncryption(c, keys)
 			}
 		}
 		for _, part := range h.parts {
@@ -92,6 +97,9 @@ func (t Table) Handling(defs []parse.Definition, given settings.Table, deps []de
 	}
 	return ds
 }
+
+// aboutLogs is the words around a definition's name where its log is meant (handler.about).
+var aboutLogs = [2]string{"what ", " logs is "}
 
 func placeOf(r *parse.Recording) schema.Place {
 	if r == nil {
@@ -120,7 +128,7 @@ func (h *handler) split() {
 		}
 		h.parts = append(h.parts, &p)
 	}
-	part(h.Table.logs[h.r.Name], [2]string{"what ", " logs is "}, func(from, to *schema.DataHandled) {
+	part(h.Table.logs[h.r.Name], aboutLogs, func(from, to *schema.DataHandled) {
 		to.Logs, from.Logs = from.Logs, nil
 	})
 	part(h.Table.traces[h.r.Name], [2]string{"the traces of ", " are "}, func(from, to *schema.DataHandled) {
@@ -360,18 +368,21 @@ func (h *handler) logs(c Class) {
 	}
 }
 
-// traces looks whether any are recorded that AWS keeps for longer than the classification allows.
-func (h *handler) traces(c Class) {
-	if !c.NoTraces() {
-		return
-	}
-	var recorded []situation
+// recorded is where traces of it are recorded.
+func (h *handler) recorded() []situation {
+	var out []situation
 	for i, s := range h.in {
 		if h.does[i].Traces {
-			recorded = append(recorded, s)
+			out = append(out, s)
 		}
 	}
-	if len(recorded) == 0 {
+	return out
+}
+
+// traces looks whether any are recorded that AWS keeps for longer than the classification allows.
+func (h *handler) traces(c Class) {
+	recorded := h.recorded()
+	if !c.NoTraces() || len(recorded) == 0 {
 		return
 	}
 	h.triggered[policy.TracesKeptTooLong] = true
@@ -410,7 +421,7 @@ func (h *handler) exceptions() {
 			}
 		case policy.EncryptionTooWeak:
 			if !h.triggered[l.Finding.Name] {
-				h.unneeded(l, fmt.Sprintf("%q stores nothing with weaker encryption than its classification asks for", h.r.Name), "remove the exception")
+				h.unneeded(l, fmt.Sprintf("%q stores and records nothing with weaker encryption than the classification of it asks for", h.r.Name), "remove the exception")
 			}
 		}
 	}

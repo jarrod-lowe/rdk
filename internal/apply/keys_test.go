@@ -201,17 +201,20 @@ func TestTheKeyThatADefinitionNames(t *testing.T) {
 		code  string
 		says  string
 	}{
-		"no such key":      {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: our\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
-		"another kind":     {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: others\n", "rdk/others.yaml": servedYAML("others", "")}, diag.CodeReferenceKind, "it has to be a encryption-key"},
-		"old and unknown":  {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "old_encryption_keys: [our]\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
-		"old and current":  {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "remove it from old_encryption_keys"},
-		"both, of a queue": {map[string]string{"rdk/files.yaml": "kind: queue\nname: files\ndescription: d\nencryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "old_encryption_keys[0]"},
-		"both, of a table": {map[string]string{"rdk/files.yaml": "kind: dynamodb-table\nname: files\ndescription: d\nencryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "old_encryption_keys[0]"},
-		"old twice":        {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "old_encryption_keys: [ours, ours]\n"}, diag.CodeListDuplicate, "old_encryption_keys"},
-		"old, of a bus":    {map[string]string{"rdk/files.yaml": "kind: event-bus\nname: files\ndescription: d\nold_encryption_keys: [ours]\n"}, diag.CodeUnknownField, "old_encryption_keys"},
-		"what takes none":  {map[string]string{"rdk/files.yaml": "kind: secret\nname: files\ndescription: d\nencryption_key: ours\n"}, diag.CodeUnknownField, "encryption_key"},
-		"too often":        {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  often: { rotate_every_days: { default: 89 } }\n"}, diag.CodeIntOutOfRange, "90"},
-		"too seldom":       {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  seldom: { rotate_every_days: { default: 2561 } }\n"}, diag.CodeIntOutOfRange, "2560"},
+		"no such key":             {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: our\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
+		"another kind":            {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: others\n", "rdk/others.yaml": servedYAML("others", "")}, diag.CodeReferenceKind, "it has to be a encryption-key"},
+		"old and unknown":         {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "old_encryption_keys: [our]\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
+		"old and current":         {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "encryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "remove it from old_encryption_keys"},
+		"both, of a queue":        {map[string]string{"rdk/files.yaml": "kind: queue\nname: files\ndescription: d\nencryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "old_encryption_keys[0]"},
+		"both, of a table":        {map[string]string{"rdk/files.yaml": "kind: dynamodb-table\nname: files\ndescription: d\nencryption_key: ours\nold_encryption_keys: [ours]\n"}, diag.CodeKeyOldAndCurrent, "old_encryption_keys[0]"},
+		"old twice":               {map[string]string{"rdk/files.yaml": servedYAML("files", "") + "old_encryption_keys: [ours, ours]\n"}, diag.CodeListDuplicate, "old_encryption_keys"},
+		"old, of a bus":           {map[string]string{"rdk/files.yaml": "kind: event-bus\nname: files\ndescription: d\nold_encryption_keys: [ours]\n"}, diag.CodeUnknownField, "old_encryption_keys"},
+		"what takes none":         {map[string]string{"rdk/files.yaml": "kind: secret\nname: files\ndescription: d\nencryption_key: ours\n"}, diag.CodeUnknownField, "encryption_key"},
+		"no such key, of a log":   {map[string]string{"rdk/files.yaml": "kind: lambda\nname: files\ndescription: d\n" + started + "connections: { $logs: [ { encryption_key: our } ] }\n"}, diag.CodeReferenceResourceUnknown, `did you mean "ours"?`},
+		"another kind, of a log":  {map[string]string{"rdk/files.yaml": "kind: lambda\nname: files\ndescription: d\n" + started + "connections: { $logs: [ { encryption_key: others } ] }\n", "rdk/others.yaml": servedYAML("others", "")}, diag.CodeReferenceKind, "connections.$logs[0].encryption_key"},
+		"a log that is not there": {map[string]string{"rdk/files.yaml": "kind: dynamodb-table\nname: files\ndescription: d\nconnections: { $logs: [ { encryption_key: ours } ] }\n"}, diag.CodeBadConnections, "connections.$logs"},
+		"too often":               {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  often: { rotate_every_days: { default: 89 } }\n"}, diag.CodeIntOutOfRange, "90"},
+		"too seldom":              {map[string]string{"rdk/keys.yaml": "kind: policy/encryption-key\nname: keys\ndescription: d\nrotation:\n  seldom: { rotate_every_days: { default: 2561 } }\n"}, diag.CodeIntOutOfRange, "2560"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tt.files["rdk/ours.yaml"] = keyYAML("ours", "")
@@ -400,6 +403,47 @@ func TestEveryKeyLetsInEveryBus(t *testing.T) {
 	}
 }
 
+// Everything that has a log can give it a key, which is that of any log of the project (DD-90).
+func TestLogsWithAKey(t *testing.T) {
+	const log = "$logs: [ { encryption_key: diary } ]"
+	files := keyed()
+	files["rdk/diary.yaml"] = keyYAML("diary", "")
+	files["rdk/rows.yaml"] = strings.Replace(files["rdk/rows.yaml"], "connections: { ", "connections: { "+log+", ", 1)
+	files["rdk/api.yaml"] = strings.Replace(files["rdk/api.yaml"], "connections: { ", "connections: { "+log+", ", 1)
+	files["rdk/watch.yaml"] = "kind: scheduled-tests\nname: watch\ndescription: d\nconnections: { site: [ {} ], " + log + " }\n"
+	files["rdk/add.yaml"] = "kind: stepfunction\nname: add\ndescription: d\ntype: express\nsteps: workflows/add.yaml\nconnections: { " + log + " }\n"
+	files["workflows/add.yaml"] = "StartAt: Done\nStates: { Done: { Type: Succeed } }\n"
+	files["rdk/other.yaml"] = "kind: lambda\nname: other\ndescription: d\n" + started
+	m := repoOf(t, files)
+	if _, err := Run(m, "v"); err != nil {
+		t.Fatal(err)
+	}
+	modules := modulesOf(t, m)
+	// Once the key's policy is there, as AWS looks in it when it gives a log the key.
+	for name, want := range map[string]any{"rows": "${module.diary.arn_with_policy}", "api": "${module.diary.arn_with_policy}", "watch": "${module.diary.arn_with_policy}", "add": "${module.diary.arn_with_policy}", "other": nil} {
+		logs, _ := modules[name]["logs"].(map[string]any)
+		if got := logs["encryption_key_arn"]; got != want {
+			t.Errorf("the log of %s gets the key %v, want %v", name, got, want)
+		}
+	}
+	// A store and its log can have different keys, and who uses the one gets nothing of the other.
+	if got := modules["rows"]["encryption_key"]; !reflect.DeepEqual(got, map[string]any{"arn": "${module.ours.arn}"}) {
+		t.Errorf("the table has the key %v", got)
+	}
+	if got := toJSON(t, modules["api"]["policy_statements"]); strings.Contains(got, "diary") {
+		t.Errorf("the function may use the key of its log: %s", got)
+	}
+	// A log can leave a key, so each lets in them all, whichever key they name. The function that counts for CDNs has no key.
+	for _, key := range []string{"ours", "diary"} {
+		if got := modules[key]["log_groups"]; got != "/demo/${var.environment.name}/*" {
+			t.Errorf("%s is for the logs %v", key, got)
+		}
+	}
+	if got := toJSON(t, modules["rdk_cdn_numbers"]); strings.Contains(got, "encryption_key") {
+		t.Errorf("rdk's own function has a key: %s", got)
+	}
+}
+
 // The tag says what the key may be used for.
 func TestTheTagOfAKey(t *testing.T) {
 	for list, want := range map[string]string{"": "rdk:any", "allowed_data_classifications: [protected, internal]\n": "internal+protected", "allowed_data_classifications: [protected]\n": "protected"} {
@@ -420,7 +464,7 @@ func TestTheREADMEOfAProjectWithAKey(t *testing.T) {
 	files := dataFiles(map[string]string{"files": as("s3-bucket", "protected", "encryption_key: ours\n"), "events": as("event-bus", "internal")})
 	files["rdk/ours.yaml"] = keyYAML("ours", "allowed_data_classifications: [protected]\n")
 	files["rdk/our-data.yaml"], files["rdk/dev.yaml"] = strings.Replace(theRules, "encryption: aws-key", "encryption: own-key", 1), devYAML
-	const logs, tag = "**All logs and Terraform's state have a key of AWS's,**", "An encryption key has the classifications that it may be used for"
+	const logs, tag = "**Terraform's state has a key of AWS's, and so have all traces,**", "An encryption key has the classifications that it may be used for"
 	readme := func() string {
 		m := repoOf(t, files)
 		if _, err := Run(m, "v"); err != nil {

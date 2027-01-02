@@ -2,3 +2,6 @@ kind: lambda
 name: tidy
 description: Throws away what nobody needs
 data_classification: internal
+connections:
+  $logs:
+    - encryption_key: shared-key

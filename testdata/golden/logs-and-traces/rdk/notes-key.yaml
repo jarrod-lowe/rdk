@@ -1,0 +1,4 @@
+kind: encryption-key
+name: notes-key
+description: For the notes, and for what is logged of them
+allowed_data_classifications: [protected]

@@ -246,6 +246,7 @@ func alarmTopics(dir string, resolved settings.Table, files []deployment.File, e
 
 // stated is what the definition says of the data on its connections, of its result, and of its log and its traces: the
 // classification, and the schemas. Those in a file that the definition names, as a step function's steps are, aren't read.
+// It is also the key of its log, which no policy can set.
 func stated(d parse.Definition) []string {
 	out := carries(d)
 	for _, s := range classification.Statements([]parse.Definition{d}) {
@@ -265,6 +266,9 @@ func stated(d parse.Definition) []string {
 			says += ": " + s.Reason
 		}
 		out = append(out, says)
+	}
+	if d.Logs != nil && d.Logs.Key != "" {
+		out = append(out, "its log is encrypted with "+d.Logs.Key)
 	}
 	return out
 }

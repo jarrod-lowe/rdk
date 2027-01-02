@@ -136,6 +136,9 @@ func TestLogsAndTracesAreThere(t *testing.T) {
 	if got := find(r, "count", "$logs"); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
+	if got := find(r, "tidy", "$logs"); !reflect.DeepEqual(got.Settings, map[string]any{"encryption_key": "shared-key"}) {
+		t.Errorf("the key of a log: %+v", got)
+	}
 	if got := find(r, "count", "$traces"); got.Settings != nil || got.Classification.To != "protected" || got.Classification.Stated != "" {
 		t.Errorf("the traces: %+v", got)
 	}
