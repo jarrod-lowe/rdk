@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -111,6 +113,7 @@ type fakePolicies struct {
 
 	mu       sync.Mutex
 	policies map[string]any // by the ARN of the bus
+	busy     bool           // something else is changing the bus, so a change is refused
 	calls    []string
 	other    []string
 }
@@ -157,7 +160,9 @@ func (f *fakePolicies) call(action string, in jsonMap) (jsonMap, string) {
 		return jsonMap{"ProgressEvent": jsonMap{"Identifier": bus, "RequestToken": bus, "OperationStatus": "SUCCESS"}}, ""
 	}
 	if action == "GetResourceRequestStatus" {
-		bus = text(in["RequestToken"])
+		if bus = text(in["RequestToken"]); bus == refusedPolicy {
+			return jsonMap{"ProgressEvent": jsonMap{"RequestToken": bus, "OperationStatus": "FAILED", "ErrorCode": "ResourceConflict", "StatusMessage": "The event bus is being modified concurrently"}}, ""
+		}
 		return done()
 	}
 	policy, there := f.policies[bus]
@@ -184,6 +189,15 @@ func (f *fakePolicies) call(action string, in jsonMap) (jsonMap, string) {
 				return nil, "NotUpdatableException"
 			}
 		}
+		if f.busy {
+			f.calls = append(f.calls, "refused")
+			return jsonMap{"ProgressEvent": jsonMap{"Identifier": bus, "RequestToken": refusedPolicy, "OperationStatus": "IN_PROGRESS"}}, ""
+		}
+		var all any = jsonMap{"PolicyDocument": policy}
+		for _, p := range patches {
+			all = patched(all, text(p["op"]), strings.Split(text(p["path"]), "/")[1:], p["value"])
+		}
+		f.policies[bus] = all.(jsonMap)["PolicyDocument"]
 		f.calls = append(f.calls, "changed")
 	case "DeleteResource":
 		delete(f.policies, bus)
@@ -196,6 +210,43 @@ func (f *fakePolicies) call(action string, in jsonMap) (jsonMap, string) {
 		return nil, "UnsupportedActionException"
 	}
 	return done()
+}
+
+// refusedPolicy is the token of a change that AWS takes, and then refuses.
+const refusedPolicy = "refused"
+
+// patched is v after one operation of a JSON Patch.
+func patched(v any, op string, path []string, value any) any {
+	step, last := strings.NewReplacer("~1", "/", "~0", "~").Replace(path[0]), len(path) == 1
+	if list, ok := v.([]any); ok {
+		i, err := strconv.Atoi(step)
+		if step == "-" {
+			i, err = len(list), nil
+		}
+		switch {
+		case err != nil || i > len(list):
+			panic("no such place in a list: " + step)
+		case !last:
+			list[i] = patched(list[i], op, path[1:], value)
+		case op == "add":
+			return slices.Insert(slices.Clone(list), i, value)
+		case op == "remove":
+			return slices.Delete(slices.Clone(list), i, i+1)
+		default:
+			list[i] = value
+		}
+		return list
+	}
+	all := v.(jsonMap)
+	switch {
+	case !last:
+		all[step] = patched(all[step], op, path[1:], value)
+	case op == "remove":
+		delete(all, step)
+	default:
+		all[step] = value
+	}
+	return all
 }
 
 // asAWS is a policy as AWS gives it back.
@@ -279,5 +330,101 @@ func TestASharedBusThroughItsChanges(t *testing.T) {
 		if out, err := terraformAt(server.URL, tf, dir, "plan", "-input=false", "-no-color", "-detailed-exitcode"); err != nil {
 			t.Errorf("%s: there is still something to change: %v\n%s", s.name, err, out)
 		}
+	}
+}
+
+// A change of the policy that AWS refuses, with the pipeline's own scripts, as a grant that was taken away must not stay. Terraform has
+// it in its state as done, and plans nothing more. The next deployment puts it right, in place, so that the bus always has a policy.
+func TestARefusedChangeOfWhoMayListen(t *testing.T) {
+	tf, err := exec.LookPath("terraform")
+	if err != nil {
+		if os.Getenv("RDK_REQUIRE_TOOLS") != "" {
+			t.Fatal("terraform is not installed")
+		}
+		t.Skip("terraform is not installed; CI installs it")
+	}
+	realAWS, err := exec.LookPath("aws")
+	if err != nil {
+		if os.Getenv("RDK_REQUIRE_TOOLS") != "" {
+			t.Fatal("aws is not installed")
+		}
+		t.Skip("aws is not installed; CI has it")
+	}
+	t.Parallel()
+	buses := &fakeBuses{buses: map[string]jsonMap{}, tags: map[string]jsonMap{}, used: map[string]bool{}}
+	fake := &fakePolicies{buses: buses, policies: map[string]any{}}
+	parameters := &fakeParameters{parameters: map[string]jsonMap{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.Header.Get("X-Amz-Target"), "AmazonSSM.") {
+			parameters.ServeHTTP(w, r)
+			return
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	shared := func(projects string) map[string]string {
+		return map[string]string{"rdk/events.yaml": "kind: event-bus\nname: events\ndescription: d\nsubscribe_permissions:\n  - events: [placed]\n    granted_to_roles:\n      - tags: { \"rdk:project\": [" + projects +
+			"], \"rdk:environment\": [\"${environment}\"] }\n"}
+	}
+	files := shared("reports, guests")
+	// What sends the event is in the definitions only, as AWS's part of a table would be a large stand-in.
+	files["rdk/orders.yaml"] = "kind: dynamodb-table\nname: orders\ndescription: d\npartition_key: PK\nconnections:\n  events:\n    - { event: placed, filter: { new: { PK: [{ exists: true }] } }, reshape: { id: '${new.PK}' } }\n"
+	p := newDeployedProject(t, tf, server.URL, "demo", files)
+	writeFiles(t, p.bin, map[string]string{"aws": "#!/bin/sh\ncase \"$1\" in cloudcontrol) unset AWS_PROFILE; exec '" + realAWS + "' \"$@\" ;; *) echo '{}' ;; esac\n"})
+	withoutTheTable := func() {
+		t.Helper()
+		const at = "rdk-managed/terraform/main.tf.json"
+		var root jsonMap
+		if err := json.Unmarshal(mustRead(t, filepath.Join(p.work, at)), &root); err != nil {
+			t.Fatal(err)
+		}
+		delete(root["module"].(jsonMap), "orders")
+		b, _ := json.Marshal(root)
+		writeFiles(t, p.work, map[string]string{at: string(b)})
+	}
+	withoutTheTable()
+	grants := func(projects string) {
+		t.Helper()
+		p.change(t, shared(projects))
+		withoutTheTable()
+	}
+	busy := func(now bool) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		fake.busy = now
+	}
+	deploys := func(step string, works bool, says string, guests bool, want ...string) {
+		t.Helper()
+		out, err := p.run(t, "apply.sh")
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		b, _ := json.Marshal(fake.policies)
+		if (err == nil) != works || !strings.Contains(out, says) || !slices.Equal(fake.calls, want) || strings.Contains(string(b), "guests") != guests || len(fake.policies) != 1 {
+			t.Fatalf("%s: %v, AWS got %v and not %v, want %q, and the policy is %s\n%s", step, err, fake.calls, want, says, b, out)
+		}
+		fake.calls = nil
+	}
+	const again = "AWS did not have all of module.events.aws_cloudcontrolapi_resource.subscribe_policy[0]"
+	deploys("the first time", true, "", true, "made")
+	grants("reports")
+	busy(true)
+	deploys("refused", false, "modified concurrently", true, "refused")
+	if out, err := p.again(t, "plan", "-detailed-exitcode"); err != nil {
+		t.Errorf("Terraform knows by itself that there is something to change, so refused-changes.sh may not be needed any more: %v\n%s", err, out)
+	}
+	deploys("still refused", false, "Run this job again", true, "refused")
+	busy(false)
+	deploys("run again", true, again, false, "changed")
+
+	// The next deployment has another change of it, of which Terraform sends only the difference.
+	grants("reports, guests, others")
+	busy(true)
+	deploys("refused once more", false, "modified concurrently", false, "refused")
+	busy(false)
+	grants("others")
+	deploys("another change", true, again, false, "changed", "changed")
+	deploys("nothing left", true, "", false)
+	if other := slices.Concat(buses.other, fake.other, parameters.other); len(other) > 0 {
+		t.Errorf("not known here: %v", other)
 	}
 }

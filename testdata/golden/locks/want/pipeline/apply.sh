@@ -2,7 +2,8 @@
 # apply.sh <environment>: applies one environment with the S3 backend. First it gets the settings
 # of the web apps, and checks them (app-settings.sh), and makes each version of a function that an earlier
 # apply left out (versions.sh). It saves a plan,
-# checks it (check-records.sh, check-dashboards.sh and check-deletions.sh), and applies that same plan. Then it replaces the first
+# checks it (check-records.sh, check-dashboards.sh and check-deletions.sh), puts right what AWS refused an earlier deployment
+# (refused-changes.sh), and applies that same plan. Then it replaces the first
 # secrets of the test logins that Terraform made (replace-secrets.sh), deletes old versions of functions (versions.sh), publishes the web
 # apps that have a bucket, with those same settings (publish.sh), and warns about each secret
 # that nobody has given a value yet (check-secrets.sh).
@@ -69,6 +70,7 @@ stopped=0
 "$here/check-dashboards.sh" "$name" "$plan_json" || stopped=1
 "$here/check-deletions.sh" "$name" "$plan_json" || stopped=1
 [ "$stopped" -eq 0 ] || exit 1
+"$here/refused-changes.sh" "$name" "$plan_json"
 settings_changes "$plan_json"
 # AWS makes and deletes one subscriber of an event bus at a time, and refuses the others. Where it only makes some, Terraform
 # does them in an order. Not where it deletes some beside another change, so then it does one thing at a time. That is also so

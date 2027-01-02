@@ -340,6 +340,10 @@ bus's own project, and the administrators.
 **Administrators.** To send events again that weren't delivered, someone makes a subscriber that names no event, which the policy refuses. IAM has no condition for "is an administrator". IAM Identity Center makes its roles at a path that nobody else can use, with the name
 of the permission set in them, so those ending in `AdministratorAccess` are let through. Any other administrator takes the policy off and puts it back, and the generated README has the commands.
 
+**A refused change.** AWS can refuse a change of the policy, such as while another deployment is changing the bus. Terraform then has the new policy in its state all the same, and its next plan changes nothing. So before each apply, the pipeline's `refused-changes.sh`
+compares the policy that was asked for with the one that AWS has, both of which are in the plan. If they differ, it sends AWS the whole policy again, in place, and the deployment stops if AWS refuses. If the next deployment changes the policy once more, the refused
+change comes first, for some seconds, as Terraform sends only the difference from it.
+
 ### The events file
 
 ```json
@@ -398,3 +402,4 @@ Part 1 needs these shown in AWS, on top of the list above:
 - The apply role can put, change and delete the policy, and nothing is left to change after it, though AWS gives a list of one back as that one.
 - Another project's apply role can subscribe to the bus by its tags, and use the bus's key. Which actions AWS asks of the key, as the documentation names more than were measured.
 - What happens if the policy changes while a subscriber is being made.
+- A change of the policy that was refused is put right by the next deployment, in place. The one after that finds nothing to put right, so `refused-changes.sh` knows each way in which AWS writes the policy anew.

@@ -2642,6 +2642,9 @@ With `subscribe_permissions`, rdk also does this:
 **Nobody is cut off by a change here.** If you take out an event or a role, whoever listens already goes on getting events until their subscriber is deleted or its filter changes. You aren't told who listens, and no alarm goes off when you
 rename an event that someone uses. The file in `rdk-managed/events` shows such a change in the pull request.
 
+**AWS can refuse a change of the policy,** such as while another deployment is changing the same bus. The deployment then fails, and the old policy stays in force. Run the job again: the pipeline sees that AWS has another policy than your definition
+asks for, and changes it. Terraform by itself doesn't see that.
+
 ### Delete an event bus
 
 The deploy role can delete a bus only when its definition allows it:
