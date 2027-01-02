@@ -19,7 +19,9 @@ var (
 	ownTags = keys{"aws:ResourceTag/rdk:project": {"acme"}, "aws:ResourceTag/rdk:environment": {"dev"}}
 	// otherTags are a project's whose names begin acme-dev- too.
 	otherTags = keys{"aws:ResourceTag/rdk:project": {"acme-dev"}, "aws:ResourceTag/rdk:environment": {"x"}}
-	viaLambda = keys{"kms:ViaService": {"lambda.us-east-1.amazonaws.com"}}
+	// sharedTags are those of a bus's key that another project shares with the environment of the same name (DD-91).
+	sharedTags = keys{"aws:ResourceTag/rdk:project": {"billing"}, "aws:ResourceTag/rdk:environment": {"dev"}, "aws:ResourceTag/rdk:shared": {"true"}}
+	viaLambda  = keys{"kms:ViaService": {"lambda.us-east-1.amazonaws.com"}}
 )
 
 const acct = ":us-east-1:111111111111:"
@@ -104,7 +106,7 @@ func readCalls() []policyCase {
 		{"dashboard", "cloudwatch:GetDashboard", dashboardARN + "acme-dev-health", dashboardARN + "payroll"},
 		{"vector bucket", "s3vectors:GetVectorBucket s3vectors:ListTagsForResource", vectorARN + "acme-dev-search", vectorARN + "payroll"},
 		{"queue", "sqs:GetQueueAttributes sqs:ListQueueTags", queueARN + "acme-dev-jobs", queueARN + "payroll"},
-		{"event bus", "events:DescribeEventBus events:ListTagsForResource", busARN + "acme-dev-events/a1", busARN + "payroll/a1"},
+		{"event bus", "events:DescribeEventBus events:GetResourcePolicy events:ListTagsForResource", busARN + "acme-dev-events/a1", busARN + "payroll/a1"},
 		{"subscriber of a bus", "events:DescribeSubscriber events:ListTagsForResource", subscriberARN + "acme-dev-reviews-events/b2", subscriberARN + "payroll/b2"},
 		{"group of schedules", "scheduler:GetScheduleGroup scheduler:ListTagsForResource", scheduleGroupARN + "acme-dev-sweep", scheduleGroupARN + "payroll"},
 		{"schedule", "scheduler:GetSchedule", scheduleARN + "acme-dev-sweep/acme-dev-sweep-jobs", scheduleARN + "default/acme-dev-sweep-jobs"},
@@ -162,7 +164,7 @@ func readCalls() []policyCase {
 		policyCase{"how a CDN signs", true, "cloudfront:GetOriginAccessControl", accessARN, nil},
 		policyCase{"how a CDN is paid for", true, "pricingplanmanager:GetSubscription", noARN, nil},
 		policyCase{"what else CloudFront and its firewalls have", false, "cloudfront:ListDistributions cloudfront:GetPublicKey cloudfront:GetRealtimeLogConfig wafv2:ListWebACLs wafv2:GetIPSet wafv2:GetSampledRequests pricingplanmanager:ListSubscriptions", "*", nil},
-		policyCase{"what else EventBridge has", false, "events:ListEventBuses events:ListSubscribers events:ListEventSources events:GetResourcePolicy events:DescribeEventSource events:ListRules events:DescribeReplay", busARN + "acme-dev-events/a1", ownTags},
+		policyCase{"what else EventBridge has", false, "events:ListEventBuses events:ListSubscribers events:ListEventSources events:DescribeEventSource events:ListRules events:DescribeReplay", busARN + "acme-dev-events/a1", ownTags},
 		policyCase{"its encryption key", true, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", ownTags},
 		policyCase{"an encryption key whose tags do not count yet", true, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", nil},
 		policyCase{"another project's encryption key", false, "kms:DescribeKey kms:GetKeyPolicy kms:GetKeyRotationStatus kms:ListResourceTags", keyARN + "k", otherTags},
@@ -293,6 +295,9 @@ func TestBothDeployRolesReadWhatADeploymentNeeds(t *testing.T) {
 			policyCase{"the same with another project's key", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", otherTags)},
 			policyCase{"the same with a key that has no tags", false, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", nil)},
 			policyCase{"the same in another Region", false, "kms:Decrypt", keyARN + "k", viaKMS("events.eu-west-1.amazonaws.com", ownTags)},
+			policyCase{"the same with the shared key of another project's bus", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", sharedTags)},
+			policyCase{"that key through another service", false, "kms:Decrypt", keyARN + "k", viaKMS("sqs.us-east-1.amazonaws.com", sharedTags)},
+			policyCase{"that key, used directly", false, "kms:Decrypt", keyARN + "k", sharedTags},
 			policyCase{"what DynamoDB decrypts with its key", role == "ApplyRole", "kms:Decrypt", keyARN + "k", viaKMS("dynamodb.us-east-1.amazonaws.com", ownTags)},
 			policyCase{"what S3 or SQS decrypts with its key", false, "kms:Decrypt", keyARN + "k", viaKMS("s3.us-east-1.amazonaws.com", ownTags)},
 			policyCase{"its key, used directly", false, "kms:Decrypt", keyARN + "k", ownTags},
@@ -486,7 +491,8 @@ func TestEveryActionOfTheReadPolicyIsTested(t *testing.T) {
 	statements = append(statements, inlinePolicy(t, rolesDoc(t), "PlanRole", "keys", f)...)
 	refused := readRefused()
 	calls := append(readCalls(), policyCase{"the role that reads a zone elsewhere", true, "sts:AssumeRole", zoneReader, nil},
-		policyCase{"what EventBridge decrypts to show a subscriber of a bus with a key", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", ownTags)})
+		policyCase{"what EventBridge decrypts to show a subscriber of a bus with a key", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", ownTags)},
+		policyCase{"the same with the shared key of another project's bus", true, "kms:Decrypt", keyARN + "k", viaKMS("events.us-east-1.amazonaws.com", sharedTags)})
 	everyActionMatters(t, statements, func() bool {
 		return slices.ContainsFunc(refused, func(c policyCase) bool {
 			return slices.ContainsFunc(c.requests(), func(r request) bool { _, deny := verdict(t, statements, r); return !deny })

@@ -594,6 +594,8 @@ func applyCases() (applyCases, guardCases []policyCase) {
 	made := merge(send, own)                      // tagging that is part of creating
 	other := tags("ResourceTag", "acme-dev", "x") // whose names begin acme-dev- too
 	sibling := tags("ResourceTag", "acme", "prod")
+	theirs := tags("ResourceTag", "billing", "dev") // another project's, for an environment of the same name
+	shared := keys{"aws:ResourceTag/rdk:shared": {"true"}}
 	bounded := keys{"iam:PermissionsBoundary": {boundary}}
 	wrong := keys{"iam:PermissionsBoundary": {"arn:aws:iam::aws:policy/AdministratorAccess"}}
 	toLambda := keys{"iam:PassedToService": {"lambda.amazonaws.com"}}
@@ -740,6 +742,9 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"give the events of a bus to a queue", true, "events:CreateSubscriber events:TagResource", subscriberARN + "acme-dev-reviews-events/*", send},
 		{"do so, if the tags count already", true, "events:CreateSubscriber events:TagResource", subscriberARN + "acme-dev-reviews-events/*", made},
 		{"do so with its own bus", true, "events:CreateSubscriber events:UpdateSubscriber", busARN + "acme-dev-events/a1", own},
+		{"say who may listen to its own bus", true, "events:PutResourcePolicy events:GetResourcePolicy events:DeleteResourcePolicy", busARN + "acme-dev-events/a1", own},
+		{"listen to another project's event bus that is shared", true, "events:CreateSubscriber events:UpdateSubscriber", busARN + "billing-dev-events/a1", merge(theirs, shared, send)},
+		{"use the encryption key of that bus through EventBridge", true, keyUse, keyARN + "k", merge(theirs, shared, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
 		// AWS does not show the policy whether a thing without tags is new, so the name holds these.
 		{"take an untagged event bus or subscriber with its names", true, "events:TagResource", subscriberARN + "acme-dev-reviews-events/b2", send},
 		{"listen to an untagged event bus with its names", true, "events:CreateSubscriber", busARN + "acme-dev-events/a1", send},
@@ -1130,7 +1135,23 @@ func applyCases() (applyCases, guardCases []policyCase) {
 		{"do so itself", false, "kms:CreateGrant", keyARN + "k", merge(own, keys{"kms:GrantIsForAWSResource": {"true"}})},
 		{"do so through EventBridge", false, "kms:CreateGrant", keyARN + "k", merge(own, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}, "kms:GrantIsForAWSResource": {"true"}})},
 		{"send an event", false, "events:PutEvents events:PutRawEvents", busARN + "acme-dev-events/a1", merge(own, deletable)},
-		{"let someone into an event bus or a subscriber, or do more with EventBridge", false, "events:PutResourcePolicy events:DeleteResourcePolicy events:RevokeResource events:CreateEventSource events:PutPermission events:PutRule events:PutTargets events:StartReplay events:CreateArchive", busARN + "acme-dev-events/a1", merge(own, deletable)},
+		{"let someone into another project's event bus whose name overlaps", false, "events:PutResourcePolicy events:DeleteResourcePolicy", busARN + "acme-dev-x-events/a1", other},
+		{"let someone into another project's event bus that is shared", false, "events:PutResourcePolicy events:DeleteResourcePolicy events:DeleteSubscriber events:DeleteEventBus events:TagResource " + busChanges, busARN + "billing-dev-events/a1", merge(theirs, shared)},
+		{"let someone into another environment's event bus", false, "events:PutResourcePolicy events:DeleteResourcePolicy", busARN + "acme-prod-events/a1", sibling},
+		{"let someone into an untagged event bus", false, "events:PutResourcePolicy events:DeleteResourcePolicy", busARN + "acme-dev-events/a1", send},
+		{"let someone into a subscriber", false, "events:PutResourcePolicy events:DeleteResourcePolicy", subscriberARN + "acme-dev-reviews-events/b2", own},
+		{"listen to another project's event bus that is not shared", false, "events:CreateSubscriber events:UpdateSubscriber", busARN + "billing-dev-events/a1", theirs},
+		{"listen to one that says it is not", false, "events:CreateSubscriber events:UpdateSubscriber", busARN + "billing-dev-events/a1", merge(theirs, keys{"aws:ResourceTag/rdk:shared": {"false"}})},
+		{"listen to a shared event bus of another environment", false, "events:CreateSubscriber events:UpdateSubscriber", busARN + "billing-prod-events/a1", merge(tags("ResourceTag", "billing", "prod"), shared)},
+		{"listen to a shared event bus that has no environment", false, "events:CreateSubscriber events:UpdateSubscriber", busARN + "billing-dev-events/a1", merge(shared, send)},
+		{"change another project's subscriber to a shared event bus", false, "events:CreateSubscriber events:TagResource " + subscriberChanges, subscriberARN + "billing-dev-x/b2", merge(theirs, shared)},
+		{"use another project's shared encryption key through DynamoDB", false, keyUse, keyARN + "k", merge(theirs, shared, keys{"kms:ViaService": {"dynamodb.us-east-1.amazonaws.com"}})},
+		{"use it directly", false, keyUse, keyARN + "k", merge(theirs, shared)},
+		{"use it in another Region", false, keyUse, keyARN + "k", merge(theirs, shared, keys{"kms:ViaService": {"events.eu-west-1.amazonaws.com"}})},
+		{"use another environment's shared encryption key", false, keyUse, keyARN + "k", merge(tags("ResourceTag", "billing", "prod"), shared, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
+		{"use another project's encryption key that is not shared", false, keyUse, keyARN + "k", merge(theirs, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}})},
+		{"change or keep a shared encryption key", false, "kms:CreateGrant kms:PutKeyPolicy kms:TagResource kms:UntagResource kms:ScheduleKeyDeletion", keyARN + "k", merge(theirs, shared, deletable, keys{"kms:ViaService": {"events.us-east-1.amazonaws.com"}, "kms:GrantIsForAWSResource": {"true"}, "kms:ScheduleKeyDeletionPendingWindowInDays": {"30"}})},
+		{"do more with EventBridge", false, "events:RevokeResource events:CreateEventSource events:PutPermission events:PutRule events:PutTargets events:StartReplay events:CreateArchive", busARN + "acme-dev-events/a1", merge(own, deletable)},
 		{"delete an event bus that does not say it may go", false, "events:DeleteEventBus", busARN + "acme-dev-events/a1", own},
 		{"delete an event bus that says it may not", false, "events:DeleteEventBus", busARN + "acme-dev-events/a1", merge(own, keys{"aws:ResourceTag/rdk:deletable": {"false"}})},
 		{"delete another project's event bus that may go", false, "events:DeleteEventBus", busARN + "acme-dev-x-events/a1", merge(other, deletable)},
@@ -1600,6 +1621,8 @@ func TestEveryAllowIsHeldToTheTags(t *testing.T) {
 		"LetCognitoServeNames": "the distribution is AWS's own, without tags, and it works only through Cognito; guard-rdk denies those with another's",
 		"ReadKeyNames":         "AWS has no resource for it",
 		"NameOwnKeys":          "an alias has no tags, and AWS asks ChangeOwnKeys about its key too",
+		"ListenToSharedBuses":  "a bus of another project, by the tags rdk:environment and rdk:shared; the subscriber itself is held to both by ChangeOwnEvents",
+		"UseSharedKeys":        "the key of such a bus, by the same tags, and only through EventBridge",
 		"ReachZones":           "the roles that the deployment file names, each of which has to trust this one",
 	}
 	seen := map[string]bool{}
@@ -1700,7 +1723,8 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	plan := size(t, inlineStatements(t, rolesDoc(t), "PlanRole", longest()))
 	t.Logf("apply role %d, plan role %d, read policy %d", total, plan, ReadOwn)
 	// It was 4,868 before SettingsPolicy. What is left is its state, the zones of domain names, and what it may do less than the apply role.
-	if plan > 1400 {
+	// Two statements of the use of keys through EventBridge (DD-84, DD-91) took it to 1,692. They are here as the apply role has its own.
+	if plan > 1700 {
 		t.Errorf("the plan role's inline policies are %d characters, of IAM's 10,240: what it reads of a kind goes in SettingsPolicy", plan)
 	}
 	// This is far below the limit so that growth is noticed: a kind should cost an
@@ -1760,10 +1784,11 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Schedules (DD-70) took it to 3,238: their groups are in the same statements, and the schedules themselves,
 	// which have no tags, in one more. Step functions (DD-80) took it to 3,852, all in statements that were there: what reads
 	// them, makes them, changes them and deletes them is held by the same tags. That is for all three parts of the kind.
-	// SettingsPolicy (DD-81) took it to 2,929, as what reads all of them is there.
+	// SettingsPolicy (DD-81) took it to 2,929, as what reads all of them is there. Events for other projects (DD-91) took it to 3,563: who
+	// may listen to its own buses, and listening to another project's, are each held by something else.
 	events := size(t, eventsStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("events policy %d", events)
-	if events > 3000 {
+	if events > 3600 {
 		t.Errorf("the events policy is %d characters, of IAM's 6,144: more than event buses, the backups of tables, schedules and step functions should need", events)
 	}
 	// What both roles read beside ReadPolicy, once for both (DD-81). It began at 3,837, of which the longest topic for
@@ -1775,10 +1800,10 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	}
 	// It began at 1,226 (DD-81), with the statements of APIs, which were inline. A new kind's own statements go there.
 	// Encryption keys (DD-84) took it to 3,295: what makes one, changes it, names it, deletes it, uses it and lets DynamoDB keep
-	// it is each held by something else, so each is a statement.
+	// it is each held by something else, so each is a statement. The key of another project's bus (DD-91) took it to 3,641.
 	services := size(t, servicesStatements(t, rolesDoc(t), longest())) + len(`{"Version":"2012-10-17","Statement":}`)
 	t.Logf("services policy %d", services)
-	if services > 3400 {
+	if services > 3700 {
 		t.Errorf("the services policy is %d characters, of IAM's 6,144: more than a kind or two should add", services)
 	}
 	// Without its comments it went from 43,288 bytes to 26,769, with queues it was 31,832, and with
@@ -1790,7 +1815,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 	// Locked files (DD-74) took it to 49,886, and names for APIs (DD-69) to 50,504.
 	// The CDN's names (DD-66) and the backups of tables (DD-75) took it to 50,883, and schedules (DD-70) to 52,458.
 	// Step functions (DD-80) took it to 54,064. SettingsPolicy (DD-81) took it to 50,289, as what both roles have is there once.
-	// Encryption keys (DD-84) took it to 53,483.
+	// Encryption keys (DD-84) took it to 53,483, and events for other projects (DD-91) to 55,644.
 	// It goes through the state bucket, where CloudFormation takes 1 MB (DD-68), so the policies are full long before it is. This stops only what makes it grow by mistake.
 	if n := len(file(t, render(t, sample()), "workloads-dev/roles.yaml")); n > MaxTemplate/10 {
 		t.Errorf("roles.yaml is %d bytes without what definitions add, and was some 50,000: is that meant?", n)
@@ -1805,7 +1830,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 41, "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512"
+	const version, hash = 43, "e9d324416d20bc85e42bb44c50ced3e0a7ea9c5e6eda55ce7bb6476633ee7226"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}

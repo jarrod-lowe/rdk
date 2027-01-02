@@ -525,6 +525,7 @@ es:ESHttpPost refused
 es:ESHttpPut refused
 events:DescribeEventBus settings
 events:DescribeSubscriber settings
+events:GetResourcePolicy settings
 events:ListTagsForResource settings
 events:TestEventPattern named
 execute-api:Invoke refused

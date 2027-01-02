@@ -382,7 +382,7 @@ Roles outside this project may subscribe to these events, in the same AWS accoun
 nothing is sent to anyone until their own project makes a subscriber. This project isn't told who has one.
 
 - `action-requested` on `events`, for roles with the tag `rdk:environment` `${environment}` and the tag `rdk:project` `jmail-email`; or the name `other-app-${environment}-*` and the path `/other-app/`
-- `order-placed` on `events`, for roles with the tag `rdk:environment` `prod` and `stage` in prod, `${environment}` elsewhere and the tag `rdk:project` `reports`
+- `order-placed` on `events`, for roles with the tag `rdk:environment` `prod` or `stage` in prod, `${environment}` elsewhere and the tag `rdk:project` `reports`
 
 AWS enforces it with a policy on the bus, when someone makes a subscriber or changes its filter. It refuses a role from outside
 unless the role fits all of one of the descriptions, and the filter names events, and only events that the role may have. AWS
@@ -396,21 +396,48 @@ doesn't look again at a subscriber that is there, so to take leave away from som
 
 ### Listen from a project without rdk
 
-It makes its own subscriber, with any tool, and needs the ARN of the bus, a role that fits, and leave of its own for that
-role: `events:CreateSubscriber` on the bus and on `subscriber/*`, `events:TagResource`, and `iam:PassRole` for the role that
-delivers. If the bus has an encryption key of its own, the role needs `kms:Decrypt` with that too. This is in Terraform, for a
-queue that is there already:
+It makes its own subscriber, with any tool. It needs the ARN of the bus, a role that fits, permissions of its own for that
+role, and a filter that names the events. If the bus has an encryption key of its own, the role needs `kms:Decrypt` with that key
+too. This is in Terraform, for queues and a role for the delivery that are there already:
 
 ```hcl
 data "aws_ssm_parameter" "bus" {
   name = "/published/dev/core/events/arn"
 }
 
+locals {
+  bus     = nonsensitive(data.aws_ssm_parameter.bus.value)
+  account = join(":", slice(split(":", local.bus), 0, 5)) # arn:aws:events:<region>:<account>
+}
+
+# For the role that runs this Terraform, which has to fit one of the descriptions above.
+resource "aws_iam_role_policy" "subscribes" {
+  role = "<that role>"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["events:CreateSubscriber", "events:UpdateSubscriber"]
+        Resource = [local.bus, "${local.account}:subscriber/my-queue/*"]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["events:DeleteSubscriber", "events:DescribeSubscriber", "events:ListTagsForResource", "events:TagResource", "events:UntagResource"]
+        Resource = "${local.account}:subscriber/my-queue/*"
+      },
+      { Effect = "Allow", Action = "iam:PassRole", Resource = aws_iam_role.delivers.arn },
+      # The Cloud Control API makes the subscriber, with this role's own permissions.
+      { Effect = "Allow", Action = ["cloudformation:*Resource", "cloudformation:GetResourceRequestStatus"], Resource = "*" },
+    ]
+  })
+}
+
 resource "aws_cloudcontrolapi_resource" "subscriber" {
   type_name = "AWS::EventsV2::Subscriber"
   desired_state = jsonencode({
     Name             = "my-queue"
-    EventBusArn      = nonsensitive(data.aws_ssm_parameter.bus.value)
+    EventBusArn      = local.bus
     Type             = "UNORDERED"
     StartingPosition = "LATEST"
     # The policy of the bus refuses a filter that names no event.
@@ -421,6 +448,7 @@ resource "aws_cloudcontrolapi_resource" "subscriber" {
     }
     OnFailureConfiguration = { Arn = aws_sqs_queue.undelivered.arn }
   })
+  depends_on = [aws_iam_role_policy.subscribes]
 }
 ```
 
@@ -637,7 +665,9 @@ contradicts, and names any reviewer GitHub does not know.
 
 Without it, GitHub creates an unprotected environment the first time a job
 names one, and the pipeline's production check refuses to apply when the
-deployment file lists reviewers and GitHub's environment has none.
+deployment file lists reviewers and GitHub's environment has none. The plan of a pull
+request says so before the merge, and also if GitHub's reviewers are other people than
+the deployment file lists. A `policy/pull-request` can have it fail for that.
 
 On a private repository GitHub offers required reviewers only on its
 Enterprise plan (Free, Pro and Team: public repositories only). The script

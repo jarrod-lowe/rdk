@@ -382,6 +382,7 @@ Resources:
       Action:
       - events:DescribeEventBus
       - events:DescribeSubscriber
+      - events:GetResourcePolicy
       - events:ListTagsForResource
       - scheduler:GetSchedule
       - scheduler:GetScheduleGroup
@@ -510,6 +511,16 @@ Resources:
          StringEquals:
           aws:ResourceTag/rdk:project: !Sub ${Project}
           aws:ResourceTag/rdk:environment: !Sub ${Environment}
+         StringLike:
+          kms:ViaService: !Sub events.${AWS::Region}.*
+      - Sid: ReadSubscribersWithSharedKeys
+        Effect: Allow
+        Action: kms:Decrypt
+        Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+        Condition:
+         StringEquals:
+          aws:ResourceTag/rdk:environment: !Sub ${Environment}
+          aws:ResourceTag/rdk:shared: "true"
          StringLike:
           kms:ViaService: !Sub events.${AWS::Region}.*
    Tags:
@@ -864,6 +875,26 @@ Resources:
        StringEquals:
         aws:ResourceTag/rdk:project: !Sub ${Project}
         aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ShareOwnBuses
+      Effect: Allow
+      Action:
+      - events:DeleteResourcePolicy
+      - events:PutResourcePolicy
+      Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/${Project}-${Environment}-*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:project: !Sub ${Project}
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+    - Sid: ListenToSharedBuses
+      Effect: Allow
+      Action:
+      - events:CreateSubscriber
+      - events:UpdateSubscriber
+      Resource: !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-busv2/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        aws:ResourceTag/rdk:shared: "true"
     - Sid: ChangeOwnSchedules
       Effect: Allow
       Action:
@@ -1012,6 +1043,20 @@ Resources:
         kms:ViaService:
         - !Sub dynamodb.${AWS::Region}.*
         - !Sub events.${AWS::Region}.*
+    - Sid: UseSharedKeys
+      Effect: Allow
+      Action:
+      - kms:Decrypt
+      - kms:Encrypt
+      - kms:GenerateDataKey*
+      - kms:ReEncrypt*
+      Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+      Condition:
+       StringEquals:
+        aws:ResourceTag/rdk:environment: !Sub ${Environment}
+        aws:ResourceTag/rdk:shared: "true"
+       StringLike:
+        kms:ViaService: !Sub events.${AWS::Region}.*
     - Sid: GrantOwnKeys
       Effect: Allow
       Action: kms:CreateGrant
@@ -1423,7 +1468,7 @@ Resources:
 
 Outputs:
  RolesVersion:
-  Value: "41"
+  Value: "43"
  DnsZoneIds:
   Value: !Ref DnsZoneIds
  PlanRoleArn:
@@ -1437,4 +1482,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "65fded9515e1a1aa5d77da2e35be7395eaa744efd5e5c0606058ab222ee25512"
+  Value: "e9d324416d20bc85e42bb44c50ced3e0a7ea9c5e6eda55ce7bb6476633ee7226"
