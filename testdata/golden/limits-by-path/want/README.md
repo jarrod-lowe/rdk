@@ -149,6 +149,12 @@ An API with a domain name answers at AWS's own address too, which its functions 
 
 ## Connections
 
+### core (http-api)
+
+Connects to:
+
+- `$logs`: the default policy
+
 ### files (s3-bucket)
 
 Connected from:
@@ -169,6 +175,8 @@ Connects to:
 - main (dynamodb-table)
   - Settings: `profile: read-only`, `rows: ["ADDR#*"]`
   - Receives: `MAIN_TABLE_ARN`, `MAIN_TABLE_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Limits. The function's code gets AWS credentials only by these, for the caller of each
 invocation, and never those of its role, which can do all of the above:

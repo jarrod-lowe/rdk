@@ -66,6 +66,8 @@ func TestApplyWithTheRulesOfAClassification(t *testing.T) {
 		"logs for no time":         {plain, rules("regions: anywhere, maximum_log_retention_days: 0"), []string{"int-out-of-range error" + field + "maximum_log_retention_days"}, nil},
 		"the wrong Region":         {plain, rules("regions: [eu-west-1]"), []string{"outside-regions error files.yaml data_classification"}, []string{"ap-southeast-2 in dev, by " + demoDeploymentPath}},
 		"what sends events":        {table, rules("regions: anywhere, maximum_log_retention_days: 14"), []string{"logs-kept-too-long error rows.yaml data_classification"}, nil},
+		"traces for no time":       {plain, rules("regions: anywhere, maximum_trace_retention_days: 0"), []string{"int-out-of-range error" + field + "maximum_trace_retention_days"}, nil},
+		"fewer traces than AWS's":  {map[string]string{"api": as("lambda", "protected")}, rules("regions: anywhere, maximum_trace_retention_days: 7"), []string{"traces-kept-too-long error api.yaml data_classification"}, []string{"AWS keeps for 30 days"}},
 		"the same, for long":       {table, rules("regions: anywhere, maximum_log_retention_days: 30"), nil, nil},
 	})
 }

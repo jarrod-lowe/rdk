@@ -1,0 +1,270 @@
+{
+  "terraform": {
+    "required_version": "\u003e= 1.10",
+    "backend": {
+      "s3": {}
+    },
+    "required_providers": {
+      "aws": {
+        "source": "hashicorp/aws",
+        "version": "6.75.0"
+      }
+    }
+  },
+  "resource": {
+    "terraform_data": {
+      "workspace_guard": {
+        "lifecycle": {
+          "precondition": {
+            "condition": "${terraform.workspace == var.environment.name \u0026\u0026 terraform.workspace != \"default\"}",
+            "error_message": "The Terraform workspace must be named for the environment: select it with `terraform workspace select -or-create \u003cenvironment\u003e` and pass the matching -var-file=environments/\u003cenvironment\u003e.tfvars.json."
+          }
+        }
+      }
+    }
+  },
+  "module": {
+    "changes": {
+      "classification": "internal",
+      "description": "What happens to the notes",
+      "name": "${replace(replace(var.names[\"changes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/event-bus"
+    },
+    "count": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "internal",
+      "description": "Counts the notes, and says nothing of its log or its traces",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"count\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"count\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "logs": {
+        "keep_days": "${var.settings[\"count\"][\"logs.keep_days\"]}",
+        "lowest_level": "${var.settings[\"count\"][\"logs.lowest_level\"]}"
+      },
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"count\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"count\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "traces": {
+        "record": true
+      },
+      "zip_path": "${path.module}/../../.rdk/build/count.zip"
+    },
+    "import-notes": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "Brings in notes from a file",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"import-notes\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"import-notes\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "logs": {
+        "keep_days": "${var.settings[\"import-notes\"][\"logs.keep_days\"]}",
+        "lowest_level": "${var.settings[\"import-notes\"][\"logs.lowest_level\"]}"
+      },
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"import-notes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"import-notes\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "traces": {
+        "record": false
+      },
+      "zip_path": "${path.module}/../../.rdk/build/import-notes.zip"
+    },
+    "notes": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "buses": {
+        "changes": "${module.changes.arn}"
+      },
+      "classification": "protected",
+      "description": "The notes, by folder",
+      "expiry": "ttl",
+      "logs": {
+        "keep_days": "${var.settings[\"notes\"][\"logs.keep_days\"]}"
+      },
+      "name": "${replace(replace(var.names[\"notes\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "partition_key": "PK",
+      "relay": {
+        "events": [
+          "changes/note-changed"
+        ],
+        "filters": [
+          "{\"dynamodb\":{\"NewImage\":{\"PK\":{\"S\":[{\"exists\":true}]}},\"OldImage\":{\"PK\":{\"S\":[{\"exists\":true}]}}}}"
+        ],
+        "zip_path": "${path.module}/../../.rdk/build/notes.zip"
+      },
+      "relay_names": {
+        "behind_alarm": "${replace(replace(var.names[\"notes\"][\"relay_names/behind_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "errors_alarm": "${replace(replace(var.names[\"notes\"][\"relay_names/errors_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "function": "${replace(replace(var.names[\"notes\"][\"relay_names/function\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "log_group": "${replace(replace(var.names[\"notes\"][\"relay_names/log_group\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "role": "${replace(replace(var.names[\"notes\"][\"relay_names/role\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent": "${replace(replace(var.names[\"notes\"][\"relay_names/unsent\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "unsent_alarm": "${replace(replace(var.names[\"notes\"][\"relay_names/unsent_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting": "${replace(replace(var.names[\"notes\"][\"relay_names/waiting\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+        "waiting_alarm": "${replace(replace(var.names[\"notes\"][\"relay_names/waiting_alarm\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}"
+      },
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_path": "${var.roles.path}",
+      "sort_key": "SK",
+      "source": "./modules/dynamodb-table"
+    },
+    "rdk_cdn_numbers": {
+      "classification": "rdk:none",
+      "log_group_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "logs": {
+        "keep_days": "${var.settings[\"rdk_cdn_numbers\"][\"logs.keep_days\"]}"
+      },
+      "name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"rdk_cdn_numbers\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/cdn-numbers"
+    },
+    "site": {
+      "access_name": "${replace(replace(var.names[\"site\"][\"access_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "bucket_domain_name": "${module.site-files.regional_domain_name}",
+      "classification": "public",
+      "description": "The pages about the app, for everyone",
+      "errors_alarm_name": "${replace(replace(var.names[\"site\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "firewall_name": "${replace(replace(var.names[\"site\"][\"firewall_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_name": "${replace(replace(var.names[\"site\"][\"function_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "helper_function": "${module.rdk_cdn_numbers.function_name}",
+      "source": "./modules/cdn",
+      "unknown_paths": "not-found"
+    },
+    "site-files": {
+      "account_local": true,
+      "cdn_arn": "${module.site.arn}",
+      "classification": "public",
+      "description": "The pages about the app",
+      "name": "${replace(replace(var.names[\"site-files\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/s3-bucket"
+    },
+    "tidy": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "Throws away the notes that nobody wants",
+      "environment": "${var.environment}",
+      "errors_alarm_name": "${replace(replace(var.names[\"tidy\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"tidy\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "logs": {
+        "classification": "internal",
+        "keep_days": "${var.settings[\"tidy\"][\"logs.keep_days\"]}",
+        "lowest_level": "${var.settings[\"tidy\"][\"logs.lowest_level\"]}"
+      },
+      "memory_mb": 128,
+      "name": "${replace(replace(var.names[\"tidy\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"tidy\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/lambda",
+      "timeout_seconds": 10,
+      "traces": {
+        "record": true
+      },
+      "zip_path": "${path.module}/../../.rdk/build/tidy.zip"
+    },
+    "totals": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "definition": {
+        "QueryLanguage": "JSONata",
+        "StartAt": "EachFolder",
+        "States": {
+          "EachFolder": {
+            "End": true,
+            "ItemProcessor": {
+              "StartAt": "CountFiles",
+              "States": {
+                "CountFiles": {
+                  "Arguments": {
+                    "FunctionName": "${module.import-notes.arn_by_name}",
+                    "Payload": {
+                      "input": "{% $states.input %}",
+                      "method": "CountFiles",
+                      "step": "CountFiles",
+                      "step_function": "totals"
+                    }
+                  },
+                  "End": true,
+                  "Output": "{% $states.result.Payload %}",
+                  "Resource": "arn:@rdk-partition@:states:::lambda:invoke",
+                  "Retry": "@rdk-retry@import-notes@",
+                  "Type": "Task"
+                }
+              }
+            },
+            "Items": "{% $states.input.folders %}",
+            "MaxConcurrency": 5,
+            "Type": "Map"
+          }
+        }
+      },
+      "deletion_protection": false,
+      "description": "Adds up what each folder has",
+      "failed_alarm_name": "${replace(replace(var.names[\"totals\"][\"failed_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "function_arns": {
+        "import-notes": "${module.import-notes.function_arn}"
+      },
+      "log_group_name": "${replace(replace(var.names[\"totals\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "logs": {
+        "keep_days": "${var.settings[\"totals\"][\"logs.keep_days\"]}"
+      },
+      "name": "${replace(replace(var.names[\"totals\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "project": "demo",
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"totals\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "source": "./modules/stepfunction",
+      "type": "express"
+    },
+    "watch": {
+      "alarm_topic": "${var.deployment.alarm_topic}",
+      "classification": "protected",
+      "description": "Checks all the time that the pages about the app are there",
+      "environment": "${var.environment}",
+      "failures_alarm_name": "${replace(replace(var.names[\"watch\"][\"failures_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "log_group_name": "${replace(replace(var.names[\"watch\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "logs": {
+        "classification": "internal",
+        "keep_days": "${var.settings[\"watch\"][\"logs.keep_days\"]}"
+      },
+      "name": "${replace(replace(var.names[\"watch\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "policy_statements": [],
+      "regions": [
+        "ap-southeast-2"
+      ],
+      "role_boundary_name": "${var.roles.boundary}",
+      "role_name": "${replace(replace(var.names[\"watch\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "role_path": "${var.roles.path}",
+      "schedule": {
+        "every": "${var.settings[\"watch\"][\"schedule.every\"]}"
+      },
+      "schedule_group_name": "${replace(replace(var.names[\"watch\"][\"schedule_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "schedule_name": "${replace(replace(var.names[\"watch\"][\"schedule_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "scheduler_role_name": "${replace(replace(var.names[\"watch\"][\"scheduler_role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "source": "./modules/scheduled-tests",
+      "tests": "watch",
+      "values": {
+        "RDK_SITE_SITE_URL": "${module.site.url}"
+      },
+      "zip_path": "${path.module}/../../.rdk/build/watch.zip"
+    }
+  }
+}

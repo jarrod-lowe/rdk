@@ -91,11 +91,11 @@ func TestSettingsThatNobodyWroteAreThere(t *testing.T) {
 func TestANumberDiffersAndIsNoBypass(t *testing.T) {
 	r := report(t, with(map[string]string{
 		"rdk/api.yaml":  function,
-		"rdk/logs.yaml": "kind: policy/lambda\nname: logs\ndescription: How long logs are kept\ndefaults:\n  log_retention_days: { default: 14, prod: 400 }\n",
+		"rdk/logs.yaml": "kind: policy/logs\nname: logs\ndescription: How long logs are kept\nlogs:\n  ours: { keep_days: { default: 14, prod: 400 } }\ndefaults:\n  log: { default: ours }\n",
 		"go.mod":        "module example.com/demo\n\ngo 1.25\n",
 	}))
 	for env, want := range map[string]int{"dev": 14, "prod": 400} {
-		for file, name := range map[string]string{"rdk/api.yaml": "log_retention_days", "rdk/logs.yaml": "defaults.log_retention_days"} {
+		for file, name := range map[string]string{"rdk/api.yaml": "$logs.keep_days", "rdk/logs.yaml": "logs.ours.keep_days"} {
 			s := setting(t, definition(t, r, file), name, env)
 			if s.Value != want || s.Default != 30 || !s.Differs || said(s.From) != "rdk/logs.yaml" {
 				t.Errorf("%s in %s is %+v", file, env, s)
@@ -103,6 +103,41 @@ func TestANumberDiffersAndIsNoBypass(t *testing.T) {
 		}
 	}
 	if len(r.Bypasses) != 0 {
+		t.Errorf("bypasses: %+v", r.Bypasses)
+	}
+}
+
+// Where logs and traces go, how they are kept and what is in them (DD-90) is there, also if nobody said anything of it.
+func TestLogsAndTracesAreThere(t *testing.T) {
+	r := report(t, project(t, "logs-and-traces"))
+	for _, d := range r.Definitions {
+		if d.Kind != "lambda" {
+			continue
+		}
+		for _, name := range []string{"$logs.keep_days", "$logs.lowest_level", "$traces.record"} {
+			if s := setting(t, d, name, "prod"); s.Value == nil || s.Default == nil {
+				t.Errorf("%s: %+v", d.File, s)
+			}
+		}
+	}
+	find := func(r Report, from, to string) Connection {
+		t.Helper()
+		n := slices.IndexFunc(r.Connections, func(c Connection) bool { return c.How == records && c.From == from && c.To == to })
+		if n < 0 {
+			t.Fatalf("no record of %s to %s", from, to)
+		}
+		return r.Connections[n]
+	}
+	r = report(t, project(t, "data-classification"))
+	want := Connection{How: records, From: "count", To: "$logs", File: "rdk/count.yaml", Description: "writes", Data: "to the target",
+		Classification: &Classification{From: "protected", To: "internal", Stated: "internal", Reason: "Only the numbers are logged, and no names", LoweredFrom: []string{"protected"}}}
+	if got := find(r, "count", "$logs"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if got := find(r, "count", "$traces"); got.Settings != nil || got.Classification.To != "protected" || got.Classification.Stated != "" {
+		t.Errorf("the traces: %+v", got)
+	}
+	if !slices.ContainsFunc(r.Bypasses, func(x Bypass) bool { return x.Resource == "count" && x.About == "what it logs, lowered from protected" }) {
 		t.Errorf("bypasses: %+v", r.Bypasses)
 	}
 }
@@ -188,10 +223,11 @@ func TestBypasses(t *testing.T) {
 // Those that the golden projects have: they need more files.
 func TestBypassesOfGoldenProjects(t *testing.T) {
 	for name, want := range map[string][]string{
-		"open-call":           {"open-call core api/openapi.yaml An app needs this before anyone can log in", "open-call core api/openapi.yaml An app can break before anyone has logged in"},
-		"typescript":          {"new-package web rdk/web.yaml Fixes a security hole"},
-		"stepfunction-extra":  {ownPermissions},
-		"data-classification": {policy.FindingLowered + "  rdk/our-levels.yaml <null>", policy.FindingException + " scratch rdk/our-levels.yaml Only made-up", schema.ClassificationLowered + " core api/openapi.yaml Only the IDs"},
+		"open-call":          {"open-call core api/openapi.yaml An app needs this before anyone can log in", "open-call core api/openapi.yaml An app can break before anyone has logged in"},
+		"typescript":         {"new-package web rdk/web.yaml Fixes a security hole"},
+		"stepfunction-extra": {ownPermissions},
+		"data-classification": {policy.FindingLowered + "  rdk/our-levels.yaml <null>", policy.FindingException + " scratch rdk/our-levels.yaml Only made-up", schema.ClassificationLowered + " core api/openapi.yaml Only the IDs",
+			schema.ClassificationLowered + " count rdk/count.yaml Only the numbers are logged"},
 	} {
 		var got []string
 		for _, x := range report(t, project(t, name)).Bypasses {

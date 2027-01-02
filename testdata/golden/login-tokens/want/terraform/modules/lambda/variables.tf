@@ -38,10 +38,24 @@ variable "timeout_seconds" {
   description = "Longest a single invocation may run, in seconds."
 }
 
-variable "log_retention_days" {
-  type        = number
-  default     = 30
-  description = "How many days the function's logs are kept."
+variable "logs" {
+  type = object({
+    keep_days      = optional(number, 30)
+    lowest_level   = optional(string, "info")
+    classification = optional(string)
+  })
+  default     = {}
+  nullable    = false
+  description = "How many days the function's log is kept, and the lowest level of a line that rdk's logger writes: debug, info, warn or error. And the classification of what is in it, for its tag, if that is not the definition's."
+}
+
+variable "traces" {
+  type = object({
+    record = optional(bool, true)
+  })
+  default     = {}
+  nullable    = false
+  description = "Whether traces are recorded. If not, the function may not send any, whatever its code does."
 }
 
 variable "zip_path" {

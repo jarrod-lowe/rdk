@@ -1,0 +1,7 @@
+kind: cdn
+name: site
+description: The pages about the app, for everyone
+data_classification: public
+connections:
+  site-files:
+    - {}

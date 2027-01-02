@@ -191,6 +191,18 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "the tests' role is not held to the Regions"
   }
 `),
+	"log.tftest.hcl": scheduledTest(`
+    classification = "protected"
+    logs           = { keep_days = 7, classification = "internal" }`, `
+  assert {
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7 && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
+    error_message = "the log does not follow its policy, or has the classification of the definition"
+  }
+  assert {
+    condition     = aws_lambda_function.this.tags == tomap({ "rdk:classification" = "protected" }) && aws_iam_role.this.tags == tomap({ "rdk:classification" = "protected" })
+    error_message = "the classification of the log is on something else"
+  }
+`),
 	"patient.tftest.hcl": scheduledTest(`
     alarm = { failures_in_a_row = 3 }`, `
   assert {

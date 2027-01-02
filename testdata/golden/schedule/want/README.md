@@ -873,6 +873,11 @@ Connects to:
 
 ### nightly (lambda)
 
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 Connected from:
 
 - daily-sweep (schedule)
@@ -886,6 +891,11 @@ Connects to:
   - Settings: `message: {"task":"poll"}`
 
 ### worker (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Connected from:
 

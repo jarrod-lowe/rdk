@@ -146,6 +146,8 @@ Connects to:
 - core-table (dynamodb-table)
   - Settings: `profile: read-only`, `rows: ["LOGIN#*"]`
   - Receives: `CORE_TABLE_TABLE_ARN`, `CORE_TABLE_TABLE_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Limits. The function's code gets AWS credentials only by these, for the caller of each
 invocation, and never those of its role, which can do all of the above:

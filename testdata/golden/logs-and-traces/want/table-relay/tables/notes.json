@@ -1,0 +1,22 @@
+{
+  "partition_key": "PK",
+  "events": [
+    {
+      "event": "note-changed",
+      "bus": "changes",
+      "on": [
+        "changed"
+      ],
+      "reshape": {
+        "fields": {
+          "noteId": {
+            "from": [
+              "new",
+              "SK"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

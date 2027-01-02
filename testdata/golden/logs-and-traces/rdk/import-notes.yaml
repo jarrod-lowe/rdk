@@ -1,0 +1,9 @@
+kind: lambda
+name: import-notes
+description: Brings in notes from a file
+data_classification: protected
+connections:
+  $logs:
+    - log_policy: brief
+  $traces:
+    - trace_policy: never

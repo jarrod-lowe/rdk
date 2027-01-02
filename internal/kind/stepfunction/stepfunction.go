@@ -515,16 +515,21 @@ func (Kind) RegionInputs(_ map[string]any, rule schema.RegionRule) map[string]an
 	return map[string]any{"regions": lambda.RegionsIn(rule)} // kind.InputRegions, whose package imports this one
 }
 
-// logDays is as in the module. A test over the registry compares them.
-const logDays = 30
-
-// DataHandled says that jobs run in the environment's Region. An express step function has a log of its errors, which
-// nobody can choose the time of. AWS's history of a standard job, which is there for 90 days, is no log. It is something
+// DataHandled says that jobs run in the environment's Region. An express step function has a log of its errors. AWS's history of a standard job, which is there for 90 days, is no log. It is something
 // stored, and has a key of AWS's.
-func (Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
+func (Kind) DataHandled(attrs map[string]any, in schema.DataIn) schema.DataHandled {
 	out := schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLS12, AtRest: schema.AtRestOnlyAWSKey}
 	if isExpress(attrs) {
-		out.Logs = []schema.DataLog{{Name: "the log of its errors", Days: logDays}}
+		out.Logs = in.KeptLog("the log of its errors")
+	}
+	return out
+}
+
+// Records: only an express step function has a log, which has errors and nothing else.
+func (Kind) Records(attrs map[string]any) schema.Records {
+	out := schema.Records{Logs: isExpress(attrs), NoTraces: "rdk records no traces of step functions"}
+	if !out.Logs {
+		out.NoLogs = "a standard step function has no log: AWS keeps the history of each job instead, for 90 days"
 	}
 	return out
 }

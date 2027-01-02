@@ -14,8 +14,8 @@ const catalogueText = "AWS runs these tests all the time, in every environment: 
 	"  as long as so many take. It is over as soon as one passes.\n" +
 	"- **INSUFFICIENT_DATA** in place of an alarm means that the tests do not run at all, so nothing says whether all is\n" +
 	"  well. That is a message too. A new alarm has that state until the first run.\n" +
-	"- **The function's log has what the tests print,** for 30 days. rdk's own code prints no token and no secret there, so\n" +
-	"  print none either.\n" +
+	"- **The function's log has what the tests print,** for as long as `$logs.keep_days` says. rdk's own code\n" +
+	"  prints no token and no secret there, so print none either.\n" +
 	"- **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for\n" +
 	"  a call that can change something is skipped until you say what it sends, and always in production.\n" +
 	"- **The first test of a site** asks for the front page, as anybody can, and wants the status 200 and a web page. It\n" +

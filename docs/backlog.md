@@ -889,35 +889,28 @@ Not in any part: comparing a schema with its last version, typing the input of a
 - **The bucket of a web app.** The pipeline's role, which puts the app there, would need the use of the key through S3. Today `rdk apply` refuses it (`app-bucket-key`).
 - **Something that says what still uses a key** before it is deleted, such as old files in a bucket.
 
-## B52: Settings for logs and traces
+## B52: Settings for logs and traces, what is left
 
-**Why.** rdk makes logs and traces by itself, and no definition stands for them. So there is no place for anything that a project wants to say about them. The one setting
-that exists is how long logs are kept (`log_retention_days`), and only for functions and APIs. The numbers of a CDN and the relay of a table's events keep their logs for
-30 days, whatever anyone wants. A function's traces are always on, with no setting. The user found this gap (2027-01-01) while data classification was being discussed (R32 of jmail-core's requirements): logs and
-traces hold data too, and nothing can say of which class.
+**What is there.** [DD-90](design-decisions.md#dd-90--logs-and-traces-are-connections-with-policies): `$logs` and `$traces` are connections, with a classification of their own if somebody says so. `policy/logs` and
+`policy/traces` say how long logs are kept, from which level up, and whether traces are recorded. A classification can limit how long traces are kept. The design of both parts is in
+[its spec](superpowers/specs/2027-01-02-logs-and-traces-design.md).
 
-**What it does.** Logs and traces get a place of their own for settings, with a default from a policy as everything else has. What would go there:
+**What is left, and designed:** a key of the project's own for logs ([B51](#b51-encryption-keys-what-is-left) has the other stores).
 
-- **What they may hold:** their data classification, and the statement that somebody checked it.
-- **How long they are kept,** for every kind that has logs.
-- **How much is recorded:** the least level of a log line, and which share of the calls is traced.
-- **Hiding personal data** as logs arrive, which CloudWatch can do.
-- **An encryption key** of the project's own ([B51](#b51-encryption-keys-what-is-left)).
-- **Where they go,** if a project wants them somewhere other than CloudWatch and X-Ray.
+- `encryption_key` on `$logs` names an encryption key. Until then it is refused there as an unknown field.
+- `encryption: own-key` counts for logs and traces too, as `encryption_too_weak`. X-Ray takes such a key only for a whole account and Region, so a trace of that data is always a finding.
+- A key's `allowed_data_classifications` holds for the classification of the logs, and every key lets CloudWatch Logs in for the project's log groups.
+- Its live test has to show that a log group gets a key, changes to another and loses it again, with its old lines readable, and whether the function's role needs the use of the key.
 
-**What it touches.** Every kind that makes a log group or sends traces, and `rdk explain`, the README and the connection graph, which do not show them as places where
-data goes. The code that rdk makes for a function, for levels and sampling. The deploy roles, for each new setting in AWS.
+**What is left, and not designed:**
 
-**Open questions.**
-
-- What the place is: a block in each definition, such as `logs:` on a function, a kind of its own, or only a policy.
-- Whether logs and traces are connections like any other, to a destination with settings of its own, and to one that rdk makes if nothing is said. Their settings and
-  classification would then have a place without new fields on every kind.
-- Whether one setting holds for a whole project, with exceptions for single resources.
-- Whether `log_retention_days` moves there. That would change definitions and policies that exist.
-- Whether R32 needs all of this first, or only the place for a classification.
-- Whether [the schema for traces](#b12-a-schema-for-traces-across-a-repository) belongs to the same place. It says which fields there may be, and this says how they are kept.
-- What to do for logs that rdk cannot set, such as those of raw Terraform.
+- **Hiding personal data** as logs arrive, which CloudWatch can do. AWS keeps the original, and whoever has the permission can read it. So it is no reason for a lower classification.
+- **Sending logs somewhere else** than CloudWatch. It would be a setting of `$logs`.
+- **The share of the calls that is traced.** AWS has no such setting for a function. It would be one in `policy/traces`.
+- **A key of the project's own for traces.** It is one setting for an account and Region, which several projects can share.
+- **Which fields traces may have** ([B12](#b12-a-schema-for-traces-across-a-repository)).
+- **A limit on the history of a standard step function.** AWS keeps it for 90 days, and it can hold what each step got and gave. rdk compares that with no limit, and says so in the README only. It is the same gap as the one that
+  `maximum_trace_retention_days` closed for traces.
 
 ## B57: A second permissions boundary
 
