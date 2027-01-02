@@ -2,8 +2,8 @@ package {{.Package}}
 
 import (
 	"context"
-{{with .Schemas}}
-	"{{.}}"
+{{range .Schemas}}
+	{{.}}
 {{- end}}
 	"{{.Runtime}}"
 )

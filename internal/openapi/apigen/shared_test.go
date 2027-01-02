@@ -33,7 +33,7 @@ func schemasIn(t *testing.T, dir string) *openapi.Document {
 
 // The code is built, and used as a project uses it.
 func TestSharedSchemasAreUsed(t *testing.T) {
-	files, err := Schemas(schemasIn(t, "testdata/shared/schemas"))
+	files, err := Schemas(schemasIn(t, "testdata/shared/schemas"), SharedPackage, "schemas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestSharedSchemasRefused(t *testing.T) {
 		"a name for its use": {map[string]string{"a": object + "  b: {const: x}", "a-b": "type: string"}, "schemas/a"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Schemas(readShared(t, tc.files))
+			_, err := Schemas(readShared(t, tc.files), SharedPackage, "schemas")
 			if err == nil || !strings.Contains(err.Error(), tc.says) || !strings.HasPrefix(err.Error(), "schemas/") {
 				t.Errorf("want an error with %q and a file, got %v", tc.says, err)
 			}
@@ -108,7 +108,7 @@ func TestSharedSchemasRefused(t *testing.T) {
 
 // Code for schemas that need neither has no Optional, and no function for fixed values.
 func TestSharedSchemasHaveOnlyWhatTheyNeed(t *testing.T) {
-	files, err := Schemas(readShared(t, map[string]string{"a": "type: string"}))
+	files, err := Schemas(readShared(t, map[string]string{"a": "type: string"}), SharedPackage, "schemas")
 	if err != nil {
 		t.Fatal(err)
 	}

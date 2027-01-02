@@ -1,0 +1,11 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: Whose email it is, and where they keep it
+x-rdk-data-classification: protected
+type: object
+required: [accountId]
+properties:
+  accountId:
+    type: string
+    x-rdk-data-classification: internal
+  address: { type: string } # optional
+  folder: { type: string } # optional

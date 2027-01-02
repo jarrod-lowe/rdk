@@ -290,7 +290,7 @@ func comment(text string) string {
 	var b source
 	for line := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
 		line = strings.Map(func(c rune) rune {
-			if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' || c == unicode.ReplacementChar || c == '\ufeff' {
+			if unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) || c == '\u2028' || c == '\u2029' || c == unicode.ReplacementChar || c == '\ufeff' {
 				return ' '
 			}
 			return c

@@ -1,0 +1,5 @@
+- **A project can use the schemas of another repository, with a new kind, `external-schemas`.** The definition names a git repository on github.com and a version, which is a tag such as `v1.2.0`. `rdk fetch` copies the files from its `schemas/` to `rdk-fetched/<name>/`, which you commit, and lists each rule that was added, changed or removed. Name one with the source first, as in `schemas: [mailer/index-job]`, wherever you can name a schema, but for an API's document. The Go types are in `rdk-managed/schemas/mailer`, in the package `mailerschemas`.
+
+  It works as `external-policies` does. `rdk apply` stops if a copy was edited, or if the version was changed without `rdk fetch`. On a pull request, the pipeline fails if the copies are not what the tag has now. The weekly run keeps an issue open while there is a newer version, and that issue is about shared policies and schemas together.
+
+  Nothing that is deployed changes, and no bootstrap is needed. In a project with `external-policies`, `rdk apply` writes a new version of `rdk-managed/pipeline/policy-versions.sh`, which does the same as before.

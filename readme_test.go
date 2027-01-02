@@ -12,6 +12,7 @@ import (
 
 	"github.com/jarrod-lowe/rdk/internal/apply"
 	"github.com/jarrod-lowe/rdk/internal/diag"
+	"github.com/jarrod-lowe/rdk/internal/gitsource"
 	"github.com/jarrod-lowe/rdk/internal/kind/externalpolicies"
 	"github.com/jarrod-lowe/rdk/internal/repofs"
 	"github.com/jarrod-lowe/rdk/internal/sharedpolicies"
@@ -45,14 +46,15 @@ func theSchemasWork(t *testing.T, readme string) string {
 	before, part, found := strings.Cut(readme, heading)
 	part, after, ends := strings.Cut(part, "\n## ")
 	var blocks []string
-	for _, m := range regexp.MustCompile("(?ms)^```(?:yaml|go)\n(.*?)^```$").FindAllStringSubmatch(part, -1) {
+	for _, m := range regexp.MustCompile("(?ms)^ *```(?:yaml|go)\n(.*?)^ *```$").FindAllStringSubmatch(part, -1) {
 		blocks = append(blocks, m[1])
 	}
-	if !found || !ends || len(blocks) != 11 {
-		t.Fatalf("found %d examples of schemas, want 11: they are not where this test looks", len(blocks))
+	if !found || !ends || len(blocks) != 13 {
+		t.Fatalf("found %d examples of schemas, want 13: they are not where this test looks", len(blocks))
 	}
 	order, address, contact, contactType, ourSchemas := blocks[0], blocks[1], blocks[2], blocks[3], blocks[4]
 	method, call, sends, sending, several, document := blocks[5], blocks[6], blocks[7], blocks[8], blocks[9], blocks[10]
+	warehouse, tracking := blocks[11], regexp.MustCompile(`(?m)^   `).ReplaceAllString(blocks[12], "")
 	job := func(task string) string {
 		return "description: d\ntype: object\nrequired: [task]\nproperties: { task: { const: " + task + " } }\n"
 	}
@@ -65,10 +67,14 @@ func theSchemasWork(t *testing.T, readme string) string {
 		"rdk/our-schemas.yaml":         ourSchemas,
 		"rdk/our-data.yaml": "kind: policy/data-classification\nname: our-data\ndescription: d\nclassifications:\n" +
 			"  internal: { description: d, regions: anywhere, can_become: [protected] }\n  protected: { description: d, regions: anywhere }\n",
-		"schemas/index-job.yaml":  job("index"),
-		"schemas/remove-job.yaml": job("remove"),
-		"rdk/config.yaml":         "kind: config\nname: notes\n",
-		"rdk/events.yaml":         "kind: event-bus\nname: events\ndescription: d\n",
+		"rdk/warehouse.yaml":       warehouse,
+		"rdk/tracking.yaml":        "kind: queue\nname: tracking\ndescription: d\n" + tracking,
+		"rdk/parcels.yaml":         "kind: lambda\nname: parcels\ndescription: d\n",
+		"schemas/parcel-lost.yaml": job("lost"),
+		"schemas/index-job.yaml":   job("index"),
+		"schemas/remove-job.yaml":  job("remove"),
+		"rdk/config.yaml":          "kind: config\nname: notes\n",
+		"rdk/events.yaml":          "kind: event-bus\nname: events\ndescription: d\n",
 		"rdk/orders.yaml": "kind: dynamodb-table\nname: orders\ndescription: d\nconnections:\n  events:\n    - event: order-needs-review\n" +
 			"      filter: { new: { orderId: [{ exists: true }] } }\n      schemas: [order-to-review]\n      reshape: { orderId: \"${new.orderId}\" }\n",
 		"rdk/reviews.yaml":             "kind: queue\nname: reviews\ndescription: d\nconnections:\n  events: [{ events: [order-needs-review] }]\n  review: [{ schemas: [order-to-review] }]\n",
@@ -88,8 +94,11 @@ func theSchemasWork(t *testing.T, readme string) string {
 		"handlers/review/order_test.go": "package review\n\nimport \"testing\"\n\nfunc TestOrder(t *testing.T) {\n" +
 			"\tif o, err := order(\"1\"); err != nil || o.Type != \"order-needs-review\" || o.Delivery.Country != \"NZ\" {\n\t\tt.Error(o, err)\n\t}\n}\n",
 	}
+	sent := []byte(job("sent")) // what rdk fetch would get
+	files["rdk-fetched/warehouse/parcel-sent.yaml"] = string(sent)
+	files["rdk-fetched/warehouse/record.json"] = string(gitsource.NewRecord(gitsource.Source{URL: "https://github.com/acme/warehouse", Version: "v1.2.0"}, "c", map[string][]byte{"parcel-sent.yaml": sent}).Bytes())
 	for file, text := range files { // one of its schemas has a classification, so everything needs one
-		if strings.HasPrefix(file, "rdk/") && !strings.Contains(text, "kind: policy/") && !strings.Contains(text, "kind: config\n") {
+		if strings.HasPrefix(file, "rdk/") && !strings.Contains(text, "kind: policy/") && !strings.Contains(text, "kind: config\n") && !strings.Contains(text, "kind: external-schemas\n") {
 			files[file] = text + "data_classification: protected\n"
 		}
 	}
@@ -113,7 +122,7 @@ func theSchemasWork(t *testing.T, readme string) string {
 	if !strings.Contains(tree["rdk-managed/schemas/types.go"], contactType) {
 		t.Errorf("the type of contact is not that of the README:\n%s", tree["rdk-managed/schemas/types.go"])
 	}
-	for _, name := range []string{"WorkIndexJob", "WorkRemoveJob"} {
+	for _, name := range []string{"WorkIndexJob", "WorkRemoveJob", "TrackingWarehouseParcelSent", "TrackingParcelLost"} {
 		if !slices.ContainsFunc(slices.Collect(maps.Values(tree)), func(text string) bool { return strings.Contains(text, ") "+name+"(ctx ") }) {
 			t.Errorf("no handler has the method %s", name)
 		}

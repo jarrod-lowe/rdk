@@ -433,7 +433,7 @@ func methodsOf(attrs map[string]any) []method {
 	}
 	var out []method
 	for _, s := range named {
-		out = append(out, method{schema.GoName(name) + schema.GoName(s), schema.TypeRef{Schema: s}, strings.ReplaceAll(name+"-"+s, "-", "_")})
+		out = append(out, method{schema.GoName(name) + schema.SchemaGoName(s), schema.TypeRef{Schema: s}, strings.NewReplacer("-", "_", "/", "_").Replace(name + "-" + s)})
 	}
 	return out
 }

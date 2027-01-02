@@ -1,0 +1,9 @@
+# It sends what the mailer also sends, with the mailer's types.
+kind: lambda
+name: importer
+description: Has old emails indexed
+data_classification: protected
+input: { schema: mailer/mailbox }
+output: { schema: imported }
+connections:
+  work: [{ profile: send, schemas: [mailer/index-job, remove-job] }]

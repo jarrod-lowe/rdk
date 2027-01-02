@@ -1,0 +1,4 @@
+kind: lambda
+name: indexer
+description: Indexes emails
+data_classification: protected

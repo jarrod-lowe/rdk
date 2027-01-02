@@ -1,0 +1,8 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+description: An email to take out of the index
+x-rdk-data-classification: internal
+type: object
+required: [type, emailId]
+properties:
+  type: { const: remove-job }
+  emailId: { type: string }
