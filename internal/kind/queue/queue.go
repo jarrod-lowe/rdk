@@ -301,6 +301,9 @@ func (Kind) Publishable(map[string]any) offer.Publishable {
 	return offer.Publishable{Values: []offer.PublishableValue{{Name: "arn", Output: outputARN}, {Name: "url", Output: outputURL}}}
 }
 
+// urlKey is the value that a consumer that sends gets besides.
+const urlKey = "queue_url"
+
 const profileSend = "send"
 
 // Offer is the leave to send.
@@ -310,7 +313,7 @@ func (Kind) Offer() offer.Offer {
 		Requires:    []offer.Capability{offer.Principal},
 		Settings: []schema.Field{
 			profileSetting(),
-			schema.NamesSchemas("The schemas of the messages that the consumer sends. rdk apply checks that the queue's function takes them, and nothing checks the messages themselves.", "[index-job]", 0),
+			schema.NamesSchemas("The schemas of the messages that the consumer sends. rdk apply checks that the queue's function takes them, and a function gets a method to send each of them. Nothing checks the messages themselves.", "[index-job]", 0),
 		},
 	}
 }
@@ -362,7 +365,7 @@ func (Kind) Effects(_ string, attrs, settings map[string]any, names []string, co
 		if offer.Has(consumer, offer.CallsFunctions) { // a step function, whose steps AWS checks in the plan only if all in them is known
 			url = outputURLByName
 		}
-		effects = append(effects, offer.Pair("queue_url", offer.RefTo(url, ""), urlLength(names)))
+		effects = append(effects, offer.Pair(urlKey, offer.RefTo(url, ""), urlLength(names)))
 	}
 	return effects, nil
 }

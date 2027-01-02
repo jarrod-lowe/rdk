@@ -1,0 +1,3 @@
+- **A function can send to a queue with a method that rdk makes.** If the function's connection to the queue names schemas, as in `work: [{ profile: send, schemas: [index-job] }]`, it gets a client with a method for each: `h.work.SendIndexJob(ctx, schemas.IndexJob{...})`. The method fills in the schema's fixed values and sends the message as the queue's function expects it. It also works in a function with `limits`. The README has an example.
+
+  Nothing that is deployed changes until your code uses it, and a connection without `schemas` gets nothing new. Where one names them already, `rdk apply` adds the client to `rdk-managed/`, and may ask you to get AWS's module for SQS.
