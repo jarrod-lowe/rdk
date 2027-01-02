@@ -229,6 +229,7 @@ func lambdaState(provider string, f deployedFunction) string {
 			"managed_policy_arns": []any{}, "inline_policy": []any{}, "tags_all": f.tags, "unique_id": "x", "create_date": "2026-01-01T00:00:00Z"}),
 		attachment("basic_execution", "service-role/AWSLambdaBasicExecutionRole"),
 		attachment("xray", "AWSXRayDaemonWriteAccess"),
+		resource("aws_iam_role_policy", "traces", 0, map[string]any{"id": f.role + ":traces", "role": f.role, "name": "traces", "name_prefix": "", "policy": lambda.TracesPolicy}),
 		resource("aws_cloudwatch_metric_alarm", "errors", 1, map[string]any{"id": f.name + "-errors", "alarm_name": f.name + "-errors", "arn": "arn:aws:cloudwatch:ap-southeast-2:123456789012:alarm:" + f.name + "-errors",
 			"alarm_description": "The function " + f.name + " crashed, ran out of time or returned an error to AWS in 5 minutes. See its log, " + f.logs + ".",
 			"region":            "ap-southeast-2", "namespace": "AWS/Lambda", "metric_name": "Errors", "dimensions": map[string]any{"FunctionName": f.name, "Resource": f.name + ":live"}, "statistic": "Sum", "period": 300,
@@ -293,7 +294,7 @@ func TestAFunctionGetsItsVariablesInOneApply(t *testing.T) {
 		want string // the change to the function, if any
 	}
 	const (
-		rdk  = `"RDK_ENVIRONMENT":"live","RDK_ENVIRONMENT_TYPE":"prod"}`
+		rdk  = `"RDK_ENVIRONMENT":"live","RDK_ENVIRONMENT_TYPE":"prod","RDK_LOWEST_LEVEL":"info","RDK_RECORD_TRACES":"true"}`
 		none = `{` + rdk // no others
 		old  = `{"RDK_CONNECTIONS":"none"}`
 	)

@@ -234,8 +234,8 @@ resource "aws_lambda_permission" "this" {
 
 resource "aws_cloudwatch_log_group" "this" {
   name              = var.log_group_name
-  retention_in_days = var.log_retention_days
-  tags              = local.classification_tag
+  retention_in_days = var.logs.keep_days
+  tags              = var.logs.classification == null ? local.classification_tag : { "rdk:classification" = var.logs.classification }
 }
 
 # AWS lets its delivery service write here for any API of the account, by the first statement,

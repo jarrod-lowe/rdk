@@ -39,7 +39,7 @@ func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.
 		return out
 	}
 	var made []string
-	takes := false
+	takes, traces := false, false
 	blocks := blocksOf(t, module)
 	locals := keyLocals(blocks)
 	for _, b := range blocks {
@@ -51,6 +51,11 @@ func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.
 				if !usesKey(b.Body, locals) {
 					out = append(out, fmt.Sprintf("%s can have a key, and %s.%s of its module does not use var.%s", name, b.Labels[0], b.Labels[1], schema.EncryptionKey))
 				}
+			}
+		}
+		if b.Type == "resource" {
+			for _, inner := range b.Body.Blocks {
+				traces = traces || strings.HasPrefix(inner.Type, "tracing_config")
 			}
 		}
 		switch {
@@ -65,12 +70,15 @@ func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.
 				if v, ds := a.Expr.Value(nil); !ds.HasErrors() && v.Type() == cty.Number {
 					days = v.AsBigFloat().String()
 				}
-				if e, ok := a.Expr.(*hclsyntax.ScopeTraversalExpr); ok && refersTo(e, "var", "log_retention_days") {
-					field = "log_retention_days"
+				if e, ok := a.Expr.(*hclsyntax.ScopeTraversalExpr); ok && len(e.Traversal) == 3 && refersTo(e, "var", schema.InputLogs) {
+					field = schema.InputLogs + "." + e.Traversal[2].(hcl.TraverseAttr).Name
 				}
 			}
 			made = append(made, days+field)
 		}
+	}
+	if traces != does.Traces {
+		out = append(out, fmt.Sprintf("%s says that it has traces: %v, and its module makes them: %v", name, does.Traces, traces))
 	}
 	if takes != holder {
 		out = append(out, fmt.Sprintf("%s has RegionInputs: %v, and its module takes %s: %v", name, holder, InputRegions, takes))
@@ -220,7 +228,7 @@ func TestWhatConnectsToAStoreWithAKeyIsKnown(t *testing.T) {
 // Every kind that handles data says where, over which TLS and with which logs. A kind that forgets would otherwise
 // keep data in a place that nobody hears of.
 func TestEveryKindSaysWhereItsDataIs(t *testing.T) {
-	in := schema.DataIn{Settings: schema.Settings{Values: map[string]any{"log_retention_days": 77}}}
+	in := schema.DataIn{Settings: schema.Settings{Values: map[string]any{"logs.keep_days": 77, "traces.record": true}}}
 	for _, k := range All() {
 		teller, tells := k.(DataTeller)
 		if handles := k.Schema().Data == schema.HandlesData; handles != tells {
@@ -237,8 +245,21 @@ func TestEveryKindSaysWhereItsDataIs(t *testing.T) {
 		// With events that it sends, if it is a table, a model whose Regions AWS chooses, the sort of job that has a log, and
 		// an API that tests call.
 		attrs := map[string]any{"events sent": []events.Sent{{}}, "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0", "type": "express", "calls apis": []string{"core"}}
-		for _, problem := range tellProblems(t, k.Name(), teller.DataHandled(attrs, in), module, holder) {
+		does := teller.DataHandled(attrs, in)
+		for _, problem := range tellProblems(t, k.Name(), does, module, holder) {
 			t.Error(problem)
+		}
+		// What has $logs and $traces is what has a log and traces that the two decide (DD-90).
+		chosen := slices.ContainsFunc(does.Logs, func(l schema.DataLog) bool { return l.Field == "logs.keep_days" })
+		has, recorder := RecordsOf(k, attrs)
+		if has.Logs != chosen || has.Traces != does.Traces || recorder != (has.Logs || has.Traces) || recorder && !has.Traces && has.NoTraces == "" {
+			t.Errorf("%s records %+v, and does %+v", k.Name(), has, does)
+		}
+		if without, _ := RecordsOf(k, map[string]any{}); recorder && !without.Logs && without.NoLogs == "" {
+			t.Errorf("%s does not say why some have no log", k.Name())
+		}
+		if does := teller.DataHandled(attrs, schema.DataIn{Settings: schema.Settings{Values: map[string]any{"traces.record": false}}}); does.Traces {
+			t.Errorf("%s has traces with none recorded", k.Name())
 		}
 		teller.DataHandled(map[string]any{}, schema.DataIn{}) // it may not need more: the README asks with no environment
 	}
@@ -272,7 +293,9 @@ func TestAKindThatSaysTooLittleIsFound(t *testing.T) {
 		"another time":                 {with(schema.DataLog{Name: "a", Days: 7}), fmt.Sprintf(log, "30"), false, "logs for [7]"},
 		"a log for ever":               {with(schema.DataLog{Name: "a", Days: 30}), "resource \"aws_cloudwatch_log_group\" \"x\" {}\n", false, "makes some for []"},
 		"the same time":                {with(schema.DataLog{Name: "a", Days: 30}), fmt.Sprintf(log, "30"), false, ""},
-		"a setting":                    {with(schema.DataLog{Name: "a", Days: 77, Field: "log_retention_days"}), fmt.Sprintf(log, "var.log_retention_days"), false, ""},
+		"a setting":                    {with(schema.DataLog{Name: "a", Days: 77, Field: "logs.keep_days"}), fmt.Sprintf(log, "var.logs.keep_days"), false, ""},
+		"another setting":              {with(schema.DataLog{Name: "a", Days: 77, Field: "logs.keep_days"}), fmt.Sprintf(log, "var.logs.days"), false, "makes some for [logs.days]"},
+		"traces that it does not say":  {fine, "resource \"aws_lambda_function\" \"x\" {\n  tracing_config {}\n}\n", false, "its module makes them: true"},
 		"Regions that only AWS knows":  {more(), "", false, "needs RegionInputs"},
 		"Regions, and the module":      {more(), regions, true, ""},
 		"Regions, and not the module":  {more(), "", true, "takes regions: false"},

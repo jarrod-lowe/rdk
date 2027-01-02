@@ -600,7 +600,12 @@ var tableModuleTests = map[string]string{
   }`)),
 	"events-policy.tftest.hcl": applied(relayTest(`
     retries = { "events/a" = { keep_trying_minutes = 60 }, "other/b" = { keep_trying_minutes = 1440 } }
+    logs    = { keep_days = 7, classification = "internal" }
     alarm   = { unsent = 3, waiting_minutes = 60, behind_minutes = 1, relay_errors = 5, send = false }`, `
+  assert {
+    condition     = aws_cloudwatch_log_group.relay[0].retention_in_days == 7 && aws_cloudwatch_log_group.relay[0].tags == tomap({ "rdk:classification" = "internal" })
+    error_message = "the settings of the relay's log are not used"
+  }
   assert {
     condition     = aws_lambda_function.relay[0].environment[0].variables["KEEP_TRYING"] == jsonencode({ "events/a" = 60 })
     error_message = "the relay does not try for as long as the policy says: ${aws_lambda_function.relay[0].environment[0].variables["KEEP_TRYING"]}"
@@ -815,8 +820,16 @@ run "role" {
     error_message = "the function does not use the role"
   }
   assert {
-    condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod" })
-    error_message = "the function does not know its environment"
+    condition     = aws_lambda_function.this.environment[0].variables == tomap({ RDK_ENVIRONMENT = "live", RDK_ENVIRONMENT_TYPE = "prod", RDK_LOWEST_LEVEL = "info", RDK_RECORD_TRACES = "true" })
+    error_message = "the function does not know its environment, or what it may log and record"
+  }
+  assert {
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 30 && one(aws_lambda_function.this.logging_config).application_log_level == "INFO" && one(aws_lambda_function.this.logging_config).system_log_level == "INFO" && one(aws_lambda_function.this.logging_config).log_format == "JSON"
+    error_message = "the log is not as the default policy has it"
+  }
+  assert {
+    condition     = one(aws_lambda_function.this.tracing_config).mode == "Active" && one(data.aws_iam_policy_document.traces.statement).effect == "Allow"
+    error_message = "traces are not recorded, as the default policy has it"
   }
   assert {
     condition     = aws_lambda_function.this.publish && aws_lambda_alias.live.name == "live" && aws_lambda_alias.live.function_name == "demo-dev-api" && aws_lambda_alias.live.function_version == "7"
@@ -849,6 +862,65 @@ run "role" {
   assert {
     condition     = strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "crashed, ran out of time or returned an error to AWS") && strcontains(aws_cloudwatch_metric_alarm.errors.alarm_description, "/demo/dev/api")
     error_message = "the description does not say what is wrong and where to look"
+  }
+}
+
+# Each of the three has a part in it: Lambda starts no trace, rdk's code records none, and the role may send none.
+run "quiet" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
+    classification     = "protected"
+    logs               = { keep_days = 90, lowest_level = "warn", classification = "internal" }
+    traces             = { record = false }
+  }
+  assert {
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 90 && one(aws_lambda_function.this.logging_config).application_log_level == "INFO" && one(aws_lambda_function.this.logging_config).system_log_level == "INFO" && aws_lambda_function.this.environment[0].variables["RDK_LOWEST_LEVEL"] == "warn"
+    error_message = "the log's settings are not used, or Lambda drops lines itself, and the text of a crash with them"
+  }
+  assert {
+    condition     = aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" }) && aws_iam_role.this.tags == tomap({ "rdk:classification" = "protected" })
+    error_message = "the log does not have its own classification, or something else has it too"
+  }
+  assert {
+    condition     = one(aws_lambda_function.this.tracing_config).mode == "PassThrough" && aws_lambda_function.this.environment[0].variables["RDK_RECORD_TRACES"] == "false"
+    error_message = "traces are recorded"
+  }
+  assert {
+    condition     = one(data.aws_iam_policy_document.traces.statement).effect == "Deny" && toset(one(data.aws_iam_policy_document.traces.statement).actions) == toset(["xray:Put*"]) && aws_iam_role_policy.traces.role == "demo-dev-api"
+    error_message = "the role may still send a trace"
+  }
+}
+
+run "debug" {
+  variables {
+    name               = "demo-dev-api"
+    role_name          = "demo-dev-api"
+    role_path          = "/teams/dev/"
+    role_boundary_name = "limits-of-dev"
+    log_group_name     = "/demo/dev/api"
+    description        = "d"
+    memory_mb          = 128
+    timeout_seconds    = 3
+    zip_path           = "function.zip"
+    environment        = { name = "live", type = "prod" }
+    errors_alarm_name  = "demo-dev-api-errors"
+    alarm_topic        = "arn:aws-cn:sns:cn-north-1:123456789012:on-call"
+    logs               = { lowest_level = "debug" }
+  }
+  assert {
+    condition     = one(aws_lambda_function.this.logging_config).application_log_level == "DEBUG" && aws_lambda_function.this.environment[0].variables["RDK_LOWEST_LEVEL"] == "debug"
+    error_message = "Lambda drops the lines at debug"
   }
 }
 
@@ -1555,7 +1627,7 @@ var httpAPITests = map[string]string{
   variables {
     requests_per_second = 7
     burst               = 9
-    log_retention_days  = 365
+    logs                = { keep_days = 365, classification = "internal" }
     alarm               = { errors = 7, send = false }
   }`, `
   assert {
@@ -1563,7 +1635,7 @@ var httpAPITests = map[string]string{
     error_message = "the settings of the alarm are not used"
   }
   assert {
-    condition     = aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_rate_limit == 7 && aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_burst_limit == 9 && aws_cloudwatch_log_group.this.retention_in_days == 365
+    condition     = aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_rate_limit == 7 && aws_apigatewayv2_stage.this["$default"].default_route_settings[0].throttling_burst_limit == 9 && aws_cloudwatch_log_group.this.retention_in_days == 365 && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
     error_message = "the settings are not used"
   }
 `),
@@ -1572,7 +1644,7 @@ var httpAPITests = map[string]string{
   variables {
     requests_per_second = null
     burst               = null
-    log_retention_days  = null
+    logs                = { keep_days = null }
     alarm               = { errors = null, send = null }
   }`, `
   assert {
@@ -2819,6 +2891,16 @@ run "function" {
   assert {
     condition     = output.function_name == var.name
     error_message = "the alarms get another name"
+  }
+}
+
+run "a_policy" {
+  variables {
+    logs = { keep_days = 7 }
+  }
+  assert {
+    condition     = aws_cloudwatch_log_group.this.retention_in_days == 7
+    error_message = "the log is not kept for as long as the policy says"
   }
 }
 `,

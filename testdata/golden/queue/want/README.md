@@ -926,6 +926,8 @@ Connects to:
 - outbox (queue)
   - Settings: `profile: send`
   - Receives: `OUTBOX_QUEUE_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Connected from:
 
@@ -949,6 +951,8 @@ Connects to:
 - outbox (queue)
   - Settings: `profile: send`
   - Receives: `OUTBOX_QUEUE_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Limits. The function's code gets AWS credentials only by these, for the caller of each
 invocation, and never those of its role, which can do all of the above:

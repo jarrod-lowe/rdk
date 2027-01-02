@@ -228,8 +228,6 @@ const (
 	timeoutLoginSeconds = 480
 	// slackSeconds is how late a run may start, and its numbers come.
 	slackSeconds = 120
-	// logDays is how long the log is kept, which nobody can choose. It is also in the module.
-	logDays = 30
 	// maxWindowSeconds is the most that one period of an alarm can be:
 	// https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_MetricStat.html
 	maxWindowSeconds = 24 * 60 * 60
@@ -242,12 +240,17 @@ func (Kind) RegionInputs(_ map[string]any, rule schema.RegionRule) map[string]an
 }
 
 // DataHandled says that the function is in the environment's Region. What it calls is for its role: see RegionInputs.
-func (k Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
-	logs := []schema.DataLog{{Name: "the tests' log", Days: logDays}}
+func (k Kind) DataHandled(attrs map[string]any, in schema.DataIn) schema.DataHandled {
+	logs := in.KeptLog("the tests' log")
 	if k.TestsNewVersions(attrs) {
-		logs = append(logs, schema.DataLog{Name: "the log of the tests on new versions", Days: logDays})
+		logs = append(logs, in.KeptLog("the log of the tests on new versions")...)
 	}
 	return schema.DataHandled{Places: []schema.DataPlace{{}}, CallsAWS: true, OldestTLS: schema.TLSNoWayIn, AtRest: schema.AtRestNothing, Logs: logs}
+}
+
+// Records: each log has what the tests print, which is text with no levels. So every line is written.
+func (Kind) Records(map[string]any) schema.Records {
+	return schema.Records{Logs: true, NoTraces: "these tests send no traces"}
 }
 
 // seconds is what one of the two settings comes to. The schema has checked it.

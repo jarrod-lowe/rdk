@@ -735,3 +735,4 @@ Connects to:
   - Settings: `event: order-needs-review`, `filter: {"new":{"delivery":{"country":["NZ"]},"discountCode":[{"exists":true}],"tags":[{"has_item":"express"}]}}`, `on: ["changed"]`, `refine: {"changed":["orderTotal"],"new":{"delivery":{"notes":[{"contains_text":"Fragile"}]},"orderTotal":[{"above":100}]}}`, `reshape: {"country":"${new.delivery.country}","orderId":"${new.orderId}","total":{"now":"${new.orderTotal}","was":"${old.orderTotal}"}}`
 - events (event-bus)
   - Settings: `event: item-gone`, `filter: {"old":{"SK":[{"starts_with":"ITEM#"}]}}`, `on: ["removed","expired"]`, `reshape: {"item":"${old.SK}","order":"${old.PK}","source":"shop"}`, `retry_policy: brief`
+- `$logs`: the default policy

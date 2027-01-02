@@ -2,3 +2,8 @@ kind: lambda
 name: count
 description: Counts what is in a folder
 data_classification: protected
+connections:
+  $logs:
+    - data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: Only the numbers are logged, and no names

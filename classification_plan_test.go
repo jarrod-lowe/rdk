@@ -102,16 +102,17 @@ func planOf(t *testing.T, tf, work string) []planned {
 	return made
 }
 
-// The lines that say which data something is: of a definition, of a connection, of a call and of a function's result.
+// The lines that say which data something is: of a definition, of a connection, of a call, and of a function's result, log and traces.
 var (
 	classificationLine = regexp.MustCompile(`(?m)^ *(data_classification|allowed_data_classifications|classification_reason|classification_lowered_from|x-rdk-data-classification|x-rdk-classification-[a-z-]+): .*\n`)
 	classificationItem = regexp.MustCompile(`(?m)^( *- )data_classification: .*$`)
-	resultOfFunction   = regexp.MustCompile(`(?m)^ *\$output:\n *- \{\}\n`)
+	resultOfFunction   = regexp.MustCompile(`(?m)^ *\$(output|logs|traces):\n *- \{\}\n`)
+	noConnections      = regexp.MustCompile(`(?m)^connections:\n(\S|\z)`)
 )
 
 func withoutClassifications(text []byte) []byte {
 	text = classificationItem.ReplaceAll(classificationLine.ReplaceAll(text, nil), []byte("${1}{}"))
-	return resultOfFunction.ReplaceAll(text, nil)
+	return noConnections.ReplaceAll(resultOfFunction.ReplaceAll(text, nil), []byte("$1"))
 }
 
 // The tags are on what AWS would make, beside the provider's own. With the limit on the Regions of functions, step functions and tests they are all that
@@ -190,6 +191,9 @@ func TestAPlanHasTheClassificationOfEverything(t *testing.T) {
 		want := class[module]
 		if r.Type == "aws_acm_certificate" || r.Type == "aws_cloudwatch_metric_alarm" {
 			want = "rdk:none"
+		}
+		if r.Address == "module.count.aws_cloudwatch_log_group.this" { // its definition says another under $logs
+			want = "internal"
 		}
 		if want == "" || tags[kind.TagClassification] != want || tags["rdk:project"] != "demo" || tags["rdk:environment"] != "dev" {
 			t.Errorf("%s has the tags %v, want the classification %q and the provider's own", r.Address, tags, want)

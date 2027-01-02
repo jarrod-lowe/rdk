@@ -824,10 +824,21 @@ own, and get in later from anywhere.
 
 ### core (http-api)
 
+Connects to:
+
+- `$logs`: the default policy
+
 Connected from:
 
 - smoke (deploy-tests)
   - Settings: `calls: ["startup","addNote","countNotes"]`
+
+### notes (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### people (user-pool)
 
@@ -835,6 +846,13 @@ Connected from:
 
 - smoke (deploy-tests)
   - Settings: `test_login: tester`
+
+### reports (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### smoke (deploy-tests)
 

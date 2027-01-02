@@ -273,7 +273,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		ctx.Limits, ctx.Callers = node.Limits, nil
 		ctx.Connected = connectedTo(node, byName)
 		if classes.Any() {
-			ctx.Classification = classes.Of(d.Name)
+			ctx.Classification = classes.TracesOf(d.Name)
 		}
 		if d.Kind == "lambda" {
 			ctx.Callers = callers[d.Name]
@@ -419,6 +419,9 @@ func GoRequires(defs []parse.Definition) []emit.GoRequire {
 		}
 		for _, cn := range d.Connections {
 			target, _ := kind.Lookup(kinds[cn.Target])
+			if some, ok := target.(kind.SomeCodeForConsumer); ok && !some.HasCodeForConsumer(cn.Settings) {
+				continue
+			}
 			if c, ok := target.(kind.CodeForConsumer); ok && d.Kind == "lambda" {
 				out = append(out, c.ConsumerGoRequires()...)
 			}

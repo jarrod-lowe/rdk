@@ -126,6 +126,8 @@ func (t Table) Connections(defs []parse.Definition, graph connect.Graph) []diag.
 		if d.Output != nil {
 			c.output(d, answers[d.Name])
 		}
+		c.recording(d, d.Logs, "what it logs is")
+		c.recording(d, d.Traces, "its traces are")
 	}
 	return c.found
 }
@@ -523,17 +525,39 @@ func (c *checker) output(d parse.Definition, goes bool) {
 	}
 }
 
+// recording checks what a definition says of its log, or of its traces (DD-90). What it says holds where nothing is
+// recorded too, as that can differ by environment.
+func (c *checker) recording(d parse.Definition, r *parse.Recording, is string) {
+	if r == nil || r.Stated == nil || dataOf(d.Kind).Data != schema.HandlesData {
+		return
+	}
+	if bad, unknown := c.unknownIn(d.File, *r.Stated); unknown {
+		c.add(bad)
+		return
+	}
+	e := c.end(d.Name)
+	if _, known := c.classes[e.class]; !known && (e.class != "" || e.level.Level == policy.LevelError) {
+		return // reported
+	}
+	if e.class == r.Stated.Class {
+		c.unused(d.File, *r.Stated, is+" "+e.class+" anyway")
+		return
+	}
+	c.reasoned(d.File, *r.Stated, inConnection, []end{e}, e.class == "")
+}
+
 // Statement is one place that says which data goes there.
 type Statement struct {
 	schema.DataStatement
 	File string
-	// Definition is what has it, and To the other end. What is of a call of an API, and Result is true for a $output.
-	Definition, To, What string
-	Result               bool
+	// Definition is what has it, and To the other end. What is of a call of an API, and Result is true for a $output. Record is
+	// $logs or $traces, for what the definition says of those.
+	Definition, To, What, Record string
+	Result                       bool
 }
 
 // Statements lists what the definitions say of the data that they send or get, sorted by definition: on connections,
-// then in calls, then of a result.
+// then in calls, then of a result, and then of its log and its traces.
 func Statements(defs []parse.Definition) []Statement {
 	sorted := slices.Clone(defs)
 	slices.SortStableFunc(sorted, func(a, b parse.Definition) int { return strings.Compare(a.Name, b.Name) })
@@ -551,6 +575,14 @@ func Statements(defs []parse.Definition) []Statement {
 		}
 		if d.Output != nil {
 			out = append(out, Statement{DataStatement: *d.Output, File: d.File, Definition: d.Name, Result: true})
+		}
+		for _, r := range []struct {
+			name string
+			says *parse.Recording
+		}{{schema.LogsName, d.Logs}, {schema.TracesName, d.Traces}} {
+			if r.says != nil && r.says.Stated != nil {
+				out = append(out, Statement{DataStatement: *r.says.Stated, File: d.File, Definition: d.Name, Record: r.name})
+			}
 		}
 	}
 	return out

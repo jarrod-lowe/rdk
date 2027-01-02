@@ -61,6 +61,15 @@ var rules = []func(from, to Class) string{
 		}
 		return fmt.Sprintf("the logs of %s may be kept for %s, and those of %s for %d", to.Name, days(to.MaximumLogDays), from.Name, from.MaximumLogDays)
 	},
+	func(from, to Class) string {
+		switch {
+		case from.MaximumTraceDays == 0 || to.MaximumTraceDays > 0 && to.MaximumTraceDays <= from.MaximumTraceDays:
+			return ""
+		case to.MaximumTraceDays == 0:
+			return fmt.Sprintf("%s has %s: %d, and %s has none", from.Name, policy.MaximumTracesField, from.MaximumTraceDays, to.Name)
+		}
+		return fmt.Sprintf("the traces of %s may be kept for %s, and those of %s for %d", to.Name, days(to.MaximumTraceDays), from.Name, from.MaximumTraceDays)
+	},
 }
 
 // canBecome reports whether data of a classification is right where another is handled: the two are one, or an

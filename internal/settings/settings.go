@@ -161,7 +161,7 @@ func Default(f schema.Field, typ string) any {
 }
 
 // Governs is the setting that a policy of one kind gives a value, by where the policy has it, such as defaults and
-// log_retention_days, or sizes, large and memory_mb. It is false for what is not by type of environment.
+// timeout_seconds, or sizes, large and memory_mb. It is false for what is not by type of environment.
 func Governs(policyKind string, path []string) (schema.Field, bool) {
 	find := func(fields []schema.Field, name string) (schema.Field, bool) {
 		n := slices.IndexFunc(fields, func(f schema.Field) bool { return f.Name == name })
@@ -320,6 +320,9 @@ func fieldIn(fields []schema.Field, name string) schema.Field {
 // function are first, and those of its other connections last.
 func itemsOf(d parse.Definition) []item {
 	k, ok := kind.Lookup(d.Kind)
+	if d.Kind == helperKind {
+		return logItems("", "", false)
+	}
 	if !ok {
 		return nil
 	}
@@ -375,6 +378,7 @@ func itemsOf(d parse.Definition) []item {
 	if kind.AlarmsOf(k, d.Attrs) {
 		out = append(out, item{path: []string{kind.InputAlarm, kind.AlarmSend}, field: policy.SendField(), from: policy.Alarms})
 	}
+	out = append(out, recordItems(k, d)...)
 	for _, f := range k.Schema().ForAll {
 		out = append(out, item{path: []string{f.Name}, field: f, from: policy.Prefix + d.Kind, forPipeline: true})
 	}
@@ -390,6 +394,7 @@ type asks struct {
 	path  []string // of the field in the definition
 	entry string   // the block of the policy that has it
 	name  string
+	line  int // 0 when unknown
 }
 
 // asked is every entry that d asks for, but for a size.
@@ -405,7 +410,7 @@ func asked(d parse.Definition) []asks {
 		}
 		a := asks{kind: d.Kind, path: path, entry: i.entry, name: namedIn(d, i.path[0], i.folder, i.entry)}
 		if i.use != nil {
-			a = asks{kind: i.use.About, path: []string{i.use.At}, entry: i.entry, name: i.use.Name}
+			a = asks{kind: i.use.About, path: []string{i.use.At}, entry: i.entry, name: i.use.Name, line: lineOf(d, *i.use)}
 		}
 		if a.name != "" && !slices.ContainsFunc(out, func(b asks) bool { return slices.Equal(a.path, b.path) }) {
 			out = append(out, a)
@@ -459,8 +464,12 @@ type rules struct {
 	shared   []defaultValues
 }
 
-// accepted is the kinds of policy that definitions of a kind accept.
+// accepted is the kinds of policy that definitions of a kind accept. What every kind can have, such as logs, is in
+// the place of a kind here (schema.EntryUse.About).
 func accepted(kindName string) []string {
+	if general := policy.Prefix + kindName; len(policy.General(general)) > 0 {
+		return []string{general}
+	}
 	k, _ := kind.Lookup(kindName)
 	if g, ok := k.(kind.Governed); ok {
 		return g.Policies()
@@ -509,7 +518,7 @@ func (r rules) defaultsOf(policies []string, setting, typ string) []Value {
 // Replaced is a default of a shared policy that does not hold in environments of one type, as the
 // repository's own policy says another value.
 type Replaced struct {
-	Policy, Setting string // such as policy/lambda and log_retention_days
+	Policy, Setting string // such as policy/lambda and timeout_seconds
 	Type            string
 	Shared, Own     Value
 }
@@ -702,8 +711,14 @@ func Resolve(defs []parse.Definition) (Table, []diag.Diagnostic) {
 	ds = append(ds, more...)
 	table := Table{byResource: map[string][]Setting{}, rules: r, variables: variables}
 	for _, d := range defs {
+		ds = append(ds, checkRecords(d)...)
 		ds = append(ds, r.checkAsked(d)...)
 		table.byResource[d.Name] = nil // there, even if it has only variables
+		for _, i := range itemsOf(d) {
+			table.byResource[d.Name] = append(table.byResource[d.Name], r.setting(d, i, envs))
+		}
+	}
+	for _, d := range helpers(defs) {
 		for _, i := range itemsOf(d) {
 			table.byResource[d.Name] = append(table.byResource[d.Name], r.setting(d, i, envs))
 		}
@@ -932,9 +947,12 @@ func sizedSettings(kindName string) []string {
 func (r rules) unknown(d parse.Definition, a asks) diag.Diagnostic {
 	field, what := schema.SettingName(a.path...), a.entry
 	known := r.names(a.kind, a.entry)
-	out := diag.Diagnostic{Code: codesOf(a.entry).unknown, File: d.File, Field: field}
+	out := diag.Diagnostic{Code: codesOf(a.entry).unknown, File: d.File, At: a.line, Field: field}
 	if len(known) == 0 {
 		out.Summary = fmt.Sprintf("%q is %q, and no policy defines any %s for %s", field, a.name, what, a.kind)
+		if general := policy.Prefix + a.kind; len(policy.General(general)) > 0 {
+			out.Summary = fmt.Sprintf("%q is %q, and there is no %s with any entry", field, a.name, general)
+		}
 		out.Hint = addPolicy(accepted(a.kind)[0], a.entry, a.name)
 		return out
 	}
@@ -1097,11 +1115,14 @@ func entryName(policyKind, block string) (string, bool) {
 	return "", false
 }
 
-// entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, or for
-// one about the whole project, and policy.Rollout, the one that it has itself.
+// entriesOf is the fields that name an entry of a kind of policy: those of the kind that it is about, or the
+// policy's own if it is about the whole project, about what every kind can have, or policy.Rollout.
 func entriesOf(policyKind string) []schema.Field {
 	if _, place, ok := policy.Whole(policyKind); ok {
 		return []schema.Field{place}
+	}
+	if own := policy.General(policyKind); len(own) > 0 {
+		return own
 	}
 	if policyKind == policy.Rollout {
 		return []schema.Field{policy.RolloutField()}
@@ -1114,11 +1135,11 @@ func entriesOf(policyKind string) []schema.Field {
 }
 
 // defaultsIn is what the policy d says for what definitions leave out, by setting and type of environment.
-// A policy that is about neither a kind of resource nor the whole project (policy.Whole) has none, but for policy.Rollout: what
-// is in it is for its own kind to say.
+// A policy that is about none of a kind of resource, the whole project (policy.Whole) and what every kind can have
+// (policy.General) has none, but for policy.Rollout: what is in it is for its own kind to say.
 func defaultsIn(d parse.Definition) map[string]any {
 	_, about := kind.Lookup(strings.TrimPrefix(d.Kind, policy.Prefix))
-	if _, _, whole := policy.Whole(d.Kind); !about && !whole && d.Kind != policy.Rollout {
+	if _, _, whole := policy.Whole(d.Kind); !about && !whole && len(policy.General(d.Kind)) == 0 && d.Kind != policy.Rollout {
 		return nil
 	}
 	out, _ := d.Attrs["defaults"].(map[string]any)

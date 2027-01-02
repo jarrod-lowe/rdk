@@ -851,6 +851,8 @@ Connects to:
 - sessions (dynamodb-table)
   - Settings: `profile: read-only`
   - Receives: `SESSIONS_TABLE_ARN`, `SESSIONS_TABLE_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### sessions (dynamodb-table)
 

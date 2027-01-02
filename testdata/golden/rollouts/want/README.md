@@ -696,3 +696,12 @@ deployment:
 ```sh
 "$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh" "$env"
 ```
+
+## Connections
+
+### thumbnailer (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy

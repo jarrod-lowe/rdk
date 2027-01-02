@@ -402,7 +402,7 @@ func TestTheModuleHasRdksOwnValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"requests_per_second", "burst", "log_retention_days", "open_requests_per_second", "open_burst"} {
+	for _, name := range []string{"requests_per_second", "burst", "open_requests_per_second", "open_burst"} {
 		f, _ := New().Schema().Field(name)
 		_, block, _ := strings.Cut(string(b), `variable "`+name+`" {`)
 		block, _, _ = strings.Cut(block, "\n}")

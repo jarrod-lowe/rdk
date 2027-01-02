@@ -33,6 +33,13 @@ type handler struct {
 	sure      bool                 // every environment has a deployment, so nothing is left out for want of one
 	found     []diag.Diagnostic
 	triggered map[string]bool // the findings that there would be, at any level
+	// about is empty for the definition itself. For its log or its traces with a classification of their own, it is
+	// the words that go before its name and before that classification.
+	about [2]string
+	// logs and traces is where the definition names an entry of a policy for them, if it has the connection.
+	logsAt, tracesAt schema.Place
+	// parts is its log and its traces, if they have a classification of their own.
+	parts []*handler
 }
 
 // Handling looks at where the data of each definition is in each environment, with which TLS someone gets at it, how long
@@ -66,16 +73,59 @@ func (t Table) Handling(defs []parse.Definition, given settings.Table, deps []de
 		for _, in := range h.in {
 			h.does = append(h.does, teller.DataHandled(d.Attrs, in.DataIn))
 		}
-		for _, c := range h.classes {
-			h.regions(c)
-			h.tls(c)
-			h.logs(c)
-			h.encryption(c, keys)
+		h.logsAt, h.tracesAt = placeOf(d.Logs), placeOf(d.Traces)
+		h.split()
+		for _, part := range append([]*handler{&h}, h.parts...) {
+			for _, c := range part.classes {
+				part.regions(c)
+				part.tls(c)
+				part.logs(c)
+				part.traces(c)
+				part.encryption(c, keys)
+			}
+		}
+		for _, part := range h.parts {
+			h.found = append(h.found, part.found...)
 		}
 		h.exceptions()
 		ds = append(ds, h.found...)
 	}
 	return ds
+}
+
+func placeOf(r *parse.Recording) schema.Place {
+	if r == nil {
+		return schema.Place{}
+	}
+	return r.Place
+}
+
+// split takes the log and the traces that have a classification of their own (DD-90) out of what the definition does.
+// Each is then a part, in the environment's Region, whose findings count as the definition's.
+func (h *handler) split() {
+	part := func(class string, about [2]string, move func(from, to *schema.DataHandled)) {
+		c, known := h.Table.classes[class]
+		if !known {
+			return
+		}
+		p := *h
+		p.about, p.classes, p.does, p.parts, p.found = about, []Class{c}, nil, nil, nil
+		for i := range h.does {
+			does := schema.DataHandled{OldestTLS: schema.TLSNoWayIn, AtRest: schema.AtRestNothing}
+			move(&h.does[i], &does)
+			if len(does.Logs) > 0 || does.Traces {
+				does.Places = []schema.DataPlace{{}}
+			}
+			p.does = append(p.does, does)
+		}
+		h.parts = append(h.parts, &p)
+	}
+	part(h.Table.logs[h.r.Name], [2]string{"what ", " logs is "}, func(from, to *schema.DataHandled) {
+		to.Logs, from.Logs = from.Logs, nil
+	})
+	part(h.Table.traces[h.r.Name], [2]string{"the traces of ", " are "}, func(from, to *schema.DataHandled) {
+		to.Traces, from.Traces = from.Traces, false
+	})
 }
 
 func situations(d parse.Definition, zones map[string]bool, each []schema.Settings, deps []deployment.Deployment) (out []situation, sure bool) {
@@ -134,6 +184,9 @@ func (h *handler) where(some []situation, own bool) string {
 // is is the definition with the classification whose rule it is about.
 func (h *handler) is(c Class) string {
 	who := fmt.Sprintf("%q (kind %q)", h.r.Name, h.r.Kind)
+	if h.about[0] != "" {
+		return h.about[0] + who + h.about[1] + c.Name
+	}
 	if h.r.Class == "" {
 		return who + " has no classification, and what is said of its connections gives it data that is " + c.Name
 	}
@@ -299,14 +352,33 @@ func (h *handler) logs(c Class) {
 				longest = max(longest, n)
 			}
 		}
-		hint := fmt.Sprintf("set %s to %d or less, here or in a policy. ", k.log.Field, longest)
-		if k.log.Field == "" {
-			hint = "there is no setting for it. If this log may be kept that long, change " + policy.MaximumLogsField + " of " + c.Name + ". "
-		}
-		h.report(h.levelOf(policy.LogsKeptTooLong, h.r.Name, h.r.Kind), diag.Diagnostic{Code: diag.CodeLogsKeptTooLong, Field: k.log.Field,
+		hint := fmt.Sprintf("name an entry of a %s whose %s is %d or less, with %s under %s in its connections, or change what the policy says. If it logs only what has a lower classification, say so there instead. ",
+			policy.Logs, schema.KeepDays, longest, policy.LogField().Name, schema.LogsName)
+		h.report(h.levelOf(policy.LogsKeptTooLong, h.r.Name, h.r.Kind), diag.Diagnostic{Code: diag.CodeLogsKeptTooLong, At: h.logsAt.Line, Field: h.logsAt.Field,
 			Summary: fmt.Sprintf("%s, whose logs may be kept for %s at most (%s), and %s is kept for %s%s%s", h.is(c), days(c.MaximumLogDays), c.File, k.log.Name, days(k.log.Days), h.where(by[k], false), says),
 			Hint:    hint + h.anException(policy.LogsKeptTooLong, "")})
 	}
+}
+
+// traces looks whether any are recorded that AWS keeps for longer than the classification allows.
+func (h *handler) traces(c Class) {
+	if !c.NoTraces() {
+		return
+	}
+	var recorded []situation
+	for i, s := range h.in {
+		if h.does[i].Traces {
+			recorded = append(recorded, s)
+		}
+	}
+	if len(recorded) == 0 {
+		return
+	}
+	h.triggered[policy.TracesKeptTooLong] = true
+	h.report(h.levelOf(policy.TracesKeptTooLong, h.r.Name, h.r.Kind), diag.Diagnostic{Code: diag.CodeTracesKeptTooLong, At: h.tracesAt.Line, Field: h.tracesAt.Field,
+		Summary: fmt.Sprintf("%s, whose traces may be kept for %s at most (%s), and traces are recorded%s, which AWS keeps for %s", h.is(c), c.TraceDays(), c.File, h.where(recorded, false), days(schema.TraceRetentionDays)),
+		Hint: fmt.Sprintf("nobody can change how long AWS keeps them. Name an entry of a %s with %s: false, with %s under %s in its connections, or make one the default. If its traces have only what has a lower classification, say so there instead. ",
+			policy.Traces, schema.RecordField, policy.TraceField().Name, schema.TracesName) + h.anException(policy.TracesKeptTooLong, "")})
 }
 
 // exceptions finds those of the definition that are not needed, or not all of them, so that none is left behind.
@@ -332,6 +404,10 @@ func (h *handler) exceptions() {
 			if !h.triggered[l.Finding.Name] {
 				h.unneeded(l, fmt.Sprintf("%q keeps no log for longer than its classification allows", h.r.Name), "remove the exception")
 			}
+		case policy.TracesKeptTooLong:
+			if !h.triggered[l.Finding.Name] {
+				h.unneeded(l, fmt.Sprintf("%q records no traces that AWS keeps for longer than their classification allows", h.r.Name), "remove the exception")
+			}
 		case policy.EncryptionTooWeak:
 			if !h.triggered[l.Finding.Name] {
 				h.unneeded(l, fmt.Sprintf("%q stores nothing with weaker encryption than its classification asks for", h.r.Name), "remove the exception")
@@ -353,15 +429,22 @@ func (h *handler) more() bool {
 // definition does nothing. A function can need any, as its role is let call AWS there.
 func (h *handler) acceptedRegions(l Level) {
 	_, listed := h.RegionRule(h.r.Name)
+	classes := slices.Clone(h.classes)
+	for _, p := range h.parts {
+		classes = append(classes, p.classes...)
+		listed = listed || p.classes[0].Regions.Listed()
+	}
 	if !listed {
 		h.unneeded(l, fmt.Sprintf("the classification of %q lists no Regions, or it has none", h.r.Name), "remove the exception")
 		return
 	}
 	needed, worldwide := map[string]bool{}, false
-	for _, c := range h.classes {
-		for _, o := range h.outsides(c) {
-			needed[o.place.Region] = true
-			worldwide = worldwide || o.place.Worldwide != ""
+	for _, part := range append([]*handler{h}, h.parts...) {
+		for _, c := range part.classes {
+			for _, o := range part.outsides(c) {
+				needed[o.place.Region] = true
+				worldwide = worldwide || o.place.Worldwide != ""
+			}
 		}
 	}
 	if l.Accepted == policy.Anywhere {
@@ -373,7 +456,7 @@ func (h *handler) acceptedRegions(l Level) {
 	}
 	calls := slices.ContainsFunc(h.does, func(d schema.DataHandled) bool { return d.CallsAWS })
 	for _, region := range l.Accepted.List() {
-		allowed := !slices.ContainsFunc(h.classes, func(c Class) bool { return c.Regions.Listed() && !c.Regions.Has(region) })
+		allowed := !slices.ContainsFunc(classes, func(c Class) bool { return c.Regions.Listed() && !c.Regions.Has(region) })
 		switch {
 		case allowed:
 			h.unneeded(l, fmt.Sprintf("its %s has %s, which the classification of %q allows", policy.ExceptionRegions, region, h.r.Name), "remove that Region, or the exception if it has no other")

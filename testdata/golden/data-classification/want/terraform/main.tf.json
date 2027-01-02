@@ -221,6 +221,9 @@
       "environment": "${var.environment}",
       "errors_alarm_name": "${replace(replace(var.names[\"count\"][\"errors_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "log_group_name": "${replace(replace(var.names[\"count\"][\"log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "logs": {
+        "classification": "internal"
+      },
       "memory_mb": 128,
       "name": "${replace(replace(var.names[\"count\"][\"name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "regions": [

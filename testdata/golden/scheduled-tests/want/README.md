@@ -760,8 +760,8 @@ test login every 1 hour everywhere. "Settings from policies" has what is differe
 - **Those that call an API of this project test new code too.** During a rollout the pipeline starts them in a
   second function, which calls the new versions. If they fail twice there, the new code gets no calls. That
   function has a log of its own, and the alarm does not count it.
-- **The function's log has what the tests print,** for 30 days. rdk's own code prints no token and no secret there, so
-  print none either.
+- **The function's log has what the tests print,** for as long as `$logs.keep_days` says. rdk's own code
+  prints no token and no secret there, so print none either.
 - **A test that writes does so with every run,** so it has to clear up after itself. The test that rdk writes for
   a call that can change something is skipped until you say what it sends, and always in production.
 - **The first test of a site** asks for the front page, as anybody can, and wants the status 200 and a web page. It
@@ -782,6 +782,10 @@ schedule in the EventBridge Scheduler console. The next deployment switches it o
 
 ### core (http-api)
 
+Connects to:
+
+- `$logs`: the default policy
+
 Connected from:
 
 - health (scheduled-tests)
@@ -794,3 +798,11 @@ Connects to:
 - core (http-api)
   - Settings: `calls: ["getStartup","modifyThreads"]`
   - Receives: `RDK_API_CORE_URL`
+- `$logs`: the default policy
+
+### mail (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy

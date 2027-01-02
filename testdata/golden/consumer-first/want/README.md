@@ -137,6 +137,8 @@ Connects to:
 - zebra-photos (s3-bucket)
   - Settings: `profile: read-only`
   - Receives: `ZEBRA_PHOTOS_BUCKET_ARN`, `ZEBRA_PHOTOS_BUCKET_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### yak-logs (s3-bucket)
 

@@ -35,7 +35,7 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 	const (
 		function = "kind: lambda\nname: thumbnailer\ndescription: d\ninput: { type: In }\noutput: { type: Out }\n"
 		policy   = "kind: policy/lambda\nname: sizes\ndescription: d\nsizes:\n  large: { memory_mb: %s }\n"
-		house    = "kind: policy/lambda\nname: house\ndescription: d\ndefaults:\n  log_retention_days: %s\n"
+		house    = "kind: policy/logs\nname: house\ndescription: d\nlogs:\n  normal: { keep_days: %s }\ndefaults: { log: { default: normal } }\n"
 	)
 	steps := []struct {
 		name, setting, size, logs string
@@ -132,7 +132,7 @@ func TestAValueThatMovesToAPolicyHasNothingToChange(t *testing.T) {
 					}
 					break // the last step
 				}
-				variables := map[string]any{"RDK_ENVIRONMENT": env, "RDK_ENVIRONMENT_TYPE": env}
+				variables := map[string]any{"RDK_ENVIRONMENT": env, "RDK_ENVIRONMENT_TYPE": env, "RDK_LOWEST_LEVEL": "info", "RDK_RECORD_TRACES": "true"}
 				if s.pageSize != nil {
 					variables["PAGE_SIZE"] = s.pageSize[env]
 				}

@@ -136,3 +136,13 @@ variable "old_encryption_keys" {
   default     = {}
   description = "ARNs of the KMS keys that were the encryption_key before, by their names in the project. The table needs them while AWS changes it, and the events that wait until they are sent."
 }
+
+variable "logs" {
+  type = object({
+    keep_days      = optional(number, 30)
+    classification = optional(string)
+  })
+  default     = {}
+  nullable    = false
+  description = "How many days the log of what sends the table's events is kept. And the classification of what is in it, for its tag, if that is not the definition's."
+}

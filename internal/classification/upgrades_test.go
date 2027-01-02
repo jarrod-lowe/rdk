@@ -138,6 +138,9 @@ func TestAnUpgradeLoosensNoRule(t *testing.T) {
 		"logs, for a shorter":   {m{"maximum_log_retention_days": 30}, m{"maximum_log_retention_days": 1}, ""},
 		"logs, for longer":      {m{"maximum_log_retention_days": 1}, m{"maximum_log_retention_days": 30}, "the logs of b may be kept for 30 days, and those of a for 1"},
 		"logs, with no maximum": {m{"maximum_log_retention_days": 30}, m{}, "a has maximum_log_retention_days: 30, and b has none"},
+		"traces, new":           {m{}, m{"maximum_trace_retention_days": 30}, ""},
+		"traces, for longer":    {m{"maximum_trace_retention_days": 7}, m{"maximum_trace_retention_days": 30}, "the traces of b may be kept for 30 days, and those of a for 7"},
+		"traces, no maximum":    {m{"maximum_trace_retention_days": 7}, m{}, "a has maximum_trace_retention_days: 7, and b has none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			from, to := m{"description": "d", "regions": "anywhere", "can_become": []string{"b"}}, m{"description": "d", "regions": "anywhere"}

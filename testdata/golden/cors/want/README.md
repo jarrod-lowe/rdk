@@ -766,3 +766,18 @@ own, and get in later from anywhere.
 - Client `web` goes back to: `https://app.example.com/callback`
 - Client `web` after logging out, goes to: `https://app.example.com/`
 - Connected from: nothing
+
+## Connections
+
+### app (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### core (http-api)
+
+Connects to:
+
+- `$logs`: the default policy

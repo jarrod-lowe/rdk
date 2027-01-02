@@ -121,6 +121,12 @@ func TestTheRuntimeForLimitsIsRdksOwnByteForByte(t *testing.T) {
 				}
 				continue
 			}
+			if f == "lambdalimits/sending.go" { // only for one that sends messages of a schema to a queue
+				if _, there := r.shared[f]; there {
+					t.Error("a function that sends to no queue gets the client of SQS")
+				}
+				continue
+			}
 			want[f] = true
 			if b, _ := os.ReadFile(f); r.shared[f] != string(b) {
 				t.Errorf("%s differs from rdk's own", f)

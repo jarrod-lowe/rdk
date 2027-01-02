@@ -283,7 +283,6 @@ means in each type of environment, and what holds where a definition says nothin
 value in a definition comes before a default.
 
 - `core`: `requests_per_second` is 20 in `dev`, 100 in `prod`, 20 in `stage` (a default, from `rdk/apis.yaml`)
-- `core`: `log_retention_days` is 7 in `dev`, 90 in `prod`, 7 in `stage` (a default, from `rdk/apis.yaml`)
 
 ## Alarms
 
@@ -833,6 +832,10 @@ it find them, and not call them.
 
 ### core (http-api)
 
+Connects to:
+
+- `$logs`: the default policy
+
 Connected from:
 
 - nightly (lambda)
@@ -852,6 +855,20 @@ Publishes for other projects:
 - `api/arn`, from core (http-api)
 - `api/url`, from core (http-api)
 
+### labels (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### mail (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 ### nightly (lambda)
 
 Connects to:
@@ -859,6 +876,8 @@ Connects to:
 - core (http-api)
   - Settings: `calls: ["getThread","modifyThreads"]`
   - Receives: `CORE_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### sender (lambda)
 
@@ -867,3 +886,5 @@ Connects to:
 - core (http-api)
   - Settings: `calls: ["prepareMessage"]`, `where: {"type":"email"}`
   - Receives: `CORE_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy

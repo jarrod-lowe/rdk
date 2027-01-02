@@ -700,6 +700,8 @@ Connects to:
 - search (vector-bucket)
   - Settings: `profile: search`
   - Receives: `SEARCH_VECTOR_BUCKET_ARN`, `SEARCH_VECTOR_BUCKET_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Limits. The function's code gets AWS credentials only by these, for the caller of each
 invocation, and never those of its role, which can do all of the above:
@@ -721,6 +723,8 @@ Connects to:
 - search (vector-bucket)
   - Settings: `profile: list-indexes`
   - Receives: `SEARCH_VECTOR_BUCKET_ARN`, `SEARCH_VECTOR_BUCKET_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### search (vector-bucket)
 

@@ -48,10 +48,10 @@ func theSchemasWork(t *testing.T, readme string) string {
 	for _, m := range regexp.MustCompile("(?ms)^```(?:yaml|go)\n(.*?)^```$").FindAllStringSubmatch(part, -1) {
 		blocks = append(blocks, m[1])
 	}
-	if !found || !ends || len(blocks) != 6 {
-		t.Fatalf("found %d examples of schemas, want 6: they are not where this test looks", len(blocks))
+	if !found || !ends || len(blocks) != 8 {
+		t.Fatalf("found %d examples of schemas, want 8: they are not where this test looks", len(blocks))
 	}
-	order, address, method, call, several, document := blocks[0], blocks[1], blocks[2], blocks[3], blocks[4], blocks[5]
+	order, address, method, call, sends, sending, several, document := blocks[0], blocks[1], blocks[2], blocks[3], blocks[4], blocks[5], blocks[6], blocks[7]
 	job := func(task string) string {
 		return "description: d\ntype: object\nrequired: [task]\nproperties: { task: { const: " + task + " } }\n"
 	}
@@ -66,12 +66,14 @@ func theSchemasWork(t *testing.T, readme string) string {
 		"rdk/events.yaml":              "kind: event-bus\nname: events\ndescription: d\n",
 		"rdk/orders.yaml": "kind: dynamodb-table\nname: orders\ndescription: d\nconnections:\n  events:\n    - event: order-needs-review\n" +
 			"      filter: { new: { orderId: [{ exists: true }] } }\n      schemas: [order-to-review]\n      reshape: { orderId: \"${new.orderId}\" }\n",
-		"rdk/reviews.yaml": "kind: queue\nname: reviews\ndescription: d\nconnections:\n  events: [{ events: [order-needs-review] }]\n  review: [{ schemas: [order-to-review] }]\n",
-		"rdk/review.yaml":  "kind: lambda\nname: review\ndescription: d\n",
-		"rdk/work.yaml":    "kind: queue\nname: work\ndescription: d\n" + several,
-		"rdk/indexer.yaml": "kind: lambda\nname: indexer\ndescription: d\n",
-		"rdk/shop.yaml":    "kind: http-api\nname: shop\ndescription: d\nopenapi: api/openapi.yaml\n",
-		"rdk/buy.yaml":     "kind: lambda\nname: buy\ndescription: d\n",
+		"rdk/reviews.yaml":             "kind: queue\nname: reviews\ndescription: d\nconnections:\n  events: [{ events: [order-needs-review] }]\n  review: [{ schemas: [order-to-review] }]\n",
+		"rdk/importer.yaml":            sends,
+		"handlers/importer/handler.go": sending,
+		"rdk/review.yaml":              "kind: lambda\nname: review\ndescription: d\n",
+		"rdk/work.yaml":                "kind: queue\nname: work\ndescription: d\n" + several,
+		"rdk/indexer.yaml":             "kind: lambda\nname: indexer\ndescription: d\n",
+		"rdk/shop.yaml":                "kind: http-api\nname: shop\ndescription: d\nopenapi: api/openapi.yaml\n",
+		"rdk/buy.yaml":                 "kind: lambda\nname: buy\ndescription: d\n",
 		"api/openapi.yaml": "openapi: 3.1.0\ninfo: { title: t, version: '1' }\nx-rdk-function: buy\nsecurity: [{ aws: [] }]\npaths:\n  /customers:\n    post: { operationId: addCustomer, requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Customer' } } } }, responses: { '204': { description: d } } }\n" +
 			document + "  securitySchemes: { aws: { type: http, scheme: aws4-hmac-sha256, x-rdk-auth: iam } }\n",
 		"handlers/buy/home.go": "package buy\n\nimport (\n\tapi \"github.com/acme/notes/rdk-managed/api/buy\"\n\t\"github.com/acme/notes/rdk-managed/schemas\"\n)\n\nfunc home(c api.Customer) *schemas.Address { return c.Home }\n\nvar _ = home\n",
@@ -167,6 +169,10 @@ paths:
 		}
 		if strings.HasPrefix(text, "connections:\n  $output:\n") {
 			classified["rdk/redact.yaml"] += text
+			continue
+		}
+		if strings.HasPrefix(text, "connections:\n  $logs:\n") { // one more of the same function, after its $output
+			classified["rdk/redact.yaml"] += strings.TrimPrefix(text, "connections:\n")
 			continue
 		}
 		if more, ok := strings.CutPrefix(text, "paths:\n"); ok { // what the API's document has as well
@@ -277,8 +283,8 @@ paths:
 		}
 		files[file] = text
 	}
-	if len(files) != 119 {
-		t.Fatalf("found %d files, want 119: the README's examples are not where this test looks", len(files))
+	if len(files) != 122 {
+		t.Fatalf("found %d files, want 122: the README's examples are not where this test looks", len(files))
 	}
 	theClassificationsWork(t, string(b), classified)
 	// Two types and the calls of ingest, which the README gives in words.

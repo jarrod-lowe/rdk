@@ -875,6 +875,8 @@ Connects to:
 - mailer (external-api)
   - Settings: `calls: ["sendLetter"]`
   - Receives: `MAILER_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### exporter (terraform)
 

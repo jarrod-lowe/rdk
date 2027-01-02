@@ -57,15 +57,16 @@ jq -r --arg env "$name" --arg first "$first" --argjson rollout "$rollout" --argj
     "aws_iam_role.canary_starter", "aws_iam_role.delivery", "aws_iam_role.relay", "aws_iam_role.scheduler", "aws_iam_role.starter", "aws_iam_role.this", "aws_iam_role_policy.access",
     "aws_iam_role_policy.call", "aws_iam_role_policy.canary_connections", "aws_iam_role_policy.canary_log", "aws_iam_role_policy.canary_regions", "aws_iam_role_policy.canary_start",
     "aws_iam_role_policy.connections", "aws_iam_role_policy.delivery", "aws_iam_role_policy.extra", "aws_iam_role_policy.handle", "aws_iam_role_policy.log", "aws_iam_role_policy.numbers",
-    "aws_iam_role_policy.regions", "aws_iam_role_policy.relay", "aws_iam_role_policy.start", "aws_iam_role_policy.starter", "aws_iam_role_policy.steps", "aws_iam_role_policy_attachment.basic_execution",
-    "aws_iam_role_policy_attachment.xray", "aws_kms_alias.this", "aws_kms_key.this", "aws_kms_key_policy.this", "aws_lambda_alias.canary", "aws_lambda_alias.live", "aws_lambda_event_source_mapping.stream",
-    "aws_lambda_event_source_mapping.this", "aws_lambda_event_source_mapping.waiting", "aws_lambda_function.canary", "aws_lambda_function.relay", "aws_lambda_function.this",
-    "aws_lambda_function_event_invoke_config.this", "aws_lambda_permission.alarms", "aws_pricingplanmanager_subscription.this", "aws_s3_bucket.this", "aws_s3_bucket_abac.this",
-    "aws_s3_bucket_cors_configuration.this", "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_object_lock_configuration.this", "aws_s3_bucket_policy.this",
-    "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_server_side_encryption_configuration.this", "aws_s3_bucket_versioning.this", "aws_s3vectors_vector_bucket.this", "aws_scheduler_schedule.this",
-    "aws_scheduler_schedule_group.this", "aws_secretsmanager_secret.this", "aws_sfn_state_machine.this", "aws_sqs_queue.set_aside", "aws_sqs_queue.this", "aws_sqs_queue.undelivered",
-    "aws_sqs_queue.unsent", "aws_sqs_queue.waiting", "aws_sqs_queue_policy.senders", "aws_sqs_queue_redrive_allow_policy.set_aside", "aws_sqs_queue_redrive_allow_policy.unsent",
-    "aws_sqs_queue_redrive_policy.this", "aws_sqs_queue_redrive_policy.waiting", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this", "terraform_data.plan_ended"];
+    "aws_iam_role_policy.regions", "aws_iam_role_policy.relay", "aws_iam_role_policy.start", "aws_iam_role_policy.starter", "aws_iam_role_policy.steps", "aws_iam_role_policy.traces",
+    "aws_iam_role_policy_attachment.basic_execution", "aws_iam_role_policy_attachment.xray", "aws_kms_alias.this", "aws_kms_key.this", "aws_kms_key_policy.this", "aws_lambda_alias.canary",
+    "aws_lambda_alias.live", "aws_lambda_event_source_mapping.stream", "aws_lambda_event_source_mapping.this", "aws_lambda_event_source_mapping.waiting", "aws_lambda_function.canary",
+    "aws_lambda_function.relay", "aws_lambda_function.this", "aws_lambda_function_event_invoke_config.this", "aws_lambda_permission.alarms", "aws_pricingplanmanager_subscription.this",
+    "aws_s3_bucket.this", "aws_s3_bucket_abac.this", "aws_s3_bucket_cors_configuration.this", "aws_s3_bucket_lifecycle_configuration.this", "aws_s3_bucket_object_lock_configuration.this",
+    "aws_s3_bucket_policy.this", "aws_s3_bucket_public_access_block.this", "aws_s3_bucket_server_side_encryption_configuration.this", "aws_s3_bucket_versioning.this", "aws_s3vectors_vector_bucket.this",
+    "aws_scheduler_schedule.this", "aws_scheduler_schedule_group.this", "aws_secretsmanager_secret.this", "aws_sfn_state_machine.this", "aws_sqs_queue.set_aside", "aws_sqs_queue.this",
+    "aws_sqs_queue.undelivered", "aws_sqs_queue.unsent", "aws_sqs_queue.waiting", "aws_sqs_queue_policy.senders", "aws_sqs_queue_redrive_allow_policy.set_aside",
+    "aws_sqs_queue_redrive_allow_policy.unsent", "aws_sqs_queue_redrive_policy.this", "aws_sqs_queue_redrive_policy.waiting", "aws_ssm_parameter.this", "aws_wafv2_web_acl.this",
+    "terraform_data.plan_ended"];
   # Also theirs, whatever their names, and nothing is lost with them: what a domain name needs.
   def of_names: test("^aws_(route53_record|acm_certificate|acm_certificate_validation|apigatewayv2_domain_name|apigatewayv2_api_mapping)\\.");
   # These hold no data, and some are replaced often. They are only in the list of changes.

@@ -821,6 +821,8 @@ Connects to:
   - Receives: `JOBS_QUEUE_URL`
   - For: Add a job
   - Allows: `sqs:SendMessage` on `module.jobs.queue_arn`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Values used by:
 

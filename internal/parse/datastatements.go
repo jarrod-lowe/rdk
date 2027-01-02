@@ -69,6 +69,24 @@ func takeStatement(file, field string, entry map[string]any, line int) (*schema.
 	return out, rest, nil
 }
 
+// oneEntry is the one mapping in the list of a name such as $output, or a code and what is wrong with the list. why
+// is why there is only one.
+func oneEntry(value any, why string) (entry map[string]any, code, problem string) {
+	list, ok := value.([]any)
+	switch {
+	case !ok:
+		return nil, diag.CodeBadConnections, "must be a list with one mapping, got " + showValue(value)
+	case len(list) == 0:
+		return nil, diag.CodeConnectionEmpty, "has no entries"
+	case len(list) > 1:
+		return nil, diag.CodeConnectionMultiple, fmt.Sprintf("has %d entries, and %s", len(list), why)
+	}
+	if entry, ok = list[0].(map[string]any); !ok {
+		return nil, diag.CodeBadConnections, "must be a list with one mapping, got " + showValue(list[0]) + " in it"
+	}
+	return entry, "", ""
+}
+
 // parseOutput takes $output out of the value of `connections`, and reads it. The rest is a copy, if there is one.
 func parseOutput(file string, k kind.Kind, raw any, lines map[string]int) (*schema.DataStatement, any, error) {
 	all, _ := raw.(map[string]any)
@@ -87,18 +105,9 @@ func parseOutput(file string, k kind.Kind, raw any, lines map[string]int) (*sche
 			Summary: fmt.Sprintf("%q is for the result of a function, and this is of the kind %q", field, k.Name()),
 			Hint:    "remove it, or say on the connection which data it carries, with " + schema.DataClassification})
 	}
-	list, ok := value.([]any)
-	switch {
-	case !ok:
-		return bad(diag.CodeBadConnections, "must be a list with one mapping, got %s", showValue(value))
-	case len(list) == 0:
-		return bad(diag.CodeConnectionEmpty, "has no entries")
-	case len(list) > 1:
-		return bad(diag.CodeConnectionMultiple, "has %d entries, and a function has one result", len(list))
-	}
-	entry, ok := list[0].(map[string]any)
-	if !ok {
-		return bad(diag.CodeBadConnections, "must be a list with one mapping, got %s in it", showValue(list[0]))
+	entry, code, problem := oneEntry(value, "a function has one result")
+	if code != "" {
+		return bad(code, "%s", problem)
 	}
 	said, rest, err := takeStatement(file, field+"[0]", entry, lines[OutputName])
 	if err != nil {

@@ -54,9 +54,11 @@ func TestExplainOnlyReads(t *testing.T) {
 	want := `                    dev                      stage                    prod
 memory_mb           384                      384                      512                      size "large" in rdk/sizes.yaml
 timeout_seconds     20                       20                       20                       a default in rdk/house.yaml
-log_retention_days  7                        7                        365                      a default in rdk/house.yaml
 alarm.errors        1                        1                        1                        rdk's own default
 alarm.send          true                     true                     true                     rdk's own default
+$logs.keep_days     30                       30                       30                       rdk's own default
+$logs.lowest_level  info                     info                     info                     rdk's own default
+$traces.record      true                     true                     true                     rdk's own default
 versions_kept       10                       10                       10                       rdk's own default
 rollout             quick                    careful                  careful                  rdk's own default
 rollout.strategy    canary                   canary                   canary                   rdk's own default
@@ -94,11 +96,11 @@ func explainRecords(t *testing.T, dir string, args ...string) map[string]map[str
 
 func TestExplainForAScript(t *testing.T) {
 	dir := explainRepo(t)
-	if got := explainRecords(t, dir, "thumbnailer"); len(got) != 30 {
+	if got := explainRecords(t, dir, "thumbnailer"); len(got) != 36 {
 		t.Errorf("%d records, want one for each setting in each environment", len(got))
 	}
 	got := explainRecords(t, dir, "thumbnailer", "prod")
-	if len(got) != 10 {
+	if len(got) != 12 {
 		t.Errorf("%d records, want one for each setting", len(got))
 	}
 	want := map[string]any{"code": "explained", "resource": "thumbnailer", "setting": "memory_mb", "environment": "prod", "type": "prod",
