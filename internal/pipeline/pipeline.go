@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -97,6 +98,8 @@ type Environment struct {
 	VersionsKept int
 	// Rollout is how new code of the functions gets its share of the calls, for canary.sh. It is nil without any function.
 	Rollout *Rollout
+	// Audit is where its audit reports go, or nil if nowhere (DD-88).
+	Audit *Audit
 	// MissingReviewers and DifferentReviewers are what a pull request does, warn or fail, when GitHub has
 	// nobody, or others, to approve a production environment (DD-87). They are empty for any other.
 	MissingReviewers, DifferentReviewers string
@@ -116,6 +119,15 @@ type RolloutStep struct {
 	Share       int `json:"share"`
 	TestRuns    int `json:"test_runs"`
 	WaitSeconds int `json:"wait_seconds"`
+}
+
+// Audit is what a policy/audit says for one environment.
+type Audit struct {
+	Address string `json:"address"`
+	// WaitSeconds is how long audit.sh waits for a decision, and WhenUnanswered what it does without one: stop, or
+	// continue.
+	WaitSeconds    int    `json:"wait_seconds"`
+	WhenUnanswered string `json:"when_unanswered"`
 }
 
 // Spec is everything Add needs, as plain values.
@@ -182,6 +194,23 @@ const sharedPoliciesMark = "\n  # @SHARED_POLICIES@\n"
 // policies from other repositories.
 func ofSharedPolicies(p string) bool {
 	return p == "static/scripts/policy-versions.sh" || strings.HasPrefix(p, "static/actions/policy-versions/")
+}
+
+// ofAudit reports whether a static file, by its path, is only for a project whose audit reports go somewhere.
+func ofAudit(p string) bool {
+	return p == "static/scripts/audit.sh" || p == "static/scripts/audit-report.sh"
+}
+
+// auditSteps are the steps of an action that are only for such a project, between two marks.
+var auditSteps = regexp.MustCompile(`(?s)    # @AUDIT@\n(.*?)    # @END_AUDIT@\n`)
+
+// actionFile is a composite action, with the steps for the audit report if there are to be any.
+func actionFile(content []byte, audit bool) []byte {
+	steps := ""
+	if audit {
+		steps = "$1"
+	}
+	return []byte(terraformPlaceholders.Replace(auditSteps.ReplaceAllString(string(content), steps)))
 }
 
 // securityFile is rdk-security.yml, with the job for shared policies if there are any.
@@ -278,11 +307,12 @@ func Add(set *repofs.FileSet, spec Spec) error {
 	if err := set.JSON(repofs.Managed(path.Join(Dir, "checks.json")), checksDocument{Checks: checks, OpenAPI: spec.OpenAPI, TypeScript: spec.TypeScript, BrowserTests: browserTests}); err != nil {
 		return err
 	}
+	audit := slices.ContainsFunc(spec.Environments, func(e Environment) bool { return e.Audit != nil })
 	return fs.WalkDir(static, "static", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		if ofSharedPolicies(p) && len(spec.PolicySources) == 0 {
+		if ofSharedPolicies(p) && len(spec.PolicySources) == 0 || ofAudit(p) && !audit {
 			return nil
 		}
 		rel := strings.TrimPrefix(p, "static/")
@@ -293,8 +323,7 @@ func Add(set *repofs.FileSet, spec Spec) error {
 		target := repofs.Managed(path.Join(Dir, strings.TrimPrefix(rel, "scripts/")))
 		switch {
 		case strings.HasPrefix(rel, "actions/"):
-			content = []byte(terraformPlaceholders.Replace(string(content)))
-			return set.Bytes(target, content)
+			return set.Bytes(target, actionFile(content, audit))
 		case strings.HasSuffix(rel, ".sh") && !strings.HasSuffix(rel, "lib.sh"):
 			return set.Executable(target, content)
 		default: // sourced or read, not run
@@ -362,6 +391,8 @@ type environmentJSON struct {
 	VersionsKept int `json:"versions_kept,omitempty"`
 	// Rollout too.
 	Rollout *Rollout `json:"rollout,omitempty"`
+	// Audit is left out where no report goes anywhere.
+	Audit *Audit `json:"audit,omitempty"`
 	// MissingReviewers and DifferentReviewers are only for production.
 	MissingReviewers   string `json:"missing_reviewers,omitempty"`
 	DifferentReviewers string `json:"different_reviewers,omitempty"`
@@ -389,7 +420,7 @@ func environmentsDoc(spec Spec) (document, error) {
 			Stack: e.Stack, RolesTemplateSHA256: e.RolesTemplateSHA256, RolesBaseSHA256: e.RolesBaseSHA256, RolesVersion: e.RolesVersion,
 			PlanRole: e.PlanRole, ApplyRole: e.ApplyRole, RolePath: e.RolePath, RoleBoundary: e.Boundary, ParameterPath: e.ParameterPath,
 			PublishedPath: e.PublishedPath, ProjectPublishedPath: e.ProjectPublishedPath, VersionsKept: e.VersionsKept, Rollout: e.Rollout,
-			MissingReviewers: e.MissingReviewers, DifferentReviewers: e.DifferentReviewers,
+			MissingReviewers: e.MissingReviewers, DifferentReviewers: e.DifferentReviewers, Audit: e.Audit,
 		})
 	}
 	return doc, nil

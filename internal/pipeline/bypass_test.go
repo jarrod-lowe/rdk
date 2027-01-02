@@ -1,8 +1,11 @@
 package pipeline
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -134,5 +137,46 @@ func TestTheSummaryListsTheTestsThatFailed(t *testing.T) {
 	}
 	if got, want := s.file(filepath.Join(s.tmp, "summary")), "- the tests smoke found something wrong in dev\\: Test\\_B\\<x\\>\\. The log above says what\n"; got != want {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// The whole way, with the real rdk: the check job's report has the bypass, the job before a deployment sends it, and the
+// receiver can still refuse.
+func TestTheAuditSystemSeesTheBypass(t *testing.T) {
+	t.Parallel()
+	r := newReceiver(t)
+	s := auditSandbox(t, r)
+	if err := os.MkdirAll(filepath.Join(s.bin, "gopath", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "build", "-o", filepath.Join(s.bin, "gopath", "bin", "rdk"), "github.com/jarrod-lowe/rdk").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	s.fake("go", "#!/bin/sh\necho "+s.bin+"/gopath\n")
+	if err := os.RemoveAll(filepath.Join(s.repo, "rdk")); err != nil {
+		t.Fatal(err)
+	}
+	s.write("rdk/config.yaml", "kind: config\nname: demo\n")
+	s.write("rdk/prod.yaml", "kind: environment\nname: prod\ndescription: Production\ntype: prod\naccount: work\n")
+	s.write("rdk-managed/manifest.json", `{"rdk_version": "v1.2.3"}`)
+	s.set("GITHUB_ACTIONS=true", byHand, onMain, "RDK_BYPASS=true", "RDK_BYPASS_REASON=prod is \"down\"\n$(touch no)", "GITHUB_ACTOR=jo", "GITHUB_SERVER_URL=https://github.com", "GITHUB_REPOSITORY=Acme-Org/acme")
+	if code, out := s.run("audit-report.sh"); code != 0 || !strings.Contains(out, "made the audit report") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	_, made, _ := strings.Cut(strings.TrimSpace(s.file(filepath.Join(s.tmp, "output"))), "report=")
+	s.write(".rdk/audit/report.json", s.file(made))
+	code, out := s.asked(r, []answer{taken}, []answer{decision(403, `{"level": "error", "text": "no bypass on a Friday"}`)}, "prod", "before_deployment")
+	if code == 0 || !strings.Contains(out, "refuses the deployment to prod, so it stops here") {
+		t.Errorf("%d\n%s", code, out)
+	}
+	var sent struct {
+		Bypasses []map[string]any `json:"bypasses"`
+	}
+	if err := json.Unmarshal([]byte(r.requests[0].body), &sent); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"type": "rollout-bypassed", "started_by": "jo", "run": "https://github.com/Acme-Org/acme/actions/runs/77", "reason": `prod is "down" $(touch no)`}
+	if len(sent.Bypasses) != 1 || !reflect.DeepEqual(sent.Bypasses[0], want) {
+		t.Errorf("sent %v", sent.Bypasses)
 	}
 }

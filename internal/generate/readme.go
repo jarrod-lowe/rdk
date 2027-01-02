@@ -733,6 +733,20 @@ func entryText(s settings.Source) string {
 	return out
 }
 
+// sourceText is who gives a value.
+func sourceText(s settings.Source) string {
+	file := codeSpan(s.Path("rdk"))
+	switch {
+	case s.Entry != "":
+		return entryText(s)
+	case s.Key != "":
+		return "a default, from " + file
+	case s.File != "":
+		return "from " + file
+	}
+	return "rdk's default"
+}
+
 // policyText is one setting in each environment, with its source once if all have the
 // same one.
 func policyText(s settings.Setting, envs []naming.Environment) string {
@@ -744,17 +758,7 @@ func policyText(s settings.Setting, envs []naming.Environment) string {
 			continue
 		}
 		values = append(values, fmt.Sprintf("%s in %s", schema.ValueText(v.Value), codeSpan(e.Name)))
-		file := codeSpan(v.Source.Path("rdk"))
-		source := "rdk's default"
-		switch {
-		case v.Source.Entry != "":
-			source = entryText(v.Source)
-		case v.Source.Key != "":
-			source = "a default, from " + file
-		case v.Source.File != "":
-			source = "from " + file
-		}
-		sources = append(sources, source)
+		sources = append(sources, sourceText(v.Source))
 	}
 	if slices.ContainsFunc(sources, func(source string) bool { return source != sources[0] }) {
 		for i := range values {

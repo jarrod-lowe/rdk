@@ -24,6 +24,22 @@ runs:
         RDK_ENVIRONMENT_NAME: ${{ inputs.environment }}
         GH_TOKEN: ${{ github.token }}
       run: '"$RDK_PIPELINE/check-reviewers.sh" "$RDK_ENVIRONMENT_NAME" apply'
+    # @AUDIT@
+    # Before any credentials are taken too, so a refusal changes nothing. Without the report, audit.sh says so.
+    - continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: rdk-audit
+        path: .rdk/audit
+    - id: audit
+      name: Ask the audit system
+      shell: bash
+      env:
+        RDK_PIPELINE: ${{ github.action_path }}/../..
+        RDK_ENVIRONMENT_NAME: ${{ inputs.environment }}
+        GH_TOKEN: ${{ github.token }}
+      run: '"$RDK_PIPELINE/audit.sh" "$RDK_ENVIRONMENT_NAME" before_deployment'
+    # @END_AUDIT@
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: rdk-build
@@ -100,3 +116,18 @@ runs:
       env:
         RDK_PIPELINE: ${{ github.action_path }}/../..
       run: '"$RDK_PIPELINE/run-hook.sh" post-apply'
+    # @AUDIT@
+    # Only if it was asked before, and the deployment was let through: else nothing began, and there is no end.
+    - if: always() && steps.audit.outcome == 'success'
+      continue-on-error: true
+      name: Tell the audit system how it went
+      shell: bash
+      env:
+        RDK_PIPELINE: ${{ github.action_path }}/../..
+        RDK_ENVIRONMENT_NAME: ${{ inputs.environment }}
+        GH_TOKEN: ${{ github.token }}
+        RDK_APPLY: ${{ steps.apply.outcome }}
+        RDK_ACTION: ${{ github.action_status }}
+        RDK_JOB: ${{ job.status }}
+      run: '"$RDK_PIPELINE/audit.sh" "$RDK_ENVIRONMENT_NAME" after_deployment'
+    # @END_AUDIT@

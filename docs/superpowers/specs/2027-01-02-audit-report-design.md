@@ -1,6 +1,6 @@
 # Audit report
 
-**Status:** approved on 2 January 2027 (DD-88). It comes from B48 in the backlog, and is being built in two parts.
+**Status:** approved on 2 January 2027 (DD-88). It comes from B48 in the backlog. Both parts are built, and the live test passed.
 
 Each project sends a full report about itself to an address that a policy names, and that address can refuse a deployment before anything changes. rdk sends everything that it knows about the project, and the receiver decides what matters.
 
@@ -38,6 +38,7 @@ Every request has the full set of data. Only the `moment`, and the result at the
 
 - Pull requests from forks and from Dependabot can't ask, as they have no plan job. They are asked about when they deploy.
 - The last report says how the apply went. Tests after the deployment run in later jobs, so their results are not in it.
+- A run that somebody started by hand sends the same reports (DD-86). Its token has the `event_name` `workflow_dispatch`, and if it bypasses the rollout, `bypasses` says so.
 - A run that GitHub kills sends no last report. The receiver sees a start without an end.
 
 ## What is in it
@@ -60,7 +61,7 @@ It is one JSON document, with a version number for its format:
     "commit_url": "https://github.com/acme/shop/tree/…",
     "pull_request": null
   },
-  "deployment": { "rdk_version": "v0.6.0", "approved_by": ["some-login"] },
+  "deployment": { "rdk_version": "v0.6.0", "approved_by": ["some-login"], "result": "succeeded" },
   "definitions": [
     { "name": "worker", "kind": "lambda", "file": "rdk/worker.yaml",
       "as_written": {},
@@ -83,6 +84,8 @@ It is one JSON document, with a version number for its format:
 ```
 
 **`source` points at the exact code,** so that the receiver can fetch and read it. On a pull request, `commit` is GitHub's trial merge, which is what the pipeline checks, and `pull_request` has the number, the address and the branch's own last commit. For a private repository the receiver needs its own right to read, as rdk sends no login for it.
+
+**`deployment`** has `approved_by` for production only, and `result` only in the report after a deployment: `succeeded`, `failed` or `cancelled`.
 
 | Part | What it has |
 | --- | --- |
@@ -152,6 +155,7 @@ GET /rdk/results/8f2c         after 60 more seconds
 2. **rdk asks that address for the result,** until there is one or the time is up. `202` means still deciding, `200` is go, and `403` is stop.
 
 `Location` and `Retry-After` are standard HTTP headers. `Retry-After` says how many seconds to wait before asking, and the receiver can change it each time. Without it, rdk asks after 2 seconds, then 5, then 10, then every 20.
+The header's other form, a date, counts as none. If it is longer than what is left of the time, rdk gives up at once.
 
 **`Location` has to be on the same host as the address in the policy.** rdk sends GitHub's token with every request, and it mustn't go to anyone else. The path can be anything.
 
@@ -227,7 +231,7 @@ Anything but the answers above is an error. The pipeline says what probably went
 - **It gives a result only to the repository that submitted the report.** The requests for the result have the token too, so it can check that.
 - **It knows who is asking from GitHub's signed token,** sent in the `Authorization` header and made for this address only. It must check the signature, the issuer and the audience, and take the repository from the token and not from the report.
 - **Only reports of deployments are a record.** A pull request can change its own pipeline, and so what it sends. Its report is only a question.
-- **Rules that no project may break live here.** So [B1](../../backlog.md#b1-requiring-account-local-buckets-by-policy) and DD-7's mandates need nothing more in rdk, and B1 leaves the backlog.
+- **Rules that no project may break live here.** So account-local buckets by policy (B1, which has left the backlog) and DD-7's mandates need nothing more in rdk.
 - **It keeps the reports, and notices when one is missing.** Whoever can merge can also take out the policy, and rdk can't prevent that.
 - **Messages are public in a public repository,** as they show in the pipeline's log.
 
@@ -257,9 +261,25 @@ Two pull requests:
 
 ## Testing
 
-Tests cover each bypass, each answer, and the policy's order. Nothing has been tried against a real address yet.
+Tests cover each bypass, each answer, and the policy's order.
 
-The second pull request needs a live test on GitHub, as only GitHub can sign the token. A small receiver in the Sandbox account would allow, refuse and stay silent in turn. It also shows whether AWS's API Gateway accepts GitHub's token. AWS says that it takes [RSA-signed tokens with a matching issuer and audience](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html), and [requests of up to 10 MB](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html). I will ask for approval with a price before that test.
+Only GitHub can sign the token, so the second pull request had a live test there. Beforehand, AWS's documents said that API Gateway takes [RSA-signed tokens with a matching issuer and audience](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html), and [requests of up to 10 MB](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html).
+
+### The live test
+
+It ran on 2 January 2027, with a development environment in a private repository, a production one in a public repository, and a receiver that was a small Lambda function behind an API Gateway JWT authorizer. The
+authorizer took GitHub's address as the issuer and the receiver's own address as the audience, and needed nothing more.
+
+| What was tried | What happened |
+|---|---|
+| A pull request that the receiver allows | The real token was accepted (without one the answer is `401`), and the plan was shown |
+| Its deployment | Asked first, then deployed, then reported as `succeeded` |
+| A pull request that it refuses | The plan stayed, the job failed, and the receiver's message was on the definition's file |
+| A deployment that it refuses | Stopped before AWS credentials: nothing changed, and there was no report afterwards |
+| A deployment whose `post-apply` hook fails | Reported as `failed` |
+| A deployment to production, which a person approves on GitHub | Asked after the approval, and the report names that person in `approved_by`. Then deployed, and reported as `succeeded` |
+
+**Not tried on GitHub:** a receiver that gives no answer. Local tests have that, for `stop` and for `continue`.
 
 ## Three choices
 

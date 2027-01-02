@@ -1,0 +1,9 @@
+kind: policy/audit
+name: audit
+description: Where our audit reports go
+places:
+  compliance:
+    address: { default: "https://audit.example.com/rdk" }
+defaults:
+  place: { default: compliance }
+wait_seconds: { default: 300 }
