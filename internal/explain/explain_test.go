@@ -656,6 +656,9 @@ its result is internal`},
 what it logs is internal, lowered from protected: Only sizes are logged
 
 its traces are internal, lowered from protected: Only times`},
+		"the key of its log": {"api", map[string]string{"api.yaml": function + "connections: { $logs: [ { encryption_key: ours } ] }\n", "ours.yaml": "kind: encryption-key\nname: ours\ndescription: d\n", "dev.yaml": dev}, `
+
+its log is encrypted with ours`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, _, err := resource(t, tt.ask, "", tt.files)
@@ -851,6 +854,26 @@ nothing here uses it, as the project has no data classifications`},
 				t.Errorf("got\n%s\nwant at the end%s", got.Text.Summary, tt.want)
 			}
 		})
+	}
+}
+
+// A policy/schemas is explained as the other policies with findings are, and a shared one by the name of what brings it.
+func TestThePoliciesForSchemasAreExplained(t *testing.T) {
+	const (
+		levels = "kind: policy/schemas\nname: our-schemas\ndescription: d\n"
+		jobs   = "kind: queue\nname: jobs\ndescription: d\n"
+	)
+	got, _, err := resource(t, "our-schemas", "", map[string]string{"dev.yaml": dev, "jobs.yaml": jobs,
+		"our-schemas.yaml": levels + "findings: { no_schema: error }\nfindings_by_kind: { stepfunction: { no_schema: warning } }\nexceptions: [{ resource: jobs, finding: no_schema, level: ignore, reason: It is replaced next month }]\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "no_schema is error for the whole project\nno_schema is warning for the kind stepfunction\nno_schema is ignore for jobs: It is replaced next month"; got.Text.Summary != want || len(got.Records) != 3 {
+		t.Errorf("got\n%s\nwant\n%s", got.Text.Summary, want)
+	}
+	// With a mistake in it nothing is certain.
+	if _, _, err := resource(t, "jobs", "", map[string]string{"dev.yaml": dev, "jobs.yaml": jobs, "our-schemas.yaml": levels + "findings_by_kind: { cdn: { no_schema: error } }\n"}); err == nil {
+		t.Error("a mistake is explained")
 	}
 }
 

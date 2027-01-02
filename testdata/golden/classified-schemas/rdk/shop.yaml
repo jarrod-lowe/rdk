@@ -1,0 +1,8 @@
+kind: queue
+name: shop
+description: What the warehouse has to know
+data_classification: protected
+connections:
+  events: [{ events: [order-placed] }]
+  warehouse:
+    - schemas: [order-placed, customer-moved]

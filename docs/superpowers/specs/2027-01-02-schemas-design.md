@@ -178,7 +178,7 @@ order, err := schemas.NewOrderToReview(schemas.OrderToReview{OrderId: id})
 
 ### In an API's document
 
-`$ref: ../schemas/address.yaml` works in an OpenAPI document. An API and a queue can then share a schema. When rdk publishes the document, it copies the schema in, so readers still get one complete file. DD-89 has how.
+`$ref: ../schemas/address.yaml` works in an OpenAPI document. An API and a queue can then share a schema. When rdk publishes the document, it copies the schema in, so readers still get one complete file. DD-89 has how. It leaves out `x-rdk-data-classification`, as it does for a call.
 
 ## Go types
 
@@ -268,6 +268,8 @@ Go has tags only for fields, and none for a struct. A field called `_` takes its
 - **It works in an API's document too,** for requests and answers, with the same tags.
 - **The connection still states its own classification.** rdk doesn't work it out from the schema.
 - **A schema that isn't an object has no struct,** such as a list. Its classification is then only in the type's comment, and in the tag of each field that uses it.
+- **Code names the fields when it makes such a struct.** `schemas.Contact{id, address}` doesn't compile in another package because of the field `_`. `go vet` refuses that form in any case.
+- **Some places can't state one:** one choice of a `oneOf` or an `anyOf`, as Go has one field for all of them. In an `allOf`, each part's holds for its own fields.
 
 ## A full example
 
@@ -429,7 +431,7 @@ findings_by_kind:
   stepfunction: { no_schema: warning }
 ```
 
-The finding is for each connection and place under "Naming a schema" that names none. So it also finds a sender without one, where the queue's function has one. A type of AWS's, such as an S3 event, doesn't count. The policy can be shared between repositories, like the others.
+The finding is for each connection and place under "Naming a schema" that names none. So it also finds a sender without one, where the queue's function has one. A type of AWS's, such as an S3 event, doesn't count. The policy can be shared between repositories, like the others. It can have `exceptions`, each for one definition and with a reason, as a `policy/data-classification` can. What a step sends to a queue or a bus isn't found, as it can't name a schema.
 
 ## Schemas of another repository
 

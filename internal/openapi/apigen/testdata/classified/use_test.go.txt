@@ -1,0 +1,94 @@
+package shop
+
+import (
+	"bytes"
+	"encoding/json"
+	"reflect"
+	"testing"
+
+	"example.com/m/rdk-managed/api/shop"
+	"example.com/m/rdk-managed/schemas"
+)
+
+// tags is the classification of each field, by its name in Go. The one called _ is for the whole.
+func tags(v any) map[string]string {
+	out := map[string]string{}
+	typ := reflect.TypeOf(v)
+	for i := range typ.NumField() {
+		if class, has := typ.Field(i).Tag.Lookup("data_classification"); has {
+			out[typ.Field(i).Name] = class
+		}
+	}
+	return out
+}
+
+func TestCodeCanReadTheClassifications(t *testing.T) {
+	for _, tc := range []struct {
+		of   any
+		want map[string]string
+	}{
+		{schemas.Address{}, map[string]string{"_": "protected", "Country": "protected", "City": "protected"}},
+		{schemas.More{}, map[string]string{"List": "internal", "Gone": "internal", "ByName": "protected", "Lower": "protected", "All": ""}},
+		{schemas.MoreInner{}, map[string]string{"Secret": "protected"}},
+		{schemas.MoreAll{}, map[string]string{"Country": "protected", "City": "protected"}},
+		{api.PlaceOrderRequest{}, map[string]string{"Id": "internal", "Body": "protected"}},
+		{api.PlaceOrder200{}, map[string]string{"XNumber": "internal", "Body": "protected"}},
+		{api.Done{}, map[string]string{"_": "protected", "To": "protected", "Number": "internal", "Gone": "protected"}},
+	} {
+		delete(tc.want, "All") // it has none, as its parts do not say one for the whole
+		if got := tags(tc.of); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%T: %v, want %v", tc.of, got, tc.want)
+		}
+	}
+}
+
+func order() schemas.OrderPlaced {
+	return schemas.OrderPlaced{OrderId: "o-1", Total: schemas.OrderPlacedTotal{Now: 250},
+		Delivery: &schemas.OrderPlacedDelivery{Address: schemas.Address{Country: "NZ", City: new("Nelson")}},
+		Items:    []schemas.OrderPlacedItemsItem{{Sku: "a"}}}
+}
+
+func TestTheyAreNotInTheData(t *testing.T) {
+	placed, err := schemas.NewOrderPlaced(order())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(placed)
+	const want = `{"type":"order-placed","orderId":"o-1","total":{"now":250},"delivery":{"method":"courier","address":{"country":"NZ","city":"Nelson"}},"items":[{"sku":"a"}]}`
+	if err != nil || string(text) != want {
+		t.Errorf("%s %v, want %s", text, err, want)
+	}
+	strict := json.NewDecoder(bytes.NewReader(text))
+	strict.DisallowUnknownFields()
+	var back schemas.OrderPlaced
+	if err := strict.Decode(&back); err != nil || !reflect.DeepEqual(back, placed) {
+		t.Errorf("%+v %v, want %+v", back, err, placed)
+	}
+	if err := json.Unmarshal([]byte(`{"_":{"a":1},"country":"NZ"}`), new(schemas.Address)); err != nil {
+		t.Error(err)
+	}
+	more := schemas.More{Gone: schemas.Null[string]()}
+	if text, err := json.Marshal(more); err != nil || string(text) != `{"list":null,"plain":"","gone":null}` {
+		t.Errorf("%s %v", text, err)
+	}
+}
+
+func TestStructsCanStillBeCompared(t *testing.T) {
+	city := new("Nelson")
+	a, b := schemas.Address{Country: "NZ", City: city}, schemas.Address{Country: "NZ", City: city}
+	if a != b || a == (schemas.Address{Country: "AU", City: city}) {
+		t.Error("== does not compare the fields")
+	}
+	if got := map[schemas.Address]int{a: 1}[b]; got != 1 {
+		t.Error("one cannot be the key of a map")
+	}
+	if !reflect.DeepEqual(order(), order()) {
+		t.Error("two that are the same are not")
+	}
+	if reflect.TypeOf(a).Size() != reflect.TypeOf(struct {
+		Country string
+		City    *string
+	}{}).Size() {
+		t.Error("the classification uses memory")
+	}
+}

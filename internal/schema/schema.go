@@ -423,6 +423,13 @@ func EncryptionKeyField(what, switching string) Field {
 		Example:     "mail-key"}
 }
 
+// LogKeyField is that field of $logs, for the log of a definition (DD-90).
+func LogKeyField() Field {
+	return Field{Name: EncryptionKey, Type: IdentifierType, Link: LinkNoData,
+		Description: "The encryption-key that encrypts the log. Without it, the key is one of AWS's. New lines use the key, and those that are there keep the one that they have. Whoever reads the log needs the use of each.",
+		Example:     "notes-key"}
+}
+
 // OldEncryptionKeys is the name of the field with which a store names the keys that it used before, and that some of what it
 // holds may still need.
 const OldEncryptionKeys = "old_encryption_keys"

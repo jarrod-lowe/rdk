@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B62**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B63**.
 
 ## B2: ISO-partition regions
 
@@ -851,7 +851,7 @@ is said to carry none.
 
 **What it waits for.** The classification itself (R32), as there is nothing to compare with before. It may also depend on [shared schemas](#b50-schemas-in-one-place-what-is-left): if each field
 has a class, a check has to find only what is not in the schema, or is in the wrong field. Without them it can only guess from what a text looks like.
-Schemas exist (DD-89). Classified fields are part 4 of B50, and this can build on those and on [the check of a message's form](#b58-check-messages-against-their-schemas).
+Schemas exist, and their fields can have a classification (DD-89). This can build on that, as the Go types have it in their tags, and on [the check of a message's form](#b58-check-messages-against-their-schemas).
 
 **What it touches.** The code that rdk makes for functions, which sees each request, answer and message already, and the relay that sends a table's events. Raw Terraform and
 calls that a function makes by itself go past both, unless rdk supplies the client for them.
@@ -870,16 +870,15 @@ It is there to find accidents. It is no guarantee against somebody who wants to 
 
 ## B50: Schemas in one place: what is left
 
-Parts 1 to 3 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, using them in an API's document, and sending to queues. Left, in this order. Parts 4 and 5 are each a pull request of their own:
+Parts 1 to 4 of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, using them in an API's document, sending to queues, classifying a schema and its fields, and `policy/schemas`. Left, in this order:
 
-- **Part 4: `policy/schemas`, and classifying a schema and its fields** (`x-rdk-data-classification`), with the tags in Go. Until then `rdk apply` refuses that keyword. The policy finds a connection that names no schema, also where only the other side does.
-- **Part 5: `external-schemas`,** for those of another repository, through `rdk fetch`.
+- **Part 5: `external-schemas`,** for those of another repository, through `rdk fetch`. It is a pull request of its own.
 
 Not in any part: comparing a schema with its last version, typing the input of a whole job of a step function, and whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these.
 
 ## B51: Encryption keys: what is left
 
-`kind: encryption-key` (DD-84) makes a key, and buckets, tables, queues and event buses can use it. The [design](superpowers/specs/2027-01-01-encryption-keys-design.md) has both parts. Not done:
+`kind: encryption-key` (DD-84) makes a key, and buckets, tables, queues, event buses and [logs](#b52-settings-for-logs-and-traces-what-is-left) can use it. The [design](superpowers/specs/2027-01-01-encryption-keys-design.md) has both parts. Not done:
 
 - **Part 2:** secrets, vector buckets, user pools and step functions. Until then, they give the finding `encryption_too_weak` for data that needs `own-key`.
   - A **vector bucket** takes a key only when it is made, and S3 Vectors itself needs the use of it.
@@ -892,15 +891,9 @@ Not in any part: comparing a schema with its last version, typing the input of a
 ## B52: Settings for logs and traces, what is left
 
 **What is there.** [DD-90](design-decisions.md#dd-90--logs-and-traces-are-connections-with-policies): `$logs` and `$traces` are connections, with a classification of their own if somebody says so. `policy/logs` and
-`policy/traces` say how long logs are kept, from which level up, and whether traces are recorded. A classification can limit how long traces are kept. The design of both parts is in
+`policy/traces` say how long logs are kept, from which level up, and whether traces are recorded. A classification can limit how long traces are kept. A log can have an
+[encryption key](#b51-encryption-keys-what-is-left) of the project's own, and `encryption: own-key` counts for logs and traces. The design is in
 [its spec](superpowers/specs/2027-01-02-logs-and-traces-design.md).
-
-**What is left, and designed:** a key of the project's own for logs ([B51](#b51-encryption-keys-what-is-left) has the other stores).
-
-- `encryption_key` on `$logs` names an encryption key. Until then it is refused there as an unknown field.
-- `encryption: own-key` counts for logs and traces too, as `encryption_too_weak`. X-Ray takes such a key only for a whole account and Region, so a trace of that data is always a finding.
-- A key's `allowed_data_classifications` holds for the classification of the logs, and every key lets CloudWatch Logs in for the project's log groups.
-- Its live test has to show that a log group gets a key, changes to another and loses it again, with its old lines readable, and whether the function's role needs the use of the key.
 
 **What is left, and not designed:**
 
@@ -985,3 +978,18 @@ project's bus. This is the inverse: another rdk project, or something without rd
 - **Data classifications (DD-78).** What comes in needs one, as what goes out does.
 
 It is close to "functions that send their own events", in B45.
+
+## B62: Paths that AWS answers itself
+
+**Why.** API Gateway answers `GET /ping` by itself, with status 200 and the text "Healthy Connection". So the function is never called, and the API's access log has no line for it. rdk accepts such a call in an OpenAPI document,
+and the test that it writes for the call passes. This was measured on an HTTP API on 2 January 2027. `/sping` may be the same, and was not tried.
+
+**What it does.** rdk could refuse these paths with `api-path-reserved`, as it refuses `GET /openapi.json` (DD-48), and say that AWS answers them.
+
+**What it touches.** The check in `internal/openapi/calls.go`, the entry in [errors.md](errors.md), and what the README says of the paths that an API can't have.
+
+**Open questions.**
+
+- Which paths and methods AWS answers itself, and whether that holds behind a domain name of the project's own and through a CDN.
+- What a call that takes any method there, or the rest of a path such as `/{rest+}`, has to say. It gets every other request, and never this one.
+- Whether an API that has such a call already is refused, or warned first. Its function never gets that call, but the rest of the API works and can be deployed.

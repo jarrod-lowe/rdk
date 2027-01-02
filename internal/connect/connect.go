@@ -57,6 +57,8 @@ type Record struct {
 	Policy string
 	// Class is the classification that it says they have, or empty for its own.
 	Class string
+	// Key is the encryption-key that it names, or empty for one of AWS's.
+	Key string
 }
 
 func recordsOf(d parse.Definition, k kind.Kind) []Record {
@@ -71,7 +73,7 @@ func recordsOf(d parse.Definition, k kind.Kind) []Record {
 		}
 		record := Record{To: to}
 		if r != nil {
-			record.Policy = r.Policy
+			record.Policy, record.Key = r.Policy, r.Key
 			if r.Stated != nil {
 				record.Class = r.Stated.Class
 			}
@@ -360,19 +362,28 @@ func connected(n *Node, target string) bool {
 	return n != nil && slices.ContainsFunc(n.Out, func(l Link) bool { return l.Target == target })
 }
 
+// referencesOf is each value that d takes by reference: those of its kind, and the key of its log (DD-90).
+func referencesOf(d parse.Definition, lookup func(string) (kind.Kind, bool)) []offer.Reference {
+	var out []offer.Reference
+	k, _ := lookup(d.Kind)
+	if r, ok := k.(kind.Referrer); ok {
+		out = r.References(d.Attrs)
+	}
+	if ref, ok := d.Logs.KeyReference(); ok {
+		out = append(out, ref)
+	}
+	return out
+}
+
 // resolveReferences checks each value that d takes by reference: the resource
 // exists, is not d, and publishes the output. A cycle is not looked for: two
 // modules may use each other's outputs, since Terraform orders single resources,
 // and only Terraform can tell that from a real cycle.
 func resolveReferences(d parse.Definition, byName map[string]parse.Definition, names []string, lookup func(string) (kind.Kind, bool)) ([]Use, []diag.Diagnostic) {
-	k, _ := lookup(d.Kind)
-	r, ok := k.(kind.Referrer)
-	if !ok {
-		return nil, nil
-	}
+	refs := referencesOf(d, lookup)
 	var uses []Use
 	var ds []diag.Diagnostic
-	for _, ref := range r.References(d.Attrs) {
+	for _, ref := range refs {
 		bad := func(code, summary, hint string) {
 			ds = append(ds, diag.Diagnostic{Code: code, File: d.File, Field: ref.Field, Summary: summary, Hint: hint})
 		}

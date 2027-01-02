@@ -226,7 +226,7 @@ func tfDoc(defs []parse.Definition, graph connect.Graph, given settings.Table, c
 		if err != nil {
 			return tfRoot{}, fmt.Errorf("%s: mapping module inputs: %w", d.File, err)
 		}
-		inputs = withLogClass(d, withSettings(d, inputs, given.Of(d.Name)), classes)
+		inputs = withLog(d, withSettings(d, inputs, given.Of(d.Name)), classes)
 		if len(sharedbus.Of(d)) > 0 {
 			node, _ := graph.Node(d.Name)
 			if err := publish(published, d, node); err != nil {
@@ -454,11 +454,21 @@ func withSettings(d parse.Definition, base map[string]any, given []settings.Sett
 	return out
 }
 
-// withLogClass tells the module of d which data its log has, if that is not what d is prepared for (DD-90). inputs are
-// those of withSettings.
-func withLogClass(d parse.Definition, inputs map[string]any, classes classification.Table) map[string]any {
+// withLog tells the module of d which data its log has, if that is not what d is prepared for, and which key of the project's
+// own it has, if any (DD-90). inputs are those of withSettings.
+func withLog(d parse.Definition, inputs map[string]any, classes classification.Table) map[string]any {
 	class := classes.LogsOf(d.Name)
-	if d.Logs == nil || class == classes.Of(d.Name) {
+	if d.Logs == nil {
+		return inputs
+	}
+	more := map[string]any{}
+	if class != classes.Of(d.Name) {
+		more[schema.InputRecordClass] = class
+	}
+	if d.Logs.Key != "" {
+		more[schema.InputRecordKey] = encryptionkey.LogARN(d.Logs.Key)
+	}
+	if len(more) == 0 {
 		return inputs
 	}
 	out := maps.Clone(inputs)
@@ -466,7 +476,7 @@ func withLogClass(d parse.Definition, inputs map[string]any, classes classificat
 	if logs = maps.Clone(logs); logs == nil {
 		logs = map[string]any{}
 	}
-	logs[schema.InputRecordClass] = class
+	maps.Copy(logs, more)
 	out[schema.InputLogs] = logs
 	return out
 }

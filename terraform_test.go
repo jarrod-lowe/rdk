@@ -131,21 +131,23 @@ func providerMirror(t *testing.T, tf string) string {
 }
 
 // slowTests are the parts in which CI runs the slowest of these tests: some 25 seconds or
-// more. The others, and any new one, are spread over the parts in otherTests by their names.
+// more. The others, and any new one, are spread over the parts in otherTests by their names, and so
+// are slow ones that this already puts in a good part.
 //
 // Most of a queue's test is the provider's waits for SQS, which take minutes and no CPU. So it is
 // in the part that has the slow tests of other packages. Go runs four tests of a package at once
 // in CI, and starts them in no order: with its two halves and two more, none of them waits.
 var slowTests = map[int][]string{
-	1: {"TestGoldenProjectsPassTheirChecks", "TestACDNWithoutItsFreePlanStaysClosed", "TestACDNThatFailedIsDeletedByAPerson", "TestADashboardThroughItsProjectsChanges", "TestASecretThroughItsChanges", "TestANameAndThePlanOfACDNChangeTogether", "TestAFunctionGetsItsVariablesInOneApply"},
-	2: {"TestTerraformValidate", "TestANewNameForAUserPoolStopsInThePipeline", "TestALoginNameComesAndGoes", "TestANameForAnAPIComesAndGoes", "TestALoginNameLeavesAnotherAccountsZone"},
-	3: {"TestAStoppedQueueStaysStopped", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestAddressesFromOneProjectToAnother", "TestAPermissionCanBeReplacedByANewOneFirst", "TestAUserPoolThroughItsChanges", "TestTheLastDefinitionCanBeRemoved", "TestWebPagesComeAndGo", "TestLiveUpdatesEndToEnd", "TestScheduledTestsThroughTheirChanges", "TestANameForACDNComesAndGoes"},
+	1: {"TestGoldenProjectsPassTheirChecks", "TestAFunctionGetsItsVariablesInOneApply", "TestANameAndThePlanOfACDNChangeTogether", "TestAnAPIOfAnotherProject", "TestASecretThroughItsChanges", "TestACDNWithoutItsFreePlanStaysClosed"},
+	2: {"TestTerraformValidate", "TestALoginNameComesAndGoes"},
+	3: {"TestAStoppedQueueStaysStopped", "TestAUserPoolThroughItsChanges", "TestScheduledTestsThroughTheirChanges", "TestAddressesFromOneProjectToAnother", "TestABadSourceIsRefusedAndCanStillBeDestroyed", "TestTheLastDefinitionCanBeRemoved", "TestANameForACDNComesAndGoes"},
 	4: {"TestAQueueThroughItsChanges", "TestATableThroughItsChanges", "TestAnAddressMovesToAnotherDefinition"},
-	5: {"TestOtherGoldenProjectsPassTheirChecks"},
-	6: {"TestAValueThatMovesToAPolicyHasNothingToChange", "TestASiteAndItsLoginNameStartTogether", "TestACDNThroughItsChanges", "TestOpenCallsComeAndGo"},
+	5: {"TestOtherGoldenProjectsPassTheirChecks", "TestARefusedChangeOfWhoMayListen", "TestANewNameForAUserPoolStopsInThePipeline"},
+	6: {"TestAValueThatMovesToAPolicyHasNothingToChange", "TestACDNThroughItsChanges", "TestOpenCallsComeAndGo", "TestAScheduleThroughItsChanges", "TestTheDashboardCheckOnRealPlans"},
+	7: {"TestMoreGoldenProjectsPassTheirChecks", "TestADashboardThroughItsProjectsChanges"},
 }
 
-var otherTests = []int{1, 2, 3, 5, 6}
+var otherTests = []int{1, 2, 3, 5, 6, 7}
 
 func TestMain(m *testing.M) {
 	code := testkit.Main(m, otherTests, slowTests)

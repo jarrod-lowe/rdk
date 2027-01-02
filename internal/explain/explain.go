@@ -46,6 +46,8 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 	defs, unread := sharedpolicies.Read(store, defs)
 	classes, found := classification.Resolve(defs)
 	found = classification.Mistakes(found) // rdk apply says what has no classification, and so does the table
+	rules, wrongRules := classification.ResolveSchemaRules(defs)
+	found = append(found, wrongRules...)
 	for _, d := range defs {
 		if err := connect.Error(unread); err != nil && d.Name == name && d.Kind == externalpolicies.Name {
 			return Explanation{}, warnings, err
@@ -53,7 +55,7 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		if d.Name == name && (audits(d) || slices.ContainsFunc(d.Shared, audits)) {
 			x, err := audit(defs, dir, d, env, append(unread, found...))
 			if err == nil && slices.ContainsFunc(d.Shared, classifies) { // a source can have both
-				more := classifications(dir, d, classes)
+				more := classifications(dir, d, classes, rules)
 				x.Text.Summary += "\n\n" + more.Text.Summary
 				x.Records = append(x.Records, more.Records...)
 			}
@@ -71,7 +73,7 @@ func Resource(store repofs.Store, dir, name, env string) (Explanation, []diag.Di
 		if err := connect.Error(found); err != nil {
 			return Explanation{}, warnings, err
 		}
-		return classifications(dir, d, classes), warnings, nil
+		return classifications(dir, d, classes, rules), warnings, nil
 	}
 	d, err := find(defs, dir, name)
 	if err != nil {
@@ -244,6 +246,7 @@ func alarmTopics(dir string, resolved settings.Table, files []deployment.File, e
 
 // stated is what the definition says of the data on its connections, of its result, and of its log and its traces: the
 // classification, and the schemas. Those in a file that the definition names, as a step function's steps are, aren't read.
+// It is also the key of its log, which no policy can set.
 func stated(d parse.Definition) []string {
 	out := carries(d)
 	for _, s := range classification.Statements([]parse.Definition{d}) {
@@ -263,6 +266,9 @@ func stated(d parse.Definition) []string {
 			says += ": " + s.Reason
 		}
 		out = append(out, says)
+	}
+	if d.Logs != nil && d.Logs.Key != "" {
+		out = append(out, "its log is encrypted with "+d.Logs.Key)
 	}
 	return out
 }
@@ -305,6 +311,11 @@ var notClassified = map[string]string{
 	policy.LevelIgnore:  "it handles data and has no " + schema.DataClassification + ", which a policy accepts",
 }
 
+// classifies reports whether a policy has classifications or levels of findings.
+func classifies(d parse.Definition) bool {
+	return d.Kind == policy.DataClassification || d.Kind == policy.Schemas
+}
+
 func audits(d parse.Definition) bool { return d.Kind == policy.Audit }
 
 // audit is where the audit reports of each environment go (DD-88), and what the pipeline does with the answer. It is
@@ -332,11 +343,15 @@ func audit(defs []parse.Definition, dir string, d parse.Definition, env string, 
 	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: t.text()}, t.records()}, nil
 }
 
-func classifies(d parse.Definition) bool { return d.Kind == policy.DataClassification }
+// leveled is what the policies of one kind come to, whose findings have levels.
+type leveled interface {
+	Levels() []classification.Level
+	Replaced() []classification.Replaced
+}
 
-// classifications is what a policy/data-classification says, or the shared ones that an external-policies
+// classifications is what a policy/data-classification or a policy/schemas says, or the shared ones that an external-policies
 // brings: each classification, with the resources that have it, and each level.
-func classifications(dir string, d parse.Definition, classes classification.Table) Explanation {
+func classifications(dir string, d parse.Definition, classes classification.Table, rules classification.SchemaRules) Explanation {
 	files := map[string]bool{d.File: true}
 	for _, p := range d.Shared {
 		files[p.File] = true
@@ -418,36 +433,42 @@ func classifications(dir string, d parse.Definition, classes classification.Tabl
 		}
 		say(fmt.Sprintf("%s is %s for %s", l.Finding.Name, l.Level, about), end, l.Shared, l.File, append(attrs, more...)...)
 	}
-	for _, l := range classes.Levels() {
-		if !files[l.File] {
-			continue
-		}
-		end := ""
-		if l.Reason != "" {
-			end = ": " + l.Reason
-		}
-		var replaced [][]diag.Attr
-		for _, r := range classes.Replaced() {
-			if r.Own == l {
-				end += fmt.Sprintf(", in place of %s in %s", r.Shared.Level, r.Shared.Shared.Says(dir, r.Shared.File))
-				replaced = append(replaced, []diag.Attr{diag.Str("level", r.Shared.Level), diag.Str("source", r.Shared.File),
-					diag.Str("policy", r.Shared.Shared.Policy), diag.Str("version", r.Shared.Shared.Version)})
+	for _, of := range []leveled{classes, rules} {
+		for _, l := range of.Levels() {
+			if !files[l.File] {
+				continue
 			}
+			end := ""
+			if l.Reason != "" {
+				end = ": " + l.Reason
+			}
+			var replaced [][]diag.Attr
+			for _, r := range of.Replaced() {
+				if r.Own == l {
+					end += fmt.Sprintf(", in place of %s in %s", r.Shared.Level, r.Shared.Shared.Says(dir, r.Shared.File))
+					replaced = append(replaced, []diag.Attr{diag.Str("level", r.Shared.Level), diag.Str("source", r.Shared.File),
+						diag.Str("policy", r.Shared.Shared.Policy), diag.Str("version", r.Shared.Shared.Version)})
+				}
+			}
+			if len(replaced) > 0 {
+				level(l, end, diag.List("in_place_of", replaced))
+				continue
+			}
+			level(l, end)
 		}
-		if len(replaced) > 0 {
-			level(l, end, diag.List("in_place_of", replaced))
-			continue
-		}
-		level(l, end)
-	}
-	for _, r := range classes.Replaced() {
-		if files[r.Shared.File] {
-			own := r.Own.Shared.Path(dir, r.Own.File)
-			level(r.Shared, fmt.Sprintf(", but %s has %s, which holds", own, r.Own.Level), diag.Str("replaced_by", own))
+		for _, r := range of.Replaced() {
+			if files[r.Shared.File] {
+				own := r.Own.Shared.Path(dir, r.Own.File)
+				level(r.Shared, fmt.Sprintf(", but %s has %s, which holds", own, r.Own.Level), diag.Str("replaced_by", own))
+			}
 		}
 	}
 	if len(lines) == 0 {
-		say("nothing here uses it, as the project has no data classifications", "", settings.Shared{}, "")
+		why := "nothing here uses it, as the project has no data classifications"
+		if classes.Any() || !slices.ContainsFunc(append([]parse.Definition{d}, d.Shared...), func(d parse.Definition) bool { return d.Kind == policy.DataClassification }) {
+			why = "nothing here uses it, as the project's own policies say the same"
+		}
+		say(why, "", settings.Shared{}, "")
 	}
 	return Explanation{diag.Diagnostic{Code: diag.CodeExplained, Summary: strings.Join(lines, "\n")}, records}
 }

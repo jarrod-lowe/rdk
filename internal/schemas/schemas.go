@@ -42,7 +42,6 @@ var codes = map[openapi.Rule]string{
 	openapi.RuleExtension:   diag.CodeSchemaInvalid,
 	openapi.RuleUnsupported: diag.CodeSchemaUnsupported,
 	openapi.RuleName:        diag.CodeSchemaName,
-	openapi.RuleNotYet:      diag.CodeNotSupportedYet,
 }
 
 // Load reads the schemas of a project. Without the directory there are none. It returns warnings of the files there that are
@@ -186,6 +185,24 @@ func (s Set) Bundled(names []string) (map[string]json.RawMessage, error) {
 		return nil, errors.Join(all...)
 	}
 	return defs, err
+}
+
+// Classes is the data classifications that some schemas say they have, and what is in them, or those of every schema without
+// names.
+func (s Set) Classes(names ...string) openapi.Classes {
+	if len(names) == 0 {
+		names = s.Names()
+	}
+	var of []*openapi.Schema
+	for _, name := range names {
+		if s.Has(name) {
+			of = append(of, s.doc.Schemas[name])
+		}
+	}
+	if len(of) == 0 {
+		return nil
+	}
+	return s.doc.ClassesIn(of...)
 }
 
 // CanBeNull reports whether null fits the schema as a whole.

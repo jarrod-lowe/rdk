@@ -146,8 +146,13 @@ func (b *builder) record(d parse.Definition, r connect.Record) Connection {
 	if said != nil {
 		states = said.Stated
 	}
-	if r.Policy != "" {
-		out.Settings = map[string]any{field: r.Policy}
+	for name, value := range map[string]string{field: r.Policy, schema.EncryptionKey: r.Key} {
+		if value != "" {
+			if out.Settings == nil {
+				out.Settings = map[string]any{}
+			}
+			out.Settings[name] = value
+		}
 	}
 	if out.Classification = b.classes(d.Name, "", states); out.Classification != nil {
 		// What is recorded has the definition's own classification, unless it says another.

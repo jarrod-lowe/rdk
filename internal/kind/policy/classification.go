@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -108,7 +109,7 @@ const (
 	TLSTooOld         = "tls_too_old"
 	LogsKeptTooLong   = "logs_kept_too_long"
 	TracesKeptTooLong = "traces_kept_too_long"
-	// EncryptionTooWeak is about what a definition stores, and not about its logs.
+	// EncryptionTooWeak is about what a definition stores, and about its log and its traces (DD-90).
 	EncryptionTooWeak = "encryption_too_weak"
 )
 
@@ -262,7 +263,7 @@ func classificationFields() []schema.Field {
 		{Name: MayBePublicField, Type: schema.BoolType, LessSafe: schema.NoneLessSafe,
 			Description: "Whether everyone may get this data, with no login. The default is false.", Example: "true"},
 		{Name: EncryptionField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{EncryptionAWSKey, EncryptionOwnKey},
-			Description: "The least encryption where this data is kept. " + EncryptionAWSKey + " is with a key of AWS's, which everything that rdk makes has. " + EncryptionOwnKey + " is with a key of the project's own, an encryption-key. Logs and Terraform's state do not count: they always have a key of AWS's.", Example: EncryptionOwnKey},
+			Description: "The least encryption where this data is kept. " + EncryptionAWSKey + " is with a key of AWS's, which everything that rdk makes has. " + EncryptionOwnKey + " is with a key of the project's own, an encryption-key. Logs count, and so do traces that are recorded, which always have a key of AWS's. Terraform's state does too, and does not count.", Example: EncryptionOwnKey},
 		{Name: MinimumTLSField, Type: schema.StringType, LessSafe: schema.NoneLessSafe, Choices: []string{schema.TLS12, schema.TLS13},
 			Description: "The oldest version of TLS with which this data may go anywhere, in quotes. With \"1.3\" nearly everything is a finding, as AWS accepts 1.2 too.", Example: `"1.2"`},
 		{Name: MaximumLogsField, Type: schema.IntType, LessSafe: schema.NoneLessSafe, Min: intp(1), Max: intp(3653),
@@ -298,17 +299,39 @@ func exceptionRegions(field string, e map[string]any) *schema.FieldError {
 	return nil
 }
 
-func validateClassification(attrs map[string]any) *schema.FieldError {
-	classes, _ := attrs[ClassificationsField].(map[string]any)
-	levels, _ := attrs[FindingsField].(map[string]any)
-	byKind, _ := attrs[FindingsByKindField].(map[string]any)
+// emptyKind is what is wrong with a kind whose levels say nothing, and finding is one to show.
+func emptyKind(byKind map[string]any, finding string) *schema.FieldError {
 	for _, k := range slices.Sorted(maps.Keys(byKind)) {
 		if set, _ := byKind[k].(map[string]any); len(set) == 0 {
 			field := FindingsByKindField + "." + k
 			return &schema.FieldError{Code: diag.CodeMissingField, Field: field,
 				Summary: fmt.Sprintf("%q says nothing", field),
-				Hint:    "add the level of a finding, for example { not_classified: warning }"}
+				Hint:    "add the level of a finding, for example { " + finding + ": warning }"}
 		}
+	}
+	return nil
+}
+
+// checkReason is what is wrong with the reason of an exception.
+func checkReason(field, text string) *schema.FieldError {
+	bad := func(problem, hint string) *schema.FieldError {
+		return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field, Summary: fmt.Sprintf("%q %s", field, problem), Hint: hint}
+	}
+	if found := reasons.Check(text); len(found) > 0 {
+		return bad(found[0].Text, cmp.Or(found[0].Hint, "say why this is right for this one resource: the generated README shows it to whoever reviews the project"))
+	}
+	if reasons.Hidden(text) {
+		return bad("must be one line with no control, invisible or bidirectional character", "write it again on one line")
+	}
+	return nil
+}
+
+func validateClassification(attrs map[string]any) *schema.FieldError {
+	classes, _ := attrs[ClassificationsField].(map[string]any)
+	levels, _ := attrs[FindingsField].(map[string]any)
+	byKind, _ := attrs[FindingsByKindField].(map[string]any)
+	if bad := emptyKind(byKind, NotClassified); bad != nil {
+		return bad
 	}
 	exceptions, _ := attrs[ExceptionsField].([]map[string]any)
 	for i, e := range exceptions {
@@ -324,18 +347,8 @@ func validateClassification(attrs map[string]any) *schema.FieldError {
 		}
 		field := fmt.Sprintf("%s[%d].%s", ExceptionsField, i, ExceptionReason)
 		text, _ := e[ExceptionReason].(string)
-		bad := func(problem, hint string) *schema.FieldError {
-			return &schema.FieldError{Code: diag.CodeFieldBadFormat, Field: field, Summary: fmt.Sprintf("%q %s", field, problem), Hint: hint}
-		}
-		for _, p := range reasons.Check(text) {
-			hint := p.Hint
-			if hint == "" {
-				hint = "say why this is right for this one resource: the generated README shows it to whoever reviews the project"
-			}
-			return bad(p.Text, hint)
-		}
-		if reasons.Hidden(text) {
-			return bad("must be one line with no control, invisible or bidirectional character", "write it again on one line")
+		if bad := checkReason(field, text); bad != nil {
+			return bad
 		}
 	}
 	if len(classes) == 0 && len(levels) == 0 && len(byKind) == 0 && len(exceptions) == 0 {

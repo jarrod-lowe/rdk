@@ -185,6 +185,13 @@ nothing is deployed yet, run `rdk apply --allow-renames`.
   - alarm for a relay that is behind: `demo-prod-notes-behind`
   - alarm for a relay that crashed: `demo-prod-notes-relay-errors`
 
+### notes-key
+
+- dev
+  - key alias: `demo-dev-notes-key`
+- prod
+  - key alias: `demo-prod-notes-key`
+
 ### rdk
 
 - dev
@@ -340,8 +347,11 @@ be none. It keeps what the steps of a standard step function got for 90 days, an
 People who log in to see their own data are no connection either. The classifications are:
 
 - `internal`: IDs, sizes and counts that identify nobody (anywhere; can become `protected`)
-- `protected`: Notes, addresses and logins (only in `ap-southeast-2`; logs for 30 days at most; traces for 7 days at most, so none)
+- `protected`: Notes, addresses and logins (only in `ap-southeast-2`; encrypted with at least `own-key`; logs for 30 days at most; traces for 7 days at most, so none)
 - `public`: Anyone may see it (anywhere; can become `internal`; may be public)
+
+**Terraform's state has a key of AWS's, and so have all traces,** also those about data that needs `own-key`. What your own
+Terraform encrypts, and with which key, rdk cannot see.
 
 Everything that rdk makes from the definitions, and that AWS can tag, has the tag `rdk:classification`:
 
@@ -352,6 +362,7 @@ Everything that rdk makes from the definitions, and that AWS can tag, has the ta
   events from a bus to a queue has only the project's own tags, and the queue has this one.
 - A trace cannot have tags. The code around each function adds an annotation instead, so X-Ray finds traces with
   `annotation.rdk_classification = "internal"`, for example.
+- An encryption key has the classifications that it may be used for, with a `+` between them, or `rdk:any`.
 
 What each definition says that it is prepared to handle, and where that is:
 
@@ -381,6 +392,10 @@ What goes here is of the classification that a person gave it, and not what its 
 - What `tidy` logs: `internal`, lowered from `protected`. Reason: Only the IDs and sizes of notes are logged
 - The traces of `tidy`: `internal`, lowered from `protected`. Reason: The traces have the times of calls only
 - What `watch` logs: `internal`, lowered from `protected`. Reason: The tests print only which page did not open
+
+Exceptions, each for one definition:
+
+- `totals`, `encryption_too_weak` is ignored. Reason: rdk cannot give a step function a key yet, and its log has one
 
 ## Alarms
 
@@ -921,6 +936,30 @@ deploy again. Its address is then gone for good.
 - A path that is not a file: a 404
 - Connected from: `watch`
 
+## Encryption keys
+
+Each is in AWS KMS. What names one with `encryption_key` encrypts its data with it, and what names one under
+`$logs` in its connections encrypts its log with it. Everything else has a key of AWS's, and so do all traces and
+Terraform's state.
+
+An administrator turns a key off in the KMS console, and can turn it on again. All that use it are then closed,
+after some minutes. A deployment leaves the switch as it is. Do not leave a key off for long: after 7 days AWS
+archives a table without its key, and an event bus delivers nothing, while its events still expire. AWS hides the
+lines of a log while their key is off, and gives no error. New lines are kept, and can be read once the key is on
+again. That was tried for 11 minutes, and not for days.
+
+A deployment cannot delete a key while it has deletion protection. To delete one, set `deletion_protection: false`
+and deploy, and then remove the definition and deploy again. AWS keeps it for 30 more days, in which nobody can
+use it and an administrator can cancel. **After that, whatever it encrypted is lost for good, backups too.** rdk cannot
+see what still uses it: old files of a bucket keep their key, and what is connected can read them for as long as
+`old_encryption_keys` of the bucket names it. rdk's own README says how to move them to another key. The lines of a log
+keep their key too, until they expire.
+
+### notes-key Key
+
+- Description: For the notes, and for what is logged of them
+- Only for data that is: protected
+
 ## Tests that run all the time
 
 AWS runs these tests all the time, in every environment: a schedule starts a function, which runs the
@@ -996,11 +1035,16 @@ Connects to:
 Connects to:
 
 - `$logs`: the policy `brief`
+  - Encrypted with: `notes-key`
 - `$traces`: the policy `never`
 
 Connected from:
 
 - totals (stepfunction)
+
+Uses values of:
+
+- notes-key (encryption-key): `arn`, to encrypt its log with that key
 
 ### notes (dynamodb-table)
 
@@ -1009,6 +1053,21 @@ Connects to:
 - changes (event-bus)
   - Settings: `event: note-changed`, `on: ["changed"]`, `reshape: {"noteId":"${new.SK}"}`
 - `$logs`: the policy `brief`
+  - Encrypted with: `notes-key`
+
+Uses values of:
+
+- notes-key (encryption-key): `arn`, to encrypt its data with that key
+- notes-key (encryption-key): `arn`, to encrypt its log with that key
+
+### notes-key (encryption-key)
+
+Values used by:
+
+- import-notes (lambda): `arn`, to encrypt its log with that key
+- notes (dynamodb-table): `arn`, to encrypt its data with that key
+- notes (dynamodb-table): `arn`, to encrypt its log with that key
+- totals (stepfunction): `arn`, to encrypt its log with that key
 
 ### site (cdn)
 
@@ -1049,6 +1108,11 @@ Connects to:
 
 - import-notes (lambda)
 - `$logs`: the policy `brief`
+  - Encrypted with: `notes-key`
+
+Uses values of:
+
+- notes-key (encryption-key): `arn`, to encrypt its log with that key
 
 ### watch (scheduled-tests)
 

@@ -51,6 +51,7 @@ var notReadByThePreviousRdk = map[string]string{
 	"managed-zone":             "the kind `dns-zone` is new, and so is a zone of the type `managed`",
 	"open-call":                "a call that is open to anyone is new",
 	"pool-details":             "a connection's `apps` is new",
+	"classified-schemas":       "the kind `policy/schemas` is new, and so is `x-rdk-data-classification` in a schema",
 	"pull-requests":            "the kind `policy/pull-request` is new",
 	"queue":                    "a queue names its function under `connections`, so its definition had to be edited",
 	"schedule":                 "the kinds `schedule` and `policy/schedule` are new",

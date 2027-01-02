@@ -1,0 +1,45 @@
+// Address is where something is delivered
+type Address struct {
+	_       struct{} `data_classification:"protected"`
+	Country string   `json:"country" data_classification:"protected"`
+	City    *string  `json:"city,omitzero" data_classification:"protected"`
+}
+
+// OrderPlaced: A customer placed an order
+type OrderPlaced struct {
+	_        struct{}               `data_classification:"protected"`
+	Type     OrderPlacedType        `json:"type" data_classification:"internal"`
+	OrderId  string                 `json:"orderId" data_classification:"internal"`
+	Note     *string                `json:"note,omitzero" data_classification:"protected"`
+	Total    OrderPlacedTotal       `json:"total" data_classification:"internal"`
+	Delivery *OrderPlacedDelivery   `json:"delivery,omitzero" data_classification:"protected"`
+	Items    []OrderPlacedItemsItem `json:"items,omitzero" data_classification:"internal"`
+}
+
+type OrderPlacedTotal struct {
+	_        struct{} `data_classification:"internal"`
+	Now      float64  `json:"now" data_classification:"internal"`
+	Discount *float64 `json:"discount,omitzero" data_classification:"internal"`
+}
+
+type OrderPlacedDelivery struct {
+	_            struct{}                  `data_classification:"protected"`
+	Method       OrderPlacedDeliveryMethod `json:"method" data_classification:"internal"`
+	Address      Address                   `json:"address" data_classification:"protected"`
+	Instructions *string                   `json:"instructions,omitzero" data_classification:"protected"`
+}
+
+type OrderPlacedItemsItem struct {
+	_     struct{} `data_classification:"internal"`
+	Sku   string   `json:"sku" data_classification:"internal"`
+	Count *int64   `json:"count,omitzero" data_classification:"internal"`
+}
+
+// CustomerMoved: A customer has a new address
+type CustomerMoved struct {
+	_          struct{}          `data_classification:"protected"`
+	Type       CustomerMovedType `json:"type" data_classification:"internal"`
+	CustomerId string            `json:"customerId" data_classification:"internal"`
+	To         Address           `json:"to" data_classification:"protected"`
+	From       *Address          `json:"from,omitzero" data_classification:"protected"`
+}

@@ -30,6 +30,7 @@ resource "aws_cloudwatch_log_group" "relay" {
   count             = local.sends
   name              = var.relay_names.log_group
   retention_in_days = var.logs.keep_days
+  kms_key_id        = var.logs.encryption_key_arn
   tags              = var.logs.classification == null ? local.classification_tag : { "rdk:classification" = var.logs.classification }
 }
 

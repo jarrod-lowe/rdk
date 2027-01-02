@@ -394,6 +394,8 @@ Know this before you raise `lowest_level`:
 - **[An alarm on a line of the log](#alarms-of-your-own) goes quiet** if the line is below the level. rdk cannot see at which level your code logs it.
 - **Lambda's own lines stay,** at every level. They have the start and the end of each run, its time and its memory.
 
+`$logs` can also name [an encryption key of yours](#encrypt-with-a-key-of-your-own) for the log, with `encryption_key`.
+
 `rdk explain import-notes` shows each value and the file that it is from.
 
 ### Share policies between repositories
@@ -2712,7 +2714,7 @@ properties:
 On a connection it is always a list. A schedule's and a table's event have exactly one.
 
 - **What sends has to name a schema that the queue's function takes.** Otherwise `rdk apply` names both. This also holds for an event that reaches the queue over a bus, where the queue's connection to the bus doesn't name the schema again.
-- **If only one side names a schema, nothing is compared,** and nothing warns you.
+- **If only one side names a schema, nothing is compared.** Nothing warns you, unless [a policy asks for it](#find-what-has-no-schema).
 - **What `rdk apply` can't see, it can't compare:** what the code of a function sends with AWS's own library, what Terraform of your own sends, and what comes from another project or account.
 
 `rdk apply` also compares the data that a definition itself has:
@@ -2723,6 +2725,66 @@ On a connection it is always a list. A schedule's and a table's event have exact
 | The `reshape` of a table's event | The names of the fields, the required ones, and every value that is written out |
 
 **For a value from a row, such as `${new.orderId}`, rdk knows neither its type nor whether the row has it.** So an event can still lack a required field, or have a number where the schema has a text.
+
+### Say which data is in a schema
+
+If your project [classifies its data](#classify-your-data), a schema can say which of the classifications it has, with `x-rdk-data-classification`. So can each field. Both are optional. This is `schemas/contact.yaml`:
+
+```yaml
+description: A person who wrote to us
+x-rdk-data-classification: protected
+type: object
+required: [id, address]
+properties:
+  id: { type: string, x-rdk-data-classification: internal }
+  address: { type: string }
+```
+
+In Go they are struct tags, so your code can read them:
+
+```go
+type Contact struct {
+	_       struct{} `data_classification:"protected"`
+	Id      string   `json:"id" data_classification:"internal"`
+	Address string   `json:"address" data_classification:"protected"`
+}
+```
+
+- **The field `_` has the classification of the whole.** It holds nothing, takes no room, and is not in the JSON.
+- **A field that says nothing has that of what it is in,** or of the schema that it uses, and its tag says so.
+- **Nothing in a schema can be stricter than the schema.** If the schema is `internal`, a field can't be `protected`. If only fields have a classification, the whole has none.
+- **`rdk apply` compares both with what the connection carries.** What a schema or a field has must be the same or [be able to become it](#classify-your-data). So a `protected` field can't go to an `internal` queue. This is the finding `not_allowed`.
+- **A reason on the connection doesn't excuse it.** The connection then says that the data was removed, and the schema says that it is still there. Use another schema, without those fields.
+- **The connection still says its own.** rdk doesn't work it out from the schema, and doesn't look at the data.
+- **It works in an API's document too,** in the schemas of requests and answers, and the types have the same tags. rdk takes it out of [the document that others read](#let-others-read-the-document), as it does with what a call says. The copy that the code check `openapi` reads keeps it.
+- **A schema that isn't an object,** such as a list, has no struct. The comment of its type says it, and so does the tag of each field that uses it.
+- **Write the names of the fields in your Go code,** as in `schemas.Contact{Id: id}`. `schemas.Contact{id, address}` doesn't compile in another package once the schema has a classification. `go vet` refuses it in any case.
+
+### Find what has no schema
+
+By itself, rdk says nothing where no schema is named. A policy can make that a `warning` or an `error`, for the whole project, for one kind, and for one definition, which needs a reason. The narrowest of them counts. In `our-schemas.yaml`:
+
+```yaml
+kind: policy/schemas
+name: our-schemas
+description: Every message has a schema
+findings:
+  no_schema: error
+findings_by_kind:
+  stepfunction: { no_schema: warning }
+exceptions:
+  - resource: importer
+    finding: no_schema
+    level: ignore
+    reason: Another system decides what its files look like
+```
+
+- **It is about every place in [the table](#say-where-a-schema-is-used) but an API's document.** Each side of a connection counts by itself, in the definition where the schema would be. If the other side names one, `rdk apply` says which.
+- **A type of AWS's doesn't count,** such as `input: { aws: S3Event }`.
+- **rdk can't name what it doesn't see,** such as what a step sends to a queue or a bus.
+- **An exception that isn't needed any more is an error,** so none is left behind.
+- **[Shared policies](#share-policies-between-repositories) can have these levels too,** but no exceptions. For the same scope, your own comes before a shared one.
+- **The generated README, `rdk explain our-schemas` and `rdk audit` show what holds.** The audit lists each level and exception that is less strict than the rest of the project, or than a shared policy.
 
 ### Use its type in Go
 
@@ -3732,19 +3794,34 @@ description: What came with the mail
 encryption_key: mail-key
 ```
 
+[A log](#logs-and-traces) can have one too. Name it under `connections`, as in `save-mail.yaml`:
+
+```yaml
+kind: lambda
+name: save-mail
+description: Keeps what came with the mail
+input: { type: Mail }
+output: { type: Kept }
+connections:
+  $logs:
+    - encryption_key: mail-key
+```
+
 | Kind | What the key encrypts | If the store exists already |
 | --- | --- | --- |
 | `s3-bucket` | Its files | New files use the key. Old files keep what they have, until you [move them](#move-old-files-to-the-key) |
 | `dynamodb-table` | Its rows, its stream and its backups, and the queues of what sends its events | AWS changes it in place. Backups keep what they have |
 | `queue` | Its messages, those set aside, and the events that could not be delivered | New messages use the key. Old ones keep what they have, for 14 days at most |
 | `event-bus` | The events that it keeps | Events from before stay readable |
+| Anything with a log, under `$logs` | The lines of its log | New lines use the key, after five minutes at most. Old lines keep what they have, until they expire |
 
 - **What is connected to a store gets the use of its key with that.** It works only through the store, so a function cannot decrypt anything by itself, and gets no
   more files, rows or messages than before.
 - **Your own Terraform can use the key** with `{ ref: mail-key.arn }`, and looks after its own permissions.
 - **Another project that sends to a queue with a key** needs an `access` entry for the key too, as it has for the queue.
 - **Administrators of the account can use the key,** if their own permissions allow it. A key that shuts them out could shut out everyone.
-- **All logs and Terraform's state keep a key of AWS's.** Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
+- **Who reads a log needs the use of its key,** in their own permissions: of each key that the lines were written with. A function that writes to the log doesn't need it. Nothing that rdk makes reads logs, so there is no `old_encryption_keys` for them.
+- **Terraform's state and all traces keep a key of AWS's.** X-Ray takes another only for a whole account and Region, which several projects can share. What you search for in CloudWatch Logs Insights is kept for a while too, and has a key of AWS's unless the account has another for that. Secrets, vector buckets, user pools and step functions cannot have a key of yours yet. Nor can the bucket of a web app.
 
 **If the store has a key already, and you change or remove `encryption_key`,** put the old one in `old_encryption_keys` in the same change, such as
 `old_encryption_keys: [old-mail-key]`. Otherwise nothing that is connected can read what is from before. With an old key it can only read, and never
@@ -3792,6 +3869,8 @@ Once the key is on again, all works within some minutes. DynamoDB can go on sayi
 
 **Do not leave a key off for long.** After 7 days, AWS archives a table that cannot use its key. An event bus delivers nothing, while its events still expire.
 
+**While a key is off, AWS hides the log lines under it, and gives no error.** A search only finds fewer lines, so a log can look quiet when it isn't. In our test this began about 9 minutes after the key was turned off. What has the log goes on working. New lines are kept, and can be read once the key is on again. We tried that for 11 minutes, and not for days.
+
 ### Move old files to the key
 
 A bucket that gets a key, or another one, uses it for new files only. To move the old ones too:
@@ -3816,8 +3895,8 @@ It cannot give a file one of AWS's keys again. If you remove `encryption_key`, c
 
 ### Delete a key
 
-1. Wherever `encryption_key` names it, remove that or name another key, and put this one in `old_encryption_keys`. Deploy.
-2. [Move the old files](#move-old-files-to-the-key) of its buckets. For a queue, and a table that sends events, wait 14 days. A table's backups need the key for as long as you may restore them.
+1. Wherever `encryption_key` names it, remove that or name another key, and put this one in `old_encryption_keys`. Deploy. A log has no such list, and only needs the first.
+2. [Move the old files](#move-old-files-to-the-key) of its buckets. For a queue, and a table that sends events, wait 14 days. A table's backups need the key for as long as you may restore them. For a log, wait until its old lines have expired, which takes its `keep_days`.
 3. Take it out of `old_encryption_keys`, set `deletion_protection: false` in the key's definition, and deploy.
 4. Remove the definition, and deploy again.
 
@@ -3985,6 +4064,8 @@ paths:
       security: [{ anyone: [] }]
 ```
 
+**A schema, and each of its fields, can say it too,** in [`schemas/`](#say-which-data-is-in-a-schema) and in an API's document. rdk then compares them with what the connection or the call carries.
+
 **What everyone gets has to have `may_be_public: true`.** That is the classification of a `cdn`, and of what goes along a call with
 `x-rdk-auth: open`: what the call says, or else both the API's and the function's. Otherwise it is an error, `open_to_everyone`.
 
@@ -4010,8 +4091,10 @@ AWS service that sends data on by itself, if you set that up outside rdk. The fu
 
 **Encryption, TLS, logs and traces** are checked in the same way:
 
-- `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket, a user pool and a step function cannot name one yet. Logs and
-  Terraform's state always have a key of AWS's, and are no finding.
+- `encryption_too_weak` is for what stores data that needs `own-key`, and names no key with `encryption_key`. A secret, a vector bucket, a user pool and a step function cannot name one yet.
+  Terraform's state always has a key of AWS's, and is no finding.
+  - **A log counts too.** Name a key [under `$logs`](#encrypt-with-a-key-of-your-own), or say that the log is of a lower classification.
+  - **Traces that are recorded are always a finding,** as they cannot have a key of yours. Name a `trace_policy` with `record: false`, or say that the traces are of a lower classification.
 - `tls_too_old` is for what accepts a version older than `minimum_tls`. As far as AWS says, everything that rdk makes needs TLS 1.2, but for a `cdn`
   with no domain name of its own, which accepts 1.0. AWS accepts 1.2 everywhere, so with `"1.3"` nearly everything is a finding.
 - `logs_kept_too_long` is for a log that is kept for longer than `maximum_log_retention_days`, whichever policy says so. Name a `log_policy`
@@ -4021,7 +4104,7 @@ AWS service that sends data on by itself, if you set that up outside rdk. The fu
 - AWS keeps what each step of a `standard` job got for 90 days. Nobody checks that.
 
 **A key can be kept to some classifications,** with `allowed_data_classifications: [protected]` in its definition. Anything else that names the key is then an error, and so is what has no
-classification. The list is exact: what can become `protected` is not in it. No level or exception changes that, so add the classification to the list. The key's tag has the
+classification. For the key of a log, the classification of the log counts. The list is exact: what can become `protected` is not in it. No level or exception changes that, so add the classification to the list. The key's tag has the
 list, with a `+` between the names, or `rdk:any` if there is none.
 
 One definition can have an exception, with a reason. For `outside_regions` it lists the Regions that it accepts, and any other is still an
@@ -4543,7 +4626,7 @@ Accepted findings
 ```
 
 - **What is in the list:** protection that is turned off, tables without backups, keys that never rotate, alarms that send nothing, test logins
-  in production, API calls that need no login, events that roles of any project or in every environment may have, permissions that you wrote yourself, exceptions and lowered levels of your data classifications, packages that are
+  in production, API calls that need no login, events that roles of any project or in every environment may have, permissions that you wrote yourself, exceptions and lowered levels of your data classifications and of [`policy/schemas`](#find-what-has-no-schema), packages that are
   used before they are 7 days old, findings that you accept, your own settings files and comments that switch off a rule of a
   check, and production without reviewers.
 - **A bypass is not always wrong.** The list has the reason, where there is one.

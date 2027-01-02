@@ -1,0 +1,4 @@
+kind: event-bus
+name: events
+description: What happens in the shop
+data_classification: protected

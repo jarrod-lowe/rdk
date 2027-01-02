@@ -9,3 +9,4 @@ connections:
   import-notes: [{}]
   $logs:
     - log_policy: brief
+      encryption_key: notes-key
