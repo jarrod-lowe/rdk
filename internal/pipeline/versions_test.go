@@ -25,7 +25,10 @@ get-caller-identity) echo "$FAKE_LOGIN"; exit ;;
 esac
 [ -e "$fn.versions" ] || refuse ResourceNotFoundException
 case "$2" in
-get-alias) jq -e '.[] | select(.name == "live").version' "$fn.aliases" || refuse ResourceNotFoundException ;;
+get-alias)
+  case "$*" in *" --name canary "*) alias=canary ;; *) alias=live ;; esac
+  case "$*" in *"others:"*) what='{version, others}' ;; *) what=.version ;; esac
+  jq -e --arg a "$alias" ".[] | select(.name == \$a) | $what" "$fn.aliases" || refuse ResourceNotFoundException ;;
 publish-version)
   if [ -e "$fn.ahead" ]; then rm "$fn.ahead"; echo $(($(tail -n 1 "$fn.versions") + 1)) >> "$fn.versions"; fi
   jq -R . "$fn.versions" | tail -n 1 ;;
@@ -45,7 +48,7 @@ func versionsRepo(t *testing.T) *sandbox {
 	spec := sample()
 	spec.Functions = []string{"api", "worker"}
 	for i := range spec.Environments {
-		spec.Environments[i].VersionsKept = 3
+		spec.Environments[i].VersionsKept, spec.Environments[i].Rollout = 3, &Rollout{Name: "immediate", Strategy: "all_at_once"}
 	}
 	s := newSandbox(t, spec)
 	s.fake("aws", fakeLambda)
@@ -155,11 +158,30 @@ func TestPublishWhatAnEarlierDeploymentLeftOut(t *testing.T) {
 	}
 	s.write("fn/acme-dev-api.ahead", "")
 	code, out := s.run("versions.sh", "--publish", "dev")
-	if code != 0 || s.versions("api") != "7 8 9 10 11 12" || s.versions("worker") != "1 2" || !strings.Contains(out, "the newest version of acme-dev-api is 12, and live is at 11: ") {
+	if code != 0 || s.versions("api") != "7 8 9 10 11 12" || s.versions("worker") != "1 2" || !strings.Contains(out, "the newest version of acme-dev-api is 12, and the last deployment left the name live at 11, ") {
 		t.Errorf("%d, %s\n%s", code, s.versions("api"), out)
 	}
 	mustContain(t, "calls", s.log(), "get-alias --function-name acme-dev-api --name live --query FunctionVersion ", "publish-version --function-name acme-dev-api --query Version ")
 	mustNotContain(t, "calls", s.log(), "delete-function", "list-")
+}
+
+// After a rollout that went back, live is behind canary for good reason. Only what canary lacks is news.
+func TestPublishWithLiveBehindCanary(t *testing.T) {
+	t.Parallel()
+	s := versionsRepo(t)
+	s.write("fn/acme-dev-api.aliases", `[{"name": "live", "version": "8", "others": null}, {"name": "canary", "version": "11", "others": null}]`)
+	if code, out := s.run("versions.sh", "dev", "--publish"); code != 0 || out != "" || s.versions("api") != "7 8 9 10 11" {
+		t.Errorf("nothing changed: %d, %s\n%s", code, s.versions("api"), out)
+	}
+	s.write("fn/acme-dev-api.ahead", "")
+	if code, out := s.run("versions.sh", "dev", "--publish"); code != 0 || s.versions("api") != "7 8 9 10 11 12" || !strings.Contains(out, "is 12, and the last deployment left the name canary at 11, ") {
+		t.Errorf("%d, %s\n%s", code, s.versions("api"), out)
+	}
+	// Neither goes, however many came after them.
+	s.write("fn/acme-dev-api.versions", "7\n8\n9\n10\n11\n12\n13\n14\n15\n")
+	if code, out := s.run("versions.sh", "dev"); code != 0 || s.versions("api") != "8 11 13 14 15" {
+		t.Errorf("%d, %s\n%s", code, s.versions("api"), out)
+	}
 }
 
 // Terraform makes what is not there. A function from before there were versions has no live.
@@ -232,6 +254,9 @@ func TestApplyLooksAfterVersions(t *testing.T) {
 		"no deleting":     {"", "delete-function", 0, "7 8 9 10 11 12", true},
 	} {
 		s := versionsRepo(t)
+		// The rollout itself has its own tests.
+		s.write("fn/acme-dev-api.aliases", `[{"name": "live", "version": "11", "others": null}, {"name": "canary", "version": "11", "others": null}]`)
+		s.write("fn/acme-dev-worker.aliases", `[{"name": "live", "version": "2", "others": null}, {"name": "canary", "version": "2", "others": null}]`)
 		s.write("fn/acme-dev-api.ahead", "")
 		s.write("errors", "Error: something\n")
 		s.set("FAKE_TF_FAIL="+tt.terraform, "FAKE_TF_STDERR="+filepath.Join(s.repo, "errors"), "FAKE_REFUSED="+tt.refused)

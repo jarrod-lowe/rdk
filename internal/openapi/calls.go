@@ -38,6 +38,10 @@ func (r *reader) calls() []Call {
 			}
 			shapes[shape(path)] = entry
 		}
+		if first, _, _ := strings.Cut(strings.TrimPrefix(entry.key, "/"), "/"); first == CanaryStage && !r.published {
+			r.report(entry, RuleCanary, "AWS's own address of every API keeps the paths that begin with /"+CanaryStage+" for new code that the pipeline tests, so no call would get to this one there",
+				"give the path another first part, such as /v1/"+CanaryStage)
+		}
 		item := r.resolve(entry)
 		if !item.is(mapNode) {
 			if item != nil {

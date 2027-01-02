@@ -1832,7 +1832,7 @@ func TestApplyRolePoliciesFit(t *testing.T) {
 // not, raise RolesVersion here and in roles.yaml; then update the hash.
 func TestRolesVersionIsPinnedToTheTemplate(t *testing.T) {
 	t.Parallel()
-	const version, hash = 43, "535ed39fad2502bd9b8fa69ecdff0d36e528a46f34ad46727669fa3caa49883e"
+	const version, hash = 43, "f52efb16620d3e4125a2139ead3a18680d702f5a95f89031b32017787edbfc6f"
 	if RolesVersion != version {
 		t.Errorf("RolesVersion = %d, and the template pinned here is version %d", RolesVersion, version)
 	}
@@ -1981,8 +1981,11 @@ func boundaryCases() []policyCase {
 		{"and the model behind the profile", true, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", modelARN, keys{"bedrock:InferenceProfileArn": {profileARN}}},
 
 		{"call an API", true, "execute-api:Invoke", callARN + "/$default/GET/threads/a", none},
+		{"call an API's new code", true, "execute-api:Invoke", callARN + "/canary/GET/threads/a", none},
+		{"call a stage whose name only begins so", false, "execute-api:Invoke", callARN + "/canary2/GET/threads", none},
 		{"call a REST API, which has no such stage", false, "execute-api:Invoke", callARN + "/live/GET/threads", none},
 		{"call an API in another account", false, "execute-api:Invoke", strings.Replace(callARN, "111111111111", "222222222222", 1) + "/$default/GET/x", none},
+		{"call new code of an API in another account", false, "execute-api:Invoke", strings.Replace(callARN, "111111111111", "222222222222", 1) + "/canary/GET/x", none},
 		{"talk to a WebSocket API's clients, or change an API", false, "execute-api:ManageConnections apigateway:PATCH apigateway:GET", callARN + "/$default/POST/x", own},
 
 		{"use another project's model", false, "bedrock:InvokeModel bedrock:InvokeModelWithResponseStream", profileARN, other},
@@ -2341,7 +2344,8 @@ func everySetting(t *testing.T, fields []schema.Field) []map[string]any {
 // one statement since, UseOwnTagged. That took it to 4,535. Step functions (DD-80) took it from 4,632 to 5,062: 204 is what AWS's
 // guide asks of the role whose errors go to a log group, written out, as a wildcard would match more than those. The limit here
 // went from 5,000 to 5,100 for that. It leaves 1,082 for the `access` of a repository.
-// Encryption keys (DD-84) took it to 5,153, and the limit here to 5,200.
+// Encryption keys (DD-84) took it to 5,153, and the limit here to 5,200. The stage for new code (DD-86) took it to 5,223, and the
+// limit here to 5,300.
 func TestBoundaryFits(t *testing.T) {
 	t.Parallel()
 	b, err := json.Marshal(boundaryStatements(t, longest()))
@@ -2349,7 +2353,7 @@ func TestBoundaryFits(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(b), "state-111111111111-us-east-1-an", strings.Repeat("s", 63))
-	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5200 {
+	if n := len(strings.ReplaceAll(text, "arn:aws:", "arn:aws-us-gov:")); n > 5300 {
 		t.Errorf("the boundary is %d characters, close to IAM's 6,144", n)
 	}
 }

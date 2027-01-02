@@ -252,8 +252,9 @@ func TestEveryKindSaysWhereItsDataIs(t *testing.T) {
 			module = r.ModuleFS()
 		}
 		_, holder := k.(RegionHolder)
-		// With events that it sends, if it is a table, a model whose Regions AWS chooses, and the sort of job that has a log.
-		attrs := map[string]any{"events sent": []events.Sent{{}}, "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0", "type": "express"}
+		// With events that it sends, if it is a table, a model whose Regions AWS chooses, the sort of job that has a log, and
+		// an API that tests call.
+		attrs := map[string]any{"events sent": []events.Sent{{}}, "model": "au.anthropic.claude-haiku-4-5-20251001-v1:0", "type": "express", "calls apis": []string{"core"}}
 		does := teller.DataHandled(attrs, in)
 		for _, problem := range tellProblems(t, k.Name(), does, module, holder) {
 			t.Error(problem)

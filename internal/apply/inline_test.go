@@ -34,7 +34,7 @@ func TestTooMuchForOneRole(t *testing.T) {
 		"two policies of a function":  {both, "", 30, 30, "fn.yaml"},
 		"one policy for a module":     {"", "connections:\n  one: [{ profile: x }]\n", 60, 1, "nightly.yaml"},
 		"two for a module, two roles": {"", both, 30, 30, ""},
-		"nobody connects":             {"", "", 34, 34, ""}, // as many as the boundary has room for
+		"nobody connects":             {"", "", 31, 31, ""}, // as many as the boundary has room for
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Run(rawRepo(t, "", map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", c.one), "rdk/two.yaml": manyActions("two", c.two),
@@ -93,7 +93,7 @@ func TestABucketCountsInTheRole(t *testing.T) {
 	apply := func(actions int, bucket string) error {
 		files := map[string]string{"go.mod": goModText, "rdk/one.yaml": manyActions("one", actions), "rdk/photos.yaml": photosYAML}
 		connections := "connections:\n  one: [{ profile: x }]\n"
-		for _, name := range []string{"films", "books", "songs", "plays", "poems", "tales"} {
+		for _, name := range []string{"films", "books", "songs", "plays", "poems", "tales", "notes", "essays"} {
 			files["rdk/"+name+".yaml"] = strings.ReplaceAll(photosYAML, "photos", name)
 			connections += "  " + name + ": [{ profile: read-write }]\n"
 		}

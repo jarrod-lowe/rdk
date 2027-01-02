@@ -3,13 +3,14 @@
 # versions of each function (kind: lambda) in an environment. Terraform makes a version at each
 # change and deletes none, and AWS has one limit on all code in an account and Region. The
 # number to keep is versions_kept in a policy/lambda. It never deletes a version that an
-# alias points at, such as live. What it cannot delete is a warning.
+# name points at: live, which callers use, canary, which is the newest, or one that you made. What it cannot delete is a warning.
 #
 # With --publish it deletes nothing. It asks AWS for a version of what each function is now,
 # before Terraform plans. AWS makes none if nothing changed since the last one. Something did if an
 # earlier deployment stopped after it changed a function and before it made the version.
-# Terraform does not know that, and would leave live on the old code. With the version there,
-# it moves live. A function that is not there yet, or has no live, is left to Terraform.
+# Terraform does not know that, and would leave everyone on the old code. With the version there,
+# it moves canary to it, and then canary.sh moves live. A function that is not there yet, or has neither
+# name, is left to Terraform.
 #
 # The pipeline runs the second before each plan, and the first after each terraform apply
 # that went well. Around an apply by hand, run them yourself: this also runs on laptops, so it
@@ -97,19 +98,26 @@ delete_version() {
 }
 
 # publish_latest <function> makes a version of what the function is now, unless the newest is that.
+# The name canary is at the newest that Terraform knows. A function from before there was one has only live.
 publish_latest() {
-  local said live made
-  if ! said=$(lambda get-alias --function-name "$1" --name live --query FunctionVersion 2>&1); then
+  local said='' known='' made alias
+  for alias in canary live; do
+    if said=$(lambda get-alias --function-name "$1" --name "$alias" --query FunctionVersion 2>&1); then
+      known=$(jq -er 'strings' <<<"$said") || return 1
+      break
+    fi
     case $said in
-      *"(ResourceNotFoundException)"*) return 0 ;; # Terraform makes the function, or its alias
+      *"(ResourceNotFoundException)"*) ;;
+      *)
+        printf '%s\n' "$said" >&2
+        return 1
+        ;;
     esac
-    printf '%s\n' "$said" >&2
-    return 1
-  fi
-  live=$(jq -er 'strings' <<<"$said") || return 1
+  done
+  [ -n "$known" ] || return 0 # Terraform makes the function, or its names
   made=$(lambda publish-version --function-name "$1" --query Version | jq -er 'strings') || return 1
-  [ "$made" = "$live" ] ||
-    echo "the newest version of $1 is $made, and live is at $live: the deployment moves live to the newest. An earlier deployment stopped halfway, or somebody moved live"
+  [ "$made" = "$known" ] ||
+    echo "the newest version of $1 is $made, and the last deployment left the name $alias at $known, so it stopped halfway, or somebody moved that name. This deployment goes on with the newest"
 }
 
 # old_versions <function> prints the versions to delete, the oldest first: all but the newest, and

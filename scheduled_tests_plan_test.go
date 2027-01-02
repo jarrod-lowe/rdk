@@ -152,6 +152,10 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "the description does not say what is wrong and where to look"
   }
   assert {
+    condition     = length(aws_lambda_function.canary) + length(aws_iam_role.canary) + length(aws_iam_role.canary_starter) + length(aws_cloudwatch_log_group.canary) + length(aws_iam_role_policy.canary_connections) == 0
+    error_message = "tests that call no API of the project have something for new versions"
+  }
+  assert {
     condition     = length(output.dashboard.alarms) == 1 && one(output.dashboard.lines.test_runs).metric == "Invocations" && one(output.dashboard.lines.test_failures).metric == "Errors"
     error_message = "the dashboard shows something else"
   }
@@ -191,9 +195,65 @@ var scheduledTestsModuleTests = map[string]string{
     error_message = "the tests' role is not held to the Regions"
   }
 `),
+	// Another API, a denial, and what a login needs, beside an API of the project.
+	"canary.tftest.hcl": scheduledTest(`
+    policy_statements = [
+      { effect = "Allow", actions = ["execute-api:Invoke"], resources = ["arn:core/$default/GET/a", "arn:core/$default/GET/$default/*"] },
+      { effect = "Deny", actions = ["execute-api:Invoke"], resources = ["arn:core/$default/GET/a/b"] },
+      { effect = "Allow", actions = ["execute-api:Invoke"], resources = ["arn:shop/$default/GET/c"] },
+      { effect = "Allow", actions = ["cognito-idp:AddUserPoolClientSecret"], resources = ["arn:pool"] },
+    ]
+    values                = { RDK_API_CORE_URL = "https://example.com", RDK_API_SHOP_URL = "https://shop.example.com" }
+    canary_apis           = { RDK_API_CORE_URL = { execution_arn = "arn:core", url = "https://aws.example.com/canary" } }
+    canary_name           = "demo-dev-health-canary"
+    canary_role_name      = "demo-dev-health-canary"
+    canary_log_group_name = "/demo/dev/health-canary"
+    canary_starter_name   = "demo-dev-health-starter"
+    repository            = { owner = "acme", owner_id = "2", name = "shop", id = "1" }
+    logs_in               = true
+    regions               = ["cn-northwest-1"]`, `
+  assert {
+    condition     = one(aws_lambda_function.canary).function_name == "demo-dev-health-canary" && one(aws_lambda_function.canary).filename == aws_lambda_function.this.filename && one(aws_lambda_function.canary).memory_size == 256 && one(aws_lambda_function.canary).timeout == 600 && one(one(aws_lambda_function.canary).logging_config).log_group == "/demo/dev/health-canary" && one(aws_cloudwatch_log_group.canary).retention_in_days == 30
+    error_message = "the function for new versions is not the same tests, with more time and a log of its own"
+  }
+  assert {
+    condition     = tomap(one(one(aws_lambda_function.canary).environment).variables) == tomap({ RDK_API_CORE_URL = "https://aws.example.com/canary", RDK_API_SHOP_URL = "https://shop.example.com", RDK_DEPLOY_TESTS = "yes", RDK_ENVIRONMENT = "dev", RDK_ENVIRONMENT_TYPE = "dev" })
+    error_message = "the tests of new versions call something else"
+  }
+  assert {
+    condition     = [for s in one(data.aws_iam_policy_document.canary_connections).statement : "${s.effect} ${join(",", sort(s.resources))}"] == ["Allow arn:core/canary/GET/$default/*,arn:core/canary/GET/a", "Deny arn:core/canary/GET/a/b", "Allow arn:shop/$default/GET/c", "Allow arn:pool"] && one(aws_iam_role_policy.canary_connections).role == "demo-dev-health-canary"
+    error_message = "the tests of new versions may make other calls"
+  }
+  assert {
+    condition     = !anytrue([for s in data.aws_iam_policy_document.connections.statement : strcontains(join(",", s.resources), "/canary/")]) && one(one(aws_lambda_function.this.environment[*]).variables[*]).RDK_API_CORE_URL == "https://example.com"
+    error_message = "the tests that run all the time call the new versions"
+  }
+  assert {
+    condition     = { for c in one(one(data.aws_iam_policy_document.assume_canary_role).statement).condition : "${c.test} ${c.variable}" => join(" ", c.values) } == { "StringEquals aws:SourceAccount" = "123456789012", "ArnLike aws:SourceArn" = "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-health-canary arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-health-canary:*" } && one(aws_iam_role_policy.canary_regions).policy == one(aws_iam_role_policy.regions).policy && one(one(one(data.aws_iam_policy_document.canary_log).statement).resources) == "${one(aws_cloudwatch_log_group.canary).arn}:*"
+    error_message = "the role of the tests of new versions is not as narrow as the other"
+  }
+  assert {
+    condition     = one(one(data.aws_iam_policy_document.assume_canary_starter).statement).actions == toset(["sts:AssumeRoleWithWebIdentity"]) && one(one(one(data.aws_iam_policy_document.assume_canary_starter).statement).principals).identifiers == toset(["arn:aws-cn:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"]) && { for c in one(one(data.aws_iam_policy_document.assume_canary_starter).statement).condition : "${c.test} ${c.variable}" => one(c.values) } == { "StringEquals token.actions.githubusercontent.com:aud" = "sts.amazonaws.com", "StringEquals token.actions.githubusercontent.com:sub" = "repo:acme@2/shop@1:environment:dev", "StringEquals token.actions.githubusercontent.com:ref" = "refs/heads/main", "StringEquals token.actions.githubusercontent.com:repository_id" = "1" }
+    error_message = "something besides the job that deploys this environment can start the tests"
+  }
+  assert {
+    condition     = one(one(one(data.aws_iam_policy_document.canary_start).statement).actions) == "lambda:InvokeFunction" && one(one(one(data.aws_iam_policy_document.canary_start).statement).resources) == "arn:aws-cn:lambda:cn-north-1:123456789012:function:demo-dev-health-canary" && one(aws_iam_role_policy.canary_start).role == "demo-dev-health-starter"
+    error_message = "the pipeline can start something else with the role"
+  }
+  assert {
+    condition     = alltrue([for r in concat(aws_iam_role.canary, aws_iam_role.canary_starter) : r.path == "/rdk/demo/dev/" && r.permissions_boundary == "arn:aws-cn:iam::123456789012:policy/demo-dev-rdk-boundary"]) && one(aws_iam_role.canary_starter).name == "demo-dev-health-starter"
+    error_message = "a role is not one of this environment's"
+  }
+  assert {
+    condition     = length(output.dashboard.alarms) == 1 && [for l in output.dashboard.lines.test_failures : l.dimensions.FunctionName] == ["demo-dev-health", "demo-dev-health-canary"] && [for l in output.dashboard.lines.test_runs : "${l.metric} ${try(l.part, "")}"] == ["Invocations ", "Invocations (new versions)"]
+    error_message = "the dashboard does not show both apart"
+  }
+`),
 	"log.tftest.hcl": scheduledTest(`
     classification = "protected"
-    logs           = { keep_days = 7, classification = "internal", encryption_key_arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }`, `
+    logs           = { keep_days = 7, classification = "internal", encryption_key_arn = "arn:aws-cn:kms:cn-north-1:123456789012:key/a" }
+    canary_apis    = { RDK_API_CORE_URL = { execution_arn = "arn:core", url = "https://aws.example.com/canary" } }
+    repository     = { owner = "acme", owner_id = "2", name = "shop", id = "1" }`, `
   assert {
     condition     = aws_cloudwatch_log_group.this.retention_in_days == 7 && aws_cloudwatch_log_group.this.kms_key_id == var.logs.encryption_key_arn && aws_cloudwatch_log_group.this.tags == tomap({ "rdk:classification" = "internal" })
     error_message = "the log does not follow its policy, or has the classification of the definition"
@@ -201,6 +261,10 @@ var scheduledTestsModuleTests = map[string]string{
   assert {
     condition     = aws_lambda_function.this.tags == tomap({ "rdk:classification" = "protected" }) && aws_iam_role.this.tags == tomap({ "rdk:classification" = "protected" })
     error_message = "the classification of the log is on something else"
+  }
+  assert {
+    condition     = one(aws_cloudwatch_log_group.canary).retention_in_days == 7 && one(aws_cloudwatch_log_group.canary).kms_key_id == var.logs.encryption_key_arn && one(aws_cloudwatch_log_group.canary).tags == aws_cloudwatch_log_group.this.tags && one(aws_lambda_function.canary).tags == aws_lambda_function.this.tags && one(aws_iam_role.canary).tags == aws_iam_role.this.tags
+    error_message = "the log of the tests of new versions does not follow the same policy"
   }
 `),
 	"patient.tftest.hcl": scheduledTest(`
@@ -346,6 +410,8 @@ func TestScheduledTestsThroughTheirChanges(t *testing.T) {
 "alarm_topic": "arn:aws:sns:ap-southeast-2:123456789012:on-call", "values": {"RDK_API_CORE_URL": "https://example.com"}, `
 		nothing = `"policy_statements": []`
 		calls   = `"policy_statements": [{"effect": "Allow", "actions": ["execute-api:Invoke"], "resources": ["arn:aws:execute-api:ap-southeast-2:123456789012:x/*"]}]`
+		canary  = `, "canary_apis": {"RDK_API_CORE_URL": {"execution_arn": "arn:aws:execute-api:ap-southeast-2:123456789012:x", "url": "https://example.com/canary"}}, "canary_name": "demo-dev-health-canary", "canary_role_name": "demo-dev-health-canary",
+"canary_log_group_name": "/demo/dev/health-canary", "canary_starter_name": "demo-dev-health-starter", "repository": {"owner": "acme", "owner_id": "2", "name": "shop", "id": "1"}`
 	)
 	for i, s := range []struct {
 		name, module string
@@ -356,6 +422,8 @@ func TestScheduledTestsThroughTheirChanges(t *testing.T) {
 		{"new", health + nothing + `}},`, []string{"CreateFunction", "CreateLogGroup", "CreateRole", "CreateRole", "CreateSchedule demo-dev-health", "CreateScheduleGroup demo-dev-health",
 			"PutFunctionEventInvokeConfig", "PutMetricAlarm", "PutRetentionPolicy", "PutRolePolicy", "PutRolePolicy"}, "10 added, 0 changed, 0 destroyed", nil},
 		{"a call for roles", health + calls + `}},`, []string{"PutRolePolicy"}, "1 added, 0 changed, 0 destroyed", nil},
+		{"an API of the project", health + calls + canary + `}},`, []string{"CreateFunction", "CreateLogGroup", "CreateRole", "CreateRole", "PutRetentionPolicy", "PutRolePolicy", "PutRolePolicy", "PutRolePolicy"}, "7 added, 0 changed, 0 destroyed", nil},
+		{"no such API again", health + calls + `}},`, []string{"DeleteFunction", "DeleteLogGroup", "DeleteRole", "DeleteRole", "DeleteRolePolicy", "DeleteRolePolicy", "DeleteRolePolicy"}, "0 added, 0 changed, 7 destroyed", nil},
 		{"another test", health + calls + `}},`, []string{"UpdateFunctionCode"}, "0 added, 1 changed, 0 destroyed", []string{"aws_lambda_function.this"}},
 		{"only some Regions", health + calls + `, "regions": ["ap-southeast-4"]}},`, []string{"PutRolePolicy"}, "1 added, 0 changed, 0 destroyed", nil},
 		{"any Region again", health + calls + `}},`, []string{"DeleteRolePolicy"}, "0 added, 0 changed, 1 destroyed", nil},

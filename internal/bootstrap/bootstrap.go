@@ -145,8 +145,8 @@ func hashOf(b []byte) string {
 // give EventBridge Scheduler a role (DD-70). Version 39's can neither make a step function nor read one, nor
 // give Step Functions a role, and its boundary refuses a function that starts a job or answers a step (DD-80).
 // Version 40's can neither make an encryption key nor read one, and its boundary refuses what connects to a store that has one
-// (DD-84). Version 41's can neither put a policy on an event bus nor subscribe to one of another project (DD-91). Nothing here
-// has the numbers from 18 to 22, 24, 27, 28, 31 and 42.
+// (DD-84). Version 41's boundary refuses calls to an API's stage for new code (DD-86). Version 42's can neither put a policy on
+// an event bus nor subscribe to one of another project (DD-91). Nothing here has the numbers from 18 to 22, 24, 27, 28 and 31.
 const RolesVersion = 43
 
 // ProfileTag is the rdk:state-profile tag value (name@version) this rdk writes

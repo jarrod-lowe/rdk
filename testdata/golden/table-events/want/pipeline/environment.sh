@@ -29,6 +29,7 @@ plan_role_arn=$(deploy_get "$name" plan_role_arn)
 apply_role_arn=$(deploy_get "$name" apply_role_arn)
 state_bucket=$(deploy_get "$name" state_bucket)
 published_apps=$(jq -er '.published_apps // [] | length' "$environments_json")
+functions=$(jq -er '.functions // [] | length' "$environments_json")
 
 {
   printf 'type=%s\n' "$type"
@@ -40,6 +41,7 @@ published_apps=$(jq -er '.published_apps // [] | length' "$environments_json")
   printf 'state_bucket=%s\n' "$state_bucket"
   printf 'state_key=%s\n' "$state_key"
   printf 'published_apps=%s\n' "$published_apps"
+  printf 'functions=%s\n' "$functions"
 } >>"$output"
 {
   printf 'RDK_ENVIRONMENT=%s\n' "$name"

@@ -1437,7 +1437,9 @@ Resources:
     - Sid: CallApis
       Effect: Allow
       Action: execute-api:Invoke
-      Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+      Resource:
+      - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/$default/*
+      - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/canary/*
     - Sid: SendLiveUpdates
       Effect: Allow
       Action: appsync:EventPublish
@@ -1478,4 +1480,4 @@ Outputs:
  ProjectPublishedPath:
   Value: !Ref ProjectPublishedPath
  TemplateSha256:
-  Value: "535ed39fad2502bd9b8fa69ecdff0d36e528a46f34ad46727669fa3caa49883e"
+  Value: "f52efb16620d3e4125a2139ead3a18680d702f5a95f89031b32017787edbfc6f"

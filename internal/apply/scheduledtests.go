@@ -8,12 +8,44 @@ import (
 	"github.com/jarrod-lowe/rdk/internal/connect"
 	"github.com/jarrod-lowe/rdk/internal/diag"
 	"github.com/jarrod-lowe/rdk/internal/emit"
+	"github.com/jarrod-lowe/rdk/internal/kind/httpapi"
+	"github.com/jarrod-lowe/rdk/internal/kind/policy"
 	"github.com/jarrod-lowe/rdk/internal/kind/scheduledtests"
 	"github.com/jarrod-lowe/rdk/internal/kind/userpool"
 	"github.com/jarrod-lowe/rdk/internal/naming"
 	"github.com/jarrod-lowe/rdk/internal/parse"
 	"github.com/jarrod-lowe/rdk/internal/settings"
 )
+
+// checkTestsOfNewVersions warns of a project with rollouts that go step by step, and with an API, if no tests call one: then
+// only alarms judge new versions of its functions (DD-86). Without an API there is nothing that such tests could call.
+func checkTestsOfNewVersions(defs []parse.Definition, graph connect.Graph, given settings.Table, envs []naming.Environment) []diag.Diagnostic {
+	var api *parse.Definition
+	for i, d := range defs {
+		if d.Kind == (httpapi.Kind{}).Name() && (api == nil || d.Name < api.Name) {
+			api = &defs[i]
+		}
+		if d.Kind != scheduledtests.Name {
+			continue
+		}
+		node, _ := graph.Node(d.Name)
+		if slices.ContainsFunc(node.Out, func(l connect.Link) bool { return l.TargetKind == (httpapi.Kind{}).Name() }) {
+			return nil
+		}
+	}
+	var names []string
+	for _, e := range envs {
+		if given.Rollout(e.Type).Strategy == policy.StrategyCanary {
+			names = append(names, e.Name)
+		}
+	}
+	if api == nil || len(names) == 0 {
+		return nil
+	}
+	return []diag.Diagnostic{{Code: diag.CodeRolloutUntested, File: api.File,
+		Summary: fmt.Sprintf("no scheduled-tests call an API of this project, so only alarms judge new code of the functions before everyone gets it in %s", settings.And(names)),
+		Hint:    fmt.Sprintf("have a kind: scheduled-tests with connections: { %s: [{ calls: [an operationId] }] }. The pipeline then also runs its tests on the new versions. If alarms are enough for you, there is nothing to do", api.Name)}}
+}
 
 // checkScheduledTests warns of tests that connect to a test login, in environments where the pool has
 // none. What needs the login is skipped there, and the rest passes, so nobody would notice a login that

@@ -118,9 +118,29 @@ func (d *Dispatcher) route(key string) (Route, bool) {
 	return route, ok
 }
 
+// canaryStage is the API's stage for a new version of the function that not every call gets yet.
+const canaryStage = "canary"
+
+// withoutStage takes that stage off the front of the path: AWS puts it there, and not for the API's normal stage. So the
+// function sees the same path at both.
+func withoutStage(request *events.APIGatewayV2HTTPRequest) {
+	if request.RequestContext.Stage != canaryStage {
+		return
+	}
+	for _, path := range []*string{&request.RawPath, &request.RequestContext.HTTP.Path} {
+		switch rest, ok := strings.CutPrefix(*path, "/"+canaryStage); {
+		case ok && rest == "":
+			*path = "/"
+		case ok && rest[0] == '/':
+			*path = rest
+		}
+	}
+}
+
 // Handle answers one request. The error is always nil, as Lambda would show its text to
 // the caller as a bare 500: every failure is logged, and becomes an answer.
 func (d *Dispatcher) Handle(ctx context.Context, request events.APIGatewayV2HTTPRequest) (response events.APIGatewayV2HTTPResponse, _ error) {
+	withoutStage(&request)
 	route, ok := d.route(request.RouteKey)
 	if !ok {
 		slog.WarnContext(ctx, "the API's document has no such call", "route_key", request.RouteKey)

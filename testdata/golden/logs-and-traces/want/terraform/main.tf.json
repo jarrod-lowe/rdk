@@ -252,6 +252,10 @@
     },
     "watch": {
       "alarm_topic": "${var.deployment.alarm_topic}",
+      "canary_log_group_name": "${replace(replace(var.names[\"watch\"][\"canary_log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_name": "${replace(replace(var.names[\"watch\"][\"canary_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_role_name": "${replace(replace(var.names[\"watch\"][\"canary_role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_starter_name": "${replace(replace(var.names[\"watch\"][\"canary_starter_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "classification": "protected",
       "description": "Checks all the time that the pages about the app are there",
       "environment": "${var.environment}",

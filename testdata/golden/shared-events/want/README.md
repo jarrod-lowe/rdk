@@ -300,7 +300,8 @@ rdk makes these by itself, in every environment:
 - A function has one for runs that crash, run out of time or return an error to AWS
   (`alarm.errors` is how many in 5 minutes). An error of your code behind an API or a queue is none of
   those: the API's alarm, or the queue's, is about that.
-- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes).
+- An API has one for its answers in the 500s (`alarm.errors` is how many in 5 minutes). Calls to its second
+  address, for new code, do not count.
 - A schedule has one for starts that AWS could not make (`alarm.errors` is how many in 5 minutes). What a
   function, a queue or a step function then does with the run has the alarm of that.
 - A step function has one for jobs that failed or ran out of time (`alarm.failed` is how many in 5 minutes).

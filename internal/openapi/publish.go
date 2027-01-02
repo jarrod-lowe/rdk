@@ -13,6 +13,10 @@ import (
 // (DD-48). No document can have a call of its own there: see RuleReserved.
 const PublishedPath = "/openapi.json"
 
+// CanaryStage is the name of the stage that every API of rdk's has beside its normal one, for new code (DD-86). On
+// AWS's own address a path whose first part is this goes to that stage, so no call can have one: see RuleCanary.
+const CanaryStage = "canary"
+
 // Methods are those that a call with AnyMethod takes: every one that an HTTP API has.
 var Methods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"}
 

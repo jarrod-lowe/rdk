@@ -127,6 +127,8 @@ type scenario struct {
 	ends                       map[string]string // how a job ends if it runs; success if not here
 	actor, author              string            // someone, if not here
 	fork, runCancelled         bool
+	branch                     string // main, if not here
+	bypass                     bool
 }
 
 // play is the result of every job.
@@ -152,6 +154,12 @@ func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
 	if s.browser == "" {
 		s.browser = "[]"
 	}
+	ref := "refs/heads/main"
+	if s.event == "pull_request" {
+		ref = "refs/pull/1/merge"
+	} else if s.branch != "" {
+		ref = "refs/heads/" + s.branch
+	}
 	var run func(name string) string
 	ancestors := func(name string) []string {
 		var out []string
@@ -171,6 +179,7 @@ func play(t *testing.T, w workflowDoc, s scenario) map[string]string {
 		}
 		j := w.Jobs[name]
 		vars := map[string]string{
+			"github.ref": ref, "inputs.bypass": fmt.Sprint(s.bypass),
 			"github.event_name": s.event, "github.repository": "acme/app", "github.actor": person(s.actor),
 			"github.event.pull_request.head.repo.full_name": head, "github.event.pull_request.user.login": person(s.author),
 		}
@@ -258,6 +267,40 @@ func TestNothingIsDeployedUnlessEveryJobBeforePassed(t *testing.T) {
 	}
 	if deployed == 0 {
 		t.Error("nothing was ever deployed; the test proves nothing")
+	}
+}
+
+// A run by hand deploys main as a merge does. With the bypass failed tests don't keep production back, and all else still does.
+func TestARunByHand(t *testing.T) {
+	t.Parallel()
+	w := parseWorkflow(t)
+	ends := []string{"success", "failure", "cancelled", "skipped"}
+	for _, event := range []string{"workflow_dispatch", "push"} {
+		for _, bypass := range []bool{false, true} {
+			for _, failing := range []string{"", "setup", "check", "build", "code-checks", "apply", "deploy-tests", "browser-tests"} {
+				for _, end := range ends[1:] {
+					s := scenario{event: event, bypass: bypass, first: `["dev"]`, production: `["prod"]`, checks: oneCheck, tests: `["smoke"]`, browser: `["pages"]`, ends: map[string]string{failing: end}}
+					got := play(t, w, s)
+					tests := strings.HasSuffix(failing, "-tests")
+					if want := failing == "" || tests && bypass && end != "skipped"; ran(got["apply-production"]) != want || ran(got["deploy-tests-production"]) != want {
+						t.Errorf("%+v: %v, want production: %v", s, got, want)
+					}
+					if want := failing == "" || tests || failing == "apply" && end != "skipped"; ran(got["apply"]) != want {
+						t.Errorf("%+v: %v, want the others: %v", s, got, want)
+					}
+				}
+			}
+			s := scenario{event: event, branch: "mine", bypass: bypass, first: `["dev"]`, production: `["prod"]`, checks: oneCheck, tests: `["smoke"]`, browser: `["pages"]`}
+			for name, result := range play(t, w, s) {
+				if ran(result) && (strings.HasPrefix(name, "apply") || strings.Contains(name, "-tests") || name == "plan") {
+					t.Errorf("another branch: %s is %s", name, result)
+				}
+			}
+		}
+	}
+	stopped := play(t, w, scenario{event: "workflow_dispatch", bypass: true, runCancelled: true, first: `["dev"]`, production: `["prod"]`, checks: oneCheck})
+	if ran(stopped["apply"]) || ran(stopped["apply-production"]) {
+		t.Errorf("cancelled: %v", stopped)
 	}
 }
 

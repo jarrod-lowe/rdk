@@ -11,6 +11,12 @@ output "aws_url" {
   description = "AWS's own address of the API, with no slash at the end, which works also while its name is made, changed or removed. It is for functions."
 }
 
+# For the tests of new versions, which wait for the stage.
+output "canary_url" {
+  value       = "${aws_apigatewayv2_api.this.api_endpoint}/${aws_apigatewayv2_stage.this["canary"].name}"
+  description = "The address of the stage canary, which calls the newest version of each function, with no slash at the end. Only AWS's own address has it."
+}
+
 # No function may use this one, as it waits for the name.
 output "url" {
   value       = var.domain_name == "" ? aws_apigatewayv2_api.this.api_endpoint : "https://${var.domain_name}"

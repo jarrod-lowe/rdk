@@ -141,7 +141,7 @@ func examine(store repofs.Store, opts Options, resolve resolver, policy naming.P
 	all = append(all, checkAlarms(defs, given, environments(defs))...)
 	deps = giveAlarmTopics(defs, given, deps)
 	all = append(all, checkAlarmTopics(defs, given, deps)...)
-	tests := checkScheduledTests(defs, graph, given, environments(defs))
+	tests := append(checkScheduledTests(defs, graph, given, environments(defs)), checkTestsOfNewVersions(defs, graph, given, environments(defs))...)
 	all = append(all, tests...)
 	all = append(all, checkCDNs(defs)...)
 	all = append(all, checkDashboards(defs)...)

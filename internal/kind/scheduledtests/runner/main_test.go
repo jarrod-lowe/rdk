@@ -131,3 +131,16 @@ func TestWhatATestGets(t *testing.T) {
 		t.Errorf("%v\n%s", err, out.String())
 	}
 }
+
+// The log says which new versions a run is for. What starts it can send anything.
+func TestWhatARunIsFor(t *testing.T) {
+	for asked, want := range map[string]string{
+		`{"commit": "abc", "new_versions": {"w": "9", "a\nb": "4"}}`: `these tests are for the commit "abc": version "4" of "a\nb", version "9" of "w"` + "\n",
+		`{}`: "", ``: "", `null`: "", `"x"`: "", `{"new_versions": 1}`: "", `{"commit": "abc"}`: "",
+	} {
+		var out strings.Builder
+		if err := about([]byte(asked), &out); err != nil || out.String() != want {
+			t.Errorf("%s: %q, %v", asked, out.String(), err)
+		}
+	}
+}

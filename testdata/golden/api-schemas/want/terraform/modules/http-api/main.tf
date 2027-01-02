@@ -10,6 +10,11 @@ terraform {
 locals {
   document_path = "/openapi.json"
 
+  # The stages, and the name by which each calls the functions (DD-86). $default is the one that everybody calls, and
+  # has no path of its own. The pipeline tests a new version of a function at the other, whose path is /canary. AWS
+  # cannot rename a stage.
+  stages = { "$default" = "live", canary = "canary" }
+
   # The name of our own, if there is one, and none where the environment has no domain.
   domain = var.domain_name == "" ? [] : [var.domain_name]
 
@@ -98,18 +103,20 @@ resource "aws_apigatewayv2_api" "this" {
   }
 }
 
-# One for each function, however many calls go to it.
+# One for each function, however many calls go to it. The stage says by which name it calls the function, in a variable
+# that canary.sh knows too: an API from before there were variables gets it from there, as the stages come after
+# this. AWS takes a variable only in this longer form of the address.
 resource "aws_apigatewayv2_integration" "this" {
   for_each = var.functions
 
   api_id                 = aws_apigatewayv2_api.this.id
   integration_type       = "AWS_PROXY"
-  integration_uri        = each.value
+  integration_uri        = "arn:${split(":", each.value)[1]}:apigateway:${split(":", each.value)[3]}:lambda:path/2015-03-31/functions/${trimsuffix(each.value, ":live")}:$${stageVariables.rdk_alias}/invocations"
   payload_format_version = "2.0"
 
   # So the API may already call what this leads to. And when that permission is replaced, the old one goes only after
   # this has changed.
-  depends_on = [aws_lambda_permission.live]
+  depends_on = [aws_lambda_permission.live, aws_lambda_permission.canary]
 
   # AWS refuses to delete one that a route still goes to. So when a function is taken out, its
   # routes change first.
@@ -191,6 +198,22 @@ resource "aws_lambda_permission" "live" {
   }
 }
 
+# The same for the newest version, which only the stage canary may call.
+resource "aws_lambda_permission" "canary" {
+  for_each = var.functions
+
+  statement_id_prefix = "rdk-api-"
+  action              = "lambda:InvokeFunction"
+  function_name       = trimsuffix(each.value, ":live")
+  qualifier           = "canary"
+  principal           = "apigateway.amazonaws.com"
+  source_arn          = "${aws_apigatewayv2_api.this.execution_arn}/canary/*"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
 # The same for the function itself, as it was before functions had versions (DD-83). A permission for the one is none
 # for the other. When an integration changes from the function to live, AWS goes on calling the function for some seconds
 # (measured), and would answer 500 without this. It is for the same API, so it lets nobody else in. It can go in a later
@@ -252,12 +275,16 @@ resource "aws_cloudwatch_log_resource_policy" "this" {
 
 # It has no tags, and so another provider. AWS judges what may be done to a stage that has
 # tags by those alone, and one without by its API's.
+#
+# Both stages have the same calls, checks, limits and log. So nobody can do more at one than at the other.
 resource "aws_apigatewayv2_stage" "this" {
+  for_each = local.stages
   provider = aws.untagged
 
-  api_id      = aws_apigatewayv2_api.this.id
-  name        = "$default"
-  auto_deploy = true
+  api_id          = aws_apigatewayv2_api.this.id
+  name            = each.key
+  auto_deploy     = true
+  stage_variables = { rdk_alias = each.value }
 
   default_route_settings {
     throttling_rate_limit  = var.requests_per_second
@@ -306,7 +333,13 @@ resource "aws_apigatewayv2_stage" "this" {
   }
 
   # So the API answers nothing until every call is there and may reach its function.
-  depends_on = [aws_apigatewayv2_route.this, aws_apigatewayv2_route.document, aws_lambda_permission.live, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]
+  depends_on = [aws_apigatewayv2_route.this, aws_apigatewayv2_route.document, aws_lambda_permission.live, aws_lambda_permission.canary, aws_lambda_permission.this, aws_cloudwatch_log_resource_policy.this]
+}
+
+# There was one stage before DD-86.
+moved {
+  from = aws_apigatewayv2_stage.this
+  to   = aws_apigatewayv2_stage.this["$default"]
 }
 
 # A name of our own (DD-69). AWS's address stays beside it, with the same checks, limits and log, so that
@@ -371,10 +404,11 @@ resource "aws_apigatewayv2_api_mapping" "this" {
 
   api_id      = aws_apigatewayv2_api.this.id
   domain_name = aws_apigatewayv2_domain_name.this[0].id
-  stage       = aws_apigatewayv2_stage.this.name
+  stage       = aws_apigatewayv2_stage.this["$default"].name
 }
 
-# AWS counts the answers of the whole API, with those that it gave itself, as when a function failed.
+# AWS counts every answer of the stage that everybody calls, with those that it gave itself, as when a function failed.
+# A failed test of a new version is at the other one, and sets off nothing (DD-86).
 resource "aws_cloudwatch_metric_alarm" "errors" {
   alarm_name = var.errors_alarm_name
   alarm_description = join(" ", [
@@ -385,7 +419,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
 
   namespace   = "AWS/ApiGateway"
   metric_name = "5xx"
-  dimensions  = { ApiId = aws_apigatewayv2_api.this.id }
+  dimensions  = { ApiId = aws_apigatewayv2_api.this.id, Stage = aws_apigatewayv2_stage.this["$default"].name }
   statistic   = "Sum"
   period      = 300
 

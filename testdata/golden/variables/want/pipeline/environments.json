@@ -7,7 +7,7 @@
       "account_name": "workloads-dev",
       "state_key": "demo/dev/terraform.tfstate",
       "stack": "demo-dev-rdk-bootstrap",
-      "roles_template_sha256": "535ed39fad2502bd9b8fa69ecdff0d36e528a46f34ad46727669fa3caa49883e",
+      "roles_template_sha256": "f52efb16620d3e4125a2139ead3a18680d702f5a95f89031b32017787edbfc6f",
       "roles_version": 43,
       "plan_role": "demo-dev-rdk-plan",
       "apply_role": "demo-dev-rdk-apply",
@@ -16,7 +16,19 @@
       "parameter_path": "/demo/dev/",
       "published_path": "/published/dev/",
       "project_published_path": "/published/dev/demo/",
-      "versions_kept": 10
+      "versions_kept": 10,
+      "rollout": {
+        "name": "quick",
+        "strategy": "canary",
+        "steps": [
+          {
+            "share": 0,
+            "test_runs": 1,
+            "wait_seconds": 0
+          }
+        ],
+        "alarms_already_on": "ignore"
+      }
     },
     {
       "name": "prod-eu",
@@ -24,7 +36,7 @@
       "account_name": "workloads-prod",
       "state_key": "demo/prod-eu/terraform.tfstate",
       "stack": "demo-prod-eu-rdk-bootstrap",
-      "roles_template_sha256": "535ed39fad2502bd9b8fa69ecdff0d36e528a46f34ad46727669fa3caa49883e",
+      "roles_template_sha256": "f52efb16620d3e4125a2139ead3a18680d702f5a95f89031b32017787edbfc6f",
       "roles_version": 43,
       "plan_role": "demo-prod-eu-rdk-plan",
       "apply_role": "demo-prod-eu-rdk-apply",
@@ -34,6 +46,28 @@
       "published_path": "/published/prod-eu/",
       "project_published_path": "/published/prod-eu/demo/",
       "versions_kept": 10,
+      "rollout": {
+        "name": "careful",
+        "strategy": "canary",
+        "steps": [
+          {
+            "share": 0,
+            "test_runs": 2,
+            "wait_seconds": 20
+          },
+          {
+            "share": 10,
+            "test_runs": 5,
+            "wait_seconds": 60
+          },
+          {
+            "share": 50,
+            "test_runs": 5,
+            "wait_seconds": 60
+          }
+        ],
+        "alarms_already_on": "ignore"
+      },
       "missing_reviewers": "warn",
       "different_reviewers": "warn"
     }

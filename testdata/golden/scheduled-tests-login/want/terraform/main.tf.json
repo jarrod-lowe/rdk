@@ -71,6 +71,16 @@
         "failures_in_a_row": 2
       },
       "alarm_topic": "${var.deployment.alarm_topic}",
+      "canary_apis": {
+        "RDK_API_CORE_URL": {
+          "execution_arn": "${module.core.execution_arn}",
+          "url": "${module.core.canary_url}"
+        }
+      },
+      "canary_log_group_name": "${replace(replace(var.names[\"health\"][\"canary_log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_name": "${replace(replace(var.names[\"health\"][\"canary_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_role_name": "${replace(replace(var.names[\"health\"][\"canary_role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_starter_name": "${replace(replace(var.names[\"health\"][\"canary_starter_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "description": "Checks all the time that the API answers",
       "environment": "${var.environment}",
       "failures_alarm_name": "${replace(replace(var.names[\"health\"][\"failures_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -87,6 +97,7 @@
           ]
         }
       ],
+      "repository": "${var.deployment.repository}",
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"health\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
@@ -108,6 +119,16 @@
         "failures_in_a_row": 3
       },
       "alarm_topic": "${var.deployment.alarm_topic}",
+      "canary_apis": {
+        "RDK_API_CORE_URL": {
+          "execution_arn": "${module.core.execution_arn}",
+          "url": "${module.core.canary_url}"
+        }
+      },
+      "canary_log_group_name": "${replace(replace(var.names[\"logins\"][\"canary_log_group_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_name": "${replace(replace(var.names[\"logins\"][\"canary_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_role_name": "${replace(replace(var.names[\"logins\"][\"canary_role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
+      "canary_starter_name": "${replace(replace(var.names[\"logins\"][\"canary_starter_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "description": "Checks all the time that people can log in",
       "environment": "${var.environment}",
       "failures_alarm_name": "${replace(replace(var.names[\"logins\"][\"failures_alarm_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
@@ -127,6 +148,7 @@
           ]
         }
       ],
+      "repository": "${var.deployment.repository}",
       "role_boundary_name": "${var.roles.boundary}",
       "role_name": "${replace(replace(var.names[\"logins\"][\"role_name\"], \"{account}\", var.deployment.account), \"{region}\", var.deployment.region)}",
       "role_path": "${var.roles.path}",
