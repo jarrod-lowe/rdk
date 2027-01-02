@@ -131,6 +131,51 @@ func TestTheTypesOfFilesInADocument(t *testing.T) {
 	goRun(t, newModule(t, files), "vet", "./...")
 }
 
+// A schema of the API's own that has all the fields of a file's has the types of the parts of that file too. In OpenAPI 3.0 those
+// parts are schemas of their own.
+func TestAPartOfAFileInATypeOfTheDocument(t *testing.T) {
+	thing := "description: d\ntype: object\nrequired: [n]\nproperties:\n  n: { $ref: '#/$defs/n' }\n  line: { $ref: '#/$defs/line' }\n  state: { $ref: '#/$defs/state' }\n  lines: { type: array, items: { $ref: '#/$defs/line' } }\n" +
+		"$defs:\n  n: { type: integer }\n  state: { type: string, enum: [a, b] }\n  line: { type: object, properties: { q: { $ref: '#/$defs/n' } } }\n"
+	const own = "S: { allOf: [{ $ref: ../schemas/thing.yaml }, { type: object, properties: { more: { type: string } } }] }"
+	for version, schemas := range map[string]string{"3.1.0": own, "3.0.3": own, "3.0.3 with the file too": own + "\n    T: { type: object, properties: { thing: { $ref: ../schemas/thing.yaml } } }"} {
+		t.Run(version, func(t *testing.T) {
+			text := strings.Replace(document(schemas), "openapi: 3.1.0", "openapi: "+strings.Fields(version)[0], 1)
+			if strings.Contains(version, "too") {
+				text = strings.Replace(text, "{'204': {description: Done}}", "{'200': {description: Done, content: {application/json: {schema: {$ref: '#/components/schemas/T'}}}}}", 1)
+			}
+			files, err := withFiles(t, text, "mail", map[string]string{"thing.yaml": thing})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if types := files["rdk-managed/api/mail/types.go"]; strings.Count(types, "schemas.Thing") != strings.Count(schemas, "T: {") {
+				t.Errorf("a part has the type of the whole:\n%s", types)
+			}
+			files["handlers/mail/handler.go"] = "package mail\n\ntype Handler struct{}\n"
+			files["handlers/mail/part_test.go"] = `package mail
+
+import (
+	"encoding/json"
+	"testing"
+
+	api "example.com/m/rdk-managed/api/mail"
+)
+
+func TestIt(t *testing.T) {
+	const in = ` + "`" + `{"n":3,"line":{"q":4},"state":"a","lines":[{"q":5}],"more":"x"}` + "`" + `
+	var s api.S
+	if err := json.Unmarshal([]byte(in), &s); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := json.Marshal(s); err != nil || string(out) != in || s.N != 3 || *s.Line.Q != 4 {
+		t.Errorf("%s: %v", out, err)
+	}
+}
+`
+			goRun(t, newModule(t, files), "test", "./...")
+		})
+	}
+}
+
 // A body that is a file's schema itself: the package with the calls then uses the types, and its own variable has another name.
 func TestABodyThatIsAFile(t *testing.T) {
 	one := strings.Replace(document("S: {type: string}"), "'#/components/schemas/S'", "../schemas/address.yaml", 1)

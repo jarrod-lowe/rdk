@@ -870,9 +870,7 @@ It is there to find accidents. It is no guarantee against somebody who wants to 
 
 ## B50: Schemas in one place: what is left
 
-All five parts of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, using them in an API's document, sending to queues, classifying a schema and its fields, `policy/schemas`, and `external-schemas` for those of another repository. Left:
-
-- **One live test of parts 1 to 5.** It needs the user's approval first, with a price. For part 5 it also needs a second repository with a tag.
+All five parts of the [design](superpowers/specs/2027-01-02-schemas-design.md) (DD-89) are built: the files in `schemas/`, their Go types, naming them, comparing what a schedule and a table send, using them in an API's document, sending to queues, classifying a schema and its fields, `policy/schemas`, and `external-schemas` for those of another repository.
 
 Not in any part: naming another repository's schema in an API's document, comparing a schema with its last version, typing the input of a whole job of a step function, and whether the [schema for traces](#b12-a-schema-for-traces-across-a-repository) is one of these.
 
