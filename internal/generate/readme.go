@@ -84,6 +84,9 @@ func writeRecords(b *strings.Builder, n connect.Node) {
 			which = "the policy " + codeSpan(r.Policy)
 		}
 		b.WriteString(fmt.Sprintf("- %s: %s\n", codeSpan(r.To), which))
+		if r.Key != "" {
+			b.WriteString(fmt.Sprintf("  - Encrypted with: %s\n", codeSpan(r.Key)))
+		}
 		if r.Class != "" {
 			b.WriteString(fmt.Sprintf("  - Data: %s\n", codeSpan(r.Class)))
 		}

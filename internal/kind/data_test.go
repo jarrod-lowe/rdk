@@ -74,6 +74,9 @@ func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.
 					field = schema.InputLogs + "." + e.Traversal[2].(hcl.TraverseAttr).Name
 				}
 			}
+			if key, ok := attributeOf(b, "kms_key_id").(*hclsyntax.ScopeTraversalExpr); field != "" && (!ok || len(key.Traversal) != 3 || !refersTo(key, "var", schema.InputLogs) || key.Traversal[2].(hcl.TraverseAttr).Name != schema.InputRecordKey) {
+				out = append(out, name+"'s log cannot have a key of the project's own: give it kms_key_id = var."+schema.InputLogs+"."+schema.InputRecordKey)
+			}
 			made = append(made, days+field)
 		}
 	}
@@ -98,6 +101,13 @@ func tellProblems(t *testing.T, name string, does schema.DataHandled, module fs.
 		out = append(out, fmt.Sprintf("%s says that it has logs for %v, and its module makes some for %v: say so in DataHandled", name, said, made))
 	}
 	return out
+}
+
+func attributeOf(b *hclsyntax.Block, name string) hclsyntax.Expression {
+	if a := b.Body.Attributes[name]; a != nil {
+		return a.Expr
+	}
+	return nil
 }
 
 // keepers are the resources that keep the project's data, and that encrypt it themselves. A bucket is not one here, as a
@@ -267,6 +277,7 @@ func TestEveryKindSaysWhereItsDataIs(t *testing.T) {
 // What the test above is for.
 func TestAKindThatSaysTooLittleIsFound(t *testing.T) {
 	const log, regions = "resource \"aws_cloudwatch_log_group\" \"x\" {\n  retention_in_days = %s\n}\n", "variable \"regions\" {\n  default = null\n}\n"
+	const aLog = "resource \"aws_cloudwatch_log_group\" \"x\" {\n  retention_in_days = %s\n  kms_key_id = %s\n}\n"
 	const queue = "resource \"aws_sqs_queue\" \"x\" {\n  kms_master_key_id = %s\n}\n"
 	fine := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.AtRestNothing}
 	keeps := func(how schema.AtRest) schema.DataHandled { d := fine; d.AtRest = how; return d }
@@ -292,7 +303,8 @@ func TestAKindThatSaysTooLittleIsFound(t *testing.T) {
 		"another time":                 {with(schema.DataLog{Name: "a", Days: 7}), fmt.Sprintf(log, "30"), false, "logs for [7]"},
 		"a log for ever":               {with(schema.DataLog{Name: "a", Days: 30}), "resource \"aws_cloudwatch_log_group\" \"x\" {}\n", false, "makes some for []"},
 		"the same time":                {with(schema.DataLog{Name: "a", Days: 30}), fmt.Sprintf(log, "30"), false, ""},
-		"a setting":                    {with(schema.DataLog{Name: "a", Days: 77, Field: "logs.keep_days"}), fmt.Sprintf(log, "var.logs.keep_days"), false, ""},
+		"a setting":                    {with(schema.DataLog{Name: "a", Days: 77, Field: "logs.keep_days"}), fmt.Sprintf(aLog, "var.logs.keep_days", "var.logs.encryption_key_arn"), false, ""},
+		"a log that cannot have a key": {with(schema.DataLog{Name: "a", Days: 77, Field: "logs.keep_days"}), fmt.Sprintf(aLog, "var.logs.keep_days", "var.logs.key"), false, "give it kms_key_id = var.logs.encryption_key_arn"},
 		"another setting":              {with(schema.DataLog{Name: "a", Days: 77, Field: "logs.keep_days"}), fmt.Sprintf(log, "var.logs.days"), false, "makes some for [logs.days]"},
 		"traces that it does not say":  {fine, "resource \"aws_lambda_function\" \"x\" {\n  tracing_config {}\n}\n", false, "its module makes them: true"},
 		"Regions that only AWS knows":  {more(), "", false, "needs RegionInputs"},

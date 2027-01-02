@@ -127,12 +127,13 @@ variable "burst" {
 
 variable "logs" {
   type = object({
-    keep_days      = optional(number, 30)
-    classification = optional(string)
+    keep_days          = optional(number, 30)
+    classification     = optional(string)
+    encryption_key_arn = optional(string)
   })
   default     = {}
   nullable    = false
-  description = "How many days the log of requests is kept. And the classification of what is in it, for its tag, if that is not the definition's."
+  description = "How many days the log of requests is kept. And the classification of what is in it, for its tag, if that is not the definition's. And the ARN of its key, if that is one of the project's own."
 }
 
 variable "errors_alarm_name" {

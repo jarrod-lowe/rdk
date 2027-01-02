@@ -2,6 +2,7 @@ kind: dynamodb-table
 name: notes
 description: The notes, by folder
 data_classification: protected
+encryption_key: notes-key
 connections:
   changes:
     - event: note-changed
@@ -13,3 +14,4 @@ connections:
       classification_reason: Only the ID of the note
   $logs:
     - log_policy: brief
+      encryption_key: notes-key

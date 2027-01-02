@@ -5,7 +5,7 @@ entry says why it matters and what it touches; design happens when it is
 picked up.
 
 Each entry has an ID, such as B7. An ID never changes and is never used again, even after its entry is gone, and the
-order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B60**.
+order of the entries means nothing. A new entry takes the next free ID, and raises it here: **the next free ID is B63**.
 
 ## B2: ISO-partition regions
 
@@ -876,7 +876,7 @@ Not in any part: naming another repository's schema in an API's document, compar
 
 ## B51: Encryption keys: what is left
 
-`kind: encryption-key` (DD-84) makes a key, and buckets, tables, queues and event buses can use it. The [design](superpowers/specs/2027-01-01-encryption-keys-design.md) has both parts. Not done:
+`kind: encryption-key` (DD-84) makes a key, and buckets, tables, queues, event buses and [logs](#b52-settings-for-logs-and-traces-what-is-left) can use it. The [design](superpowers/specs/2027-01-01-encryption-keys-design.md) has both parts. Not done:
 
 - **Part 2:** secrets, vector buckets, user pools and step functions. Until then, they give the finding `encryption_too_weak` for data that needs `own-key`.
   - A **vector bucket** takes a key only when it is made, and S3 Vectors itself needs the use of it.
@@ -889,15 +889,9 @@ Not in any part: naming another repository's schema in an API's document, compar
 ## B52: Settings for logs and traces, what is left
 
 **What is there.** [DD-90](design-decisions.md#dd-90--logs-and-traces-are-connections-with-policies): `$logs` and `$traces` are connections, with a classification of their own if somebody says so. `policy/logs` and
-`policy/traces` say how long logs are kept, from which level up, and whether traces are recorded. A classification can limit how long traces are kept. The design of both parts is in
+`policy/traces` say how long logs are kept, from which level up, and whether traces are recorded. A classification can limit how long traces are kept. A log can have an
+[encryption key](#b51-encryption-keys-what-is-left) of the project's own, and `encryption: own-key` counts for logs and traces. The design is in
 [its spec](superpowers/specs/2027-01-02-logs-and-traces-design.md).
-
-**What is left, and designed:** a key of the project's own for logs ([B51](#b51-encryption-keys-what-is-left) has the other stores).
-
-- `encryption_key` on `$logs` names an encryption key. Until then it is refused there as an unknown field.
-- `encryption: own-key` counts for logs and traces too, as `encryption_too_weak`. X-Ray takes such a key only for a whole account and Region, so a trace of that data is always a finding.
-- A key's `allowed_data_classifications` holds for the classification of the logs, and every key lets CloudWatch Logs in for the project's log groups.
-- Its live test has to show that a log group gets a key, changes to another and loses it again, with its old lines readable, and whether the function's role needs the use of the key.
 
 **What is left, and not designed:**
 
@@ -958,3 +952,18 @@ shouldn't, and can only make a good guess.
 **What it touches.** The type maker in `internal/openapi/apigen`, which has the schemas in a form that isn't Go's, and where an app finds what rdk makes. An API and live updates can share a schema, and then one type is enough for both.
 
 **Open question.** Whether the types are enough, or an app also needs a client for the API and for live updates.
+
+## B62: Paths that AWS answers itself
+
+**Why.** API Gateway answers `GET /ping` by itself, with status 200 and the text "Healthy Connection". So the function is never called, and the API's access log has no line for it. rdk accepts such a call in an OpenAPI document,
+and the test that it writes for the call passes. This was measured on an HTTP API on 2 January 2027. `/sping` may be the same, and was not tried.
+
+**What it does.** rdk could refuse these paths with `api-path-reserved`, as it refuses `GET /openapi.json` (DD-48), and say that AWS answers them.
+
+**What it touches.** The check in `internal/openapi/calls.go`, the entry in [errors.md](errors.md), and what the README says of the paths that an API can't have.
+
+**Open questions.**
+
+- Which paths and methods AWS answers itself, and whether that holds behind a domain name of the project's own and through a CDN.
+- What a call that takes any method there, or the rest of a path such as `/{rest+}`, has to say. It gets every other request, and never this one.
+- Whether an API that has such a call already is refused, or warned first. Its function never gets that call, but the rest of the API works and can be deployed.

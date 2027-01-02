@@ -24,6 +24,9 @@ const (
 // InputRecordClass is the member of InputLogs with the classification of the log, if it is not the definition's.
 const InputRecordClass = "classification"
 
+// InputRecordKey is the member of InputLogs with the ARN of the log's key, if that is one of the project's.
+const InputRecordKey = "encryption_key_arn"
+
 // TraceRetentionDays is how long X-Ray keeps a trace, which nobody can change:
 // https://docs.aws.amazon.com/general/latest/gr/xray.html
 const TraceRetentionDays = 30

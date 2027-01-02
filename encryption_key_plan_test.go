@@ -22,7 +22,7 @@ func keyTest(variables, asserts string) string {
 	return `
 mock_provider "aws" {
   mock_data "aws_partition" {
-    defaults = { partition = "aws-cn" }
+    defaults = { partition = "aws-cn", dns_suffix = "amazonaws.com.cn" }
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
@@ -36,6 +36,7 @@ run "key" {
   variables {
     name        = "demo-dev-mail-key"
     description = "For mail"
+    log_groups  = "/demo/dev/*"
     ` + variables + `
   }
 ` + asserts + `
@@ -43,7 +44,7 @@ run "key" {
 `
 }
 
-// The policy has nothing for a service that no store of the key needs.
+// The policy has nothing for a service that no store of the key needs, but for the project's logs, which are in every key's.
 var keyModuleTests = map[string]string{
 	"default.tftest.hcl": keyTest("", `
   assert {
@@ -61,6 +62,11 @@ var keyModuleTests = map[string]string{
   assert {
     condition = jsondecode(aws_kms_key_policy.this.policy).Statement == [
       { Sid = "AccountDecides", Effect = "Allow", Principal = { AWS = "arn:aws-cn:iam::123456789012:root" }, Action = "kms:*", Resource = "*" },
+      {
+        Sid       = "KeepLogs", Effect = "Allow", Principal = { Service = "logs.cn-north-1.amazonaws.com.cn" }, Resource = "*"
+        Action    = ["kms:Decrypt", "kms:Describe*", "kms:Encrypt", "kms:GenerateDataKey*", "kms:ReEncrypt*"]
+        Condition = { ArnLike = { "kms:EncryptionContext:aws:logs:arn" = "arn:aws-cn:logs:cn-north-1:123456789012:log-group:/demo/dev/*" } }
+      },
     ]
     error_message = "the policy is ${aws_kms_key_policy.this.policy}"
   }`),
@@ -89,7 +95,7 @@ var keyModuleTests = map[string]string{
       { rules = ["arn:aws-cn:events:cn-north-1:123456789012:rule/a", "arn:aws-cn:events:cn-north-1:123456789012:rule/b"], roles = ["arn:aws-cn:iam::123456789012:role/mailer"] },
     ]`, `
   assert {
-    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s.Sid] == ["AccountDecides", "ServeFiles", "KeepEvents", "SendFromRules", "SendFromRoles"]
+    condition     = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s.Sid] == ["AccountDecides", "ServeFiles", "KeepEvents", "KeepLogs", "SendFromRules", "SendFromRoles"]
     error_message = "the policy has other statements"
   }
   assert {
@@ -112,14 +118,14 @@ var keyModuleTests = map[string]string{
     error_message = "EventBridge cannot keep the events of the bus, or can do more"
   }
   assert {
-    condition = jsondecode(aws_kms_key_policy.this.policy).Statement[3] == {
+    condition = jsondecode(aws_kms_key_policy.this.policy).Statement[4] == {
       Sid = "SendFromRules", Effect = "Allow", Principal = { Service = "events.amazonaws.com" }, Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = "*"
       Condition = { ArnEquals = { "aws:SourceArn" = ["arn:aws-cn:events:cn-north-1:123456789012:rule/a", "arn:aws-cn:events:cn-north-1:123456789012:rule/b"] } }
     }
     error_message = "the rules cannot send to the queue, or others can"
   }
   assert {
-    condition = jsondecode(aws_kms_key_policy.this.policy).Statement[4] == {
+    condition = jsondecode(aws_kms_key_policy.this.policy).Statement[5] == {
       Sid = "SendFromRoles", Effect = "Allow", Principal = { AWS = ["arn:aws-cn:iam::123456789012:role/mailer"] }, Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = "*"
       Condition = { StringEquals = { "kms:ViaService" = "sqs.cn-north-1.amazonaws.com" } }
     }
@@ -263,7 +269,7 @@ func TestAKeyThatIsTurnedOffStaysOff(t *testing.T) {
 	write := func(description, more string) {
 		writeFiles(t, dir, map[string]string{"main.tf.json": fmt.Sprintf(`{"terraform":{"required_providers":{"aws":{"source":"hashicorp/aws","version":"6.75.0"}}},
 "provider":{"aws":{"region":"ap-southeast-2","access_key":"none","secret_key":"none","skip_credentials_validation":true,"skip_metadata_api_check":true,"max_retries":1}},
-"module":{"ours":{"source":"./key","name":"demo-dev-ours","description":%q%s}}}`, description, more)})
+"module":{"ours":{"source":"./key","name":"demo-dev-ours","log_groups":"/demo/dev/*","description":%q%s}}}`, description, more)})
 	}
 	run := func(args ...string) (string, error) {
 		return terraformAt(server.URL, tf, dir, append(args, "-input=false", "-no-color")...)

@@ -14,6 +14,13 @@ classifications:
   protected:
     description: Notes, addresses and logins
     regions: [ap-southeast-2]
+    # Of logs too. Traces can have no such key, so nothing may record any.
+    encryption: own-key
     maximum_log_retention_days: 30
     # Fewer than the 30 for which AWS keeps them, so nothing may record any.
     maximum_trace_retention_days: 7
+exceptions:
+  - resource: totals
+    finding: encryption_too_weak
+    level: ignore
+    reason: rdk cannot give a step function a key yet, and its log has one

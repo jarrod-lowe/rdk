@@ -74,7 +74,15 @@ func References(attrs map[string]any) []offer.Reference {
 func Inputs(attrs map[string]any) map[string]any { return inputs(attrs, outputARN) }
 
 // BusInputs is the same for an event bus, which cannot be made before the key's policy lets EventBridge in.
-func BusInputs(attrs map[string]any) map[string]any { return inputs(attrs, outputForBuses) }
+func BusInputs(attrs map[string]any) map[string]any { return inputs(attrs, outputWithPolicy) }
+
+// LogARN is a key's ARN for a log, which cannot have the key before its policy lets CloudWatch Logs in.
+func LogARN(key string) string { return fmt.Sprintf("${module.%s.%s}", key, outputWithPolicy) }
+
+// LogReference is the reference of a definition to the key of its log, at a field.
+func LogReference(key, field string) offer.Reference {
+	return offer.Reference{Field: field, Resource: key, Output: outputARN, Kind: Name, Purpose: "to encrypt its log with that key", Carries: offer.CarriesNoData}
+}
 
 func inputs(attrs map[string]any, output string) map[string]any {
 	out, old := map[string]any{}, map[string]any{}

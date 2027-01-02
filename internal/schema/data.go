@@ -88,7 +88,7 @@ type DataHandled struct {
 	OldestTLS string
 	// TLSHint is what to do about it, if there is something.
 	TLSHint string
-	// AtRest is whose key encrypts what it stores. Logs do not count: theirs is always AWS's.
+	// AtRest is whose key encrypts what it stores. Its log does not count here: the definition says under $logs which key that has.
 	AtRest AtRest
 	Logs   []DataLog
 	// Traces says that X-Ray gets traces of it, which AWS keeps for TraceRetentionDays.
