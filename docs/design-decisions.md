@@ -4720,6 +4720,7 @@ for the whole project: `policy/logs` (`keep_days` and `lowest_level`) and `polic
 
 - **That the policy holds within one account is not proven.** AWS's examples are for other accounts. Until the live test has shown it, `rdk apply` is the only sure check of event names.
 - **Whoever can give a role tags, a path or a name can make it fit.** With the tag `rdk:project` of the bus's own project, it gets every event. It needs permissions of its own for that, and to subscribe.
+- **A `*` in a name also fits a path that begins so,** such as `app-prod-*` and the role `other` at `/app-prod-team/`. IAM's `*` takes a `/`, and it has no condition for a role's name alone. The README says so. Tags, or a name without `*`, don't have this.
 - **Taking out an event or a role cuts nobody off.** AWS looks only when a subscriber is made or its filter changes.
 - **The apply role could let another account in,** as IAM can't look into the policy that it puts. It may do that only for its own project's buses.
 - **For a moment a bus can have its tag before its policy,** when it begins to be shared. Its address isn't published until both are there.

@@ -171,7 +171,7 @@ func PermissionsSetting() schema.Field {
 							roleField(pathField, `^/(`+inName+`/)*$`, "the path of a role in IAM, which starts and ends with /, such as /other-app/. It can have * and ${environment}",
 								"The path of the role, such as /other-app/. That is also for the paths under it. Without this, any path will do.", "[/other-app/]"),
 							roleField(roleNameField, `^`+inName+`$`, "the name of a role, without its path, such as other-app-*. It can have * and ${environment}",
-								"The name of the role, without its path. A * in it is for any characters. Without this, any name will do.", "[\"other-app-${environment}-*\"]"),
+								"The name of the role, without its path. A * in it is for any characters, also for a /: app-* also fits a role with any name at the path /app-team/, as IAM compares the two as one text. Without this, any name will do.", "[\"other-app-${environment}-*\"]"),
 						}}},
 			}, statementFields()...)}}
 }

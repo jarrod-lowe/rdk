@@ -2619,7 +2619,8 @@ subscribe_permissions:
 This gives the right to subscribe, in the same AWS account and Region. Nothing is sent to anyone until their own project makes a subscriber, which is AWS's name for what takes events from a bus. rdk can't yet make one for a bus of another project.
 
 - **The role is the one that makes the subscriber,** such as the other project's deploy role. AWS checks it then, and not for each event. Your own project needs no entry.
-- **A role has to fit everything in one entry of `granted_to_roles`.** Any one entry is enough, and so is any one item of a list. Each entry needs `tags`, `path` or `name`, and a `*` works in the last two.
+- **A role has to fit everything in one entry of `granted_to_roles`.** Any one entry is enough, and so is any one item of a list. Each entry needs `tags`, `path` or `name`.
+- **A `*` works in `path` and `name`, and also stands for a `/`.** IAM can only compare a role's path and name as one text. So `app-prod-*` also fits a role called `other` at the path `/app-prod-team/`. If others can make roles at paths of their own choice in the account, use `tags`, or a name without `*`.
 - **`${environment}` is the bus's environment.** A list can also differ by type of environment, such as `name: { default: [app-test], prod: [app-prod] }`.
 - **Every deploy role that rdk makes has the tags `rdk:project` and `rdk:environment`.** With only `rdk:environment`, you let in every rdk project of that environment.
 - **Each event has to be one that a table or a step function of this project sends to the bus.**
