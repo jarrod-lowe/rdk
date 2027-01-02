@@ -48,6 +48,8 @@ func TestTooMuchForOneRole(t *testing.T) {
 			var d *diag.Error
 			if !errors.As(err, &d) || d.Code != diag.CodePermissionsTooLarge || d.File != c.file || d.Field != "connections" || !strings.Contains(d.Summary, "10240") || !strings.Contains(d.Summary, "one (") || !strings.Contains(d.Hint, "wildcard") {
 				t.Errorf("%+v", err)
+			} else if strings.Contains(d.Summary, "about its traces") != (c.fn != "") { // which every function's role has
+				t.Errorf("the traces: %s", d.Summary)
 			}
 		})
 	}

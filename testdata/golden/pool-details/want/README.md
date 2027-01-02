@@ -702,6 +702,8 @@ Connects to:
 - people (user-pool)
   - Settings: `apps: ["web","cli"]`
   - Receives: `PEOPLE_CLI_CLIENT_ID`, `PEOPLE_CLI_SCOPES`, `PEOPLE_ISSUER`, `PEOPLE_LOGIN_URL`, `PEOPLE_WEB_CLIENT_ID`, `PEOPLE_WEB_SCOPES`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### people (user-pool)
 

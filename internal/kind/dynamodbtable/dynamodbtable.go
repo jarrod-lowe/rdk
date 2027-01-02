@@ -351,15 +351,20 @@ const (
 	longestARN  = len("arn:aws-us-gov:dynamodb::123456789012:table/") + naming.MaxRegionLength
 )
 
-// DataHandled says that the rows are in the environment's Region. What sends the table's events has a log, whose
-// retention nobody can choose.
-func (k Kind) DataHandled(attrs map[string]any, _ schema.DataIn) schema.DataHandled {
+// DataHandled says that the rows are in the environment's Region. What sends the table's events has a log.
+func (k Kind) DataHandled(attrs map[string]any, in schema.DataIn) schema.DataHandled {
 	out := schema.DataHandled{Places: []schema.DataPlace{{}}, OldestTLS: schema.TLS12, AtRest: schema.KeyOf(attrs)}
 	if k.sends(attrs) {
-		out.Logs = []schema.DataLog{{Name: "the log of what sends its events", Days: relayLogDays}}
+		out.Logs = in.KeptLog("the log of what sends its events")
 	}
 	return out
 }
 
-// relayLogDays is as in the module. A test over the registry compares them.
-const relayLogDays = 30
+// Records: a table that sends events has the log of rdk's function that sends them.
+func (k Kind) Records(attrs map[string]any) schema.Records {
+	out := schema.Records{Logs: k.sends(attrs), NoTraces: "rdk's function that sends a table's events records no traces"}
+	if !out.Logs {
+		out.NoLogs = "the table sends no events, so rdk makes no function for it that would have a log"
+	}
+	return out
+}

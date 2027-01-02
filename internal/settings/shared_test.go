@@ -22,13 +22,13 @@ func source(name, version string, policies ...parse.Definition) parse.Definition
 	return d
 }
 
-const logDays = "log_retention_days"
+const seconds = "timeout_seconds"
 
 // The design's order, for each type by itself.
 func TestASharedDefaultGivesWayToTheRepositorysOwn(t *testing.T) {
 	envs := []parse.Definition{env("dev", "dev"), env("stage", "stage"), env("prod", "prod")}
 	house := func(v values) parse.Definition {
-		return source("house-rules", "v1.2.0", defaults("functions.yaml", map[string]values{logDays: v}))
+		return source("house-rules", "v1.2.0", defaults("functions.yaml", map[string]values{seconds: v}))
 	}
 	for name, tt := range map[string]struct {
 		attrs    map[string]any
@@ -41,8 +41,8 @@ func TestASharedDefaultGivesWayToTheRepositorysOwn(t *testing.T) {
 		"one type of its own":        {nil, values{"dev": 3}, values{"default": 30, "prod": 365}, map[string]any{"dev": 3, "stage": 30, "prod": 365}, []string{"dev 30 3"}},
 		"every type of its own":      {nil, values{"default": 7}, values{"prod": 365}, map[string]any{"dev": 7, "stage": 7, "prod": 7}, []string{"prod 365 7"}},
 		"the same value of its own":  {nil, values{"default": 7}, values{"default": 7}, map[string]any{"dev": 7, "stage": 7, "prod": 7}, nil},
-		"none for a type":            {nil, nil, values{"prod": 365}, map[string]any{"dev": 30, "stage": 30, "prod": 365}, nil},
-		"the definition's own value": {map[string]any{logDays: 14}, nil, values{"prod": 365}, map[string]any{"dev": 14, "stage": 14, "prod": 14}, nil},
+		"none for a type":            {nil, nil, values{"prod": 365}, map[string]any{"dev": 10, "stage": 10, "prod": 365}, nil},
+		"the definition's own value": {map[string]any{seconds: 14}, nil, values{"prod": 365}, map[string]any{"dev": 14, "stage": 14, "prod": 14}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			attrs := tt.attrs
@@ -51,7 +51,7 @@ func TestASharedDefaultGivesWayToTheRepositorysOwn(t *testing.T) {
 			}
 			defs := append(slices.Clone(envs), function("f", attrs), house(tt.shared))
 			if tt.own != nil {
-				defs = append(defs, defaults("house.yaml", map[string]values{logDays: tt.own}))
+				defs = append(defs, defaults("house.yaml", map[string]values{seconds: tt.own}))
 			}
 			table, ds := Resolve(defs)
 			if len(ds) > 0 {
@@ -60,7 +60,7 @@ func TestASharedDefaultGivesWayToTheRepositorysOwn(t *testing.T) {
 			got := map[string]any{}
 			for _, s := range table.All("f") {
 				for env, v := range s.In {
-					if s.Name == logDays {
+					if s.Name == seconds {
 						got[env] = v.Value
 					}
 				}
@@ -70,7 +70,7 @@ func TestASharedDefaultGivesWayToTheRepositorysOwn(t *testing.T) {
 			}
 			var replaced []string
 			for _, r := range table.Replaced() {
-				if r.Policy != "policy/lambda" || r.Setting != logDays || r.Own.Source.File != "house.yaml" || r.Shared.Source.Shared != (Shared{"house-rules/functions", "v1.2.0"}) {
+				if r.Policy != "policy/lambda" || r.Setting != seconds || r.Own.Source.File != "house.yaml" || r.Shared.Source.Shared != (Shared{"house-rules/functions", "v1.2.0"}) {
 					t.Errorf("%+v", r)
 				}
 				replaced = append(replaced, strings.Join([]string{r.Type, textOf(r.Shared), textOf(r.Own)}, " "))
@@ -127,7 +127,7 @@ func TestSharedPoliciesThatClash(t *testing.T) {
 		return sizes(file, map[string]values{"large": {"default": mb}})
 	}
 	logs := func(file string, v values) parse.Definition {
-		return defaults(file, map[string]values{logDays: v})
+		return defaults(file, map[string]values{seconds: v})
 	}
 	for name, tt := range map[string]struct {
 		defs             []parse.Definition
@@ -139,7 +139,7 @@ func TestSharedPoliciesThatClash(t *testing.T) {
 		"a size of two sources": {[]parse.Definition{source("team", "v2.0.0", large("x.yaml", 128)), source("house-rules", "v1.2.0", large("functions.yaml", 384))},
 			diag.CodeSizeDuplicate, "rdk-fetched/team/x.yaml", `the size "large" is defined in team/x v2.0.0 at rdk-fetched/team/x.yaml, and also in house-rules/functions v1.2.0 at rdk-fetched/house-rules/functions.yaml`, "only one of the two sources"},
 		"a default of two sources": {[]parse.Definition{source("team", "v2.0.0", logs("x.yaml", values{"prod": 90})), source("house-rules", "v1.2.0", logs("functions.yaml", values{"default": 30}))},
-			diag.CodeDefaultDuplicate, "rdk-fetched/team/x.yaml", "the default of log_retention_days in policy/lambda, for the type prod, is given by more than one source: house-rules/functions v1.2.0 at rdk-fetched/house-rules/functions.yaml and team/x v2.0.0 at rdk-fetched/team/x.yaml", "own"},
+			diag.CodeDefaultDuplicate, "rdk-fetched/team/x.yaml", "the default of timeout_seconds in policy/lambda, for the type prod, is given by more than one source: house-rules/functions v1.2.0 at rdk-fetched/house-rules/functions.yaml and team/x v2.0.0 at rdk-fetched/team/x.yaml", "own"},
 		"a default of two sources, which it gives for another type": {[]parse.Definition{logs("a.yaml", values{"dev": 1}), source("team", "v2.0.0", logs("x.yaml", values{"default": 90})), source("house-rules", "v1.2.0", logs("functions.yaml", values{"default": 30}))},
 			diag.CodeDefaultDuplicate, "rdk-fetched/team/x.yaml", "for the type stage and prod, is given", "what holds for stage and prod"},
 		"a default of two sources, which it gives itself": {defs: []parse.Definition{logs("a.yaml", values{"prod": 7}), source("team", "v2.0.0", logs("x.yaml", values{"prod": 90})), source("house-rules", "v1.2.0", logs("functions.yaml", values{"default": 30}))}},
@@ -182,7 +182,7 @@ func TestASourceIsCheckedByItself(t *testing.T) {
 		"without a type": {sizes("a.yaml", map[string]values{"large": {"dev": 1, "stage": 2}}), []string{diag.CodeSizeIncomplete}, "no value for the type prod, which any repository that takes this policy can have"},
 		"an entry that it does not have": {files("a.yaml", m{"retention": m{"keep": m{days: m{"default": 9}}}, "defaults": m{"retention": m{"default": "other"}}}),
 			[]string{diag.CodePolicyEntryUnknown}, "in this policy or in another of the same source"},
-		"an unknown type": {defaults("a.yaml", map[string]values{logDays: {"live": 9}}), []string{diag.CodePolicyTypeUnknown}, "not a type of environment"},
+		"an unknown type": {defaults("a.yaml", map[string]values{seconds: {"live": 9}}), []string{diag.CodePolicyTypeUnknown}, "not a type of environment"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := source("house-rules", "v1.2.0", tt.policy)
@@ -227,7 +227,7 @@ func TestOnlyBlocksByTypeOfEnvironmentAreEntries(t *testing.T) {
 			t.Errorf("%s: %q, %v", at, got, ok)
 		}
 	}
-	d := defaults("a.yaml", map[string]values{logDays: {"default": 9}})
+	d := defaults("a.yaml", map[string]values{seconds: {"default": 9}})
 	if len(defaultsIn(d)) != 1 {
 		t.Errorf("%v", defaultsIn(d))
 	}

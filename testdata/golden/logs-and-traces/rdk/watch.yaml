@@ -1,0 +1,12 @@
+kind: scheduled-tests
+name: watch
+description: Checks all the time that the pages about the app are there
+data_classification: protected
+connections:
+  site:
+    - {}
+  $logs:
+    - log_policy: brief
+      data_classification: internal
+      classification_lowered_from: protected
+      classification_reason: The tests print only which page did not open

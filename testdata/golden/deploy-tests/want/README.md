@@ -718,10 +718,21 @@ An API with a domain name answers at AWS's own address too, which its functions 
 
 ### core (http-api)
 
+Connects to:
+
+- `$logs`: the default policy
+
 Connected from:
 
 - smoke (deploy-tests)
   - Settings: `calls: ["getStartup","getThread","modifyThreads"]`
+
+### mail (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 ### smoke (deploy-tests)
 

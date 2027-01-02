@@ -1,6 +1,5 @@
 kind: policy/http-api
 name: apis
-description: How much an API takes, and how long its log is kept
+description: How much an API takes
 defaults:
   requests_per_second: { default: 20, prod: 100 }
-  log_retention_days: { default: 7, prod: 90 }

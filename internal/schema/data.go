@@ -91,6 +91,8 @@ type DataHandled struct {
 	// AtRest is whose key encrypts what it stores. Logs do not count: theirs is always AWS's.
 	AtRest AtRest
 	Logs   []DataLog
+	// Traces says that X-Ray gets traces of it, which AWS keeps for TraceRetentionDays.
+	Traces bool
 }
 
 // DataIn is one environment, for the question what a definition does with its data there.
@@ -98,6 +100,13 @@ type DataIn struct {
 	Settings
 	// OwnName is whether it has a domain name of its own there.
 	OwnName bool
+}
+
+// KeptLog is a log of a definition that is kept for as long as its $logs say there (DD-90).
+func (in DataIn) KeptLog(name string) []DataLog {
+	kept, _ := in.Get(InputLogs, KeepDays)
+	days, _ := kept.(int)
+	return []DataLog{{Name: name, Days: days, Field: SettingName(InputLogs, KeepDays)}}
 }
 
 // RegionRule is where the data of one definition may be, for its module.

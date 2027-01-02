@@ -606,6 +606,23 @@ type OutputStater interface {
 	StatesOutput()
 }
 
+// Recorder is an optional capability of a Resource: rdk records what some of its definitions do, in a log or in traces (DD-90).
+// Those have a connection to each, and the module takes what policies say of them as schema.InputLogs and schema.InputTraces.
+type Recorder interface {
+	Resource
+	// Records is which of the two a definition has. attrs have been through WithConnections.
+	Records(attrs map[string]any) schema.Records
+}
+
+// RecordsOf is the answer for a definition of kind k with these attributes, and false for a kind that has neither.
+func RecordsOf(k Kind, attrs map[string]any) (schema.Records, bool) {
+	r, ok := k.(Recorder)
+	if !ok {
+		return schema.Records{}, false
+	}
+	return r.Records(attrs), true
+}
+
 // Offerer is an optional capability of a kind: other definitions may connect
 // to it (DD-6). The kind publishes an Offer (the settings a connection may
 // give) and computes the effects of one connection. It is the target that

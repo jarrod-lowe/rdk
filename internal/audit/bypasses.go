@@ -298,6 +298,10 @@ func (b *builder) ofClassifications() {
 		switch {
 		case s.Result:
 			about = "its result"
+		case s.Record == schema.LogsName:
+			about = "what it logs"
+		case s.Record == schema.TracesName:
+			about = "its traces"
 		case s.What != "":
 			about = "the data of " + s.What
 		}

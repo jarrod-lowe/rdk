@@ -239,13 +239,10 @@ value in a definition comes before a default.
 
 - `auditor`: `memory_mb` is 128 in `dev` (rdk's default), 256 in `prod` (a default, from `rdk/house.yaml`), 128 in `stage` (rdk's default)
 - `auditor`: `timeout_seconds` is 60 in every environment (from `rdk/auditor.yaml`)
-- `auditor`: `log_retention_days` is 731 in every environment (from `rdk/auditor.yaml`)
 - `labeller`: `memory_mb` is 128 in `dev` (rdk's default), 256 in `prod` (a default, from `rdk/house.yaml`), 128 in `stage` (rdk's default)
 - `labeller`: `timeout_seconds` is 20 in every environment (a default, from `rdk/house.yaml`)
-- `labeller`: `log_retention_days` is 7 in `dev`, 365 in `prod`, 7 in `stage` (a default, from `rdk/house.yaml`)
 - `thumbnailer`: `memory_mb` is 384 in `dev`, 512 in `prod`, 384 in `stage` (size `large`, from `rdk/sizes.yaml`)
 - `thumbnailer`: `timeout_seconds` is 20 in every environment (a default, from `rdk/house.yaml`)
-- `thumbnailer`: `log_retention_days` is 7 in `dev`, 365 in `prod`, 7 in `stage` (a default, from `rdk/house.yaml`)
 
 ## Alarms
 
@@ -712,3 +709,26 @@ deployment:
 ```sh
 "$(git rev-parse --show-toplevel)/rdk-managed/pipeline/versions.sh" "$env"
 ```
+
+## Connections
+
+### auditor (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### labeller (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
+### thumbnailer (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy

@@ -278,7 +278,7 @@ func Build(defs []parse.Definition, deps []deployment.Deployment, graph connect.
 		ctx.Limits, ctx.Callers = node.Limits, nil
 		ctx.Connected = connectedTo(node, byName)
 		if classes.Any() {
-			ctx.Classification = classes.Of(d.Name)
+			ctx.Classification = classes.TracesOf(d.Name)
 		}
 		if d.Kind == "lambda" {
 			ctx.Callers = callers[d.Name]

@@ -29,8 +29,8 @@ locals {
 resource "aws_cloudwatch_log_group" "relay" {
   count             = local.sends
   name              = var.relay_names.log_group
-  retention_in_days = 30
-  tags              = local.classification_tag
+  retention_in_days = var.logs.keep_days
+  tags              = var.logs.classification == null ? local.classification_tag : { "rdk:classification" = var.logs.classification }
 }
 
 data "aws_iam_policy_document" "relay_assume_role" {

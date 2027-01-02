@@ -65,7 +65,7 @@ func TestNewHandlerFailureIsReturnedNotPanicked(t *testing.T) {
 func TestLoggerCarriesRequestAndTraceIDs(t *testing.T) {
 	var buf bytes.Buffer
 	old := slog.Default()
-	slog.SetDefault(slog.New(newLogHandler(&buf)))
+	slog.SetDefault(slog.New(newLogHandler(&buf, slog.LevelInfo)))
 	t.Cleanup(func() { slog.SetDefault(old) })
 
 	tid, _ := trace.TraceIDFromHex("0102030405060708090a0b0c0d0e0f10")
@@ -99,7 +99,7 @@ func TestLoggerCarriesRequestAndTraceIDs(t *testing.T) {
 
 func TestLogRecordWithoutLambdaContextHasNoIDs(t *testing.T) {
 	var buf bytes.Buffer
-	slog.New(newLogHandler(&buf)).InfoContext(context.Background(), "cold")
+	slog.New(newLogHandler(&buf, slog.LevelInfo)).InfoContext(context.Background(), "cold")
 	if strings.Contains(buf.String(), "request_id") || strings.Contains(buf.String(), "trace_id") {
 		t.Errorf("unexpected ids in %s", buf.String())
 	}

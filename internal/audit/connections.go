@@ -20,13 +20,14 @@ const (
 	calls     = "call"       // a document or a field names a function, which is then called
 	refers    = "reference"  // a field takes another definition's output
 	publishes = "published"  // another project can find it at an address
+	records   = "record"     // its log or its traces, which it has without saying so (DD-90)
 )
 
 // Connection is one way in which a definition has to do with another.
 type Connection struct {
 	How  string `json:"how"`
 	From string `json:"from"`
-	// To is empty for a call that nothing of the project answers.
+	// To is empty for a call that nothing of the project answers. It is $logs or $traces for what rdk records.
 	To   string `json:"to"`
 	File string `json:"file"`
 	Line int    `json:"line,omitempty"`
@@ -87,6 +88,9 @@ func (b *builder) connections() {
 			said[l.Target] = true
 			b.report.Connections = append(b.report.Connections, c)
 		}
+		for _, r := range nodes[d.Name].Records {
+			b.report.Connections = append(b.report.Connections, b.record(d, r))
+		}
 		k, _ := kind.Lookup(d.Kind)
 		if l, ok := k.(kind.DataLinker); ok {
 			for _, l := range l.DataLinks(d.Attrs) {
@@ -128,6 +132,30 @@ func (c *Connection) edge(e offer.Edge) {
 	if e.Carries == offer.CarriesData && e.Data != offer.DataNotSaid {
 		c.Data = e.Data.String()
 	}
+}
+
+// record is the connection of a definition to its log or to its traces. What the policy comes to is among the definition's
+// settings. It is there also if the definition says nothing of it.
+func (b *builder) record(d parse.Definition, r connect.Record) Connection {
+	out := Connection{How: records, From: d.Name, To: r.To, File: fileOf(d), Description: "writes", Data: offer.DataToTarget.String()}
+	said, field := d.Logs, policy.LogField().Name
+	if r.To == schema.TracesName {
+		out.Description, said, field = "sends", d.Traces, policy.TraceField().Name
+	}
+	var states *schema.DataStatement
+	if said != nil {
+		states = said.Stated
+	}
+	if r.Policy != "" {
+		out.Settings = map[string]any{field: r.Policy}
+	}
+	if out.Classification = b.classes(d.Name, "", states); out.Classification != nil {
+		// What is recorded has the definition's own classification, unless it says another.
+		if out.Classification.To = out.Classification.From; states != nil {
+			out.Classification.To = states.Class
+		}
+	}
+	return out
 }
 
 // stated is what the definition says of the data of one of its connections.

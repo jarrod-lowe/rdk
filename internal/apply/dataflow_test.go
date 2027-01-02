@@ -302,6 +302,33 @@ func TestTheResultOfAFunction(t *testing.T) {
 	})
 }
 
+// What a definition says of its log and its traces has the same rules as what it says of its result.
+func TestTheLogAndTheTracesOfAFunction(t *testing.T) {
+	const noTraces = "rdk/no-traces.yaml"
+	never := map[string]string{noTraces: "kind: policy/traces\nname: no-traces\ndescription: d\ntraces: { never: { record: { default: false } } }\n"}
+	function := func(class, name, entry string) map[string]string {
+		return map[string]string{"api": as("lambda", class, to(name, entry))}
+	}
+	lowered := states + "internal" + from + "protected"
+	for _, name := range []string{"$logs", "$traces"} {
+		at := " api.yaml connections." + name + "[0].data_classification"
+		checkData(t, map[string]dataCase{
+			name + " lowered":              {definitions: function("protected", name, lowered+because)},
+			name + " raised":               {definitions: function("internal", name, states+"protected")},
+			name + " with no reason":       {function("protected", name, lowered), nil, []string{"statement-no-reason error" + at}, []string{"classification_reason"}},
+			name + " with no word of it":   {function("protected", name, states+"internal"), nil, []string{"statement-lowered-from error" + at}, []string{"classification_lowered_from: protected"}},
+			name + " no longer that":       {function("health", name, lowered+because), nil, []string{"statement-lowered-from error" + at}, nil},
+			name + " not needed":           {function("protected", name, states+"protected"), nil, []string{"statement-unused error" + at}, []string{"protected anyway"}},
+			name + " of an unknown name":   {function("protected", name, states+"privat"), nil, []string{"policy-entry-unknown error" + at}, nil},
+			name + " of another, upgraded": {definitions: function("public", name, states+"internal")},
+		})
+	}
+	checkData(t, map[string]dataCase{
+		// Where they are recorded can differ by environment, so what is said of them may be there in any case.
+		"of traces that nothing records": {definitions: function("protected", "$traces", "trace_policy: never, "+lowered+because), files: never},
+	})
+}
+
 func TestWhatEveryoneGets(t *testing.T) {
 	site := func(site, files, entry string) map[string]string {
 		return map[string]string{"site": as("cdn", site, to("web", entry)), "web": as("s3-bucket", files, "served_by: site\n")}

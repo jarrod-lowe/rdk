@@ -1,0 +1,7 @@
+kind: policy/logs
+name: logs
+description: How long all our logs are kept
+logs:
+  normal: { keep_days: { default: 30, prod: 365 } }
+defaults:
+  log: { default: normal }

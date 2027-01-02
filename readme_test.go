@@ -194,6 +194,10 @@ paths:
 			classified["rdk/redact.yaml"] += text
 			continue
 		}
+		if strings.HasPrefix(text, "connections:\n  $logs:\n") { // one more of the same function, after its $output
+			classified["rdk/redact.yaml"] += strings.TrimPrefix(text, "connections:\n")
+			continue
+		}
 		if more, ok := strings.CutPrefix(text, "paths:\n"); ok { // what the API's document has as well
 			paths, schemes, found := strings.Cut(more, "components:\n  securitySchemes:\n")
 			document := files["api/openapi.yaml"]
@@ -302,8 +306,8 @@ paths:
 		}
 		files[file] = text
 	}
-	if len(files) != 118 {
-		t.Fatalf("found %d files, want 118: the README's examples are not where this test looks", len(files))
+	if len(files) != 121 {
+		t.Fatalf("found %d files, want 121: the README's examples are not where this test looks", len(files))
 	}
 	theClassificationsWork(t, string(b), classified)
 	// Two types and the calls of ingest, which the README gives in words.

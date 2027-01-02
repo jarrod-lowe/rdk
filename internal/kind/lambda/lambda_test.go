@@ -1,7 +1,6 @@
 package lambda
 
 import (
-	"fmt"
 	"io/fs"
 	"reflect"
 	"sort"
@@ -26,16 +25,15 @@ func TestSchemaFields(t *testing.T) {
 	}
 	ip := func(n int) *int { return &n }
 	cases := map[string]want{
-		"name":               {schema.IdentifierType, true, nil, nil},
-		"description":        {schema.StringType, true, nil, nil},
-		"input":              {schema.TypeRefType, false, nil, nil},
-		"output":             {schema.TypeRefType, false, nil, nil},
-		"size_policy":        {schema.IdentifierType, false, nil, nil},
-		"memory_mb":          {schema.IntType, false, ip(128), ip(10240)},
-		"timeout_seconds":    {schema.IntType, false, ip(1), ip(900)},
-		"log_retention_days": {schema.IntType, false, nil, nil},
-		"alarm_policy":       {schema.IdentifierType, false, nil, nil},
-		"variables":          {schema.MapType, false, nil, nil},
+		"name":            {schema.IdentifierType, true, nil, nil},
+		"description":     {schema.StringType, true, nil, nil},
+		"input":           {schema.TypeRefType, false, nil, nil},
+		"output":          {schema.TypeRefType, false, nil, nil},
+		"size_policy":     {schema.IdentifierType, false, nil, nil},
+		"memory_mb":       {schema.IntType, false, ip(128), ip(10240)},
+		"timeout_seconds": {schema.IntType, false, ip(1), ip(900)},
+		"alarm_policy":    {schema.IdentifierType, false, nil, nil},
+		"variables":       {schema.MapType, false, nil, nil},
 
 		"data_classification": {schema.IdentifierType, false, nil, nil},
 	}
@@ -137,18 +135,6 @@ func TestModuleCallAppliesDefaults(t *testing.T) {
 	got["description"] = "mutated"
 	if attrs["description"] != "Makes thumbnails" {
 		t.Error("ModuleCall aliased attrs")
-	}
-}
-
-// With nothing said, the module's own default holds, and main.tf.json has no value.
-func TestLogRetentionDefaultIsTheModules(t *testing.T) {
-	b, err := fs.ReadFile(New().ModuleFS(), "variables.tf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := fmt.Sprintf(`variable "log_retention_days" { type = number default = %d `, defaultLogRetentionDays)
-	if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), want) {
-		t.Errorf("variables.tf has no %s", want)
 	}
 }
 

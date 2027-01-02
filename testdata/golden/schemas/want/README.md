@@ -1144,6 +1144,11 @@ bucket, leave out only the notification: the bucket is there anyway.
 
 ### ask-owner (lambda)
 
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 Connected from:
 
 - close-account (stepfunction)
@@ -1161,6 +1166,11 @@ Connected from:
   - Settings: `profile: answer`
 
 ### erase (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Connected from:
 
@@ -1208,6 +1218,8 @@ Connects to:
 - files (s3-bucket)
   - Settings: `profile: read-only`
   - Receives: `FILES_BUCKET_ARN`, `FILES_BUCKET_NAME`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Limits. The function's code gets AWS credentials only by these, for the caller of each
 invocation, and never those of its role, which can do all of the above:
@@ -1228,6 +1240,13 @@ Connected from:
 - note-keeper (lambda)
   - Settings: `profile: send`
 
+### may-listen (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 ### nightly (schedule)
 
 Connects to:
@@ -1247,6 +1266,8 @@ Connects to:
 - work (queue)
   - Settings: `profile: send`, `schemas: ["index-job","remove-job"]`
   - Receives: `WORK_QUEUE_URL`
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Connected from:
 
@@ -1263,6 +1284,7 @@ Connects to:
   - Settings: `event: customer-moved`, `on: ["changed"]`, `refine: {"changed":["country","city"]}`, `reshape: {"customerId":"${new.customerId}","from":{"city":"${old.city}","country":"${old.country}"},"to":{"country":"${new.country}"},"type":"customer-moved"}`, `schemas: ["customer-moved"]`
 - events (event-bus)
   - Settings: `event: order-needs-review`, `filter: {"new":{"discountCode":[{"exists":true}]}}`, `on: ["changed"]`, `reshape: {"orderId":"${new.orderId}","type":"order-needs-review"}`, `schemas: ["order-to-review"]`
+- `$logs`: the default policy
 
 ### returns (queue)
 
@@ -1291,6 +1313,11 @@ Connects to:
 
 ### sweeper (lambda)
 
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
+
 Connected from:
 
 - sweeps (queue)
@@ -1309,6 +1336,11 @@ Connected from:
   - Settings: `message: {"due":"${due_at}","keep":{"number":90,"unit":"days"},"task":"daily-sweep"}`, `schemas: ["daily-sweep"]`
 
 ### warehouse (lambda)
+
+Connects to:
+
+- `$logs`: the default policy
+- `$traces`: the default policy
 
 Connected from:
 

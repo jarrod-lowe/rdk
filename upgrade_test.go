@@ -37,6 +37,7 @@ const previousRdk = "v0.5.13"
 var notReadByThePreviousRdk = map[string]string{
 	"alarms":                   "a queue names its function under `connections`, so its definition had to be edited",
 	"api-names":                "the kind `dns-zone` is new, and so is a name for an `http-api`",
+	"logs-and-traces":          "the kinds `policy/logs` and `policy/traces` are new",
 	"api-schemas":              "the directory `schemas` is new, and so is a `$ref` to a file in it",
 	"audit-policy":             "the kinds `external-policies` and `policy/audit` are new",
 	"cdn":                      "the kinds `cdn` and `policy/cdn` are new, and so is a bucket's `served_by`",

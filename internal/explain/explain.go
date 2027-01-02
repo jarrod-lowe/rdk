@@ -177,7 +177,7 @@ type Row struct {
 func Rows(dir string, d parse.Definition, resolved settings.Table, files []deployment.File, envs []naming.Environment) []Row {
 	var out []Row
 	for _, s := range resolved.All(d.Name) {
-		r := Row{Name: s.Name, Setting: s}
+		r := Row{Name: schema.RecordSettingName(s.Path...), Setting: s}
 		for _, e := range envs {
 			r.Cells = append(r.Cells, resolved.Why(d, s, e.Type))
 		}
@@ -244,14 +244,19 @@ func alarmTopics(dir string, resolved settings.Table, files []deployment.File, e
 	return out
 }
 
-// stated is what the definition says of the data on its connections, and of its result: the classification, and the
-// schemas. Those in a file that the definition names, as a step function's steps are, aren't read.
+// stated is what the definition says of the data on its connections, of its result, and of its log and its traces: the
+// classification, and the schemas. Those in a file that the definition names, as a step function's steps are, aren't read.
 func stated(d parse.Definition) []string {
 	out := carries(d)
 	for _, s := range classification.Statements([]parse.Definition{d}) {
 		says := "between it and " + s.To + " the data is " + s.Class
-		if s.Result {
+		switch {
+		case s.Result:
 			says = "its result is " + s.Class
+		case s.Record == schema.LogsName:
+			says = "what it logs is " + s.Class
+		case s.Record == schema.TracesName:
+			says = "its traces are " + s.Class
 		}
 		if len(s.LoweredFrom) > 0 {
 			says += ", lowered from " + settings.And(s.LoweredFrom)
@@ -399,6 +404,14 @@ func classifications(dir string, d parse.Definition, classes classification.Tabl
 		if c.MaximumLogDays > 0 {
 			rules += fmt.Sprintf("Logs for at most %s. ", c.LogDays())
 			attrs = append(attrs, diag.Int(policy.MaximumLogsField, c.MaximumLogDays))
+		}
+		if c.MaximumTraceDays > 0 {
+			rules += fmt.Sprintf("Traces for at most %s", c.TraceDays())
+			if c.NoTraces() {
+				rules += fmt.Sprintf(", so none, as AWS keeps them for %d", schema.TraceRetentionDays)
+			}
+			rules += ". "
+			attrs = append(attrs, diag.Int(policy.MaximumTracesField, c.MaximumTraceDays))
 		}
 		say(fmt.Sprintf("%s: %s. %sUsed by %s", c.Name, strings.TrimSuffix(cell(settings.Value{Value: c.Description}), "."), rules, by), "", c.Shared, c.File, attrs...)
 	}
