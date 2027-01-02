@@ -19,7 +19,15 @@ import (
 //
 // The vulnerabilities are a small copy, with one in it, so that this does not fail on the
 // day that one is found in what a new project uses.
-func TestGoldenProjectsPassTheirChecks(t *testing.T) {
+//
+// Each new project makes this longer, so there are two halves, which CI runs in different parts.
+func TestGoldenProjectsPassTheirChecks(t *testing.T) { goldenProjectsPassTheirChecks(t, 0) }
+
+func TestOtherGoldenProjectsPassTheirChecks(t *testing.T) { goldenProjectsPassTheirChecks(t, 1) }
+
+// goldenProjectsPassTheirChecks tests every second project, from the first one or the second.
+func goldenProjectsPassTheirChecks(t *testing.T, half int) {
+	t.Helper()
 	t.Parallel()
 	db, err := filepath.Abs("internal/pipeline/testdata/vulndb")
 	if err != nil {
@@ -56,6 +64,9 @@ func TestGoldenProjectsPassTheirChecks(t *testing.T) {
 			continue // it has no environment, and so no pipeline
 		}
 		ran++
+		if ran%2 != half {
+			continue
+		}
 		t.Run(c.Name(), func(t *testing.T) {
 			t.Parallel()
 			work := t.TempDir()
