@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/acme/rdk-policies",
+  "version": "v1.2.0",
+  "commit": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+  "files": {
+    "audit.yaml": "6f869dab05e85a199b17f23c1e2aaff2e7fb3c1dbb18f70b760d410d8734ac3b"
+  }
+}

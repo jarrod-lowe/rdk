@@ -324,6 +324,8 @@ lowest → highest precedence:
 - `--trace` is not needed: `rdk explain` (DD-31) says what lost as well, in its JSONL.
 - Two policies that define the same size, or give the same default for the same type, are an error. That settles the
   conflict within a layer.
+- Mandates won't be built in rdk. A rule that no project may break, such as B1 of the backlog, account-local buckets everywhere, is for the system that gets the audit report, which
+  can refuse a deployment (DD-88).
 - The example of a mandate, tracing, does not fit rdk today, as tracing is always on.
 
 **Decision — provenance is a first-class output.** The resolver is a function
@@ -4466,7 +4468,7 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
   a deployment file says instead, as it is the same for every deployment.
 - **`send` is no longer required** in a `policy/alarms`. One that says nothing is still refused.
 - **The roles and `RolesVersion` stay.** They may read the topic that was named at the last bootstrap. After a change, the pipeline says that it could not check for subscribers, and warns that the roles stack is out of date, until an administrator bootstraps again. The alarms go to the new topic all the same (measured).
-- **Another policy that names a place,** as an audit report needs (B48 in the backlog), can have `places` and a default of its own in the same way. Nothing general was built for it.
+- **Another policy that names a place,** as an audit report needs, can have `places` and a default of its own in the same way. `policy/audit` does (DD-88).
 
 **Not chosen.**
 
@@ -4482,11 +4484,39 @@ the policy (DD-79) then need no `alarm_topic` of their own. The design is `docs/
 
 ---
 
+## DD-87 — A pull request says that production will be refused
+
+**Decision (the user's, 2027-01-02).** The plan of a pull request asks GitHub who approves each production environment, and its comment says at the top if a deployment would be refused. Whether that is a warning or fails the pull request is a policy's to say.
+It also says if GitHub has other people than the deployment file. Before, only the deployment looked, after `dev` and `stage` had been deployed.
+
+- **The same script looks in both places,** `check-reviewers.sh` with `plan` or `apply`. The check before a deployment to production is as it was, and no policy changes it.
+- **`policy/pull-request` has `missing_reviewers` and `different_reviewers`,** each `warn` or `fail`. The default policy has `warn` for both: only an administrator can put it right, and a failure also stops changes that are only for `dev`. The values are by type of
+  environment, as in every policy, so they can be shared and give way in the same way (DD-79). A value for `dev` or `stage` is refused, as it would do nothing.
+- **It is a kind in itself, and about no kind of resource,** as `policy/alarms` is. What it says goes to the pipeline's `environments.json`.
+- **It looks before the job signs in to AWS,** so the comment has it even if the plan fails. With `fail`, the plan is still made and shown, and the last step fails the job.
+- **If it cannot look, or cannot read the answer, it says that, and never that all is well.** That is always a warning, so that a fault at GitHub does not stop every merge.
+- **The names that it shows have only the characters of a name.** With any other, rdk says that it cannot read the answer.
+- **The plan job can read more of GitHub: `actions: read`.** With it the job can also read the repository's runs, logs and artifacts, and change none.
+  *Measured 2027-01-02, in a private repository:* without it, GitHub refuses a job's token with a 403, which rdk shows as "could not check". With it, a job's token gets the environment, in a pull request too.
+- **No role changes,** and `RolesVersion` stays.
+
+**Not chosen.** A job of its own, which would not need the plan job to have the permission: what it found would be in a comment of its own, apart from the plan for production. A check in `rdk apply`, as it asks no network for anything.
+
+**Residual risk / still open.**
+
+- **A team as a reviewer is not tried,** as that needs an organisation. How one looks is from GitHub's description of its API.
+- **The last step, which fails the job, is not seen on GitHub.** In the test the plan had failed before it, at the sign-in to AWS.
+- **Pull requests from forks and Dependabot have no plan,** so they say nothing of this.
+- **GitHub's settings can change after the check.** Only the one before the deployment sees that.
+- **The comment stays as it was until the job runs again,** as GitHub starts no run when an environment changes.
+
+---
+
 ## DD-88 — An audit report says what a project is, and what in it is less safe
 
 **Decision (the user's, 2027-01-02).** rdk makes a full report of a project, and a system that a policy names can refuse a deployment by it. The design is
-`docs/superpowers/specs/2027-01-02-audit-report-design.md`. **Part 1 is built:** the report, the marks on every field, and `rdk audit`, which shows it on your own machine. **Part 2 is not:** `policy/audit`, and sending the report
-from the pipeline. So nothing is sent yet, and nothing is refused.
+`docs/superpowers/specs/2027-01-02-audit-report-design.md`. **Both parts are built:** the report, the marks on
+every field and `rdk audit`, and then `policy/audit` and sending the report from the pipeline. **The live test passed on 2027-01-02,** for a development environment in a private repository and a production one in a public repository. An API Gateway JWT authorizer accepted GitHub's token, and the design has what it showed.
 
 **Why.** Each bypass was looked at once, in the review that let it in, and nothing showed all of them together.
 
@@ -4503,10 +4533,27 @@ from the pipeline. So nothing is sent yet, and nothing is refused.
   is without what is after its `?`, which can be a key.
 - **In JSONL it is one record,** with the report under `audit_report`. The report's own form has a version, `audit_format`.
 
-**Not chosen.** A list of bypasses kept by itself, apart from the kinds: a new field would be forgotten. An order of how bad they are: that is for the receiver.
+Of `policy/audit` and the pipeline:
+
+- **The order is that of `policy/alarms` (DD-85):** the repository's own default, then a shared one, for each setting and type by itself. `policy.Whole` has what the two kinds have in common.
+- **Where the reports go is in `environments.json`, and not in a deployment file,** as it is the same for every deployment. Without a place, no file that rdk generates differs: the two scripts and the steps in
+  three actions are only there with one. The workflow is the same in every project, and has the permissions that it had.
+- **The check job makes the report, once for all environments,** with the rdk that it has just compared the files with. `audit.sh` adds what only the job knows.
+- **Nothing but a `200` or a `403` with the right `audit_format` and `report.id` is a decision.** Every other answer, and every fault of the script's own, ends in `when_unanswered`, or stops.
+- **The address is held to one plain form,** and the address of the result is put together from that and the path in `Location`. So no trick in a `Location` can send GitHub's token to another host.
+- **`Retry-After` counts in seconds only.** Its other form, a date, needs two clocks that agree, and counts as none. One that is longer than the time that is left ends the wait at once, as the job would cost
+  minutes for an answer that won't come.
+- **The report after a deployment is only sent if the one before let it through.** Where that stopped it, nothing began, and the receiver knows already. What goes wrong between the two, such as roles that are out of date, counts as `failed`.
+- **On a pull request, it asks only if the plan worked.** The job has failed otherwise, and the comment with the plan stays as it is if the audit refuses.
+- **The mandates of DD-7, and account-local buckets by policy (B1, which was in the backlog), need nothing more in rdk.** A rule that no project may break is for the receiver.
+
+**Not chosen.** A list of bypasses kept by itself, apart from the kinds: a new field would be forgotten. An order of how bad they are: that is for the receiver. A receiver of rdk's own.
 
 **Residual risk / still open.**
 
+- **A receiver that takes long uses up the job's own time.** The plan job has 30 minutes, and `wait_seconds` can be 15 of them.
+- **Whoever can merge can take out the policy.** The receiver has to notice a project that is silent.
+- **What is left is in the backlog** (B48).
 - **A secret that someone typed into a definition is in the report.** The secret scanner is what finds those.
 - **The report is only as good as the marks.** The test sees that a field says something, and not that it is right.
 - **The deployment file's fields have no marks.** Only production without reviewers is looked for.

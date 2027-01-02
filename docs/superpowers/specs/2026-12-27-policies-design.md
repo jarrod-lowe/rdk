@@ -45,7 +45,7 @@ both get the value under `prod`. An environment called `test` with `type: dev` g
   **`defaults`**, for what definitions leave out.
 - `rdk explain <resource>` says what each value is, and which file it came from.
 - A project with no policy deploys exactly what it did. No bootstrap is needed for any of this.
-- Rules that no definition may break ("mandates", in DD-7) wait until a project needs one. They are described, and not planned.
+- Rules that no definition may break ("mandates", in DD-7) wait until a project needs one. They are described, and not planned. (Superseded by DD-88: they are for the system that gets the audit report.)
 
 ## 1. Sizes
 

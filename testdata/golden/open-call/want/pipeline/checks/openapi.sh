@@ -29,11 +29,11 @@ while IFS= read -r file; do
   fi
   [ -f "$copies/$file.places" ] || stop "there is no $at/$file.places: run rdk apply and commit the result"
   while read -r mark want from; do
-    [ "$mark" = = ] || break
+    [ "$mark" = sha256 ] || break
     have=$(sha256 <"$from") || stop "cannot read $from, which $file uses: run rdk apply, which says more"
     [ "${have%% *}" = "$want" ] || stop "$from has changed since the last rdk apply, and the check looks at what that wrote: run rdk apply and commit the result"
   done <"$copies/$file.places"
-  awk -v copy="$at/$file.json" -v file="$file" '$1 == "=" { next } { print copy ":" ++n "\t" $0 } END { print copy "\t" file }' "$copies/$file.places" >>"$places"
+  awk -v copy="$at/$file.json" -v file="$file" '$1 == "sha256" { next } { print copy ":" ++n "\t" $0 } END { print copy "\t" file }' "$copies/$file.places" >>"$places"
   files+=("./$at/$file.json")
 done <<<"$list"
 if [ ${#files[@]} -eq 0 ]; then

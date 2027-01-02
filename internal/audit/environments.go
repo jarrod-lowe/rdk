@@ -33,8 +33,17 @@ type Deployed struct {
 	// Reviewers have to approve a deployment to an environment of the type prod.
 	Reviewers []string `json:"reviewers"`
 	// AlarmTopic is where its alarms go, whichever file says so.
-	AlarmTopic string          `json:"alarm_topic,omitempty"`
-	DNSZones   map[string]Zone `json:"dns_zones,omitempty"`
+	AlarmTopic string `json:"alarm_topic,omitempty"`
+	// Audit is where this report goes, and is left out if nowhere.
+	Audit    *Audited        `json:"audit,omitempty"`
+	DNSZones map[string]Zone `json:"dns_zones,omitempty"`
+}
+
+// Audited is what policies say of the audit in an environment.
+type Audited struct {
+	Address        any `json:"address"`
+	WaitSeconds    any `json:"wait_seconds"`
+	WhenUnanswered any `json:"when_unanswered"`
 }
 
 // Zone is what one DNS zone is in an environment.
@@ -68,6 +77,9 @@ func (b *builder) environments() error {
 		for _, name := range slices.Sorted(maps.Keys(d.Environments)) {
 			e := d.Environments[name]
 			one := Deployed{Name: name, Type: types[name], AccountName: e.AccountName, Account: e.Account, Region: e.Region, Reviewers: e.Reviewers, AlarmTopic: e.AlarmTopic}
+			if says := b.project.Settings.Audit(one.Type); len(says.Address) > 0 {
+				one.Audit = &Audited{Address: says.Address[0].Value, WaitSeconds: says.Wait[0].Value, WhenUnanswered: says.Unanswered[0].Value}
+			}
 			for zone, z := range e.DNSZones {
 				if one.DNSZones == nil {
 					one.DNSZones = map[string]Zone{}

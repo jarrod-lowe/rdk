@@ -65,11 +65,14 @@ func TestASchemasFileInADocument(t *testing.T) {
 		"enum":        {"enum: [a, null]", `{"enum":["a",null]}`, `{"enum":["a",null],"type":"string","nullable":true}`},
 		"limits":      {"type: number\nexclusiveMinimum: 1\nmaximum: 5\nexclusiveMaximum: 9", `{"type":"number","exclusiveMinimum":1,"maximum":5,"exclusiveMaximum":9}`, `{"type":"number","minimum":1,"exclusiveMinimum":true,"maximum":5}`},
 		"both limits": {"type: number\nminimum: 1\nexclusiveMinimum: 1", `{"type":"number","minimum":1,"exclusiveMinimum":1}`, `{"type":"number","minimum":1,"exclusiveMinimum":true}`},
-		"anything":    {"type: array\nitems: true", `{"type":"array","items":true}`, `{"type":"array","items":{}}`},
-		"a map":       {"type: object\nadditionalProperties: { type: [integer, 'null'] }", `{"type":"object","additionalProperties":{"type":["integer","null"]}}`, `{"type":"object","additionalProperties":{"type":"integer","nullable":true}}`},
-		"closed":      {"type: object\nadditionalProperties: false", `{"type":"object","additionalProperties":false}`, `{"type":"object","additionalProperties":false}`},
-		"a choice":    {"oneOf: [{ const: a, description: A }, { const: b }]", `{"oneOf":[{"const":"a","description":"A"},{"const":"b"}]}`, `{"enum":["a","b"],"type":"string"}`},
-		"or nothing":  {"anyOf: [{ const: a }, { type: 'null' }]", `{"anyOf":[{"const":"a"},{"type":"null"}]}`, `{"enum":["a",null],"type":"string","nullable":true}`},
+		"large limits": {"type: integer\nminimum: 36028797018963970\nexclusiveMinimum: 36028797018963968\nmaximum: 36028797018963980\nexclusiveMaximum: 36028797018963982",
+			`{"type":"integer","minimum":36028797018963970,"exclusiveMinimum":36028797018963968,"maximum":36028797018963980,"exclusiveMaximum":36028797018963982}`,
+			`{"type":"integer","minimum":36028797018963970,"maximum":36028797018963980}`},
+		"anything":   {"type: array\nitems: true", `{"type":"array","items":true}`, `{"type":"array","items":{}}`},
+		"a map":      {"type: object\nadditionalProperties: { type: [integer, 'null'] }", `{"type":"object","additionalProperties":{"type":["integer","null"]}}`, `{"type":"object","additionalProperties":{"type":"integer","nullable":true}}`},
+		"closed":     {"type: object\nadditionalProperties: false", `{"type":"object","additionalProperties":false}`, `{"type":"object","additionalProperties":false}`},
+		"a choice":   {"oneOf: [{ const: a, description: A }, { const: b }]", `{"oneOf":[{"const":"a","description":"A"},{"const":"b"}]}`, `{"enum":["a","b"],"type":"string"}`},
+		"or nothing": {"anyOf: [{ const: a }, { type: 'null' }]", `{"anyOf":[{"const":"a"},{"type":"null"}]}`, `{"enum":["a",null],"type":"string","nullable":true}`},
 		"text or null": {"anyOf: [{ type: string, enum: [a] }, { type: 'null' }]",
 			`{"anyOf":[{"type":"string","enum":["a"]},{"type":"null"}]}`, `{"type":"string","enum":["a",null],"nullable":true}`},
 		"another or null": {"oneOf: [{ $ref: other.yaml }, { type: 'null' }]",
@@ -236,7 +239,7 @@ func TestTheCopyForTheCheck(t *testing.T) {
 	}
 	places := strings.Split(strings.TrimSuffix(string(doc.Lint.Places), "\n"), "\n")
 	lines := strings.Split(strings.TrimSuffix(string(doc.Lint.Copy), "\n"), "\n")
-	if len(places) != len(lines)+2 || !strings.HasPrefix(places[0], "= ") || !strings.HasSuffix(places[1], " schemas/thing.yaml") {
+	if len(places) != len(lines)+2 || !strings.HasPrefix(places[0], "sha256 ") || strings.Contains(string(doc.Lint.Places), "=") || !strings.HasSuffix(places[1], " schemas/thing.yaml") {
 		t.Fatalf("%d lines with %d places:\n%s", len(lines), len(places), doc.Lint.Places)
 	}
 	for text, want := range map[string]string{`"operationId": "a"`: "api/openapi.yaml:6", `"description": "a < b"`: "schemas/thing.yaml:1", `"x"`: "schemas/thing.yaml:6",

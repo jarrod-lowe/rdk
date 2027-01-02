@@ -33,7 +33,9 @@
       "parameter_path": "/demo/prod-eu/",
       "published_path": "/published/prod-eu/",
       "project_published_path": "/published/prod-eu/demo/",
-      "versions_kept": 10
+      "versions_kept": 10,
+      "missing_reviewers": "warn",
+      "different_reviewers": "warn"
     },
     {
       "name": "prod-us",
@@ -50,7 +52,9 @@
       "parameter_path": "/demo/prod-us/",
       "published_path": "/published/prod-us/",
       "project_published_path": "/published/prod-us/demo/",
-      "versions_kept": 10
+      "versions_kept": 10,
+      "missing_reviewers": "warn",
+      "different_reviewers": "warn"
     }
   ],
   "all": [
